@@ -192,4 +192,103 @@ describe('buildStandardCommand', () => {
     expect(mIdx).toBeGreaterThanOrEqual(0);
     expect(result.args[mIdx + 1]).toBe('gpt-5-codex');
   });
+
+  it('sets sessionDbEnv to a per-session database path', () => {
+    const result = buildStandardCommand(
+      {
+        cli: 'opencode',
+        autoApprove: false,
+        sessionId: 'ses-abc123',
+        isResuming: false,
+        model: '',
+      },
+      {
+        sessionDbEnv: 'OPENCODE_DB',
+        sessionDbBase: '/custom/path/opencode',
+      }
+    );
+
+    expect(result.args).not.toContain('--data-dir');
+    expect(result.env.OPENCODE_DB).toBe('/custom/path/opencode/ses-abc123.db');
+  });
+
+  it('resolves the default session database base in code, not as a literal $HOME', () => {
+    const result = buildStandardCommand(
+      {
+        cli: 'opencode',
+        autoApprove: false,
+        sessionId: 'ses-abc123',
+        isResuming: false,
+        model: '',
+      },
+      {
+        sessionDbEnv: 'OPENCODE_DB',
+      }
+    );
+
+    expect(result.env.OPENCODE_DB).toContain('ses-abc123.db');
+    expect(result.env.OPENCODE_DB).not.toContain('$HOME');
+    expect(result.env.OPENCODE_DB).toContain('opencode');
+  });
+
+  it('uses the same session database path when resuming', () => {
+    const spec = {
+      sessionDbEnv: 'OPENCODE_DB',
+      sessionDbBase: '/custom/path/opencode',
+    };
+    const fresh = buildStandardCommand(
+      {
+        cli: 'opencode',
+        autoApprove: false,
+        sessionId: 'ses-abc123',
+        isResuming: false,
+        model: '',
+      },
+      spec
+    );
+    const resumed = buildStandardCommand(
+      {
+        cli: 'opencode',
+        autoApprove: false,
+        sessionId: 'ses-abc123',
+        providerSessionId: 'ses-abc123',
+        isResuming: true,
+        model: '',
+      },
+      spec
+    );
+
+    expect(resumed.env.OPENCODE_DB).toBe(fresh.env.OPENCODE_DB);
+  });
+
+  it('does not set sessionDbEnv when sessionId is missing', () => {
+    const result = buildStandardCommand(
+      {
+        cli: 'opencode',
+        autoApprove: false,
+        isResuming: false,
+        model: '',
+      },
+      {
+        sessionDbEnv: 'OPENCODE_DB',
+      }
+    );
+
+    expect(result.env.OPENCODE_DB).toBeUndefined();
+  });
+
+  it('does not set a session database env when none is specified', () => {
+    const result = buildStandardCommand(
+      {
+        cli: 'opencode',
+        autoApprove: false,
+        sessionId: 'ses-abc123',
+        isResuming: false,
+        model: '',
+      },
+      {}
+    );
+
+    expect(result.env.OPENCODE_DB).toBeUndefined();
+  });
 });
