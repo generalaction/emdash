@@ -79,8 +79,6 @@ type Attachment = {
   attempt: object | null;
   attemptAbort: AbortController | null;
   attachId: string | undefined;
-  /** The attach id the server stamps on this topic's frames. It differs from `attachId` when the attachment is shared. */
-  serverAttachId: string | undefined;
 };
 
 export type Connection = {
@@ -102,29 +100,10 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
   const pending = new Map<string, PendingCall>();
   const heldCallIds: string[] = [];
   const attachments = new Map<string, Attachment>();
-  // Attach ids this connection gave up on, per topic. A frame still in flight for one of them must not
-  // reach a newer attachment of the same topic. A stale frame can be delayed by transport queueing, so
-  // the memory is bounded per topic (activity on other topics cannot evict it) and by topic count.
-  const abandonedAttachIds = new Map<string, Set<string>>();
-  const MAX_ABANDONED_PER_TOPIC = 32;
-  const MAX_ABANDONED_TOPICS = 4096;
-  function abandon(topic: string, attachId: string | undefined): void {
-    if (attachId === undefined) return;
-    const ids = abandonedAttachIds.get(topic) ?? new Set<string>();
-    abandonedAttachIds.delete(topic);
-    ids.add(attachId);
-    if (ids.size > MAX_ABANDONED_PER_TOPIC) ids.delete(ids.values().next().value as string);
-    abandonedAttachIds.set(topic, ids);
-    if (abandonedAttachIds.size > MAX_ABANDONED_TOPICS) {
-      abandonedAttachIds.delete(abandonedAttachIds.keys().next().value as string);
-    }
-  }
-  // Attach requests cancelled before their result arrived. A late result still tells us the id of the
-  // attachment the server shared with us, so frames stamped with it can be recognised.
-  const cancelledAttaches = new Map<string, string>();
-  const MAX_CANCELLED_ATTACHES = 256;
-  const isAbandoned = (topic: string, attachId: string | undefined): boolean =>
-    attachId !== undefined && (abandonedAttachIds.get(topic)?.has(attachId) ?? false);
+  // A stamped frame belongs to exactly one server attachment. A missing stamp
+  // is accepted for compatibility with old peers that used topic-only frames.
+  const isStaleTopicFrame = (topic: string, attachId: string | undefined): boolean =>
+    attachId !== undefined && attachments.get(topic)?.attachId !== attachId;
   const blobConsumers = new Map<string, BlobConsumer>();
   const blobProducers = new Map<string, BlobProducer>();
   const disconnectListeners = new Set<() => void>();
@@ -146,15 +125,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     if (disposed) return;
     if (message.kind === 'result') {
       const pendingCall = pending.get(message.id);
-      if (!pendingCall) {
-        const cancelledTopic = cancelledAttaches.get(message.id);
-        if (cancelledTopic !== undefined) {
-          cancelledAttaches.delete(message.id);
-          if (message.ok && typeof message.value === 'string')
-            abandon(cancelledTopic, message.value);
-        }
-        return;
-      }
+      if (!pendingCall) return;
       pending.delete(message.id);
       pendingCall.cleanup();
       if (message.ok) {
@@ -171,19 +142,19 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     }
 
     if (message.kind === 'update') {
-      if (isAbandoned(message.topic, message.attachId)) return;
+      if (isStaleTopicFrame(message.topic, message.attachId)) return;
       for (const push of attachments.get(message.topic)?.pushes ?? []) push(message.update);
       return;
     }
 
     if (message.kind === 'topic-gap') {
-      if (isAbandoned(message.topic, message.attachId)) return;
+      if (isStaleTopicFrame(message.topic, message.attachId)) return;
       notifyReattached(attachments.get(message.topic));
       return;
     }
 
     if (message.kind === 'topic-error') {
-      if (isAbandoned(message.topic, message.attachId)) return;
+      if (isStaleTopicFrame(message.topic, message.attachId)) return;
       const entry = attachments.get(message.topic);
       const error = wireErrorFromSerialized(message.error);
       notifyReattachError(entry, error, { retrying: message.retrying });
@@ -584,18 +555,14 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         const current = attachments.get(topic);
         if (current !== entry || current.pushes.size > 0) return;
         attachments.delete(topic);
-        abandon(topic, current.attachId);
-        abandon(topic, current.serverAttachId);
-        if (!current.establishedSettled && current.attachId !== undefined) {
-          cancelledAttaches.set(current.attachId, topic);
-          if (cancelledAttaches.size > MAX_CANCELLED_ATTACHES) {
-            cancelledAttaches.delete(cancelledAttaches.keys().next().value as string);
-          }
-        }
         current.attemptAbort?.abort(new WireError('CANCELLED', 'Wire attach cancelled'));
         current.attemptAbort = null;
         try {
-          transport.post({ kind: 'detach', topic });
+          transport.post({
+            kind: 'detach',
+            topic,
+            ...(current.attachId === undefined ? {} : { attachId: current.attachId }),
+          });
         } catch {
           // The peer may already be disconnected; local teardown is complete.
         }
@@ -629,7 +596,11 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       for (const [topic, entry] of attachments) {
         entry.attemptAbort?.abort(new WireError('DISCONNECTED', 'Wire connection disposed'));
         try {
-          transport.post({ kind: 'detach', topic });
+          transport.post({
+            kind: 'detach',
+            topic,
+            ...(entry.attachId === undefined ? {} : { attachId: entry.attachId }),
+          });
         } catch {
           // The underlying transport may already be disconnected.
         }
@@ -692,7 +663,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       attempt: null,
       attemptAbort: null,
       attachId: undefined,
-      serverAttachId: undefined,
     };
     attachments.set(topic, created);
     created.established = establishAttachment(topic, created, false);
@@ -710,12 +680,8 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     entry.attemptAbort = attemptAbort;
     entry.establishedSettled = false;
     const staleAttachId = entry.attachId;
-    const staleServerAttachId = entry.serverAttachId;
     const id = createRequestId();
     entry.attachId = id;
-    entry.serverAttachId = undefined;
-    abandon(topic, staleAttachId);
-    abandon(topic, staleServerAttachId);
     // A superseded in-flight attach was addressed to a previous peer; drop it
     // so a stale late result can never win over this attempt.
     if (staleAttachId !== undefined) {
@@ -726,17 +692,13 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         stale.reject(new WireError('DISCONNECTED', 'Wire attach superseded by reconnect'));
       }
     }
-    let serverAttachId: string | undefined;
     const established = request(
       { kind: 'attach', id, topic },
       { signal: attemptAbort.signal }
-    ).then((value) => {
-      serverAttachId = typeof value === 'string' ? value : undefined;
-    });
+    ).then(() => {});
     established.then(
       () => {
         if (attachments.get(topic) !== entry || entry.attempt !== attempt) return;
-        entry.serverAttachId = serverAttachId;
         entry.establishedSettled = true;
         entry.attemptAbort = null;
         if (notifyReattach) notifyReattached(entry);

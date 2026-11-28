@@ -337,7 +337,9 @@ describe('wire serve/connect', () => {
     expect(errors).toEqual([{ code: 'DISCONNECTED', retrying: true }]);
     expect(updates).toHaveLength(1);
     detach();
-    expect(transport.sent).toContainEqual({ kind: 'detach', topic: 'live.topic' });
+    expect(transport.sent).toContainEqual(
+      expect.objectContaining({ kind: 'detach', topic: 'live.topic' })
+    );
   });
 
   it('terminates attachments on non-retryable reattach failures', async () => {

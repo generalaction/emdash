@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { Unsubscribe } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { LiveLogSource } from '../live/log/source';
@@ -7,6 +8,7 @@ import { connect } from './connect';
 import type { Controller } from './controller';
 import { isWireMessage, WireError, type WireMessage, type WireTransport } from './protocol';
 import { serve } from './serve';
+import { streamTransport } from './transports/stream';
 
 const topic = 'T';
 const u1 = { version: 1 } as unknown as LiveUpdate;
@@ -358,64 +360,128 @@ describe('topic attachment compatibility', () => {
     }
   });
 
-  it('keeps two connections on one transport sharing a topic attachment', async () => {
+  it('replaces an old server attachment and ignores its late detach', async () => {
     const h = harness();
-    const second = connect(h.pair.client, { callTimeoutMs: 0 });
-    const first: LiveUpdate[] = [];
-    const other: LiveUpdate[] = [];
-    await h.connection.attach(topic, (update) => first.push(update));
-    await second.attach(topic, (update) => other.push(update));
-    expect(h.subscriptions).toHaveLength(1);
-    h.subscriptions[0].push(u1);
-
-    expect(first).toEqual([u1]);
-    expect(other).toEqual([u1]);
-    second.dispose();
-    h.close();
-  });
-
-  it('drops a held frame stamped with a shared attachment id after one connection reopens', async () => {
-    const h = harness();
-    const second = connect(h.pair.client, { callTimeoutMs: 0 });
-    await h.connection.attach(topic, () => {});
-    const detachSecond = await second.attach(topic, () => {});
-    expect(h.subscriptions).toHaveLength(1);
-    h.pair.serverToClient.held = true;
-    h.subscriptions[0].push(u1);
-    detachSecond();
-    const updates: LiveUpdate[] = [];
-    const reopened = second.attach(topic, (update) => updates.push(update));
-    h.pair.serverToClient.flush();
-    await reopened;
-
-    expect(updates).toEqual([]);
-    second.dispose();
-    h.close();
-  });
-
-  it('drops a stale error after a shared attach was cancelled before its result arrived', async () => {
-    const h = harness();
-    const second = connect(h.pair.client, { callTimeoutMs: 0 });
-    await h.connection.attach(topic, () => {});
-    h.pair.serverToClient.held = true;
-    const controller = new AbortController();
-    const cancelled = second.attach(topic, () => {}, { signal: controller.signal });
+    const first = 'A1';
+    const second = 'A2';
+    h.pair.client.post({ kind: 'attach', id: first, topic });
     await vi.waitFor(() =>
-      expect(h.pair.serverToClient.queue.some((m) => m.kind === 'result' && m.ok)).toBe(true)
+      expect(h.pair.serverToClient.sent).toContainEqual(
+        expect.objectContaining({
+          kind: 'result',
+          id: first,
+          ok: true,
+        })
+      )
     );
-    h.subscriptions[0].onError(new WireError('HANDLER_ERROR', 'old'), { retrying: false });
-    controller.abort();
-    await cancelled.catch(() => {});
-    const updates: LiveUpdate[] = [];
-    const reopened = second.attach(topic, (update) => updates.push(update));
-    h.pair.serverToClient.flush();
-    await reopened;
+    h.pair.client.post({ kind: 'attach', id: second, topic });
     await vi.waitFor(() => expect(h.subscriptions).toHaveLength(2));
-    h.subscriptions[1].push(u2);
+    expect(h.subscriptions[0].active).toBe(false);
+    expect(h.subscriptions[1].active).toBe(true);
 
-    expect(updates).toEqual([u2]);
+    h.pair.client.post({ kind: 'attach', id: second, topic });
+    await vi.waitFor(() =>
+      expect(
+        h.pair.serverToClient.sent.filter((message) => message.kind === 'result')
+      ).toHaveLength(3)
+    );
+    expect(h.subscriptions).toHaveLength(2);
+
+    h.pair.client.post({ kind: 'detach', topic, attachId: first });
+    expect(h.subscriptions[1].active).toBe(true);
+    h.subscriptions[1].push(u2);
+    expect(h.pair.serverToClient.sent).toContainEqual({
+      kind: 'update',
+      topic,
+      attachId: second,
+      update: u2,
+    });
+    h.close();
+  });
+
+  it('accepts an unstamped detach from an old client', async () => {
+    const h = harness();
+    const detach = await h.connection.attach(topic, () => {});
+    const attachId = attachIdAt(h, 0);
+    detach();
+    expect(h.pair.clientToServer.sent).toContainEqual({ kind: 'detach', topic, attachId });
+
+    await h.connection.attach(topic, () => {});
+    h.pair.client.post({ kind: 'detach', topic });
+    expect(h.subscriptions[1].active).toBe(false);
+    h.close();
+  });
+
+  it('does not share a live topic between two connections on one transport', async () => {
+    const h = harness();
+    const second = connect(h.pair.client, { callTimeoutMs: 0 });
+    const firstUpdates: LiveUpdate[] = [];
+    const secondUpdates: LiveUpdate[] = [];
+    await h.connection.attach(topic, (update) => firstUpdates.push(update));
+    await second.attach(topic, (update) => secondUpdates.push(update));
+
+    h.subscriptions[1].push(u2);
+    expect(firstUpdates).toEqual([]);
+    expect(secondUpdates).toEqual([u2]);
+
     second.dispose();
     h.close();
+  });
+
+  it('round-trips stamped frames through streamTransport JSON framing', async () => {
+    class Input extends EventEmitter {
+      push(chunk: Uint8Array): void {
+        this.emit('data', chunk);
+      }
+    }
+    class Output {
+      readonly chunks: Uint8Array[] = [];
+
+      constructor(private readonly input: Input) {}
+      write(chunk: Uint8Array): void {
+        this.chunks.push(chunk);
+        this.input.push(chunk);
+      }
+    }
+
+    const clientInput = new Input();
+    const serverInput = new Input();
+    const clientOutput = new Output(serverInput);
+    const serverOutput = new Output(clientInput);
+    const clientTransport = streamTransport(clientInput, clientOutput);
+    const serverTransport = streamTransport(serverInput, serverOutput);
+    const source = {
+      snapshot: async () => ({}),
+      subscribe: async (push: (update: LiveUpdate) => void) => {
+        queueMicrotask(() => push(u1));
+        return () => {};
+      },
+    };
+    const controller = {
+      call: async () => 'ok',
+      acquireLive: () => ({ ready: async () => source, release: async () => {} }),
+    } as unknown as Controller;
+    const stop = serve(serverTransport, controller);
+    const connection = connect(clientTransport, { callTimeoutMs: 0 });
+    const updates: LiveUpdate[] = [];
+    try {
+      await connection.attach(topic, (update) => updates.push(update));
+      await vi.waitFor(() => expect(updates).toEqual([u1]));
+      const serverFrames = serverOutput.chunks.map((chunk) =>
+        JSON.parse(new TextDecoder().decode(chunk.subarray(5)))
+      );
+      expect(serverFrames).toContainEqual(
+        expect.objectContaining({ kind: 'update', topic, attachId: expect.any(String) })
+      );
+      expect(serverFrames.every((frame) => isWireMessage(frame))).toBe(true);
+      expect(isWireMessage({ kind: 'detach', topic, attachId: 'A1' })).toBe(true);
+      expect(isWireMessage({ kind: 'detach', topic, attachId: 1 })).toBe(false);
+    } finally {
+      connection.dispose();
+      stop();
+      clientTransport.close?.();
+      serverTransport.close?.();
+    }
   });
 
   it('re-attaches after disconnect and ignores frames from the old session', async () => {

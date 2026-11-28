@@ -40,6 +40,8 @@ export type WireAttachMessage = {
 export type WireDetachMessage = {
   kind: 'detach';
   topic: string;
+  /** Old clients omit this and retain topic-only detach semantics. */
+  attachId?: string;
 };
 
 export type WireCancelMessage = {
@@ -211,7 +213,10 @@ export function isWireMessage(value: unknown): value is WireMessage {
     case 'attach':
       return typeof message.id === 'string' && typeof message.topic === 'string';
     case 'detach':
-      return typeof message.topic === 'string';
+      return (
+        typeof message.topic === 'string' &&
+        (message.attachId === undefined || typeof message.attachId === 'string')
+      );
     case 'cancel':
       return typeof message.id === 'string';
     case 'result':

@@ -279,9 +279,16 @@ export function serve(
           if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
           const existing = attached.get(message.topic);
           if (existing) {
-            await existing.ready;
-            if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
-            return existing.attachId;
+            if (existing.attachId === message.id) {
+              await existing.ready;
+              if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
+              return undefined;
+            }
+            // Each connection owns one live attachment identity. Replacing a
+            // pending or established attachment prevents a late frame or
+            // detach from the previous identity from affecting the new one.
+            attached.delete(message.topic);
+            disposeAttachment(existing);
           }
           const lease = requireLiveLease(controller, message.topic);
           const attachment: ServerAttachment = {
@@ -358,13 +365,16 @@ export function serve(
             disposeAttachment(attachment);
             throw new WireError('CANCELLED', 'Wire attach cancelled');
           }
-          return attachment.attachId;
+          return undefined;
         });
         break;
       case 'detach':
         {
           const attachment = attached.get(message.topic);
-          if (attachment) {
+          if (
+            attachment &&
+            (message.attachId === undefined || message.attachId === attachment.attachId)
+          ) {
             attached.delete(message.topic);
             disposeAttachment(attachment);
           }
