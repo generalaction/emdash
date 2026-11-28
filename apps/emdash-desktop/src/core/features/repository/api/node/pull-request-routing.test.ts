@@ -37,6 +37,20 @@ describe('pullRequestRepositoryUrls', () => {
       )
     ).resolves.toEqual(['https://github.com/acme/app']);
   });
+
+  it('keeps fulfilled routes when another remote rejects', async () => {
+    const route = vi.fn(async (url: string | null | undefined) => {
+      if (url?.includes('github.com')) return routed('github', 'https://github.com/acme/app');
+      throw new Error('route failed');
+    });
+    await expect(
+      pullRequestRepositoryUrls(
+        route,
+        ['git@github.com:acme/app.git', 'https://git.example.com/acme/app'],
+        (integrationId) => integrationId === 'github'
+      )
+    ).resolves.toEqual(['https://github.com/acme/app']);
+  });
 });
 
 describe('resolvePullRequestIntegration', () => {
@@ -70,6 +84,27 @@ describe('resolvePullRequestIntegration', () => {
         'https://git.example.com/acme/app'
       )
     ).resolves.toMatchObject(err({ type: 'unsupported_provider', host: 'git.example.com' }));
+  });
+
+  it('reports account lookup failures with the affected integrations', async () => {
+    await expect(
+      resolvePullRequestIntegration(
+        async () =>
+          err({
+            type: 'account_lookup_failed',
+            host: 'git.example.com',
+            integrationIds: ['gitlab'],
+          }),
+        'https://git.example.com/acme/app'
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      error: {
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      },
+    });
   });
 });
 

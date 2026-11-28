@@ -18,6 +18,7 @@ import {
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
+import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { pullRequestErrorMessage } from '@core/services/pull-requests/api';
 import { getPullRequestsRuntimeClient } from '@core/services/pull-requests/api/client';
@@ -304,6 +305,12 @@ export const PullRequestsSectionBody = observer(function PullRequestsSectionBody
         <EmptyState
           label="Repository details unavailable"
           description="Provider repository data has not been observed for this Project yet."
+        />
+      ) : !providerRepositoryObservation.value.success &&
+        providerRepositoryObservation.value.error.type === 'account_lookup_failed' ? (
+        <EmptyState
+          label="Repository account lookup failed"
+          description={providerRepositoryErrorMessage(providerRepositoryObservation.value.error)}
         />
       ) : !repositoryUrl ? (
         <EmptyState

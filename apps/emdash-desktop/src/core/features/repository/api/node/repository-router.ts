@@ -23,6 +23,7 @@ export type RepositoryRouteError =
   | { type: 'invalid_remote' }
   | { type: 'no_integration_for_host'; host: string }
   | { type: 'ambiguous_host'; host: string; integrationIds: string[] }
+  | { type: 'account_lookup_failed'; host: string; integrationIds: string[] }
   | { type: 'host_unreachable'; host: string; reason: string }
   | { type: 'host_error'; host: string; reason: string };
 
@@ -64,7 +65,10 @@ export class RepositoryRouter {
     );
     if (owner) return ok({ integrationId: owner.metadata.integrationId, repository });
 
-    const connected = await this.integrationsWithAccountOn(host, plugins);
+    const { connected, failed } = await this.integrationsWithAccountOn(host, plugins);
+    if (failed.length > 0) {
+      return err({ type: 'account_lookup_failed', host, integrationIds: failed });
+    }
     if (connected.length > 1) {
       return err({ type: 'ambiguous_host', host, integrationIds: connected });
     }
@@ -83,26 +87,31 @@ export class RepositoryRouter {
   private async integrationsWithAccountOn(
     host: string,
     plugins: RepositoryPluginProvider[]
-  ): Promise<string[]> {
+  ): Promise<{ connected: string[]; failed: string[] }> {
     const matches = await Promise.all(
       plugins.map(async (plugin) => {
         const integrationId = plugin.metadata.integrationId;
-        // One provider's broken account store must not fail routing for every remote.
-        const accounts = await this.dependencies.listAccounts(integrationId).catch((error) => {
+        try {
+          const accounts = await this.dependencies.listAccounts(integrationId);
+          return accounts.some(
+            (account) =>
+              account.host !== undefined && normalizeRepositoryHost(account.host) === host
+          )
+            ? { connected: integrationId, failed: undefined }
+            : { connected: undefined, failed: undefined };
+        } catch (error) {
           log.warn('RepositoryRouter: failed to list accounts', {
             integrationId,
-            error: String(error),
+            errorName: error instanceof Error ? error.name.slice(0, 64) : typeof error,
           });
-          return [];
-        });
-        return accounts.some(
-          (account) => account.host !== undefined && normalizeRepositoryHost(account.host) === host
-        )
-          ? [integrationId]
-          : [];
+          return { connected: undefined, failed: integrationId };
+        }
       })
     );
-    return matches.flat();
+    return {
+      connected: matches.flatMap((match) => (match.connected ? [match.connected] : [])),
+      failed: matches.flatMap((match) => (match.failed ? [match.failed] : [])),
+    };
   }
 
   private async routeByProbe(
