@@ -51,6 +51,24 @@ describe('pullRequestRepositoryUrls', () => {
       )
     ).resolves.toEqual(['https://github.com/acme/app']);
   });
+
+  it('keeps a GitHub remote when a custom-host remote has an account lookup failure', async () => {
+    const route = vi.fn(async (url: string | null | undefined) => {
+      if (url?.includes('github.com')) return routed('github', 'https://github.com/acme/app');
+      return err({
+        type: 'account_lookup_failed' as const,
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      });
+    });
+    await expect(
+      pullRequestRepositoryUrls(
+        route,
+        ['https://github.com/acme/app.git', 'https://git.example.com/acme/app.git'],
+        (integrationId) => integrationId === 'github'
+      )
+    ).resolves.toEqual(['https://github.com/acme/app']);
+  });
 });
 
 describe('resolvePullRequestIntegration', () => {
