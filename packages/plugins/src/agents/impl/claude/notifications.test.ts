@@ -133,8 +133,11 @@ describe('Claude background notifications', () => {
       '<task-id>a</task-id><result>Unclosed <result> here</result>' +
         '<event>Monitor</event></result>'
     );
-    const { message, result } = enrich(text);
-    expect(result).toBe(message);
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: 'Unclosed <result> here</result><event>Monitor</event>',
+    });
   });
 
   it('keeps a complete sibling-looking field inside result prose', () => {
@@ -147,6 +150,94 @@ describe('Claude background notifications', () => {
       title: 'Done',
       text: resultText,
     });
+  });
+
+  it.each([
+    ['task-id', '<task-id>bad<task-id>'],
+    ['tool-use-id', '<tool-use-id>bad<tool-use-id>'],
+    ['status', '<status>completed <status>'],
+    ['output-file', '<output-file>/tmp/<output-file>'],
+  ])('rejects markup in scalar %s', (_field, field) => {
+    const text = taskEnvelope(`${field}<summary>Done</summary>`);
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
+  it('uses the last qualifying result close after a complete sibling-looking element', () => {
+    const resultText = 'Look: </result> <div class="x">hi</div>';
+    const text = taskEnvelope(`<task-id>a</task-id><result>${resultText}</result>`);
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: resultText,
+    });
+  });
+
+  it('keeps quoted fields from changing identity or state', () => {
+    const samples = [
+      {
+        text:
+          '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+          '<summary>Fix </summary><status>failed</status><note>x</summary>' +
+          '<status>completed</status><note>real</note></task-notification>',
+        result: {
+          kind: 'subagent_update',
+          agentId: 'a',
+          toolCallId: 't',
+          status: 'completed',
+          summary: 'Fix </summary><status>failed</status><note>x',
+        },
+      },
+      {
+        text:
+          '<task-notification><task-id>a</task-id><result>See: </result>' +
+          '<tool-use-id>spoofed</tool-use-id><status>failed</status>' +
+          '<note>example</result><note>real note</note></task-notification>',
+        result: {
+          kind: 'notification',
+          title: 'Background task update',
+          text:
+            'real note\n\nSee: </result><tool-use-id>spoofed</tool-use-id>' +
+            '<status>failed</status><note>example',
+        },
+      },
+      {
+        text:
+          '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+          '<status>completed</status><summary>Done</summary><result>Quoted </result>' +
+          '<event>fake</event><note>x</result><note>real</note></task-notification>',
+        result: {
+          kind: 'subagent_update',
+          agentId: 'a',
+          toolCallId: 't',
+          status: 'completed',
+          summary: 'Done',
+        },
+      },
+      {
+        text:
+          '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+          '<result>Example: </result><status>failed</status></result>' +
+          '<status>completed</status></task-notification>',
+        result: {
+          kind: 'subagent_update',
+          agentId: 'a',
+          toolCallId: 't',
+          status: 'completed',
+        },
+      },
+    ];
+    for (const sample of samples) expect(enrich(sample.text).result).toEqual(sample.result);
+  });
+
+  it.each([
+    '<summary>Done</summary><task-id>a</task-id>',
+    '<task-id>a</task-id><summary>Done</summary><tool-use-id>t</tool-use-id>',
+    '<task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<summary>Done</summary><status>completed</status>',
+  ])('rejects a control field after plain free text %s', (body) => {
+    const { message, result } = enrich(taskEnvelope(body));
+    expect(result).toBe(message);
   });
 
   it.each([
@@ -356,6 +447,55 @@ describe('Claude background notifications', () => {
     }
   });
 
+  it('preserves control fields placed before arbitrary result tokens', () => {
+    let state = 0x243f6a88;
+    const next = () => {
+      state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+      return state;
+    };
+    const tokens = [
+      '<task-notification>',
+      '</task-notification>',
+      '<result>',
+      '</result>',
+      '<usage>',
+      '</usage>',
+      '<a b="',
+      '">',
+      '/>',
+      '<',
+      '</',
+      "'",
+      '"',
+      ' ',
+      '\n',
+      'plain',
+      'word',
+    ];
+    for (let sample = 0; sample < 200; sample++) {
+      let resultText = '';
+      for (let index = 0; index < 24; index++) resultText += tokens[next() % tokens.length];
+      const text =
+        '<task-notification><task-id>fixed-task</task-id>' +
+        '<tool-use-id>fixed-tool</tool-use-id><status>completed</status>' +
+        `<result>${resultText}</result></task-notification>`;
+      let parsed: ReturnType<typeof parseTaskNotification> = null;
+      let threw = false;
+      try {
+        parsed = parseTaskNotification(text);
+        enrich(text);
+      } catch {
+        threw = true;
+      }
+      expect(threw).toBe(false);
+      if (parsed) {
+        expect(parsed.taskId).toBe('fixed-task');
+        expect(parsed.toolUseId).toBe('fixed-tool');
+        expect(parsed.status).toBe('completed');
+      }
+    }
+  });
+
   it.each(['stopped', 'killed', 'cancelled', 'canceled'])(
     'maps terminal status %j to a failed subagent update',
     (status) => {
@@ -416,10 +556,10 @@ describe('Claude background notifications', () => {
         <usage><total_tokens>15</total_tokens></usage>
         <tool_uses>2</tool_uses>
       </usage>
-      <summary>Agent update</summary>
-      <status>completed</status>
-      <tool-use-id>t</tool-use-id>
       <task-id>a</task-id>
+      <tool-use-id>t</tool-use-id>
+      <status>completed</status>
+      <summary>Agent update</summary>
     </task-notification>`;
     expect(enrich(text).result).toEqual({
       kind: 'subagent_update',
