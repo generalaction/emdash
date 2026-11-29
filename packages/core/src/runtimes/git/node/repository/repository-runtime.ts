@@ -43,6 +43,8 @@ export class GitRepositoryRuntime {
       {
         mutations: {
           addRemote: (context) => this.run(context.key, (resource) => resource.addRemote(context)),
+          removeRemote: (context) =>
+            this.run(context.key, (resource) => resource.removeRemote(context)),
         },
       }
     );

@@ -95,13 +95,13 @@ export class RepositoryResource {
     const result = await this.execute(() =>
       this.commands.addRemote(context.input.name, context.input.url)
     );
-    if (result.success) {
-      this.invalidate('refs');
-      await context.observed(
-        'remotes',
-        this.states.remotes.refresh({ mutationIds: [context.mutationId] })
-      );
-    }
+    if (result.success) await this.observeRemotesChanged(context);
+    return result;
+  }
+
+  async removeRemote(context: RepositoryMutationContext<'removeRemote'>) {
+    const result = await this.execute(() => this.commands.removeRemote(context.input.name));
+    if (result.success) await this.observeRemotesChanged(context);
     return result;
   }
 
@@ -165,6 +165,17 @@ export class RepositoryResource {
     await this.lane.drain();
     await this.statesScope.dispose();
     this.checkouts.clear();
+  }
+
+  /** Resolves once the remote list read after the mutation has been published. */
+  private async observeRemotesChanged(
+    context: RepositoryMutationContext<'addRemote' | 'removeRemote'>
+  ): Promise<void> {
+    this.invalidate('refs');
+    await context.observed(
+      'remotes',
+      this.states.remotes.refresh({ mutationIds: [context.mutationId] })
+    );
   }
 
   private refsChanged(): void {

@@ -389,6 +389,66 @@ describe('GitRepositoryStore', () => {
       store.dispose();
     });
   });
+
+  describe('when rereading the remotes fails after the mutation committed', () => {
+    it.each(['addRemote', 'removeRemote'] as const)('%s still reports success', async (name) => {
+      const store = await startStore();
+      const model = store['model'];
+      if (!model) throw new Error('repository model is not bound');
+      vi.spyOn(model.mutations, name).mockImplementation(async () => ({
+        result: ok({ data: undefined, cursors: [], settled: false }),
+        settled: Promise.resolve(),
+      }));
+      vi.spyOn(model.states.remotes, 'refresh').mockRejectedValue(new Error('disconnected'));
+
+      const result =
+        name === 'addRemote'
+          ? await store.addRemote(origin.name, origin.url)
+          : await store.removeRemote(origin.name);
+
+      expect(result.success).toBe(true);
+      expect(model.states.remotes.refresh).toHaveBeenCalledTimes(1);
+      store.dispose();
+    });
+  });
+
+  describe('removing a remote', () => {
+    it('leaves no remote behind once removeRemote resolves', async () => {
+      const store = await startStore();
+      await store.addRemote(origin.name, origin.url);
+      expect(store.remotes.map(({ name }) => name)).toEqual(['origin']);
+
+      const removed = await store.removeRemote(origin.name);
+
+      expect(removed.success).toBe(true);
+      // The changes panel offers "Add Remote" exactly when this list is empty.
+      expect(store.remotes).toEqual([]);
+      expect(store.baseRemote).toBeNull();
+      store.dispose();
+    });
+
+    it('rereads the remotes when the replica did not settle on the removal', async () => {
+      remotesState.set({ remotes: [origin] });
+      const store = await startStore();
+      const model = store['model'];
+      if (!model) throw new Error('repository model is not bound');
+      vi.spyOn(model.mutations, 'removeRemote').mockImplementation(async () => ({
+        result: ok({ data: undefined, cursors: [], settled: false }),
+        settled: Promise.resolve(),
+      }));
+      const refreshRemotes = model.states.remotes.refresh.bind(model.states.remotes);
+      vi.spyOn(model.states.remotes, 'refresh').mockImplementation(async () => {
+        remotesState.set({ remotes: [] });
+        await refreshRemotes();
+      });
+
+      const removed = await store.removeRemote(origin.name);
+
+      expect(removed.success).toBe(true);
+      expect(store.remotes).toEqual([]);
+      store.dispose();
+    });
+  });
 });
 
 function createSourceControlWire() {
@@ -410,6 +470,16 @@ function createSourceControlWire() {
               )
             );
           });
+          await context.observed('remotes', revision);
+          return ok(undefined);
+        },
+        removeRemote: async (context) => {
+          const revision = remotesState.update(
+            (previous) => ({
+              remotes: previous.remotes.filter(({ name }) => name !== context.input.name),
+            }),
+            { mutationIds: [context.mutationId] }
+          );
           await context.observed('remotes', revision);
           return ok(undefined);
         },
