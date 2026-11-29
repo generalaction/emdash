@@ -245,6 +245,49 @@ describe('GitRepository', () => {
     }
   });
 
+  it('removes only the named remote', async () => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      await repository.addRemote('origin', 'https://example.com/repo.git');
+      await repository.addRemote('upstream', 'https://example.com/upstream.git');
+
+      await expect(repository.removeRemote('origin')).resolves.toMatchObject({ success: true });
+      expect((await repository.getRemotes()).remotes).toEqual([
+        { name: 'upstream', url: 'https://example.com/upstream.git' },
+      ]);
+      await expect(
+        repository.addRemote('origin', 'https://example.com/other.git')
+      ).resolves.toMatchObject({ success: true });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('reports a missing remote as a command failure', async () => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      await expect(repository.removeRemote('origin')).resolves.toMatchObject({
+        success: false,
+        error: { type: 'git_error', message: expect.stringContaining('origin') },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects an option-like remote name before removing anything', async () => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      await repository.addRemote('origin', 'https://example.com/repo.git');
+      await expect(repository.removeRemote('-origin')).rejects.toThrow(
+        "Invalid git revision: unsafe revision '-origin'"
+      );
+      expect((await repository.getRemotes()).remotes).toHaveLength(1);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each([
     ['-origin', 'https://example.com/repo.git'],
     ['origin', '-https://example.com/repo.git'],

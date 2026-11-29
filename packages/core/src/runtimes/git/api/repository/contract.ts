@@ -34,6 +34,11 @@ export const gitRepositoryContract = defineContract({
         data: z.void(),
         error: gitCommandErrorSchema,
       }),
+      removeRemote: mutation({
+        input: z.object({ name: safeGitRevisionSchema }),
+        data: z.void(),
+        error: gitCommandErrorSchema,
+      }),
     },
   }),
 

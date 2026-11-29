@@ -1,3 +1,4 @@
+import { reaction } from 'mobx';
 import { act, forwardRef, useImperativeHandle, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -98,16 +99,21 @@ describe('TerminalPtyContent focus across a session re-attach (#3452)', () => {
 
   /** The production re-attach after a Host generation change: ready -> connecting -> ready. */
   async function reattach(): Promise<void> {
+    const before = terminalInput();
     const statuses: string[] = [];
-    const remounted = new MutationObserver(() => statuses.push(terminalInput() ? 'on' : 'off'));
-    remounted.observe(host, { childList: true, subtree: true });
+    const stop = reaction(
+      () => session.status,
+      (status) => statuses.push(status)
+    );
     await act(async () => {
       await session.refreshAttachment();
     });
     await settle();
-    remounted.disconnect();
-    // The terminal really was unmounted and mounted again.
-    expect(statuses).toContain('off');
+    stop();
+    // The session really re-attached, and its terminal stayed mounted throughout so keys typed
+    // meanwhile are held (#3459).
+    expect(statuses).toEqual(['connecting', 'ready']);
+    expect(terminalInput()).toBe(before);
   }
 
   it('returns focus to the terminal after it is remounted', async () => {

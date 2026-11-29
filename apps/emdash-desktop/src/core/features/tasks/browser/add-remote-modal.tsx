@@ -11,7 +11,7 @@ import {
 } from '@emdash/ui/react/primitives';
 import { Github, Gitlab } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getGithubClient } from '@core/features/github/api/browser/client';
 import { useProjectAccount } from '@core/features/integrations/api/browser/use-project-account';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
@@ -25,18 +25,20 @@ import {
   getGitCheckoutStore,
   getGitRepositoryStore,
 } from '@core/features/source-control/api/browser/stores/source-control-selectors';
-import {
-  formatFetchErrorDetail,
-  formatPushErrorDetail,
-} from '@core/features/source-control/api/git-error-messages';
 import { useModalController, useOpenModal } from '@core/manifests/browser/modal-api';
 import { DEFAULT_REMOTE_NAME } from '@core/primitives/git/api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
+import { useCloseGuard } from '@core/primitives/modals/react/use-close-guard';
 import type {
   ProviderAccountRef,
   ProviderAccountSummary,
 } from '@core/primitives/provider-accounts/api';
+import {
+  ensureForgeRepository,
+  linkRemoteAndPublish,
+  type CreatedForgeRepository,
+} from './add-remote-flow';
 
 export type AddRemoteModalArgs = {
   projectId: string;
@@ -69,7 +71,22 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   const [url, setUrl] = useState('');
   const [accountOverride, setAccountOverride] = useState<ProviderAccountSummary | null>(null);
   const [isSavingAccount, setIsSavingAccount] = useState(false);
+  // The forge repository this modal created, if a later step failed: a retry reuses it.
+  const [createdRepository, setCreatedRepository] = useState<CreatedForgeRepository | null>(null);
   const accountSaveInFlight = useRef(false);
+  // React state commits too late to stop a second click or Enter in the same tick.
+  const submitInFlight = useRef(false);
+  // Set once the remote was linked and kept but the publish was rejected: the only
+  // remaining action is Done, since another attempt would fail on the existing remote.
+  const [linkedWithoutPublish, setLinkedWithoutPublish] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useCloseGuard(isSubmitting);
 
   const resolvedAccount = useProjectAccount(projectId, provider, {
     repository: { kind: 'project' },
@@ -133,13 +150,17 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   const isValid = tab === 'create' ? canSubmitCreateRepository : url.trim().length > 0;
 
   const handleSubmit = async () => {
-    if (!isValid || isSubmitting || accountSaveInFlight.current) return;
+    if (!isValid || submitInFlight.current || accountSaveInFlight.current) return;
+    submitInFlight.current = true;
     setIsSubmitting(true);
     setError(null);
 
     try {
+      if (!repositoryStore) throw new Error('Git repository is unavailable');
+      if (!checkoutStore) throw new Error('Git checkout is unavailable');
       const credentialAccount: ProviderAccountRef | undefined =
         tab === 'create' && accountId ? { providerId: provider, accountId } : undefined;
+      let remoteUrl = url.trim();
       if (tab === 'create') {
         if (!accountId) return;
         if (!owner) {
@@ -147,88 +168,71 @@ export const AddRemoteModal = observer(function AddRemoteModal({
           return;
         }
 
-        const result =
-          provider === 'gitlab'
-            ? await (
-                await getRepositoryClient()
-              ).gitLabCreate({
-                name: repositoryName.trim(),
-                owner: owner.value,
-                isPrivate: visibility === 'private',
-                accountId,
-                initializeWithReadme: false,
-              })
-            : await (
-                await getGithubClient()
-              ).createRepository({
-                name: repositoryName.trim(),
-                owner: owner.value,
-                isPrivate: visibility === 'private',
-                accountId,
-                initializeWithReadme: false,
-              });
-
-        if (!result.success) {
-          setError(result.error ?? 'Failed to create repository');
+        const ensured = await ensureForgeRepository(
+          createdRepository,
+          {
+            provider,
+            accountId,
+            owner: owner.value,
+            name: repositoryName.trim(),
+            isPrivate: visibility === 'private',
+          },
+          async (request) => {
+            const input = {
+              name: request.name,
+              owner: request.owner,
+              isPrivate: request.isPrivate,
+              accountId: request.accountId,
+              initializeWithReadme: false,
+            };
+            const result =
+              request.provider === 'gitlab'
+                ? await (await getRepositoryClient()).gitLabCreate(input)
+                : await (await getGithubClient()).createRepository(input);
+            if (!result.success) {
+              return { success: false, error: result.error ?? 'Failed to create repository' };
+            }
+            return {
+              success: true,
+              url:
+                request.provider === 'gitlab' && 'cloneUrl' in result
+                  ? result.cloneUrl
+                  : 'repoUrl' in result
+                    ? result.repoUrl
+                    : undefined,
+            };
+          }
+        );
+        if (!ensured.success) {
+          setError(ensured.error);
           return;
         }
-
-        const repositoryUrl =
-          provider === 'gitlab' && 'cloneUrl' in result
-            ? result.cloneUrl
-            : 'repoUrl' in result
-              ? result.repoUrl
-              : undefined;
-        if (typeof repositoryUrl !== 'string' || !repositoryUrl) {
-          setError('Created repository did not include a remote URL');
-          return;
-        }
-
-        if (!repositoryStore) throw new Error('Git repository is unavailable');
-        const addRemoteResult = await repositoryStore.addRemote(selectedRemote, repositoryUrl);
-
-        if (!addRemoteResult.success) {
-          setError(toErrorMessage(addRemoteResult.error, 'Failed to add remote'));
-          return;
-        }
-      } else {
-        if (!repositoryStore) throw new Error('Git repository is unavailable');
-        const addRemoteResult = await repositoryStore.addRemote(selectedRemote, url.trim());
-
-        if (!addRemoteResult.success) {
-          setError(toErrorMessage(addRemoteResult.error, 'Failed to add remote'));
-          return;
-        }
+        setCreatedRepository(ensured.repository);
+        remoteUrl = ensured.repository.url;
       }
 
-      if (!repositoryStore) throw new Error('Git repository is unavailable');
-      const fetchResult = await repositoryStore.fetchRemote(credentialAccount);
-      if (!fetchResult.success) {
-        setError(`Failed to fetch remote: ${formatFetchErrorDetail(fetchResult.error)}`);
+      const linked = await linkRemoteAndPublish({
+        repository: repositoryStore,
+        checkout: checkoutStore,
+        remoteName: selectedRemote,
+        url: remoteUrl,
+        credentialAccount,
+        isActive: () => mounted.current,
+      });
+      if (!linked.success) {
+        if (linked.linked) setLinkedWithoutPublish(true);
+        setError(
+          tab === 'create' && !linked.remoteKept
+            ? `${linked.error} The repository ${remoteUrl} was created; trying again reuses it.`
+            : linked.error
+        );
         return;
       }
-
-      if (!checkoutStore) throw new Error('Git checkout is unavailable');
-      const publishResult = await checkoutStore.publishCurrentBranch(credentialAccount);
-      if (!publishResult.success) {
-        if (publishResult.error.type === 'rejected') {
-          repositoryStore?.refreshLocal();
-          repositoryStore?.refreshRemote();
-          setError(
-            'Remote already has commits. Linking succeeded, but integrating histories must be resolved manually.'
-          );
-          return;
-        }
-        setError(`Failed to publish branch: ${formatPushErrorDetail(publishResult.error)}`);
-        return;
-      }
-
-      repositoryStore?.refreshLocal();
-      repositoryStore?.refreshRemote();
       complete();
     } catch (e) {
       setError(toErrorMessage(e, 'An error occurred'));
     } finally {
+      submitInFlight.current = false;
       setIsSubmitting(false);
     }
   };
@@ -242,13 +246,23 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       }
       footer={
         <Dialog.Footer>
-          <ConfirmButton
-            variant="primary"
-            onClick={() => void handleSubmit()}
-            disabled={!isValid || isSubmitting || isSavingAccount}
-          >
-            {isSubmitting ? 'Adding...' : tab === 'create' ? 'Create & Publish' : 'Link & Publish'}
-          </ConfirmButton>
+          {linkedWithoutPublish ? (
+            <ConfirmButton variant="primary" onClick={() => complete()}>
+              Done
+            </ConfirmButton>
+          ) : (
+            <ConfirmButton
+              variant="primary"
+              onClick={() => void handleSubmit()}
+              disabled={!isValid || isSubmitting || isSavingAccount}
+            >
+              {isSubmitting
+                ? 'Adding...'
+                : tab === 'create'
+                  ? 'Create & Publish'
+                  : 'Link & Publish'}
+            </ConfirmButton>
+          )}
         </Dialog.Footer>
       }
     >

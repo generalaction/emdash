@@ -65,6 +65,9 @@ export class SshService implements SshServiceContract {
                   row: await this.loadConnectionRow(id),
                 });
               } catch (cause) {
+                // Keep a failure that already says what is wrong, such as an unreadable
+                // known_hosts file, rather than hiding it behind the generic message.
+                if (cause instanceof SshConnectionFailure) throw cause;
                 throw new SshConnectionFailure(
                   'configuration',
                   'Could not resolve SSH configuration',

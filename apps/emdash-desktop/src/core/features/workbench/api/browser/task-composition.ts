@@ -499,20 +499,33 @@ export class TaskComposition {
 
   async openNewTerminal(shell?: TerminalShellId): Promise<string | undefined> {
     this.chrome.commands.openTerminalDrawer();
-    const terminalId = await this.createDefaultTerminal(shell);
+    const id = crypto.randomUUID();
+    const created = this.createDefaultTerminal(shell, id);
+    // The terminal exists locally as soon as creation starts: show it right away so keys typed
+    // while the Host creates and starts it are held by its pane rather than lost (#3459). A failed
+    // creation removes it again, and the tab selection falls back.
+    if (this._terminals.terminals.has(id)) this.showTerminal(id);
+    const terminalId = await created;
     if (!terminalId) return undefined;
+    this.showTerminal(terminalId);
+    return terminalId;
+  }
+
+  private showTerminal(terminalId: string): void {
     runInAction(() => {
       this.terminalTabs.setActiveTab(terminalId);
       this.setTerminalDrawerActiveItem({ kind: 'terminal', id: terminalId });
     });
-    return terminalId;
   }
 
-  private async createDefaultTerminal(shell?: TerminalShellId): Promise<string | undefined> {
+  private async createDefaultTerminal(
+    shell: TerminalShellId | undefined,
+    id: string
+  ): Promise<string | undefined> {
     if (this._isCreatingTerminal) return undefined;
     this._isCreatingTerminal = true;
     try {
-      return (await this._terminals.createDefaultTerminal(shell))?.id;
+      return (await this._terminals.createDefaultTerminal(shell, id))?.id;
     } catch (error) {
       log.error('Failed to create terminal:', error);
       return undefined;

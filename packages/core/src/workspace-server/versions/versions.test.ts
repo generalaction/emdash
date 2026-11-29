@@ -80,10 +80,10 @@ describe('negotiateProtocol', () => {
 
     it('rejects the previous protocol major with upgrade-client', () => {
       expect(PROTOCOL_VERSION).toBe('13.0.0');
-      expect(negotiateProtocol('12.2.0')).toEqual({
+      expect(negotiateProtocol('12.3.0')).toEqual({
         compatible: false,
         action: 'upgrade-client',
-        clientProtocolVersion: '12.2.0',
+        clientProtocolVersion: '12.3.0',
         serverProtocolVersion: PROTOCOL_VERSION,
       });
     });

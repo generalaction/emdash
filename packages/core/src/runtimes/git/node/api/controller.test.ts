@@ -517,6 +517,41 @@ describe('createGitController', () => {
     }
   });
 
+  it('settles a removed remote so the remote list is empty when removeRemote resolves', async () => {
+    const { repo, remote } = await makeRepoAndBareRemote();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher() });
+    const { client: git, dispose } = makeClient(runtime);
+
+    try {
+      const repository = repositorySelector(repo);
+      const remotes = git.repository.model.state(repository, 'remotes');
+      unwrap(
+        await git.repository.model.mutate('addRemote', {
+          key: repository,
+          input: { name: 'origin', url: remote },
+        })
+      );
+      expect((await remotes.snapshot()).data.remotes.map(({ name }) => name)).toEqual(['origin']);
+
+      const removed = await git.repository.model.mutate('removeRemote', {
+        key: repository,
+        input: { name: 'origin' },
+      });
+      expect(unwrap(removed).cursors).toContainEqual(
+        expect.objectContaining({ model: gitContract.repository.model.states.remotes.id })
+      );
+      expect((await remotes.snapshot()).data.remotes).toEqual([]);
+      await expect(execFileAsync('git', ['remote'], { cwd: repo })).resolves.toMatchObject({
+        stdout: '',
+      });
+    } finally {
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
+      await rm(remote, { recursive: true, force: true });
+    }
+  });
+
   it('fails checkout jobs fast when the selector cannot be resolved', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
     const { client: git, dispose } = makeClient(runtime);

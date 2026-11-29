@@ -373,7 +373,9 @@ export class GitCheckoutStore {
       }
     );
     if (result.success) {
-      await model.states.head.refresh();
+      // The push went through. A failed reread of the head does not undo it, so it must
+      // not turn the success into a failure; the live model catches up on its own.
+      await model.states.head.refresh().catch(() => undefined);
       this.refreshPullRequestsAfterPush(pushedHead);
     }
     return result;

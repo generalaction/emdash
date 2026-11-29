@@ -184,6 +184,20 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('reports a successful publish as success when rereading the head fails', async () => {
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'main');
+    const model = store['model'];
+    if (!model) throw new Error('checkout model is not bound');
+    vi.spyOn(model.states.head, 'refresh').mockRejectedValueOnce(new Error('disconnected'));
+
+    await expect(store.publishCurrentBranch()).resolves.toMatchObject({ success: true });
+    expect(mocks.pushRun).toHaveBeenCalledOnce();
+    expect(model.states.head.refresh).toHaveBeenCalledOnce();
+    store.dispose();
+  });
+
   it('passes an action-selected account to the publish job', async () => {
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
     store.start();

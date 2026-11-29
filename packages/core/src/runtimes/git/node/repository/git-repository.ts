@@ -72,6 +72,11 @@ export class GitRepository {
     return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url]));
   }
 
+  async removeRemote(name: string): Promise<Result<void, GitCommandError>> {
+    assertSafeRevision(name);
+    return this.commandMutation(() => this.exec.exec(['remote', 'remove', name]));
+  }
+
   /**
    * Freshen remote-tracking refs. Same hygiene as the workspace-registry fetches
    * (spec: git concurrency model): nothing reads FETCH_HEAD, which costs a line per
