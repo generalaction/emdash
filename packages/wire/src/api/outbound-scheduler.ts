@@ -68,6 +68,9 @@ type QueuedFrame = {
   queuedAt: number;
 };
 
+/** Takes the place of a frame once it is written, so its bytes are not kept alive. */
+const SENT: QueuedFrame = { bytes: new Uint8Array(0), droppable: false, queuedAt: 0 };
+
 type Lane = {
   key: string;
   frames: QueuedFrame[];
@@ -237,6 +240,7 @@ export function createOutboundScheduler(
           }
           if (frame.bytes.byteLength > lane.deficit) break;
           lane.deficit -= frame.bytes.byteLength;
+          lane.frames[lane.head] = SENT;
           lane.head += 1;
           lane.bytes -= frame.bytes.byteLength;
           queuedFrames -= 1;
@@ -257,7 +261,7 @@ export function createOutboundScheduler(
           ring.splice(next, 1);
           forgetIfIdle(lane);
         } else {
-          if (lane.head > 1024 && lane.head * 2 > lane.frames.length) {
+          if (lane.head > 64 && lane.head * 2 > lane.frames.length) {
             lane.frames = lane.frames.slice(lane.head);
             lane.head = 0;
           }
