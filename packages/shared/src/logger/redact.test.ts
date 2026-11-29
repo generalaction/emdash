@@ -679,6 +679,56 @@ describe('quoted values after line breaks', () => {
     expect(redactSecrets(input)).toBe(input);
   });
 
+  it('keeps the stack trace of an error message that ends in a key', () => {
+    const trace = [
+      'Error: token:',
+      '    at foo (x.ts:1:1)',
+      '    at async bar (/app/y.js:20:5)',
+      '    at new Baz (z.ts:3:9)',
+      '    at x.ts:4:2',
+    ].join('\n');
+    const prefixed = [
+      'remote: password:',
+      'remote:     at foo (x.ts:1:1)',
+      'remote:     at bar (y.ts:2:2)',
+    ].join('\n');
+    for (const input of [trace, prefixed]) {
+      expect(redactSecrets(input)).toBe(input);
+      expect(redactAll(JSON.stringify({ msg: input }))).toBe(JSON.stringify({ msg: input }));
+    }
+  });
+
+  // Generated: key lines, line prefixes, and V8 frame forms; no frame is ever taken as the value.
+  const frameKeys = ['Error: token:', 'password:', 'Authorization:', 'X-Api-Token:'];
+  const framePrefixes = ['', 'remote: ', 'npm ERR! '];
+  const frames = [
+    'at foo (x.ts:1:1)',
+    'at async bar (/app/y.js:20:5)',
+    'at new Baz (z.ts:3:9)',
+    'at x.ts:4:2',
+    'at Object.<anonymous> (/app/x.js:1:1)',
+    'at node:internal/main:10:3',
+    'at <anonymous>',
+  ];
+  it.each(
+    frameKeys.flatMap((key) =>
+      framePrefixes.flatMap((prefix) =>
+        frames.map((frame) => `${prefix}${key}\n${prefix}    ${frame}`)
+      )
+    )
+  )('keeps a stack frame after a key line: %j', (input) => {
+    expect(redactSecrets(input)).toBe(input);
+    expect(redactAll(JSON.stringify({ msg: input }))).toBe(JSON.stringify({ msg: input }));
+  });
+
+  it('still redacts a value that only starts with "at", and a value after a key without a frame', () => {
+    expect(redactSecrets('password:\n  at least eight characters')).toBe('password:\n  [REDACTED]');
+    expect(redactSecrets('password:\n  at foo x.ts:1:1')).toBe('password:\n  [REDACTED]');
+    expect(redactSecrets('Error: token:\n    FAKE_SECRET_VALUE\n    at foo (x.ts:1:1)')).toBe(
+      'Error: token:\n    [REDACTED]\n    at foo (x.ts:1:1)'
+    );
+  });
+
   it('keeps prose after a key line that ends in a scheme word', () => {
     expect(redactSecrets('Authorization: Bearer\nnext line of prose')).toBe(
       'Authorization: [REDACTED]\nnext line of prose'
@@ -775,6 +825,8 @@ describe('redaction time on adversarial input', () => {
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
     ['repeated keys with empty values', 'password:\n'],
+    ['repeated keys followed by stack frames', 'Error: token:\n    at foo (x.ts:1:1)\n'],
+    ['a long stack-frame location', 'a', 'password:\n    at foo (', ':1:1)'],
     ['a lone next-line value followed by blanks and text', ' ', 'password:\nhunter2', 'x'],
     ['long shared line prefixes', 'a', 'password:\n', ' x'],
     ['repeated keys behind a shared prefix', 'npm ERR! password:\nnpm ERR! '],

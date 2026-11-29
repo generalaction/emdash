@@ -492,6 +492,18 @@ function sharedLinePrefix(keyText: string, value: string, at: number): number {
   return 0;
 }
 
+/**
+ * A whole line that is a JavaScript (V8) stack frame: `at name (file:line:col)`, `at file:line:col`,
+ * `at async name (…)`, `at new Name (…)`, or a `native`, `<anonymous>`, or `index N` location. An
+ * error message ending in a key-like word (`Error: token:`) is followed by its stack, which must
+ * stay readable; any other line starting with "at" is still a value.
+ */
+const STACK_FRAME_LOCATION = String.raw`(?:[^\s()]+:\d+:\d+|native|<anonymous>|index \d+)`;
+const STACK_FRAME_AT = new RegExp(
+  String.raw`at (?:async )?(?:new )?(?:[^\s()]+(?: \[as [^\]\s]+\])? \((?:${unrolledPlus(String.raw`[^()\r\n\\]`, String.raw`\\(?![\\nr])`)}:\d+:\d+|native|<anonymous>|index \d+)\)|${STACK_FRAME_LOCATION})[ \t]*(?=\r|\n|\\+[nr]|\\*"(?:${JSON_STRING_END})|$)`,
+  'y'
+);
+
 function matchAt(pattern: RegExp, value: string, index: number): string | null {
   pattern.lastIndex = index;
   const match = pattern.exec(value);
@@ -506,7 +518,7 @@ function matchAt(pattern: RegExp, value: string, index: number): string | null {
  * quoted or unquoted scalar there is redacted, or a credential header's whole value; if it is not
  * indented, it counts only when that one scalar is all it holds, so prose after a key such as
  * "Missing token:" is kept. The separator may also start the next line. A line that is itself a
- * key (`username: x`) or is not immediately next is never consumed. Each candidate looks at its own
+ * key (`username: x`), a stack frame, or not immediately next is never consumed. Each candidate looks at its own
  * two lines only.
  */
 function redactNextLineValues(value: string): string {
@@ -539,7 +551,12 @@ function redactNextLineValues(value: string): string {
       separated = true;
       if (lineBreakLength(value, at) === 0) break;
     }
-    if (!separated || lineBreakLength(value, at) > 0 || matchAt(KEY_LIKE_AT, value, at) !== null) {
+    if (
+      !separated ||
+      lineBreakLength(value, at) > 0 ||
+      matchAt(KEY_LIKE_AT, value, at) !== null ||
+      matchAt(STACK_FRAME_AT, value, at) !== null
+    ) {
       continue;
     }
     // An indented line gives its whole value (a quoted value keeps its quotes); an unindented
