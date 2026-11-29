@@ -56,7 +56,8 @@ async function settleIo(rounds = 4): Promise<void> {
  * - no update, gap or error of a detached attachment is written;
  * - nothing is written after dispose;
  * - a log lane's queued updates never exceed the size bound;
- * - every result posted before dispose is written exactly once.
+ * - every result posted before dispose is written exactly once;
+ * - every non-retrying topic-error is written, unless the connection ends first.
  */
 describe('seeded interleavings: createOutboundScheduler', () => {
   it('keeps every invariant across 3,000 seeds', () => {
@@ -80,6 +81,9 @@ describe('seeded interleavings: createOutboundScheduler', () => {
       const lanesByIndex = new Map<number, string>();
       const postedOrdered: number[] = [];
       const postedResults: string[] = [];
+      /** Non-retrying errors: always written unless the connection ends first. */
+      const postedEnds: string[] = [];
+      const writtenEnds: string[] = [];
       const writtenOrdered: number[] = [];
       const writtenResults: string[] = [];
       const lastIndexByLane = new Map<string, number>();
@@ -101,6 +105,8 @@ describe('seeded interleavings: createOutboundScheduler', () => {
           const message = JSON.parse(decoder.decode(frame)) as WireMessage;
           if (disposed) fail(`${message.kind} written after dispose`);
           if (message.kind === 'result') writtenResults.push(message.id);
+          const ends = message.kind === 'topic-error' && !message.retrying;
+          if (ends) writtenEnds.push(message.error.message);
           const index = indexOf(message);
           const lane =
             index === undefined ? (message as { topic: string }).topic : lanesByIndex.get(index)!;
@@ -109,7 +115,7 @@ describe('seeded interleavings: createOutboundScheduler', () => {
           } else {
             const scoped = message.kind !== 'result';
             const attachId = (message as { attachId?: string }).attachId;
-            if (scoped && attachId && detached.get(lane)!.has(attachId)) {
+            if (scoped && !ends && attachId && detached.get(lane)!.has(attachId)) {
               fail(`${message.kind} of detached ${lane}@${attachId} written`);
             }
             if (index !== undefined) {
@@ -222,18 +228,26 @@ describe('seeded interleavings: createOutboundScheduler', () => {
           if (!disposed) postedResults.push(`r${index}`);
           scheduler.send({ kind: 'result', id: `r${index}`, ok: true, value: index }, lane);
         } else if (roll < 0.92) {
-          // A source error for the current attachment: scoped to it.
+          // A source error for the current attachment. A retrying one is scoped to it; a
+          // non-retrying one ends it, and serve() detaches right after posting it.
           lanesByIndex.set(index, lane);
+          const retrying = rng() < 0.6;
+          if (!retrying && !disposed) postedEnds.push(String(index));
           scheduler.send(
             {
               kind: 'topic-error',
               topic: lane,
               attachId,
               error: { code: 'HANDLER_ERROR', message: String(index) },
-              retrying: true,
+              retrying,
             },
             lane
           );
+          if (!retrying) {
+            scheduler.discard(lane);
+            detached.get(lane)!.add(attachId);
+            attach.set(lane, attach.get(lane)! + 1);
+          }
         } else {
           // Detach, then re-attach with a new attach id.
           scheduler.discard(lane);
@@ -259,6 +273,14 @@ describe('seeded interleavings: createOutboundScheduler', () => {
         fail(
           `ordered frames left as [${writtenOrdered.join(',')}], posted [${expected.join(',')}]`
         );
+      }
+      // Every non-retrying error exactly once (unless the connection ended first).
+      if (new Set(writtenEnds).size !== writtenEnds.length)
+        fail('an ending error was written twice');
+      if (!disposed) {
+        for (const id of postedEnds) {
+          if (!writtenEnds.includes(id)) fail(`ending error ${id} was never written`);
+        }
       }
       // Every result exactly once (unless the queue was disposed first).
       if (new Set(writtenResults).size !== writtenResults.length)

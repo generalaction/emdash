@@ -535,4 +535,53 @@ describe('serve over a stream with backpressure', () => {
     connection.dispose();
     stop();
   });
+
+  it('a non-retrying error on a backed-up log is delivered once; its queued updates are not (review)', async () => {
+    const log = new LiveLogSource({ generation: 1 });
+    let fail: ((error: unknown, context: { retrying: boolean }) => void) | undefined;
+    const source: LiveSource = {
+      snapshot: () => log.snapshot(),
+      subscribe: (cb, options) => {
+        fail = options?.onError;
+        return log.subscribe(cb);
+      },
+    };
+    const controller: Controller = {
+      call: async () => undefined,
+      resolveLive: () => source,
+      acquireLive: () => ({ ready: async () => source, release: async () => {} }),
+      liveTopicKind: () => 'liveLog',
+    };
+    const serverToClient = link(64, () => 0);
+    const serverInput = new EventEmitter();
+    const stop = serve(streamTransport(serverInput as never, serverToClient.output), controller);
+    const connection = connect(
+      streamTransport(serverToClient.clientInput as never, {
+        write(chunk: string | Uint8Array) {
+          queueMicrotask(() => serverInput.emit('data', chunk));
+          return true;
+        },
+      }),
+      { callTimeoutMs: 0 }
+    );
+    const attaching = connection.attach('log:0', () => {});
+    for (let round = 0; round < 5; round += 1) {
+      while (serverToClient.buffered > 0) serverToClient.deliver();
+      await settleIo();
+    }
+    await attaching;
+    // Back the stream up: the first line is written, the rest queue in the log's lane.
+    for (let index = 0; index < 10; index += 1) log.append(`${'u'.repeat(80)}\n`);
+    const before = serverToClient.frames.length;
+    fail!(new Error('source gone'), { retrying: false });
+    while (serverToClient.buffered > 0) serverToClient.deliver();
+    await settleIo();
+    const after = serverToClient.frames.slice(before).map((frame) => frame.message);
+    expect(after.filter((message) => message.kind === 'topic-error')).toEqual([
+      expect.objectContaining({ topic: 'log:0', retrying: false }),
+    ]);
+    expect(after.filter((message) => message.kind === 'update')).toEqual([]);
+    connection.dispose();
+    stop();
+  });
 });

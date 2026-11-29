@@ -54,8 +54,9 @@ export type OutboundDropEvent = {
 export type OutboundScheduler = {
   /**
    * Writes or queues a frame. Without `logLane` it goes in the ordered lane. With it, it goes in
-   * that log topic's lane: a `topic-gap` or `topic-error` belongs to the current attachment (and is
-   * discarded with it); a `result` is owed to the client and is never dropped or discarded.
+   * that log topic's lane: a `topic-gap` or retrying `topic-error` belongs to the current
+   * attachment (and is discarded with it); a `result` or a non-retrying `topic-error` is owed to
+   * the client and is never dropped or discarded.
    * Throws if the message cannot be encoded.
    */
   send(message: WireMessage, logLane?: string): void;
@@ -93,7 +94,8 @@ const ORDERED = '\u0000ordered';
  * - `update`: a log update, droppable.
  * - `scoped`: a log topic's gap or error frame, discarded with its attachment.
  * - `gap`: the gap frame of a drop; scoped, and suppresses the lane until written.
- * - `kept`: a result, or any frame of the ordered lane; never dropped or discarded.
+ * - `kept`: a result, a non-retrying error, or any frame of the ordered lane; never dropped or
+ *   discarded.
  */
 type FrameKind = 'update' | 'scoped' | 'gap' | 'kept';
 
@@ -367,7 +369,11 @@ export function createOutboundScheduler(
         writeOrQueue(laneFor(ORDERED), bytes, 'kept', now);
         return;
       }
-      writeOrQueue(laneFor(logLane), bytes, message.kind === 'result' ? 'kept' : 'scoped', now);
+      // A result is owed to the client, and so is a non-retrying error: it tells the client the
+      // attachment ended, and serve() detaches (discarding the lane) right after posting it.
+      const kept =
+        message.kind === 'result' || (message.kind === 'topic-error' && !message.retrying);
+      writeOrQueue(laneFor(logLane), bytes, kept ? 'kept' : 'scoped', now);
     },
     sendDroppable(key, message, gap) {
       if (disposed) return;
