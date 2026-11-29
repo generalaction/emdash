@@ -205,7 +205,7 @@ describe('Claude background notifications', () => {
     });
   });
 
-  it('rejects a stray same-name close after a sibling field', () => {
+  it('treats a stray same-name close after a sibling field as notification text', () => {
     const text = taskEnvelope(
       '<task-id>a</task-id><result>Unclosed <result> here</result>' +
         '<event>Monitor</event></result>'
@@ -230,12 +230,34 @@ describe('Claude background notifications', () => {
   });
 
   it.each([
-    ['task-id', '<task-id>bad<task-id>'],
-    ['tool-use-id', '<tool-use-id>bad<tool-use-id>'],
-    ['status', '<status>completed <status>'],
-    ['output-file', '<output-file>/tmp/<output-file>'],
-  ])('rejects markup in scalar %s', (_field, field) => {
-    const text = taskEnvelope(`${field}<summary>Done</summary>`);
+    ['task-id', 'a<bad>'],
+    ['tool-use-id', 't<bad>'],
+    ['status', 'completed<bad>'],
+    ['output-file', '/tmp/<bad>'],
+  ])('rejects markup in scalar %s', (field, value) => {
+    const fields = {
+      'task-id': 'a',
+      'tool-use-id': 't',
+      'output-file': '/tmp/output',
+      status: 'completed',
+    };
+    fields[field as keyof typeof fields] = value;
+    const text = taskEnvelope(
+      `<task-id>${fields['task-id']}</task-id><tool-use-id>${fields['tool-use-id']}</tool-use-id>` +
+        `<output-file>${fields['output-file']}</output-file><status>${fields.status}</status>` +
+        '<summary>Done</summary>'
+    );
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
+  it('documents the accepted limitation when result prose quotes summary close before an opening tag', () => {
+    // The unescaped format lets result prose make the preceding summary look unfinished.
+    // This malformed shape remains a visible literal message by design.
+    const text = taskEnvelope(
+      '<task-id>a</task-id><summary>Done</summary>' +
+        '<result>Quoted </summary><div class="x">hi</div></result>'
+    );
     const { message, result } = enrich(text);
     expect(result).toBe(message);
   });
