@@ -376,19 +376,21 @@ function parseFreeTextElement(
     if (closing?.name === opening.name) {
       const following = skipWhitespace(text, closing.end);
       const followingTag = parseTag(text, following);
-      if (followingTag?.kind === 'open') if (followingTag.name === opening.name) return null;
-      if (followingTag?.kind === 'open')
+      if (followingTag?.kind === 'open' && followingTag.name === opening.name) return null;
+      if (followingTag?.kind === 'open') {
         lastClose = {
           start: nextTag,
           end: closing.end,
           containsControlField: controlFieldSeen,
         };
-      if (followingTag?.kind === 'close' && followingTag.name === TASK_NOTIFICATION_TAG)
+      }
+      if (followingTag?.kind === 'close' && followingTag.name === TASK_NOTIFICATION_TAG) {
         lastClose = {
           start: nextTag,
           end: closing.end,
           containsControlField: controlFieldSeen,
         };
+      }
       cursor = closing.end;
       continue;
     }
