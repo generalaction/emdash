@@ -19,8 +19,13 @@ export type LinkRemoteCheckout = {
 
 export type LinkRemoteOutcome =
   | { success: true }
-  /** `remoteKept`: the remote is still configured after the failure. */
-  | { success: false; error: string; remoteKept: boolean };
+  /**
+   * `remoteKept`: the remote is still configured after the failure. `linked`: the remote
+   * was added and fetched and is kept on purpose; only the publish was rejected.
+   */
+  | { success: false; error: string; remoteKept: boolean; linked?: true };
+
+const DISMISSED = 'Add Remote was closed before the remote was linked.';
 
 function errorMessage(error: unknown, fallback: string): string {
   if (typeof error === 'string' && error.length > 0) return error;
@@ -41,6 +46,10 @@ function errorMessage(error: unknown, fallback: string): string {
  * `git remote add` fails (for example because the name is taken), nothing is undone.
  * A publish rejected because the remote already has commits keeps the remote: linking
  * worked, and the histories have to be integrated by hand.
+ *
+ * `isActive` reports whether the dialog that started the call is still open. Once it
+ * has gone, nothing new is started: no remote is added, and a remote added by this call
+ * is removed again instead of being published.
  */
 export async function linkRemoteAndPublish({
   repository,
@@ -48,13 +57,16 @@ export async function linkRemoteAndPublish({
   remoteName,
   url,
   credentialAccount,
+  isActive = () => true,
 }: {
   repository: LinkRemoteRepository;
   checkout: LinkRemoteCheckout;
   remoteName: string;
   url: string;
   credentialAccount?: ProviderAccountRef;
+  isActive?: () => boolean;
 }): Promise<LinkRemoteOutcome> {
+  if (!isActive()) return { success: false, error: DISMISSED, remoteKept: false };
   const added = await repository.addRemote(remoteName, url);
   if (!added.success) {
     return {
@@ -67,7 +79,9 @@ export async function linkRemoteAndPublish({
   let failure: string;
   try {
     const fetched = await repository.fetchRemote(credentialAccount);
-    if (fetched.success) {
+    if (fetched.success && !isActive()) {
+      failure = DISMISSED;
+    } else if (fetched.success) {
       const published = await checkout.publishCurrentBranch(credentialAccount);
       if (published.success) {
         repository.refreshLocal();
@@ -82,6 +96,7 @@ export async function linkRemoteAndPublish({
           error:
             'Remote already has commits. Linking succeeded, but integrating histories must be resolved manually.',
           remoteKept: true,
+          linked: true,
         };
       }
       failure = `Failed to publish branch: ${formatPushErrorDetail(published.error)}`;

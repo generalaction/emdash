@@ -11,7 +11,7 @@ import {
 } from '@emdash/ui/react/primitives';
 import { Github, Gitlab } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getGithubClient } from '@core/features/github/api/browser/client';
 import { useProjectAccount } from '@core/features/integrations/api/browser/use-project-account';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
@@ -29,6 +29,7 @@ import { useModalController, useOpenModal } from '@core/manifests/browser/modal-
 import { DEFAULT_REMOTE_NAME } from '@core/primitives/git/api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
+import { useCloseGuard } from '@core/primitives/modals/react/use-close-guard';
 import type {
   ProviderAccountRef,
   ProviderAccountSummary,
@@ -73,6 +74,19 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   // The forge repository this modal created, if a later step failed: a retry reuses it.
   const [createdRepository, setCreatedRepository] = useState<CreatedForgeRepository | null>(null);
   const accountSaveInFlight = useRef(false);
+  // React state commits too late to stop a second click or Enter in the same tick.
+  const submitInFlight = useRef(false);
+  // Set once the remote was linked and kept but the publish was rejected: the only
+  // remaining action is Done, since another attempt would fail on the existing remote.
+  const [linkedWithoutPublish, setLinkedWithoutPublish] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useCloseGuard(isSubmitting);
 
   const resolvedAccount = useProjectAccount(projectId, provider, {
     repository: { kind: 'project' },
@@ -136,7 +150,8 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   const isValid = tab === 'create' ? canSubmitCreateRepository : url.trim().length > 0;
 
   const handleSubmit = async () => {
-    if (!isValid || isSubmitting || accountSaveInFlight.current) return;
+    if (!isValid || submitInFlight.current || accountSaveInFlight.current) return;
+    submitInFlight.current = true;
     setIsSubmitting(true);
     setError(null);
 
@@ -202,8 +217,10 @@ export const AddRemoteModal = observer(function AddRemoteModal({
         remoteName: selectedRemote,
         url: remoteUrl,
         credentialAccount,
+        isActive: () => mounted.current,
       });
       if (!linked.success) {
+        if (linked.linked) setLinkedWithoutPublish(true);
         setError(
           tab === 'create' && !linked.remoteKept
             ? `${linked.error} The repository ${remoteUrl} was created; trying again reuses it.`
@@ -215,6 +232,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
     } catch (e) {
       setError(toErrorMessage(e, 'An error occurred'));
     } finally {
+      submitInFlight.current = false;
       setIsSubmitting(false);
     }
   };
@@ -228,13 +246,23 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       }
       footer={
         <Dialog.Footer>
-          <ConfirmButton
-            variant="primary"
-            onClick={() => void handleSubmit()}
-            disabled={!isValid || isSubmitting || isSavingAccount}
-          >
-            {isSubmitting ? 'Adding...' : tab === 'create' ? 'Create & Publish' : 'Link & Publish'}
-          </ConfirmButton>
+          {linkedWithoutPublish ? (
+            <ConfirmButton variant="primary" onClick={() => complete()}>
+              Done
+            </ConfirmButton>
+          ) : (
+            <ConfirmButton
+              variant="primary"
+              onClick={() => void handleSubmit()}
+              disabled={!isValid || isSubmitting || isSavingAccount}
+            >
+              {isSubmitting
+                ? 'Adding...'
+                : tab === 'create'
+                  ? 'Create & Publish'
+                  : 'Link & Publish'}
+            </ConfirmButton>
+          )}
         </Dialog.Footer>
       }
     >

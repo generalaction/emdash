@@ -47,12 +47,13 @@ function fakeRepository(initial: Record<string, string> = {}) {
     remotes,
     repository,
     checkout,
-    link: (url: string, remoteName = 'origin') =>
+    link: (url: string, remoteName = 'origin', isActive?: () => boolean) =>
       linkRemoteAndPublish({
         repository: repository as unknown as LinkRemoteRepository,
         checkout: checkout as unknown as LinkRemoteCheckout,
         remoteName,
         url,
+        isActive,
       }),
   };
 }
@@ -126,9 +127,34 @@ describe('linkRemoteAndPublish', () => {
 
     const result = await repo.link(GOOD_URL);
 
-    expect(result).toMatchObject({ success: false, remoteKept: true });
+    expect(result).toMatchObject({ success: false, remoteKept: true, linked: true });
     expect(repo.repository.removeRemote).not.toHaveBeenCalled();
     expect([...repo.remotes]).toEqual([['origin', GOOD_URL]]);
+  });
+
+  it('adds nothing when the dialog has already gone', async () => {
+    const repo = fakeRepository();
+
+    const result = await repo.link(GOOD_URL, 'origin', () => false);
+
+    expect(result).toMatchObject({ success: false, remoteKept: false });
+    expect(repo.repository.addRemote).not.toHaveBeenCalled();
+    expect([...repo.remotes]).toEqual([]);
+  });
+
+  it('does not publish, and removes the remote it added, when the dialog goes mid-flow', async () => {
+    const repo = fakeRepository();
+    let active = true;
+    repo.repository.fetchRemote.mockImplementationOnce(async () => {
+      active = false;
+      return ok(undefined);
+    });
+
+    const result = await repo.link(GOOD_URL, 'origin', () => active);
+
+    expect(result).toMatchObject({ success: false, remoteKept: false });
+    expect(repo.checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect([...repo.remotes]).toEqual([]);
   });
 
   it('never touches a remote that existed before', async () => {
