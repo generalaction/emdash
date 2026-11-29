@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { err, ok, type Result } from '@emdash/shared';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
+import { stripBelTerminatedOsc } from '@emdash/shared/util';
 import { LiveLogSource } from '@emdash/wire/live';
 import type { LeasedLiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, family, peek, type Cell } from '@emdash/wire/state';
@@ -490,10 +491,12 @@ function spawnSpec(input: {
   };
 }
 
-function stripTerminalControls(value: string): string {
-  return value
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/\x1b\][^\x07]*\x07/g, '')
+// stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
+// `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
+// after the OSC passes here, unlike in the preview URL detector; the order affects the result.
+export function stripTerminalControls(value: string): string {
+  const withoutCsi = value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  return stripBelTerminatedOsc(withoutCsi)
     .replace(/\x1b\][^\x1b]*\x1b\\/g, '')
     .replace(/\r/g, '');
 }
