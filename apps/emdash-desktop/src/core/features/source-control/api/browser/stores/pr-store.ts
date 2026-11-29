@@ -26,7 +26,6 @@ import { compilePrUpdateInstruction } from '@core/primitives/workspaces/api';
 import { prHeadRef } from '@core/primitives/workspaces/api/pr-source-refs';
 import {
   getPrNumber,
-  isForkPr,
   pullRequestErrorMessage,
   selectCurrentPr,
   type PrCheckoutDrift,
@@ -186,8 +185,11 @@ export class PrStore {
       this._prFiles.delete(key);
     }
     if (!this._prFiles.has(key)) {
+      // One network fetch per PR head: reloads after a failed fetch only re-read local
+      // git, so a fetch that keeps failing cannot loop (a new head gets a new entry).
+      const fallback = { fetched: false };
       const resource = new Resource<GitChange[]>(
-        () => this._fetchPrFiles(pr),
+        () => this._fetchPrFiles(pr, fallback),
         [
           { kind: 'poll', intervalMs: 60_000, pauseWhenHidden: true, demandGated: true },
           {
@@ -307,7 +309,10 @@ export class PrStore {
     for (const entry of this._prFiles.values()) entry.resource.dispose();
   }
 
-  private async _fetchPrFiles(pr: PullRequest): Promise<GitChange[]> {
+  private async _fetchPrFiles(
+    pr: PullRequest,
+    fallback: { fetched: boolean }
+  ): Promise<GitChange[]> {
     const baseRef = commitRef(pr.baseRefOid);
     const headRef = commitRef(pr.headRefOid);
     const range = mergeBaseRange(baseRef, headRef);
@@ -338,19 +343,18 @@ export class PrStore {
     // Without a base remote there is nothing to fetch the PR from — an
     // honest skip instead of a fabricated remote name.
     const baseRemote = this.gitRepositoryStore.baseRemote;
-    if (baseRemote === null) return [];
+    if (baseRemote === null || fallback.fetched) return [];
+    fallback.fetched = true;
 
     await this.gitRepositoryStore.fetchRemote();
     const prNumber = getPrNumber(pr);
     if (prNumber) {
-      await this.gitRepositoryStore.fetchPrForReview({
-        prNumber,
-        ...(pr.provider === 'gitlab' ? { sourceRef: prHeadRef(prNumber, pr.provider) } : {}),
-        headRefName: pr.headRefName,
-        headRepositoryUrl: pr.headRepositoryUrl,
-        localBranch: pr.headRefName,
-        isFork: isForkPr(pr),
-        configuredRemote: baseRemote.name,
+      // The forge's PR ref lives on the base remote for fork PRs too. Fetch it into a
+      // ref nobody checks out: git refuses to fetch into a checked-out branch, and a
+      // local branch named after the PR head may be the user's own.
+      await this.gitRepositoryStore.fetchRemote(undefined, {
+        refspec: `${prHeadRef(prNumber, pr.provider)}:refs/emdash/pr/${prNumber}/head`,
+        force: true,
       });
     }
 

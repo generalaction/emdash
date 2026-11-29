@@ -266,20 +266,45 @@ describe('PrStore missing review commits', () => {
       mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
       const resource = h.store.getFiles(mr);
       await resource.load();
-      expect(h.gitRepository.fetchRemote).toHaveBeenCalledOnce();
-      expect(h.gitRepository.fetchPrForReview).toHaveBeenCalledWith({
-        prNumber: 42,
-        sourceRef: 'refs/merge-requests/42/head',
-        headRefName: 'feature/review',
-        headRepositoryUrl: mr.headRepositoryUrl,
-        localBranch: 'feature/review',
-        isFork,
-        configuredRemote: 'target',
+      expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+      expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, undefined, {
+        refspec: 'refs/merge-requests/42/head:refs/emdash/pr/42/head',
+        force: true,
       });
+      expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
       expect(getChangedFiles).toHaveBeenCalledTimes(2);
       expect(resource.data).toEqual(files);
     }
   );
+
+  it('fetches the PR head into a hidden ref at most once per PR head', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    await resource.load();
+    expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(1);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, undefined, {
+      refspec: 'refs/pull/42/head:refs/emdash/pr/42/head',
+      force: true,
+    });
+    expect(getChangedFiles).toHaveBeenCalledTimes(3);
+    expect(resource.data).toEqual([]);
+  });
 
   it('does not fetch a request ref when the diff is already available', async () => {
     const h = harness();
