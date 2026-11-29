@@ -9,8 +9,8 @@ import { expose } from '../../state/bridge/expose';
 import { cell, snapshot } from '../../state/core';
 import { createTestWire } from '../../testing';
 import { LiveStateSource } from '../state/source';
-import type { LiveModelProvider } from './provider';
 import type { ReplicaInstance } from './instance';
+import type { LiveModelProvider } from './provider';
 import { createLiveModelReplicaCache } from './replica';
 
 const keySchema = z.object({ id: z.string() });
@@ -393,5 +393,63 @@ describe('settling mutations after the replica reseeded', () => {
     expect(resolved.result.success && resolved.result.data.settled).toBe(false);
     expect(counter.states.state.current()).toEqual({ count: 0 });
     await dispose();
+  });
+});
+
+describe('settling mutations under random reseeds', () => {
+  /** Small deterministic PRNG so a failing seed can be replayed. */
+  function prng(seed: number) {
+    let state = seed >>> 0 || 1;
+    return () => {
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) / 0x1_0000_0000;
+    };
+  }
+
+  it('settles every mutation promptly, on a replica that already holds its effect', async () => {
+    for (let seed = 1; seed <= 150; seed += 1) {
+      const random = prng(seed);
+      const clock = createManualClock();
+      const { group, control } = controllableUpstream(1);
+      const replica = createLiveModelReplicaCache(api.counter, group, { clock });
+      const lease = replica.acquire({ id: `random-${seed}` });
+      const counter = await lease.ready();
+      let generation = 1;
+
+      const mutateAndCheck = async () => {
+        const invocation = await withoutTime(counter.mutations.bump({}));
+        if (invocation === 'pending') throw new Error(`seed ${seed}: mutation result stalled`);
+        if (!invocation.result.success) throw new Error(`seed ${seed}: mutation failed`);
+        expect(invocation.result.data.settled, `seed ${seed}`).not.toBe(false);
+        const settled = await withoutTime(invocation.settled);
+        if (settled === 'pending') throw new Error(`seed ${seed}: settled stalled`);
+        expect(counter.states.state.current().count, `seed ${seed}`).toBeGreaterThanOrEqual(
+          invocation.result.data.data.count
+        );
+      };
+
+      for (let step = 0; step < 12; step += 1) {
+        const roll = random();
+        if (roll < 0.35) await mutateAndCheck();
+        else if (roll < 0.5) await Promise.all([mutateAndCheck(), mutateAndCheck()]);
+        else if (roll < 0.65) await counter.states.state.refresh();
+        else if (roll < 0.75) await Promise.all([mutateAndCheck(), counter.states.state.refresh()]);
+        else if (roll < 0.9) {
+          control.reconnect();
+          await withoutTime(counter.states.state.refresh());
+        } else {
+          generation += 1;
+          control.restart(generation);
+          await withoutTime(counter.states.state.refresh());
+        }
+      }
+      await mutateAndCheck();
+      expect(counter.states.state.current(), `seed ${seed}`).toEqual(control.current());
+
+      await lease.release();
+      await replica.dispose();
+    }
   });
 });
