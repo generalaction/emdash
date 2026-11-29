@@ -148,6 +148,29 @@ describe('Host connection liveness budgets', () => {
     }
   });
 
+  it('retries a wedged server at most every 10 s plus the initialize deadline while SSH answers', async () => {
+    const releaseHealth = peer.stallHealth();
+    const releaseInitialize = peer.stallInitialize();
+    const initializedAt: number[] = [];
+    const initializations = () => peer.initializations;
+    let seen = initializations();
+    // Detached at about 75 s (unanswered); then several failing re-initializations.
+    for (let second = 0; second < 400; second += 1) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      if (initializations() !== seen) {
+        seen = initializations();
+        initializedAt.push(second);
+      }
+    }
+    expect(initializedAt.length).toBeGreaterThanOrEqual(6);
+    const gaps = initializedAt.slice(1).map((at, index) => at - initializedAt[index]);
+    // 10 s initialize deadline + at most 10 s backoff (uncapped, the schedule reaches 30 s).
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(21);
+    expect(reset).not.toHaveBeenCalled();
+    releaseInitialize();
+    releaseHealth();
+  });
+
   it('does not count a long call without a deadline while other requests are answered', async () => {
     const attachment = await driver.getAttachment();
     void resourceClient(attachment)

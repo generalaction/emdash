@@ -77,6 +77,11 @@ export type HostConnectionSupervisorOptions = {
   unansweredBudgetMs?: number;
   /** Display only: flag a ready Host as slow after this much silence with a request outstanding. */
   slowAfterMs?: number;
+  /**
+   * Longest retry delay while the link is demonstrably alive (SSH answered after the attempt
+   * failed), as when only the workspace server is unresponsive. Defaults to 10 s.
+   */
+  liveLinkRetryCapMs?: number;
   openTimeoutMs?: number;
   initializeTimeoutMs?: number;
   preparationTimeoutMs?: number;
@@ -851,6 +856,9 @@ export class HostConnectionSupervisor {
           this.rejectWaiters(issue);
           return;
         }
+        // The SSH probe answering is evidence that the link still carries data and only the
+        // workspace server is slow to answer (e.g. after a wedge): retry it sooner.
+        let linkAlive = false;
         if (phase !== 'connecting' && this.options.ssh.connected()) {
           try {
             await runWithTimeout((inner) => this.options.ssh.probe(inner), {
@@ -858,6 +866,7 @@ export class HostConnectionSupervisor {
               clock: this.clock,
               timeoutMs: this.options.healthTimeoutMs ?? 5_000,
             });
+            linkAlive = true;
           } catch {
             if (!this.isCurrent(attemptScope, epoch)) return;
             this.info('Host SSH connection reset', {
@@ -869,7 +878,11 @@ export class HostConnectionSupervisor {
           }
         }
         if (!this.isCurrent(attemptScope, epoch)) return;
-        const delay = this.retrySchedule.delayFor(attempt - 1);
+        const scheduled = this.retrySchedule.delayFor(attempt - 1);
+        const delay =
+          scheduled !== undefined && linkAlive
+            ? Math.min(scheduled, this.options.liveLinkRetryCapMs ?? 10_000)
+            : scheduled;
         if (delay === undefined) {
           this.runtimePolicy = { kind: 'paused', reason: 'failed', issue };
           this.publish({ kind: 'paused', reason: 'failed', issue });
