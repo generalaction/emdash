@@ -103,6 +103,31 @@ describe('SshConnectionManager direct TCP connections', () => {
   });
 
   it.each([
+    [{ timeout: 1_500 }, 1_500],
+    [{}, undefined],
+  ] as const)(
+    'applies ssh2 socket timeout option %o to the connected socket',
+    async (extra, ms) => {
+      const tcp = deferredTcp();
+      const { manager, clients } = setup(tcp.connection);
+      managers.push(manager);
+      const connecting = manager.createConnection('host', async () => ({
+        config: { host: 'h.example.test', username: 'alice', ...extra },
+        cleanup() {},
+        debugLogs: [],
+      }));
+      void connecting.catch(() => {});
+      const socket = new Socket();
+      const setTimeoutSpy = vi.spyOn(socket, 'setTimeout');
+      tcp.resolve(socket);
+      await vi.waitFor(() => expect(clients[0]?.config).toBeDefined());
+      if (ms === undefined) expect(setTimeoutSpy).not.toHaveBeenCalled();
+      else expect(setTimeoutSpy).toHaveBeenCalledExactlyOnceWith(ms);
+      expect(socket.timeout).toBe(ms);
+    }
+  );
+
+  it.each([
     [{}, 0],
     [{ forceIPv4: true }, 4],
     [{ forceIPv4: true, forceIPv6: true }, 0],

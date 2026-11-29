@@ -77,6 +77,7 @@ const ERROR_TEXT: Record<string, string> = {
  * previous one (or as soon as it fails), but earlier attempts keep running. The first to connect
  * wins, so a slow working path still connects and a blackholed family still falls back promptly.
  * There is no per-attempt timeout; callers bound the whole connect with their own deadline.
+ * With a fixed `localPort`, attempts run one at a time, since they cannot share the port.
  */
 export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection {
   const {
@@ -165,7 +166,9 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
       // RFC 8305: a failed attempt starts the next one at once instead of waiting out the delay.
       startNext();
     });
-    if (next < addresses.length) timer = setTimeout(startNext, attemptDelayMs);
+    // Concurrent sockets cannot share a fixed local port (EADDRINUSE), so with one the attempts
+    // run one after another: the next starts only when the current one fails.
+    if (next < addresses.length && !localPort) timer = setTimeout(startNext, attemptDelayMs);
   };
 
   const failureMessage = (): string => `connect to ${host} port ${port} failed: ${describe()}`;
@@ -231,7 +234,11 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
   };
 }
 
-/** Alternate families starting with the resolver's first family, as Node and RFC 8305 do. */
+/**
+ * Alternate families starting with the resolver's first family, as Node and RFC 8305 do. Like
+ * Node, each address is tried once: a resolver can repeat one, and a repeat would push every later
+ * address back by another attempt delay.
+ */
 export function interleaveFamilies(
   results: readonly LookupAddress[]
 ): Array<{ address: string; family: 4 | 6 }> {
@@ -240,8 +247,16 @@ export function interleaveFamilies(
       (result.family === 4 || result.family === 6) && net.isIP(result.address) === result.family
   );
   const first = valid[0]?.family;
-  const primary = valid.filter((result) => result.family === first);
-  const secondary = valid.filter((result) => result.family !== first);
+  const unique = (wanted: (family: 4 | 6) => boolean) => {
+    const seen = new Set<string>();
+    return valid.filter((result) => {
+      if (!wanted(result.family) || seen.has(result.address)) return false;
+      seen.add(result.address);
+      return true;
+    });
+  };
+  const primary = unique((family) => family === first);
+  const secondary = unique((family) => family !== first);
   const ordered: Array<{ address: string; family: 4 | 6 }> = [];
   for (let index = 0; index < Math.max(primary.length, secondary.length); index++) {
     const a = primary[index];

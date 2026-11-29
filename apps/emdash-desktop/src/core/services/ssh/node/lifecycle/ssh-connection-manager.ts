@@ -318,8 +318,10 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
               return;
             }
             tcp = undefined;
-            // ssh2 sees a connected net.Socket and starts the handshake on it directly.
+            // ssh2 sees a connected net.Socket and starts the handshake on it directly. It skips
+            // its own socket setup for a supplied socket, so apply what its connect path would.
             sock.setMaxListeners(0);
+            if (typeof config.timeout === 'number') sock.setTimeout(config.timeout);
             start({ ...config, sock });
           },
           (error: unknown) => {

@@ -216,6 +216,49 @@ describe('connectDirectTcp', () => {
     connection.cancel();
   });
 
+  it('tries a repeated DNS result once, so the next address is not delayed', async () => {
+    // [A1, A1, A2] with A1 blackholed: without deduplication A2 would start at 500 ms.
+    const { connection, sockets } = harness([V4, V4, V4B]);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(sockets.map((socket) => socket.options.host)).toEqual([V4.address, V4B.address]);
+    sockets[1]!.connect();
+    await expect(connection.socket).resolves.toBe(sockets[1]);
+    expect(connection.describe()).not.toContain('not tried');
+  });
+
+  it('runs attempts one after another when the local port is fixed', async () => {
+    // Concurrent sockets bound to one local port would fail with EADDRINUSE.
+    const { connection, sockets } = harness([V4, V6], { localPort: 40_000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sockets).toHaveLength(1);
+    expect(connection.describe()).toBe(
+      'IPv4 192.0.2.10 no response after 10.0 s; IPv6 2001:db8::10 not tried'
+    );
+    sockets[0]!.fail('ETIMEDOUT');
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.options).toMatchObject({ host: V6.address, localPort: 40_000 });
+    sockets[1]!.connect();
+    await expect(connection.socket).resolves.toBe(sockets[1]);
+  });
+
+  it('passes a scoped IPv6 literal through without a lookup', async () => {
+    const lookup = vi.fn();
+    const { connection, sockets } = harness([], { host: 'fe80::1%eth0', lookup });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(sockets[0]!.options).toMatchObject({ host: 'fe80::1%eth0', port: 22, family: 6 });
+    sockets[0]!.connect();
+    await expect(connection.socket).resolves.toBe(sockets[0]);
+  });
+
+  it('keeps scoped IPv6 results from the resolver', async () => {
+    const { sockets } = harness([{ address: 'fe80::1%eth0', family: 6 }, V4]);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(sockets.map((socket) => socket.options)).toEqual([
+      expect.objectContaining({ host: 'fe80::1%eth0', family: 6 }),
+      expect.objectContaining({ host: V4.address, family: 4 }),
+    ]);
+  });
+
   it('reports a lookup failure with its code', async () => {
     const connection = connectDirectTcp({
       host: 'missing.example.test',
@@ -261,6 +304,14 @@ describe('interleaveFamilies', () => {
     expect(interleaveFamilies([V6, V4, V4B]).map((entry) => entry.address)).toEqual([
       V6.address,
       V4.address,
+      V4B.address,
+    ]);
+  });
+
+  it('keeps the first of each repeated address per family', () => {
+    expect(interleaveFamilies([V4, V6, V4, V4B, V6]).map((entry) => entry.address)).toEqual([
+      V4.address,
+      V6.address,
       V4B.address,
     ]);
   });
