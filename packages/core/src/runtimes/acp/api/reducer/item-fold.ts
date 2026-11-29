@@ -566,8 +566,8 @@ function buildTree(flatItems: TranscriptItem[], turnId: string): TranscriptItem[
     return { ...stripChildren(item), children };
   };
 
-  const attached = topLevel.map(
-    (item): TranscriptItem => (isToolCallItem(item) ? attachChildren(item) : item)
+  const attached = topLevel.map((item): TranscriptItem =>
+    isToolCallItem(item) ? attachChildren(item) : item
   );
 
   return wrapToolRuns(attached.sort(compareSeq)) as TranscriptItem[];
@@ -592,6 +592,10 @@ export function foldItem(
 ): TranscriptItem[] {
   const flatItems = flattenItems(items);
   switch (event.kind) {
+    case 'notification': {
+      const seq = nextSeq(flatItems);
+      return [...items, { ...event, id: `${turnId}:notification:${seq}`, seq }];
+    }
     case 'message': {
       const id = event.itemId;
       const base = flatItems;
@@ -793,6 +797,7 @@ export function finalizeItems(items: TranscriptItem[], at: number): TranscriptIt
 
   return items.map((item): TranscriptItem => {
     switch (item.kind) {
+      case 'notification':
       case 'message':
         return item;
       case 'thinking':

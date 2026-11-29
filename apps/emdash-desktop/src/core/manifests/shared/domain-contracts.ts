@@ -23,6 +23,8 @@ import { sourceControlContract, sourceControlDomain } from '@core/features/sourc
 import { tasksDomain, tasksWireContract } from '@core/features/tasks/api';
 import { terminalsContract, terminalsDomain } from '@core/features/terminals/api';
 import { updatesContract, updatesDomain } from '@core/features/updates/api';
+import { usageContract, usageDomain } from '@core/features/usage/api/contract';
+import { waitlistContract, waitlistDomain } from '@core/features/waitlist/api/contract';
 import {
   lifecycleScriptsDomain,
   lifecycleScriptsWireContract,
@@ -49,6 +51,7 @@ import { appSettingsContract, appSettingsDomain } from '@core/services/settings/
 import { sshContract, sshDomain } from '@core/services/ssh/api';
 
 export const desktopDomainContracts = {
+  [usageDomain]: usageContract,
   [accountDomain]: accountContract,
   [agentsDomain]: agentsContract,
   [appSettingsDomain]: appSettingsContract,
@@ -87,5 +90,6 @@ export const desktopDomainContracts = {
   [hostsDomain]: hostsContract,
   [tasksDomain]: tasksWireContract,
   [updatesDomain]: updatesContract,
+  [waitlistDomain]: waitlistContract,
   [desktopHostDomain]: desktopHostContract,
 } as const;
