@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import {
   mergeSkillsInstalledState,
@@ -95,13 +96,23 @@ describe('Skills.sh path normalisation', () => {
     expect(normalizeSkillShSkillId(input)).toBe(skillId);
   });
 
-  it('normalises long slash runs in linear time', () => {
-    for (const separator of ['/', '\\']) {
-      const input = `a${separator.repeat(100_000)}b`;
-      const start = performance.now();
-      expect(normalizeSkillShPath(input)).toBe(`a${'/'.repeat(100_000)}b`);
-      expect(normalizeSkillShSkillId(input)).toBe('b');
-      expect(performance.now() - start).toBeLessThan(250);
-    }
-  });
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['normalizeSkillShPath', '/', normalizeSkillShPath],
+    ['normalizeSkillShPath', '\\', normalizeSkillShPath],
+    ['normalizeSkillShSkillId', '/', normalizeSkillShSkillId],
+    ['normalizeSkillShSkillId', '\\', normalizeSkillShSkillId],
+  ])(
+    '%s handles a long %j run in linear time',
+    (_name, separator, normalize) => {
+      expect(normalizeSkillShPath(`a${separator.repeat(1_000)}b`)).toBe(`a${'/'.repeat(1_000)}b`);
+      expect(normalizeSkillShSkillId(`a${separator.repeat(1_000)}b`)).toBe('b');
+      const growth = measureGrowth((size) => normalize(`a${separator.repeat(size)}b`), {
+        size: 1_000,
+      });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
 // oxlint-disable-next-line emdash/core-module-boundaries -- regression exercises the real execution-error adapter behind IExecutionContext; production PTY code imports only the primitive
@@ -77,13 +78,25 @@ describe('tmux session label sanitising', () => {
     expect(makeTmuxSessionName('project:task:terminal', label)).toBe(`${sanitized}-e61f67c2e9`);
   });
 
-  it('sanitises long dash and underscore runs in linear time', () => {
-    for (const label of [`a${'_'.repeat(100_000)}a`, `a${'-_'.repeat(50_000)}a`]) {
-      const start = performance.now();
-      expect(makeTmuxSessionName('project:task:terminal', label)).toMatch(/^a[-_]+-[a-f0-9]{10}$/u);
-      expect(performance.now() - start).toBeLessThan(250);
-    }
-  });
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['an underscore run', (size: number) => `a${'_'.repeat(size)}a`],
+    ['a dash and underscore run', (size: number) => `a${'-_'.repeat(size / 2)}a`],
+  ])(
+    'sanitises %s in linear time',
+    (_name, label) => {
+      expect(makeTmuxSessionName('project:task:terminal', label(1_000))).toMatch(
+        /^a[-_]+-[a-f0-9]{10}$/u
+      );
+      const growth = measureGrowth(
+        (size) => makeTmuxSessionName('project:task:terminal', label(size)),
+        { size: 1_000 }
+      );
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });
 
 describe('resolveTmuxSession', () => {

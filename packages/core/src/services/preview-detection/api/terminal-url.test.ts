@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { normalizeTerminalHttpUrl } from './terminal-url';
 
@@ -51,17 +52,26 @@ describe('normalizeTerminalHttpUrl trailing punctuation', () => {
     expect(normalizeTerminalHttpUrl(input)).toBe(expected);
   });
 
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
   it.each([
-    [
-      'a "." run before text',
-      `http://a/${'.'.repeat(100_000)}x`,
-      `http://a/${'.'.repeat(100_000)}x`,
-    ],
-    ['an unmatched ")" run', `http://a/${')'.repeat(100_000)}`, 'http://a/'],
-    ['alternating ")" and "."', `http://a/${').'.repeat(50_000)}`, 'http://a/'],
-  ])('trims %s in linear time', (_name, input, expected) => {
-    const start = performance.now();
+    ['a "." run before text', (size: number) => `http://a/${'.'.repeat(size)}x`],
+    ['an unmatched ")" run', (size: number) => `http://a/${')'.repeat(size)}`],
+    ['alternating ")" and "."', (size: number) => `http://a/${').'.repeat(size / 2)}`],
+  ])(
+    'trims %s in linear time',
+    (_name, url) => {
+      const growth = measureGrowth((size) => normalizeTerminalHttpUrl(url(size)), { size: 1_000 });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
+
+  it.each([
+    [`http://a/${'.'.repeat(1_000)}x`, `http://a/${'.'.repeat(1_000)}x`],
+    [`http://a/${')'.repeat(1_000)}`, 'http://a/'],
+    [`http://a/${').'.repeat(500)}`, 'http://a/'],
+  ])('keeps the result for long runs', (input, expected) => {
     expect(normalizeTerminalHttpUrl(input)).toBe(expected);
-    expect(performance.now() - start).toBeLessThan(250);
   });
 });

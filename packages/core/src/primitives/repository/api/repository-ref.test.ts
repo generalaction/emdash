@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import {
   isGitHubDotComHost,
@@ -180,12 +181,20 @@ describe('parseRepositoryRef remote URL forms', () => {
     expect(parseRepositoryRef(input)).toBeNull();
   });
 
-  it('parses remotes with long slash runs in linear time', () => {
-    const slashes = '/'.repeat(100_000);
-    for (const input of [`git@github.com:a${slashes}b`, `https://github.com/a${slashes}b`]) {
-      const start = performance.now();
-      expect(parseRepositoryRef(input)?.nameWithOwner).toBe('a/b');
-      expect(performance.now() - start).toBeLessThan(250);
-    }
-  });
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['scp', (slashes: string) => `git@github.com:a${slashes}b`],
+    ['https', (slashes: string) => `https://github.com/a${slashes}b`],
+  ])(
+    'parses %s remotes with long slash runs in linear time',
+    (_form, remote) => {
+      expect(parseRepositoryRef(remote('/'.repeat(1_000)))?.nameWithOwner).toBe('a/b');
+      const growth = measureGrowth((size) => parseRepositoryRef(remote('/'.repeat(size))), {
+        size: 1_000,
+      });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });

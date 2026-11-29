@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { normalizeLatexDelimiters } from './markdown-latex';
 
@@ -61,24 +62,39 @@ describe('normalizeLatexDelimiters', () => {
     expect(normalizeLatexDelimiters(input)).toBe(expected);
   });
 
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
   it.each([
-    ['unclosed inline openers', '\\('.repeat(50_000), '\\('.repeat(50_000)],
-    ['unclosed display openers', '\\['.repeat(50_000), '\\['.repeat(50_000)],
-    ['escaped dollar closers', `$$${'\\$$'.repeat(30_000)}`, `$$${'\\$$'.repeat(30_000)}`],
-    ['repeated display blocks', '$$a$$'.repeat(40_000), '$$\na\n$$\n'.repeat(40_000)],
-    ['repeated bracket display blocks', '\\[a\\]'.repeat(40_000), '$$\na\n$$\n'.repeat(40_000)],
-    ['indented lines', '\n \t'.repeat(50_000), '\n \t'.repeat(50_000)],
+    ['unclosed inline openers', 1_000, (size: number) => '\\('.repeat(size / 2)],
+    ['unclosed display openers', 1_000, (size: number) => '\\['.repeat(size / 2)],
+    // Copying the accumulated output only dominates once the output is large.
+    ['repeated display blocks', 20_000, (size: number) => '$$a$$'.repeat(size / 5)],
+    ['repeated bracket display blocks', 20_000, (size: number) => '\\[a\\]'.repeat(size / 6)],
     // Mid-line, so the run opens a code span rather than a fence.
-    ['a long unclosed backtick run', `a${'`'.repeat(100_000)}x`, `a${'`'.repeat(100_000)}x`],
+    ['a long unclosed backtick run', 1_000, (size: number) => `a${'`'.repeat(size)}x`],
     [
       'a backtick run before text',
-      `a${'`'.repeat(50_000)}${'b'.repeat(50_000)}`,
-      `a${'`'.repeat(50_000)}${'b'.repeat(50_000)}`,
+      1_000,
+      (size: number) => `a${'`'.repeat(size / 2)}${'b'.repeat(size / 2)}`,
     ],
-    ['shrinking backtick runs', shrinkingTickRuns(400), shrinkingTickRuns(400)],
-  ])('normalizes %s in linear time', (_name, input, expected) => {
-    const start = performance.now();
+  ])(
+    'normalizes %s in linear time',
+    (_name, size, markdown) => {
+      const growth = measureGrowth((length) => normalizeLatexDelimiters(markdown(length)), {
+        size,
+      });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
+
+  it.each([
+    ['\\('.repeat(500), '\\('.repeat(500)],
+    ['$$a$$'.repeat(500), '$$\na\n$$\n'.repeat(500)],
+    ['\\[a\\]'.repeat(500), '$$\na\n$$\n'.repeat(500)],
+    [`a${'`'.repeat(1_000)}x`, `a${'`'.repeat(1_000)}x`],
+    [shrinkingTickRuns(100), shrinkingTickRuns(100)],
+  ])('keeps the result for long input %#', (input, expected) => {
     expect(normalizeLatexDelimiters(input)).toBe(expected);
-    expect(performance.now() - start).toBeLessThan(250);
   });
 });

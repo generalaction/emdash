@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import type { UsageAccountView } from '../api/schemas';
 import { usageAccountTitle } from './usage-account-title';
@@ -24,14 +25,18 @@ describe('usageAccountTitle', () => {
     expect(usageAccountTitle(view(plan))).toBe(title);
   });
 
-  it('strips the suffix after a long whitespace run in linear time', () => {
-    const start = performance.now();
-    expect(usageAccountTitle(view(`max${' '.repeat(100_000)}x subscription`))).toBe(
-      `Claude Max${' '.repeat(100_000)}x`
-    );
-    expect(usageAccountTitle(view(`max${' '.repeat(100_000)}x`))).toBe(
-      `Claude Max${' '.repeat(100_000)}x`
-    );
-    expect(performance.now() - start).toBeLessThan(250);
-  });
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['with the suffix', (size: number) => `max${' '.repeat(size)}x subscription`],
+    ['without the suffix', (size: number) => `max${' '.repeat(size)}x`],
+  ])(
+    'titles a plan with a long whitespace run %s in linear time',
+    (_name, plan) => {
+      expect(usageAccountTitle(view(plan(1_000)))).toBe(`Claude Max${' '.repeat(1_000)}x`);
+      const growth = measureGrowth((size) => usageAccountTitle(view(plan(size))), { size: 1_000 });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });

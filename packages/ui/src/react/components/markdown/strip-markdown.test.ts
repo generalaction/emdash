@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { stripMarkdown } from './strip-markdown';
 
@@ -26,20 +27,34 @@ describe('stripMarkdown', () => {
     expect(stripMarkdown(input)).toBe(expected);
   });
 
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
   it.each([
-    ['unclosed images', '![]('.repeat(25_000), '![]('.repeat(25_000)],
-    ['unclosed links', '[a]('.repeat(25_000), '[a]('.repeat(25_000)],
-    ['unclosed brackets', '['.repeat(100_000), '['.repeat(100_000)],
-    ['blank lines', `${'\n'.repeat(100_000)}x`, 'x'],
-    ['blank lines with spaces', `${' \n'.repeat(50_000)}x`, 'x'],
+    ['unclosed images', (size: number) => '![]('.repeat(size / 4)],
+    ['unclosed links', (size: number) => '[a]('.repeat(size / 4)],
+    ['unclosed brackets', (size: number) => '['.repeat(size)],
+    ['blank lines', (size: number) => `${'\n'.repeat(size)}x`],
+    ['blank lines with spaces', (size: number) => `${' \n'.repeat(size / 2)}x`],
     [
       'blank lines before digits',
-      `${'\n'.repeat(50_000)}${'1'.repeat(50_000)}x`,
-      `${'1'.repeat(50_000)}x`,
+      (size: number) => `${'\n'.repeat(size / 2)}${'1'.repeat(size / 2)}x`,
     ],
-  ])('strips %s in linear time', (_name, input, expected) => {
-    const start = performance.now();
+  ])(
+    'strips %s in linear time',
+    (_name, markdown) => {
+      const growth = measureGrowth((size) => stripMarkdown(markdown(size)), { size: 1_000 });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
+
+  it.each([
+    ['![]('.repeat(250), '![]('.repeat(250)],
+    ['[a]('.repeat(250), '[a]('.repeat(250)],
+    [`${'\n'.repeat(1_000)}x`, 'x'],
+    [`${' \n'.repeat(500)}x`, 'x'],
+    [`${'\n'.repeat(500)}${'1'.repeat(500)}x`, `${'1'.repeat(500)}x`],
+  ])('keeps the result for long input %#', (input, expected) => {
     expect(stripMarkdown(input)).toBe(expected);
-    expect(performance.now() - start).toBeLessThan(250);
   });
 });
