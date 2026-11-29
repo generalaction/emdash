@@ -1,5 +1,6 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
-import { remote, snapshot } from '@emdash/wire/state';
+import { createScope } from '@emdash/shared/concurrency';
+import { observe, remote, snapshot } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostReadyResult } from '../api/availability';
 import {
@@ -295,6 +296,34 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
         });
         expect(snapshot(value).value).toBe(7);
       } finally {
+        await model.dispose();
+      }
+    });
+
+    it('resyncs a follower that failed while disconnected once its topic reattaches', async () => {
+      const attachment = await host.getAttachment();
+      const model = remote(peerContract.observation, resourceClient(attachment).observation);
+      const value = model(undefined).states.value;
+      const observer = createScope({ label: 'follower-observer' });
+      observe(value, () => {}, { scope: observer });
+      try {
+        await value.refresh();
+        peer.setOffline(true);
+        peer.current.disconnect();
+        await vi.advanceTimersByTimeAsync(0);
+        peer.observation.set(9);
+        // Refetch while disconnected: no timed retries, the waiter stays pending.
+        const refreshed = observePromise(value.refresh());
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(refreshed.outcome).toBe('pending');
+
+        peer.setOffline(false);
+        host.retry();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(refreshed.outcome).toBe('fulfilled');
+        expect(snapshot(value).value).toBe(9);
+      } finally {
+        await observer.dispose();
         await model.dispose();
       }
     });

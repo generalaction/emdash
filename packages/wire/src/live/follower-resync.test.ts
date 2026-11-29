@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireResyncFailedEvent } from '../api/instrumentation';
+import { WireError } from '../api/protocol';
 import { resyncMarkStale, resyncRetry } from './follower';
 import { LiveJobClient } from './job';
 import { liveJobStateSchema } from './protocol';
@@ -341,6 +342,64 @@ describe('follower resync failure policy', () => {
       expect(client.stale).toBe(false);
     }
   );
+
+  it('waits for reattach instead of retrying on a timer while the transport is disconnected', async () => {
+    const clock = createManualClock();
+    let refetches = 0;
+    let connected = false;
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        if (!connected) throw new WireError('DISCONNECTED', 'Wire transport disconnected');
+        return snapshotOf(5, 1, 3);
+      },
+      () => {},
+      { clock, onResyncFailed: resyncRetry() }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    const refreshed = client.refresh();
+    let settled = false;
+    void refreshed.then(() => {
+      settled = true;
+    });
+    await clock.advanceBy(60_000);
+
+    expect(refetches).toBe(1);
+    expect(client.stale).toBe(true);
+    expect(settled).toBe(false);
+
+    // The replica's onReattach hook invalidates the follower after reconnect.
+    connected = true;
+    client.invalidate();
+    await refreshed;
+    expect(refetches).toBe(2);
+    expect(client.getSnapshot()).toEqual({ count: 5 });
+  });
+
+  it('keeps retrying on its schedule for failures other than a disconnect', async () => {
+    const clock = createManualClock();
+    let refetches = 0;
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        throw new WireError('TIMEOUT', 'Wire snapshot timed out');
+      },
+      () => {},
+      {
+        clock,
+        onResyncFailed: resyncRetry({
+          schedule: retrySchedule({ delaysMs: [100], repeatLast: true }),
+        }),
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    client.invalidate();
+    for (let step = 0; step < 3; step += 1) await clock.advanceBy(100);
+    expect(refetches).toBeGreaterThanOrEqual(3);
+    client.dispose();
+  });
 
   it('rejects pending refresh and waiters on dispose, including wait-forever waiters', async () => {
     const clock = createManualClock();

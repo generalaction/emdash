@@ -7,6 +7,7 @@ import {
 } from '@emdash/shared/scheduling';
 import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireInstrumentation, WireResyncReason } from '../api/instrumentation';
+import { WireError } from '../api/protocol';
 
 export type LiveFollowerApplyResult =
   | { ok: true }
@@ -276,6 +277,17 @@ export class LiveFollower<T> {
           attempt: this.resyncAttempt,
           willRetry: decision.kind === 'retry',
         });
+        if (decision.kind === 'retry' && isDisconnected(error)) {
+          // The transport is down, so a timed retry can only fail again. Stay stale with
+          // waiters pending: on reconnect the connection re-attaches every topic, and the
+          // replica that owns this follower invalidates it from its onReattach hook.
+          (this.options.logger ?? ambientLog).debug(
+            `wire ${this.options.label} resync waiting for reconnect`,
+            { topic: this.options.topic, attempt: this.resyncAttempt }
+          );
+          this.resyncAttempt = 0;
+          return;
+        }
         (this.options.logger ?? ambientLog).warn(`wire ${this.options.label} resync failed`, {
           topic: this.options.topic,
           attempt: this.resyncAttempt,
@@ -312,6 +324,10 @@ export class LiveFollower<T> {
   private disposedError(): Error {
     return new Error(`Wire ${this.options.label} follower disposed`);
   }
+}
+
+function isDisconnected(error: unknown): boolean {
+  return error instanceof WireError && error.code === 'DISCONNECTED';
 }
 
 function toError(value: unknown): Error {
