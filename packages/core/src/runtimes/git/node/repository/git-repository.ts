@@ -82,7 +82,7 @@ export class GitRepository {
   async fetch(
     remote?: string,
     context: GitOperationContext = {},
-    options: { refspec?: string; force?: boolean } = {}
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
   ): Promise<Result<void, FetchError>> {
     if (remote) assertSafeRevision(remote);
     if (options.refspec) assertSafeRevision(options.refspec);
@@ -96,6 +96,7 @@ export class GitRepository {
           '--no-write-fetch-head',
           '--no-auto-maintenance',
           ...(options.force ? ['--force'] : []),
+          ...(options.noTags ? ['--no-tags'] : []),
           ...(remote ? [remote] : []),
           ...(options.refspec ? [options.refspec] : []),
         ],

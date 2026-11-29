@@ -1,4 +1,5 @@
 import { makeAutoObservable, onBecomeObserved, runInAction } from 'mobx';
+import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import {
   FrontendPty,
   type FrontendPtyConnector,
@@ -15,6 +16,8 @@ export class PtySession {
   private version = 0;
   private lifetime = 0;
   private connectionRequested = false;
+  /** Input typed while the session cannot send (Host unavailable, re-attaching), per episode. */
+  private readonly droppedInput: DroppedInputLog;
 
   constructor(
     readonly sessionId: string,
@@ -24,8 +27,13 @@ export class PtySession {
     private readonly connector: FrontendPtyConnector = noopConnector(),
     private readonly canConnect: () => boolean = () => true
   ) {
-    makeAutoObservable(this, {
+    this.droppedInput = new DroppedInputLog(
+      'PtySession: dropped input while the session was unavailable',
+      { sessionId }
+    );
+    makeAutoObservable<this, 'droppedInput'>(this, {
       pty: false,
+      droppedInput: false,
     });
     // Lazy connect: auto-connects the first time any observer reads status.
     // Sessions are created at data-load time without connecting; this fires
@@ -79,12 +87,17 @@ export class PtySession {
                 {
                   connect: (terminal) => this.connector.connect(terminal),
                   sendInput: (data) => {
-                    if (this.status === 'ready' && this.canConnect())
+                    if (this.status === 'ready' && this.canConnect()) {
+                      this.droppedInput.flush();
                       this.connector.sendInput?.(data);
+                    } else {
+                      this.droppedInput.dropped(data);
+                    }
                   },
                   resize: (cols, rows) => {
                     if (this.canConnect()) this.connector.resize?.(cols, rows);
                   },
+                  dropped: (data) => this.droppedInput.dropped(data),
                 }
               );
               runInAction(() => {
@@ -120,6 +133,7 @@ export class PtySession {
   }
 
   dispose() {
+    this.droppedInput.flush();
     this.version++;
     this.lifetime++;
     this.connectPromise = null;

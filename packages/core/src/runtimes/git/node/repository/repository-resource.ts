@@ -108,7 +108,7 @@ export class RepositoryResource {
   async fetch(
     remote: string | undefined,
     context: GitOperationContext,
-    options: { refspec?: string; force?: boolean } = {}
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
   ) {
     const result = await this.execute(() => this.commands.fetch(remote, context, options), true);
     this.invalidate('refs');

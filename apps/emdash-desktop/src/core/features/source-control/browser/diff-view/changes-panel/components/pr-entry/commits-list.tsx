@@ -1,6 +1,6 @@
 import type { Commit, GitChange, GitObjectRef } from '@emdash/core/runtimes/git/api';
 import { EmptyState } from '@emdash/ui/react/components';
-import { Button, RelativeTime } from '@emdash/ui/react/primitives';
+import { RelativeTime } from '@emdash/ui/react/primitives';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
@@ -17,6 +17,7 @@ import { activeDiffEntry } from '../../../pane-selectors';
 import { usePrefetchDiffModels } from '../../hooks/use-prefetch-diff-models';
 import { ChangesListItem } from '../changes-list-item';
 import { NestedChangesTree } from '../nested-changes-tree';
+import { ListLoadError } from './list-load-error';
 import { useCommitFiles } from './use-commit-files';
 import { type CommitRange, useCommits } from './use-commits';
 
@@ -88,7 +89,7 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
 
   if (isError && commits.length === 0) {
     return (
-      <CommitLoadError
+      <ListLoadError
         message={error instanceof Error ? error.message : String(error)}
         onRetry={() => void refetch()}
         isRetrying={isRefetching}
@@ -160,7 +161,7 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
         </div>
       )}
       {isError && commits.length > 0 && (
-        <CommitLoadError
+        <ListLoadError
           message={error instanceof Error ? error.message : String(error)}
           onRetry={() => void fetchNextPage()}
           isRetrying={isFetchingNextPage}
@@ -169,28 +170,6 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
     </div>
   );
 });
-
-function CommitLoadError({
-  message,
-  onRetry,
-  isRetrying,
-}: {
-  message: string;
-  onRetry: () => void;
-  isRetrying: boolean;
-}) {
-  return (
-    <div
-      role="alert"
-      className="flex items-center justify-between gap-2 px-6 py-2 text-xs text-foreground-passive"
-    >
-      <span className="min-w-0 flex-1 break-words">{message}</span>
-      <Button variant="ghost" size="xs" type="button" onClick={onRetry} disabled={isRetrying}>
-        {isRetrying ? 'Retrying…' : 'Retry'}
-      </Button>
-    </div>
-  );
-}
 
 function CommitItem({
   commit,

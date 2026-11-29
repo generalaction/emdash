@@ -48,6 +48,7 @@ export const ProjectAvailabilityBoundary = observer(function ProjectAvailability
     <ProjectAvailabilityFrame
       project={project}
       state={context.host.state}
+      slow={context.host.slow === true}
       machineName={machine?.name}
       layout={layout}
       actionHandlers={{

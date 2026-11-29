@@ -15,6 +15,7 @@ import {
   getTerminalsClient,
   type TerminalsClient,
 } from '@core/features/terminals/api/browser/client';
+import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
@@ -304,6 +305,10 @@ function createTerminalsConnector(
 ): FrontendPtyConnector {
   let logBinding: ReplicaLog | null = null;
   let runtimePromise: Promise<TerminalsClient> | null = null;
+  const dropped = new DroppedInputLog(
+    'TerminalManagerStore: dropped terminal input while the host was unavailable',
+    {}
+  );
   const runtime = () => {
     runtimePromise ??= getTerminalsClient();
     return runtimePromise;
@@ -317,16 +322,24 @@ function createTerminalsConnector(
       });
       await logBinding.ready;
       return () => {
+        dropped.flush();
         void logBinding?.dispose();
         logBinding = null;
       };
     },
     sendInput(data: string) {
       const sentGeneration = generation();
-      if (sentGeneration === undefined) return;
+      if (sentGeneration === undefined) {
+        dropped.dropped(data);
+        return;
+      }
+      dropped.flush();
       void Promise.all([runtime(), key()])
         .then(async ([terminalsRuntime, terminalKey]) => {
-          if (generation() !== sentGeneration) return;
+          if (generation() !== sentGeneration) {
+            dropped.dropped(data);
+            return;
+          }
           const result = await terminalsRuntime.sendInput({ ...terminalKey, data });
           if (!result.success) {
             log.warn('TerminalManagerStore: terminal input failed', {

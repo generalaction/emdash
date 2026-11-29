@@ -175,6 +175,25 @@ describe('GitRepositoryStore', () => {
       store.dispose();
     });
 
+    it('forwards refspec and fetch options to the fetch job', async () => {
+      remotesState.set({ remotes: [origin] });
+      mocks.fetchRun.mockResolvedValue(ok({ output: '' }));
+      const store = await startStore();
+      await store.fetchRemote(undefined, {
+        refspec: '+refs/pull/7/head:refs/emdash/pr/7/head',
+        noTags: true,
+      });
+      expect(mocks.fetchRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          remote: 'origin',
+          refspec: '+refs/pull/7/head:refs/emdash/pr/7/head',
+          noTags: true,
+        }),
+        expect.anything()
+      );
+      store.dispose();
+    });
+
     it('still resolves a default branch from well-known local branches', async () => {
       refsState.set(refs({ branches: [localBranch('main', 'a')] }));
       const store = await startStore();
