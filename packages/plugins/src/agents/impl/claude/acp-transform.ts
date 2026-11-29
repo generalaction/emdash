@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
-import type { NormalizedEvent } from '@emdash/core/runtimes/acp/api';
+import type { EnrichHook, NormalizedEvent } from '@emdash/core/runtimes/acp/api';
 
 /**
  * Claude-specific enrichment of a baseline `NormalizedEvent`.
@@ -18,7 +18,11 @@ import type { NormalizedEvent } from '@emdash/core/runtimes/acp/api';
  * `subagent_update` whose `sessionId` is the agent's task id (the same id the
  * async launch response carries as `agentId`). Only terminal states settle it.
  */
-export function enrichClaudeUpdate(update: NormalizedEvent, raw: SessionUpdate): NormalizedEvent {
+export function enrichClaudeUpdate(
+  update: NormalizedEvent,
+  raw: SessionUpdate,
+  context?: Parameters<EnrichHook>[2]
+): NormalizedEvent {
   if (raw.sessionUpdate === 'subagent_update') return subagentStateUpdate(raw);
 
   if (update.kind === 'message' && update.role === 'user') {
@@ -81,6 +85,7 @@ export function enrichClaudeUpdate(update: NormalizedEvent, raw: SessionUpdate):
       operation: normalizedUpdate.kind === 'tool_call' ? 'start' : 'update',
       toolCallId: normalizedUpdate.toolCallId,
       title: agentTitle(
+        context?.scope ?? '',
         normalizedUpdate.toolCallId,
         asyncLaunch?.description ?? agentInputSummary(raw) ?? normalizedUpdate.title
       ),
@@ -154,8 +159,9 @@ function claudeToolName(raw: SessionUpdate): string | null {
  * `rawInput.description`); later updates, including the completion, omit it. The
  * transcript replaces a subagent row's title on every update, so remember the last
  * described title per tool call and reuse it, instead of relabelling the row "Agent".
- * The generic initial title "Task" is not a description. Tool call ids are unique
- * per provider session.
+ * The generic initial title "Task" is not a description. Titles are keyed by the
+ * update's scope (its provider session, or the conversation when a stored transcript is
+ * replayed) and tool call id, so a tool call id reused by another session starts fresh.
  *
  * The map is module-level, shared by every Claude conversation in the process, and
  * holds at most AGENT_TITLE_LIMIT (512) titles. Setting a title moves its call to the
@@ -166,11 +172,16 @@ function claudeToolName(raw: SessionUpdate): string | null {
 const AGENT_TITLE_LIMIT = 512;
 const agentTitles = new Map<string, string>();
 
-function agentTitle(toolCallId: string, described: string | null | undefined): string {
+function agentTitle(
+  scope: string,
+  toolCallId: string,
+  described: string | null | undefined
+): string {
+  const key = `${scope}\u0000${toolCallId}`;
   const title = described?.trim();
   if (title && title !== 'Task') {
-    agentTitles.delete(toolCallId);
-    agentTitles.set(toolCallId, title);
+    agentTitles.delete(key);
+    agentTitles.set(key, title);
     if (agentTitles.size > AGENT_TITLE_LIMIT) {
       const oldest = agentTitles.keys().next().value;
       if (oldest !== undefined) agentTitles.delete(oldest);
@@ -178,7 +189,7 @@ function agentTitle(toolCallId: string, described: string | null | undefined): s
     return title;
   }
   if (title) return title;
-  return agentTitles.get(toolCallId) ?? 'Agent';
+  return agentTitles.get(key) ?? 'Agent';
 }
 
 function agentInputSummary(raw: SessionUpdate): string | undefined {

@@ -62,7 +62,8 @@ never sends them live, so the envelope parser above only serves other or older a
 the capability the adapter sends no settle signal for background agents at all. Background
 shells get no live or replayed status from this path (their state is only published to AIR
 `asyncTasks` clients). The spawning `Agent` row keeps its task description: the adapter sends it
-once, so the transform remembers it per tool call id instead of relabelling the row "Agent".
+once, so the transform remembers it per session and tool call id (the enrich hook's `scope`;
+at most 512 titles, oldest dropped) instead of relabelling the row "Agent".
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to

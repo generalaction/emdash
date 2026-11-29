@@ -250,8 +250,9 @@ describe('createAcpAgentConnection()', () => {
     expect(isOk(result)).toBe(true);
     if (!isOk(result)) return;
     const raw = { sessionUpdate: 'message_delta', delta: { type: 'text', text: 'hi' } } as never;
-    const out = result.data.normalize(raw);
+    const out = result.data.normalize(raw, 'session-7');
     expect(enrichSpy).toHaveBeenCalledTimes(1);
+    expect(enrichSpy).toHaveBeenCalledWith(expect.anything(), raw, { scope: 'session-7' });
     expect((out as { enriched?: boolean }).enriched).toBe(true);
   });
 });

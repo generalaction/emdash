@@ -354,7 +354,9 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
     input.kind === 'event'
       ? input.event
       : deps.enrich
-        ? deps.enrich(decodeSessionUpdate(input.update), input.update)
+        ? deps.enrich(decodeSessionUpdate(input.update), input.update, {
+            scope: deps.conversationId,
+          })
         : decodeSessionUpdate(input.update);
 
   switch (event.kind) {

@@ -26,7 +26,7 @@ type ProcessClosed =
     };
 
 export type AcpConnectionError = SpawnFailedError | InitializeFailedError;
-export type AcpSessionUpdateNormalizer = (raw: SessionUpdate) => NormalizedEvent;
+export type AcpSessionUpdateNormalizer = (raw: SessionUpdate, sessionId: string) => NormalizedEvent;
 
 /** Live connection to one spawned agent process. */
 export interface AcpAgentConnection {
@@ -95,9 +95,9 @@ export async function createAcpAgentConnection(
 
   const processClosed = onceProcessClosed(handle, logger);
 
-  const normalize = (raw: SessionUpdate): NormalizedEvent => {
+  const normalize = (raw: SessionUpdate, sessionId: string): NormalizedEvent => {
     const base = decodeSessionUpdate(raw);
-    return behavior.enrich ? behavior.enrich(base, raw) : base;
+    return behavior.enrich ? behavior.enrich(base, raw, { scope: sessionId }) : base;
   };
 
   let connection: AcpAgentApi;
