@@ -100,15 +100,17 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   // resize controller.
   const paneMeasured = (dimensionSink.dimensions?.height ?? 0) > 0;
 
-  // Fire when the session transitions to 'ready' (including after a re-attach) and once its
-  // terminal has mounted, which can follow the pane's first measurement.
+  // The terminal stays mounted while its session starts or re-attaches (#3459).
+  const terminalShown = Boolean(activeSession?.showsTerminal);
+
+  // Fire once the terminal is mounted, which can follow the pane's first measurement.
   const sessionStatus = activeSession?.status;
   useEffect(() => {
-    if (sessionStatus === 'ready' && focusPendingRef.current && terminalRef.current) {
+    if (terminalShown && focusPendingRef.current && terminalRef.current) {
       focusPendingRef.current = false;
       terminalRef.current.focus();
     }
-  }, [sessionStatus, paneMeasured]);
+  }, [terminalShown, sessionStatus, paneMeasured]);
 
   return (
     <div
@@ -130,10 +132,7 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
             emptyState
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
-              {paneMeasured &&
-              activeSessionId &&
-              activeSession?.status === 'ready' &&
-              activeSession.pty ? (
+              {paneMeasured && activeSessionId && terminalShown && activeSession.pty ? (
                 <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
                   <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
