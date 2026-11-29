@@ -63,7 +63,7 @@ import { ConversationHandle } from './conversation-handle';
 import type { ActivationStartError, SessionRecord } from './conversation-types';
 import { persistedIntentV1Schema } from './session-intent-schemas';
 import { SessionMaterializer } from './session-materializer';
-import { routeOwnerId, SessionRouter } from './session-router';
+import { routeOwnerId, SessionRouter, type ChildStopClaim } from './session-router';
 import { SessionsListProjector, type SuspendedIntentListEntry } from './sessions-list-projector';
 import type { AcpRuntimeDeps, AcpStartInput, SendPromptInput } from './types';
 
@@ -127,8 +127,8 @@ export class SessionManager {
           this.handlePermissionRequest(conversationId, connection, params),
         onCreateTerminal: (conversationId, connection, params) =>
           this.handleCreateTerminal(conversationId, connection, params),
-        onChildStopDue: (conversationId, connection, childSessionId) =>
-          this.handleChildStopDue(conversationId, connection, childSessionId),
+        onChildStopDue: (conversationId, connection, claim) =>
+          this.handleChildStopDue(conversationId, connection, claim),
       },
       deps.logger
     );
@@ -450,12 +450,12 @@ export class SessionManager {
    * cancel failed is released, so a later Stop retries it, but only while the record is
    * still the conversation's current one.
    */
-  private async cancelChildren(record: SessionRecord, childSessionIds: string[]): Promise<void> {
+  private async cancelChildren(record: SessionRecord, claims: ChildStopClaim[]): Promise<void> {
     await Promise.all(
-      childSessionIds.map(async (id) => {
-        const sent = await record.cell.cancelChildSession(id);
+      claims.map(async (claim) => {
+        const sent = await record.cell.cancelChildSession(claim.childSessionId);
         if (sent || !this.isCurrentRecord(record)) return;
-        this.router.releaseChildCancel(this.routeOwner(record), record.input.conversationId, id);
+        this.router.releaseChildCancel(this.routeOwner(record), record.input.conversationId, claim);
       })
     );
   }
@@ -463,12 +463,12 @@ export class SessionManager {
   private handleChildStopDue(
     conversationId: string,
     connection: AcpConnectionContext,
-    childSessionId: string
+    claim: ChildStopClaim
   ): void {
     const record = this.recordForCallbacks(conversationId);
     if (!record || !this.isCurrentRecord(record)) return;
     if (this.routeOwner(record) !== routeOwnerId(connection.key, connection.generation)) return;
-    void this.cancelChildren(record, [childSessionId]);
+    void this.cancelChildren(record, [claim]);
   }
 
   private isCurrentRecord(record: SessionRecord): boolean {

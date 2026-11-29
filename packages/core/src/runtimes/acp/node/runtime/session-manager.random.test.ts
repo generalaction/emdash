@@ -73,6 +73,8 @@ interface Child {
   active: boolean;
   /** Cancels the agent received for this child's current run. */
   cancels: number;
+  /** Steps of the current run (a resume or steer) not delivered yet, in delivery order. */
+  pending: ('running' | 'link')[];
 }
 
 async function runSeed(seed: number): Promise<void> {
@@ -93,7 +95,7 @@ async function runSeed(seed: number): Promise<void> {
   if (!isOk(await drive(rt.startSession(makeStartInput({ conversationId }), 'resume')))) {
     fail('session did not start');
   }
-  const client = agent.capturedClient!;
+  let client = agent.capturedClient!;
   const prompts: ReturnType<typeof deferred<{ stopReason: 'end_turn' | 'cancelled' }>>[] = [];
   agent.prompt.mockImplementation(() => {
     const turn = deferred<{ stopReason: 'end_turn' | 'cancelled' }>();
@@ -150,7 +152,7 @@ async function runSeed(seed: number): Promise<void> {
 
   for (let step = 0; step < STEPS && !tornDown; step++) {
     const cancelsBefore = new Map(children.map((child) => [child.id, childCancels(child.id)]));
-    const action = r.int(10);
+    const action = r.int(12);
     if (action === 0) {
       // A user prompt: starts a turn, or queues behind running work.
       void rt.sendPrompt(conversationId, { text: `prompt ${ids++}` });
@@ -167,7 +169,7 @@ async function runSeed(seed: number): Promise<void> {
             state: { state: 'running' },
           } as SessionUpdate,
         });
-        const child: Child = { id: childId, runCall: null, active: true, cancels: 0 };
+        const child: Child = { id: childId, runCall: null, active: true, cancels: 0, pending: [] };
         children.push(child);
         await send({
           sessionId: childId,
@@ -208,6 +210,7 @@ async function runSeed(seed: number): Promise<void> {
         runCall: resultFirst ? callId : null,
         active: true,
         cancels: 0,
+        pending: [],
       };
       children.push(child);
       if (!resultFirst || r.chance(0.5)) {
@@ -261,10 +264,11 @@ async function runSeed(seed: number): Promise<void> {
           fail(`step ${step}: a child tool event changed ${before} to ${snapshot()}`);
       }
     } else if (action === 4) {
-      // A child changes state.
-      if (children.length > 0) {
-        const child = r.pick(children);
-        const state = r.pick(['idle', 'running'] as const);
+      // A child's run ends (or a stray `running` for the same run arrives).
+      const settled = children.filter((child) => child.pending.length === 0);
+      if (settled.length > 0) {
+        const child = r.pick(settled);
+        const state = child.active ? r.pick(['idle', 'running'] as const) : 'idle';
         await send({
           sessionId: 'session-1',
           update: {
@@ -279,8 +283,9 @@ async function runSeed(seed: number): Promise<void> {
     } else if (action === 5) {
       // Stop, sometimes with a parent cancel that resolves later.
       slowParent = r.chance(0.3) ? deferred<Record<string, never>>() : null;
+      // A run whose link is still pending is decided when the link arrives (checked below).
       const covered = children.filter((child) => {
-        if (!child.active || child.cancels > 0) return false;
+        if (!child.active || child.cancels > 0 || child.pending.includes('link')) return false;
         const run = child.runCall === null ? undefined : callNumbers.get(child.runCall);
         return run === undefined || run <= nextCall - 1;
       });
@@ -305,31 +310,101 @@ async function runSeed(seed: number): Promise<void> {
       prompts.shift()?.resolve({ stopReason: r.pick(['end_turn', 'cancelled'] as const) });
       await tick();
     } else if (action === 7) {
-      // A child is resumed by a new parent call.
-      if (children.length > 0) {
-        const child = r.pick(children);
+      // A resume (idle child) or a steer (running child): a new parent call starts a new run.
+      // Its `running` update (resume only) and its link arrive in later steps, in either order.
+      const settled = children.filter((child) => child.pending.length === 0 && child.runCall);
+      if (settled.length > 0) {
+        const child = r.pick(settled);
         const callId = await parentCall({});
+        child.pending = child.active
+          ? ['link']
+          : r.chance(0.5)
+            ? ['running', 'link']
+            : ['link', 'running'];
+        child.runCall = callId;
+        child.cancels = 0;
+      }
+    } else if (action === 10) {
+      // The next step of a pending resume or steer arrives.
+      const waiting = children.filter((child) => child.pending.length > 0);
+      if (waiting.length > 0) {
+        const child = r.pick(waiting);
+        const next = child.pending.shift()!;
+        if (next === 'running') {
+          await send({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'subagent_update',
+              sessionId: child.id,
+              state: { state: 'running' },
+            } as SessionUpdate,
+          });
+          child.active = true;
+        } else {
+          await send({
+            sessionId: child.id,
+            update: {
+              sessionUpdate: 'session_message',
+              messageId: child.runCall,
+              senderSessionId: 'session-1',
+              recipientSessionId: child.id,
+              content: [{ type: 'text', text: 'again' }],
+            } as unknown as SessionUpdate,
+          });
+        }
+      }
+    } else if (action === 11 && r.chance(0.15)) {
+      // Close and reopen the conversation; the agent announces its children again under
+      // their durable ids. A conversation's own child is never rejected: Stop cancels it.
+      const suspended = rt.stopSession(conversationId);
+      for (let round = 0; round < 50 && prompts.length > 0; round++) {
+        while (prompts.length > 0) prompts.shift()!.resolve({ stopReason: 'cancelled' });
+        await tick();
+      }
+      await drive(suspended);
+      if (!isOk(await drive(rt.startSession(makeStartInput({ conversationId }), 'resume')))) {
+        fail(`step ${step}: the conversation did not reopen`);
+      }
+      client = agent.capturedClient!;
+      callNumbers.clear();
+      nextCall = 0;
+      mark = -1;
+      const reopened = children.splice(0, children.length);
+      for (const old of reopened) {
+        const launch = await parentCall({ agent: true });
         await send({
           sessionId: 'session-1',
           update: {
             sessionUpdate: 'subagent_update',
-            sessionId: child.id,
+            sessionId: old.id,
             state: { state: 'running' },
           } as SessionUpdate,
         });
-        child.active = true;
         await send({
-          sessionId: child.id,
+          sessionId: old.id,
           update: {
             sessionUpdate: 'session_message',
-            messageId: callId,
+            messageId: launch,
             senderSessionId: 'session-1',
-            recipientSessionId: child.id,
-            content: [{ type: 'text', text: 'again' }],
+            recipientSessionId: old.id,
+            content: [{ type: 'text', text: 'replayed' }],
           } as unknown as SessionUpdate,
         });
-        if (child.runCall !== null) child.cancels = 0;
-        child.runCall = callId;
+        children.push({ id: old.id, runCall: launch, active: true, cancels: 0, pending: [] });
+      }
+      if (reopened.length > 0) {
+        const before = new Map(children.map((child) => [child.id, childCancels(child.id)]));
+        mark = nextCall - 1;
+        await drive(rt.cancelTurn(conversationId));
+        for (const child of children) {
+          if (childCancels(child.id) === before.get(child.id)) {
+            fail(
+              `step ${step}: after the reopen, Stop did not cancel the conversation's own child ${child.id}`
+            );
+          }
+          child.cancels = 1;
+        }
+        continue;
       }
     } else if (action === 8) {
       // A quiet period passes: an agent-initiated turn may end and release the queue.
@@ -370,6 +445,16 @@ async function runSeed(seed: number): Promise<void> {
       if (agent.cancel.mock.calls.length !== cancelsAtTeardown) fail('cancel sent after teardown');
     }
 
+    // A fully delivered run whose call existed at a Stop is cancelled.
+    for (const child of children) {
+      if (!child.active || child.pending.length > 0 || child.cancels > 0 || !child.runCall)
+        continue;
+      const added = childCancels(child.id) - (cancelsBefore.get(child.id) ?? 0);
+      const run = callNumbers.get(child.runCall);
+      if (added === 0 && run !== undefined && run <= mark) {
+        fail(`step ${step}: ${child.id} (run ${run}) is covered by a Stop but was never cancelled`);
+      }
+    }
     // Invariant (3): no child cancelled more than once per run, and never a run whose call
     // came after every Stop.
     for (const child of children) {

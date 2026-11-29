@@ -36,8 +36,14 @@ export interface SessionRouteTarget {
   onChildStopDue(
     conversationId: string,
     connection: AcpConnectionContext,
-    childSessionId: string
+    claim: ChildStopClaim
   ): void;
+}
+
+/** A Stop's claim on one run of a child; `token` identifies the claim for a release. */
+export interface ChildStopClaim {
+  childSessionId: string;
+  token: number;
 }
 
 /**
@@ -49,15 +55,27 @@ interface ChildSessionRoute {
   readonly conversationId: string;
   /** False once the parent reported the child `idle`; a later `running` sets it again. */
   active: boolean;
-  /** Set when a Stop claimed this child's cancel; cleared on `idle` or a new run. */
-  stopRequested: boolean;
+  /** The current run ended (`idle`); the next activity without a new link is a new run. */
+  runEnded: boolean;
+  /**
+   * A Stop's claim on the current run: its cancel was sent once. `mark` is that Stop's call
+   * mark: a run linked later whose call is at or below it existed at the Stop, so it is the
+   * claimed run and inherits the claim. Cleared on `idle`, a newer run, a released cancel,
+   * or route removal.
+   */
+  claim: { token: number; mark: number } | null;
+  /** Child tool events held while the conversation loads and the launch is unknown. */
+  held: { connection: AcpConnectionContext; params: SessionNotification; event: NormalizedEvent }[];
   /**
    * The parent's Agent call that launched the child: the id of the first message the parent
    * sent the child, or the launch result that names it. Every forwarded child tool event
    * nests under it.
    */
   launchCallId: string | null;
-  /** The parent call behind the child's current run: the launch, or the call that resumed it. */
+  /**
+   * The parent call behind the child's current run: the launch, or the call that resumed it.
+   * Null while the current run is not linked yet.
+   */
   runCallId: string | null;
   /** Calls the child reported itself, so deeper nesting inside the child is kept. Bounded. */
   readonly ownCalls: Set<string>;
@@ -88,8 +106,10 @@ const CALL_NUMBER_LIMIT = 4096;
 const CHILD_CALL_LIMIT = 512;
 /** Launch results remembered per conversation for children not announced yet. */
 const LAUNCH_RESULT_LIMIT = 256;
-/** Child ids of torn-down conversations remembered per process owner. */
+/** Child ids of torn-down conversations remembered; the oldest entry is dropped beyond this. */
 const RETIRED_CHILD_LIMIT = 1024;
+/** Child tool events held per child while a load replays it before its link. */
+const HELD_EVENT_LIMIT = 256;
 
 type Resolved =
   | { kind: 'child'; childSessionId: string; route: ChildSessionRoute }
@@ -100,10 +120,17 @@ export class SessionRouter implements InboundRouter {
   private readonly childRoutes = new Map<string, Map<string, ChildSessionRoute>>();
   private readonly calls = new Map<string, Map<string, ConversationCalls>>();
   /**
-   * Child ids whose conversation was torn down, per process owner. Their agent may still
-   * send on them; such traffic is dropped and never adopted by a load. Bounded.
+   * Child ids whose conversation was torn down, with the owner and conversation they had.
+   * Their agent may still send on them: until the same conversation announces the id again
+   * (on any process owner, which reclaims it), its traffic is dropped, and no other
+   * conversation may adopt it as a root or bind it as a child. Bounded: beyond
+   * RETIRED_CHILD_LIMIT the oldest entry is forgotten, and that id becomes unknown again.
    */
-  private readonly retiredChildren = new Map<string, Set<string>>();
+  private readonly retiredChildren = new Map<
+    string,
+    { processOwner: string; conversationId: string }
+  >();
+  private nextClaimToken = 1;
   private readonly loadingConversationByOwner = new Map<string, string>();
 
   constructor(
@@ -145,8 +172,8 @@ export class SessionRouter implements InboundRouter {
     if (resolved.kind === 'child') {
       // A subagent's request goes to the parent conversation's permission UI and is answered
       // on the same request. Being idle is no reason to refuse: a resumed child can ask
-      // before its `running` update. A child a Stop is cancelling can no longer ask.
-      if (resolved.route.stopRequested) {
+      // before its `running` update. A run a Stop has claimed can no longer ask.
+      if (resolved.route.claim) {
         this.logger.warn('SessionManager: cancelled permission request from a stopping child', {
           processOwner,
           childSessionId: resolved.childSessionId,
@@ -178,8 +205,10 @@ export class SessionRouter implements InboundRouter {
    * registration.
    */
   register(processOwner: string, acpSessionId: string, conversationId: string): boolean {
-    const child = this.childRoutes.get(processOwner)?.get(acpSessionId);
-    if (child || this.retiredChildren.get(processOwner)?.has(acpSessionId)) {
+    // A child id is refused on every process owner: Claude's agent ids are durable, so the
+    // same id can be live on another connection of the same conversation.
+    const child = this.liveChild(acpSessionId);
+    if (child || this.retiredChildren.has(acpSessionId)) {
       this.logger.warn('SessionManager: refused root session registration for a child session id', {
         processOwner,
         sessionId: acpSessionId,
@@ -200,14 +229,11 @@ export class SessionRouter implements InboundRouter {
   unregister(processOwner: string, conversationId: string): void {
     const byChild = this.childRoutes.get(processOwner);
     if (byChild) {
-      let retired = this.retiredChildren.get(processOwner);
       for (const [childSessionId, route] of byChild) {
         if (route.conversationId !== conversationId) continue;
         byChild.delete(childSessionId);
-        retired ??= new Set();
-        addBounded(retired, childSessionId, RETIRED_CHILD_LIMIT);
+        this.retire(childSessionId, processOwner, conversationId);
       }
-      if (retired) this.retiredChildren.set(processOwner, retired);
       if (byChild.size === 0) this.childRoutes.delete(processOwner);
     }
     const calls = this.calls.get(processOwner);
@@ -234,6 +260,16 @@ export class SessionRouter implements InboundRouter {
       if (this.loadingConversationByOwner.get(processOwner) === conversationId) {
         this.loadingConversationByOwner.delete(processOwner);
       }
+      // The replay is over: events still waiting for a link never get one.
+      for (const [childSessionId, route] of this.childRoutes.get(processOwner) ?? []) {
+        if (route.conversationId !== conversationId || route.held.length === 0) continue;
+        this.logger.warn('SessionManager: dropped child updates held for a link that never came', {
+          processOwner,
+          childSessionId,
+          count: route.held.length,
+        });
+        route.held = [];
+      }
     };
   }
 
@@ -245,22 +281,25 @@ export class SessionRouter implements InboundRouter {
    * becomes known later is due for cancel then if its call is at or below the mark (see
    * `linkRun`), so a child launched by a later call is never cancelled by this Stop.
    */
-  requestStop(processOwner: string, conversationId: string): string[] {
+  requestStop(processOwner: string, conversationId: string): ChildStopClaim[] {
     const calls = this.conversationCalls(processOwner, conversationId);
     calls.stopMark = calls.next - 1;
-    const claimed: string[] = [];
+    const claimed: ChildStopClaim[] = [];
     for (const [childSessionId, route] of this.childRoutes.get(processOwner) ?? []) {
-      if (route.conversationId !== conversationId || !route.active || route.stopRequested) continue;
-      route.stopRequested = true;
-      claimed.push(childSessionId);
+      if (route.conversationId !== conversationId || !route.active || route.claim) continue;
+      claimed.push(this.claim(childSessionId, route, calls.stopMark));
     }
     return claimed;
   }
 
-  /** Releases a claim whose `session/cancel` failed, so a later Stop can retry it. */
-  releaseChildCancel(processOwner: string, conversationId: string, childSessionId: string): void {
-    const child = this.childRoutes.get(processOwner)?.get(childSessionId);
-    if (child?.conversationId === conversationId) child.stopRequested = false;
+  /**
+   * Releases claim `token` after its `session/cancel` failed, so a later Stop can retry.
+   * A newer claim on the child (a later Stop, a newer run) is left alone.
+   */
+  releaseChildCancel(processOwner: string, conversationId: string, claim: ChildStopClaim): void {
+    const route = this.childRoutes.get(processOwner)?.get(claim.childSessionId);
+    if (route?.conversationId !== conversationId || route.claim?.token !== claim.token) return;
+    route.claim = null;
   }
 
   /** Children announced into `conversationId` that have not reported `idle`. */
@@ -285,7 +324,9 @@ export class SessionRouter implements InboundRouter {
     this.routes.delete(processOwner);
     this.childRoutes.delete(processOwner);
     this.calls.delete(processOwner);
-    this.retiredChildren.delete(processOwner);
+    for (const [childSessionId, retired] of this.retiredChildren) {
+      if (retired.processOwner === processOwner) this.retiredChildren.delete(childSessionId);
+    }
     this.loadingConversationByOwner.delete(processOwner);
   }
 
@@ -303,9 +344,7 @@ export class SessionRouter implements InboundRouter {
     if (route) return { kind: 'child', childSessionId: sessionId, route };
     const conversationId = this.routes.get(processOwner)?.get(sessionId);
     if (conversationId) return { kind: 'root', conversationId };
-    if (!options.adoptWhileLoading || this.retiredChildren.get(processOwner)?.has(sessionId)) {
-      return null;
-    }
+    if (!options.adoptWhileLoading || this.retiredChildren.has(sessionId)) return null;
     const loading = this.loadingConversationByOwner.get(processOwner);
     if (!loading || !this.register(processOwner, sessionId, loading)) return null;
     return { kind: 'root', conversationId: loading };
@@ -328,6 +367,31 @@ export class SessionRouter implements InboundRouter {
       return;
     }
     if (!CHILD_UPDATE_KINDS.has(update.sessionUpdate)) return;
+    if (
+      route.launchCallId === null &&
+      this.loadingConversationByOwner.get(processOwner) === route.conversationId
+    ) {
+      // A replay can send a child's tool calls before the message that links it (a child
+      // transcript with no leading text): hold them until the link, or the end of the load.
+      if (route.held.length < HELD_EVENT_LIMIT) route.held.push({ connection, params, event });
+      else
+        this.logger.warn('SessionManager: dropped child update beyond the held limit', {
+          processOwner,
+          childSessionId,
+        });
+      return;
+    }
+    this.forwardChildEvent(processOwner, childSessionId, route, connection, params, event);
+  }
+
+  private forwardChildEvent(
+    processOwner: string,
+    childSessionId: string,
+    route: ChildSessionRoute,
+    connection: AcpConnectionContext,
+    params: SessionNotification,
+    event: NormalizedEvent
+  ): void {
     const nested = this.nestChildEvent(processOwner, route, event);
     if (!nested) {
       if (event.kind === 'ignored') return;
@@ -393,8 +457,10 @@ export class SessionRouter implements InboundRouter {
   }
 
   /**
-   * A run of `route` was started by parent call `callId`. A new run clears an earlier Stop
-   * claim. If a Stop's mark already covers the call, the run is due for cancel now.
+   * A run of `route` was started by parent call `callId`. If a Stop claimed the child before
+   * this link and the call existed at that Stop, this is the claimed run: it inherits the
+   * claim and gets no second cancel. A run newer than the claim drops it. The run is then
+   * due for cancel if a Stop's mark covers its call (see `cancelIfCovered`).
    */
   private linkRun(
     processOwner: string,
@@ -403,17 +469,79 @@ export class SessionRouter implements InboundRouter {
     callId: string,
     connection: AcpConnectionContext
   ): void {
+    const firstLink = route.launchCallId === null;
     route.launchCallId ??= callId;
     if (route.runCallId === callId) return;
-    const hadRun = route.runCallId !== null;
     route.runCallId = callId;
-    if (hadRun) route.stopRequested = false;
+    route.runEnded = false;
+    if (route.claim) {
+      const run = this.calls.get(processOwner)?.get(route.conversationId)?.numbers.get(callId);
+      if (run === undefined || run <= route.claim.mark) {
+        this.releaseHeld(processOwner, childSessionId, route, firstLink);
+        return;
+      }
+      route.claim = null;
+    }
+    this.cancelIfCovered(processOwner, childSessionId, route, connection);
+    this.releaseHeld(processOwner, childSessionId, route, firstLink);
+  }
+
+  /** Forwards the events held for this child's link, in order. */
+  private releaseHeld(
+    processOwner: string,
+    childSessionId: string,
+    route: ChildSessionRoute,
+    firstLink: boolean
+  ): void {
+    if (!firstLink || route.held.length === 0) return;
+    const held = route.held;
+    route.held = [];
+    for (const entry of held) {
+      this.forwardChildEvent(
+        processOwner,
+        childSessionId,
+        route,
+        entry.connection,
+        entry.params,
+        entry.event
+      );
+    }
+  }
+
+  /**
+   * An active child whose linked run is not claimed is due for cancel when the latest Stop's
+   * mark covers the run's call: the call existed when that Stop was pressed.
+   */
+  private cancelIfCovered(
+    processOwner: string,
+    childSessionId: string,
+    route: ChildSessionRoute,
+    connection: AcpConnectionContext
+  ): void {
+    if (!route.active || route.claim || route.runCallId === null) return;
     const calls = this.calls.get(processOwner)?.get(route.conversationId);
-    const run = calls?.numbers.get(callId);
+    const run = calls?.numbers.get(route.runCallId);
     if (!calls || run === undefined || run > calls.stopMark) return;
-    if (!route.active || route.stopRequested) return;
-    route.stopRequested = true;
-    this.target.onChildStopDue(route.conversationId, connection, childSessionId);
+    this.target.onChildStopDue(
+      route.conversationId,
+      connection,
+      this.claim(childSessionId, route, calls.stopMark)
+    );
+  }
+
+  private claim(childSessionId: string, route: ChildSessionRoute, mark: number): ChildStopClaim {
+    const token = this.nextClaimToken++;
+    route.claim = { token, mark };
+    return { childSessionId, token };
+  }
+
+  private retire(childSessionId: string, processOwner: string, conversationId: string): void {
+    this.retiredChildren.delete(childSessionId);
+    this.retiredChildren.set(childSessionId, { processOwner, conversationId });
+    if (this.retiredChildren.size > RETIRED_CHILD_LIMIT) {
+      const oldest = this.retiredChildren.keys().next().value;
+      if (oldest !== undefined) this.retiredChildren.delete(oldest);
+    }
   }
 
   private bindAnnouncedChild(
@@ -434,17 +562,36 @@ export class SessionRouter implements InboundRouter {
       existing?.parentSessionId === params.sessionId &&
       existing.conversationId === conversationId
     ) {
-      if (state) existing.active = state !== 'idle';
-      if (state === 'idle') existing.stopRequested = false;
+      if (state === 'idle') {
+        existing.active = false;
+        existing.runEnded = true;
+        existing.claim = null;
+      } else if (state) {
+        const resumed = !existing.active;
+        if (resumed && existing.runEnded) {
+          // Activity after `idle` with no new link yet: a new run whose call is not known.
+          existing.runCallId = null;
+          existing.runEnded = false;
+        }
+        existing.active = true;
+        if (resumed) this.cancelIfCovered(processOwner, childSessionId, existing, connection);
+      }
       return;
     }
-    if (existing || this.isKnownSessionId(childSessionId)) {
+    const retired = this.retiredChildren.get(childSessionId);
+    if (
+      existing ||
+      this.isKnownSessionId(childSessionId) ||
+      (retired && retired.conversationId !== conversationId)
+    ) {
       this.logger.warn(
         'SessionManager: rejected child session announcement for a known sessionId',
         { processOwner, parentSessionId: params.sessionId, childSessionId }
       );
       return;
     }
+    // The same conversation announces its own child again (a replay, a resume): reclaim it.
+    if (retired) this.retiredChildren.delete(childSessionId);
     let byChild = this.childRoutes.get(processOwner);
     if (!byChild) {
       byChild = new Map();
@@ -454,7 +601,9 @@ export class SessionRouter implements InboundRouter {
       parentSessionId: params.sessionId,
       conversationId,
       active: state !== 'idle',
-      stopRequested: false,
+      runEnded: state === 'idle',
+      claim: null,
+      held: [],
       launchCallId: null,
       runCallId: null,
       ownCalls: new Set(),
@@ -513,15 +662,20 @@ export class SessionRouter implements InboundRouter {
     return calls;
   }
 
+  private liveChild(sessionId: string): ChildSessionRoute | undefined {
+    for (const byChild of this.childRoutes.values()) {
+      const route = byChild.get(sessionId);
+      if (route) return route;
+    }
+    return undefined;
+  }
+
   private isKnownSessionId(sessionId: string): boolean {
     for (const bySession of this.routes.values()) {
       if (bySession.has(sessionId)) return true;
     }
     for (const byChild of this.childRoutes.values()) {
       if (byChild.has(sessionId)) return true;
-    }
-    for (const retired of this.retiredChildren.values()) {
-      if (retired.has(sessionId)) return true;
     }
     return false;
   }

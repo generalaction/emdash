@@ -2900,6 +2900,48 @@ describe('provider-native option persistence', () => {
       await rt.dispose();
     });
 
+    it('R3-4: a failed cancel from an earlier Stop leaves a later Stop claim on a newer run', async () => {
+      const conversationId = 'conv-r3-4';
+      const { agent, rt, client, turn } = await enrichedRuntime(conversationId);
+      const work = turn<'end_turn'>('work');
+      await work.started;
+      await client.sessionUpdate(call('session-1', 'agent-1', { agent: true }));
+      await client.sessionUpdate(subagent('child-1'));
+      await client.sessionUpdate(parentMessage('child-1', 'agent-1'));
+      const firstChildCancel = deferred<Record<string, never>>();
+      agent.cancel.mockImplementation(async ({ sessionId }: { sessionId: string }) => {
+        if (sessionId !== 'child-1') return {};
+        agent.cancel.mockImplementation(async () => ({}));
+        return firstChildCancel.promise;
+      });
+      const firstStop = rt.cancelTurn(conversationId);
+      await client.sessionUpdate(subagent('child-1', { state: 'idle', stopReason: 'cancelled' }));
+      await client.sessionUpdate(call('session-1', 'send-1', {}));
+      await client.sessionUpdate(subagent('child-1'));
+      await client.sessionUpdate(parentMessage('child-1', 'send-1'));
+      await rt.cancelTurn(conversationId);
+      const childCancels = () =>
+        agent.cancel.mock.calls.filter(([params]) => params.sessionId === 'child-1').length;
+      expect(childCancels()).toBe(2);
+
+      firstChildCancel.reject(new Error('stale'));
+      await firstStop;
+
+      await rt.cancelTurn(conversationId);
+      expect(childCancels()).toBe(2);
+      await expect(
+        client.requestPermission({
+          sessionId: 'child-1',
+          toolCall: { toolCallId: 't-late' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+        })
+      ).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(rt.getSessionState(conversationId).pendingPermissions).toHaveLength(0);
+      work.done.resolve({ stopReason: 'end_turn' });
+      await work.sent;
+      await rt.dispose();
+    });
+
     it('3e: a child that never reports idle is cancelled once and does not reach the next turn', async () => {
       const conversationId = 'conv-r2-3e';
       const { rt, client, turn, cancelled } = await enrichedRuntime(conversationId);
