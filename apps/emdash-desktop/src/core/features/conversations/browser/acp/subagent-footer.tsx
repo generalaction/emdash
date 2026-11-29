@@ -4,6 +4,7 @@ import {
   type SessionConfigState,
   type TranscriptSubagent,
 } from '@emdash/core/runtimes/acp/api/client';
+import { ComposerSurface } from '@emdash/ui/react/components';
 import { useEffect, useState } from 'react';
 
 /** The display name of the selected choice of a config select, e.g. "Haiku 5.5". */
@@ -63,20 +64,21 @@ export function SubagentFooter({
     (part): part is string => Boolean(part)
   );
   return (
-    <div
-      className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-border bg-background-1 px-3 py-2 text-sm"
-      data-subagent-footer
-    >
-      {iconSrc ? <img src={iconSrc} alt="" className="size-4 shrink-0" draggable={false} /> : null}
-      {parts.map((part, index) => (
-        <span
-          key={part}
-          className={index === 0 ? 'truncate text-foreground' : 'shrink-0 text-foreground-muted'}
-        >
-          {index > 0 ? <span className="mr-2 text-foreground-passive">·</span> : null}
-          {part}
-        </span>
-      ))}
-    </div>
+    <ComposerSurface data-subagent-footer>
+      <div className="flex min-w-0 items-center gap-2 px-3 py-2 text-sm">
+        {iconSrc ? (
+          <img src={iconSrc} alt="" className="size-4 shrink-0" draggable={false} />
+        ) : null}
+        {parts.map((part, index) => (
+          <span
+            key={part}
+            className={index === 0 ? 'truncate text-foreground' : 'shrink-0 text-foreground-muted'}
+          >
+            {index > 0 ? <span className="mr-2 text-foreground-passive">·</span> : null}
+            {part}
+          </span>
+        ))}
+      </div>
+    </ComposerSurface>
   );
 }
