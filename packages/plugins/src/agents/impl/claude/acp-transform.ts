@@ -1,5 +1,5 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
-import type { NormalizedEvent } from '@emdash/core/runtimes/acp/api';
+import type { EnrichHook, NormalizedEvent } from '@emdash/core/runtimes/acp/api';
 
 /**
  * Claude-specific enrichment of a baseline `NormalizedEvent`.
@@ -13,8 +13,18 @@ import type { NormalizedEvent } from '@emdash/core/runtimes/acp/api';
  * Provider-injected task envelopes become subagent updates when they carry an
  * explicit known status and tool identity, or passive notifications otherwise.
  * Unrecognized content remains a message for the renderer's literal fallback.
+ *
+ * Live, the adapter reports a background agent's lifecycle as an ACP
+ * `subagent_update` whose `sessionId` is the agent's task id (the same id the
+ * async launch response carries as `agentId`). Only terminal states settle it.
  */
-export function enrichClaudeUpdate(update: NormalizedEvent, raw: SessionUpdate): NormalizedEvent {
+export function enrichClaudeUpdate(
+  update: NormalizedEvent,
+  raw: SessionUpdate,
+  context?: Parameters<EnrichHook>[2]
+): NormalizedEvent {
+  if (raw.sessionUpdate === 'subagent_update') return subagentStateUpdate(raw);
+
   if (update.kind === 'message' && update.role === 'user') {
     if (update.promptId || update.attachments?.length) return update;
     const text = update.text.trim();
@@ -74,7 +84,11 @@ export function enrichClaudeUpdate(update: NormalizedEvent, raw: SessionUpdate):
       kind: 'subagent',
       operation: normalizedUpdate.kind === 'tool_call' ? 'start' : 'update',
       toolCallId: normalizedUpdate.toolCallId,
-      title: asyncLaunch?.description ?? normalizedUpdate.title ?? 'Agent',
+      title: agentTitle(
+        context?.scope ?? '',
+        normalizedUpdate.toolCallId,
+        asyncLaunch?.description ?? agentInputSummary(raw) ?? normalizedUpdate.title
+      ),
       status: asyncLaunch ? 'in_progress' : (normalizedUpdate.status ?? null),
       parentToolCallId: parentPatch.parentToolCallId ?? normalizedUpdate.parentToolCallId,
       inputSummary: agentInputSummary(raw),
@@ -115,9 +129,76 @@ function claudeMeta(raw: SessionUpdate): ClaudeMeta['claudeCode'] | undefined {
   return (raw._meta as ClaudeMeta | null | undefined)?.claudeCode;
 }
 
+/**
+ * Settle a subagent from the adapter's ACP `subagent_update`:
+ * `idle` with `end_turn` completed it; `idle` with any other or no stop reason
+ * (a cancel, a failure, or a child the adapter found dead after a reload) failed it.
+ * `running`, `requires_action`, and metadata-only updates leave the row as the
+ * launch left it, so a replayed update can never move a settled agent back to running.
+ */
+function subagentStateUpdate(
+  raw: Extract<SessionUpdate, { sessionUpdate: 'subagent_update' }>
+): NormalizedEvent {
+  const state = raw.state;
+  if (!raw.sessionId || state?.state !== 'idle') return { kind: 'ignored' };
+  const stopReason = (state as { stopReason?: unknown }).stopReason;
+  return {
+    kind: 'subagent_update',
+    agentId: raw.sessionId,
+    status: stopReason === 'end_turn' ? 'completed' : 'failed',
+  };
+}
+
 function claudeToolName(raw: SessionUpdate): string | null {
   const toolName = claudeMeta(raw)?.toolName;
   return typeof toolName === 'string' ? toolName : null;
+}
+
+/**
+ * The adapter sends an Agent call's description once (as its title and in
+ * `rawInput.description`); later updates, including the completion, omit it. The
+ * transcript replaces a subagent row's title on every update, so remember the last
+ * described title per tool call and reuse it, instead of relabelling the row "Agent".
+ * The generic initial title "Task" is not a description. Titles are keyed by the
+ * update's scope (its provider session, or the conversation when a stored transcript is
+ * replayed) and tool call id, so a tool call id reused by another session starts fresh.
+ *
+ * The map is module-level, shared by every Claude conversation in the process, and
+ * holds at most AGENT_TITLE_LIMIT (512) titles. Setting a title moves its call to the
+ * newest position; past the limit, the oldest call's title is dropped. Nothing else
+ * changes: an update that names its title still shows it, and only a later untitled
+ * update for a dropped call shows "Agent" again, as it did before this map existed. A
+ * session's titles are dropped when it is torn down (`forgetAgentTitles`).
+ */
+const AGENT_TITLE_LIMIT = 512;
+const agentTitles = new Map<string, string>();
+
+/** Drops the remembered agent titles of `scope` (a session that was torn down). */
+export function forgetAgentTitles(scope: string): void {
+  const prefix = `${scope}\u0000`;
+  for (const key of [...agentTitles.keys()]) {
+    if (key.startsWith(prefix)) agentTitles.delete(key);
+  }
+}
+
+function agentTitle(
+  scope: string,
+  toolCallId: string,
+  described: string | null | undefined
+): string {
+  const key = `${scope}\u0000${toolCallId}`;
+  const title = described?.trim();
+  if (title && title !== 'Task') {
+    agentTitles.delete(key);
+    agentTitles.set(key, title);
+    if (agentTitles.size > AGENT_TITLE_LIMIT) {
+      const oldest = agentTitles.keys().next().value;
+      if (oldest !== undefined) agentTitles.delete(oldest);
+    }
+    return title;
+  }
+  if (title) return title;
+  return agentTitles.get(key) ?? 'Agent';
 }
 
 function agentInputSummary(raw: SessionUpdate): string | undefined {
