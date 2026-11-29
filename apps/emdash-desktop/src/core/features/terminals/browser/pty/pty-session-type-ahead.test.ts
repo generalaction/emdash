@@ -1,10 +1,12 @@
 import { deferred } from '@emdash/shared/testing';
+import { reaction } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '@core/primitives/logging/browser/logger';
 import type { FrontendPtyConnector } from '../../api/browser/pty/pty';
 import {
   HELD_INPUT_MAX_AGE_MS,
   HELD_INPUT_MAX_CHARS,
+  isTerminalGeneratedInput,
   PtySession,
   type PtySessionOptions,
 } from '../../api/browser/pty/pty-session';
@@ -25,6 +27,9 @@ vi.mock('../../api/browser/pty/pty', () => ({
     sendInput(data: string) {
       this.connector.sendInput?.(data);
     }
+    resizeBackend(cols: number, rows: number) {
+      this.connector.resize?.(cols, rows);
+    }
     dispose() {}
   },
 }));
@@ -32,8 +37,12 @@ vi.mock('../../api/browser/pty/pty', () => ({
 vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { warn: vi.fn() } }));
 
 /** A session whose every attach waits until the test opens or fails it. */
-function harness(options: PtySessionOptions = { holdInputWhileConnecting: true }) {
+function harness(
+  options: PtySessionOptions = { holdInputWhileConnecting: true },
+  canConnect: () => boolean = () => true
+) {
   const sent: string[] = [];
+  const resized: [number, number][] = [];
   const gates: ReturnType<typeof deferred<void>>[] = [];
   const session = new PtySession(
     'terminal-1',
@@ -48,8 +57,9 @@ function harness(options: PtySessionOptions = { holdInputWhileConnecting: true }
         return () => {};
       },
       sendInput: (data) => sent.push(data),
+      resize: (cols, rows) => resized.push([cols, rows]),
     },
-    () => true,
+    canConnect,
     options
   );
   const settle = async () => {
@@ -66,11 +76,17 @@ function harness(options: PtySessionOptions = { holdInputWhileConnecting: true }
   return {
     session,
     sent,
+    resized,
     settle,
     attach: () => open('resolve'),
     fail: () => open('reject'),
     type: (data: string) =>
       (session.pty as unknown as { sendInput(data: string): void }).sendInput(data),
+    resize: (cols: number, rows: number) =>
+      (session.pty as unknown as { resizeBackend(c: number, r: number): void }).resizeBackend(
+        cols,
+        rows
+      ),
   };
 }
 
@@ -195,5 +211,108 @@ describe('terminal type-ahead while the session starts or re-attaches (#3459)', 
     h.session.destroy();
     await h.attach();
     expect(h.sent).toEqual([]);
+  });
+
+  it('never holds what the terminal generates itself: replies, focus and mouse reports', async () => {
+    const generated = [
+      '\x1b[?1;2c', // DA1
+      '\x1b[>0;276;0c', // DA2
+      '\x1b[12;40R', // cursor position
+      '\x1b[0n', // status
+      '\x1b[?2004;2$y', // DECRPM (also Emdash's own DECRQM replies)
+      '\x1b]11;rgb:ffff/ffff/ffff\x1b\\', // OSC colour reply
+      '\x1bP1$r0m\x1b\\', // DCS (DECRQSS) reply
+      '\x1b[I', // focus in
+      '\x1b[O', // focus out
+      '\x1b[<0;10;5M', // SGR mouse press
+      '\x1b[M #!', // X10 mouse report
+    ];
+    for (const data of generated) expect(isTerminalGeneratedInput(data)).toBe(true);
+    const typed = ['echo hi', '\r', '\t', '\x03', '\x1b[A', '\x1bOA', '\x1b[1;5C', '\x1b[3~'];
+    typed.push('\x1bOP', '\x1b[15~', '\x1b[200~pasted\x1b[201~', 'é');
+    for (const data of typed) expect(isTerminalGeneratedInput(data)).toBe(false);
+
+    const h = harness();
+    const connecting = h.session.connect();
+    h.type('echo hi');
+    for (const data of generated) h.type(data);
+    h.type('\r');
+    await h.attach();
+    await connecting;
+    expect(h.sent).toEqual(['echo hi\r']);
+    h.session.destroy();
+  });
+
+  it('sends no resize before the session is ready, then the latest size once', async () => {
+    for (const options of [{ holdInputWhileConnecting: true }, {}]) {
+      const h = harness(options);
+      const connecting = h.session.connect();
+      h.resize(80, 24);
+      h.resize(120, 40);
+      expect(h.resized).toEqual([]);
+      await h.attach();
+      await connecting;
+      expect(h.resized).toEqual([[120, 40]]);
+      h.resize(100, 30);
+      expect(h.resized).toEqual([
+        [120, 40],
+        [100, 30],
+      ]);
+      h.session.destroy();
+    }
+  });
+
+  it('never splices held input around keys lost while the Host was unavailable', async () => {
+    let usable = true;
+    const onInputRefused = vi.fn();
+    const h = harness({ holdInputWhileConnecting: true, onInputRefused }, () => usable);
+    const connecting = h.session.connect();
+    h.type('rm -rf ');
+    usable = false;
+    h.type('build/');
+    usable = true;
+    const retry = h.session.refreshAttachment();
+    h.type('*\r');
+    await h.attach();
+    await Promise.all([connecting, retry]);
+    expect(h.sent).toEqual([]);
+    expect(onInputRefused).toHaveBeenCalledOnce();
+    expect(onInputRefused).toHaveBeenCalledWith('gap');
+    // Ready again: input flows as usual.
+    h.type('ls\r');
+    expect(h.sent).toEqual(['ls\r']);
+    h.session.destroy();
+  });
+
+  it('discards held input when a new Host generation starts while holding', async () => {
+    const onInputRefused = vi.fn();
+    const h = harness({ holdInputWhileConnecting: true, onInputRefused });
+    const connecting = h.session.connect();
+    h.type('rm -rf ');
+    // The keys typed during the outage never reached the pane; the Host is back.
+    const retry = h.session.refreshAttachment();
+    h.type('*\r');
+    await h.attach();
+    await Promise.all([connecting, retry]);
+    expect(h.sent).toEqual([]);
+    expect(onInputRefused).toHaveBeenCalledWith('gap');
+    h.session.destroy();
+  });
+
+  it('sends held input before anything reacting to the session becoming ready', async () => {
+    const h = harness();
+    const stop = reaction(
+      () => h.session.status,
+      (status) => {
+        if (status === 'ready') h.type('from-reaction');
+      }
+    );
+    const connecting = h.session.connect();
+    h.type('typed-first');
+    await h.attach();
+    await connecting;
+    expect(h.sent).toEqual(['typed-first', 'from-reaction']);
+    stop();
+    h.session.destroy();
   });
 });

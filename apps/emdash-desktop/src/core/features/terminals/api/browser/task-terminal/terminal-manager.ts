@@ -90,8 +90,11 @@ export class TerminalManagerStore implements Disposable {
             }
           }
 
-          // Remove stale entries.
-          const staleIds = Array.from(this.terminals.keys()).filter((id) => !incomingIds.has(id));
+          // Remove stale entries. A terminal still being created may be missing from a list read
+          // before the Host recorded it; it stays (a failed creation removes it).
+          const staleIds = Array.from(this.terminals.keys()).filter(
+            (id) => !incomingIds.has(id) && !this.creating.has(id)
+          );
           for (const id of staleIds) {
             this.sessions.get(id)?.destroy();
             this.sessions.delete(id);
@@ -328,7 +331,9 @@ function notifyInputRefused(reason: HeldInputRefusal): void {
     description:
       reason === 'size'
         ? `The terminal was not ready yet, and input past ${HELD_INPUT_MAX_CHARS.toLocaleString('en-US')} characters is not kept. Type it again once it is ready.`
-        : `The terminal was not ready within ${HELD_INPUT_MAX_AGE_MS / 1000} s, so what was typed meanwhile was discarded.`,
+        : reason === 'age'
+          ? `The terminal was not ready within ${HELD_INPUT_MAX_AGE_MS / 1000} s, so what was typed meanwhile was discarded.`
+          : 'The connection dropped before the terminal was ready, so what was typed meanwhile was discarded.',
   });
 }
 

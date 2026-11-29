@@ -114,7 +114,12 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [isActive, activeConversation, activeConversationSeen]);
 
-  const onInterruptPress = activeConversation ? () => activeConversation.clearWorking() : undefined;
+  // Ctrl+C reaches the agent only once its session is ready; before that it changes nothing.
+  const onInterruptPress = activeConversation
+    ? () => {
+        if (activeSession?.status === 'ready') activeConversation.clearWorking();
+      }
+    : undefined;
   const hideContextBarTrigger = interfaceSettings?.hideContextBar ?? false;
 
   // Measure the rendered height of the ContextBar so the PTY controller can

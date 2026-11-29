@@ -21,7 +21,36 @@ export const HELD_INPUT_MAX_CHARS = 8_192;
  */
 export const HELD_INPUT_MAX_AGE_MS = 30_000;
 
-export type HeldInputRefusal = 'size' | 'age';
+/** Why held type-ahead was refused: too much, too old, or keys were lost in the middle of it. */
+export type HeldInputRefusal = 'size' | 'age' | 'gap';
+
+/**
+ * Input the terminal generates itself rather than the user typing it: replies to queries in the
+ * output (device attributes, cursor position and status reports, DECRPM, window reports, OSC and
+ * DCS replies), focus in/out reports and mouse reports. xterm emits each as its own chunk. Such
+ * input is never held: replayed later it would land at the prompt as stray characters.
+ */
+const TERMINAL_GENERATED = new RegExp(
+  [
+    '\\x1b\\[[?>=]?[\\d;]*c', // DA1 / DA2 / DA3 replies
+    '\\x1b\\[\\??\\d+;\\d+R', // cursor position reports (also Shift/Ctrl+F3, dropped too)
+    '\\x1b\\[\\??\\d*n', // status reports
+    '\\x1b\\[\\??[\\d;]*\\$y', // DECRPM
+    '\\x1b\\[\\d+(?:;\\d+)*t', // window reports
+    '\\x1b\\][\\s\\S]*(?:\\x07|\\x1b\\\\)', // OSC replies
+    '\\x1bP[\\s\\S]*\\x1b\\\\', // DCS replies
+    '\\x1b\\[[IO]', // focus in / out
+    '\\x1b\\[M[\\s\\S]{3}', // X10 mouse reports
+    '\\x1b\\[<\\d+;\\d+;\\d+[Mm]', // SGR mouse reports
+    '\\x1b\\[\\d+;\\d+;\\d+M', // URXVT mouse reports
+  ]
+    .map((shape) => `^${shape}$`)
+    .join('|')
+);
+
+export function isTerminalGeneratedInput(data: string): boolean {
+  return TERMINAL_GENERATED.test(data);
+}
 
 export type PtySessionOptions = {
   /**
@@ -47,8 +76,10 @@ export class PtySession {
   private held: string[] = [];
   private heldChars = 0;
   private heldSince: number | undefined;
-  /** A cap was hit: refuse input until the session is ready, so a replay never has a gap. */
+  /** A cap was hit or keys were lost: refuse input until ready, so a replay never has a gap. */
   private refusing = false;
+  /** The latest size requested while not ready, applied once the session is ready. */
+  private pendingSize: { cols: number; rows: number } | null = null;
 
   constructor(
     readonly sessionId: string,
@@ -65,7 +96,7 @@ export class PtySession {
     );
     makeAutoObservable<
       this,
-      'droppedInput' | 'held' | 'heldChars' | 'heldSince' | 'refusing' | 'options'
+      'droppedInput' | 'held' | 'heldChars' | 'heldSince' | 'refusing' | 'pendingSize' | 'options'
     >(this, {
       pty: false,
       droppedInput: false,
@@ -73,6 +104,7 @@ export class PtySession {
       heldChars: false,
       heldSince: false,
       refusing: false,
+      pendingSize: false,
       options: false,
     });
     // Lazy connect: auto-connects the first time any observer reads status.
@@ -107,6 +139,9 @@ export class PtySession {
   /** Request fresh reconciliation, including when an older attachment is still in flight. */
   async refreshAttachment(): Promise<void> {
     if (!this.connectionRequested || !this.canConnect()) return;
+    // A new Host generation while holding: keys typed during the outage went nowhere, so what is
+    // held could be spliced with what follows.
+    if (this.holdsInput() && this.held.length > 0) this.interrupt();
     this.version++;
     return this.reconcile();
   }
@@ -139,10 +174,14 @@ export class PtySession {
             if (!current()) return;
             if (version !== this.version) continue;
             if (this.canConnect()) {
+              // Size and held input go first, so nothing reacting to 'ready' can overtake them.
+              const size = this.pendingSize;
+              this.pendingSize = null;
+              if (size) this.connector.resize?.(size.cols, size.rows);
+              this.releaseHeld();
               runInAction(() => {
                 this.status = 'ready';
               });
-              this.releaseHeld();
             }
             return;
           } catch (error) {
@@ -173,20 +212,24 @@ export class PtySession {
       sendInput: (data) => {
         if (this.status === 'ready' && this.canConnect()) {
           this.send(data);
-        } else if (
-          this.status === 'connecting' &&
-          this.canConnect() &&
-          this.options.holdInputWhileConnecting
-        ) {
-          this.hold(data);
-        } else {
+        } else if (!this.holdsInput() || isTerminalGeneratedInput(data)) {
           this.droppedInput.dropped(data);
+        } else if (!this.canConnect()) {
+          this.droppedInput.dropped(data);
+          this.interrupt();
+        } else {
+          this.hold(data);
         }
       },
+      // Nothing reaches a session that is not ready; it gets the latest size once it is.
       resize: (cols, rows) => {
-        if (this.canConnect()) this.connector.resize?.(cols, rows);
+        if (this.status === 'ready' && this.canConnect()) this.connector.resize?.(cols, rows);
+        else this.pendingSize = { cols, rows };
       },
-      dropped: (data) => this.droppedInput.dropped(data),
+      dropped: (data) => {
+        this.droppedInput.dropped(data);
+        if (this.holdsInput()) this.interrupt();
+      },
     });
     runInAction(() => {
       this.pty = pty;
@@ -213,21 +256,31 @@ export class PtySession {
 
   /** The session is ready: send what was held as one write, unless it is too old. */
   private releaseHeld(): void {
+    const wasRefusing = this.refusing;
+    this.refusing = false;
     if (this.isHeldTooOld()) {
       this.discardHeld();
-      if (!this.refusing) this.options.onInputRefused?.('age');
+      if (!wasRefusing) this.options.onInputRefused?.('age');
     } else if (this.held.length > 0) {
       const data = this.held.join('');
       this.resetHeld();
       this.send(data);
     }
-    this.refusing = false;
+  }
+
+  private holdsInput(): boolean {
+    return this.status === 'connecting' && this.options.holdInputWhileConnecting === true;
+  }
+
+  /** Keys were lost during the hold: drop what is held and refuse the rest until ready. */
+  private interrupt(): void {
+    if (!this.refusing) this.refuse('gap');
   }
 
   private refuse(reason: HeldInputRefusal): void {
     this.refusing = true;
-    // Too old: what is held is not replayed either.
-    if (reason === 'age') this.discardHeld();
+    // Too old, or a gap: what is held is not replayed either.
+    if (reason !== 'size') this.discardHeld();
     this.options.onInputRefused?.(reason);
   }
 
@@ -253,6 +306,7 @@ export class PtySession {
 
   dispose() {
     this.discardHeldInput();
+    this.pendingSize = null;
     this.droppedInput.flush();
     this.version++;
     this.lifetime++;

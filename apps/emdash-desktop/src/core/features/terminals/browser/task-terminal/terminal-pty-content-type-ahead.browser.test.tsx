@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
 import type * as hostClientModule from '@core/primitives/desktop-host/browser/host-client';
 import { TerminalPtyContent } from './terminal-pty-content';
 
@@ -36,16 +37,20 @@ vi.mock('@core/features/terminals/contributions/browser/pty/terminal-search-over
 function createSession() {
   const sent: string[] = [];
   const attaches: { open(): void; fail(): void }[] = [];
+  /** Retained output the next attach replays, through the production log sink. */
+  let replay: string | null = null;
   const session = new PtySession(
     'session-1',
     undefined,
     undefined,
     undefined,
     {
-      connect: async () => {
+      connect: async (terminal) => {
         const gate = deferred<void>();
         attaches.push({ open: () => gate.resolve(), fail: () => gate.reject(new Error('x')) });
         await gate.promise;
+        if (replay !== null)
+          createXtermLogSink(terminal).reset({ baseOffset: 0, text: replay, truncated: false });
         return () => {};
       },
       sendInput: (data) => sent.push(data),
@@ -57,7 +62,7 @@ function createSession() {
     await expect.poll(() => attaches.length, { timeout: 10_000 }).toBeGreaterThan(0);
     return attaches.shift()!;
   };
-  return { session, sent, nextAttach };
+  return { session, sent, nextAttach, replayOnAttach: (text: string) => (replay = text) };
 }
 
 /** The app's Tailwind build is not loaded here; these are the layout utilities the pane relies on. */
@@ -184,5 +189,46 @@ describe('TerminalPtyContent type-ahead while its session is not ready (#3459)',
 
     attach.open();
     await expect.poll(() => harness.sent, { timeout: 10_000 }).toEqual(['git status\r']);
+  });
+
+  describe('never holds what the terminal generates itself', () => {
+    async function ready(): Promise<void> {
+      (await harness.nextAttach()).open();
+      await expect.poll(() => harness.session.status, { timeout: 10_000 }).toBe('ready');
+      await focusedTerminal();
+    }
+
+    it('drops replies to queries in output replayed while re-attaching', async () => {
+      await ready();
+      void harness.session.refreshAttachment();
+      const attach = await harness.nextAttach();
+      await userEvent.keyboard('echo hi');
+      // Retained output with device-attribute, cursor-position and colour queries. Having typed,
+      // xterm parses it synchronously, so its replies come while the session is not ready.
+      harness.replayOnAttach('$ printf ...\r\n\x1b[c\x1b[>c\x1b[6n\x1b]11;?\x07$ ');
+      attach.open();
+      await expect.poll(() => harness.session.status, { timeout: 10_000 }).toBe('ready');
+      expect(harness.sent).toEqual(['echo hi']);
+    });
+
+    it('drops focus reports while re-attaching', async () => {
+      await ready();
+      // The shell's last program turned focus reporting on.
+      await new Promise<void>((resolve) =>
+        harness.session.pty!.terminal.write('\x1b[?1004h', resolve)
+      );
+      // Turning it on in a focused terminal reports focus-in at once, while ready (as on main).
+      harness.sent.length = 0;
+      void harness.session.refreshAttachment();
+      const attach = await harness.nextAttach();
+      const outside = document.createElement('button');
+      document.body.append(outside);
+      outside.focus();
+      textarea()!.focus();
+      outside.remove();
+      await userEvent.keyboard('ls{Enter}');
+      attach.open();
+      await expect.poll(() => harness.sent, { timeout: 10_000 }).toEqual(['ls\r']);
+    });
   });
 });

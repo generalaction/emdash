@@ -132,8 +132,7 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
     });
     await settle();
     stop();
-    // The session really re-attached, and the agent terminal stayed mounted throughout so keys
-    // typed meanwhile are held (#3459).
+    // The session really re-attached, and the agent terminal stayed mounted throughout (#3459).
     expect(statuses).toEqual(['connecting', 'ready']);
     expect(agentInput()).toBe(before);
   }

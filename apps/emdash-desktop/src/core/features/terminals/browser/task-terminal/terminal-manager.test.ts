@@ -148,8 +148,11 @@ describe('TerminalManagerStore session hydration', () => {
             });
         })
     );
-    // The terminal list has not loaded yet (it would otherwise reconcile the optimistic record).
-    listTerminals.mockReturnValue(new Promise(() => {}));
+    // A list read before the Host recorded the new terminal arrives while it is being created.
+    let finishList: (data: unknown[]) => void = () => {};
+    listTerminals.mockReturnValue(
+      new Promise((resolve) => (finishList = (data) => resolve({ success: true, data })))
+    );
     const store = new TerminalManagerStore('project-1', 'task-1');
 
     const created = store.createDefaultTerminal(undefined, 'terminal-new');
@@ -160,6 +163,12 @@ describe('TerminalManagerStore session hydration', () => {
     await Promise.resolve();
     expect(session!.status).toBe('connecting');
     expect(frontendConnect).not.toHaveBeenCalled();
+
+    finishList([]);
+    await vi.waitFor(() => expect(store.isLoaded).toBe(true));
+    // Still being created: the list does not evict it.
+    expect(store.terminals.has('terminal-new')).toBe(true);
+    expect(store.sessions.get('terminal-new')).toBe(session);
 
     finishCreate();
     await created;
