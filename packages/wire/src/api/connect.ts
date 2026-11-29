@@ -9,6 +9,7 @@ import {
 } from './blob-channel';
 import type { LiveSnapshot, LiveUpdate } from './channel';
 import type { WireInstrumentation } from './instrumentation';
+import { revokeReceivedCopy } from './ownership';
 import {
   WireError,
   type SerializedWireError,
@@ -143,7 +144,11 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
 
     if (message.kind === 'update') {
       if (isStaleTopicFrame(message.topic, message.attachId)) return;
-      for (const push of attachments.get(message.topic)?.pushes ?? []) push(message.update);
+      const pushes = attachments.get(message.topic)?.pushes;
+      if (!pushes) return;
+      // Several subscribers read this one object: none may keep it (see ownership.ts).
+      if (pushes.size !== 1) revokeReceivedCopy(message.update);
+      for (const push of pushes) push(message.update);
       return;
     }
 

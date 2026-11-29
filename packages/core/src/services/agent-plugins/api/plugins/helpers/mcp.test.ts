@@ -1,5 +1,5 @@
 import { parse as parseTOML } from 'smol-toml';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import {
   ampMcpAdapter,
@@ -920,5 +920,128 @@ describe('crushMcpAdapter', () => {
       { name: 'local', type: 'stdio', command: 'node', args: ['server.js'] },
       { name: 'remote', type: 'http', url: 'https://example.com/mcp' },
     ]);
+  });
+});
+
+// ── Prototype-like keys ─────────────────────────────────────────────────────
+
+describe('MCP adapters with prototype-like names and keys', () => {
+  const proto = Object.prototype as Record<string, unknown>;
+  afterEach(() => {
+    delete proto.polluted;
+  });
+
+  const unusualNames = ['__proto__', 'constructor', 'prototype', 'hasOwnProperty', 'toString'];
+
+  it.each(unusualNames)('round-trips a JSON server named %s', async (name) => {
+    const adapter = passthroughMcpAdapter('.test/mcp.json');
+    const fs = createMemoryFs({
+      '.test/mcp.json': jsonFile({ mcpServers: { other: { command: 'y' } }, keep: 1 }),
+    });
+
+    await adapter.writeServers(fs, [
+      { name: 'other', command: 'y' },
+      { name, command: 'x', args: ['--flag'] },
+    ]);
+    const written = JSON.parse((await fs.read('.test/mcp.json'))!) as {
+      mcpServers: Record<string, unknown>;
+      keep: number;
+    };
+    expect(Object.keys(written.mcpServers)).toEqual(['other', name]);
+    expect(written.keep).toBe(1);
+    expect(await adapter.readServers(fs)).toEqual([
+      { name: 'other', command: 'y' },
+      { name, command: 'x', args: ['--flag'] },
+    ]);
+
+    await adapter.removeServer(fs, name);
+    expect(await adapter.readServers(fs)).toEqual([{ name: 'other', command: 'y' }]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it.each(unusualNames)('round-trips a TOML server named %s', async (name) => {
+    const adapter = codexMcpAdapter();
+    const fs = createMemoryFs();
+    await adapter.writeServers(fs, [{ name, command: 'x' }]);
+    expect(await adapter.readServers(fs)).toEqual([{ name, command: 'x' }]);
+    await adapter.removeServer(fs, name);
+    expect(await adapter.readServers(fs)).toEqual([]);
+  });
+
+  it.each(['__proto__', 'constructor'])(
+    'keeps Bob-only settings of an existing server named %s',
+    async (name) => {
+      const adapter = bobMcpAdapter();
+      const fs = createMemoryFs({
+        '.bob/settings/mcp.json': `{"mcpServers":{"${name}":{"command":"old","alwaysAllow":["read"]}}}`,
+      });
+      await adapter.writeServers(fs, [{ name, command: 'new' }]);
+      const written = JSON.parse((await fs.read('.bob/settings/mcp.json'))!) as {
+        mcpServers: Record<string, Record<string, unknown>>;
+      };
+      expect(Object.hasOwn(written.mcpServers, name)).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(written.mcpServers, name)?.value).toEqual({
+        command: 'new',
+        alwaysAllow: ['read'],
+      });
+    }
+  );
+
+  it.each(['__proto__', 'constructor', 'toString'])(
+    'leaves the file untouched when removing an absent server named %s',
+    async (name) => {
+      const adapter = passthroughMcpAdapter('.test/mcp.json');
+      const original = '{"mcpServers":{"a":{"command":"y"}}}';
+      const fs = createMemoryFs({ '.test/mcp.json': original });
+      await adapter.removeServer(fs, name);
+      expect(await fs.read('.test/mcp.json')).toBe(original);
+    }
+  );
+
+  it('keeps an own __proto__ key in server fields as data', async () => {
+    const adapter = passthroughMcpAdapter('.test/mcp.json');
+    const fs = createMemoryFs({
+      '.test/mcp.json':
+        '{"mcpServers":{"s":{"command":"x","env":{"__proto__":{"polluted":"yes"}}}}}',
+    });
+    const [server] = await adapter.readServers(fs);
+    expect(Object.hasOwn(server?.env ?? {}, '__proto__')).toBe(true);
+    await adapter.writeServers(fs, [server!]);
+    expect(await fs.read('.test/mcp.json')).toContain('"__proto__"');
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('does not read a servers key inherited from Object.prototype', async () => {
+    const adapter = createMcpAdapter({
+      configPath: '.test/mcp.json',
+      format: 'json',
+      serversKey: 'toString',
+      serversKeyIsLiteral: true,
+      toNative: ({ name: _name, ...rest }) => rest,
+      fromNative: (name, raw) => ({ name, ...raw }),
+    });
+    const fs = createMemoryFs({ '.test/mcp.json': '{}' });
+    expect(await adapter.readServers(fs)).toEqual([]);
+  });
+
+  it.each([
+    ['a dotted path', '__proto__.polluted', false],
+    ['a nested dotted path', 'settings.constructor.prototype', false],
+    ['a literal key', '__proto__', true],
+  ])('refuses an unsafe servers key in %s', async (_label, serversKey, serversKeyIsLiteral) => {
+    const adapter = createMcpAdapter({
+      configPath: '.test/mcp.json',
+      format: 'json',
+      serversKey,
+      serversKeyIsLiteral,
+      toNative: ({ name: _name, ...rest }) => rest,
+      fromNative: (name, raw) => ({ name, ...raw }),
+    });
+    const fs = createMemoryFs();
+    await expect(adapter.writeServers(fs, [{ name: 's', command: 'x' }])).rejects.toThrow(
+      /Unsafe MCP config key/
+    );
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(await fs.read('.test/mcp.json')).toBeNull();
   });
 });

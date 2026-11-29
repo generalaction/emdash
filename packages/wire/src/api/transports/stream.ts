@@ -1,4 +1,5 @@
 import type { Unsubscribe } from '@emdash/shared';
+import { markReceivedCopy } from '../ownership';
 import { isWireMessage, type WireMessage, type WireTransport } from '../protocol';
 
 type ReadableLike = {
@@ -156,6 +157,8 @@ function emitParsedMessage(
     ? { ...(parsed as Record<string, unknown>), data: new Uint8Array(body) }
     : parsed;
   if (!isWireMessage(message)) return;
+  // Freshly parsed: the receiver's own copy, if it has a single reader (see ownership.ts).
+  if (listeners.size === 1) markReceivedCopy(message);
   for (const listener of listeners) listener(message);
 }
 

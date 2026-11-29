@@ -29,6 +29,19 @@ function setup(initial: State = makeState(), generation = 1000) {
 }
 
 describe('LiveStateSource and LiveStateClient', () => {
+  it('gives every reseed a new generation, even within one millisecond', () => {
+    const server = new LiveStateSource(makeState(), 1000);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(5_000);
+    try {
+      server.reseed(makeState({ count: 1 }));
+      const first = server.cursor.generation;
+      server.reseed(makeState({ count: 2 }));
+      expect(server.cursor.generation).toBeGreaterThan(first);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('applies server mutations to the client', () => {
     const { server, client } = setup();
     server.produce((draft) => {
