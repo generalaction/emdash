@@ -21,20 +21,26 @@ describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets
   });
 
   async function slowListener(): Promise<{ port: number; resume(): void }> {
+    // The port comes back over IPC: stdout is not reliable here, because Nx runs tests with
+    // FORCE_COLOR, which makes console.log in the child wrap the number in ANSI colour codes.
     const child: ChildProcess = spawn(
       process.execPath,
       [
         '-e',
         `const s = require('net').createServer(() => {});
-         s.listen({ host: '127.0.0.1', port: 0, backlog: 1 }, () => console.log(s.address().port));`,
+         s.listen({ host: '127.0.0.1', port: 0, backlog: 1 }, () => process.send(s.address().port));`,
       ],
-      { stdio: ['ignore', 'pipe', 'inherit'] }
+      { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }
     );
     cleanups.push(() => child.kill('SIGKILL'));
     const port = await new Promise<number>((resolve, reject) => {
       child.once('error', reject);
-      child.stdout!.once('data', (chunk: Buffer) => resolve(Number(chunk.toString().trim())));
+      child.once('exit', (code) => reject(new Error(`listener exited early (code ${code})`)));
+      child.once('message', (message) => resolve(Number(message)));
     });
+    child.removeAllListeners('exit');
+    child.disconnect();
+    expect(Number.isInteger(port) && port > 0).toBe(true);
     child.kill('SIGSTOP');
     // Fill the accept queue (backlog 1 holds two) until a connect no longer completes. A
     // completing connect is handled in the kernel, so the generous wait only matters when full.
