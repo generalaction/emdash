@@ -74,6 +74,7 @@ export class GitRepositoryRuntime {
         {
           refspec: input.refspec,
           force: input.force,
+          noTags: input.noTags,
         }
       )
     );

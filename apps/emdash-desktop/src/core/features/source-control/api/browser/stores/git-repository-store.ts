@@ -379,7 +379,7 @@ export class GitRepositoryStore {
 
   async fetchRemote(
     credentialAccount?: ProviderAccountRef,
-    options: { refspec?: string; force?: boolean } = {}
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
   ) {
     const baseRemote = this.baseRemote;
     if (baseRemote === null) {
@@ -390,7 +390,9 @@ export class GitRepositoryStore {
       ...repositorySelector(this.projectId),
       remote: baseRemote.name,
       credentialAccount,
-      ...options,
+      refspec: options.refspec,
+      force: options.force,
+      noTags: options.noTags,
     });
   }
 
