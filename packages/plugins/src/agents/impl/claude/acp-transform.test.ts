@@ -366,9 +366,13 @@ describe('parseTaskNotification', () => {
   });
 
   it.each([
-    '<task-notification><task-id>a</task-id><event>bad</task-notification></event>',
-    '<task-notification><task-id>a</task-id><usage><task-notification /></usage></task-notification>',
-    '<task-notification><task-id>a</task-id><event>one</event></task-notification> prose',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary><result>bad</task-notification></result>',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary><usage><task-notification /></usage>' +
+      '</task-notification>',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary></task-notification> prose',
   ])('rejects an envelope boundary violation %s', (text) => {
     expect(parseTaskNotification(text)).toBeNull();
   });

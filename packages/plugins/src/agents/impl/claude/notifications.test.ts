@@ -103,12 +103,48 @@ describe('Claude background notifications', () => {
     });
   });
 
-  it('depth-counts same-name nesting inside a leaf field', () => {
+  it('uses lookahead to preserve same-name text inside a leaf field', () => {
     const resultText = 'Check <result>inner</result>';
     const text = taskEnvelope(`<task-id>a</task-id><result>${resultText}</result>`);
     expect(enrich(text).result).toEqual({
       kind: 'notification',
       title: 'Background task update',
+      text: resultText,
+    });
+  });
+
+  it('closes a leaf before usage after an unclosed same-name tag in prose', () => {
+    const text = taskEnvelope(
+      '<task-id>a</task-id><tool-use-id>t</tool-use-id><status>completed</status>' +
+        '<summary>Done</summary><result>Unclosed <result> tag in prose.</result>' +
+        '<usage><total_tokens>15</total_tokens></usage>'
+    );
+    expect(enrich(text).result).toEqual({
+      kind: 'subagent_update',
+      agentId: 'a',
+      toolCallId: 't',
+      status: 'completed',
+      summary: 'Done',
+    });
+  });
+
+  it('rejects a stray same-name close after a sibling field', () => {
+    const text = taskEnvelope(
+      '<task-id>a</task-id><result>Unclosed <result> here</result>' +
+        '<event>Monitor</event></result>'
+    );
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
+  it('keeps a complete sibling-looking field inside result prose', () => {
+    const resultText = 'Prose <status>failed</status> continues';
+    const text = taskEnvelope(
+      `<task-id>a</task-id><summary>Done</summary><result>${resultText}</result>`
+    );
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Done',
       text: resultText,
     });
   });
@@ -131,11 +167,43 @@ describe('Claude background notifications', () => {
     expect(result).toBe(message);
   });
 
+  it('rejects a quoted attribute that crosses the envelope boundary in a correlated leaf', () => {
+    const text =
+      '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>First</summary><result><a title="foo\n' +
+      '</task-notification>\nImportant user prose\n' +
+      '<task-notification><task-id>b</task-id><summary>Second</summary>' +
+      '<result>bar" >baz</result></task-notification>';
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
+  it('rejects a quoted attribute that crosses the envelope boundary in a passive leaf', () => {
+    const text =
+      '<task-notification><task-id>a</task-id><summary>First</summary><result><a title="foo\n' +
+      '</task-notification>\nImportant user prose\n' +
+      '<task-notification><task-id>b</task-id><summary>Second</summary>' +
+      '<result>bar" >baz</result></task-notification>';
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
+  it('rejects a quoted attribute that crosses the envelope boundary inside usage', () => {
+    const text =
+      '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>First</summary><usage><a title="foo\n' +
+      '</task-notification>\nImportant user prose\n' +
+      '<task-notification><task-id>b</task-id><summary>Second</summary>" ></a>' +
+      '</usage></task-notification>';
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
   it('does not let an unclosed known field consume later envelopes', () => {
     const first =
       '<task-notification><task-id>a</task-id><status>completed</status>' +
       '<summary>First</summary><note>unfinished';
-    const second = taskEnvelope('<task-id>b</task-id><event>Second</event>');
+    const second = taskEnvelope('<task-id>b</task-id><note>Second</note>');
     const { message, result } = enrich(`${first}${second}`);
     expect(result).toBe(message);
   });
@@ -209,6 +277,82 @@ describe('Claude background notifications', () => {
       expect(() => enrich(text)).not.toThrow();
       if (result.kind === 'notification') expect(result.text).toBe(resultText);
       else expect(result).toBe(message);
+    }
+  });
+
+  it('fuzzes whole token-built envelopes without merging boundaries or throwing', () => {
+    let state = 0x9e3779b9;
+    const next = () => {
+      state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+      return state;
+    };
+    const tokens = [
+      '<task-notification>',
+      '</task-notification>',
+      '<task-id>',
+      '</task-id>',
+      '<tool-use-id>',
+      '</tool-use-id>',
+      '<status>',
+      '</status>',
+      '<summary>',
+      '</summary>',
+      '<result>',
+      '</result>',
+      '<usage>',
+      '</usage>',
+      '<a b="',
+      '">',
+      '/>',
+      '<',
+      '</',
+      "'",
+      '"',
+      ' ',
+      '\n',
+      'plain',
+      'word',
+    ];
+    const inputs = [
+      taskEnvelope(
+        '<task-id>a</task-id><tool-use-id>t</tool-use-id><status>completed</status>' +
+          '<summary>Done</summary>'
+      ),
+      `${taskEnvelope('<task-id>a</task-id><event>First</event>')} ${taskEnvelope('<task-id>b</task-id><event>Second</event>')}`,
+      `prefix ${taskEnvelope('<task-id>a</task-id><event>First</event>')}`,
+    ];
+    for (let sample = 0; sample < 300; sample++) {
+      let text = inputs[sample % inputs.length] ?? '';
+      if (sample >= inputs.length) {
+        text = '';
+        for (let index = 0; index < 24; index++) text += tokens[next() % tokens.length];
+      }
+
+      const firstOpening = '<task-notification>';
+      const firstClose = '</task-notification>';
+      const openingIndex = text.indexOf(firstOpening);
+      const secondOpening =
+        openingIndex >= 0 && text.indexOf(firstOpening, openingIndex + firstOpening.length) >= 0;
+      const firstCloseIndex = text.indexOf(firstClose, openingIndex + firstOpening.length);
+      const outsideFirst =
+        openingIndex >= 0 &&
+        (text.slice(0, openingIndex).trim().length > 0 ||
+          (firstCloseIndex >= 0 &&
+            text.slice(firstCloseIndex + firstClose.length).trim().length > 0));
+
+      let parsed: ReturnType<typeof parseTaskNotification> = null;
+      let enriched: ReturnType<typeof enrich> | null = null;
+      let threw = false;
+      try {
+        parsed = parseTaskNotification(text);
+        enriched = enrich(text);
+      } catch {
+        threw = true;
+      }
+      expect(threw).toBe(false);
+      if (parsed !== null || (enriched !== null && enriched.result.kind !== 'message')) {
+        expect(secondOpening || outsideFirst).toBe(false);
+      }
     }
   });
 
@@ -367,40 +511,46 @@ describe('Claude background notifications', () => {
     }
   });
 
-  it('settles a background agent with stopped status across live and replay paths', () => {
-    const launch: SessionUpdate = {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'review-tool',
-      title: 'Review',
-      _meta: {
-        claudeCode: {
-          toolName: 'Agent',
-          toolResponse: { isAsync: true, status: 'async_launched', agentId: 'review' },
+  it.each(['completed', 'stopped'] as const)(
+    'settles a background agent with %s status across live and replay paths',
+    (status) => {
+      const launch: SessionUpdate = {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'review-tool',
+        title: 'Review',
+        _meta: {
+          claudeCode: {
+            toolName: 'Agent',
+            toolResponse: { isAsync: true, status: 'async_launched', agentId: 'review' },
+          },
         },
-      },
-    };
-    const stopped = raw(
-      '<task-notification><task-id>review</task-id><tool-use-id>review-tool</tool-use-id>' +
-        '<status>stopped</status><summary>Review stopped</summary><result>Partial</result>' +
-        '<usage><subagent_tokens>15</subagent_tokens><tool_uses>2</tool_uses>' +
-        '<duration_ms>120</duration_ms></usage></task-notification>'
-    );
-    const deps = { conversationId: 'background', enrich: enrichClaudeUpdate };
-    const background = new AcpTranscriptParser(deps);
-    background.push(launch, 0);
-    background.endTurn(1);
-    background.push(stopped, 3);
-    expect(background.agents[0]?.status).toBe('failed');
-    expect(background.activeTurn).toBeNull();
-    expect(background.history.flatMap((turn) => turn.items)).toEqual([
-      expect.objectContaining({ kind: 'spawn-subagent-tool-call', status: 'error' }),
-    ]);
-    expect(
-      background.history.flatMap((turn) => turn.items).some((item) => item.kind === 'message')
-    ).toBe(false);
-    const replay = AcpTranscriptParser.replay([launch, stopped], deps);
-    expect(replay.agents[0]?.status).toBe('failed');
-  });
+      };
+      const completion = raw(
+        '<task-notification><task-id>review</task-id><tool-use-id>review-tool</tool-use-id>' +
+          `<status>${status}</status><summary>Review ${status}</summary><result>Partial</result>` +
+          '<usage><subagent_tokens>15</subagent_tokens><tool_uses>2</tool_uses>' +
+          '<duration_ms>120</duration_ms></usage></task-notification>'
+      );
+      const deps = { conversationId: 'background', enrich: enrichClaudeUpdate };
+      const background = new AcpTranscriptParser(deps);
+      background.push(launch, 0);
+      background.endTurn(1);
+      background.push(completion, 3);
+      expect(background.agents[0]?.status).toBe(status === 'completed' ? 'completed' : 'failed');
+      expect(background.activeTurn).toBeNull();
+      expect(background.history.flatMap((turn) => turn.items)).toEqual([
+        expect.objectContaining({
+          kind: 'spawn-subagent-tool-call',
+          status: status === 'completed' ? 'done' : 'error',
+        }),
+      ]);
+      expect(
+        background.history.flatMap((turn) => turn.items).some((item) => item.kind === 'message')
+      ).toBe(false);
+      const replay = AcpTranscriptParser.replay([launch, completion], deps);
+      expect(replay.agents[0]?.status).toBe(status === 'completed' ? 'completed' : 'failed');
+    }
+  );
 
   it('produces the same typed notice on live and replay paths', () => {
     const updates: SessionUpdate[] = [
