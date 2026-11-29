@@ -23,7 +23,6 @@ import {
   defaultKnownHostsFiles,
   fileKnownHostsStore,
   loadKnownHosts,
-  settleKnownHostsFiles,
   type HostKeyRejection,
   type KnownHostsStore,
 } from './known-hosts';
@@ -153,10 +152,7 @@ export async function resolveSshConnectConfig(
   // blocks apply too), read now because ssh2 calls the verifier synchronously during key
   // exchange.
   const knownHostsConfig = resolved ?? (await resolveManualKnownHostsConfig(base.host, deps));
-  const knownHostsFiles = await settleKnownHostsFiles(
-    defaultKnownHostsFiles(deps.homeDir(), deps.env, knownHostsConfig),
-    deps.knownHosts
-  );
+  const knownHostsFiles = defaultKnownHostsFiles(deps.homeDir(), deps.env, knownHostsConfig);
   const hostKeys = createHostKeyVerifier({
     host,
     port,

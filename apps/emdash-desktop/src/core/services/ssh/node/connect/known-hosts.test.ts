@@ -16,7 +16,6 @@ import {
   loadKnownHosts,
   matchesHostPatterns,
   parseKnownHosts,
-  settleKnownHostsFiles,
   type KnownHostsStore,
 } from './known-hosts';
 
@@ -764,43 +763,6 @@ describe('fileKnownHostsStore', () => {
     expect(await readFile(file, 'utf8')).toBe(
       'a.example.com ssh-ed25519 AAAA\nb.example.com ssh-ed25519 BBBB\n'
     );
-  });
-});
-
-describe('settleKnownHostsFiles', () => {
-  const settle = (user: string[], files: Record<string, string | Error>) =>
-    settleKnownHostsFiles({ user, global: [] }, memoryStore(files)).then((f) => f.user);
-
-  it('keeps a list without spaces in its paths as it is, reading nothing', async () => {
-    const store = memoryStore();
-    const read = vi.spyOn(store, 'read');
-    await expect(
-      settleKnownHostsFiles({ user: ['/a/kh', '/a/kh2'], global: ['/etc/kh'] }, store)
-    ).resolves.toEqual({ user: ['/a/kh', '/a/kh2'], global: ['/etc/kh'] });
-    expect(read).not.toHaveBeenCalled();
-  });
-
-  it('keeps a path with a space when that is the reading naming an existing file', async () => {
-    const path = 'C:\\Users\\Jane Doe\\.ssh\\known_hosts';
-    await expect(settle([path], { [path]: '' })).resolves.toEqual([path]);
-    // Nothing exists yet: no reading hides a file, so the parser's guess stands.
-    await expect(settle([path], { 'C:\\Users\\Jane': new Error('EISDIR') })).resolves.toEqual([
-      path,
-    ]);
-  });
-
-  it('splits off a relative path when the joined guess would hide the real file', async () => {
-    // ssh -G printed "/home/u/.ssh/known_hosts relative_kh": the parser joined the words.
-    await expect(
-      settle(['/home/u/.ssh/known_hosts relative_kh'], { '/home/u/.ssh/known_hosts': '' })
-    ).resolves.toEqual(['/home/u/.ssh/known_hosts', 'relative_kh']);
-  });
-
-  it('refuses when two readings name different existing files', async () => {
-    await expect(settle(['/a b'], { '/a b': '', '/a': '' })).rejects.toMatchObject({
-      kind: 'configuration',
-      message: expect.stringContaining('Cannot tell which SSH known hosts files'),
-    });
   });
 });
 

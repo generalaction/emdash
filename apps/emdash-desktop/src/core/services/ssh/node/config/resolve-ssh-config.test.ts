@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createExecFileSshConfigRunner,
   parseSshGOutput,
+  splitKnownHostsFileList,
   resolveAgentSocketFromSshConfig,
   resolveIdentityAgentFromSshConfig,
   resolveSshConfig,
@@ -82,40 +83,94 @@ globalknownhostsfile none
     expect(parseSshGOutput('hostname 10.0.0.5\n')).not.toHaveProperty('userKnownHostsFile');
   });
 
-  it('keeps a space inside a known_hosts path instead of splitting the path there', () => {
-    // ssh -G prints the list unquoted, and a home directory with a space is common on Windows.
-    // Split there, the real file is never read and every host looks like a first sighting.
-    expect(
-      parseSshGOutput(
-        'userknownhostsfile /home/Jane Doe/.ssh/known_hosts /home/Jane Doe/.ssh/known_hosts2\n'
-      ).userKnownHostsFile
-    ).toEqual(['/home/Jane Doe/.ssh/known_hosts', '/home/Jane Doe/.ssh/known_hosts2']);
+  it('reads the known_hosts lists with the split rule', () => {
     expect(
       parseSshGOutput(
         [
-          'userknownhostsfile C:\\Users\\Jane Doe/.ssh/known_hosts ~/.ssh/known hosts 2',
+          'userknownhostsfile C:\\Users\\Jane Doe/.ssh/known_hosts C:\\Users\\Jane Doe/.ssh/known_hosts2',
           'globalknownhostsfile __PROGRAMDATA__\\ssh/ssh_known_hosts __PROGRAMDATA__\\ssh/ssh_known_hosts2',
         ].join('\n')
       )
     ).toMatchObject({
-      userKnownHostsFile: ['C:\\Users\\Jane Doe/.ssh/known_hosts', '~/.ssh/known hosts 2'],
+      userKnownHostsFile: [
+        'C:\\Users\\Jane Doe/.ssh/known_hosts',
+        'C:\\Users\\Jane Doe/.ssh/known_hosts2',
+      ],
       globalKnownHostsFile: [
         '__PROGRAMDATA__\\ssh/ssh_known_hosts',
         '__PROGRAMDATA__\\ssh/ssh_known_hosts2',
       ],
     });
   });
+});
 
-  it('splits known_hosts paths that are relative to the working directory', () => {
-    // OpenSSH prints these as written. Joined into one name, neither file would be read.
-    expect(parseSshGOutput('userknownhostsfile hosts_a hosts_b\n').userKnownHostsFile).toEqual([
-      'hosts_a',
-      'hosts_b',
-    ]);
-    expect(
-      parseSshGOutput('userknownhostsfile hosts_a /home/Jane Doe/.ssh/known_hosts\n')
-        .userKnownHostsFile
-    ).toEqual(['hosts_a', '/home/Jane Doe/.ssh/known_hosts']);
+describe('splitKnownHostsFileList', () => {
+  const oneDrive = 'C:\\Users\\Mary Jane\\OneDrive - Acme Corp\\My SSH Keys';
+  // [what ssh -G printed, the paths the rule reads]
+  it.each<[string, string, string[]]>([
+    [
+      'the default list',
+      '/home/u/.ssh/known_hosts /home/u/.ssh/known_hosts2',
+      ['/home/u/.ssh/known_hosts', '/home/u/.ssh/known_hosts2'],
+    ],
+    [
+      'a Linux home with a space',
+      '/home/Jane Doe/.ssh/known_hosts /home/Jane Doe/.ssh/known_hosts2',
+      ['/home/Jane Doe/.ssh/known_hosts', '/home/Jane Doe/.ssh/known_hosts2'],
+    ],
+    [
+      'a macOS home with a space',
+      '/Users/Jane Doe/.ssh/known_hosts /Users/Jane Doe/.ssh/known_hosts2',
+      ['/Users/Jane Doe/.ssh/known_hosts', '/Users/Jane Doe/.ssh/known_hosts2'],
+    ],
+    [
+      'a Windows home with a space',
+      'C:\\Users\\Jane Doe/.ssh/known_hosts C:\\Users\\Jane Doe/.ssh/known_hosts2',
+      ['C:\\Users\\Jane Doe/.ssh/known_hosts', 'C:\\Users\\Jane Doe/.ssh/known_hosts2'],
+    ],
+    [
+      'two files under OneDrive',
+      `${oneDrive}\\known_hosts ${oneDrive}\\known_hosts2`,
+      [`${oneDrive}\\known_hosts`, `${oneDrive}\\known_hosts2`],
+    ],
+    [
+      'one file with many spaces',
+      '/srv/a b c d e f g h i j k l m n o p/known_hosts',
+      ['/srv/a b c d e f g h i j k l m n o p/known_hosts'],
+    ],
+    ['/dev/null', '/dev/null', ['/dev/null']],
+    ['none', 'none', []],
+    ['none as one of several words', '/a/none none', ['/a/none none']],
+    [
+      'Windows backslashes',
+      'C:\\ssh\\known_hosts D:\\keys\\kh',
+      ['C:\\ssh\\known_hosts', 'D:\\keys\\kh'],
+    ],
+    [
+      'Windows forward slashes',
+      'C:/ssh/known_hosts d:/keys/kh',
+      ['C:/ssh/known_hosts', 'd:/keys/kh'],
+    ],
+    [
+      'a Windows share',
+      '\\\\server\\share\\known hosts \\\\server\\b',
+      ['\\\\server\\share\\known hosts', '\\\\server\\b'],
+    ],
+    // The review's cases: a relative path continues the previous path, and a space directly
+    // followed by `/`, `~` or a drive letter starts a new one. Both are the stated limit.
+    [
+      'a relative file after an absolute one',
+      '/home/u/.ssh/known_hosts relative_kh',
+      ['/home/u/.ssh/known_hosts relative_kh'],
+    ],
+    ['a relative path with a space', 'my dir/known_hosts', ['my dir/known_hosts']],
+    ['two relative files', 'hosts_a hosts_b', ['hosts_a hosts_b']],
+    ['a space before /', '/tmp/a /b/known_hosts', ['/tmp/a', '/b/known_hosts']],
+    ['a space before a drive letter', '/tmp/disk C:/known_hosts', ['/tmp/disk', 'C:/known_hosts']],
+    ['a space before ~/', '/tmp/my ~/known_hosts', ['/tmp/my', '~/known_hosts']],
+    ['a space before ~', '/tmp/my ~dir/known_hosts', ['/tmp/my', '~dir/known_hosts']],
+  ])('%s', (_label, value, paths) => {
+    expect(splitKnownHostsFileList(value)).toEqual(paths);
   });
 });
 

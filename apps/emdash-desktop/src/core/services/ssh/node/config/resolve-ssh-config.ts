@@ -47,10 +47,9 @@ export interface ResolveSshConfigOptions {
 }
 
 const SSH_ALIAS_PATTERN = /^[A-Za-z0-9._@%+:/[\]-]+$/;
-// How a path in `ssh -G` output can begin: POSIX root, home (`~/`; current OpenSSH prints
-// it expanded), Windows drive or share, or the `__PROGRAMDATA__` placeholder OpenSSH for
-// Windows prints for its system directory.
-const STARTS_PATH = /^(?:\/|~[\\/]|[A-Za-z]:[\\/]|\\\\|__PROGRAMDATA__)/;
+// How an absolute path in `ssh -G` output begins: POSIX root, home, Windows drive or share,
+// or the `__PROGRAMDATA__` placeholder OpenSSH for Windows prints for its system directory.
+const STARTS_ABSOLUTE_PATH = /^(?:\/|~|[A-Za-z]:[\\/]|\\\\|__PROGRAMDATA__)/;
 const DEFAULT_SSH_G_TIMEOUT_MS = 10_000;
 const DEFAULT_SSH_G_MAX_BUFFER = 256 * 1024;
 
@@ -99,25 +98,9 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
   const normalizedForwardAgent = forwardAgentValue?.toLowerCase();
   const forwardAgent = forwardAgentValue ? normalizedForwardAgent !== 'no' : false;
 
-  // `ssh -G` prints a file list on one line, separated by spaces and unquoted, so a space
-  // inside a path (C:\Users\Jane Doe) looks like a separator. A token that does not start
-  // like an absolute or `~` path therefore continues the entry before it, when that entry
-  // is such a path. Entries relative to the working directory are split at every space,
-  // since nothing tells a space inside one from a separator. `none` disables the list.
   const latestPaths = (key: string): string[] | undefined => {
     const value = latest(key);
-    if (value === undefined) return undefined;
-    if (value.trim().toLowerCase() === 'none') return [];
-    const paths: string[] = [];
-    for (const token of value.split(' ')) {
-      const last = paths.length - 1;
-      if (last >= 0 && STARTS_PATH.test(paths[last]!) && !STARTS_PATH.test(token)) {
-        paths[last] += ` ${token}`;
-      } else if (token) {
-        paths.push(token);
-      }
-    }
-    return paths;
+    return value === undefined ? undefined : splitKnownHostsFileList(value);
   };
   const hostKeyAlias = latestOptional('hostkeyalias');
   const userKnownHostsFile = latestPaths('userknownhostsfile');
@@ -146,6 +129,26 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     ...(globalKnownHostsFile !== undefined && { globalKnownHostsFile }),
     ...(addressFamily === 'inet' || addressFamily === 'inet6' ? { addressFamily } : {}),
   };
+}
+
+/**
+ * Splits a `userknownhostsfile` or `globalknownhostsfile` value from `ssh -G`. OpenSSH prints
+ * the list on one line with paths already expanded, separated by single spaces and neither
+ * quoted nor escaped, so a space inside a path (`C:\Users\Jane Doe`) looks like a separator.
+ * One deterministic rule, with no file reads: a word that begins an absolute path (`/`, `~`,
+ * `C:\`, `C:/`, `\\`, `__PROGRAMDATA__`) starts a new path, and any other word continues the
+ * path before it. A relative path, or a path with a space directly followed by `/`, `~` or a
+ * drive letter, therefore cannot be told apart from two paths and is read by that rule.
+ * `none` as the whole value means no files.
+ */
+export function splitKnownHostsFileList(value: string): string[] {
+  if (value.trim().toLowerCase() === 'none') return [];
+  const paths: string[] = [];
+  for (const word of value.trim().split(' ')) {
+    if (paths.length === 0 || STARTS_ABSOLUTE_PATH.test(word)) paths.push(word);
+    else paths[paths.length - 1] += ` ${word}`;
+  }
+  return paths.filter(Boolean);
 }
 
 export function createExecFileSshConfigRunner(

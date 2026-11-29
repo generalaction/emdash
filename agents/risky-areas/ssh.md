@@ -23,9 +23,9 @@
   (`StrictHostKeyChecking=accept-new`), and refused when there is no user file to record it in;
   a changed, `@revoked`, or differently-typed key for a recorded host refuses the connection
   (nobody can approve it interactively), and an unreadable file fails closed. `ssh -G`
-  prints each file list unquoted on one line; `settleKnownHostsFiles` picks the reading that
-  names the most existing files and refuses when readings disagree, so a wrong split can
-  never hide a file. A host key type ssh2 cannot read is never trusted. A host is looked up under
+  prints each file list unquoted on one line with paths expanded; `splitKnownHostsFileList`
+  reads it by one rule without touching the filesystem: a word that begins an absolute path
+  starts a new path, any other word continues the previous one. A host key type ssh2 cannot read is never trusted. A host is looked up under
   the one name OpenSSH uses: the `HostKeyAlias` alone when set, else the host (an IP address
   canonical: IPv6 shortest and unbracketed, IPv4 as a dotted quad), written `[host]:port` for
   ports other than 22. Only A-Z is lowercased. ssh2 accepts any host key without this
