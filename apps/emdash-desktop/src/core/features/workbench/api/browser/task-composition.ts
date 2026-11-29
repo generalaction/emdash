@@ -35,7 +35,6 @@ import {
   taskTerminalSelectionMemento,
   type TaskDiffPreferencesState,
   type TaskDiffSelectionState,
-  type TaskPaneLayoutState,
   type TaskTerminalSelectionState,
   type TerminalDrawerActiveItem,
 } from '@core/features/tasks/contributions/mementos';

@@ -2,7 +2,11 @@ import { useCommands } from '@components/contexts/CommandsContext';
 import { defineUnit } from '@core/units';
 import { clsx } from 'clsx';
 import { createSignal, onCleanup, Show } from 'solid-js';
-import { formatElapsed, subagentPresentation, type SubagentSessionItem } from './presentation';
+import {
+  formatElapsed,
+  subagentPresentation,
+  type TranscriptSubagent,
+} from '@emdash/core/runtimes/acp/api/client';
 import {
   avatar,
   avatarFallback,
@@ -28,7 +32,7 @@ const STATUS_DOT = {
   stopped: statusDotStopped,
 } as const;
 
-function SubagentSessionRow(props: { data: SubagentSessionItem }) {
+function SubagentSessionRow(props: { data: TranscriptSubagent }) {
   const commands = useCommands();
   const presentation = () => subagentPresentation(props.data);
   const [now, setNow] = createSignal(Date.now());
@@ -93,7 +97,7 @@ function SubagentSessionRow(props: { data: SubagentSessionItem }) {
   );
 }
 
-export const subagentSessionUnitDef = defineUnit<SubagentSessionItem, Record<string, never>>({
+export const subagentSessionUnitDef = defineUnit<TranscriptSubagent, Record<string, never>>({
   kind: 'subagent-session',
   margin: { top: 4, bottom: 4 },
   vars: {},

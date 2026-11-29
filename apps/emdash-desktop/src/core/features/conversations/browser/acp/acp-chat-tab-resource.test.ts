@@ -88,7 +88,12 @@ describe('ACP tab notification acknowledgement', () => {
 
       expect(pane.resolvedTabs).toHaveLength(0);
       // Closing a chat closes its subagent tabs.
-      expect(closeSubagentTabs).toHaveBeenCalledWith('project-1', 'task-1', 'conversation-1');
+      expect(closeSubagentTabs).toHaveBeenCalledWith(
+        'project-1',
+        'task-1',
+        'conversation-1',
+        undefined
+      );
       expect(manager.taskStatus).toBeNull();
       expect(first.status).toBe('awaiting-input');
       await vi.waitFor(() =>

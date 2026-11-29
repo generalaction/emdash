@@ -1034,7 +1034,9 @@ export class SessionManager {
     subagents: ReturnType<SessionCell['subagentFinalSnapshots']>
   ): void {
     for (const { sessionId, row, config } of subagents) {
-      const model = this.subagentHost.models.peekMember(subagentModelKey(conversationId, sessionId));
+      const model = this.subagentHost.models.peekMember(
+        subagentModelKey(conversationId, sessionId)
+      );
       if (!model) continue;
       model.state.set(closedSessionState);
       model.config.set(config);

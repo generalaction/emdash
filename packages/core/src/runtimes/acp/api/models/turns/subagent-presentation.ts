@@ -1,15 +1,15 @@
-import type { TranscriptItem } from '@/model';
+import type { TranscriptSubagent } from './subagents';
 
-export type SubagentSessionItem = Extract<TranscriptItem, { kind: 'subagent-session' }>;
-
-type Presentation = {
+export interface SubagentPresentation {
   label: string;
   tone: 'running' | 'done' | 'failed' | 'stopped';
   working: boolean;
-};
+}
 
-/** What the row says about the child's latest known state. */
-export function subagentPresentation(item: SubagentSessionItem): Presentation {
+/** What a subagent row or footer says about the child's latest known state. */
+export function subagentPresentation(
+  item: Pick<TranscriptSubagent, 'state' | 'outcome'>
+): SubagentPresentation {
   if (item.state === 'running') return { label: 'Running', tone: 'running', working: true };
   if (item.state === 'requires_action') {
     return { label: 'Needs input', tone: 'running', working: true };

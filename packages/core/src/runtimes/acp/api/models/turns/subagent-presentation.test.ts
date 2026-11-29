@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { formatElapsed, subagentPresentation, type SubagentSessionItem } from './presentation';
+import { formatElapsed, subagentPresentation } from './subagent-presentation';
+import type { TranscriptSubagent } from './subagents';
 
-const item = (patch: Partial<SubagentSessionItem>): SubagentSessionItem => ({
+const item = (patch: Partial<TranscriptSubagent>): TranscriptSubagent => ({
   kind: 'subagent-session',
   id: 'turn:subagent:child',
   seq: 0,

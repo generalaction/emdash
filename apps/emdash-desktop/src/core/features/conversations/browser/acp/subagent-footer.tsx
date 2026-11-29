@@ -1,6 +1,7 @@
-import { formatElapsed, subagentPresentation } from '@emdash/chat-ui';
 import {
+  formatElapsed,
   providerChoices,
+  subagentPresentation,
   type SessionConfigState,
   type TranscriptSubagent,
 } from '@emdash/core/runtimes/acp/api/client';
