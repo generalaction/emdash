@@ -65,7 +65,9 @@ to AIR `asyncTasks` clients). See "Child sessions" in `agents/architecture/acp-r
 
 Claude adapter 0.113 starts a session with no configured `permissions.defaultMode` in `auto`.
 The Claude plugin's `newSessionDefaults` switches such a brand-new session to `default`
-(Manual); a mode set in Claude's settings or picked in Emdash is kept. It reports client MCP
+(Manual); a mode picked in Emdash, or any mode other than `auto` set in Claude's settings, is
+kept. An explicit `permissions.defaultMode: "auto"` can't be told apart from the built-in
+default, so it also starts in Manual. It reports client MCP
 servers that failed to start or need authentication as a tagged agent message
 (`_meta.claudeCode.kind: 'mcpServerStatus'`), which the Claude transform turns into an MCP
 startup failure, like Codex's `mcp_startup.*` tool calls.

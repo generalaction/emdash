@@ -318,9 +318,16 @@ announced before the Stop.
 
 **Teardown.** Unregistering a conversation removes its child routes, call numbers and marks.
 The provider's `forgetSession` hook is called with the session's ACP session id and conversation
-id, so the Claude transform drops that session's remembered agent titles. The parent's own settle
-of running agents as failed is unchanged; it also settles a row a provider left running with an
-unobservable (`unknown`) state, on Stop and when the process closes.
+id, so the Claude transform drops that session's remembered agent titles. On Stop and when the
+process closes, the parent settles every running agent as failed; a running child (including one
+left `unknown`) is ended as `idle` with stop reason `cancelled`, which settles its row (shown as
+stopped) and commits its transcript. Tearing a session down then publishes each open subagent
+view one last time: not generating, with its row's open run shown as `unknown`.
+
+Only `running` and `requires_action` count as a child's activity in the router; `unknown` (which
+codex-acp reports for children that already went idle) never makes a finished child active again,
+so a later Stop does not claim it. A row announced during a replay is marked `replayed`: its
+times are when it was replayed, so clients show no run time for it.
 The required session `transcript` field contains the coherent active turn and history position;
 it is explicitly `null` before activation, during replay, and while suspended. There is no separate
 active-turn stream or session-level history-revision notification. Available history pages always
