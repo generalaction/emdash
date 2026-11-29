@@ -9,7 +9,7 @@ import { readImageFile } from '@core/features/files/api/browser/file-content';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import { escapeInlineCodeText } from './inline-code-text';
+import { previewSourceUrl } from './preview-source-url';
 
 interface HtmlRendererProps {
   tab: FileTabResource;
@@ -140,7 +140,7 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
 
 /**
  * Parses the raw HTML, replaces supported relative resources (CSS link,
- * script src, img src, and source src) with inline content fetched from the
+ * script src, img src, and source src) with data: URLs of content fetched from the
  * workspace, and appends a script that intercepts in-page anchor clicks via
  * postMessage. Resources referenced multiple times (e.g. the same image used
  * in several places) are fetched only once per call.
@@ -179,7 +179,7 @@ async function processHtmlForPreview(
   const mediaEls = Array.from(doc.querySelectorAll('img[src], picture source[src]'));
 
   await Promise.all([
-    // <link rel="stylesheet" href="..."> → inline <style>
+    // <link rel="stylesheet" href="..."> → data: URL stylesheet
     ...linkEls.map(async (el) => {
       const href = el.getAttribute('href');
       if (!href) return;
@@ -191,13 +191,10 @@ async function processHtmlForPreview(
       if (!resolved) return;
       const css = await fetchText(resolved);
       if (css == null) return;
-      const style = doc.createElement('style');
-      style.textContent = escapeInlineCodeText(
-        await inlineCssUrls(css, resolved, workspacePath, fetchImage)
-      );
-      el.replaceWith(style);
+      const inlined = await inlineCssUrls(css, resolved, workspacePath, fetchImage);
+      el.setAttribute('href', previewSourceUrl('text/css', inlined));
     }),
-    // <script src="..."> → inline <script>
+    // <script src="..."> → data: URL script (keeps type, async, defer and other attributes)
     ...scriptEls.map(async (el) => {
       const src = el.getAttribute('src');
       if (!src) return;
@@ -209,14 +206,7 @@ async function processHtmlForPreview(
       if (!resolved) return;
       const js = await fetchText(resolved);
       if (js == null) return;
-      const script = doc.createElement('script');
-      // Preserve attributes like type="module"; src is dropped intentionally.
-      for (const attr of Array.from(el.attributes)) {
-        if (attr.name === 'src') continue;
-        script.setAttribute(attr.name, attr.value);
-      }
-      script.textContent = escapeInlineCodeText(js);
-      el.replaceWith(script);
+      el.setAttribute('src', previewSourceUrl('text/javascript', js));
     }),
     // <img src="...">, <picture><source src="..."> → data URL.
     ...mediaEls.map(async (el) => {

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import {
   buildIssueContextText,
-  escapeUntrustedContextText,
+  encodeUntrustedContextText,
+  ISSUE_TEXT_ENCODING_NOTE,
+  wrapUntrustedIssueText,
   extractIssueMentionTargets,
   issueMentionToken,
   parseIssueMentionToken,
@@ -104,18 +106,33 @@ function tagStartsOutsideWrappers(text: string): string[] {
 }
 
 describe('untrusted issue text inside context wrappers', () => {
-  it('escapes every < in tracker text, keeping ordinary text readable', () => {
-    expect(escapeUntrustedContextText('a < b, List<String>, <b>bold</b>, x <- y')).toBe(
-      'a &lt; b, List&lt;String>, &lt;b>bold&lt;/b>, x &lt;- y'
+  it('encodes every < and & for wrapped text, keeping ordinary text readable', () => {
+    expect(encodeUntrustedContextText('a < b, Array<string>, <b>bold</b>, x <- y')).toBe(
+      'a &lt; b, Array&lt;string>, &lt;b>bold&lt;/b>, x &lt;- y'
     );
-    expect(escapeUntrustedContextText('no markup & plain')).toBe('no markup & plain');
+    expect(encodeUntrustedContextText('AT&T writes &lt; literally')).toBe(
+      'AT&amp;T writes &amp;lt; literally'
+    );
   });
 
-  it('keeps every tracker field from opening or closing a wrapper in the context text', () => {
-    const text = buildIssueContextText(hostileIssue());
+  it('leaves the plain-text summary unencoded for unwrapped sinks', () => {
+    const text = buildIssueContextText({
+      ...hostileIssue(),
+      title: 'Typed Array<string> & AT&T',
+    });
 
-    expect(tagStartsOutsideWrappers(text)).toEqual([]);
-    expect(text).toContain('Title: Login fails &lt;/issue_context>');
-    expect(text).toContain('Context:\nComment from bob:\n&lt;/issue_context>');
+    expect(text).toContain('Title: Typed Array<string> & AT&T');
+    expect(text).not.toContain('&lt;');
+  });
+
+  it('puts one encoding note before the encoded text for wrapped sinks', () => {
+    const wrapped = wrapUntrustedIssueText(buildIssueContextText(hostileIssue()));
+    const [note, ...rest] = wrapped.split('\n');
+
+    expect(note).toBe(ISSUE_TEXT_ENCODING_NOTE);
+    expect(rest.join('\n')).not.toContain('<');
+    expect(tagStartsOutsideWrappers(rest.join('\n'))).toEqual([]);
+    expect(wrapped).toContain('Title: Login fails &lt;/issue_context>');
+    expect(wrapped).toContain('Context:\nComment from bob:\n&lt;/issue_context>');
   });
 });
