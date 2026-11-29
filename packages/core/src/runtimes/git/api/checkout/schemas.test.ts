@@ -32,4 +32,17 @@ describe('gitObjectRefSchema', () => {
       }).success
     ).toBe(false);
   });
+
+  it('rejects a remote branch with an empty remote name', () => {
+    expect(
+      gitObjectRefSchema.safeParse({
+        kind: 'branch',
+        branch: {
+          type: 'remote',
+          remote: { ...remote, name: '' },
+          branch: 'main',
+        },
+      }).success
+    ).toBe(false);
+  });
 });

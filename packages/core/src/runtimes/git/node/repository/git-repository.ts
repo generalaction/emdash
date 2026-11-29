@@ -67,6 +67,8 @@ export class GitRepository {
   // -- Remotes and network ----------------------------------------------------------
 
   async addRemote(name: string, url: string): Promise<Result<void, GitCommandError>> {
+    assertSafeRevision(name);
+    assertSafeRevision(url);
     return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url]));
   }
 

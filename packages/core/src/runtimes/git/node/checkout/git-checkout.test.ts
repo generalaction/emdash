@@ -606,7 +606,7 @@ describe('GitCheckout', () => {
         subject: 'UTF-16 config café',
       });
 
-      await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'UTF-8'], { cwd: repo });
+      await execFileAsync('git', ['config', '--unset', 'i18n.logOutputEncoding'], { cwd: repo });
       await execFileAsync('git', ['config', 'i18n.commitEncoding', 'ISO-8859-1'], { cwd: repo });
       const { stdout: tree } = await execFileAsync('git', ['rev-parse', 'HEAD^{tree}'], {
         cwd: repo,

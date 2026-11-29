@@ -29,7 +29,7 @@ export const gitRepositoryContract = defineContract({
     },
     mutations: {
       addRemote: mutation({
-        input: z.object({ name: z.string(), url: z.string() }),
+        input: z.object({ name: safeGitRevisionSchema, url: safeGitRevisionSchema }),
         data: z.void(),
         error: gitCommandErrorSchema,
       }),

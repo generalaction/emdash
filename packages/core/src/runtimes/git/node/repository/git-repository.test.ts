@@ -197,6 +197,20 @@ describe('GitRepository', () => {
     }
   });
 
+  it.each([
+    ['-origin', 'https://example.com/repo.git'],
+    ['origin', '-https://example.com/repo.git'],
+  ])('rejects option-like remote arguments', async (name, url) => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      await expect(repository.addRemote(name, url)).rejects.toThrow(
+        `Invalid git revision: unsafe revision '${name.startsWith('-') ? name : url}'`
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('lists worktrees without embedding checkout OIDs', async () => {
     const { repo, repository, cleanup } = await makeRepository();
     try {
