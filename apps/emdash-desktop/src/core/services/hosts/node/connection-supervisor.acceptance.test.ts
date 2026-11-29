@@ -98,11 +98,14 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       await expect(attachment.client.health(undefined)).resolves.toMatchObject({ status: 'ok' });
     });
 
-    it('demotes a silent blackhole within the validation budget without a close event', async () => {
+    it('demotes a silent blackhole within the silence budget without a close event', async () => {
       peer.current.dropRequests = true;
       peer.setOffline(true);
 
-      await vi.advanceTimersByTimeAsync(20_001);
+      // The next health sample is sent at 15 s; its silence reaches the 20 s budget at 35 s.
+      await vi.advanceTimersByTimeAsync(34_000);
+      expect(host.state.kind).toBe('ready');
+      await vi.advanceTimersByTimeAsync(1_001);
 
       expect(host.state.kind).not.toBe('ready');
     });
@@ -134,31 +137,33 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       }
     );
 
-    it('demotes a quiet focus check when its health deadline expires', async () => {
+    it('demotes a quiet focus check after the silence budget, not one missed deadline', async () => {
       peer.current.dropReplies = true;
       peer.setOffline(true);
       host.revalidate('focus');
 
-      await vi.advanceTimersByTimeAsync(4_999);
+      // One missed five-second deadline is a sample, not a verdict (#3452).
+      await vi.advanceTimersByTimeAsync(19_999);
       expect(host.state.kind).toBe('ready');
       await vi.advanceTimersByTimeAsync(2);
       expect(host.state.kind).not.toBe('ready');
     });
 
-    it('demotes immediately when a request times out during a quiet check', async () => {
+    it('brings a sample forward on a request timeout without demoting availability', async () => {
+      const ready = host.state;
       const release = peer.stallHealth();
       try {
         host.revalidate('focus');
         await vi.advanceTimersByTimeAsync(250);
-        expect(host.state.kind).toBe('ready');
+        expect(host.state).toBe(ready);
 
         host.supervisor.revalidate('rpc-timeout');
-        expect(host.state).toMatchObject({ kind: 'preparing', phase: 'checking' });
+        expect(host.state).toBe(ready);
       } finally {
         release();
       }
       await vi.advanceTimersByTimeAsync(0);
-      expect(host.state.kind).toBe('ready');
+      expect(host.state).toBe(ready);
     });
 
     it('does not hide a focus check after a scheduling gap expires health evidence', async () => {
@@ -181,7 +186,7 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
         peer.setOffline(true);
 
         host.revalidate(cause);
-        await vi.advanceTimersByTimeAsync(5_001);
+        await vi.advanceTimersByTimeAsync(20_001);
 
         expect(host.state.kind).not.toBe('ready');
       });

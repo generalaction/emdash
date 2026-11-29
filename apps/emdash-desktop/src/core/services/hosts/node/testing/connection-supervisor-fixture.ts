@@ -37,6 +37,8 @@ export const peerContract = defineContract({
     states: { value: liveState({ data: z.number() }) },
   }),
   increment: procedure({ input: z.void(), output: z.number() }),
+  /** Never answers: a long-running call with no deadline. */
+  hang: procedure({ input: z.void(), output: z.void() }),
 });
 
 export type FaultChannel = {
@@ -123,6 +125,7 @@ export function createFaultPeer() {
       },
       observation: provider,
       increment: () => ++executions,
+      hang: () => new Promise<void>(() => {}),
     });
     const hub = createWireSessionHub(controller);
     hub.open(`attachment-${opens}`, {

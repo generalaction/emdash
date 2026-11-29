@@ -131,19 +131,30 @@ an SSH keepalive cannot validate the channel serving the current logical attachm
 requests are generation-bound and must never be held for delivery on a replacement transport.
 An ordinary RPC timeout requests validation; it is not conclusive evidence that SSH is dead.
 
-Initial tuning is a 15-second health interval and a five-second response deadline while a
-runtime attachment is maintained. These are configurable policy inputs to the supervisor,
-not timing constants scattered through transports. Routine focus/online hints and idle polling
-keep a ready attachment usable while previous evidence remains fresh (within the health interval
-plus its response deadline). These probes preserve the ready snapshot on success, avoiding UI
-flicker, unnecessary store refreshes, and rejected terminal input. A failed probe demotes availability
-within its response deadline. Expiry or an explicit failure demotes
-availability; a small amount of incidental traffic must not indefinitely hide a wedged
-request/response path. Serving readiness or SSH-access requests does not move an already scheduled
-health deadline.
+Health requests are samples, not verdicts. While a runtime attachment is maintained the supervisor
+samples every 15 seconds with a five-second deadline, and immediately again while a sample is
+unanswered. Each physical Wire channel keeps two clocks: when bytes last arrived, and the start
+of the current unanswered streak (the first request sent after the most recent answer; any
+`result` is an answer). The supervisor applies two budgets to that evidence (issue #3452):
+
+- **Silence (20 s):** no inbound byte while a request awaits an answer. The link is dead: detach
+  the Wire channel, and replace SSH as well only if the bounded SSH probe also fails.
+- **Unanswered (60 s):** bytes keep arriving but no request has been answered. SSH is
+  demonstrably alive and the daemon is wedged: detach and re-initialize Wire only. Neither SSH
+  nor the daemon is restarted.
+
+Both clocks run only while a request awaits an answer, so an idle channel accrues nothing. A
+sample's deadline is shortened to the remaining budget, so verdicts land on the budget. One
+missed sample, a request timeout, and focus/online hints only bring a sample forward; they keep
+the ready snapshot (and live input) until a budget is exhausted. The interval, deadline and
+budgets are supervisor options, not constants scattered through transports. Incidental traffic
+cannot indefinitely hide a wedged request/response path: the unanswered budget bounds it.
+Serving readiness or SSH-access requests does not move an already scheduled health sample.
 
 Resume immediately makes pre-sleep evidence uncertain and supersedes unfinished pre-sleep
-attempts. Probe an established attachment before replacing it. Focus/online hints are
+attempts: evidence gathered before resume no longer counts toward either clock. Probe an
+established attachment before replacing it; after resume an unanswered sample with no byte
+heard since is conclusive. Focus/online hints are
 coalesced and throttled; neither bypasses stopped/blocked policy. Validate retained SSH and Wire
 evidence concurrently so dead SSH does not consume
 another channel-open deadline before replacement. An online hint expedites a scheduled backoff
@@ -192,8 +203,8 @@ readiness waiters. A Connect cannot bypass an in-flight daemon operation.
 
 Machine and task usability indicators derive from Host availability. Preserve Project contexts,
 transcripts, terminal display, and logical session identities through outages. Routine checks of
-a recently healthy attachment remain invisible and accept live input. Show checking after sleep,
-expired evidence, or an explicit request failure; show reconnecting or a specific blocked issue
+a recently healthy attachment remain invisible and accept live input. Show checking after sleep
+or an explicit Retry; show reconnecting or a specific blocked issue
 when recovery is needed, and gate Host-dependent actions. Do not silently queue
 terminal keystrokes for later execution.
 

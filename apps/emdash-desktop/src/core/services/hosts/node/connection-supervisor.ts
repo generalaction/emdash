@@ -19,6 +19,11 @@ import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-c
 import type { HostAvailabilityState, HostPreparingPhase } from '../api/availability';
 import type { WorkspaceServerTarget } from '../api/targets';
 import { HostRuntimeConnection } from './host-runtime-connection';
+import {
+  DEFAULT_LIVENESS_BUDGETS,
+  type LivenessBudgets,
+  type LivenessVerdict,
+} from './liveness-evidence';
 import type { HostServerOperationOwner } from './remote-host-workspace-server';
 import { translateHostPreparationError } from './runtime-resolution';
 import type { WorkspaceServerConnection } from './workspace-server/connect/wire-connection-manager';
@@ -62,8 +67,14 @@ export type HostConnectionSupervisorOptions = {
   clock?: Clock;
   random?: () => number;
   retrySchedule?: RetrySchedule;
+  /** Cadence of health samples while the channel is answering. */
   healthIntervalMs?: number;
+  /** Deadline of one health sample. A missed deadline is not by itself a failure. */
   healthTimeoutMs?: number;
+  /** Detach when no byte arrives for this long while a request awaits an answer. */
+  silenceBudgetMs?: number;
+  /** Re-initialize Wire when no request is answered for this long, even while bytes arrive. */
+  unansweredBudgetMs?: number;
   openTimeoutMs?: number;
   initializeTimeoutMs?: number;
   preparationTimeoutMs?: number;
@@ -100,6 +111,11 @@ export class HostConnectionSupervisor {
   private active: Scope | undefined;
   private timer: TimerHandle | undefined;
   private lastValidatedAt = 0;
+  /** A health sample went unanswered within budget; sample again without waiting an interval. */
+  private suspect = false;
+  /** After resume or a scheduling gap, an unanswered sample with no bytes since is conclusive. */
+  private freshEvidenceRequired = false;
+  private timerDueAt: number | undefined;
   private lastFocusAt = -Infinity;
   private lastOnlineAt = -Infinity;
   private systemSuspended = false;
@@ -268,6 +284,11 @@ export class HostConnectionSupervisor {
   revalidate(cause: SupervisorWakeCause): void {
     if (this.scope.disposed || this.systemSuspended || this.options.intent.enabled() !== true)
       return;
+    // A health timer far past due means the event loop was paused (sleep): treat as resume.
+    if (cause !== 'resume' && this.schedulingGapDetected()) {
+      this.resume();
+      return;
+    }
     const state = peek(this.state);
     this.lastCause = cause;
     if (this.sshBlocked && cause !== 'retry') return;
@@ -283,15 +304,14 @@ export class HostConnectionSupervisor {
       this.runtimePolicy = { kind: 'active' };
       this.publish({ kind: 'idle' });
     }
-    // Routine hints do not revoke recent health evidence. Keep the same ready
-    // snapshot and allow live input until the probe establishes a failure.
+    // Routine hints and request timeouts only bring a health sample forward. The verdict comes
+    // from the channel's liveness budgets, so a ready snapshot stays ready (and keeps accepting
+    // live input) until the evidence establishes a failure.
     const keepReady =
       state.kind === 'ready' &&
       this.runtimeConnection.connected &&
-      this.hasFreshHealth() &&
-      (cause === 'focus' || cause === 'online' || cause === 'timer');
+      (cause === 'focus' || cause === 'online' || cause === 'timer' || cause === 'rpc-timeout');
     if (this.active) {
-      // A timeout or expired evidence must still demote an in-flight quiet probe.
       if (state.kind === 'ready' && !keepReady && !this.runtimeBlock)
         this.publish({ kind: 'checking', generation: this.generation });
       if (
@@ -304,6 +324,7 @@ export class HostConnectionSupervisor {
     }
     void this.timer?.dispose();
     this.timer = undefined;
+    this.timerDueAt = undefined;
     if (
       !this.runtimeConnection.connected &&
       ((this.runtimeWanted && !this.runtimeBlock) || !this.options.ssh.connected())
@@ -318,50 +339,141 @@ export class HostConnectionSupervisor {
       this.publish({ kind: 'checking', generation: this.generation });
     const epoch = this.epoch;
     void attemptScope
-      .run('validate', async () => {
-        // Validate SSH alongside the retained Wire channel. A sleeping laptop can leave
-        // both objects apparently connected; serial deadlines needlessly delay recovery.
-        const sshHealthy = wireProbe
-          ? runWithTimeout((signal) => this.options.ssh.probe(signal), {
-              signal: attemptScope.signal,
-              clock: this.clock,
-              timeoutMs: this.options.healthTimeoutMs ?? 5_000,
-            }).then(
-              () => true,
-              () => false
-            )
-          : undefined;
-        const validation = wireProbe
-          ? this.runtimeConnection.probe(attemptScope.signal)
-          : runWithTimeout((signal) => this.options.ssh.probe(signal), {
-              signal: attemptScope.signal,
-              clock: this.clock,
-              timeoutMs: this.options.healthTimeoutMs ?? 5_000,
-            });
-        await validation.then(
-          () => {
-            if (!this.isCurrent(attemptScope, epoch)) return;
-            this.lastValidatedAt = this.clock.now();
-            if (!wireProbe || peek(this.state).kind !== 'ready')
-              this.publish(
-                wireProbe
-                  ? { kind: 'ready', generation: this.generation }
-                  : this.runtimeBlock
-                    ? { kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock }
-                    : { kind: 'idle' }
-              );
-            this.resolveWaiters();
-          },
-          async () => {
-            const resetPhysical = !wireProbe || (await sshHealthy) === false;
-            if (!this.isCurrent(attemptScope, epoch)) return;
-            this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
-            this.runtimeConnection.detach();
-            if (resetPhysical) this.resetSsh();
-          }
-        );
-      })
+      .run('validate', () =>
+        wireProbe
+          ? this.validateWire(attemptScope, epoch)
+          : this.validateSshOnly(attemptScope, epoch)
+      )
       .exit.then(() => this.finishAttempt(attemptScope, epoch));
+  }
+
+  private probeSsh(signal: AbortSignal): Promise<boolean> {
+    return runWithTimeout((inner) => this.options.ssh.probe(inner), {
+      signal,
+      clock: this.clock,
+      timeoutMs: this.options.healthTimeoutMs ?? 5_000,
+    }).then(
+      () => true,
+      () => false
+    );
+  }
+
+  /** SSH-only intent: the retained SSH connection is the only evidence. */
+  private async validateSshOnly(attemptScope: Scope, epoch: number): Promise<void> {
+    const healthy = await this.probeSsh(attemptScope.signal);
+    if (!this.isCurrent(attemptScope, epoch)) return;
+    if (healthy) {
+      this.lastValidatedAt = this.clock.now();
+      this.publish(
+        this.runtimeBlock
+          ? { kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock }
+          : { kind: 'idle' }
+      );
+      this.resolveWaiters();
+      return;
+    }
+    this.replaceWire(true);
+  }
+
+  /**
+   * Samples the retained Wire channel and applies the liveness policy. One unanswered sample is
+   * not a failure: the channel is detached only when it has been silent for the silence budget
+   * (SSH is then replaced too if its own probe fails), or when bytes keep arriving but nothing has
+   * been answered for the unanswered budget (Wire is re-initialized; SSH is demonstrably alive and
+   * the daemon is never restarted here). After resume or a scheduling gap, an unanswered sample
+   * with no bytes since is conclusive, because pre-sleep evidence no longer counts.
+   */
+  private async validateWire(attemptScope: Scope, epoch: number): Promise<void> {
+    const signal = attemptScope.signal;
+    const strict = this.freshEvidenceRequired;
+    // Validate SSH alongside the Wire sample once the channel is in doubt, so a dead SSH
+    // connection does not consume another deadline before replacement.
+    const concurrentSsh = strict || this.suspect ? this.probeSsh(signal) : undefined;
+    const sshHealthy = () => concurrentSsh ?? this.probeSsh(signal);
+    let sample: 'answered' | 'unanswered';
+    try {
+      sample = await this.runtimeConnection.probe(signal, this.sampleDeadlineMs());
+    } catch {
+      // Detached, superseded or cancelled: this transport cannot serve the attachment.
+      const healthy = await sshHealthy();
+      if (!this.isCurrent(attemptScope, epoch)) return;
+      this.replaceWire(!healthy);
+      return;
+    }
+    if (!this.isCurrent(attemptScope, epoch)) return;
+    let verdict: LivenessVerdict =
+      sample === 'answered'
+        ? { kind: 'idle' }
+        : (this.runtimeConnection.liveness(this.budgets) ?? {
+            kind: 'silent',
+            silentForMs: 0,
+            unansweredForMs: 0,
+          });
+    if (strict && verdict.kind === 'pending' && !this.runtimeConnection.heardSinceUncertain)
+      verdict = { ...verdict, kind: 'silent' };
+    switch (verdict.kind) {
+      case 'idle':
+        // Answered, or another request was answered since this sample was sent.
+        this.lastValidatedAt = this.clock.now();
+        this.suspect = false;
+        this.freshEvidenceRequired = false;
+        if (peek(this.state).kind !== 'ready')
+          this.publish({ kind: 'ready', generation: this.generation });
+        this.resolveWaiters();
+        return;
+      case 'pending':
+        this.suspect = true;
+        return;
+      case 'unanswered':
+        this.replaceWire(false);
+        return;
+      case 'silent': {
+        const healthy = await sshHealthy();
+        if (!this.isCurrent(attemptScope, epoch)) return;
+        this.replaceWire(!healthy);
+        return;
+      }
+    }
+  }
+
+  /** Detaches the Wire channel for replacement; `resetSsh` also replaces the SSH connection. */
+  private replaceWire(resetSsh: boolean): void {
+    this.suspect = false;
+    this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
+    this.runtimeConnection.detach();
+    if (resetSsh) this.resetSsh();
+  }
+
+  private get budgets(): LivenessBudgets {
+    return {
+      silenceBudgetMs: this.options.silenceBudgetMs ?? DEFAULT_LIVENESS_BUDGETS.silenceBudgetMs,
+      unansweredBudgetMs:
+        this.options.unansweredBudgetMs ?? DEFAULT_LIVENESS_BUDGETS.unansweredBudgetMs,
+    };
+  }
+
+  /**
+   * A sample normally waits the health deadline. While requests are already unanswered it ends
+   * when the nearer budget would run out, so the verdict lands on the budget, not up to one
+   * deadline later.
+   */
+  private sampleDeadlineMs(): number {
+    const deadline = this.options.healthTimeoutMs ?? 5_000;
+    const verdict = this.runtimeConnection.liveness(this.budgets);
+    if (verdict?.kind !== 'pending') return deadline;
+    const remaining = Math.min(
+      this.budgets.silenceBudgetMs - verdict.silentForMs,
+      this.budgets.unansweredBudgetMs - verdict.unansweredForMs
+    );
+    return Math.max(1, Math.min(deadline, remaining));
+  }
+
+  private schedulingGapDetected(): boolean {
+    return (
+      this.timer?.active === true &&
+      this.timerDueAt !== undefined &&
+      this.clock.now() - this.timerDueAt > (this.options.healthTimeoutMs ?? 5_000)
+    );
   }
 
   sshDisconnected(): void {
@@ -394,6 +506,9 @@ export class HostConnectionSupervisor {
     this.cancel();
     if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected)
       this.resetSsh();
+    // Evidence gathered before sleep no longer counts; the next sample must earn fresh evidence.
+    this.freshEvidenceRequired = true;
+    this.runtimeConnection.markEvidenceUncertain();
     this.revalidate('resume');
   }
 
@@ -547,6 +662,9 @@ export class HostConnectionSupervisor {
         try {
           this.generation = this.options.nextGeneration?.() ?? this.generation + 1;
           this.lastValidatedAt = this.clock.now();
+          // The new channel's own evidence starts now.
+          this.suspect = false;
+          this.freshEvidenceRequired = false;
           this.publish({ kind: 'ready', generation: this.generation });
           this.options.onReady?.(this.attachment);
           this.resolveWaiters();
@@ -604,13 +722,6 @@ export class HostConnectionSupervisor {
     }
   }
 
-  private hasFreshHealth(): boolean {
-    return (
-      this.clock.now() - this.lastValidatedAt <=
-      (this.options.healthIntervalMs ?? 15_000) + (this.options.healthTimeoutMs ?? 5_000)
-    );
-  }
-
   private scheduleHealth(): void {
     if (
       this.timer?.active ||
@@ -619,12 +730,18 @@ export class HostConnectionSupervisor {
       this.scope.disposed
     )
       return;
-    const interval = this.options.healthIntervalMs ?? 15_000;
+    // While a sample is unanswered within budget, sample again at once: the budgets, not the
+    // interval, decide how long the channel may stay in doubt.
+    const delay = this.suspect ? 0 : (this.options.healthIntervalMs ?? 15_000);
+    const dueAt = this.clock.now() + delay;
+    this.timerDueAt = dueAt;
     this.timer = this.clock.schedule(
-      interval,
+      delay,
       () => {
         this.timer = undefined;
-        if (!this.hasFreshHealth()) {
+        this.timerDueAt = undefined;
+        // Firing far past due means the event loop was paused (sleep): treat as resume.
+        if (this.clock.now() - dueAt > (this.options.healthTimeoutMs ?? 5_000)) {
           this.resume();
         } else this.revalidate('timer');
       },
@@ -695,6 +812,7 @@ export class HostConnectionSupervisor {
     if (active) this.options.runtime.cancel();
     void this.timer?.dispose();
     this.timer = undefined;
+    this.timerDueAt = undefined;
   }
   private isCurrent(attemptScope: Scope, epoch: number): boolean {
     return (

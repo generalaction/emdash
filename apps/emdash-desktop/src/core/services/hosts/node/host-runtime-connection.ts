@@ -1,4 +1,5 @@
 import { workspaceWireContract, type WireInitializeResult } from '@emdash/core/workspace-server';
+import type { Unsubscribe } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { runWithTimeout, waitWithSignal, type Clock } from '@emdash/shared/scheduling';
 import {
@@ -11,6 +12,12 @@ import {
   type WireTransport,
 } from '@emdash/wire/rpc';
 import type { WorkspaceServerTarget } from '../api/targets';
+import {
+  ChannelLivenessEvidence,
+  observeChannel,
+  type LivenessBudgets,
+  type LivenessVerdict,
+} from './liveness-evidence';
 import { initializeWorkspaceServerTransport } from './workspace-server/connect/protocol';
 
 export type HostRuntimeConnectionOptions = {
@@ -25,6 +32,18 @@ export type HostRuntimeConnectionOptions = {
   onRequestTimeout(): void;
 };
 
+/**
+ * One health sample. `unanswered` means the health deadline passed on the probed transport;
+ * whether that is a failure is the supervisor's decision, made from the channel's evidence.
+ */
+export type HealthSample = 'answered' | 'unanswered';
+
+type ObservedChannel = {
+  generation: number;
+  evidence: ChannelLivenessEvidence;
+  stop: Unsubscribe;
+};
+
 /** Owns Wire resources and single attempts. Recovery policy belongs to the supervisor. */
 export class HostRuntimeConnection {
   readonly connection: Connection;
@@ -33,6 +52,7 @@ export class HostRuntimeConnection {
   private readonly transport = replaceableTransport();
   private handshake: WireInitializeResult | undefined;
   private opening: Scope | undefined;
+  private channel: ObservedChannel | undefined;
 
   constructor(private readonly options: HostRuntimeConnectionOptions) {
     this.scope = options.scope.child('host-runtime-connection');
@@ -51,9 +71,11 @@ export class HostRuntimeConnection {
     this.client = client(workspaceWireContract, this.connection);
     this.scope.add(
       this.transport.onDisconnect(() => {
+        this.releaseChannel();
         if (!this.scope.disposed) options.onDisconnect();
       })
     );
+    this.scope.add(() => this.releaseChannel());
     this.scope.signal.addEventListener('abort', () => this.transport.close(), { once: true });
     if (this.scope.signal.aborted) this.transport.close();
     this.scope.add(() => this.connection.dispose());
@@ -82,6 +104,7 @@ export class HostRuntimeConnection {
     this.opening = opening;
     const signal = AbortSignal.any([callerSignal, opening.signal, this.scope.signal]);
     let candidate: WireTransport | undefined;
+    let observed: ReturnType<typeof observeChannel> | undefined;
     let installed = false;
     try {
       const opened = await this.openCandidate(target, signal);
@@ -96,65 +119,92 @@ export class HostRuntimeConnection {
       );
       signal.throwIfAborted();
       this.handshake = handshake;
-      this.transport.install(candidate);
+      // Evidence starts at install: the initialize reply just proved the channel answers.
+      const evidence = new ChannelLivenessEvidence(this.options.clock);
+      observed = observeChannel(candidate, evidence);
+      this.releaseChannel();
+      this.transport.install(observed.transport);
       if (!this.connected) throw new Error('Host disconnected during initialization');
+      this.channel = { generation: this.transport.generation, evidence, stop: observed.stop };
       installed = true;
     } finally {
-      if (!installed) candidate?.close?.();
+      if (!installed) {
+        observed?.stop();
+        candidate?.close?.();
+      }
       if (this.opening === opening) this.opening = undefined;
       await opening.dispose();
     }
   }
 
-  /** Health evidence applies only to the physical transport that received the request. */
-  async probe(callerSignal: AbortSignal): Promise<void> {
+  /**
+   * Sends one health request on the current physical transport. A reply within the health
+   * deadline is `answered`; a deadline that passes on the same transport is `unanswered`. Any
+   * other failure (detach, supersession, cancellation) rejects. Health evidence applies only to
+   * the physical transport that received the request.
+   */
+  async probe(
+    callerSignal: AbortSignal,
+    timeoutMs = this.options.healthTimeoutMs
+  ): Promise<HealthSample> {
     const signal = AbortSignal.any([callerSignal, this.scope.signal]);
     signal.throwIfAborted();
     const physical = this.transport.current;
     const generation = this.transport.generation;
     if (!physical) throw new Error('Host attachment is unavailable');
     // Probe the physical transport directly: never queue or replay on its replacement.
-    const connection = connect(physical, {
-      clock: this.options.clock,
-      callTimeoutMs: this.options.healthTimeoutMs,
-    });
-    // The transport is one ordered stream, so a busy host (a post-reconnect state burst, many
-    // agent sessions) can hold the health reply behind other traffic past the deadline. Traffic
-    // still arriving on this transport proves it is alive; only silence is evidence of failure.
-    // Bytes count, not just whole messages: on a slow link one multi-megabyte frame can take
-    // longer than the deadline to complete while data flows the whole time.
-    let delivered = false;
-    const markDelivered = () => {
-      delivered = true;
-    };
-    const stopObservingMessages = physical.onMessage(markDelivered);
-    const stopObservingActivity = physical.onActivity?.(markDelivered);
-    const stopObserving = () => {
-      stopObservingMessages();
-      stopObservingActivity?.();
-    };
+    const connection = connect(physical, { clock: this.options.clock, callTimeoutMs: timeoutMs });
     try {
       await client(workspaceWireContract, connection).health(undefined, { signal });
       if (generation !== this.transport.generation) throw new Error('Superseded health response');
+      return 'answered';
     } catch (error) {
-      const congested =
-        delivered &&
+      const timedOut =
         error instanceof WireError &&
         error.code === 'TIMEOUT' &&
         !signal.aborted &&
         generation === this.transport.generation;
-      if (!congested) throw error;
+      if (timedOut) return 'unanswered';
+      throw error;
     } finally {
-      stopObserving();
       connection.dispose();
     }
+  }
+
+  /** Applies `budgets` to the current physical channel's evidence; undefined when detached. */
+  liveness(budgets: LivenessBudgets): LivenessVerdict | undefined {
+    return this.currentChannel()?.evidence.assess(budgets);
+  }
+
+  /** Discards the current channel's evidence gathered so far, e.g. after resume. */
+  markEvidenceUncertain(): void {
+    this.currentChannel()?.evidence.markUncertain();
+  }
+
+  /** True when the current channel received any byte since evidence was last marked uncertain. */
+  get heardSinceUncertain(): boolean {
+    return this.currentChannel()?.evidence.heardSinceUncertain ?? false;
   }
 
   /** Release physical resources while retaining logical client/subscription identity. */
   detach(expectedGeneration?: number): void {
     if (expectedGeneration !== undefined && expectedGeneration !== this.generation) return;
     void this.opening?.dispose(new Error('Runtime connection detached'));
+    this.releaseChannel();
     this.transport.detach();
+  }
+
+  private currentChannel(): ObservedChannel | undefined {
+    const channel = this.channel;
+    return channel && channel.generation === this.transport.generation && this.connected
+      ? channel
+      : undefined;
+  }
+
+  private releaseChannel(): void {
+    const channel = this.channel;
+    this.channel = undefined;
+    channel?.stop();
   }
 
   dispose(): Promise<void> {

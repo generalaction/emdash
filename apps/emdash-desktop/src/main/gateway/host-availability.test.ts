@@ -86,7 +86,10 @@ describe('desktop Host availability supervisor projection', () => {
       fixture.availability.wakeDemanded(cause);
       expect(fixture.availability.stateFor(remoteHost)).toBe(ready);
       expect(fixture.availability.requireReady(remoteHost).success).toBe(true);
-      await vi.advanceTimersByTimeAsync(5_001);
+      // One missed sample deadline is not a verdict; the silence budget (20 s) is.
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(fixture.availability.requireReady(remoteHost).success).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_001);
       expect(fixture.availability.requireReady(remoteHost).success).toBe(false);
     }
   );

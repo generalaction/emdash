@@ -1,0 +1,209 @@
+import { createScope } from '@emdash/shared/concurrency';
+import { observe, remote } from '@emdash/wire/state';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createFaultPeer,
+  createSupervisorDriver,
+  peerContract,
+  resourceClient,
+} from './testing/connection-supervisor-fixture';
+
+// Issue #3452: how much silence and how much unanswered traffic a Host channel tolerates.
+// Defaults: 15 s health interval, 5 s sample deadline, 20 s silence, 60 s unanswered.
+
+describe('Host connection liveness budgets', () => {
+  let peer: ReturnType<typeof createFaultPeer>;
+  let driver: ReturnType<typeof createSupervisorDriver>;
+  let sshConnected: boolean;
+  let sshProbeFails: boolean;
+  const reset = vi.fn(() => {
+    sshConnected = false;
+  });
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    reset.mockClear();
+    sshConnected = true;
+    sshProbeFails = false;
+    peer = createFaultPeer();
+    driver = createSupervisorDriver(peer, {
+      ssh: {
+        connected: () => sshConnected,
+        establish: async () => {
+          sshConnected = true;
+        },
+        reset,
+        probe: async () => {
+          if (sshProbeFails) throw new Error('SSH path is blackholed');
+        },
+      },
+    });
+    await driver.connect();
+  });
+
+  afterEach(async () => {
+    try {
+      const disposing = driver.dispose();
+      await peer.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      await disposing;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** Keeps a live model attached and pushes an update every second for `seconds`. */
+  let pushed = 0;
+  async function streamUpdates(seconds: number, onSecond?: (second: number) => void) {
+    for (let second = 1; second <= seconds; second += 1) {
+      peer.observation.set((pushed += 1));
+      await vi.advanceTimersByTimeAsync(1_000);
+      onSecond?.(second);
+    }
+  }
+
+  /** A subscribed live model, so the peer pushes every update to the desktop. */
+  async function attachObservation() {
+    const attachment = await driver.getAttachment();
+    const model = remote(peerContract.observation, resourceClient(attachment).observation);
+    const value = model(undefined).states.value;
+    const scope = createScope({ label: 'liveness-observer' });
+    observe(value, () => {}, { scope });
+    await value.refresh();
+    return {
+      async dispose() {
+        await scope.dispose();
+        await model.dispose();
+      },
+    };
+  }
+
+  it.each([4, 8, 12])('stays ready through a %i s total stall', async (seconds) => {
+    // Stall both directions right as a health sample is sent.
+    await vi.advanceTimersByTimeAsync(14_999);
+    peer.current.dropRequests = true;
+    peer.current.dropReplies = true;
+    for (let elapsed = 0; elapsed < seconds * 1_000; elapsed += 500) {
+      await vi.advanceTimersByTimeAsync(500);
+      expect(driver.state.kind).toBe('ready');
+    }
+    peer.current.dropRequests = false;
+    peer.current.dropReplies = false;
+    await vi.advanceTimersByTimeAsync(5_001);
+
+    expect(driver.state.kind).toBe('ready');
+    expect(peer.opens).toBe(1);
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { sshAlive: true, resets: 0 },
+    { sshAlive: false, resets: 1 },
+  ])(
+    'detaches a channel silent for 20 s and resets SSH only when its probe fails (SSH alive: $sshAlive)',
+    async ({ sshAlive, resets }) => {
+      peer.current.dropRequests = true;
+      sshProbeFails = !sshAlive;
+      // The sample sent at 15 s has been silent for 20 s at 35 s.
+      await vi.advanceTimersByTimeAsync(34_999);
+      expect(driver.state.kind).toBe('ready');
+      expect(reset).not.toHaveBeenCalled();
+      sshProbeFails = !sshAlive;
+      await vi.advanceTimersByTimeAsync(2);
+      expect(peer.channels[0]?.closed).toBe(true);
+      expect(reset).toHaveBeenCalledTimes(resets);
+      sshProbeFails = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(driver.state.kind).toBe('ready');
+      expect(peer.opens).toBe(2);
+    }
+  );
+
+  it('re-initializes Wire for a server that streams but answers nothing, without an SSH reset', async () => {
+    const model = await attachObservation();
+    try {
+      // Freeze request handling at 1 s; updates keep flowing every second.
+      await vi.advanceTimersByTimeAsync(1_000);
+      const release = peer.stallHealth();
+      let detachedAt: number | undefined;
+      // The first unanswered request is the 15 s sample; 60 s later the budget runs out.
+      await streamUpdates(80, (second) => {
+        if (detachedAt === undefined && peer.channels[0]?.closed) detachedAt = 1 + second;
+      });
+      release();
+
+      expect(detachedAt).toBeGreaterThanOrEqual(75);
+      expect(detachedAt).toBeLessThanOrEqual(76);
+      expect(reset).not.toHaveBeenCalled();
+      expect(peer.opens).toBe(2);
+      expect(peer.initializations).toBe(2);
+    } finally {
+      await model.dispose();
+    }
+  });
+
+  it('does not count a long call without a deadline while other requests are answered', async () => {
+    const attachment = await driver.getAttachment();
+    void resourceClient(attachment)
+      .hang(undefined, { timeoutMs: 0 })
+      .catch(() => {});
+    await vi.advanceTimersByTimeAsync(300_000);
+
+    expect(driver.state.kind).toBe('ready');
+    expect(peer.opens).toBe(1);
+  });
+
+  it('does not count quiet time when no request awaits an answer', async () => {
+    // Stop health samples from being answered only after a long idle stretch: the quiet stretch
+    // itself (no requests in flight between samples) must not count as silence.
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(driver.state.kind).toBe('ready');
+    peer.current.dropReplies = true;
+    // Sample at 15 s, silent from 15 s: still ready at 34 s although nothing arrived after the
+    // last answer near 0 s (counting from it would have detached at 20 s).
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(peer.channels[0]?.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(peer.channels[0]?.closed).toBe(true);
+  });
+
+  describe('suspend and resume', () => {
+    it('does not let bytes heard before sleep vouch for the channel after resume', async () => {
+      const model = await attachObservation();
+      try {
+        await streamUpdates(5);
+        peer.current.dropRequests = true;
+        peer.current.dropReplies = true;
+        driver.supervisor.suspendSystem();
+        driver.supervisor.resume();
+        // Nothing heard since resume: one missed sample deadline is conclusive.
+        await vi.advanceTimersByTimeAsync(5_001);
+        expect(peer.channels[0]?.closed).toBe(true);
+      } finally {
+        await model.dispose();
+      }
+    });
+
+    it('does not count time asleep against the unanswered budget', async () => {
+      const model = await attachObservation();
+      try {
+        await vi.advanceTimersByTimeAsync(1_000);
+        const release = peer.stallHealth();
+        // 50 s awake: the 15 s sample has been unanswered for 35 s.
+        await streamUpdates(49);
+        driver.supervisor.suspendSystem();
+        await vi.advanceTimersByTimeAsync(30_000);
+        driver.supervisor.resume();
+        // Bytes keep arriving after resume, so only the unanswered budget applies, from resume.
+        await streamUpdates(58);
+        expect(peer.channels[0]?.closed).toBe(false);
+        await streamUpdates(4);
+        expect(peer.channels[0]?.closed).toBe(true);
+        expect(reset).not.toHaveBeenCalled();
+        release();
+      } finally {
+        await model.dispose();
+      }
+    });
+  });
+});
