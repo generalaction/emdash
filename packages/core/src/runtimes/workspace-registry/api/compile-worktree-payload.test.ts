@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compileWorktreePayload } from './compile-worktree-payload';
+import { compileWorktreePayload, deriveWorktreePoolPath } from './compile-worktree-payload';
 
 describe('compileWorktreePayload', () => {
   it.each([
@@ -131,5 +131,111 @@ describe('compileWorktreePayload', () => {
         branchName: 'feature',
       })
     ).toThrow(/shorter worktree root or enable Git core\.longpaths/u);
+  });
+
+  it.each([
+    ['/worktrees/', '/repo/app', 'feature/login', '/worktrees/app-3ade6598/feature-login'],
+    // The POSIX pool hash covers the repository path as given, trailing slash included.
+    ['/worktrees///', '/repo/app/', 'feature/login', '/worktrees/app-e6c82f3b/feature-login'],
+    ['/', '/repo/app', 'feature', '/app-3ade6598/feature'],
+    ['//', '/repo/app', 'feature', '/app-3ade6598/feature'],
+    [
+      String.raw`C:\worktrees\\`,
+      String.raw`C:\Code\app`,
+      'feature',
+      String.raw`C:\worktrees\app-c7f5080a\feature`,
+    ],
+    [
+      String.raw`C:\worktrees/\/`,
+      String.raw`C:\Code\app`,
+      'feature',
+      String.raw`C:\worktrees\app-c7f5080a\feature`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      'fix: crash. . .',
+      String.raw`C:\worktrees\app-c7f5080a\fix- crash`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      'v1.2.',
+      String.raw`C:\worktrees\app-c7f5080a\v1.2`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      'a - - b',
+      String.raw`C:\worktrees\app-c7f5080a\a - - b`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\my app. .`,
+      'feature',
+      String.raw`C:\worktrees\my app-373599fd\feature`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      `${'a'.repeat(54)} . . . . . b${'c'.repeat(10)}`,
+      String.raw`C:\worktrees\app-c7f5080a` + `\\${'a'.repeat(54)}-0920e0b7`,
+    ],
+  ])('joins root %j, repository %j and branch %j', (worktreeRoot, repoPath, branchName, path) => {
+    expect(compileWorktreePayload({ worktreeRoot, repoPath, branchName }).worktreePath).toBe(path);
+  });
+
+  it('compiles long separator, space and dot runs in linear time', () => {
+    const run = 100_000;
+    const cases: Array<[() => unknown, (value: unknown) => void]> = [
+      [
+        () =>
+          compileWorktreePayload({
+            repoPath: '/repo/app',
+            worktreeRoot: `/a${'/'.repeat(run)}b`,
+            branchName: 'feature',
+          }).worktreePath,
+        (path) => expect(path).toBe(`/a${'/'.repeat(run)}b/app-3ade6598/feature`),
+      ],
+      [
+        () =>
+          compileWorktreePayload({
+            repoPath: String.raw`C:\Code\app`,
+            worktreeRoot: String.raw`C:\worktrees`,
+            branchName: `a${' .'.repeat(run / 2)}b`,
+          }).worktreePath,
+        // The shortened prefix is `a` plus spaces and dots, which Windows trimming removes.
+        (path) => expect(path).toMatch(/^C:\\worktrees\\app-c7f5080a\\a-[a-f0-9]{8}$/u),
+      ],
+      [
+        () =>
+          deriveWorktreePoolPath({
+            repoPath: `C:\\Code\\a${' '.repeat(run)}b`,
+            worktreeRoot: String.raw`C:\worktrees`,
+          }),
+        (path) => expect(path).toMatch(/^C:\\worktrees\\a-[a-f0-9]{8}-[a-f0-9]{8}$/u),
+      ],
+      [
+        () =>
+          compileWorktreePayload({
+            repoPath: String.raw`C:\Code\app`,
+            worktreeRoot: `C:\\a${'\\'.repeat(run)}b`,
+            branchName: 'feature',
+          }),
+        () => undefined,
+      ],
+    ];
+    for (const [compile, check] of cases) {
+      const start = performance.now();
+      let result: unknown;
+      try {
+        result = compile();
+      } catch (error) {
+        // A deep Windows root exceeds the path budget; the error is raised after joining.
+        result = error;
+      }
+      expect(performance.now() - start).toBeLessThan(250);
+      check(result);
+    }
   });
 });
