@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { LiveSnapshot, LiveUpdate } from '../../api/channel';
+import { takeReceivedCopy } from '../../api/ownership';
 import type { LiveFollowerApplyResult, LiveMaterializer } from '../follower';
 import type { Patch } from '../state/immer-setup';
 import { applyPatchesSafely, assertPatchShape, clonePlainData } from '../state/patch-safety';
@@ -65,7 +66,10 @@ export function createStateMaterializer<T>(
         // data. Either way the follower resyncs from a snapshot instead of keeping a partial
         // apply.
         assertPatchShape(update.delta);
-        store.apply(update.delta);
+        // Keep the values only if this update is a private copy nobody else holds (see
+        // api/ownership.ts); otherwise copy them first.
+        const delta = takeReceivedCopy(update) ? update.delta : clonePatchValues(update.delta);
+        store.apply(delta);
         if (!schema || readNodeEnv() === 'production') return { ok: true };
         const parsed = schema.safeParse(store.serialize());
         return parsed.success
@@ -76,6 +80,12 @@ export function createStateMaterializer<T>(
       }
     },
   };
+}
+
+function clonePatchValues(delta: Patch[]): Patch[] {
+  return delta.map((patch) =>
+    patch.op === 'remove' ? patch : { ...patch, value: clonePlainData(patch.value) }
+  );
 }
 
 // Structural declaration keeps this browser-reachable file free of node

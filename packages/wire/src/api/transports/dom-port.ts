@@ -1,4 +1,5 @@
 import type { Unsubscribe } from '@emdash/shared';
+import { markReceivedCopy } from '../ownership';
 import { isWireMessage, type WireTransport } from '../protocol';
 
 export type DomPortLike = {
@@ -23,7 +24,10 @@ export function domPortTransport(port: DomPortLike): WireTransport {
     post: (message) => port.postMessage(message),
     onMessage(cb): Unsubscribe {
       const listener = (event: { data?: unknown }) => {
-        if (isWireMessage(event.data)) cb(event.data);
+        if (!isWireMessage(event.data)) return;
+        // postMessage structured-cloned it: the receiver's own copy.
+        markReceivedCopy(event.data);
+        cb(event.data);
       };
       messageListeners.add(listener);
       port.addEventListener('message', listener);

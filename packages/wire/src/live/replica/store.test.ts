@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { markReceivedCopy } from '../../api/ownership';
 import type { Patch } from '../state/immer-setup';
 import { UnsafePatchError } from '../state/patch-safety';
 import { createPlainStore, createStateMaterializer, type StateStore } from './store';
@@ -65,22 +66,46 @@ describe('createStateMaterializer', () => {
     expect(Object.keys(store.current().tasks.t!)).toEqual(['__proto__']);
   });
 
-  it('copies a snapshot exactly once and keeps patch values without copying', () => {
+  it('copies a snapshot exactly once', () => {
     const store = createPlainStore<{ items: Array<{ id: number }> }>();
-    const materializer = createStateMaterializer(store);
     const data = { items: [{ id: 1 }] };
-    materializer.seed({ generation: 1, sequence: 0, timestamp: 0, data });
-    const seeded = store.current();
-    expect(seeded).not.toBe(data);
-    expect(seeded).toEqual(data);
+    createStateMaterializer(store).seed({ generation: 1, sequence: 0, timestamp: 0, data });
+    expect(store.current()).not.toBe(data);
+    expect(store.current()).toEqual(data);
     // The store keeps what the materializer handed it.
     const direct = createPlainStore<{ items: Array<{ id: number }> }>();
     direct.reset(data);
     expect(direct.current()).toBe(data);
+  });
 
-    const items = [{ id: 2 }];
-    materializer.apply(update([{ op: 'replace', path: ['items'], value: items }]));
-    expect(store.current().items).toBe(items);
+  it('keeps patch values of a delivered private copy and copies everything else', () => {
+    const seeded = () => {
+      const store = createPlainStore<{ items: Array<{ id: number }> }>();
+      const materializer = createStateMaterializer(store);
+      materializer.seed({ generation: 1, sequence: 0, timestamp: 0, data: { items: [] } });
+      return { store, materializer };
+    };
+    // Marked by a transport as the receiver's own copy: kept as is.
+    const ownedItems = [{ id: 2 }];
+    const owned = update([{ op: 'replace', path: ['items'], value: ownedItems }]);
+    markReceivedCopy({ kind: 'update', update: owned });
+    const first = seeded();
+    first.materializer.apply(owned);
+    expect(first.store.current().items).toBe(ownedItems);
+
+    // A second consumer of the same delivered object (fan-out on one connection) copies it.
+    const second = seeded();
+    second.materializer.apply(owned);
+    expect(second.store.current().items).not.toBe(ownedItems);
+    expect(second.store.current().items).toEqual([{ id: 2 }]);
+
+    // Not marked (direct subscription, worker channel): copied.
+    const unmarkedItems = [{ id: 3 }];
+    const unmarked = update([{ op: 'replace', path: ['items'], value: unmarkedItems }]);
+    const third = seeded();
+    third.materializer.apply(unmarked);
+    expect(third.store.current().items).not.toBe(unmarkedItems);
+    expect(third.store.current().items).toEqual([{ id: 3 }]);
   });
 
   it('applies ordinary deltas', () => {
