@@ -265,6 +265,43 @@ describe('credential headers', () => {
   });
 });
 
+describe('credential header families by suffix', () => {
+  it.each([
+    ['X-GitHub-Token: SharedKey VENDOR_SECRET', 'X-GitHub-Token: [REDACTED]'],
+    ['X-Amz-Security-Token: SharedKey AWS_SECRET', 'X-Amz-Security-Token: [REDACTED]'],
+    ['X-Hub-Signature-256: sha256=FAKE_SIG extra', 'X-Hub-Signature-256: [REDACTED]'],
+    ['X-Hub-Signature: sha256 FAKE_SIG', 'X-Hub-Signature: [REDACTED]'],
+    ['X-Vendor-Auth: SharedKey FAKE', 'X-Vendor-Auth: [REDACTED]'],
+    ['X-Client-Secret: two words', 'X-Client-Secret: [REDACTED]'],
+    ['GITHUB_TOKEN: two words', 'GITHUB_TOKEN: [REDACTED]'],
+    ['remote: X-GitHub-Token: SharedKey FAKE', 'remote: X-GitHub-Token: [REDACTED]'],
+    ['> X-Api-Key: two words', '> X-Api-Key: [REDACTED]'],
+    ['  X-Session-Id: two words', '  X-Session-Id: [REDACTED]'],
+    ['"X-Vendor-Auth: SharedKey FAKE"', '"X-Vendor-Auth: [REDACTED]"'],
+  ])('redacts the whole value of %s', (header, expected) => {
+    expect(redactSecrets(header)).toBe(expected);
+    const message = `${header}\nremote: next line stays`;
+    const parsed = JSON.parse(redactAll(JSON.stringify({ msg: message }))) as { msg: string };
+    expect(parsed.msg).toBe(`${expected}\nremote: next line stays`);
+  });
+
+  it('leaves other headers and mid-sentence mentions to the narrower rules', () => {
+    expect(redactSecrets('Content-Type: application/json')).toBe('Content-Type: application/json');
+    expect(redactSecrets('X-Request-Id: 1234 5678')).toBe('X-Request-Id: 1234 5678');
+    // Not in header position: only the generic key rule applies, as on main.
+    expect(redactSecrets('We use the refresh-token: flow in production.')).toBe(
+      'We use the refresh-token: [REDACTED] in production.'
+    );
+  });
+
+  it('redacts suffix-family keys in JSON', () => {
+    const line = '{"headers":{"x-github-token":"SharedKey FAKE","content-type":"json"}}';
+    expect(redactAll(line)).toBe(
+      '{"headers":{"x-github-token":"[REDACTED]","content-type":"json"}}'
+    );
+  });
+});
+
 describe('JSON-quoted credentials', () => {
   it.each([
     ['authorization', 'Digest username=\\"alice\\", response=\\"6629fae4\\"'],
@@ -431,6 +468,10 @@ describe('redaction time on adversarial input', () => {
     ['repeated escaped quoted keys', '\\"authorization\\":\\"'],
     ['MAC- and IP-like runs', '0a:1.'],
     ['folded auth parameter lines', 'Authorization: x\n  a=b,'],
+    ['repeated vendor headers', 'x-a-token: '],
+    ['vendor-like dashed names', 'x-a-b-c-'],
+    ['vendor-like names after line breaks', '\na-a-a-a-a-a-a-a-a-a-a-a-'],
+    ['quoted vendor-like keys', '"a-a-a-a-a-a-a-a-a-a-a-a-'],
     ['folded lines that fail at the end', 'Authorization: x\n  a=b=b=b=b c'],
     ['repeated parameters on one folded line', 'a=b ', 'Authorization: x\n  '],
     ['repeated quoted parameters on one folded line', 'a="b",', 'Authorization: x\n  '],

@@ -17,11 +17,25 @@ type Redaction = [RegExp, RedactionReplacement] | ((value: string) => string);
 const SECRET_KEY_NAMES =
   'authorization|api[_-]?key|token|password|passphrase|secret|access[_-]?token|refresh[_-]?token|client[_-]?secret';
 
+/**
+ * Credential header families by suffix (`X-GitHub-Token`, `X-Amz-Security-Token`, `X-Api-Key`,
+ * `X-Hub-Signature-256`…): a bounded name ending in a credential word after `-` or `_`, optionally
+ * followed by a numeric version.
+ */
+const CREDENTIAL_HEADER_FAMILY = String.raw`[a-z0-9][\w-]{0,60}?[-_](?:token|api-?key|auth|authorization|secret|signature|password|passphrase|credentials?|session-?id)(?:-\d{1,4})?`;
+
 /** Quoted (JSON) keys also cover credential headers serialized from header objects. */
-const QUOTED_SECRET_KEY_NAMES = `${SECRET_KEY_NAMES}|proxy[_-]authorization|cookie|set[_-]cookie|x[_-]api[_-]key|x[_-]auth[_-]token|x[_-]emdash[_-]token|private[_-]token|x[_-]amz[_-]security[_-]token|x[_-]goog[_-]api[_-]key`;
+const QUOTED_SECRET_KEY_NAMES = `${CREDENTIAL_HEADER_FAMILY}|${SECRET_KEY_NAMES}|proxy[_-]authorization|cookie|set[_-]cookie|x[_-]api[_-]key|x[_-]auth[_-]token|x[_-]emdash[_-]token|private[_-]token|x[_-]amz[_-]security[_-]token|x[_-]goog[_-]api[_-]key`;
 
 /** Headers whose whole value is a credential, whatever scheme or format it uses. */
 const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
+
+/**
+ * Header position, for the suffix families: the start of a line (raw or serialized, optionally
+ * indented or after a one-word prefix such as Git's `remote:`), or just after a quote. Prose such as
+ * "we use the refresh-token: flow" mid-sentence is not in header position.
+ */
+const HEADER_POSITION = String.raw`(?<=(?:^|[\r\n"']|\\n)(?:[ \t]+|[^\s\\"'=]{1,40}[ \t]+)?)`;
 
 /**
  * The value of a credential header, up to the end of its line. Redaction runs on raw text and on
@@ -180,6 +194,8 @@ const SECRET_PATTERNS: Redaction[] = [
   // logged `curl -H 'Authorization: …' url`, the value also ends at the closing quote.
   credentialHeader("(?<=')", CREDENTIAL_HEADER_NAMES, "'"),
   credentialHeader("(?<!')", CREDENTIAL_HEADER_NAMES),
+  // Credential header families by suffix, in header position: the whole value, like Authorization.
+  credentialHeader(HEADER_POSITION, CREDENTIAL_HEADER_FAMILY),
   // Unquoted key=value or key: value. An auth scheme word before the value is skipped so the
   // credential itself is redacted; nothing here crosses a line break.
   [
