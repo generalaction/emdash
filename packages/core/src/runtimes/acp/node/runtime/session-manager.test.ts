@@ -2130,4 +2130,93 @@ describe('provider-native option persistence', () => {
     ]);
     await rt.dispose();
   });
+
+  async function announceChild(
+    client: Awaited<ReturnType<typeof launchHarness>>['client'],
+    childSessionId: string,
+    state: { state: 'running' | 'idle'; stopReason?: string } = { state: 'running' }
+  ) {
+    await client.sessionUpdate({
+      sessionId: 'session-1',
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: childSessionId,
+        state,
+      } as SessionUpdate,
+    });
+  }
+
+  async function stopWithChildren(
+    conversationId: string,
+    setup: (harness: Awaited<ReturnType<typeof launchHarness>>) => Promise<void>
+  ) {
+    const harness = await launchHarness(conversationId);
+    const { h, rt } = harness;
+    const turn = deferred<{ stopReason: 'cancelled' }>();
+    h.agent.prompt.mockReturnValueOnce(turn.promise);
+    const sent = rt.sendPrompt(conversationId, { text: 'launch background agents' });
+    await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalledOnce());
+    await setup(harness);
+
+    const result = await rt.cancelTurn(conversationId);
+    turn.resolve({ stopReason: 'cancelled' });
+    await sent;
+    const cancelled = h.agent.cancel.mock.calls.map(([params]) => params.sessionId);
+    await rt.dispose();
+    return { result, cancelled };
+  }
+
+  it('cancels every running child session on Stop', async () => {
+    const { result, cancelled } = await stopWithChildren(
+      'conv-two-children',
+      async ({ client }) => {
+        await announceChild(client, 'child-1');
+        await announceChild(client, 'child-2');
+      }
+    );
+
+    expect(result).toEqual(ok());
+    expect(cancelled).toEqual(['session-1', 'child-1', 'child-2']);
+  });
+
+  it('does not cancel a child session that already ended', async () => {
+    const { result, cancelled } = await stopWithChildren('conv-ended-child', async ({ client }) => {
+      await announceChild(client, 'child-done');
+      await announceChild(client, 'child-running');
+      await announceChild(client, 'child-done', { state: 'idle', stopReason: 'end_turn' });
+    });
+
+    expect(result).toEqual(ok());
+    expect(cancelled).toEqual(['session-1', 'child-running']);
+  });
+
+  it('still stops the other children when cancelling one child session fails', async () => {
+    const { result, cancelled } = await stopWithChildren(
+      'conv-child-gone',
+      async ({ h, client }) => {
+        await announceChild(client, 'child-gone');
+        await announceChild(client, 'child-2');
+        h.agent.cancel.mockImplementation(async ({ sessionId }: { sessionId: string }) => {
+          if (sessionId === 'child-gone') throw new Error('Session not found');
+          return {};
+        });
+      }
+    );
+
+    expect(result).toEqual(ok());
+    expect(cancelled).toEqual(['session-1', 'child-gone', 'child-2']);
+  });
+
+  it('cancels no child of a session that was stopped and started again', async () => {
+    const { h, rt, client, conversationId } = await launchHarness('conv-child-restarted');
+    await announceChild(client, 'child-1');
+    await expect(rt.stopSession(conversationId)).resolves.toEqual(ok());
+    expect(isOk(await rt.startSession(makeStartInput({ conversationId }), 'resume'))).toBe(true);
+    h.agent.cancel.mockClear();
+
+    await expect(rt.cancelTurn(conversationId)).resolves.toEqual(ok());
+
+    expect(h.agent.cancel.mock.calls.map(([params]) => params.sessionId)).not.toContain('child-1');
+    await rt.dispose();
+  });
 });

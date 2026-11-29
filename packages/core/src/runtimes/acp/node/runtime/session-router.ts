@@ -36,6 +36,8 @@ export interface SessionRouteTarget {
 interface ChildSessionRoute {
   parentSessionId: string;
   conversationId: string;
+  /** False once the parent reported the child `idle`; a later `running` sets it again. */
+  active: boolean;
 }
 
 /**
@@ -143,12 +145,16 @@ export class SessionRouter implements InboundRouter {
     };
   }
 
-  /** Child session ids announced into `conversationId` on this process generation. */
-  childSessionIds(processOwner: string, conversationId: string): string[] {
+  /**
+   * Child session ids announced into `conversationId` on this process generation whose
+   * last reported state is not `idle`. Children that ended keep their route (late child
+   * updates still nest under the parent) but are not returned.
+   */
+  activeChildSessionIds(processOwner: string, conversationId: string): string[] {
     const byChild = this.childRoutes.get(processOwner);
     if (!byChild) return [];
     return [...byChild]
-      .filter(([, route]) => route.conversationId === conversationId)
+      .filter(([, route]) => route.conversationId === conversationId && route.active)
       .map(([childSessionId]) => childSessionId);
   }
 
@@ -196,11 +202,14 @@ export class SessionRouter implements InboundRouter {
     const childSessionId = update.sessionId;
     if (!childSessionId || childSessionId === params.sessionId) return;
 
+    // A metadata-only announcement carries no state and leaves the activity as it was.
+    const state = update.state?.state;
     const existing = this.childRoutes.get(processOwner)?.get(childSessionId);
     if (
       existing?.parentSessionId === params.sessionId &&
       existing.conversationId === conversationId
     ) {
+      if (state) existing.active = state !== 'idle';
       return;
     }
     if (existing || this.isKnownSessionId(childSessionId)) {
@@ -220,7 +229,11 @@ export class SessionRouter implements InboundRouter {
       byChild = new Map();
       this.childRoutes.set(processOwner, byChild);
     }
-    byChild.set(childSessionId, { parentSessionId: params.sessionId, conversationId });
+    byChild.set(childSessionId, {
+      parentSessionId: params.sessionId,
+      conversationId,
+      active: state !== 'idle',
+    });
   }
 
   private isKnownSessionId(sessionId: string): boolean {

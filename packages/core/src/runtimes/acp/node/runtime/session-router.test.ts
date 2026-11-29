@@ -183,16 +183,76 @@ describe('SessionRouter', () => {
       expect(target.onSessionUpdate).not.toHaveBeenCalled();
     });
 
-    it('lists the child sessions of one conversation on one generation', () => {
+    it('lists the active child sessions of one conversation on one generation', () => {
       const { router, connection } = announced();
       router.register(owner, 'other-parent', 'conversation-b');
       router.onSessionUpdate(connection, announcement('other-parent', 'other-child'), event('b'));
 
-      expect(router.childSessionIds(owner, 'conversation-a')).toEqual(['child']);
-      expect(router.childSessionIds(owner, 'conversation-b')).toEqual(['other-child']);
-      expect(router.childSessionIds('claude:/repo:2', 'conversation-a')).toEqual([]);
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual(['child']);
+      expect(router.activeChildSessionIds(owner, 'conversation-b')).toEqual(['other-child']);
+      expect(router.activeChildSessionIds('claude:/repo:2', 'conversation-a')).toEqual([]);
       router.unregister(owner, 'conversation-a');
-      expect(router.childSessionIds(owner, 'conversation-a')).toEqual([]);
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+    });
+
+    it('stops listing a child the parent reported idle, and keeps routing its updates', () => {
+      const { target, router, connection } = announced();
+      router.onSessionUpdate(
+        connection,
+        announcement('parent', 'child', { state: 'idle', stopReason: 'end_turn' }),
+        event('ended')
+      );
+
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+      target.onSessionUpdate.mockClear();
+      router.onSessionUpdate(connection, notification('child', 'tool_call_update'), event('late'));
+      expect(target.onSessionUpdate).toHaveBeenCalledOnce();
+
+      router.onSessionUpdate(connection, announcement('parent', 'child'), event('resumed'));
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual(['child']);
+    });
+
+    it('leaves the activity unchanged for a metadata-only announcement', () => {
+      const { router, connection } = announced();
+      const metadataOnly = (): SessionNotification => ({
+        sessionId: 'parent',
+        update: {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child',
+          title: 'general-purpose',
+        } as unknown as SessionNotification['update'],
+      });
+      router.onSessionUpdate(
+        connection,
+        announcement('parent', 'child', { state: 'idle', stopReason: 'end_turn' }),
+        event('ended')
+      );
+      router.onSessionUpdate(connection, metadataOnly(), event('metadata'));
+
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+    });
+
+    it('keeps a child that waits on the user active', () => {
+      const { router, connection } = announced();
+      router.onSessionUpdate(
+        connection,
+        announcement('parent', 'child', { state: 'requires_action' }),
+        event('waiting')
+      );
+
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual(['child']);
+    });
+
+    it('does not let another parent change the activity of a bound child', () => {
+      const { router, connection } = announced();
+      router.register(owner, 'other-parent', 'conversation-b');
+      router.onSessionUpdate(
+        connection,
+        announcement('other-parent', 'child', { state: 'idle', stopReason: 'end_turn' }),
+        event('foreign')
+      );
+
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual(['child']);
     });
 
     it('removes child routes when the process generation is invalidated', () => {
@@ -206,13 +266,19 @@ describe('SessionRouter', () => {
   });
 });
 
-function announcement(parentSessionId: string, childSessionId: string): SessionNotification {
+function announcement(
+  parentSessionId: string,
+  childSessionId: string,
+  state: { state: 'running' | 'requires_action' | 'idle'; stopReason?: string } = {
+    state: 'running',
+  }
+): SessionNotification {
   return {
     sessionId: parentSessionId,
     update: {
       sessionUpdate: 'subagent_update',
       sessionId: childSessionId,
-      state: { state: 'running' },
+      state,
     } as SessionNotification['update'],
   };
 }

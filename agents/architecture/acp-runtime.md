@@ -258,8 +258,11 @@ routed to the parent conversation's permission UI and answered on the same reque
 `terminal/create` from a child session is not routed. Child sessions survive a parent
 `session/cancel` (the adapter keeps background subagents running for clients that can cancel
 them), so a user cancel (`SessionManager.cancel`) sends `session/cancel` for each child session
-bound to the conversation after cancelling the parent; the parent's own settle of running agents
-as failed is unchanged.
+bound to the conversation after cancelling the parent. The router records each child's last
+announced state; a child reported `idle` keeps its route but is not cancelled, and a later
+`running` makes it cancellable again. A child cancel that fails (for example, the adapter already
+dropped the child) is logged and does not stop the other children's cancels or fail the parent
+cancel. The parent's own settle of running agents as failed is unchanged.
 The required session `transcript` field contains the coherent active turn and history position;
 it is explicitly `null` before activation, during replay, and while suspended. There is no separate
 active-turn stream or session-level history-revision notification. Available history pages always

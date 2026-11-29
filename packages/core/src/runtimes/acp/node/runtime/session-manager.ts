@@ -433,7 +433,7 @@ export class SessionManager {
     const result = await record.cell.cancel();
     if (!result.success) return result;
     // Child sessions (subagents) survive a parent cancel; Stop stops them too.
-    const childSessionIds = this.router.childSessionIds(
+    const childSessionIds = this.router.activeChildSessionIds(
       routeOwnerId(record.processKey, record.processGeneration),
       conversationId
     );
