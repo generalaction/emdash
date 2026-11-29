@@ -1,7 +1,14 @@
-import { isObservableObject, observable, remove, runInAction, set } from 'mobx';
+import { isObservableArray, isObservableObject, observable, remove, runInAction, set } from 'mobx';
 import type { StateStore } from '../../live/replica/store';
 import type { Patch } from '../../live/state/immer-setup';
-import { applyPatchesSafely, defineOwn, UnsafePatchError } from '../../live/state/patch-safety';
+import {
+  applyPatchesSafely,
+  asContainer,
+  assertPatchShape,
+  defineOwn,
+  leafArrayIndex,
+  readOwnChild,
+} from '../../live/state/patch-safety';
 
 export function createImmutableMobxStore<T>(): StateStore<T> {
   let ready = false;
@@ -9,9 +16,10 @@ export function createImmutableMobxStore<T>(): StateStore<T> {
 
   return {
     reset(data) {
+      // The materializer hands over a private copy; keep it.
       runInAction(() => {
         ready = true;
-        value.set(structuredClone(data));
+        value.set(data);
       });
     },
     apply(patches) {
@@ -35,31 +43,35 @@ export function createImmutableMobxStore<T>(): StateStore<T> {
 }
 
 /**
- * Keeps an observable tree for property-level MobX tracking, plus a plain immutable shadow of the
- * same data. Each batch is applied to the shadow first: that validates the whole batch with
- * own-property semantics and fails atomically, because MobX actions do not roll back. Only a
- * batch the shadow accepted is replayed onto the observable tree.
+ * Keeps an observable tree for property-level MobX tracking and applies patches to it in place,
+ * with the same own-property semantics and refusals as `applyPatchesSafely`. MobX actions do not
+ * roll back, so each write records its inverse; if a patch is refused partway through a batch,
+ * the earlier writes are undone inside the same action and observers see no change.
  */
 export function createReactiveMobxStore<T>(): StateStore<T> {
   let ready = false;
-  let shadow: T | undefined;
   const value = observable.box<T | undefined>(undefined, { deep: false });
 
   return {
     reset(data) {
-      const next = structuredClone(data);
       runInAction(() => {
         ready = true;
-        shadow = next;
-        value.set(toObservableData(next));
+        value.set(toObservableData(data));
       });
     },
     apply(patches) {
       if (!ready) throw new Error('StateStore has not been seeded');
-      const next = applyPatchesSafely(shadow as T, patches);
+      assertPatchShape(patches);
       runInAction(() => {
-        for (const patch of patches) applyMobxPatch(value, patch);
-        shadow = next;
+        const undo: Array<() => void> = [];
+        try {
+          for (let index = 0; index < patches.length; index += 1) {
+            applyObservablePatch(value, patches[index]!, index, undo);
+          }
+        } catch (error) {
+          for (let step = undo.length - 1; step >= 0; step -= 1) undo[step]!();
+          throw error;
+        }
       });
       return value.get() as T;
     },
@@ -70,64 +82,96 @@ export function createReactiveMobxStore<T>(): StateStore<T> {
     },
     serialize() {
       if (!ready) throw new Error('StateStore has not been seeded');
-      return shadow as T;
+      // `toJS` assigns keys, which would drop an own `__proto__` key; copy with own-property
+      // semantics instead.
+      return toPlainData(value.get()) as T;
     },
   };
 }
 
-/** Replays a patch the shadow already accepted, with the same own-property semantics. */
-function applyMobxPatch(root: { get(): unknown; set(value: unknown): void }, patch: Patch): void {
+type Root = { get(): unknown; set(value: unknown): void };
+
+function applyObservablePatch(root: Root, patch: Patch, index: number, undo: Array<() => void>) {
   if (patch.path.length === 0) {
+    const previous = root.get();
     root.set(toObservableData(patch.value));
+    undo.push(() => root.set(previous));
     return;
   }
 
-  const parent = parentForPath(root.get(), patch.path);
-  const key = patch.path[patch.path.length - 1]!;
+  let node: unknown = root.get();
+  for (let depth = 0; depth < patch.path.length - 1; depth += 1) {
+    node = readOwnChild(
+      asContainer(node, patch, depth, index),
+      patch.path[depth]!,
+      patch,
+      depth,
+      index
+    );
+  }
+  const depth = patch.path.length - 1;
+  const parent = asContainer(node, patch, depth, index);
+  const segment = patch.path[depth]!;
+
   if (Array.isArray(parent)) {
-    const index = key === '-' ? parent.length : Number(key);
+    const position = leafArrayIndex(parent, segment, patch, index);
     if (patch.op === 'remove') {
-      parent.splice(index, 1);
+      const [removed] = parent.splice(position, 1);
+      undo.push(() => parent.splice(position, 0, removed));
     } else if (patch.op === 'add') {
-      parent.splice(index, 0, toObservableData(patch.value));
+      parent.splice(position, 0, toObservableData(patch.value));
+      undo.push(() => parent.splice(position, 1));
     } else {
-      parent[index] = toObservableData(patch.value);
+      const previous = parent[position];
+      parent[position] = toObservableData(patch.value);
+      undo.push(() => {
+        parent[position] = previous;
+      });
     }
     return;
   }
 
-  const record = parent as Record<string, unknown>;
-  const name = String(key);
+  const key = String(segment);
+  const had = Object.hasOwn(parent, key);
+  const previous = had ? parent[key] : undefined;
   if (patch.op === 'remove') {
-    if (!Object.hasOwn(record, name)) return;
-    if (isObservableObject(record)) remove(record, name);
-    else delete record[name];
+    if (!had) return;
+    removeOwn(parent, key);
+    undo.push(() => setOwn(parent, key, previous));
     return;
   }
   // `set` defines an own observable property; it never assigns through the prototype chain.
-  if (isObservableObject(record)) set(record, name, toObservableData(patch.value));
-  else defineOwn(record, name, toObservableData(patch.value));
+  setOwn(parent, key, toObservableData(patch.value));
+  undo.push(() => (had ? setOwn(parent, key, previous) : removeOwn(parent, key)));
 }
 
-/** Walks to the patch's parent through own properties only, never through a prototype. */
-function parentForPath(root: unknown, path: Patch['path']): unknown {
-  let node = root;
-  for (const segment of path.slice(0, -1)) {
-    if (Array.isArray(node)) {
-      node = node[Number(segment)];
-      continue;
-    }
-    if (!isObject(node) || !Object.hasOwn(node, segment)) {
-      throw new UnsafePatchError(`Patch path ${JSON.stringify(path)} diverged from the shadow`);
-    }
-    node = (node as Record<PropertyKey, unknown>)[segment];
-  }
-  return node;
+function setOwn(target: Record<string, unknown>, key: string, next: unknown): void {
+  if (isObservableObject(target)) set(target, key, next);
+  else defineOwn(target, key, next);
 }
 
+function removeOwn(target: Record<string, unknown>, key: string): void {
+  if (isObservableObject(target)) remove(target, key);
+  else delete target[key];
+}
+
+/** `observable()` copies plain data into new observables; the source is neither kept nor changed. */
 function toObservableData<T>(data: T): T {
-  const cloned = structuredClone(data);
-  return isObject(cloned) ? (observable(cloned) as T) : cloned;
+  return isObject(data) ? (observable(data) as T) : data;
+}
+
+function toPlainData(node: unknown): unknown {
+  if (!isObject(node)) return node;
+  if (Array.isArray(node) || isObservableArray(node)) {
+    const array = node as unknown[];
+    const out = new Array<unknown>(array.length);
+    for (let index = 0; index < array.length; index += 1) out[index] = toPlainData(array[index]);
+    return out;
+  }
+  const record = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) defineOwn(out, key, toPlainData(record[key]));
+  return out;
 }
 
 function isObject(value: unknown): value is object {

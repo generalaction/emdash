@@ -2,15 +2,16 @@ import type { z } from 'zod';
 import type { LiveSnapshot, LiveUpdate } from '../../api/channel';
 import type { LiveFollowerApplyResult, LiveMaterializer } from '../follower';
 import type { Patch } from '../state/immer-setup';
-import { applyPatchesSafely, assertPatchShape } from '../state/patch-safety';
+import { applyPatchesSafely, assertPatchShape, clonePlainData } from '../state/patch-safety';
 
 /**
  * Local storage for a replicated live state.
  *
- * The data and patches come from the peer. `reset` receives a structured clone the store may
- * keep. `apply` must use own-property semantics, as `applyPatchesSafely` does: follow own
- * properties only and define keys rather than assign them, so a key named `__proto__` stays
- * inert data. Immer's `applyPatches` does not meet this for patch values.
+ * The data and patches come from the peer. `reset` receives a private copy the store owns and may
+ * keep as is. `apply` receives patches whose values the store may keep (see
+ * `applyPatchesSafely`), and must use own-property semantics, as `applyPatchesSafely` does:
+ * follow own properties only and define keys rather than assign them, so a key named `__proto__`
+ * stays inert data. Immer's `applyPatches` does not meet this for patch values.
  */
 export interface StateStore<T> {
   reset(data: T): void;
@@ -25,8 +26,9 @@ export function createPlainStore<T>(): StateStore<T> {
 
   return {
     reset(data) {
+      // The materializer hands over a private copy; keep it.
       ready = true;
-      value = structuredClone(data);
+      value = data;
     },
     apply(patches) {
       if (!ready) throw new Error('StateStore has not been seeded');
@@ -52,9 +54,9 @@ export function createStateMaterializer<T>(
   return {
     seed(snapshot: LiveSnapshot<T>) {
       // The snapshot comes from the peer and, over in-process transports, may be the peer's own
-      // object. Hand every store, including a caller-supplied one, a private structured clone:
-      // plain objects and arrays with own data properties only, nothing shared with the source.
-      store.reset(structuredClone(snapshot.data));
+      // object. Hand every store, including a caller-supplied one, one private copy with own data
+      // properties only and nothing shared with the source; stores keep it without copying again.
+      store.reset(clonePlainData(snapshot.data));
     },
     apply(update: LiveUpdate): LiveFollowerApplyResult {
       try {

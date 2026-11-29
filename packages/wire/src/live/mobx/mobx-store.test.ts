@@ -1,4 +1,4 @@
-import { reaction, toJS } from 'mobx';
+import { comparer, reaction, toJS } from 'mobx';
 import { afterEach, describe, expect, it } from 'vitest';
 import { produceWithPatches } from '../state/immer-setup';
 import { UnsafePatchError } from '../state/patch-safety';
@@ -187,6 +187,108 @@ describe('createReactiveMobxStore', () => {
       expect(env.polluted).toBeUndefined();
       expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     });
+  });
+});
+
+describe('createReactiveMobxStore observers', () => {
+  type State = { tasks: Record<string, { title: string }>; list: string[]; count: number };
+  const seed = (): State => ({ tasks: { a: { title: 'A' } }, list: ['x', 'y'], count: 0 });
+
+  function observe<V>(
+    store: ReturnType<typeof createReactiveMobxStore<State>>,
+    read: (s: State) => V
+  ) {
+    const seen: V[] = [];
+    const dispose = reaction(
+      () => read(store.current()),
+      (next) => seen.push(next),
+      {
+        equals: comparer.structural,
+      }
+    );
+    return { seen, dispose };
+  }
+
+  function seeded() {
+    const store = createReactiveMobxStore<State>();
+    store.reset(seed());
+    return store;
+  }
+
+  it('notifies key-set observers when a new key is added and when a key is removed', () => {
+    const store = seeded();
+    const keys = observe(store, (s) => Object.keys(s.tasks));
+    const added = observe(store, (s) => s.tasks.b?.title);
+    store.apply([{ op: 'add', path: ['tasks', 'b'], value: { title: 'B' } }]);
+    store.apply([{ op: 'remove', path: ['tasks', 'a'] }]);
+    expect(keys.seen).toEqual([['a', 'b'], ['b']]);
+    expect(added.seen).toEqual(['B']);
+    keys.dispose();
+    added.dispose();
+  });
+
+  it('notifies array observers on add, replace and remove', () => {
+    const store = seeded();
+    const list = observe(store, (s) => [...s.list]);
+    store.apply([{ op: 'add', path: ['list', 1], value: 'm' }]);
+    store.apply([{ op: 'add', path: ['list', '-'], value: 'z' }]);
+    store.apply([{ op: 'replace', path: ['list', 0], value: 'X' }]);
+    store.apply([{ op: 'remove', path: ['list', 2] }]);
+    expect(list.seen).toEqual([
+      ['x', 'm', 'y'],
+      ['x', 'm', 'y', 'z'],
+      ['X', 'm', 'y', 'z'],
+      ['X', 'm', 'z'],
+    ]);
+    list.dispose();
+  });
+
+  it('notifies observers of a root replace', () => {
+    const store = seeded();
+    const count = observe(store, (s) => s.count);
+    store.apply([{ op: 'replace', path: [], value: { ...seed(), count: 5 } }]);
+    expect(count.seen).toEqual([5]);
+    count.dispose();
+  });
+
+  it('notifies once for a multi-patch batch', () => {
+    const store = seeded();
+    const snapshot = observe(store, (s) => ({
+      count: s.count,
+      keys: Object.keys(s.tasks),
+      list: [...s.list],
+    }));
+    store.apply([
+      { op: 'replace', path: ['count'], value: 1 },
+      { op: 'add', path: ['tasks', 'b'], value: { title: 'B' } },
+      { op: 'add', path: ['list', '-'], value: 'z' },
+    ]);
+    expect(snapshot.seen).toEqual([{ count: 1, keys: ['a', 'b'], list: ['x', 'y', 'z'] }]);
+    snapshot.dispose();
+  });
+
+  it('rolls a refused batch back inside the action, so observers see nothing', () => {
+    const store = seeded();
+    const snapshot = observe(store, (s) => ({
+      count: s.count,
+      keys: Object.keys(s.tasks),
+      list: [...s.list],
+    }));
+    const taskA = store.current().tasks.a;
+    expect(() =>
+      store.apply([
+        { op: 'replace', path: ['count'], value: 1 },
+        { op: 'add', path: ['tasks', 'b'], value: { title: 'B' } },
+        { op: 'replace', path: ['tasks', 'a'], value: { title: 'replaced' } },
+        { op: 'remove', path: ['list', 0] },
+        { op: 'add', path: ['missing', 'x'], value: 1 },
+      ])
+    ).toThrow(UnsafePatchError);
+    expect(snapshot.seen).toEqual([]);
+    expect(store.serialize()).toEqual(seed());
+    // The original observable is restored, not a copy.
+    expect(store.current().tasks.a).toBe(taskA);
+    snapshot.dispose();
   });
 });
 

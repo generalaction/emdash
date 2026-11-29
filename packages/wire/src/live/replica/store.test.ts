@@ -65,6 +65,24 @@ describe('createStateMaterializer', () => {
     expect(Object.keys(store.current().tasks.t!)).toEqual(['__proto__']);
   });
 
+  it('copies a snapshot exactly once and keeps patch values without copying', () => {
+    const store = createPlainStore<{ items: Array<{ id: number }> }>();
+    const materializer = createStateMaterializer(store);
+    const data = { items: [{ id: 1 }] };
+    materializer.seed({ generation: 1, sequence: 0, timestamp: 0, data });
+    const seeded = store.current();
+    expect(seeded).not.toBe(data);
+    expect(seeded).toEqual(data);
+    // The store keeps what the materializer handed it.
+    const direct = createPlainStore<{ items: Array<{ id: number }> }>();
+    direct.reset(data);
+    expect(direct.current()).toBe(data);
+
+    const items = [{ id: 2 }];
+    materializer.apply(update([{ op: 'replace', path: ['items'], value: items }]));
+    expect(store.current().items).toBe(items);
+  });
+
   it('applies ordinary deltas', () => {
     const store = createPlainStore<{ tasks: Record<string, unknown> }>();
     const materializer = createStateMaterializer(store);

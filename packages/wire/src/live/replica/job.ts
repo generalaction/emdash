@@ -16,6 +16,7 @@ import { LiveJobCancelledError, LiveJobClient, LiveJobFailedError } from '../job
 import { liveJobStateSchema } from '../protocol';
 import type { LiveJobState } from '../protocol';
 import { LiveStateSource } from '../state';
+import { clonePlainData } from '../state/patch-safety';
 import { createReplicaResourceCache } from './retention';
 import { resourceCachedLiveSource } from './source';
 
@@ -26,6 +27,7 @@ export type ReplicaJobState<Def extends LiveJobEndpointDef> = LiveJobState<
 >;
 
 export interface JobStore<T> {
+  /** Receives a private copy of the job state that the store owns and may keep. */
   reset(data: T): void;
   current(): T;
 }
@@ -78,7 +80,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     });
     this.result = this.client.result;
     this.ready = handle.snapshot().then((snapshot) => {
-      const data = structuredClone(snapshot.data) as ReplicaJobState<Def>;
+      const data = clonePlainData(snapshot.data) as ReplicaJobState<Def>;
       this.store.reset(data);
       this.seeding = true;
       try {
@@ -135,10 +137,11 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
       return;
     }
 
-    // `state` comes from the peer. Mirror it as one whole-value replacement and hand the store a
-    // private clone; never copy its keys onto an existing object by assignment.
-    this.local?.replace(structuredClone(state));
-    this.store.reset(structuredClone(state) as ReplicaJobState<Def>);
+    // `state` comes from the peer. Mirror it as one whole-value replacement, never by copying its
+    // keys onto an existing object. The local source may share it: the job client's store never
+    // mutates a state it has published. A store gets a private copy it owns.
+    this.local?.replace(state);
+    this.store.reset(clonePlainData(state) as ReplicaJobState<Def>);
     if (state.status !== 'running') void this.detachUpstream();
   }
 
@@ -235,8 +238,9 @@ export function createPlainJobStore<T>(): JobStore<T> {
 
   return {
     reset(data) {
+      // Callers hand over a private copy; keep it.
       ready = true;
-      value = structuredClone(data);
+      value = data;
     },
     current() {
       if (!ready) throw new Error('JobStore has not been seeded');
