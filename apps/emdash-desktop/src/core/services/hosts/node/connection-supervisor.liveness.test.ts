@@ -19,12 +19,13 @@ describe('Host connection liveness budgets', () => {
   const reset = vi.fn(() => {
     sshConnected = false;
   });
-  const logger = { info: vi.fn(), debug: vi.fn() };
+  const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
   const infoMessages = () => logger.info.mock.calls.map(([message]) => message);
 
   beforeEach(async () => {
     vi.useFakeTimers();
     reset.mockClear();
+    logger.warn.mockClear();
     logger.info.mockClear();
     logger.debug.mockClear();
     sshConnected = true;
@@ -233,6 +234,27 @@ describe('Host connection liveness budgets', () => {
       });
       // Back-to-back samples during the 30 s of doubt: debug lines stay rate-limited.
       expect(logger.debug.mock.calls.length).toBeLessThanOrEqual(8);
+      // Exactly two warn-level lines per outage, visible at the default log level.
+      expect(logger.warn.mock.calls).toEqual([
+        [
+          'Host connection lost',
+          expect.objectContaining({
+            reason: 'silence',
+            silenceSeconds: 30,
+            secondsSinceLastAnswer: expect.any(Number),
+            sshReset: true,
+          }),
+        ],
+        [
+          'Host connection restored',
+          expect.objectContaining({
+            reason: 'silence',
+            episodeSeconds: expect.any(Number),
+            attempts: 1,
+            inputCallsRejected: 0,
+          }),
+        ],
+      ]);
     });
 
     it('logs a recovered doubt without a detach', async () => {
@@ -252,6 +274,7 @@ describe('Host connection liveness budgets', () => {
         'Host connection no longer slow',
         'Host connection answering again',
       ]);
+      expect(logger.warn).not.toHaveBeenCalled();
     });
   });
 

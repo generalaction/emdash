@@ -85,6 +85,7 @@ export type HostConnectionSupervisorOptions = {
   log?(state: HostConnectionState, detail: Record<string, unknown>): void;
   /** Connection events: transitions at info, per-sample detail at debug (rate-limited). */
   logger?: {
+    warn?(message: string, fields?: Record<string, unknown>): void;
     info?(message: string, fields?: Record<string, unknown>): void;
     debug?(message: string, fields?: Record<string, unknown>): void;
   };
@@ -130,7 +131,7 @@ export class HostConnectionSupervisor {
   /** When the channel was first found suspect in the current doubt episode. */
   private suspectSince: number | undefined;
   /** The current outage, from detach or loss until the next ready. */
-  private episode: { startedAt: number; reason: string } | undefined;
+  private episode: { startedAt: number; reason: string; inputRejected: number } | undefined;
   private lastSampleLog = { at: -Infinity, kind: '' };
   private lastFocusAt = -Infinity;
   private lastOnlineAt = -Infinity;
@@ -160,6 +161,9 @@ export class HostConnectionSupervisor {
       // Data arrived: a slow indication clears at once, without waiting for the next sample.
       onInbound: () => {
         if (this.slow) this.setSlow(false);
+      },
+      onInputRejected: () => {
+        if (this.episode) this.episode.inputRejected += 1;
       },
       onDisconnect: () => {
         if (
@@ -497,7 +501,10 @@ export class HostConnectionSupervisor {
   ): void {
     const { reason, resetSsh, ssh, ...evidence } = detail;
     this.info('Host connection detached', { reason, resetSsh, ...evidence });
-    this.beginEpisode(reason);
+    this.beginEpisode(reason, {
+      resetSsh,
+      silentForMs: typeof evidence.silentForMs === 'number' ? evidence.silentForMs : undefined,
+    });
     this.suspect = false;
     this.suspectSince = undefined;
     this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
@@ -512,8 +519,23 @@ export class HostConnectionSupervisor {
     }
   }
 
-  private beginEpisode(reason: string): void {
-    this.episode ??= { startedAt: this.clock.now(), reason };
+  /**
+   * Starts an outage episode and writes its first of two warn-level lines (the default log level
+   * shows warnings only). Later losses in the same episode add nothing.
+   */
+  private beginEpisode(reason: string, detail: { resetSsh?: boolean; silentForMs?: number } = {}) {
+    if (this.episode) return;
+    const now = this.clock.now();
+    this.episode = { startedAt: now, reason, inputRejected: 0 };
+    const lastAnsweredAt = this.runtimeConnection.lastAnsweredAt;
+    this.options.logger?.warn?.('Host connection lost', {
+      host: this.options.host,
+      reason,
+      silenceSeconds: detail.silentForMs !== undefined ? seconds(detail.silentForMs) : undefined,
+      secondsSinceLastAnswer:
+        lastAnsweredAt !== undefined ? seconds(now - lastAnsweredAt) : undefined,
+      sshReset: detail.resetSsh ?? false,
+    });
   }
 
   private info(message: string, fields: Record<string, unknown> = {}): void {
@@ -606,7 +628,6 @@ export class HostConnectionSupervisor {
       this.sshBlocked
     )
       return;
-    this.info('Host connection lost', { reason: 'ssh-closed' });
     this.beginEpisode('ssh-closed');
     this.runtimeConnection.detach();
     this.publish({ kind: 'recovering', phase: 'connecting', attempt: 1 });
@@ -630,7 +651,7 @@ export class HostConnectionSupervisor {
     this.cancel();
     if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected) {
       this.info('Host SSH connection reset', { reason: 'resume-without-channel' });
-      this.beginEpisode('resume-without-channel');
+      this.beginEpisode('resume-without-channel', { resetSsh: true });
       this.resetSsh();
     }
     // Evidence gathered before sleep no longer counts; the next sample must earn fresh evidence.
@@ -795,6 +816,14 @@ export class HostConnectionSupervisor {
           this.publish({ kind: 'ready', generation: this.generation });
           const episode = this.episode;
           this.episode = undefined;
+          if (episode)
+            this.options.logger?.warn?.('Host connection restored', {
+              host: this.options.host,
+              reason: episode.reason,
+              episodeSeconds: seconds(this.clock.now() - episode.startedAt),
+              attempts: attempt,
+              inputCallsRejected: episode.inputRejected,
+            });
           this.info('Host connection ready', {
             generation: this.generation,
             attempts: attempt,
@@ -983,6 +1012,10 @@ export class HostConnectionSupervisor {
       lastValidatedAt: this.lastValidatedAt,
     });
   }
+}
+
+function seconds(ms: number): number {
+  return Math.round(ms / 100) / 10;
 }
 
 function isBlocked(error: unknown, issue: RuntimeResolveError): boolean {

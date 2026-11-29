@@ -32,6 +32,8 @@ export type HostRuntimeConnectionOptions = {
   onRequestTimeout(): void;
   /** Called on every inbound message or byte of the current channel; keep it cheap. */
   onInbound?(): void;
+  /** A terminal or TUI input call on this connection failed (rejected or timed out). */
+  onInputRejected?(): void;
 };
 
 /**
@@ -55,6 +57,7 @@ export class HostRuntimeConnection {
   private handshake: WireInitializeResult | undefined;
   private opening: Scope | undefined;
   private channel: ObservedChannel | undefined;
+  private releasedAnsweredAt: number | undefined;
 
   constructor(private readonly options: HostRuntimeConnectionOptions) {
     this.scope = options.scope.child('host-runtime-connection');
@@ -62,8 +65,9 @@ export class HostRuntimeConnection {
       clock: options.clock,
       maxHeldCalls: 0,
       instrumentation: {
-        callEnd: ({ errorCode }) => {
+        callEnd: ({ errorCode, ok, path }) => {
           if (errorCode === 'TIMEOUT') options.onRequestTimeout();
+          if (!ok && path.endsWith('sendInput')) options.onInputRejected?.();
         },
         snapshot: ({ errorCode }) => {
           if (errorCode === 'TIMEOUT') options.onRequestTimeout();
@@ -183,6 +187,11 @@ export class HostRuntimeConnection {
     this.currentChannel()?.evidence.markUncertain();
   }
 
+  /** When a request was last answered on the current channel, or on the last released one. */
+  get lastAnsweredAt(): number | undefined {
+    return this.currentChannel()?.evidence.lastAnsweredAt ?? this.releasedAnsweredAt;
+  }
+
   /** True when the current channel received any byte since evidence was last marked uncertain. */
   get heardSinceUncertain(): boolean {
     return this.currentChannel()?.evidence.heardSinceUncertain ?? false;
@@ -206,6 +215,7 @@ export class HostRuntimeConnection {
   private releaseChannel(): void {
     const channel = this.channel;
     this.channel = undefined;
+    if (channel) this.releasedAnsweredAt = channel.evidence.lastAnsweredAt;
     channel?.stop();
   }
 

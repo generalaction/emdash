@@ -42,6 +42,7 @@ export class ChannelLivenessEvidence {
   /** Evidence older than this does not count: the channel's install time, or the last resume. */
   private floor: number;
   private heardSinceFloor = true;
+  private answeredAt: number;
 
   constructor(
     private readonly clock: Clock,
@@ -51,6 +52,7 @@ export class ChannelLivenessEvidence {
     const now = clock.now();
     this.lastInboundAt = now;
     this.floor = now;
+    this.answeredAt = now;
   }
 
   requestSent(): void {
@@ -65,7 +67,13 @@ export class ChannelLivenessEvidence {
 
   answered(): void {
     this.inbound();
+    this.answeredAt = this.clock.now();
     this.streakStartedAt = undefined;
+  }
+
+  /** When any request on this channel was last answered (its install counts as an answer). */
+  get lastAnsweredAt(): number {
+    return this.answeredAt;
   }
 
   /** Discards evidence gathered before now, as after a suspend or a long scheduling gap. */
