@@ -19,7 +19,7 @@ export async function blame(
   filePath: string,
   ref?: string
 ): Promise<Result<BlameResult, GitCommandError>> {
-  if (ref) assertSafeRevision(ref);
+  if (ref !== undefined) assertSafeRevision(ref);
   try {
     const { stdout } = await exec.exec([
       'blame',
