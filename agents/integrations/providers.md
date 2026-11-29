@@ -40,6 +40,8 @@ user turns, settle foreground work, or mark an idle session as generating. Task 
 tool identity and an explicit known status continue to update subagent state. Missing or unknown
 statuses must not default to running. Incomplete or unrecognized envelopes remain readable message
 text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing markup.
+Claude task notifications with `stopped`, `killed`, `cancelled`, or `canceled` status map to the
+failed subagent state so cancelled background work settles.
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
