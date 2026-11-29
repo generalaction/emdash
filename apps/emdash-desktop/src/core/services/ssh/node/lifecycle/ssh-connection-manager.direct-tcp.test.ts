@@ -225,6 +225,72 @@ describe('SshConnectionManager direct TCP connections', () => {
     expect(clients[0]!.config).toBeUndefined();
   });
 
+  it('destroys the connected socket once when ssh2 throws before taking it', async () => {
+    // ssh2 validates the config (for example parses the private key) before it adopts `sock`,
+    // so a throw there leaves the socket with the manager.
+    const tcp = deferredTcp();
+    const { manager, clients } = setup(tcp.connection);
+    managers.push(manager);
+    const connecting = manager.createConnection('host', async () => ({
+      config: { host: 'h.example.test', username: 'alice' },
+      cleanup() {},
+      debugLogs: [],
+    }));
+    await vi.waitFor(() => expect(clients).toHaveLength(1));
+    clients[0]!.connect = () => {
+      throw new Error('Cannot parse privateKey: Unsupported key format');
+    };
+    const socket = new Socket();
+    const destroy = vi.spyOn(socket, 'destroy');
+    tcp.resolve(socket);
+
+    await expect(connecting).rejects.toThrow('Cannot parse privateKey');
+    expect(destroy).toHaveBeenCalledTimes(1);
+    await manager.dropConnection('host');
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the socket to an established connection and destroys it on teardown', async () => {
+    const tcp = deferredTcp();
+    const { manager, clients } = setup(tcp.connection);
+    managers.push(manager);
+    const connecting = manager.createConnection('host', async () => ({
+      config: { host: 'h.example.test', username: 'alice' },
+      cleanup() {},
+      debugLogs: [],
+    }));
+    const socket = new Socket();
+    const destroy = vi.spyOn(socket, 'destroy');
+    tcp.resolve(socket);
+    await vi.waitFor(() => expect(clients[0]?.config).toBeDefined());
+    clients[0]!.emit('ready');
+    await connecting;
+    expect(destroy).not.toHaveBeenCalled();
+    expect(tcp.cancel).toHaveBeenCalledTimes(0);
+
+    manager.resetConnection('host');
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('destroys a handed-off socket when establishment is reset before ready', async () => {
+    const tcp = deferredTcp();
+    const { manager, clients } = setup(tcp.connection);
+    managers.push(manager);
+    const connecting = manager.createConnection('host', async () => ({
+      config: { host: 'h.example.test', username: 'alice' },
+      cleanup() {},
+      debugLogs: [],
+    }));
+    void connecting.catch(() => {});
+    const socket = new Socket();
+    const destroy = vi.spyOn(socket, 'destroy');
+    tcp.resolve(socket);
+    await vi.waitFor(() => expect(clients[0]?.config).toBeDefined());
+    manager.resetConnection('host');
+    await expect(connecting).rejects.toThrow();
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
   it('turns an empty AggregateError from ssh2 into a readable error', async () => {
     const tcp = deferredTcp();
     const { manager, clients, events } = setup(tcp.connection);

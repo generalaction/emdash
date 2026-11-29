@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type net from 'node:net';
 import { waitWithSignal } from '@emdash/shared/scheduling';
 import ssh2, { type Client } from 'ssh2';
 import type { ConnectionState, SshConnectionEvent, SshHealthState } from '@core/primitives/ssh/api';
@@ -189,10 +190,15 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
     const client = this.deps.createClient?.() ?? new ssh2.Client();
     entry.client = client;
     let cleaned = false;
+    // A socket the manager opened for a direct connection belongs to this generation, like a
+    // proxy transport: every teardown path destroys it here, whether or not ssh2 took it over
+    // (connect() can throw before ssh2 does, for example on an unparsable key).
+    let directSocket: net.Socket | undefined;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
       if (entry.cleanup === cleanup) entry.cleanup = undefined;
+      if (directSocket && !directSocket.destroyed) directSocket.destroy();
       resolved.cleanup();
     };
     entry.cleanup = cleanup;
@@ -313,11 +319,12 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
       connection.socket
         .then(
           (sock) => {
-            if (settled || tcp !== connection) {
+            if (settled || cleaned || tcp !== connection) {
               sock.destroy();
               return;
             }
             tcp = undefined;
+            directSocket = sock;
             // ssh2 sees a connected net.Socket and starts the handshake on it directly. It skips
             // its own socket setup for a supplied socket, so apply what its connect path would.
             sock.setMaxListeners(0);
