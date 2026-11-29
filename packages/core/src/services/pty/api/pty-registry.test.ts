@@ -194,4 +194,30 @@ describe('PtyRegistry', () => {
 
     expect(onSessionChanged).toHaveBeenCalledExactlyOnceWith('auth:claude', null);
   });
+
+  it('reports nothing for a session disposed from its own exit callback', async () => {
+    const spawner = new FakePtySpawner({ exitOnKill: false });
+    const events: Array<{ key: string; registered: boolean; isNull: boolean }> = [];
+    const registry = new PtyRegistry(spawner, {
+      onSessionChanged: (key, session) => {
+        events.push({
+          key,
+          registered: session !== null && registry.get(key) === session,
+          isNull: session === null,
+        });
+      },
+    });
+
+    await registry.create('k1', spec, {
+      onExit: () => {
+        registry.dispose('k1');
+      },
+    });
+    events.length = 0;
+
+    spawner.processes[0]!.emitExit({ exitCode: 0, signal: null });
+
+    // Expected: only the dispose notification (isNull: true); never an unregistered session after dispose.
+    expect(events).toEqual([{ key: 'k1', registered: false, isNull: true }]);
+  });
 });

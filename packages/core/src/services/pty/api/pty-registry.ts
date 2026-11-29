@@ -47,17 +47,21 @@ export class PtyRegistry {
     }
     this.claims.delete(key);
     options.onProcess?.(proc);
-    // Only the winning claim registers, and nothing is unregistered without being disposed
-    // (a disposed session drops its process's events), so callbacks need no identity check.
+    // Callbacks act only while their session is the registered one: a callback may itself
+    // dispose the key (for example from `onExit`), and nothing must then report the disposed
+    // session as changed.
+    const registered = () => this.sessions.get(key) === session;
     const session: PtySession = new PtySession(key, spec, proc, {
       ...options,
       onExit: (info) => {
+        if (!registered()) return;
         options.onExit?.(info);
-        this.options.onSessionChanged?.(key, session);
+        if (registered()) this.options.onSessionChanged?.(key, session);
       },
       onStateChange: () => {
+        if (!registered()) return;
         options.onStateChange?.();
-        this.options.onSessionChanged?.(key, session);
+        if (registered()) this.options.onSessionChanged?.(key, session);
       },
     });
     this.sessions.set(key, session);
