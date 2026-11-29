@@ -133,6 +133,7 @@ export class HostConnectionSupervisor {
   /** After resume or a scheduling gap, an unanswered sample with no bytes since is conclusive. */
   private freshEvidenceRequired = false;
   private timerDueAt: number | undefined;
+  private slowTimer: TimerHandle | undefined;
   /** When the channel was first found suspect in the current doubt episode. */
   private suspectSince: number | undefined;
   /** The current outage, from detach or loss until the next ready. */
@@ -170,6 +171,7 @@ export class HostConnectionSupervisor {
       onInputRejected: () => {
         if (this.episode) this.episode.inputRejected += 1;
       },
+      onStreakStarted: () => this.watchForSlow(),
       onDisconnect: () => {
         if (
           this.scope.disposed ||
@@ -207,6 +209,7 @@ export class HostConnectionSupervisor {
       'abort',
       () => {
         this.cancel();
+        void this.slowTimer?.dispose();
         this.options.runtime.cancel();
         this.resetSsh();
         void this.runtimeConnection.dispose();
@@ -590,6 +593,31 @@ export class HostConnectionSupervisor {
       untilSlow > 0 ? untilSlow : Infinity
     );
     return Math.max(1, Math.min(deadline, remaining));
+  }
+
+  /**
+   * Display only: health samples run every 15 s while a channel answers, too sparse to notice
+   * ~9 s of silence. While a request is unanswered, check the evidence when the slow threshold
+   * would be reached (re-armed from the latest inbound byte) and flag the ready state as slow.
+   * It starts no probe and changes no recovery decision.
+   */
+  private watchForSlow(): void {
+    if (this.slowTimer?.active || this.scope.disposed) return;
+    const verdict = this.runtimeConnection.liveness(this.budgets);
+    if (verdict === undefined || verdict.kind === 'idle') return;
+    const remaining = this.slowAfterMs - verdict.silentForMs;
+    if (remaining <= 0) {
+      if (verdict.kind === 'pending') this.setSlow(true, verdict.silentForMs);
+      return;
+    }
+    this.slowTimer = this.clock.schedule(
+      remaining,
+      () => {
+        this.slowTimer = undefined;
+        this.watchForSlow();
+      },
+      { unref: true }
+    );
   }
 
   private get slowAfterMs(): number {

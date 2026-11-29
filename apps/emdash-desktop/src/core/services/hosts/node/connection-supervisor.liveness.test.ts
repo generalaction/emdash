@@ -225,6 +225,23 @@ describe('Host connection liveness budgets', () => {
     }
   });
 
+  it('flags slow about 9 s into silence even when it starts right after a health sample', async () => {
+    const attachment = await driver.getAttachment();
+    // Just after the 15 s sample was answered: the next sample is 15 s away.
+    await vi.advanceTimersByTimeAsync(15_500);
+    peer.current.dropRequests = true;
+    peer.current.dropReplies = true;
+    // A user request starts waiting now.
+    void resourceClient(attachment)
+      .increment(undefined, { timeoutMs: 0 })
+      .catch(() => {});
+    await vi.advanceTimersByTimeAsync(8_500);
+    expect(driver.state).not.toHaveProperty('slow');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(driver.state).toMatchObject({ kind: 'ready', slow: true });
+    expect(peer.opens).toBe(1);
+  });
+
   describe('connection events', () => {
     it('logs suspect, detach, SSH reset and ready with the reason and episode length', async () => {
       logger.info.mockClear();

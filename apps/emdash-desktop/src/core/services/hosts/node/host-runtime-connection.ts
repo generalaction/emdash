@@ -34,6 +34,8 @@ export type HostRuntimeConnectionOptions = {
   onInbound?(): void;
   /** A terminal or TUI input call on this connection failed (rejected or timed out). */
   onInputRejected?(): void;
+  /** A request on the current channel started waiting with nothing else unanswered. */
+  onStreakStarted?(): void;
 };
 
 /**
@@ -126,7 +128,11 @@ export class HostRuntimeConnection {
       signal.throwIfAborted();
       this.handshake = handshake;
       // Evidence starts at install: the initialize reply just proved the channel answers.
-      const evidence = new ChannelLivenessEvidence(this.options.clock, this.options.onInbound);
+      const evidence = new ChannelLivenessEvidence(
+        this.options.clock,
+        this.options.onInbound,
+        this.options.onStreakStarted
+      );
       observed = observeChannel(candidate, evidence);
       this.releaseChannel();
       this.transport.install(observed.transport);

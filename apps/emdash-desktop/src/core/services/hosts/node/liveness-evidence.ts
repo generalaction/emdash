@@ -47,7 +47,9 @@ export class ChannelLivenessEvidence {
   constructor(
     private readonly clock: Clock,
     /** Called on every inbound message or byte; keep it cheap. */
-    private readonly onInbound?: () => void
+    private readonly onInbound?: () => void,
+    /** Called when a request starts waiting with no unanswered request before it. */
+    private readonly onStreakStarted?: () => void
   ) {
     const now = clock.now();
     this.lastInboundAt = now;
@@ -56,7 +58,9 @@ export class ChannelLivenessEvidence {
   }
 
   requestSent(): void {
-    this.streakStartedAt ??= this.clock.now();
+    if (this.streakStartedAt !== undefined) return;
+    this.streakStartedAt = this.clock.now();
+    this.onStreakStarted?.();
   }
 
   inbound(): void {
