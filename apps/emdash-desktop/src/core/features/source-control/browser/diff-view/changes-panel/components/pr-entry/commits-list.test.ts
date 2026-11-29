@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import '@emdash/ui/style.css';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommitRangeCommitsList } from './commits-list';
 
 const mocks = vi.hoisted(() => ({ getLog: vi.fn() }));
@@ -24,7 +24,7 @@ vi.mock(
     usePrefetchDiffModels: () => vi.fn(),
   })
 );
-vi.mock('@core/features/source-control/browser/diff-view/changes-panel/pane-selectors', () => ({
+vi.mock('@core/features/source-control/browser/diff-view/pane-selectors', () => ({
   activeDiffEntry: () => null,
 }));
 vi.mock('@emdash/ui/react/components', () => ({
@@ -47,25 +47,24 @@ vi.mock('@tanstack/react-virtual', () => ({
     measureElement: () => undefined,
   }),
 }));
-vi.mock('mobx-react-lite', () => ({ observer: <T,>(component: T) => component }));
+vi.mock('mobx-react-lite', () => ({ observer: <T>(component: T) => component }));
 vi.mock('./use-commit-files', () => ({ useCommitFiles: () => ({ data: [] }) }));
 vi.mock('../changes-list-item', () => ({ ChangesListItem: () => null }));
 vi.mock('../nested-changes-tree', () => ({ NestedChangesTree: () => null }));
 
-beforeAll(() => {
-  (
-    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
-  ).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
 describe('CommitRangeCommitsList pagination failures', () => {
+  let dom: JSDOM;
   let root: Root;
   let host: HTMLDivElement;
   let queryClient: QueryClient;
 
   beforeEach(() => {
-    host = document.createElement('div');
-    document.body.append(host);
+    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
+    vi.stubGlobal('window', dom.window);
+    vi.stubGlobal('document', dom.window.document);
+    vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    host = dom.window.document.getElementById('root') as HTMLDivElement;
     root = createRoot(host);
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mocks.getLog
@@ -96,7 +95,8 @@ describe('CommitRangeCommitsList pagination failures', () => {
     await act(async () => root.unmount());
     queryClient.clear();
     vi.clearAllMocks();
-    host.remove();
+    vi.unstubAllGlobals();
+    dom.window.close();
   });
 
   it('keeps loaded commits and retries only the failed page', async () => {
@@ -122,6 +122,7 @@ describe('CommitRangeCommitsList pagination failures', () => {
     expect(host.textContent).toContain('commit-0');
     expect(host.textContent).toContain('A'.repeat(64));
     expect(host.textContent).toContain('Retry');
+    expect(host.textContent).not.toContain('Load more');
     const message = host.querySelector('[role="alert"] span');
     expect(message?.className).toContain('min-w-0');
     expect(message?.className).toContain('break-words');
