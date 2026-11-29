@@ -304,9 +304,18 @@ function parseElement(text: string, start: number): ParsedElement | null {
     const tag = parseTag(text, nextTag);
     if (!tag) return null;
     if (tag.kind === 'close') {
-      return tag.name === opening.name
-        ? { name: opening.name, content: text.slice(opening.end, nextTag), end: tag.end }
-        : null;
+      if (tag.name === opening.name) {
+        return { name: opening.name, content: text.slice(opening.end, nextTag), end: tag.end };
+      }
+      if (isTaskField(opening.name)) {
+        cursor = tag.end;
+        continue;
+      }
+      return null;
+    }
+    if (tag.name !== opening.name && isTaskField(opening.name)) {
+      cursor = tag.end;
+      continue;
     }
     const child = parseElement(text, nextTag);
     if (!child) return null;
