@@ -618,6 +618,25 @@ describe('quoted values after line breaks', () => {
     expect(redactSecrets('\\"password\\": "FAKE_PASSWORD"')).toBe('\\"password\\": "[REDACTED]"');
   });
 
+  it('redacts a pretty-printed value on a line with a one-word prefix such as remote:', () => {
+    const body = [
+      'remote: {',
+      'remote:   "user": "fakeuser",',
+      'remote:   "password":',
+      'remote:     "FAKE_PASSWORD",',
+      'remote:   "remember": true',
+      'remote: }',
+    ].join('\n');
+    const expected = body.replace('FAKE_PASSWORD', '[REDACTED]');
+    expect(redactSecrets(body)).toBe(expected);
+    expect(JSON.parse(redactAll(JSON.stringify({ msg: body })))).toEqual({ msg: expected });
+    expect(redactSecrets('> "token":\n>   "FAKE_PASSWORD"')).toBe('> "token":\n>   "[REDACTED]"');
+    // Only a quoted key's value: another key's value on a prefixed line is untouched.
+    expect(redactSecrets('remote:   "user":\nremote:     "alice"')).toBe(
+      'remote:   "user":\nremote:     "alice"'
+    );
+  });
+
   it('still does not let an unquoted value start on the next line', () => {
     expect(redactSecrets('token:\nnext line')).toBe('token:\nnext line');
     expect(redactSecrets('password =\n  hunter')).toBe('password =\n  hunter');
@@ -690,6 +709,8 @@ describe('redaction time on adversarial input', () => {
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
     ['quoted keys followed by line breaks', '\n', '"password":', 'x'],
+    ['quoted keys followed by prefixed blank lines', '\nremote: ', '"password":', 'x'],
+    ['quoted keys followed by long line prefixes', '\n' + 'r'.repeat(40) + ' ', '"password":', 'x'],
     ['quoted keys followed by serialized line breaks', '\\n', '"password":', 'x'],
     ['repeated quoted keys across line breaks', '"token"\n:\n'],
     ['bare keys followed by line breaks', '\n', 'password:', 'x'],

@@ -244,6 +244,15 @@ function jsonCredentialShapes(): Redaction[] {
   });
 }
 
+/**
+ * JSON whitespace after a quoted key's colon, where a line break may also be followed by a one-word
+ * line prefix: pretty-printed JSON echoed by a remote server reaches the log as Git `remote:` (or
+ * curl `>`/`<`) lines, so the value sits on a prefixed line. The prefix is bounded, contains no
+ * blank, quote, backslash, or `=`, and only counts right after a line break, so matching stays
+ * linear; it applies only before a quoted value.
+ */
+const PREFIXED_JSON_SPACE = String.raw`(?:[ \t\r\n]|\\+[nrt]|(?<=\n|\\n)[^\s\\"'=]{1,40}(?=[ \t]))*`;
+
 /** `[REDACTED]` in the same quotes as `value`: `"…"`, `\"…\"`, or `'…'`. */
 function quotedRedaction(value: string): string {
   const quote = value.startsWith('\\') ? '\\"' : value[0];
@@ -270,11 +279,12 @@ const SECRET_PATTERNS: Redaction[] = [
   // longer run keeps its leading characters and still has its credentials redacted.
   [/([a-z0-9+.-]{1,32}:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
   // JSON-quoted key/value: "key":"value" or \"key\":\"value\", with escapes inside the value and
-  // raw or serialized whitespace, line breaks included, around the colon (pretty-printed JSON). The
-  // value's quoting level is matched independently of the key's, as main did.
+  // raw or serialized whitespace, line breaks included, around the colon (pretty-printed JSON), and
+  // a line prefix such as `remote:` before a value on the next line. The value's quoting level is
+  // matched independently of the key's, as main did.
   [
     new RegExp(
-      String.raw`(\\?")(${QUOTED_SECRET_KEY_NAMES})\1(${JSON_SPACE}:${JSON_SPACE})(${JSON_LEVELS[0].string}|${JSON_LEVELS[1].string})`,
+      String.raw`(\\?")(${QUOTED_SECRET_KEY_NAMES})\1(${JSON_SPACE}:${PREFIXED_JSON_SPACE})(${JSON_LEVELS[0].string}|${JSON_LEVELS[1].string})`,
       'gi'
     ),
     (_match: string, quote: string, keyName: string, separator: string, value: string) =>
