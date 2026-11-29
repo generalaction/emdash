@@ -1,0 +1,77 @@
+import { formatElapsed, subagentPresentation } from '@emdash/chat-ui';
+import {
+  providerChoices,
+  type SessionConfigState,
+  type TranscriptSubagent,
+} from '@emdash/core/runtimes/acp/api/client';
+import { useEffect, useState } from 'react';
+
+/** The display name of the selected choice of a config select, e.g. "Haiku 5.5". */
+export function selectedChoiceName(
+  config: SessionConfigState | null,
+  category: string
+): string | undefined {
+  const option = config?.options?.find((item) => item.category === category);
+  if (!option || option.type !== 'select') return undefined;
+  const choice = providerChoices(option).find((item) => item.value === option.currentValue);
+  if (!choice) return undefined;
+  // "Default (recommended)" says less than the model it stands for.
+  if (option.currentValue === 'default' && choice.description) return choice.description;
+  return choice.name;
+}
+
+/** "Running · 12s", "Completed in 35s", "Failed after 35s", … */
+export function subagentStatusText(info: TranscriptSubagent | null, now: number): string | null {
+  if (!info) return null;
+  const presentation = subagentPresentation(info);
+  const elapsed = formatElapsed(
+    (presentation.working ? now : (info.endedAt ?? now)) - info.startedAt
+  );
+  if (presentation.working) return `${presentation.label} · ${elapsed}`;
+  switch (presentation.label) {
+    case 'Completed':
+      return `Completed in ${elapsed}`;
+    case 'Unknown':
+      return 'Status unknown';
+    default:
+      return `${presentation.label} after ${elapsed}`;
+  }
+}
+
+/** The composer's place in a subagent tab: who ran it, with what, and for how long. */
+export function SubagentFooter({
+  iconSrc,
+  config,
+  info,
+}: {
+  iconSrc: string | undefined;
+  config: SessionConfigState | null;
+  info: TranscriptSubagent | null;
+}) {
+  const working = info ? subagentPresentation(info).working : false;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!working) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [working]);
+
+  const model = selectedChoiceName(config, 'model');
+  const effort = selectedChoiceName(config, 'thought_level');
+  const status = subagentStatusText(info, working ? now : Date.now());
+  return (
+    <div
+      className="mx-auto mb-3 flex w-full flex-col gap-1 rounded-xl border border-border bg-background-1 px-4 py-3"
+      data-subagent-footer
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        {iconSrc ? (
+          <img src={iconSrc} alt="" className="size-5 shrink-0" draggable={false} />
+        ) : null}
+        <span className="truncate text-foreground">{model ?? info?.title ?? 'Subagent'}</span>
+        {effort ? <span className="shrink-0 text-foreground-muted">{effort}</span> : null}
+      </div>
+      {status ? <span className="text-sm text-foreground-muted">{status}</span> : null}
+    </div>
+  );
+}

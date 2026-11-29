@@ -9,6 +9,7 @@ import {
 } from '#runtimes/acp/api/models/config';
 import { planStateSchema } from '#runtimes/acp/api/models/plan';
 import { sessionStateSchema, sessionSummarySchema } from '#runtimes/acp/api/models/session';
+import { transcriptSubagentSchema } from '#runtimes/acp/api/models/turns/subagents';
 import {
   acpCancelTurnErrorSchema,
   acpChangeQueuePromptOrderErrorSchema,
@@ -136,13 +137,16 @@ export const acpApiContract = defineContract({
   }),
   /**
    * A subagent (ACP child session `sessionId`) of a conversation, as a read-only session:
-   * its live transcript position and whether it is working. Its committed turns come from
-   * `loadHistory` with `subagentSessionId`.
+   * its live transcript position and whether it is working, its own config (model, thinking),
+   * and its row in the transcript that announced it (title, run state, start and end).
+   * Its committed turns come from `loadHistory` with `subagentSessionId`.
    */
   subagent: liveModel({
     key: subagentKeySchema,
     states: {
       state: liveState({ data: sessionStateSchema }),
+      config: liveState({ data: sessionConfigStateSchema }),
+      info: liveState({ data: transcriptSubagentSchema.nullable() }),
     },
   }),
   terminalOutput: liveLog({ key: terminalOutputKeySchema }),

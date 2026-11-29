@@ -1,5 +1,12 @@
 import type { ChatContext, ChatState } from '@emdash/chat-ui';
-import { sessionStateSchema, type SessionState } from '@emdash/core/runtimes/acp/api/client';
+import {
+  sessionConfigStateSchema,
+  sessionStateSchema,
+  transcriptSubagentSchema,
+  type SessionConfigState,
+  type SessionState,
+  type TranscriptSubagent,
+} from '@emdash/core/runtimes/acp/api/client';
 import { createScope } from '@emdash/shared/concurrency';
 import { action, makeObservable, observable, runInAction } from 'mobx';
 import { getChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
@@ -20,6 +27,10 @@ export class AcpSubagentStore {
   loading = true;
   /** The runtime has no transcript for this subagent (yet, or any more). */
   unavailable = false;
+  /** The subagent's own config: its model and thinking level. */
+  config: SessionConfigState | null = null;
+  /** Its row in the transcript that announced it: title, run state, start and end. */
+  info: TranscriptSubagent | null = null;
   private readonly scope;
   private started = false;
   private disposed = false;
@@ -36,7 +47,13 @@ export class AcpSubagentStore {
     this.chatState = getChatUiRuntime().createChatState(this.chatContext, {
       uri: `${conversationId}#subagent:${sessionId}`,
     });
-    makeObservable(this, { loading: observable, unavailable: observable, retry: action });
+    makeObservable(this, {
+      loading: observable,
+      unavailable: observable,
+      config: observable.ref,
+      info: observable.ref,
+      retry: action,
+    });
   }
 
   /** Idempotent: subscribes to the subagent and loads its history once. */
@@ -77,6 +94,19 @@ export class AcpSubagentStore {
         { onTurnCommitted: () => void this.refresh() }
       );
       this.scope.add(disconnect);
+      const key = { conversationId: this.conversationId, sessionId: this.sessionId };
+      const config = replicaValueState<SessionConfigState>(
+        client.subagent.state(key, 'config'),
+        sessionConfigStateSchema,
+        this.scope
+      );
+      const info = replicaValueState<TranscriptSubagent | null>(
+        client.subagent.state(key, 'info'),
+        transcriptSubagentSchema.nullable(),
+        this.scope
+      );
+      this.scope.add(config.onChange((next) => runInAction(() => (this.config = next))));
+      this.scope.add(info.onChange((next) => runInAction(() => (this.info = next))));
       // The first state means the runtime knows this subagent; its history may exist now.
       this.scope.add(state.onChange(() => this.unavailable && void this.refresh()));
       await this.refresh();

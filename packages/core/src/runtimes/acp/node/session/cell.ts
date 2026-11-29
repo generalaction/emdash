@@ -251,7 +251,11 @@ export class SessionCell {
 
     const previousRunningAgentCount = this.lastRunningAgentCount;
     this.transcript.pushEvent(event);
-    if (event.kind === 'subagent_session') this.subagents.settle(event);
+    if (event.kind === 'subagent_session') {
+      this.subagents.settle(event);
+      // The child's row in this transcript changed.
+      this.deps.callbacks?.onSubagentTranscriptChanged?.(event.sessionId);
+    }
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     if (idleTranscriptEvent) this.scheduleQuiesce();

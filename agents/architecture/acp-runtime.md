@@ -288,9 +288,11 @@ agent until it reports `idle`. An agent that also reports the child as a launch 
 names it (`agentId`) keeps that row instead, and the announcement only settles it.
 
 **Wire.** The `subagent` live model (key `{ conversationId, sessionId }`) serves a child as a
-read-only `SessionState` (its transcript position; generating while its run is open), and
+read-only `SessionState` (its transcript position; generating while its run is open), its own
+config (`config`: model, thinking level) and its row in the announcing transcript (`info`), and
 `loadHistory` with `subagentSessionId` pages its committed turns. The desktop opens a child in a
-read-only `acp-subagent` tab (no composer) from its row; closing the conversation's tab closes
+read-only `acp-subagent` tab from its row; where the composer would be, the tab shows the
+agent icon, model, thinking level and run time; closing the conversation's tab closes
 its subagent tabs. This changed the transcript item union, so it is protocol 13.0.
 
 **Permissions.** A child's permission request goes to the owning conversation's permission UI

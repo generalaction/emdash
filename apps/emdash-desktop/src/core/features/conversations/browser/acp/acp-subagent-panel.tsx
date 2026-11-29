@@ -1,15 +1,21 @@
 import type { ChatCommands } from '@emdash/chat-ui';
+import type { ChatView } from '@emdash/chat-ui';
 import { observer } from 'mobx-react-lite';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChatTranscript } from '@core/features/conversations/api/browser/chat/chat-transcript';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
 import type { AcpSubagentTabResource } from './acp-subagent-tab-provider';
 import { ACP_SUBAGENT_TAB_KIND, openSubagentTab } from './acp-subagent-tabs';
 import { useAgentIconSrc } from './agent-icon-src';
+import { SubagentFooter } from './subagent-footer';
 import { createTranscriptFileCommands } from './transcript-file-commands';
 
-/** The read-only transcript of the active subagent tab: no composer, no prompting. */
+/**
+ * The read-only transcript of the active subagent tab. The composer's place shows who ran the
+ * subagent and for how long; there is no prompting.
+ */
 export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
   const { pane } = usePaneContext();
   const activeTab = pane.resolvedTabs.find((t) => t.isActive && t.kind === ACP_SUBAGENT_TAB_KIND);
@@ -19,6 +25,8 @@ export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
         .providerId
     : undefined;
   const iconSrc = useAgentIconSrc(providerId);
+  const [footerSlot, setFooterSlot] = useState<HTMLElement | null>(null);
+  const handleReady = useCallback((view: ChatView) => setFooterSlot(view.composerSlot), []);
 
   const commands = useMemo<ChatCommands>(() => {
     if (!store) return {};
@@ -49,11 +57,17 @@ export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
       <ChatTranscript
         context={store.chatContext}
         state={store.chatState}
-        composer="none"
+        composer="slot"
         stickToBottom
         commands={commands}
+        onReady={handleReady}
         style={{ position: 'absolute', inset: 0 }}
       />
+      {footerSlot &&
+        createPortal(
+          <SubagentFooter iconSrc={iconSrc} config={store.config} info={store.info} />,
+          footerSlot
+        )}
       {empty && (store.loading || store.unavailable) && (
         <div className="absolute inset-0 flex items-center justify-center text-sm text-foreground-muted">
           {store.loading ? (

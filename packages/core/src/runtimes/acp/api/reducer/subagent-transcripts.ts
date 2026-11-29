@@ -1,3 +1,4 @@
+import type { TranscriptSubagent } from '../models/turns';
 import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
 import { AcpTranscriptParser } from './parser';
@@ -29,6 +30,21 @@ export class SubagentTranscripts {
     return [...this.children.keys()];
   }
 
+  /** The row of subagent `sessionId` in `parent` or in one of these transcripts (nested). */
+  row(parent: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
+    for (const parser of [parent, ...[...this.children.values()].map((child) => child.parser)]) {
+      const turns = parser.activeTurn ? [...parser.history, parser.activeTurn] : parser.history;
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const row = turns[i]?.items.find(
+          (item): item is TranscriptSubagent =>
+            item.kind === 'subagent-session' && item.sessionId === sessionId
+        );
+        if (row) return row;
+      }
+    }
+    return null;
+  }
+
   /** Folds one update the child sent on its own session. */
   push(sessionId: string, event: NormalizedEvent, at = Date.now()): void {
     if (event.kind === 'ignored' || event.kind === 'mcp_startup_failure') return;
@@ -44,7 +60,11 @@ export class SubagentTranscripts {
     child.parser.pushEvent(own, at);
     if (isToolEvent(own)) child.tools.add(own.toolCallId);
     this.onChanged(sessionId);
-    if (event.kind === 'subagent_session') this.settle(event, at);
+    if (event.kind === 'subagent_session') {
+      // A nested child's row changed.
+      this.onChanged(event.sessionId);
+      this.settle(event, at);
+    }
   }
 
   /**

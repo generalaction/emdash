@@ -116,6 +116,11 @@ export type { CommandProvider, ChatCommandMeta } from './core/markdown/command-p
 // ── Commands + scroll helpers ─────────────────────────────────────────────────
 
 export { CHAT_VIEW_COMMANDS } from './commands';
+export {
+  formatElapsed,
+  subagentPresentation,
+  type SubagentSessionItem,
+} from './components/rows/subagent-session/presentation';
 export type {
   ChatCommands,
   ChatViewCommand,

@@ -1,7 +1,9 @@
 import * as chatUi from '@emdash/chat-ui';
 import type {
   HistoryPage,
+  SessionConfigState,
   SessionState,
+  TranscriptSubagent,
   TranscriptTurn,
 } from '@emdash/core/runtimes/acp/api/client';
 import { ok } from '@emdash/shared';
@@ -44,6 +46,8 @@ function harness() {
   fixture.context = chatUi.createChatContext();
   const generation = crypto.randomUUID();
   const state = cell<SessionState | undefined>(undefined);
+  const config = cell<SessionConfigState | undefined>(undefined);
+  const info = cell<TranscriptSubagent | null | undefined>(undefined);
   const contract = defineContract({
     acp: defineContract({
       subagent: conversationsContract.acp.subagent,
@@ -71,7 +75,7 @@ function harness() {
   const hub = createWireSessionHub(
     createController(
       contract,
-      { acp: { subagent: expose(contract.acp.subagent, { state }), loadHistory } },
+      { acp: { subagent: expose(contract.acp.subagent, { state, config, info }), loadHistory } },
       { validate: 'full' }
     )
   );
@@ -84,6 +88,8 @@ function harness() {
   return {
     store,
     loadHistory,
+    config,
+    info,
     commit() {
       turns = [task];
       state.set({
@@ -146,5 +152,41 @@ describe('AcpSubagentStore', () => {
       expect(texts(h!.store)).toEqual(['Read parser.ts', 'It wraps the reducer.'])
     );
     expect(h.store.unavailable).toBe(false);
+  });
+
+  it('follows the subagent config and row for the footer', async () => {
+    h = harness();
+    h.store.bootstrap();
+    await vi.waitFor(() => expect(h!.store.loading).toBe(false));
+
+    h.config.set({
+      options: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'haiku',
+          options: [{ value: 'haiku', name: 'Haiku 5.5' }],
+        },
+      ],
+      availableCommands: [],
+    } as SessionConfigState);
+    h.info.set({
+      kind: 'subagent-session',
+      id: 'turn:subagent:child-1',
+      seq: 1,
+      sessionId: 'child-1',
+      title: 'Explore',
+      state: 'idle',
+      outcome: 'completed',
+      startedAt: 0,
+      endedAt: 35_000,
+    });
+
+    await vi.waitFor(() =>
+      expect(h!.store.config?.options?.[0]).toMatchObject({ currentValue: 'haiku' })
+    );
+    await vi.waitFor(() => expect(h!.store.info).toMatchObject({ outcome: 'completed' }));
   });
 });

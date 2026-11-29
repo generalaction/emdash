@@ -46,6 +46,7 @@ import {
   createAcpSessionsLiveHost,
   createAcpSubagentLiveHost,
   subagentModelKey,
+  type SubagentSnapshot,
   suspendedSessionState,
   type AcpSessionLiveHost,
   type AcpSessionsLiveHost,
@@ -107,7 +108,7 @@ export class SessionManager {
   readonly sessionHost: AcpSessionLiveHost = createAcpSessionLiveHost();
   readonly sessionsHost: AcpSessionsLiveHost = createAcpSessionsLiveHost();
   readonly subagentHost: AcpSubagentLiveHost = createAcpSubagentLiveHost(
-    (conversationId, sessionId) => this.subagentState(conversationId, sessionId)
+    (conversationId, sessionId) => this.subagentSnapshot(conversationId, sessionId)
   );
   readonly sessionsList: SessionsListModel = this.sessionsHost.model;
   readonly router: SessionRouter;
@@ -1004,25 +1005,36 @@ export class SessionManager {
    * A subagent as a read-only session: its transcript position and whether its run is open.
    * Undefined while the conversation is not active, replaying, or has no such subagent.
    */
-  private subagentState(conversationId: string, sessionId: string): SessionState | undefined {
+  private subagentSnapshot(
+    conversationId: string,
+    sessionId: string
+  ): SubagentSnapshot | undefined {
     const record = this.readyRecord(conversationId);
     if (!record || record.cell.sessionState.transcript === null) return undefined;
     const transcript = record.cell.subagents.get(sessionId);
     if (!transcript) return undefined;
     const working = transcript.activeTurn !== null;
     return {
-      ...closedSessionState,
-      lifecycle: 'ready',
-      activeTurnId: transcript.activeTurn?.id ?? null,
-      transcript: transcript.snapshot,
-      agentTurnActive: working,
-      isGenerating: working,
+      state: {
+        ...closedSessionState,
+        lifecycle: 'ready',
+        activeTurnId: transcript.activeTurn?.id ?? null,
+        transcript: transcript.snapshot,
+        agentTurnActive: working,
+        isGenerating: working,
+      },
+      config: transcript.config,
+      info: record.cell.subagents.row(record.cell.transcript, sessionId),
     };
   }
 
   private publishSubagent(conversationId: string, sessionId: string): void {
     const model = this.subagentHost.models.peekMember(subagentModelKey(conversationId, sessionId));
-    model?.state.set(this.subagentState(conversationId, sessionId));
+    if (!model) return;
+    const snapshot = this.subagentSnapshot(conversationId, sessionId);
+    model.state.set(snapshot?.state);
+    model.config.set(snapshot?.config);
+    model.info.set(snapshot?.info);
   }
 
   private readyRecord(conversationId: string): SessionRecord | undefined {

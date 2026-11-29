@@ -555,6 +555,19 @@ describe('subagent transcripts through real runtime and Wire', () => {
       content: [{ type: 'text', text: 'Read parser.ts' }],
     });
     await child({
+      sessionUpdate: 'config_option_update',
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'haiku',
+          options: [{ value: 'haiku', name: 'Haiku 5.5' }],
+        },
+      ],
+    });
+    await child({
       sessionUpdate: 'tool_call',
       toolCallId: 'read-1',
       title: 'Read parser.ts',
@@ -578,6 +591,18 @@ describe('subagent transcripts through real runtime and Wire', () => {
         },
       })
     );
+    await model.states.config.refresh();
+    await model.states.info.refresh();
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.config).value?.options).toEqual([
+        expect.objectContaining({ category: 'model', currentValue: 'haiku' }),
+      ])
+    );
+    expect(snapshot(model.states.info).value).toMatchObject({
+      sessionId: 'child-1',
+      title: 'Explore',
+      state: 'running',
+    });
     // The parent shows one row for the subagent and none of its traffic.
     expect(h.active?.items).toEqual([
       expect.objectContaining({ kind: 'message', role: 'user', text: 'delegate' }),
@@ -601,6 +626,11 @@ describe('subagent transcripts through real runtime and Wire', () => {
         transcript: { activeTurn: null, lastCommittedTurnSeq: 0 },
       })
     );
+    expect(snapshot(model.states.info).value).toMatchObject({
+      state: 'idle',
+      outcome: 'completed',
+      endedAt: expect.any(Number),
+    });
     const page = await h.client.loadHistory({
       conversationId: h.conversationId,
       subagentSessionId: 'child-1',
