@@ -36,8 +36,21 @@ import { pullRequestsContract } from '@core/services/pull-requests/api/contract'
 import type { PullRequestDetails } from '@core/services/pull-requests/api/schemas';
 import type { GitCheckoutStore } from '../../../browser/stores/git-checkout-store';
 
-/** The single automatic network fetch a PR file list may make per PR head. */
-type PrFilesFallback = { attempted: boolean; error: string | null };
+/**
+ * Callers read a PR from different sources (the details snapshot, the task's
+ * association), which disagree on commit ids for a while after a push. Two entries
+ * per PR let both read their own without evicting each other.
+ */
+const MAX_FILE_LISTS_PER_PR = 2;
+/** Bounds the record of attempted network fetches (one per PR url and commit ids). */
+const MAX_FALLBACK_RECORDS = 64;
+
+/** An attempted network fetch for a PR's commits; `error` is set when it failed. */
+type PrFilesFallback = { error: string | null };
+
+function prFilesKey(pr: PullRequest): string {
+  return `${pr.url}\0${pr.baseRefOid}\0${pr.headRefOid}`;
+}
 
 export type MergeResult = { success: true } | { success: false; error: string };
 
@@ -45,15 +58,14 @@ export class PrStore {
   details: PullRequestDetails | null = null;
   private readonly _scope = createScope({ label: 'pr-store' });
   private _detailsScope: Scope | null = null;
-  private readonly _prFiles = new Map<
-    string,
-    {
-      resource: Resource<GitChange[]>;
-      fallback: PrFilesFallback;
-      baseRefOid: string;
-      headRefOid: string;
-    }
-  >();
+  /** File lists by PR url and commit ids, least recently used first. */
+  private readonly _prFiles = new Map<string, { url: string; resource: Resource<GitChange[]> }>();
+  /**
+   * Network fetches already made, by PR url and commit ids. Kept apart from the file
+   * lists so evicting or recreating a list never re-arms the fetch; only retryFiles()
+   * and dispose() clear it.
+   */
+  private readonly _prFilesFallbacks = new Map<string, PrFilesFallback>();
 
   constructor(
     private readonly projectId: string,
@@ -62,13 +74,14 @@ export class PrStore {
     private readonly gitCheckoutStore: GitCheckoutStore,
     private readonly associationStore: TaskPrAssociationStore
   ) {
-    makeAutoObservable<this, '_scope' | '_detailsScope' | '_prFiles'>(this, {
+    makeAutoObservable<this, '_scope' | '_detailsScope' | '_prFiles' | '_prFilesFallbacks'>(this, {
       details: observable.ref,
       _scope: false,
       _detailsScope: false,
-      // A cache of resources, filled during render; each resource carries its own
-      // observable state. Kept plain so entries are not cloned into observables.
+      // Caches filled during render; each resource carries its own observable state.
+      // Kept plain so MobX does not clone their entries.
       _prFiles: false,
+      _prFilesFallbacks: false,
     });
   }
 
@@ -187,58 +200,51 @@ export class PrStore {
   }
 
   getFiles(pr: PullRequest): Resource<GitChange[]> {
-    const key = pr.url;
+    const key = prFilesKey(pr);
     const existing = this._prFiles.get(key);
-    if (
-      existing &&
-      (existing.baseRefOid !== pr.baseRefOid || existing.headRefOid !== pr.headRefOid)
-    ) {
-      existing.resource.dispose();
+    if (existing) {
+      // Most recently used last.
       this._prFiles.delete(key);
+      this._prFiles.set(key, existing);
+      return existing.resource;
     }
-    if (!this._prFiles.has(key)) {
-      // One automatic network fetch per PR head: reloads after it only re-read local
-      // git, so a fetch that keeps failing cannot loop (a new head gets a new entry).
-      // retryFiles() re-arms it when the user asks.
-      const fallback: PrFilesFallback = { attempted: false, error: null };
-      const resource = new Resource<GitChange[]>(
-        () => this._fetchPrFiles(pr, fallback),
-        [
-          { kind: 'poll', intervalMs: 60_000, pauseWhenHidden: true, demandGated: true },
-          {
-            kind: 'event',
-            subscribe: (handler) =>
-              reaction(
-                () => [
-                  this.gitCheckoutStore.headOid,
-                  this.gitCheckoutStore.branchName,
-                  this.gitRepositoryStore.branches.map((branch) => branch.oid).join(':'),
-                ],
-                () => handler()
-              ),
-            onEvent: 'reload',
-            debounceMs: 500,
-          },
-        ]
-      );
-      resource.start();
-      this._prFiles.set(key, {
-        resource,
-        fallback,
-        baseRefOid: pr.baseRefOid,
-        headRefOid: pr.headRefOid,
-      });
+    const sameUrl = [...this._prFiles].filter(([, entry]) => entry.url === pr.url);
+    for (const [staleKey, stale] of sameUrl.slice(0, sameUrl.length - MAX_FILE_LISTS_PER_PR + 1)) {
+      stale.resource.dispose();
+      this._prFiles.delete(staleKey);
     }
-    return this._prFiles.get(key)!.resource;
+    const resource = new Resource<GitChange[]>(
+      () => this._fetchPrFiles(pr, key),
+      [
+        { kind: 'poll', intervalMs: 60_000, pauseWhenHidden: true, demandGated: true },
+        {
+          kind: 'event',
+          subscribe: (handler) =>
+            reaction(
+              () => [
+                this.gitCheckoutStore.headOid,
+                this.gitCheckoutStore.branchName,
+                this.gitRepositoryStore.branches.map((branch) => branch.oid).join(':'),
+              ],
+              () => handler(),
+              // Each ref refresh yields new arrays; reload only when an id changed.
+              { equals: comparer.structural }
+            ),
+          onEvent: 'reload',
+          debounceMs: 500,
+        },
+      ]
+    );
+    this._prFiles.set(key, { url: pr.url, resource });
+    resource.start();
+    return resource;
   }
 
   /** Allow one more network fetch for a PR whose files could not be loaded, and reload. */
   retryFiles(pr: PullRequest): void {
-    const entry = this._prFiles.get(pr.url);
-    if (!entry) return;
-    entry.fallback.attempted = false;
-    entry.fallback.error = null;
-    entry.resource.invalidate();
+    const key = prFilesKey(pr);
+    this._prFilesFallbacks.delete(key);
+    this._prFiles.get(key)?.resource.invalidate();
   }
 
   async mergePr(id: string, options: PullRequestMergeOptions): Promise<MergeResult> {
@@ -330,9 +336,11 @@ export class PrStore {
     void this._scope.dispose();
     this.details = null;
     for (const entry of this._prFiles.values()) entry.resource.dispose();
+    this._prFiles.clear();
+    this._prFilesFallbacks.clear();
   }
 
-  private async _fetchPrFiles(pr: PullRequest, fallback: PrFilesFallback): Promise<GitChange[]> {
+  private async _fetchPrFiles(pr: PullRequest, key: string): Promise<GitChange[]> {
     const baseRef = commitRef(pr.baseRefOid);
     const headRef = commitRef(pr.headRefOid);
     const range = mergeBaseRange(baseRef, headRef);
@@ -364,32 +372,45 @@ export class PrStore {
     // honest skip instead of a fabricated remote name.
     const baseRemote = this.gitRepositoryStore.baseRemote;
     if (baseRemote === null) return [];
-    if (fallback.attempted) {
-      if (fallback.error !== null) throw new Error(fallback.error);
+    // One automatic network fetch per PR url and commit ids: later reloads only
+    // re-read local git, so a fetch that keeps failing cannot loop.
+    const attempted = this._prFilesFallbacks.get(key);
+    if (attempted) {
+      if (attempted.error !== null) throw new Error(attempted.error);
       return [];
     }
-    fallback.attempted = true;
+    const fallback: PrFilesFallback = { error: null };
+    this._recordFallback(key, fallback);
 
-    const baseFetch = await this.gitRepositoryStore.fetchRemote();
     const prNumber = getPrNumber(pr);
-    // The forge's PR ref lives on the base remote for fork PRs too. Fetch it into a
-    // ref nobody checks out: git refuses to fetch into a checked-out branch, and a
-    // local branch named after the PR head may be the user's own.
-    const prFetch = prNumber
-      ? await this.gitRepositoryStore.fetchRemote(undefined, {
-          refspec: `${prHeadRef(prNumber, pr.provider)}:refs/emdash/pr/${prNumber}/head`,
-          force: true,
-        })
-      : baseFetch;
+    let fetched = await this.gitRepositoryStore.fetchRemote();
+    if (fetched.success && prNumber !== null && prNumber > 0) {
+      // The forge's PR ref lives on the base remote for fork PRs too. Fetch it into a
+      // ref nobody checks out: git refuses to fetch into a checked-out branch, and a
+      // local branch named after the PR head may be the user's own. `+` forces only
+      // that ref; --no-tags keeps the fetch from creating or moving local tags.
+      fetched = await this.gitRepositoryStore.fetchRemote(undefined, {
+        refspec: `+${prHeadRef(prNumber, pr.provider)}:refs/emdash/pr/${prNumber}/head`,
+        noTags: true,
+      });
+    }
 
     const retry = await tryRange();
     if (retry) return retry;
-    if (!prFetch.success) {
+    if (!fetched.success) {
       const kind = pr.provider === 'gitlab' ? 'merge request' : 'pull request';
-      fallback.error = `Could not fetch the ${kind}: ${formatFetchErrorDetail(prFetch.error)}`;
+      fallback.error = `Could not fetch the ${kind}: ${formatFetchErrorDetail(fetched.error)}`;
       throw new Error(fallback.error);
     }
     return [];
+  }
+
+  private _recordFallback(key: string, fallback: PrFilesFallback): void {
+    this._prFilesFallbacks.set(key, fallback);
+    for (const oldest of this._prFilesFallbacks.keys()) {
+      if (this._prFilesFallbacks.size <= MAX_FALLBACK_RECORDS) break;
+      this._prFilesFallbacks.delete(oldest);
+    }
   }
 }
 
