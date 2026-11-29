@@ -133,6 +133,59 @@ describe('TerminalManagerStore session hydration', () => {
     store.dispose();
   });
 
+  it('attaches a terminal shown before the Host created it once the creation finishes', async () => {
+    let finishCreate: () => void = () => {};
+    createTerminal.mockImplementation(
+      (input) =>
+        new Promise((resolve) => {
+          finishCreate = () =>
+            resolve({
+              success: true,
+              data: {
+                terminal: { ...input, shellId: 'system' },
+                key: { workspaceId: 'workspace-1', terminalId: input.id },
+              },
+            });
+        })
+    );
+    // The terminal list has not loaded yet (it would otherwise reconcile the optimistic record).
+    listTerminals.mockReturnValue(new Promise(() => {}));
+    const store = new TerminalManagerStore('project-1', 'task-1');
+
+    const created = store.createDefaultTerminal(undefined, 'terminal-new');
+    const session = store.sessions.get('terminal-new');
+    expect(session).toBeDefined();
+    // The pane shows the new terminal at once and starts connecting its session.
+    const connecting = session!.connect();
+    await Promise.resolve();
+    expect(session!.status).toBe('connecting');
+    expect(frontendConnect).not.toHaveBeenCalled();
+
+    finishCreate();
+    await created;
+    await connecting;
+    expect(session!.status).toBe('ready');
+    // The creation spawned it: no separate hydrate races the create.
+    expect(hydrateTerminal).not.toHaveBeenCalled();
+    expect(frontendConnect).toHaveBeenCalledTimes(1);
+    store.dispose();
+  });
+
+  it('closes the session of a terminal whose creation failed, without attaching it', async () => {
+    createTerminal.mockResolvedValue({ success: false, error: { type: 'spawn-failed' } });
+    listTerminals.mockReturnValue(new Promise(() => {}));
+    const store = new TerminalManagerStore('project-1', 'task-1');
+    const created = store.createDefaultTerminal(undefined, 'terminal-new');
+    const session = store.sessions.get('terminal-new')!;
+    const connecting = session.connect();
+    await expect(created).rejects.toThrow();
+    await connecting.catch(() => {});
+    expect(store.terminals.has('terminal-new')).toBe(false);
+    expect(session.status).toBe('disconnected');
+    expect(frontendConnect).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
   it('uses the cached default shell for optimistic terminals when no shell is specified', async () => {
     getAppSettingValueSnapshot.mockReturnValue({ defaultShell: 'fish' });
     createTerminal.mockResolvedValue({

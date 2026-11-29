@@ -43,6 +43,8 @@ export class TerminalManagerStore implements Disposable {
   // Shallow: TerminalKey values must stay plain objects so they can be
   // structured-cloned when posted over the wire (MobX proxies cannot).
   runtimeKeys = observable.map<string, TerminalRuntimeKey>({}, { deep: false });
+  /** Terminals the Host is still creating, so their sessions attach after the creation. */
+  private readonly creating = new Map<string, Promise<unknown>>();
   private readonly _disposeReaction: () => void;
   private readonly _disposeHostReaction: () => void;
 
@@ -150,7 +152,7 @@ export class TerminalManagerStore implements Disposable {
       this.sessions.set(params.id, this.createSession(optimistic));
     });
 
-    try {
+    const created = (async () => {
       const result = await (await getTerminalsClient()).create(params);
       if (!result.success) throw new Error(terminalErrorMessage(result.error));
       const { terminal, key } = result.data;
@@ -162,6 +164,10 @@ export class TerminalManagerStore implements Disposable {
         this.runtimeKeys.set(params.id, key);
       });
       return terminal;
+    })();
+    this.creating.set(params.id, created);
+    try {
+      return await created;
     } catch (err) {
       runInAction(() => {
         this.sessions.get(params.id)?.destroy();
@@ -169,13 +175,18 @@ export class TerminalManagerStore implements Disposable {
         this.terminals.delete(params.id);
       });
       throw err;
+    } finally {
+      this.creating.delete(params.id);
     }
   }
 
-  async createDefaultTerminal(shell?: TerminalShellId): Promise<Terminal> {
+  /** `id` lets a caller show the new terminal before the Host has created it. */
+  async createDefaultTerminal(
+    shell?: TerminalShellId,
+    id: string = crypto.randomUUID()
+  ): Promise<Terminal> {
     const names = Array.from(this.terminals.values()).map((t) => t.data.name);
     const name = nextTerminalName(names);
-    const id = crypto.randomUUID();
     const params: CreateTerminalParams = {
       id,
       projectId: this.projectId,
@@ -218,6 +229,13 @@ export class TerminalManagerStore implements Disposable {
   }
 
   async hydrateTerminal(terminalId: string): Promise<void> {
+    // A terminal shown while the Host is still creating it attaches once the creation is done; the
+    // creation already spawned it and recorded its runtime key.
+    const creating = this.creating.get(terminalId);
+    if (creating) {
+      await creating;
+      return;
+    }
     const store = this.terminals.get(terminalId);
     if (!store) return;
     if (this.hostAccess?.liveAction.kind === 'disabled') {
