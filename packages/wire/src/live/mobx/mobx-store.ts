@@ -13,6 +13,7 @@ import {
   applyPatchesSafely,
   asContainer,
   assertPatchShape,
+  clonePlainData,
   defineOwn,
   isPlainContainer,
   leafArrayIndex,
@@ -126,8 +127,12 @@ function validateBatch(root: unknown, patches: readonly Patch[]): void {
     const patch = patches[index]!;
     // The last patch's effect is never read, so it needs no overlay entry.
     const record = index < patches.length - 1;
+    // Overlay entries need their own identity: a local producer may insert the same object at
+    // two paths. clonePlainData copies shared references separately. Only values a later patch
+    // can reach are recorded, so a single-patch batch copies nothing.
+    const recorded = () => clonePlainData(patch.value);
     if (patch.path.length === 0) {
-      currentRoot = patch.value;
+      currentRoot = record ? recorded() : patch.value;
       continue;
     }
     const last = patch.path.length - 1;
@@ -142,8 +147,8 @@ function validateBatch(root: unknown, patches: readonly Patch[]): void {
       if (!record) continue;
       const next = arrays.get(parent) ?? parent.slice();
       if (patch.op === 'remove') next.splice(position, 1);
-      else if (patch.op === 'add') next.splice(position, 0, patch.value);
-      else next[position] = patch.value;
+      else if (patch.op === 'add') next.splice(position, 0, recorded());
+      else next[position] = recorded();
       arrays.set(parent, next);
       continue;
     }
@@ -161,7 +166,7 @@ function validateBatch(root: unknown, patches: readonly Patch[]): void {
         : Object.hasOwn(parent, key);
       if (present) overlay.set(key, undefined);
     } else {
-      overlay.set(key, { value: patch.value });
+      overlay.set(key, { value: recorded() });
     }
   }
 }

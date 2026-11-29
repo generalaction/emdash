@@ -356,6 +356,21 @@ describe('createReactiveMobxStore observers', () => {
     }
   });
 
+  it('accepts a batch that inserts one object at two paths and edits under one', () => {
+    const store = createReactiveMobxStore<Record<string, unknown>>();
+    store.reset({});
+    const shared = { list: [1, 2], name: 'x' };
+    store.apply([
+      { op: 'add', path: ['a'], value: shared },
+      { op: 'add', path: ['b'], value: shared },
+      { op: 'remove', path: ['a', 'list', 1] },
+      { op: 'remove', path: ['a', 'name'] },
+      { op: 'replace', path: ['b', 'list', 1], value: 3 },
+      { op: 'replace', path: ['b', 'name'], value: 'y' },
+    ]);
+    expect(store.serialize()).toEqual({ a: { list: [1] }, b: { list: [1, 3], name: 'y' } });
+  });
+
   it('serializes non-plain values as they are, as toJS does', () => {
     const store = createReactiveMobxStore<Record<string, unknown>>();
     const when = new Date(5);
