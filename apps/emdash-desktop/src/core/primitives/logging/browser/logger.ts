@@ -2,7 +2,10 @@ import {
   isLevelEnabled,
   prepareFields,
   resolveLogLevel,
+  setRootLogger,
+  type LogFields,
   type LogLevel,
+  type Logger,
 } from '@emdash/shared/logger';
 import type { ContractClient } from '@emdash/wire/rpc';
 import { loggingDomain, loggingWireContract } from '@core/primitives/logging/api/wire-contract';
@@ -43,3 +46,27 @@ export const log = {
   warn: (...input: unknown[]) => emit('warn', input),
   error: (...input: unknown[]) => emit('error', input),
 };
+
+/** Strict `Logger` over the renderer sink, so shared-package code can log in the renderer. */
+export function createRendererLogger(bindings: LogFields = {}): Logger {
+  const write = (target: LogLevel, message: string, fields?: LogFields) => {
+    const merged = { ...bindings, ...fields };
+    emit(target, Object.keys(merged).length > 0 ? [message, merged] : [message]);
+  };
+  return {
+    level,
+    debug: (message, fields) => write('debug', message, fields),
+    info: (message, fields) => write('info', message, fields),
+    warn: (message, fields) => write('warn', message, fields),
+    error: (message, fields) => write('error', message, fields),
+    child: (childBindings) => createRendererLogger({ ...bindings, ...childBindings }),
+  };
+}
+
+/**
+ * Routes the ambient `log` from `@emdash/shared/logger` (used by Wire replicas and live models)
+ * to the renderer sink; without it that log is a no-op in the renderer.
+ */
+export function installRendererRootLogger(): void {
+  setRootLogger(createRendererLogger());
+}
