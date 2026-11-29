@@ -1148,8 +1148,276 @@ type RuntimeInternals = {
   configs: Map<string, unknown>;
   generations: Map<string, unknown>;
   unexpectedRespawns: Map<string, unknown>;
+  evictions: Map<string, unknown>;
+  queuedLaunches: Map<string, unknown>;
+  promptSpills: Map<string, unknown>;
   registry: { get(key: string): unknown };
 };
+
+describe('TuiAgentsRuntime launches racing an eviction', () => {
+  function channel(nonce: string) {
+    return {
+      mode: 'effective-account' as const,
+      channel: { port: 4000, nonce },
+      hosts: ['github.com'],
+    };
+  }
+
+  /** Holds the first spawn open until `release` resolves; later spawns resolve at once. */
+  function holdFirstSpawn(spawner: FakePtySpawner) {
+    const release = deferred<void>();
+    const entered = deferred<void>();
+    const original = spawner.spawn.bind(spawner);
+    let calls = 0;
+    (spawner as PtySpawner).spawn = async (spec) => {
+      calls += 1;
+      if (calls > 1) return original(spec);
+      entered.resolve();
+      await release.promise;
+      return original(spec);
+    };
+    return { release, entered };
+  }
+
+  it('keeps a restart alive when the eviction it queued behind is still in a slow tmux step', async () => {
+    const evictInTmux = deferred<void>();
+    const releaseTmux = deferred<void>();
+    const released: string[] = [];
+    let blockListSessions = false;
+    const { runtime, spawner } = createRuntime({
+      exec: {
+        exec: vi.fn(async (_cmd: string, args?: string[]) => {
+          if (args?.[0] === 'list-sessions' && blockListSessions) {
+            blockListSessions = false;
+            evictInTmux.resolve();
+            await releaseTmux.promise;
+          }
+          return { stdout: '', stderr: '' };
+        }),
+      },
+      releaseGitCredentialChannel: async (nonce) => {
+        released.push(nonce);
+      },
+    });
+    const spawnA = holdFirstSpawn(spawner);
+    const tmux = { identity: 'proj:task:conversation-1' };
+
+    const startA = runtime.startSession(startInput({ tmux, gitCredentials: channel('cred-A') }));
+    await spawnA.entered.promise;
+    blockListSessions = true;
+    const evictA = runtime.deleteSession('conversation-1');
+    await evictInTmux.promise;
+    const startB = runtime.startSession(startInput({ tmux, gitCredentials: channel('cred-B') }));
+
+    spawnA.release.resolve();
+    expect((await startA).success).toBe(false);
+    releaseTmux.resolve();
+    await evictA;
+    await expect(startB).resolves.toEqual(ok({ outcome: 'started' }));
+
+    const procB = spawner.processes[1]!;
+    expect(
+      peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
+    ).toMatchObject({ status: 'running', pid: procB.getPid() });
+    expect(spawner.processes[0]!.killCount).toBe(1);
+    expect(procB.killCount).toBe(0);
+    expect(released).toEqual(['cred-A']);
+    await runtime.dispose();
+  });
+
+  it('keeps a restart alive when the eviction it queued behind is still removing a prompt spill', async () => {
+    const cleanupStarted = deferred<void>();
+    const finishCleanup = deferred<void>();
+    const cleanups: string[] = [];
+    let spills = 0;
+    const released: string[] = [];
+    const { runtime, spawner } = createRuntime({
+      spillPrompt: async (prompt) => {
+        const id = `spill-${++spills}`;
+        return {
+          spilled: true,
+          prompt: `${prompt} (${id})`,
+          cleanup: async () => {
+            cleanups.push(id);
+            if (id === 'spill-1') {
+              cleanupStarted.resolve();
+              await finishCleanup.promise;
+            }
+          },
+        };
+      },
+      releaseGitCredentialChannel: async (nonce) => {
+        released.push(nonce);
+      },
+    });
+    const spawnA = holdFirstSpawn(spawner);
+
+    const startA = runtime.startSession(startInput({ gitCredentials: channel('cred-A') }));
+    await spawnA.entered.promise;
+    const evictA = runtime.killSession('conversation-1');
+    await cleanupStarted.promise;
+    const startB = runtime.startSession(startInput({ gitCredentials: channel('cred-B') }));
+    spawnA.release.resolve();
+    expect((await startA).success).toBe(false);
+    finishCleanup.resolve();
+    await evictA;
+    await expect(startB).resolves.toEqual(ok({ outcome: 'started' }));
+
+    expect(
+      peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
+    ).toMatchObject({ status: 'running' });
+    expect(spawner.processes[1]!.killCount).toBe(0);
+    expect(cleanups).toEqual(['spill-1']);
+    expect(released).toEqual(['cred-A']);
+    await runtime.dispose();
+    expect(cleanups).toEqual(['spill-1', 'spill-2']);
+  });
+
+  it('leaves no record when a spawn rejects after its session was deleted', async () => {
+    const { runtime, spawner } = createRuntime();
+    const spawnA = holdFirstSpawn(spawner);
+    spawner.failWith = new Error('worktree removed');
+
+    const startA = runtime.startSession(startInput());
+    await spawnA.entered.promise;
+    await runtime.deleteSession('conversation-1');
+    spawnA.release.resolve();
+
+    expect(await startA).toMatchObject({ success: false });
+    expect(peek(runtime.sessionsLiveModel.get(undefined)!.states.list)).toEqual({});
+    expectNoSessionResidue('conversation-1', leakContainers(runtime));
+    await runtime.dispose();
+  });
+
+  it.each(['buildPromptCommand', 'spawnSpec'] as const)(
+    'releases the prompt spill and channel once when %s throws',
+    async (failing) => {
+      const cleanups: string[] = [];
+      const released: string[] = [];
+      const { runtime, agentHost } = createRuntime({
+        spillPrompt: async (prompt) => ({
+          spilled: true,
+          prompt,
+          cleanup: async () => {
+            cleanups.push('spill');
+          },
+        }),
+        releaseGitCredentialChannel: async (nonce) => {
+          released.push(nonce);
+        },
+      });
+      if (failing === 'buildPromptCommand') {
+        vi.mocked(agentHost.buildPromptCommand).mockRejectedValueOnce(new Error('plugin crashed'));
+      } else {
+        runtime['spawnSpec'] = () => Promise.reject(new Error('no shell'));
+      }
+
+      const result = await runtime.startSession(startInput({ gitCredentials: channel('cred-A') }));
+
+      expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
+      expect(cleanups).toEqual(['spill']);
+      expect(released).toEqual(['cred-A']);
+      expect(
+        peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
+      ).toMatchObject({ status: 'exited' });
+      await runtime.dispose();
+      expect(cleanups).toEqual(['spill']);
+      expect(released).toEqual(['cred-A']);
+    }
+  );
+
+  it('does not end a session again when its fallback relaunch is cancelled by a delete', async () => {
+    const reports = createRecordingConversationLifecycleReporter();
+    const intents = createMemorySessionIntentStore();
+    const { runtime, spawner, agentHost } = createRuntime({
+      conversationReports: reports,
+      intents,
+    });
+    await runtime.resumeSession(startInput({ sessionId: 'provider-session' }));
+    const command = deferred<void>();
+    const entered = deferred<void>();
+    vi.mocked(agentHost.buildPromptCommand).mockImplementationOnce(async () => {
+      entered.resolve();
+      await command.promise;
+      return ok({ command: 'agent', args: ['run'], env: {} });
+    });
+
+    // Exits inside the resume window: the runtime relaunches fresh in the background.
+    spawner.processes[0]!.emitExit({ exitCode: 0, signal: null });
+    await entered.promise;
+    await runtime.deleteSession('conversation-1');
+    const endedAfterDelete = [...reports.ended];
+    command.resolve();
+    // The relaunch holds the launch mutex until it settles.
+    await runtime['launchMutex'].runExclusive('conversation-1', async () => undefined);
+    await runtime.dispose();
+
+    expect(endedAfterDelete).toEqual(['conversation-1']);
+    expect(reports.ended).toEqual(['conversation-1']);
+    const listed = await intents.list();
+    expect(listed.success && listed.data).toEqual([]);
+    expect(spawner.processes).toHaveLength(1);
+  });
+
+  it('ignores output from a replaced process while its fallback relaunch is starting', async () => {
+    const clock = createManualClock();
+    const reports = createRecordingConversationLifecycleReporter();
+    const { runtime, spawner, agentHost } = createRuntime({ clock, conversationReports: reports });
+    await runtime.resumeSession(startInput({ sessionId: 'provider-session' }));
+    const command = deferred<void>();
+    const entered = deferred<void>();
+    vi.mocked(agentHost.buildPromptCommand).mockImplementationOnce(async () => {
+      entered.resolve();
+      await command.promise;
+      return ok({ command: 'agent', args: ['run'], env: {} });
+    });
+    const resumed = spawner.processes[0]!;
+    resumed.emitExit({ exitCode: 0, signal: null });
+    await entered.promise;
+    const before = runtime['lifecycle'].activity('conversation-1').lastOutputAt;
+    const activitiesBefore = reports.activities.length;
+
+    // node-pty can deliver data after exit; the relaunch has claimed a newer generation.
+    await clock.advanceBy(1_000);
+    resumed.emitData('late output from the replaced process');
+
+    expect(runtime['lifecycle'].activity('conversation-1').lastOutputAt).toBe(before);
+    expect(reports.activities).toHaveLength(activitiesBefore);
+    command.resolve();
+    await runtime.dispose();
+  });
+
+  it('drops output callbacks from a process whose generation was replaced', async () => {
+    const clock = createManualClock();
+    const reports = createRecordingConversationLifecycleReporter();
+    const { runtime } = createRuntime({ clock, conversationReports: reports });
+    const create = vi.spyOn(runtime['registry'], 'create');
+    await runtime.startSession(startInput());
+    const callbacks = create.mock.calls[0]![2]!;
+    await runtime.stopSession('conversation-1');
+    const before = runtime['lifecycle'].activity('conversation-1').lastOutputAt;
+    const activities = reports.activities.length;
+
+    // The registry drops events of a disposed session; the runtime must not rely on it.
+    await clock.advanceBy(1_000);
+    callbacks.onData?.('late output');
+
+    expect(runtime['lifecycle'].activity('conversation-1').lastOutputAt).toBe(before);
+    expect(reports.activities).toHaveLength(activities);
+    await runtime.dispose();
+  });
+
+  it('never gives a restarted key a generation an earlier launch held', async () => {
+    const { runtime } = createRuntime();
+    await runtime.startSession(startInput());
+    const first = runtime['generations'].get('conversation-1');
+    await runtime.deleteSession('conversation-1');
+    await runtime.startSession(startInput());
+
+    expect(runtime['generations'].get('conversation-1')).not.toBe(first);
+    await runtime.dispose();
+  });
+});
 
 /** Reflects over the runtime's per-key maps so the shared leak check can see them. */
 function leakContainers(runtime: TuiAgentsRuntime): LeakCheckContainer[] {
@@ -1161,6 +1429,9 @@ function leakContainers(runtime: TuiAgentsRuntime): LeakCheckContainer[] {
     mapContainer('configs', internals.configs),
     mapContainer('generations', internals.generations),
     mapContainer('unexpectedRespawns', internals.unexpectedRespawns),
+    mapContainer('evictions', internals.evictions),
+    mapContainer('queuedLaunches', internals.queuedLaunches),
+    mapContainer('promptSpills', internals.promptSpills),
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },
     {
       name: 'sessionsList',

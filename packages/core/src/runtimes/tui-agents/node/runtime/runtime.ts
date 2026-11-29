@@ -62,12 +62,18 @@ import {
   type ConversationSessionLifecycle,
   type SessionSnapshotJudgment,
 } from '#services/session-lifecycle/api';
+import type { EvictOptions } from '#services/session-lifecycle/api';
 import { createSessionLifecycle } from '#services/session-lifecycle/node';
 import { TuiAgentStates } from './agent-state';
 import { spillLargePrompt, type PromptSpillResult } from './prompt-spill';
 import type { TuiAgentsRuntimeDeps, TuiSessionConfig } from './types';
 
 const RESUME_FALLBACK_WINDOW_MS = 3_000;
+
+/** A start or resume waiting for its key's launch mutex; a later delete or stop cancels it. */
+interface QueuedLaunch {
+  cancelled: boolean;
+}
 const RESPAWN_DELAY_MS = 500;
 const MAX_UNEXPECTED_RESPAWNS = 1;
 const BUSY_OUTPUT_WINDOW_MS = 60_000;
@@ -94,6 +100,12 @@ export class TuiAgentsRuntime {
   private readonly logs = new Map<string, RetainedOutput>();
   private readonly configs = new Map<string, TuiSessionConfig>();
   private readonly generations = new Map<string, number>();
+  /** Evictions still running their steps, by key. */
+  private readonly evictions = new Map<string, Promise<void>>();
+  /** Keys whose launch has claimed a generation and not yet finished. */
+  private readonly launching = new Set<string>();
+  /** Starts and resumes waiting for the key's launch mutex. */
+  private readonly queuedLaunches = new Map<string, Set<QueuedLaunch>>();
   // Never reset, so a restarted key can never reuse a number an older spawn still holds.
   private lastGeneration = 0;
   readonly sessionsLiveModel: TuiSessionsLiveModel;
@@ -316,26 +328,37 @@ export class TuiAgentsRuntime {
     const provider = this.resolveProvider(input.providerId);
     if (!provider.success) return err(provider.error);
 
-    return this.launchMutex.runExclusive(input.conversationId, async () => {
+    const ticket = this.queueLaunch(input.conversationId);
+    return this.runLaunch(input.conversationId, async () => {
+      await this.settleEvictions(input.conversationId);
+      if (this.dequeueLaunch(input.conversationId, ticket)) {
+        return this.cancelledSpawn(input.conversationId);
+      }
       const active = this.sessions.get(input.conversationId);
       if (active?.pty) return ok({ outcome: 'attached' });
 
-      const preparedInput = await this.preparePromptInput(input);
+      // Claim before the first await so an eviction from here on cancels this start.
+      const generation = this.claimGeneration(input.conversationId);
+      const preparedInput = await this.preparePromptInput(input, generation);
+      if (!this.isCurrentGeneration(input.conversationId, generation)) {
+        return this.cancelledSpawn(input.conversationId);
+      }
       const config: TuiSessionConfig = { input: preparedInput, intent: 'fresh' };
       this.configs.set(input.conversationId, config);
       await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
+      if (!this.isCurrentGeneration(input.conversationId, generation)) {
+        return this.cancelledSpawn(input.conversationId);
+      }
       this.lifecycle.recordInput(input.conversationId);
       this.unexpectedRespawns.delete(input.conversationId);
 
-      const generation = this.bumpGeneration(input.conversationId);
       const result = await this.spawnInto(
         this.sessionFor(input.conversationId),
         config,
         generation
       );
       if (!result.success) {
-        await this.cleanupPromptSpill(input.conversationId);
-        await this.gitCredentialChannels.release(input.conversationId);
+        await this.abandonLaunch(input.conversationId, generation);
         return result;
       }
 
@@ -358,12 +381,23 @@ export class TuiAgentsRuntime {
     const provider = this.resolveProvider(input.providerId);
     if (!provider.success) return err(provider.error);
 
-    return this.launchMutex.runExclusive(input.conversationId, async () => {
+    const ticket = this.queueLaunch(input.conversationId);
+    return this.runLaunch(input.conversationId, async () => {
+      await this.settleEvictions(input.conversationId);
+      if (this.dequeueLaunch(input.conversationId, ticket)) {
+        return this.cancelledSpawn(input.conversationId);
+      }
       const active = this.sessions.get(input.conversationId);
       if (active?.pty) return ok({ outcome: 'attached' });
 
+      // Claim before the first await so an eviction from here on cancels this resume.
+      const generation = this.claimGeneration(input.conversationId);
       const intent = input.sessionId ? 'resume' : 'fresh';
-      const preparedInput = intent === 'fresh' ? await this.preparePromptInput(input) : input;
+      const preparedInput =
+        intent === 'fresh' ? await this.preparePromptInput(input, generation) : input;
+      if (!this.isCurrentGeneration(input.conversationId, generation)) {
+        return this.cancelledSpawn(input.conversationId);
+      }
       const config: TuiSessionConfig = {
         input: preparedInput,
         intent,
@@ -371,6 +405,9 @@ export class TuiAgentsRuntime {
       };
       this.configs.set(input.conversationId, config);
       await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
+      if (!this.isCurrentGeneration(input.conversationId, generation)) {
+        return this.cancelledSpawn(input.conversationId);
+      }
       this.lifecycle.recordInput(input.conversationId);
       this.unexpectedRespawns.delete(input.conversationId);
       this.setResumeState(input.conversationId, {
@@ -379,15 +416,13 @@ export class TuiAgentsRuntime {
         reason: input.sessionId ? undefined : 'missing-provider-session-id',
       });
 
-      const generation = this.bumpGeneration(input.conversationId);
       const result = await this.spawnInto(
         this.sessionFor(input.conversationId),
         config,
         generation
       );
       if (!result.success) {
-        await this.cleanupPromptSpill(input.conversationId);
-        await this.gitCredentialChannels.release(input.conversationId);
+        await this.abandonLaunch(input.conversationId, generation);
         return result;
       }
 
@@ -396,6 +431,7 @@ export class TuiAgentsRuntime {
   }
 
   async stopSession(conversationId: string): Promise<Result<void, TuiSessionControlError>> {
+    this.cancelQueuedLaunches(conversationId);
     this.bumpGeneration(conversationId);
     const config = this.configs.get(conversationId);
     if (config) this.configs.set(conversationId, { ...config, intent: 'stopped' });
@@ -406,16 +442,20 @@ export class TuiAgentsRuntime {
     if (active) active.pty = null;
     this.markExited(conversationId, null);
     this.agentStates.resetToIdle(conversationId);
-    await this.gitCredentialChannels.release(conversationId);
+    // Release what this session owns before awaiting anything: a start queued behind the
+    // stop may claim the key as soon as this yields.
+    const releasing = this.gitCredentialChannels.release(conversationId);
+    const cleaning = this.cleanupPromptSpill(conversationId);
     // Suspend-but-retain: scrollback, config tombstone, and list entry survive;
     // the stopped config keeps the key sweep-inert (snapshot returns null).
     this.lifecycle.end(conversationId, 'user');
-    await this.cleanupPromptSpill(conversationId);
+    await Promise.all([releasing, cleaning]);
     return ok(undefined);
   }
 
   async deleteSession(conversationId: string): Promise<Result<void, TuiSessionControlError>> {
-    await this.lifecycle.evict(conversationId, { cause: 'user', intent: 'remove' });
+    this.cancelQueuedLaunches(conversationId);
+    await this.evict(conversationId, { cause: 'user', intent: 'remove' });
     return ok(undefined);
   }
 
@@ -423,14 +463,20 @@ export class TuiAgentsRuntime {
     conversationId: string,
     cause: string
   ): Promise<Result<void, TuiSessionControlError>> {
+    // An idle sweep must not cancel a start the user just asked for; other deactivations
+    // (workspace teardown) win over starts queued before them.
+    if (cause !== 'idle') this.cancelQueuedLaunches(conversationId);
     const config = this.configs.get(conversationId);
-    if (!config || config.intent === 'stopped') return ok(undefined);
-    await this.lifecycle.evict(conversationId, { cause, intent: 'suspend' });
+    // A launch in flight is evicted even before it has replaced a stopped or missing config.
+    const inactive = !config || config.intent === 'stopped';
+    if (inactive && !this.launching.has(conversationId)) return ok(undefined);
+    await this.evict(conversationId, { cause, intent: 'suspend' });
     return ok(undefined);
   }
 
   async killSession(conversationId: string): Promise<Result<void, TuiSessionControlError>> {
-    await this.lifecycle.evict(conversationId, { cause: 'user', intent: 'remove' });
+    this.cancelQueuedLaunches(conversationId);
+    await this.evict(conversationId, { cause: 'user', intent: 'remove' });
     return ok(undefined);
   }
 
@@ -534,6 +580,41 @@ export class TuiAgentsRuntime {
       startedAt,
     });
 
+    try {
+      return await this.launchPty(session, config, generation, {
+        provider,
+        isResuming,
+        resumeState,
+        startedAt,
+      });
+    } catch (error) {
+      // Building the command, trusting the workspace, preparing hooks or the spawn spec
+      // threw: fail the start like a spawn failure so its spill and channel are released.
+      if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
+        return this.cancelledSpawn(config.input.conversationId);
+      }
+      const message = String(error);
+      this.markSpawnFailed(config, resumeState, startedAt, message);
+      return err({ type: 'spawn-failed', conversationId: config.input.conversationId, message });
+    }
+  }
+
+  private async launchPty(
+    session: TuiAgentSession,
+    config: TuiSessionConfig,
+    generation: number,
+    {
+      provider,
+      isResuming,
+      resumeState,
+      startedAt,
+    }: {
+      provider: ResolvedTuiProvider;
+      isResuming: boolean;
+      resumeState: TuiSessionState['resume'];
+      startedAt: number;
+    }
+  ): Promise<Result<void, TuiStartError>> {
     const commandResult = await this.deps.agentHost.buildPromptCommand(config.input.providerId, {
       extraArgs: config.input.extraArgs,
       autoApprove: config.input.autoApprove ?? false,
@@ -670,6 +751,11 @@ export class TuiAgentsRuntime {
         }
       );
     } catch (error) {
+      // Cancelled while spawning (the registry also refuses a create disposed meanwhile):
+      // the session was evicted or replaced, so leave no failed record behind.
+      if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
+        return this.cancelledSpawn(config.input.conversationId);
+      }
       const message = String(error);
       this.markSpawnFailed(config, resumeState, startedAt, message);
       return err({ type: 'spawn-failed', conversationId: config.input.conversationId, message });
@@ -736,7 +822,10 @@ export class TuiAgentsRuntime {
     };
   }
 
-  private async preparePromptInput(input: TuiAgentStartInput): Promise<TuiAgentStartInput> {
+  private async preparePromptInput(
+    input: TuiAgentStartInput,
+    generation: number
+  ): Promise<TuiAgentStartInput> {
     if (!input.initialPrompt) return input;
     await this.cleanupPromptSpill(input.conversationId);
     const spill = await (
@@ -751,7 +840,14 @@ export class TuiAgentsRuntime {
             }),
         }))
     )(input.initialPrompt);
-    if (spill.spilled) this.promptSpills.set(input.conversationId, spill);
+    if (spill.spilled) {
+      if (!this.isCurrentGeneration(input.conversationId, generation)) {
+        // Evicted while spilling: the eviction could not see this file, so remove it here.
+        await this.removePromptSpill(input.conversationId, spill);
+        return input;
+      }
+      this.promptSpills.set(input.conversationId, spill);
+    }
     return spill.prompt === input.initialPrompt ? input : { ...input, initialPrompt: spill.prompt };
   }
 
@@ -759,6 +855,10 @@ export class TuiAgentsRuntime {
     const spill = this.promptSpills.get(conversationId);
     if (!spill) return;
     this.promptSpills.delete(conversationId);
+    await this.removePromptSpill(conversationId, spill);
+  }
+
+  private async removePromptSpill(conversationId: string, spill: PromptSpillResult): Promise<void> {
     try {
       await spill.cleanup();
     } catch (error) {
@@ -778,6 +878,86 @@ export class TuiAgentsRuntime {
     return session;
   }
 
+  /**
+   * Runs an eviction and records it until it has finished, so a launch for the key waits
+   * for it: eviction runs asynchronous steps (tmux, prompt spill, credential channel) and
+   * must not reach state a launch claimed after it started.
+   */
+  private evict(conversationId: string, opts: EvictOptions): Promise<void> {
+    const pending = this.evictions.get(conversationId);
+    if (pending) return pending;
+    const run = this.lifecycle.evict(conversationId, opts).finally(() => {
+      if (this.evictions.get(conversationId) === run) this.evictions.delete(conversationId);
+    });
+    this.evictions.set(conversationId, run);
+    return run;
+  }
+
+  /** Runs a launch under the key's mutex; `launching` marks it from its claim to its end. */
+  private runLaunch<T>(conversationId: string, launch: () => Promise<T>): Promise<T> {
+    return this.launchMutex.runExclusive(conversationId, async () => {
+      try {
+        return await launch();
+      } finally {
+        this.launching.delete(conversationId);
+      }
+    });
+  }
+
+  /** Records a start or resume as it queues for the key's launch mutex. */
+  private queueLaunch(conversationId: string): QueuedLaunch {
+    const ticket: QueuedLaunch = { cancelled: false };
+    let queued = this.queuedLaunches.get(conversationId);
+    if (!queued) {
+      queued = new Set();
+      this.queuedLaunches.set(conversationId, queued);
+    }
+    queued.add(ticket);
+    return ticket;
+  }
+
+  /** Takes a launch off the queue as it runs; returns whether it was cancelled while queued. */
+  private dequeueLaunch(conversationId: string, ticket: QueuedLaunch): boolean {
+    const queued = this.queuedLaunches.get(conversationId);
+    queued?.delete(ticket);
+    if (queued?.size === 0) this.queuedLaunches.delete(conversationId);
+    return ticket.cancelled;
+  }
+
+  /** A delete, kill, stop or deactivation wins over starts issued before it. */
+  private cancelQueuedLaunches(conversationId: string): void {
+    const queued = this.queuedLaunches.get(conversationId);
+    if (!queued) return;
+    for (const ticket of queued) ticket.cancelled = true;
+    this.queuedLaunches.delete(conversationId);
+  }
+
+  /** Waits until no eviction of the key is running; the caller claims the key right after. */
+  private async settleEvictions(conversationId: string): Promise<void> {
+    for (let pending = this.evictions.get(conversationId); pending;) {
+      await pending;
+      pending = this.evictions.get(conversationId);
+    }
+  }
+
+  /** Releases what a launch that did not start holds, unless an eviction or stop already did. */
+  private async abandonLaunch(conversationId: string, generation: number): Promise<void> {
+    if (!this.isCurrentGeneration(conversationId, generation)) return;
+    await this.cleanupPromptSpill(conversationId);
+    await this.gitCredentialChannels.release(conversationId);
+  }
+
+  /**
+   * Claims the key for a launch. The process it replaces has exited (a live one would have
+   * been attached to); dispose it now so its late output cannot reach the new launch.
+   */
+  private claimGeneration(conversationId: string): number {
+    this.launching.add(conversationId);
+    const generation = this.bumpGeneration(conversationId);
+    if (this.registry.get(conversationId)) this.registry.dispose(conversationId);
+    return generation;
+  }
+
   private bumpGeneration(conversationId: string): number {
     const next = ++this.lastGeneration;
     this.generations.set(conversationId, next);
@@ -788,7 +968,7 @@ export class TuiAgentsRuntime {
     return this.generations.get(conversationId) === generation;
   }
 
-  private cancelledSpawn(conversationId: string): Result<void, TuiStartError> {
+  private cancelledSpawn<T = void>(conversationId: string): Result<T, TuiStartError> {
     return err({
       type: 'spawn-failed',
       conversationId,
@@ -822,14 +1002,18 @@ export class TuiAgentsRuntime {
   }
 
   private async launchCurrentConfig(conversationId: string): Promise<void> {
-    await this.launchMutex.runExclusive(conversationId, async () => {
+    await this.runLaunch(conversationId, async () => {
+      await this.settleEvictions(conversationId);
       const session = this.sessions.get(conversationId);
       const config = this.configs.get(conversationId);
       if (!session || session.pty || !config || config.intent === 'stopped') return;
 
-      const generation = this.bumpGeneration(conversationId);
+      const generation = this.claimGeneration(conversationId);
       const result = await this.spawnInto(session, config, generation);
       if (result.success) return;
+      // Cancelled by an eviction or stop, which already ended the session and released
+      // what it held; ending it again would report a second end and re-suspend its intent.
+      if (!this.isCurrentGeneration(conversationId, generation)) return;
 
       await this.cleanupPromptSpill(conversationId);
       await this.gitCredentialChannels.release(conversationId);
