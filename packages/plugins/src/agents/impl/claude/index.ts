@@ -160,9 +160,6 @@ export const provider = registerPluginBehavior(plugin, {
     },
     enrich: enrichClaudeUpdate,
     forgetSession: forgetAgentTitles,
-    // The adapter reports background agents as ACP subagents (child sessions with
-    // `subagent_update` state) only when the client declares this capability.
-    clientCapabilities: { subagents: {} },
   },
   auth: {
     checkStatus: claudeAuthStatus,

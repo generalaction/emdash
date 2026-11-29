@@ -73,7 +73,10 @@ export type AcpClientFactory = (agent: AcpAgentApi) => Client;
  * Client capabilities a provider may add to the shared `initialize` handshake.
  * The shared fields (`fs`, `terminal`, `session`) stay runtime-owned.
  */
-export type AcpExtraClientCapabilities = Omit<ClientCapabilities, 'fs' | 'terminal' | 'session'>;
+export type AcpExtraClientCapabilities = Omit<
+  ClientCapabilities,
+  'fs' | 'terminal' | 'session' | 'subagents'
+>;
 
 export interface IAcpBehavior {
   /**
@@ -108,7 +111,7 @@ export interface IAcpBehavior {
   /**
    * Extra client capabilities this provider's adapter receives in `initialize`.
    * They are merged under the shared handshake, so a provider can add a capability
-   * (for example `subagents`) but never change the runtime-owned fields.
+   * but never change the runtime-owned fields.
    * Omit to send exactly the shared handshake.
    */
   clientCapabilities?: AcpExtraClientCapabilities;

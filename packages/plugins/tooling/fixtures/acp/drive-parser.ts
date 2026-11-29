@@ -101,6 +101,7 @@ export function driveParser(
       }
       case 'session_update': {
         const ev = entry.event as RecordedSessionUpdate;
+        if (ev.sessionId !== meta.sessionId) break;
         parser.push(ev.update as SessionUpdate);
         break;
       }
