@@ -71,6 +71,7 @@ export type WorkspaceConfigState = {
    * picked one. Surfaces use it to explain why submission is blocked.
    */
   missingBranch: boolean;
+  missingPushRemote: boolean;
   /**
    * When the user picks "Checkout branch" in the new-worktree preset and the
    * chosen branch is already checked out in another worktree, this holds the
@@ -250,11 +251,15 @@ export function useWorkspaceConfig(opts: {
 
   // ── Inner hooks ──────────────────────────────────────────────────────────
 
+  const repo = projectId ? getGitRepositoryStore(projectId) : undefined;
+  const baseRemote = repo?.baseRemote?.name ?? null;
+  const pushRemote = repo?.pushRemote?.name ?? null;
   const branchSelection = useBranchSelection(
     projectId,
     defaultBranch,
     currentBranch,
     isUnborn,
+    pushRemote !== null,
     initial?.branchSelection,
     createBranchAndWorktreeDefault
   );
@@ -324,9 +329,6 @@ export function useWorkspaceConfig(opts: {
     // an empty branch name hides the preview instead of promising a nameless branch.
     const git = resolvedConfig.git;
     if (resolvedConfig.workspace.kind === 'repository-instance' || git.kind === 'none') return [];
-    const repo = projectId ? getGitRepositoryStore(projectId) : undefined;
-    const baseRemote = repo?.baseRemote?.name ?? null;
-    const pushRemote = repo?.pushRemote?.name ?? null;
     let plan;
     try {
       plan = compileWorktreeGitPlan(git, { baseRemote, pushRemote });
@@ -338,7 +340,7 @@ export function useWorkspaceConfig(opts: {
     }
     if (plan.branch.trim() === '') return [];
     return describeWorktreeGitPlan(plan, { preservePatterns: preservePatterns ?? [] });
-  }, [resolvedConfig, projectId, preservePatterns]);
+  }, [resolvedConfig, baseRemote, pushRemote, preservePatterns]);
 
   // ── Branch conflict ───────────────────────────────────────────────────────
 
@@ -370,6 +372,11 @@ export function useWorkspaceConfig(opts: {
   // ── Validity ─────────────────────────────────────────────────────────────
 
   const missingBranch = presetId === 'new-worktree' && branchSelection.selectedBranch === undefined;
+  const git = resolvedConfig.git;
+  const missingPushRemote =
+    pushRemote === null &&
+    (git.kind === 'create-branch' || (git.kind === 'pr-branch' && git.taskBranch !== undefined)) &&
+    git.pushBranch === true;
 
   const isValid = useMemo((): boolean => {
     if (mode === 'existing') {
@@ -428,6 +435,7 @@ export function useWorkspaceConfig(opts: {
     setupSteps,
     isValid,
     missingBranch,
+    missingPushRemote,
     branchConflict,
   };
 }

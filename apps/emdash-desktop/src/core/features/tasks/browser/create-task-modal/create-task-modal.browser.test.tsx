@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   select: vi.fn(),
   list: vi.fn(),
   missingBranch: false,
+  missingPushRemote: false,
+  canCreate: false,
 }));
 const repositoryUrl = 'https://gitlab.com/group/nested/repo';
 const mr = {
@@ -61,7 +63,10 @@ vi.mock('./use-create-task-state', async () => {
       const [linkedType, setLinkedType] = useState<string | null>(null);
       const [linkedPR, setLinkedPR] = useState(null);
       return {
-        workspaceConfig: { missingBranch: mocks.missingBranch },
+        workspaceConfig: {
+          missingBranch: mocks.missingBranch,
+          missingPushRemote: mocks.missingPushRemote,
+        },
         linkedType,
         setLinkedType,
         linkedPR,
@@ -74,7 +79,7 @@ vi.mock('./use-create-task-state', async () => {
   };
 });
 vi.mock('./use-create-task-callback', () => ({
-  useCreateTaskCallback: () => ({ canCreate: false }),
+  useCreateTaskCallback: () => ({ canCreate: mocks.canCreate }),
 }));
 vi.mock('./task-name-field', () => ({ TaskNameField: () => null }));
 vi.mock('./issue-combobox-field', () => ({ IssueComboboxField: () => null }));
@@ -154,6 +159,8 @@ beforeEach(() => {
   mocks.provider = 'gitlab';
   mocks.supported = true;
   mocks.missingBranch = false;
+  mocks.missingPushRemote = false;
+  mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -220,6 +227,16 @@ it('explains a Create blocked on an unresolved base branch', async () => {
   await expect
     .element(create)
     .toHaveAccessibleName('Create. Select a branch in Workspace Settings.');
+});
+it('explains a Create blocked by a missing push remote', async () => {
+  mocks.missingPushRemote = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(create)
+    .toHaveAccessibleName('Create. Add a Git remote or turn off publishing in Workspace Settings.');
 });
 it('leaves Create without a reason when a branch is selected', async () => {
   await render();

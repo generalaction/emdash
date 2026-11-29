@@ -169,6 +169,59 @@ describe('useWorkspaceConfig branch selection', () => {
     });
   }
 
+  it('creates the default worktree locally when the repository has no push remote', async () => {
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe(undefined);
+
+    expect(latestState?.isValid).toBe(true);
+    expect(latestState?.resolvedConfig.git).toEqual({
+      kind: 'create-branch',
+      branchName: 'generated-task-branch',
+      fromBranch: { type: 'local', branch: 'main' },
+      pushBranch: false,
+    });
+    expect(latestState?.setupSteps.map((step) => step.id)).toEqual([
+      'create-worktree',
+      'copy-artifacts',
+    ]);
+  });
+
+  it('updates the push default when a remote becomes available and respects the user preference', async () => {
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe(undefined);
+    expect(latestState?.branchSelection.pushBranch).toBe(false);
+
+    const remote = { name: 'origin', url: 'https://github.com/acme/repo.git' };
+    repositoryStoreMock.current = { baseRemote: remote, pushRemote: remote };
+    await renderProbe(undefined);
+    expect(latestState?.branchSelection.pushBranch).toBe(true);
+    expect(latestState?.resolvedConfig.git).toMatchObject({ pushBranch: true });
+    expect(latestState?.setupSteps.map((step) => step.id)).toContain('push-branch');
+
+    act(() => latestState?.branchSelection.setPushBranch(false));
+    expect(latestState?.resolvedConfig.git).toMatchObject({ pushBranch: false });
+  });
+
+  it('reports a missing remote for an explicit push and clears it when the user opts out', async () => {
+    await renderProbe(undefined);
+    act(() => latestState?.branchSelection.setPushBranch(true));
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe(undefined);
+
+    expect(latestState?.missingPushRemote).toBe(true);
+    expect(latestState?.branchSelection.pushBranch).toBe(true);
+
+    act(() => latestState?.branchSelection.setPushBranch(false));
+    expect(latestState?.missingPushRemote).toBe(false);
+    expect(latestState?.resolvedConfig.git).toMatchObject({ pushBranch: false });
+  });
+
+  it('keeps a stored automation push choice when the remote is unavailable', async () => {
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe({ branchSelection: { pushBranch: true } });
+    expect(latestState?.resolvedConfig.git).toMatchObject({ pushBranch: true });
+  });
+
   it('uses the current branch when checkout mode is selected without an explicit branch', async () => {
     await renderProbe(undefined);
 

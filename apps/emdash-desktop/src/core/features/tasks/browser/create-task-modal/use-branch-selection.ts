@@ -15,6 +15,7 @@ export function useBranchSelection(
   defaultBranch: GitBranchRef | undefined,
   currentBranchName: string | null,
   isUnborn: boolean,
+  hasPushRemote: boolean,
   initial?: BranchSelectionInitial,
   createBranchAndWorktreeByDefault = true
 ) {
@@ -27,7 +28,7 @@ export function useBranchSelection(
   const [pushBranchOverride, setPushBranchOverride] = useState<boolean | undefined>(
     initial?.pushBranch
   );
-  const pushBranch = pushBranchOverride ?? pushOnCreateByDefault;
+  const pushBranch = pushBranchOverride ?? (hasPushRemote && pushOnCreateByDefault);
   const createBranchAndWorktreePreference =
     createBranchAndWorktreeOverride ?? createBranchAndWorktreeByDefault;
   const createBranchAndWorktree = isUnborn ? false : createBranchAndWorktreePreference;
@@ -83,5 +84,6 @@ export function useBranchSelection(
     setCreateBranchAndWorktree,
     pushBranch,
     setPushBranch,
+    hasPushRemote,
   };
 }

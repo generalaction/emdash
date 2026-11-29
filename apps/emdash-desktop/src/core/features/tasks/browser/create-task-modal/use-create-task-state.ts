@@ -156,6 +156,7 @@ export function useCreateTaskState(
     taskName.effectiveTaskName.trim().length > 0 &&
     !taskName.isPending &&
     workspaceConfig.isValid &&
+    !workspaceConfig.missingPushRemote &&
     !issueContext.isLoading &&
     !issueContext.error;
 

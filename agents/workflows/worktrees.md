@@ -35,6 +35,9 @@
   automatically — projects that relied on it must add `preservePatterns` (behavior
   change in workspace-lifecycle-v2; `excludePatterns` was removed at the same time and
   stale keys are silently ignored)
+- Create Task defaults to local worktree creation when the project has no push remote.
+  If an explicitly requested push loses its remote, the dialog asks the user to add a remote
+  or turn off publishing before creating the task.
 - branch publication carries the resolved project `pushRemote` as an explicit durable target;
   a successful push establishes that remote's same-named branch as upstream
 - branch publication and ref freshening run as durable background steps; a failed push surfaces

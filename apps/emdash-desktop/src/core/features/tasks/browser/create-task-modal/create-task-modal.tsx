@@ -132,7 +132,9 @@ export const CreateTaskModal = observer(function CreateTaskModal({
         projectAvailabilityUi.defaultLiveActionDisabledReason)
       : state.workspaceConfig.missingBranch
         ? MISSING_BRANCH_REASON
-        : undefined;
+        : state.workspaceConfig.missingPushRemote
+          ? 'Add a Git remote or turn off publishing in Workspace Settings.'
+          : undefined;
 
   return (
     <>
