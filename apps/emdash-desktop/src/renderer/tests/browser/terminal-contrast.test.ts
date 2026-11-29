@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// Imported statically so loading these module graphs happens while the file is collected,
+// not inside a test where it counts against the per-test timeout.
+import { createLoginTerminal } from '@core/features/settings/browser/agents-page/AgentSignInModal';
+import {
+  disposeAllPtys,
+  FrontendPty,
+  SHARED_TERMINAL_OPTIONS,
+  TERMINAL_MINIMUM_CONTRAST_RATIO,
+} from '@core/features/terminals/api/browser/pty/pty';
 
 const DARK_BG = '#101010';
 // xterm's default ANSI black, which the app theme leaves unchanged.
 const XTERM_ANSI_BLACK = '#2e3436';
-
-async function getPtyModule() {
-  return import('@core/features/terminals/api/browser/pty/pty');
-}
 
 function noopConnector() {
   return {
@@ -28,13 +33,12 @@ function createVisibleContainer(): HTMLDivElement {
   return container;
 }
 
-async function until(check: () => boolean, timeoutMs = 2_000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+// Waits for xterm to render, checking once per frame. There is no wall-clock deadline: on a
+// loaded machine rendering can take arbitrarily long, so only the test timeout bounds it.
+async function waitUntil(check: () => boolean): Promise<void> {
+  while (!check()) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
-  return check();
 }
 
 function parseCssColor(value: string): [number, number, number] {
@@ -77,7 +81,6 @@ describe('terminal minimum contrast', () => {
   });
 
   afterEach(async () => {
-    const { disposeAllPtys } = await getPtyModule();
     disposeAllPtys();
     document.querySelector('[data-terminal-host="true"]')?.remove();
     document.querySelector('[data-test-mount="true"]')?.remove();
@@ -86,8 +89,6 @@ describe('terminal minimum contrast', () => {
   });
 
   it('constructs task terminals with the shared terminal options', async () => {
-    const { FrontendPty, SHARED_TERMINAL_OPTIONS, TERMINAL_MINIMUM_CONTRAST_RATIO } =
-      await getPtyModule();
     const pty = new FrontendPty(
       'contrast-session',
       undefined,
@@ -101,9 +102,6 @@ describe('terminal minimum contrast', () => {
   });
 
   it('constructs the agent sign-in terminal with the shared terminal options', async () => {
-    const { SHARED_TERMINAL_OPTIONS } = await getPtyModule();
-    const { createLoginTerminal } =
-      await import('@core/features/settings/browser/agents-page/AgentSignInModal');
     const terminal = createLoginTerminal();
     try {
       expect(terminal.options).toMatchObject(SHARED_TERMINAL_OPTIONS);
@@ -113,7 +111,6 @@ describe('terminal minimum contrast', () => {
   });
 
   it('renders ANSI black on the dark background at the minimum contrast ratio', async () => {
-    const { FrontendPty, TERMINAL_MINIMUM_CONTRAST_RATIO } = await getPtyModule();
     const pty = new FrontendPty(
       'contrast-session',
       undefined,
@@ -132,7 +129,8 @@ describe('terminal minimum contrast', () => {
       Array.from(rows?.querySelectorAll('span') ?? []).find(
         (span) => span.textContent === 'QUESTION'
       );
-    expect(await until(() => findCell() !== undefined)).toBe(true);
+    await waitUntil(() => findCell() !== undefined);
+    expect(findCell()).toBeDefined();
 
     const rendered = getComputedStyle(findCell()!).color;
     expect(contrastRatio(rendered, DARK_BG)).toBeGreaterThanOrEqual(
