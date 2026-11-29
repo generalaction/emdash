@@ -206,8 +206,10 @@ readiness waiters. A Connect cannot bypass an in-flight daemon operation.
 
 Machine and task usability indicators derive from Host availability. Preserve Project contexts,
 transcripts, terminal display, and logical session identities through outages. Routine checks of
-a recently healthy attachment remain invisible and accept live input. Show checking after sleep
-or an explicit Retry; show reconnecting or a specific blocked issue
+a recently healthy attachment remain invisible and accept live input. While a ready Host has
+sent nothing for about 9 s with a request outstanding, show a non-blocking "connection is slow"
+indication (display only: live input and actions stay enabled; it clears on the next byte). Show
+checking after sleep or an explicit Retry; show reconnecting or a specific blocked issue
 when recovery is needed, and gate Host-dependent actions. Do not silently queue
 terminal keystrokes for later execution.
 

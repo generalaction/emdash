@@ -43,7 +43,11 @@ export class ChannelLivenessEvidence {
   private floor: number;
   private heardSinceFloor = true;
 
-  constructor(private readonly clock: Clock) {
+  constructor(
+    private readonly clock: Clock,
+    /** Called on every inbound message or byte; keep it cheap. */
+    private readonly onInbound?: () => void
+  ) {
     const now = clock.now();
     this.lastInboundAt = now;
     this.floor = now;
@@ -56,6 +60,7 @@ export class ChannelLivenessEvidence {
   inbound(): void {
     this.lastInboundAt = this.clock.now();
     this.heardSinceFloor = true;
+    this.onInbound?.();
   }
 
   answered(): void {

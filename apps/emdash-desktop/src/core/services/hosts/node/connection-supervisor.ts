@@ -40,7 +40,7 @@ export type HostConnectionState =
       nextAttemptAt?: number;
     }
   | { kind: 'checking'; generation: number }
-  | { kind: 'ready'; generation: number }
+  | { kind: 'ready'; generation: number; slow?: true }
   | { kind: 'blocked'; layer: 'ssh' | 'runtime'; issue: RuntimeResolveError };
 
 export type HostConnectionSupervisorOptions = {
@@ -75,6 +75,8 @@ export type HostConnectionSupervisorOptions = {
   silenceBudgetMs?: number;
   /** Re-initialize Wire when no request is answered for this long, even while bytes arrive. */
   unansweredBudgetMs?: number;
+  /** Display only: flag a ready Host as slow after this much silence with a request outstanding. */
+  slowAfterMs?: number;
   openTimeoutMs?: number;
   initializeTimeoutMs?: number;
   preparationTimeoutMs?: number;
@@ -155,6 +157,10 @@ export class HostConnectionSupervisor {
       healthTimeoutMs: options.healthTimeoutMs ?? 5_000,
       client: options.client,
       onRequestTimeout: () => this.revalidate('rpc-timeout'),
+      // Data arrived: a slow indication clears at once, without waiting for the next sample.
+      onInbound: () => {
+        if (this.slow) this.setSlow(false);
+      },
       onDisconnect: () => {
         if (
           this.scope.disposed ||
@@ -451,6 +457,7 @@ export class HostConnectionSupervisor {
         this.resolveWaiters();
         return;
       case 'pending':
+        if (verdict.silentForMs >= this.slowAfterMs) this.setSlow(true, verdict.silentForMs);
         if (this.suspectSince === undefined) {
           this.suspectSince = this.clock.now();
           this.info('Host connection suspect', {
@@ -549,11 +556,38 @@ export class HostConnectionSupervisor {
     const deadline = this.options.healthTimeoutMs ?? 5_000;
     const verdict = this.runtimeConnection.liveness(this.budgets);
     if (verdict?.kind !== 'pending') return deadline;
+    const untilSlow = this.slow ? Infinity : this.slowAfterMs - verdict.silentForMs;
     const remaining = Math.min(
       this.budgets.silenceBudgetMs - verdict.silentForMs,
-      this.budgets.unansweredBudgetMs - verdict.unansweredForMs
+      this.budgets.unansweredBudgetMs - verdict.unansweredForMs,
+      untilSlow > 0 ? untilSlow : Infinity
     );
     return Math.max(1, Math.min(deadline, remaining));
+  }
+
+  private get slowAfterMs(): number {
+    return this.options.slowAfterMs ?? 9_000;
+  }
+
+  private get slow(): boolean {
+    const state = peek(this.state);
+    return state.kind === 'ready' && state.slow === true;
+  }
+
+  /**
+   * Display only: marks or clears the ready state as slow. It changes nothing about recovery,
+   * input, or the evidence; it only lets the UI say the connection is waiting for data.
+   */
+  private setSlow(slow: boolean, silentForMs?: number): void {
+    const state = peek(this.state);
+    if (state.kind !== 'ready' || (state.slow === true) === slow) return;
+    if (slow) this.info('Host connection slow', { silentForMs });
+    else this.info('Host connection no longer slow');
+    this.publish(
+      slow
+        ? { kind: 'ready', generation: state.generation, slow: true }
+        : { kind: 'ready', generation: state.generation }
+    );
   }
 
   private schedulingGapDetected(): boolean {
@@ -983,7 +1017,9 @@ function projectAvailability(state: HostConnectionState): HostAvailabilityState 
           : { kind: 'unavailable', recovery: 'manual', issue: state.issue };
       break;
     case 'ready':
-      availability = { kind: 'ready', generation: state.generation };
+      availability = state.slow
+        ? { kind: 'ready', generation: state.generation, slow: true }
+        : { kind: 'ready', generation: state.generation };
       break;
     case 'stopped':
       availability = { kind: 'suspended', reason: 'user-disconnected' };

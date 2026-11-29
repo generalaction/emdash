@@ -172,6 +172,35 @@ describe('Host connection liveness budgets', () => {
     expect(peer.channels[0]?.closed).toBe(true);
   });
 
+  it('flags a silent ready Host as slow after about 9 s and clears it when data arrives', async () => {
+    const model = await attachObservation();
+    try {
+      await vi.advanceTimersByTimeAsync(14_999 - 1_000);
+      peer.current.dropRequests = true;
+      peer.current.dropReplies = true;
+      // The 15 s sample is outstanding from then on.
+      await vi.advanceTimersByTimeAsync(9_500);
+      expect(driver.state).toMatchObject({ kind: 'ready' });
+      expect(driver.state).not.toHaveProperty('slow');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(driver.state).toMatchObject({ kind: 'ready', slow: true });
+      // Display only: still usable, nothing detached or reset.
+      await expect(driver.awaitUsable()).resolves.toMatchObject({ success: true });
+      expect(peer.opens).toBe(1);
+      expect(reset).not.toHaveBeenCalled();
+
+      // The first byte clears it at once, before any further sample.
+      peer.current.dropRequests = false;
+      peer.current.dropReplies = false;
+      peer.observation.set((pushed += 1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(driver.state).toEqual({ kind: 'ready', generation: expect.any(Number) });
+      expect(peer.opens).toBe(1);
+    } finally {
+      await model.dispose();
+    }
+  });
+
   describe('connection events', () => {
     it('logs suspect, detach, SSH reset and ready with the reason and episode length', async () => {
       logger.info.mockClear();
@@ -183,20 +212,21 @@ describe('Host connection liveness budgets', () => {
 
       expect(infoMessages()).toEqual([
         'Host connection suspect',
+        'Host connection slow',
         'Host connection detached',
         'Host SSH connection reset',
         'Host connection ready',
       ]);
-      expect(logger.info.mock.calls[1]?.[1]).toMatchObject({
+      expect(logger.info.mock.calls[2]?.[1]).toMatchObject({
         reason: 'silence',
         resetSsh: true,
         silentForMs: 30_000,
       });
-      expect(logger.info.mock.calls[2]?.[1]).toMatchObject({
+      expect(logger.info.mock.calls[3]?.[1]).toMatchObject({
         reason: 'silence',
         sshProbe: 'failed',
       });
-      expect(logger.info.mock.calls[3]?.[1]).toMatchObject({
+      expect(logger.info.mock.calls[4]?.[1]).toMatchObject({
         reason: 'silence',
         attempts: 1,
         episodeMs: expect.any(Number),
@@ -215,8 +245,11 @@ describe('Host connection liveness budgets', () => {
       peer.current.dropReplies = false;
       await vi.advanceTimersByTimeAsync(5_001);
 
+      // The dropped sample is never answered, so about 10 s pass before the next answer.
       expect(infoMessages()).toEqual([
         'Host connection suspect',
+        'Host connection slow',
+        'Host connection no longer slow',
         'Host connection answering again',
       ]);
     });

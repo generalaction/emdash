@@ -30,6 +30,8 @@ export type HostRuntimeConnectionOptions = {
   client?: { id: string; appVersion: string };
   onDisconnect(): void;
   onRequestTimeout(): void;
+  /** Called on every inbound message or byte of the current channel; keep it cheap. */
+  onInbound?(): void;
 };
 
 /**
@@ -120,7 +122,7 @@ export class HostRuntimeConnection {
       signal.throwIfAborted();
       this.handshake = handshake;
       // Evidence starts at install: the initialize reply just proved the channel answers.
-      const evidence = new ChannelLivenessEvidence(this.options.clock);
+      const evidence = new ChannelLivenessEvidence(this.options.clock, this.options.onInbound);
       observed = observeChannel(candidate, evidence);
       this.releaseChannel();
       this.transport.install(observed.transport);
