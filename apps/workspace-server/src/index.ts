@@ -1,6 +1,6 @@
 import { createShellEnvManager } from '@emdash/core/services/shell-env/node';
 import { createScope } from '@emdash/shared/concurrency';
-import type { Logger } from '@emdash/shared/logger';
+import { redactAll, type Logger } from '@emdash/shared/logger';
 import { initProcessLogging } from '@emdash/shared/logger/node';
 import { createWorkspaceWireController } from './api/controller';
 import {
@@ -22,7 +22,7 @@ type Disposable = {
 };
 
 async function main(): Promise<void> {
-  const logger = initProcessLogging({ name: 'workspace-server' });
+  const logger = initProcessLogging({ name: 'workspace-server', redact: redactAll });
   const config = loadWorkspaceServerConfig();
   if (!config.success) {
     throw new Error(formatWorkspaceServerConfigError(config.error));
