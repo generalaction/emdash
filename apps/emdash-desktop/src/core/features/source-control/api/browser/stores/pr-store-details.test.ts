@@ -82,7 +82,7 @@ function harness() {
   const gitRepository = {
     baseRemote: { name: 'target' },
     branches: [],
-    fetchRemote: vi.fn(),
+    fetchRemote: vi.fn().mockResolvedValue({ success: true, data: undefined }),
     fetchPrForReview: vi.fn(),
   };
   const store = new PrStore(
@@ -304,6 +304,73 @@ describe('PrStore missing review commits', () => {
     });
     expect(getChangedFiles).toHaveBeenCalledTimes(3);
     expect(resource.data).toEqual([]);
+  });
+
+  function missingHeadPr(h: ReturnType<typeof harness>): PullRequest {
+    return {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+  }
+
+  const prRefFetch = [
+    undefined,
+    { refspec: 'refs/pull/42/head:refs/emdash/pr/42/head', force: true },
+  ] as const;
+
+  it('surfaces a failed PR-ref fetch and keeps it without fetching again on reload', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote.mockImplementation(async (_account, options) =>
+      options?.refspec
+        ? { success: false, error: { type: 'network_error', message: 'Could not resolve host' } }
+        : { success: true, data: undefined }
+    );
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(missingHeadPr(h));
+    await resource.load();
+    expect(resource.error).toMatch(/^Could not fetch the pull request: /);
+    const message = resource.error;
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+    expect(resource.error).toBe(message);
+    expect(resource.data).toBeNull();
+  });
+
+  it('fetches the PR ref again when the user retries after a failed fetch', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote
+      .mockResolvedValueOnce({ success: true, data: undefined })
+      .mockResolvedValueOnce({
+        success: false,
+        error: { type: 'network_error', message: 'Could not resolve host' },
+      })
+      .mockResolvedValue({ success: true, data: undefined });
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const pr = missingHeadPr(h);
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    expect(resource.error).toBeDefined();
+
+    h.store.retryFiles(pr);
+    await vi.waitFor(() => expect(resource.data).toEqual(files));
+    expect(resource.error).toBeUndefined();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(4);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(4, ...prRefFetch);
   });
 
   it('does not fetch a request ref when the diff is already available', async () => {
