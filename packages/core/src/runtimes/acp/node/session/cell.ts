@@ -214,6 +214,10 @@ export class SessionCell {
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     this.applyEvent({ type: 'ReplayEnded', status: 'complete' });
     this.emitTranscriptChanged();
+    // Subagents were folded while replaying, when nothing was published for them.
+    for (const sessionId of this.subagents.sessionIds()) {
+      this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId);
+    }
   }
 
   applySessionReady(meta?: { configOptions?: readonly SessionConfigOption[] | null }): void {

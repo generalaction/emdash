@@ -105,6 +105,39 @@ describe('SessionCell prompts', () => {
     }
   });
 
+  it('publishes every subagent again once a replay ends', () => {
+    const changed: Array<{ sessionId: string; replaying: boolean }> = [];
+    const { cell } = makePendingCell(new FakeAcpAgent(), {
+      callbacks: {
+        onSubagentTranscriptChanged: (sessionId) =>
+          changed.push({ sessionId, replaying: cell.sessionState.transcript === null }),
+      },
+    });
+    try {
+      cell.beginReplay();
+      cell.push({
+        kind: 'subagent_session',
+        sessionId: 'child-1',
+        title: 'Explore',
+        state: 'running',
+      });
+      cell.pushSubagent('child-1', {
+        kind: 'message',
+        role: 'assistant',
+        messageId: 'm1',
+        text: 'Done.',
+      });
+      expect(changed.every((entry) => entry.replaying)).toBe(true);
+      changed.length = 0;
+
+      cell.endReplay();
+
+      expect(changed).toEqual([{ sessionId: 'child-1', replaying: false }]);
+    } finally {
+      cell.dispose();
+    }
+  });
+
   it('rejects notifications outside a usable session just like other transcript events', () => {
     const { cell } = makePendingCell();
     try {
