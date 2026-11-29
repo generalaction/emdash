@@ -15,7 +15,13 @@ import {
   resolveTmuxSession,
   tmuxIdentityActivityKey,
 } from './tmux';
-import { buildTmuxShellLine } from './tmux-commands';
+import {
+  buildTmuxShellLine,
+  killTmuxSession,
+  listTmuxSessions,
+  TMUX_COMMAND_TIMEOUT_MS,
+  TmuxCommandTimeoutError,
+} from './tmux-commands';
 import {
   decodeLegacyTmuxSessionName,
   makeLegacyTmuxSessionName,
@@ -299,11 +305,11 @@ describe('listTmuxSessionActivity', () => {
 
     const activity = await listTmuxSessionActivity(ctx);
 
-    expect(exec).toHaveBeenCalledWith('tmux', [
-      'list-sessions',
-      '-F',
-      '#{session_name}\t#{session_activity}\t#{@emdash_identity}',
-    ]);
+    expect(exec).toHaveBeenCalledWith(
+      'tmux',
+      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     expect(activity).toEqual(new Map([['name', 42_000]]));
   });
 
@@ -398,3 +404,31 @@ function stubExecContext(exec: IExecutionContext['exec']): IExecutionContext {
     dispose() {},
   };
 }
+
+describe('tmux command timeout', () => {
+  it('abandons list-sessions and kill-session when tmux never answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const exec = vi.fn(() => new Promise<never>(() => undefined));
+      const ctx = stubExecContext(exec);
+      const listed = listTmuxSessions(ctx);
+      const onError = vi.fn();
+      const killed = killTmuxSession(ctx, 'emdash-x', onError);
+      const listOutcome = listed.then(
+        () => 'resolved',
+        (error: unknown) => error
+      );
+
+      await vi.advanceTimersByTimeAsync(TMUX_COMMAND_TIMEOUT_MS);
+
+      expect(await listOutcome).toBeInstanceOf(TmuxCommandTimeoutError);
+      await killed;
+      expect(onError).toHaveBeenCalledWith(expect.any(TmuxCommandTimeoutError));
+      expect(exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', '=emdash-x'], {
+        timeout: TMUX_COMMAND_TIMEOUT_MS,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

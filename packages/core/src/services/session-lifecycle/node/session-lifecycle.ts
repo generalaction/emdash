@@ -275,7 +275,12 @@ export function createSessionLifecycle<TResume, TCtx>(
     const inFlight = evicting.get(key);
     if (inFlight) return inFlight;
 
-    const run = (async () => {
+    // An idle evict that aborts returns before its first await, so the body (and its `finally`)
+    // can finish before `run` is assigned; never record a run that has already finished, or
+    // every later evict of the key would coalesce onto it and do nothing.
+    let finished = false;
+    const self: { run?: Promise<void> } = {};
+    const run = (self.run = (async () => {
       try {
         // Sweeper-driven eviction re-snapshots and re-judges before releasing
         // (contract 3); activity may have arrived between the sweep snapshot and now.
@@ -302,10 +307,11 @@ export function createSessionLifecycle<TResume, TCtx>(
         // `evict` never rejects; anything escaping the per-step isolation is logged.
         logger.warn(`${name}: evict failed`, { key, error: String(error) });
       } finally {
-        evicting.delete(key);
+        finished = true;
+        if (self.run !== undefined && evicting.get(key) === self.run) evicting.delete(key);
       }
-    })();
-    evicting.set(key, run);
+    })());
+    if (!finished) evicting.set(key, run);
     return run;
   }
 
@@ -333,7 +339,11 @@ export function createSessionLifecycle<TResume, TCtx>(
 
   const runSweep = async (): Promise<void> => {
     if (sweeping) return sweeping;
-    sweeping = (async () => {
+    // As in `evict`: a sweep that finishes synchronously (a sync `beforeSweep` throw with no
+    // entries) runs its `finally` before the assignment below, so record it only if unfinished.
+    let finished = false;
+    const self: { run?: Promise<void> } = {};
+    const run = (self.run = (async () => {
       try {
         try {
           await options.beforeSweep?.();
@@ -355,10 +365,12 @@ export function createSessionLifecycle<TResume, TCtx>(
           }
         }
       } finally {
-        sweeping = null;
+        finished = true;
+        if (self.run !== undefined && sweeping === self.run) sweeping = null;
       }
-    })();
-    return sweeping;
+    })());
+    if (!finished) sweeping = run;
+    return run;
   };
 
   scheduleNext();
