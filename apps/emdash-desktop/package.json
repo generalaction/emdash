@@ -151,6 +151,30 @@
   },
   "nx": {
     "targets": {
+      "build": {
+        "inputs": [
+          "production",
+          "^production",
+          {
+            "env": "VITE_POSTHOG_KEY"
+          },
+          {
+            "env": "VITE_POSTHOG_HOST"
+          },
+          {
+            "env": "VITE_BUILD"
+          },
+          {
+            "env": "VITE_FEEDBACK_RELAY_URL"
+          },
+          {
+            "env": "VITE_WAITLIST_API_URL"
+          },
+          {
+            "env": "VITE_LOG_LEVEL"
+          }
+        ]
+      },
       "test": {
         "executor": "nx:run-commands",
         "options": {

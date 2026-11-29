@@ -33,14 +33,17 @@ async function buildSshProbe(root: string): Promise<void> {
   await writeFile(
     configFile,
     `import config from ${JSON.stringify(resolve('electron.vite.config.ts'))};
+     const resolvedConfig = typeof config === 'function'
+       ? config({ command: 'build', mode: 'production' })
+       : config;
      export default { main: {
-       ...config.main,
+       ...resolvedConfig.main,
        plugins: [],
        build: {
-         ...config.main.build,
+         ...resolvedConfig.main.build,
          outDir: ${JSON.stringify(join(root, 'out/main'))},
          rollupOptions: {
-           ...config.main.build.rollupOptions,
+           ...resolvedConfig.main.build.rollupOptions,
            input: { index: ${JSON.stringify(entry)} }
          }
        }

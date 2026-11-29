@@ -18,6 +18,12 @@ export const gitPlatformAuthContract = defineContract({
     error: z.discriminatedUnion('type', [
       z.object({ type: z.literal('unsupported_provider'), host: z.string(), reason: z.string() }),
       z.object({ type: z.literal('host_unreachable'), host: z.string(), reason: z.string() }),
+      z.object({
+        type: z.literal('account_lookup_failed'),
+        host: z.string(),
+        integrationIds: z.array(z.string()),
+        reason: z.string(),
+      }),
     ]),
   }),
   resolveAuth: fallible({
