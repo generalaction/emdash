@@ -664,13 +664,141 @@ const SECRET_PATTERNS: Redaction[] = [
   redactJwts,
 ];
 
+/** `runEnd`, under a name the IP scanners can use where `runEnd` is a parameter. */
+const runEndOf = runEnd;
+const isDigitCode = (code: number): boolean => code >= 48 && code <= 57;
+const isHexCode = (code: number): boolean =>
+  isDigitCode(code) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+const COLON = 58;
+const DOT = 46;
+/** Characters an IP address (v6 with an embedded v4 tail, or v4) is written with. */
+const isIpRunCode = (code: number): boolean => isHexCode(code) || code === COLON || code === DOT;
+const isDottedRunCode = (code: number): boolean => isDigitCode(code) || code === DOT;
+/** RFC 6874 zone identifier characters (unreserved), which also covers the `%25` URI form. */
+const isZoneCode = (code: number): boolean =>
+  isWordCode(code) || code === 45 || code === DOT || code === 126;
+/** The longest IPv6 text form, `ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255`. */
+const IPV6_MAX_LENGTH = 45;
+const IPV4_MAX_LENGTH = 15;
+
+function isDottedQuad(text: string): boolean {
+  const parts = text.split('.');
+  return (
+    parts.length === 4 && parts.every((part) => /^[0-9]{1,3}$/.test(part) && Number(part) <= 255)
+  );
+}
+
+/** Whether `text` (at most IPV6_MAX_LENGTH characters) is an IPv6 address in RFC 4291 text form. */
+function isIpv6Text(text: string): boolean {
+  if (text.includes(':::')) return false;
+  const halves = text.split('::');
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((half) => (half === '' ? [] : half.split(':')));
+  let count = 0;
+  for (const [index, group] of groups.entries()) {
+    if (group.includes('.')) {
+      // An embedded IPv4 address is only valid as the last two groups.
+      if (index !== groups.length - 1 || text.endsWith(':') || !isDottedQuad(group)) return false;
+      count += 2;
+    } else if (/^[0-9A-Fa-f]{1,4}$/.test(group)) {
+      count++;
+    } else {
+      return false;
+    }
+  }
+  return halves.length === 2 ? count <= 7 : count === 8;
+}
+
+/**
+ * The IPv6 address written in the maximal address-character run [runStart, runEnd), with any zone
+ * and enclosing brackets, or null. The run is judged as a whole, so a time (`12:30:45`), a MAC
+ * address, `a::b::c` or the `::` of `std::vector` and `::before` is not an address, and nothing
+ * shorter inside an invalid run is masked. One trailing sentence `.` or `:` is not part of it.
+ */
+function ipv6InRun(value: string, runStart: number, runEnd: number): TokenMatch | null {
+  if (runStart > 0 && isWordCode(value.charCodeAt(runStart - 1))) return null;
+  let start = runStart;
+  let end = runEnd;
+  while (start < end && value.charCodeAt(start) === DOT) start++;
+  while (end > start && value.charCodeAt(end - 1) === DOT) end--;
+  if (
+    end - start > 2 &&
+    value.charCodeAt(end - 1) === COLON &&
+    value.charCodeAt(end - 2) !== COLON
+  ) {
+    end--;
+  }
+  if (end - start < 2 || end - start > IPV6_MAX_LENGTH) return null;
+  const text = value.slice(start, end);
+  if (!isIpv6Text(text)) return null;
+  let matchEnd = end;
+  if (end === runEnd && value.charCodeAt(end) === 37 /* % */) {
+    const zoneEnd = runEndOf(value, end + 1, isZoneCode);
+    if (zoneEnd > end + 1) matchEnd = zoneEnd;
+  }
+  if (matchEnd < value.length && isWordCode(value.charCodeAt(matchEnd))) return null;
+  const before = start > 0 ? value[start - 1] : '';
+  const after = value[matchEnd] ?? '';
+  const bracketed = before === '[' && after === ']';
+  // A lone `::` is code (`x :: Int`) unless it stands as a value: bracketed or quoted.
+  if (text === '::' && !bracketed && !((before === '"' || before === "'") && after === before)) {
+    return null;
+  }
+  return bracketed
+    ? { start: start - 1, end: matchEnd + 1, resume: Math.max(matchEnd + 1, runEnd) }
+    : { start, end: matchEnd, resume: Math.max(matchEnd, runEnd) };
+}
+
+/** A dotted-quad IPv4 address that is the whole of its digit-and-dot run, or null. */
+function ipv4InRun(value: string, runStart: number, runEnd: number): TokenMatch | null {
+  let start = runStart;
+  let end = runEnd;
+  while (start < end && value.charCodeAt(start) === DOT) start++;
+  while (end > start && value.charCodeAt(end - 1) === DOT) end--;
+  if (start > 0 && isWordCode(value.charCodeAt(start - 1))) return null;
+  if (end < value.length && isWordCode(value.charCodeAt(end))) return null;
+  if (end - start > IPV4_MAX_LENGTH || !isDottedQuad(value.slice(start, end))) return null;
+  return { start, end, resume: runEnd };
+}
+
+/** Finds the next address by scanning maximal runs of `isRunCode` and judging each once. */
+function addressFinder(
+  isRunCode: (code: number) => boolean,
+  inRun: (value: string, runStart: number, runEnd: number) => TokenMatch | null
+) {
+  return (value: string, from: number): TokenMatch | null => {
+    let index = from;
+    while (index < value.length) {
+      while (index < value.length && !isRunCode(value.charCodeAt(index))) index++;
+      if (index >= value.length) return null;
+      const end = runEndOf(value, index, isRunCode);
+      const match = inRun(value, index, end);
+      if (match) return match;
+      index = end;
+    }
+    return null;
+  };
+}
+
+/**
+ * IPv6 then IPv4 addresses, every text form, as loops rather than regexes: each character is
+ * visited a bounded number of times, so long runs of `:`, hex digits or dots stay linear, and an
+ * invalid run is left whole rather than partly masked. IPv6 runs first so an IPv4-mapped address
+ * (`::ffff:192.0.2.1`) is masked whole; MAC addresses are masked afterwards, so the MAC pattern can
+ * no longer mask a fragment of an IPv6 address.
+ */
+function redactIpAddresses(value: string): string {
+  const ipv6 = replaceTokens(value, 'REDACTED_IP', addressFinder(isIpRunCode, ipv6InRun));
+  return replaceTokens(ipv6, 'REDACTED_IP', addressFinder(isDottedRunCode, ipv4InRun));
+}
+
 const PII_PATTERNS: Redaction[] = [
   [/\b(git|hg|svn)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '$1@[REDACTED_HOST]'],
-  [/\b(?:[A-F0-9]{2}:){5}[A-F0-9]{2}\b/gi, '[REDACTED_MAC]'],
   // The local part starts only where its character run starts (see the token prefixes above).
   [/(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
-  [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]'],
-  [/\b(?:[A-F0-9]{1,4}:){2,7}[A-F0-9]{1,4}\b/gi, '[REDACTED_IP]'],
+  redactIpAddresses,
+  // A MAC address is a hardware identifier, not an IP address: masked with its own label.
+  [/\b(?:[A-F0-9]{2}:){5}[A-F0-9]{2}\b/gi, '[REDACTED_MAC]'],
   [/\/Users\/[^\s/]+/gi, '/Users/[REDACTED_USER]'],
   [/\/home\/[^\s/]+/g, '/home/[REDACTED_USER]'],
   [/[A-Z]:\\Users\\[^\s\\]+/gi, (match) => `${match.slice(0, 9)}[REDACTED_USER]`],

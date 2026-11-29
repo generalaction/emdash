@@ -471,6 +471,66 @@ describe('redactPii', () => {
   });
 });
 
+describe('IP and MAC addresses', () => {
+  it.each([
+    ['full form', '2001:0db8:0000:0000:0000:0000:0000:0001', '[REDACTED_IP]'],
+    ['full form, upper case', '2001:0DB8:85A3:0000:0000:8A2E:0370:7334', '[REDACTED_IP]'],
+    ['full form with two-digit groups', '1:22:33:44:55:66:77:88', '[REDACTED_IP]'],
+    ['loopback', '::1', '[REDACTED_IP]'],
+    ['compressed', '2001:db8::1', '[REDACTED_IP]'],
+    ['compressed, upper case', '2001:DB8::A', '[REDACTED_IP]'],
+    ['trailing compression', 'fe80::', '[REDACTED_IP]'],
+    ['IPv4-mapped', '::ffff:192.0.2.1', '[REDACTED_IP]'],
+    ['IPv4-embedded', '64:ff9b::192.0.2.1', '[REDACTED_IP]'],
+    ['full form with an IPv4 tail', '0:0:0:0:0:ffff:192.0.2.1', '[REDACTED_IP]'],
+    ['zone', 'fe80::1%eth0', '[REDACTED_IP]'],
+    ['URI-encoded zone', 'fe80::1%25eth0', '[REDACTED_IP]'],
+    ['bracketed with a port', '[2001:db8::1]:22', '[REDACTED_IP]:22'],
+    ['bracketed with a zone and a port', '[fe80::1%eth0]:22', '[REDACTED_IP]:22'],
+    ['bracketed unspecified address', '[::]:3000', '[REDACTED_IP]:3000'],
+    ['quoted unspecified address', '"host":"::"', '"host":"[REDACTED_IP]"'],
+    ['IPv4', '192.0.2.1', '[REDACTED_IP]'],
+    ['IPv4 with a port', '192.0.2.1:22', '[REDACTED_IP]:22'],
+    ['IPv4 ending a sentence', 'from 192.0.2.1.', 'from [REDACTED_IP].'],
+    ['IPv6 ending a sentence', 'from 2001:db8::1.', 'from [REDACTED_IP].'],
+    ['IPv6 before a colon', 'host fe80::1: unreachable', 'host [REDACTED_IP]: unreachable'],
+    [
+      'SSH connect failure',
+      'connect to h port 22 failed: IPv4 192.0.2.10 connection refused (ECONNREFUSED); IPv6 2001:db8::1 network unreachable (ENETUNREACH)',
+      'connect to h port 22 failed: IPv4 [REDACTED_IP] connection refused (ECONNREFUSED); IPv6 [REDACTED_IP] network unreachable (ENETUNREACH)',
+    ],
+    ['MAC address, as a MAC', 'ether aa:bb:cc:dd:ee:ff up', 'ether [REDACTED_MAC] up'],
+  ])('masks %s whole', (_form, input, expected) => {
+    expect(redactPii(input)).toBe(expected);
+    expect(redactAll(input)).toBe(expected);
+  });
+
+  it.each([
+    ['a time', 'at 12:30:45'],
+    ['a time with fractions', 'at 01:02:03.456'],
+    ['a date with a time', '2026-11-29T12:30:45.123Z'],
+    ['a date with a time and a space', '2026-11-29 12:30:45'],
+    ['a C++ path', 'std::vector<int>'],
+    ['a Rust path', 'a::b::c'],
+    ['a hex-only Rust path chain', 'fe::ab::cd'],
+    ['a CSS pseudo-element', 'a::before { content: "" }'],
+    ['a bare double colon in code', 'x :: Int'],
+    ['Node’s IPv6 wildcard listen form', 'listen :::3000'],
+    ['a hex colour', 'color: #ff00aa;'],
+    ['a version string', 'v1.2.14 and 24.22.3'],
+    ['a four-part version with a large part', '10.0.19041.1'],
+    ['an OID', '1.3.6.1.4.1.311'],
+    ['out-of-range IPv4-like text', '999.1.1.1'],
+    ['a UUID', '8f14e45f-ceea-467a-9575-7b9fb4dcd5c4'],
+    ['a git hash', '38847cc8331cf5d4f2b1a4e0f6c7d8e9a0b1c2d3'],
+    ['JSON', '{"a":1,"b":2}'],
+    ['seven IPv6-like groups', '1:2:3:4:5:6:7'],
+    ['two compressions', '2001::db8::1'],
+  ])('leaves %s alone', (_form, input) => {
+    expect(redactPii(input)).toBe(input);
+  });
+});
+
 describe('redactAll', () => {
   it('applies both secret and PII redaction', () => {
     const input = 'token: abc\nemail person@example.com';
@@ -870,6 +930,16 @@ describe('redaction time on adversarial input', () => {
       'not a parameter',
     ],
     ['a long folded comma list that fails at its end', 'a=b,', 'Authorization: x\n  ', ' x y'],
+    ['a long run of colons', ':'],
+    ['a long run of hex digits', 'a'],
+    ['repeated hex groups', 'a:'],
+    ['repeated double colons', '::'],
+    ['repeated four-digit groups', 'abcd:'],
+    ['repeated dotted digits', '1.'],
+    ['repeated IPv4-like tails', '::ffff:1.2.3.'],
+    ['repeated zones', 'fe80::1%a'],
+    ['repeated bracketed addresses', '[::1]:'],
+    ['repeated valid addresses', '2001:db8::1 '],
   ])(
     'scans %s in linear time',
     (_shape, unit, head = '', tail = '') => {
@@ -938,6 +1008,19 @@ describe('multi-megabyte lines', { timeout: 60_000 }, () => {
     ['JWT', 'eyJaaaaaaaaaa.eyJbbbbbbbbbb.', 'c', '[REDACTED_JWT]'],
   ])('redacts one long %s token', (_vendor, prefix, filler, label) => {
     expect(redactSecrets(`key ${prefix}${fill(filler)} end`)).toBe(`key ${label} end`);
+  });
+
+  it.each([
+    ['colons', ':'],
+    ['hex groups', 'a:'],
+    ['double colons', '::'],
+    ['dotted digits', '1.'],
+    ['valid addresses', '2001:db8::1 '],
+  ])('scans a long run of %s for IP addresses without throwing', (_shape, unit) => {
+    const input = fill(unit);
+    const redacted = redactPii(input);
+    expect(redacted).not.toBe(withheldText(input));
+    expect(redacted).not.toMatch(/2001:db8/);
   });
 
   it('scans repeated token prefixes without throwing', () => {
