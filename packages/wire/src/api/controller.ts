@@ -17,7 +17,7 @@ import type {
   UploadFileResult,
 } from './define';
 import { isEndpointDef } from './define';
-import type { LiveEndpointKinds, LiveTopicBinding } from './endpoint-kinds';
+import type { LiveEndpointDef, LiveEndpointKinds, LiveTopicBinding } from './endpoint-kinds';
 import type { WireFileMeta } from './protocol';
 import { WireError } from './protocol';
 import { splitTopic } from './topics';
@@ -32,8 +32,15 @@ export type Controller = {
   call(path: string, input: unknown, meta?: CallMeta): Promise<unknown>;
   resolveLive(topic: string): LiveSource | null;
   acquireLive(topic: string): PendingLease<LiveSource> | null;
+  /**
+   * The endpoint kind behind a live topic, when known. `serve()` uses it to decide which topics'
+   * queued output may be dropped and resynced from a snapshot under backpressure.
+   */
+  liveTopicKind?(topic: string): LiveTopicKind | undefined;
   dispose?(): Promise<void>;
 };
+
+export type LiveTopicKind = LiveEndpointDef['kind'];
 
 export function isController(value: unknown): value is Controller {
   return (
@@ -98,6 +105,7 @@ function assembleController(
   liveEndpoints: LiveEndpointKinds
 ): Controller {
   const liveEntries = new Map<string, LiveTopicBinding>();
+  const liveKinds = new Map<string, LiveTopicKind>();
   const procedureEntries = new Map<string, (input: unknown, meta: CallMeta) => Promise<unknown>>();
   const disposables: Array<() => Promise<void>> = [];
 
@@ -165,7 +173,10 @@ function assembleController(
         case 'liveJob':
         case 'liveModel': {
           const binding = liveEndpoints.bindEndpoint(def, entryImpl, fullPath);
-          for (const topic of binding.topics) liveEntries.set(topic.id, topic);
+          for (const topic of binding.topics) {
+            liveEntries.set(topic.id, topic);
+            liveKinds.set(topic.id, def.kind);
+          }
           for (const procedure of binding.procedures ?? []) {
             procedureEntries.set(procedure.path, procedure.handler);
           }
@@ -190,6 +201,9 @@ function assembleController(
       if (result == null) return missingLiveSource(`Unknown live topic '${topic}'`);
       if (isPromiseLike(result)) return awaitedLiveSource(result, `Unknown live topic '${topic}'`);
       return result;
+    },
+    liveTopicKind(topic) {
+      return liveKinds.get(splitTopic(topic).refId);
     },
     acquireLive(topic) {
       const { refId, rawKey } = splitTopic(topic);

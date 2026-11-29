@@ -172,7 +172,23 @@ export type WireTransport = {
    * future calls with a `WireError('DISCONNECTED')` wrapping it.
    */
   onTerminalFailure?(cb: (error: unknown) => void): Unsubscribe;
+  /**
+   * Outbound backpressure, for transports that write to a byte stream (`streamTransport`). With
+   * it, `serve()` queues output per topic when the stream is full instead of letting the stream
+   * buffer it without limit (see `outbound-scheduler.ts`). Transports without it are posted to
+   * directly, as before.
+   */
+  outbound?: WireOutbound;
   close?(): void;
+};
+
+export type WireOutbound = {
+  /** Encodes a message into one frame, exactly as `post` would. Throws where `post` would. */
+  encode(message: WireMessage): Uint8Array;
+  /** Writes an encoded frame. False once the stream wants no more until `onDrain` fires. */
+  write(frame: Uint8Array): boolean;
+  /** Fires when a stream that returned false from `write` can take more. */
+  onDrain(cb: () => void): Unsubscribe;
 };
 
 export class WireError extends Error {

@@ -90,16 +90,18 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [autoFocus, activeSessionId]);
 
-  // Fire when the session transitions to 'ready' (including after a re-attach) and once its
-  // terminal has mounted.
+  // The agent terminal stays mounted while its session starts or re-attaches (#3459).
+  const terminalShown = Boolean(activeSession?.showsTerminal);
+
+  // Fire once the terminal is mounted.
   const sessionStatus = activeSession?.status;
   const sessionPty = activeSession?.pty;
   useEffect(() => {
-    if (sessionStatus === 'ready' && focusPendingRef.current && terminalRef.current) {
+    if (terminalShown && focusPendingRef.current && terminalRef.current) {
       focusPendingRef.current = false;
       terminalRef.current.focus();
     }
-  }, [sessionStatus, sessionPty]);
+  }, [terminalShown, sessionStatus, sessionPty]);
 
   // State-driven notification clearing: mark the active conversation as seen
   // whenever this task view is the active route and the conversation has an
@@ -112,7 +114,12 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [isActive, activeConversation, activeConversationSeen]);
 
-  const onInterruptPress = activeConversation ? () => activeConversation.clearWorking() : undefined;
+  // Ctrl+C reaches the agent only once its session is ready; before that it changes nothing.
+  const onInterruptPress = activeConversation
+    ? () => {
+        if (activeSession?.status === 'ready') activeConversation.clearWorking();
+      }
+    : undefined;
   const hideContextBarTrigger = interfaceSettings?.hideContextBar ?? false;
 
   // Measure the rendered height of the ContextBar so the PTY controller can
@@ -154,10 +161,7 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
             <div className="flex min-h-0 flex-1 flex-col">
               {disabledReason && activeSession?.status !== 'ready' ? (
                 <EmptyState label="Conversation unavailable" description={disabledReason} />
-              ) : activeSessionId &&
-                attachments &&
-                activeSession?.status === 'ready' &&
-                activeSession.pty ? (
+              ) : activeSessionId && attachments && terminalShown && activeSession?.pty ? (
                 <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
                   <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
