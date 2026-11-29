@@ -22,6 +22,23 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+// The diff worker computes line changes asynchronously, and its first run has to load the
+// worker bundle. Wait for the editor to report a computed diff instead of polling under a
+// wall-clock deadline that a loaded machine can miss.
+function lineChangesComputed(editor: monaco.editor.IStandaloneDiffEditor): Promise<void> {
+  return new Promise((resolve) => {
+    if (editor.getLineChanges() !== null) {
+      resolve();
+      return;
+    }
+    const listener = editor.onDidUpdateDiff(() => {
+      if (editor.getLineChanges() === null) return;
+      listener.dispose();
+      resolve();
+    });
+  });
+}
+
 async function mountComments(
   store: DraftCommentsStore,
   renderSideBySide: boolean,
@@ -64,7 +81,8 @@ async function mountComments(
       modified.dispose();
     });
     await act(async () => editor.setModel({ original, modified }));
-    await expect.poll(() => editor.getLineChanges()).not.toBeNull();
+    await lineChangesComputed(editor);
+    expect(editor.getLineChanges()).not.toBeNull();
   };
   const renderedComments = () =>
     Array.from(host.querySelectorAll<HTMLTextAreaElement>('.comment-view-zone textarea')).map(
