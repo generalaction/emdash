@@ -1,6 +1,6 @@
 import type { Commit, GitChange, GitObjectRef } from '@emdash/core/runtimes/git/api';
 import { EmptyState } from '@emdash/ui/react/components';
-import { RelativeTime } from '@emdash/ui/react/primitives';
+import { Button, RelativeTime } from '@emdash/ui/react/primitives';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
@@ -61,11 +61,17 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
     rangeIdentity,
     hashes: new Set(),
   }));
-  const { data, isFetchingNextPage, hasNextPage, fetchNextPage } = useCommits(
-    projectId,
-    workspaceId,
-    range
-  );
+  const {
+    data,
+    error,
+    isError,
+    isPending,
+    isRefetching,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    refetch,
+  } = useCommits(projectId, workspaceId, range);
 
   const commits = data?.pages.flatMap((page) => page.commits) ?? [];
   const expandedHashes =
@@ -79,6 +85,20 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
     getScrollElement: () => parentRef.current,
     overscan: 5,
   });
+
+  if (isError && commits.length === 0) {
+    return (
+      <CommitLoadError
+        message={error instanceof Error ? error.message : String(error)}
+        onRetry={() => void refetch()}
+        isRetrying={isRefetching}
+      />
+    );
+  }
+
+  if (isPending) {
+    return <div className="px-6 py-2 text-xs text-foreground-passive">Loading commits…</div>;
+  }
 
   const toggleExpanded = (hash: string) => {
     setExpanded((current) => {
@@ -128,7 +148,7 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
           );
         })}
       </div>
-      {hasNextPage && (
+      {hasNextPage && !isError && (
         <div className="flex justify-center py-2">
           <button
             className="hover:bg-surface-raised rounded-md px-3 py-1 text-xs text-foreground-muted transition-colors hover:text-foreground"
@@ -139,9 +159,38 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
           </button>
         </div>
       )}
+      {isError && commits.length > 0 && (
+        <CommitLoadError
+          message={error instanceof Error ? error.message : String(error)}
+          onRetry={() => void fetchNextPage()}
+          isRetrying={isFetchingNextPage}
+        />
+      )}
     </div>
   );
 });
+
+function CommitLoadError({
+  message,
+  onRetry,
+  isRetrying,
+}: {
+  message: string;
+  onRetry: () => void;
+  isRetrying: boolean;
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex items-center justify-between gap-2 px-6 py-2 text-xs text-foreground-passive"
+    >
+      <span className="min-w-0 flex-1 break-words">{message}</span>
+      <Button variant="ghost" size="xs" type="button" onClick={onRetry} disabled={isRetrying}>
+        {isRetrying ? 'Retrying…' : 'Retry'}
+      </Button>
+    </div>
+  );
+}
 
 function CommitItem({
   commit,

@@ -197,6 +197,40 @@ describe('GitRepository', () => {
     }
   });
 
+  it.each([
+    ['-origin', 'https://example.com/repo.git'],
+    ['origin', '-https://example.com/repo.git'],
+  ])('rejects option-like remote arguments', async (name, url) => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      const expected = name.startsWith('-')
+        ? `Invalid git revision: unsafe revision '${name}'`
+        : `Invalid git remote URL: unsafe URL '${url}'`;
+      await expect(repository.addRemote(name, url)).rejects.toThrow(expected);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects an option-like review repository URL before invoking Git', async () => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      await expect(
+        repository.fetchPrForReview({
+          prNumber: 42,
+          sourceRef: undefined,
+          headRefName: 'feature/review',
+          headRepositoryUrl: '-unsafe',
+          localBranch: 'review/42',
+          isFork: true,
+          configuredRemote: 'origin',
+        })
+      ).rejects.toThrow("Invalid git remote URL: unsafe URL '-unsafe'");
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('lists worktrees without embedding checkout OIDs', async () => {
     const { repo, repository, cleanup } = await makeRepository();
     try {

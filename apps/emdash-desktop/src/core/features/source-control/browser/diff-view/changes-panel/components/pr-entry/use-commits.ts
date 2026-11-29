@@ -5,6 +5,7 @@ import {
   getSourceControlClient,
 } from '@core/features/source-control/api/browser/client';
 import { commitRef } from '@core/primitives/git/api';
+import { log } from '@core/primitives/logging/browser/logger';
 
 const PAGE_SIZE = 50;
 
@@ -15,6 +16,14 @@ export type CommitRange = {
   baseRefOid: string;
   headRefOid: string;
 };
+
+export function shouldShowBranchCommits(
+  range: CommitRange | undefined,
+  count: number | undefined,
+  isUnavailable: boolean
+): boolean {
+  return !!range && (isUnavailable || (count !== undefined && count > 0));
+}
 
 export function commitRangeForPullRequest(pr: PullRequest): CommitRange {
   return {
@@ -42,23 +51,41 @@ export function useCommits(projectId: string, workspaceId: string, range: Commit
     queryFn: async ({ pageParam }: { pageParam: number }) => {
       if (!range) return { commits: [], aheadCount: 0 };
 
-      const client = await getSourceControlClient();
-      const result = await client.checkout.getLog({
-        ...checkoutSelector(workspaceId),
-        options: {
-          limit: PAGE_SIZE,
-          skip: pageParam,
-          base: commitRef(range.baseRefOid),
-          head: commitRef(range.headRefOid),
-        },
-      });
-      if (!result.success) throw new Error('Failed to load commits');
-      return { commits: result.data.commits, aheadCount: result.data.totalCount };
+      try {
+        const client = await getSourceControlClient();
+        const result = await client.checkout.getLog({
+          ...checkoutSelector(workspaceId),
+          options: {
+            limit: PAGE_SIZE,
+            skip: pageParam,
+            base: commitRef(range.baseRefOid),
+            head: commitRef(range.headRefOid),
+          },
+        });
+        if (!result.success) throw new Error(result.error.message);
+        return { commits: result.data.commits, aheadCount: result.data.totalCount };
+      } catch (error) {
+        log.error('Failed to load commits', {
+          error,
+          projectId,
+          workspaceId,
+          source: range.source,
+          baseRefOid: range.baseRefOid,
+          headRefOid: range.headRefOid,
+          pageParam,
+        });
+        throw error;
+      }
     },
     initialPageParam: 0,
     getNextPageParam: (lastPage, _all, lastPageParam) =>
       lastPage.commits.length === PAGE_SIZE ? lastPageParam + PAGE_SIZE : undefined,
     enabled: !!range,
+    retry: false,
+    retryOnMount: false,
+    refetchOnMount: false,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
   });

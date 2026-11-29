@@ -25,7 +25,11 @@ import { getPullRequestsRuntimeClient } from '@core/services/pull-requests/api/c
 import { ChangesViewModeToggle } from './components/changes-view-mode-toggle';
 import { CommitRangeCommitsList } from './components/pr-entry/commits-list';
 import { PullRequestEntry } from './components/pr-entry/pr-entry';
-import { type CommitRange, useCommits } from './components/pr-entry/use-commits';
+import {
+  shouldShowBranchCommits,
+  type CommitRange,
+  useCommits,
+} from './components/pr-entry/use-commits';
 import { SectionHeader } from './components/section-header';
 import { useChangesViewMode } from './hooks/use-changes-view-mode';
 
@@ -71,8 +75,11 @@ function usePullRequestsSectionModel() {
   const branchCommits = useCommits(projectId, workspaceId, branchCommitRange);
   const branchCommitCount = branchCommits.data?.pages[0]?.aheadCount;
 
-  const showBranchCommits =
-    !!branchCommitRange && branchCommitCount !== undefined && branchCommitCount > 0;
+  const showBranchCommits = shouldShowBranchCommits(
+    branchCommitRange,
+    branchCommitCount,
+    branchCommits.isPending || branchCommits.isError
+  );
 
   return {
     projectId,
