@@ -260,6 +260,11 @@ export async function bootServices(
   });
   const fileSearchRuntime = createFileSearchRuntime(runtimes, {
     getSearchExclusions: async () => (await appSettingsService.get('files')).searchExclude,
+    hostReadiness: {
+      ready: (host) => peek(desktopRuntimes.hostAvailability.state(host)).kind === 'ready',
+      onReady: (listener) =>
+        infrastructure.hosts.onReady((connectionId) => listener(hostRef('remote', connectionId))),
+    },
   });
   const handleFileSearchSettingsChanged = (key: AppSettingsKey) => {
     if (key === 'files') void fileSearchRuntime.refreshExclusions();

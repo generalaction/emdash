@@ -1,7 +1,8 @@
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import { encodeResourceUri, hostFileRef } from '@emdash/core/primitives/path/api';
 import { err, ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
+import { WireError } from '@emdash/wire/rpc';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative, portablePath } from '@core/primitives/desktop-runtime/api';
 import { createFileSearchRuntime, searchFileSearchRoot } from './runtime-client';
@@ -15,17 +16,43 @@ const mocks = vi.hoisted(() => ({
   searchPaths: vi.fn(),
   getSearchExclusions: vi.fn(),
   warn: vi.fn(),
+  info: vi.fn(),
 }));
 
 vi.mock('@main/lib/logger', () => ({
-  log: { warn: mocks.warn },
+  log: { warn: mocks.warn, info: mocks.info },
 }));
 
-function createRuntime() {
+function createRuntime(
+  hostReadiness?: Parameters<typeof createFileSearchRuntime>[1]['hostReadiness']
+) {
   return createFileSearchRuntime({ client: mocks.client } as never, {
     getSearchExclusions: mocks.getSearchExclusions,
+    hostReadiness,
   });
 }
+
+/** A controllable Host readiness source, as the desktop wires from Host availability. */
+function fakeHostReadiness(initiallyReady: boolean) {
+  let ready = initiallyReady;
+  const listeners = new Set<(host: HostRef) => void>();
+  return {
+    readiness: {
+      ready: () => ready,
+      onReady: (listener: (host: HostRef) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    becomeReady(host: HostRef) {
+      ready = true;
+      for (const listener of listeners) listener(host);
+    },
+  };
+}
+
+const remoteHost = hostRef('remote', 'machine-1');
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('file-search runtime client', () => {
   beforeEach(() => {
@@ -140,6 +167,118 @@ describe('file-search runtime client', () => {
     expect(mocks.client).toHaveBeenCalledWith(remoteHost);
     expect(mocks.state).toHaveBeenCalledWith({ root, exclusions: ['node_modules'] }, 'status');
     expect(mocks.detach).toHaveBeenCalledOnce();
+  });
+
+  describe('while the host is unavailable', () => {
+    const unavailable = err({ type: 'host-unavailable', reason: 'offline', message: 'offline' });
+
+    it('attaches a root acquired during an outage once the host is ready', async () => {
+      const host = fakeHostReadiness(false);
+      const runtime = createRuntime(host.readiness);
+      const root = hostPathFromNative('/repo');
+      mocks.client.mockResolvedValueOnce(unavailable);
+
+      await runtime.acquireRoot(root, remoteHost);
+      expect(mocks.attach).not.toHaveBeenCalled();
+      expect(mocks.warn).not.toHaveBeenCalled();
+      expect(mocks.info).toHaveBeenCalledOnce();
+
+      // Another Host becoming ready changes nothing.
+      host.becomeReady(hostRef('remote', 'machine-2'));
+      await settle();
+      expect(mocks.attach).not.toHaveBeenCalled();
+
+      host.becomeReady(remoteHost);
+      await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledOnce());
+      await runtime.releaseRoot(root, remoteHost);
+      expect(mocks.detach).toHaveBeenCalledOnce();
+    });
+
+    it('retries an attach the disconnected connection refused once the host is ready', async () => {
+      const host = fakeHostReadiness(false);
+      const runtime = createRuntime(host.readiness);
+      const root = hostPathFromNative('/repo');
+      mocks.attach.mockRejectedValueOnce(
+        new WireError('DISCONNECTED', 'Wire held-call buffer is full while disconnected')
+      );
+
+      await runtime.acquireRoot(root, remoteHost);
+      expect(mocks.attach).toHaveBeenCalledOnce();
+      expect(mocks.warn).not.toHaveBeenCalled();
+
+      host.becomeReady(remoteHost);
+      await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledTimes(2));
+      await runtime.releaseRoot(root, remoteHost);
+      expect(mocks.detach).toHaveBeenCalledOnce();
+    });
+
+    it('does not retry in a loop when the host reports ready but still refuses', async () => {
+      const host = fakeHostReadiness(true);
+      const runtime = createRuntime(host.readiness);
+      const root = hostPathFromNative('/repo');
+      mocks.client.mockResolvedValue(unavailable);
+
+      await runtime.acquireRoot(root, remoteHost);
+      await settle();
+      // The first attempt and one immediate retry, then it waits for a ready transition.
+      expect(mocks.client).toHaveBeenCalledTimes(2);
+      await settle();
+      expect(mocks.client).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops the wait when the last interest is released', async () => {
+      const host = fakeHostReadiness(false);
+      const runtime = createRuntime(host.readiness);
+      const root = hostPathFromNative('/repo');
+      mocks.client.mockResolvedValueOnce(unavailable);
+      await runtime.acquireRoot(root, remoteHost);
+      await runtime.releaseRoot(root, remoteHost);
+
+      host.becomeReady(remoteHost);
+      await settle();
+      expect(mocks.attach).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lease reattach failures', () => {
+    type AttachOptions = {
+      onReattach(): void;
+      onReattachError(error: unknown, context: { retrying: boolean }): void;
+    };
+    async function attachedLease() {
+      const runtime = createRuntime();
+      await runtime.acquireRoot(hostPathFromNative('/repo'), remoteHost);
+      return mocks.attach.mock.calls[0]?.[1] as AttachOptions;
+    }
+
+    it('reports retried reattach failures once, when the lease reattaches', async () => {
+      const options = await attachedLease();
+      const disconnected = new WireError('DISCONNECTED', 'Wire transport disconnected');
+      options.onReattachError(disconnected, { retrying: true });
+      options.onReattachError(disconnected, { retrying: true });
+      options.onReattachError(disconnected, { retrying: true });
+      expect(mocks.warn).not.toHaveBeenCalled();
+
+      options.onReattach();
+      expect(mocks.warn).toHaveBeenCalledOnce();
+      expect(mocks.warn).toHaveBeenCalledWith(
+        'File-search root lease reattach failed while the host was unavailable',
+        expect.objectContaining({ host: remoteHost, failures: 3 })
+      );
+
+      // The count is per outage: a later clean reattach reports nothing.
+      options.onReattach();
+      expect(mocks.warn).toHaveBeenCalledOnce();
+    });
+
+    it('warns at once about a reattach failure that is not retried', async () => {
+      const options = await attachedLease();
+      options.onReattachError(new WireError('UNKNOWN_TOPIC', 'gone'), { retrying: false });
+      expect(mocks.warn).toHaveBeenCalledWith(
+        'File-search root lease reattach failed',
+        expect.objectContaining({ host: remoteHost, error: expect.stringContaining('gone') })
+      );
+    });
   });
 
   it('re-leases under the new policy when refreshed exclusions differ, detach before attach', async () => {
