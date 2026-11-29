@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { normalizeTerminalHttpUrl } from './terminal-url';
 
@@ -31,5 +32,46 @@ describe('normalizeTerminalHttpUrl', () => {
     ['https://example.com/a.)', 'https://example.com/a'],
   ])('trims unmatched closing brackets and the punctuation they expose: %s', (raw, url) => {
     expect(normalizeTerminalHttpUrl(raw)).toBe(url);
+  });
+});
+
+describe('normalizeTerminalHttpUrl trailing punctuation', () => {
+  it.each([
+    ['http://a.com/x.', 'http://a.com/x'],
+    ['http://a.com/x).', 'http://a.com/x'],
+    ['http://a.com/(x)', 'http://a.com/(x)'],
+    ['http://a.com/(x)).', 'http://a.com/(x)'],
+    ['http://[::1]:3000/', 'http://[::1]:3000/'],
+    ['http://[::1]:3000/].', 'http://[::1]:3000/'],
+    ['http://a.com/x"}>;', 'http://a.com/x'],
+    ['http://a.com/x]),', 'http://a.com/x'],
+    ['http://a.com/a(b]c).', 'http://a.com/a(b]c)'],
+    ['http://a.com/x.)?', 'http://a.com/x'],
+    ['  http://a.com/x \n more', 'http://a.com/x'],
+  ])('normalizes %j', (input, expected) => {
+    expect(normalizeTerminalHttpUrl(input)).toBe(expected);
+  });
+
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['a "." run before text', (size: number) => `http://a/${'.'.repeat(size)}x`],
+    ['an unmatched ")" run', (size: number) => `http://a/${')'.repeat(size)}`],
+    ['alternating ")" and "."', (size: number) => `http://a/${').'.repeat(size / 2)}`],
+  ])(
+    'trims %s in linear time',
+    (_name, url) => {
+      const growth = measureGrowth((size) => normalizeTerminalHttpUrl(url(size)), { size: 1_000 });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
+
+  it.each([
+    [`http://a/${'.'.repeat(1_000)}x`, `http://a/${'.'.repeat(1_000)}x`],
+    [`http://a/${')'.repeat(1_000)}`, 'http://a/'],
+    [`http://a/${').'.repeat(500)}`, 'http://a/'],
+  ])('keeps the result for long runs', (input, expected) => {
+    expect(normalizeTerminalHttpUrl(input)).toBe(expected);
   });
 });
