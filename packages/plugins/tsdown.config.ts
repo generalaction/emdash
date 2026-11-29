@@ -1,9 +1,7 @@
-import { createRequire } from 'node:module';
 import { defineConfig } from 'tsdown';
 import type { UserConfig } from 'tsdown';
 import { adapterAssets } from './src/agents/adapter-manifest.ts';
-
-const require = createRequire(import.meta.url);
+import { resolveAdapterSource } from './src/agents/helpers/adapter-assets.ts';
 
 const mainConfig = {
   entry: {
@@ -24,7 +22,7 @@ const mainConfig = {
   format: ['esm'],
   dts: true,
   deps: {
-    neverBundle: ['zod', 'smol-toml', '@emdash/core', '@emdash/shared'],
+    neverBundle: ['zod', 'smol-toml', 'rolldown', '@emdash/core', '@emdash/shared'],
   },
   sourcemap: true,
   clean: true,
@@ -32,7 +30,7 @@ const mainConfig = {
 
 const adapterConfigs: UserConfig[] = adapterAssets.map((asset) => ({
   entry: {
-    [`adapters/${asset.name}`]: require.resolve(asset.specifier),
+    [`adapters/${asset.name}`]: resolveAdapterSource(asset, import.meta.url),
   },
   format: [asset.format],
   dts: false,

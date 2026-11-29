@@ -12,7 +12,8 @@ import {
 describe('adapter asset helpers', () => {
   const asset = defineAdapterAsset({
     name: 'example-acp',
-    specifier: '@example/acp/dist/index.js',
+    package: '@example/acp',
+    entry: 'dist/index.js',
     format: 'esm',
   });
 
