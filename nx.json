@@ -8,7 +8,7 @@
     "production": [
       "default",
       "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)",
-      "!{projectRoot}/tsconfig.spec.json"
+      "!{projectRoot}/**/__snapshots__/**/*"
     ],
     "sharedGlobals": [
       "{workspaceRoot}/.oxlintrc.json",
