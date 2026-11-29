@@ -566,32 +566,18 @@ describe('key/value layouts redacted on main', () => {
   const cases = [...layoutCases()];
   const redactedOnMain = cases.filter((c) => (bits[c.index >> 3] >> (c.index & 7)) & 1);
 
-  // The one intentional difference: main let an unquoted value (with or without a scheme word)
-  // start on the line after its key or separator, which redacted the next line's first word in
-  // ordinary text. A quoted value may still follow a line break.
-  const unquotedAcrossLineBreak = (c: (typeof cases)[number]) =>
-    ['unquoted', 'bearer', 'basic'].includes(c.value) &&
-    (c.before.includes('\n') || c.after.includes('\n'));
-
   it('enumerates the generated corpus', () => {
     expect(cases).toHaveLength(corpus.total);
     expect(redactedOnMain).toHaveLength(corpus.mainRedacts);
     expect(corpus.mainRedacts).toBeGreaterThan(9000);
   });
 
-  it('still redacts every layout main redacts, except an unquoted value across a line break', () => {
+  it('still redacts every layout main redacts, without exceptions', () => {
     const leaks = redactedOnMain
-      .filter((c) => !unquotedAcrossLineBreak(c))
       .filter((c) => redactSecrets(c.input).includes(LAYOUT_SECRET))
       .map((c) => c.input);
 
     expect(leaks).toEqual([]);
-  });
-
-  it('keeps the excluded layouts limited to bare or single-quoted keys', () => {
-    const excluded = redactedOnMain.filter(unquotedAcrossLineBreak);
-    expect(excluded.length).toBeGreaterThan(0);
-    expect(new Set(excluded.map((c) => c.keyQuote))).toEqual(new Set(['bare']));
   });
 });
 
@@ -637,9 +623,50 @@ describe('quoted values after line breaks', () => {
     );
   });
 
-  it('still does not let an unquoted value start on the next line', () => {
-    expect(redactSecrets('token:\nnext line')).toBe('token:\nnext line');
-    expect(redactSecrets('password =\n  hunter')).toBe('password =\n  hunter');
+  it.each([
+    ['password:\n  hunter2', 'password:\n  [REDACTED]'],
+    ['Authorization:\n  Basic FAKE_SECRET', 'Authorization:\n  [REDACTED]'],
+    ['remote: password:\nremote:   hunter2', 'remote: password:\nremote:   [REDACTED]'],
+    [
+      'remote: Authorization:\nremote:   Basic FAKE_SECRET',
+      'remote: Authorization:\nremote:   [REDACTED]',
+    ],
+    ['remote: password:\nremote: hunter2', 'remote: password:\nremote: [REDACTED]'],
+    ['Authorization:\n  Digest response="FAKE_SECRET"\nnext', 'Authorization:\n  [REDACTED]\nnext'],
+    ['password:\nhunter2', 'password:\n[REDACTED]'],
+    ['{password:\nhunter2}', '{password:\n[REDACTED]}'],
+    ['password\n: hunter2', 'password\n: [REDACTED]'],
+    ['password:\n  "quoted secret"', 'password:\n  "[REDACTED]"'],
+    // Wrapped output: the scheme word stays on the key line and the credential moves down.
+    ['Authorization: Bearer\n  FAKE_SECRET', 'Authorization: [REDACTED]\n  [REDACTED]'],
+    [
+      'remote: Authorization: Bearer\nremote:   FAKE_SECRET',
+      'remote: Authorization: [REDACTED]\nremote:   [REDACTED]',
+    ],
+    ['Authorization: Bearer\nFAKE_SECRET', 'Authorization: [REDACTED]\n[REDACTED]'],
+  ])('redacts a value on the line after its key: %j', (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+    expect(JSON.parse(redactAll(JSON.stringify({ msg: input })))).toEqual({ msg: expected });
+  });
+
+  it.each([
+    // Prose after a key: the next line holds more than one value.
+    'Missing token:\nPlease sign in again',
+    'token:\nnext line',
+    // A nested key, a blank line in between, or a different prefix is not the value.
+    'password:\n  username: alice',
+    'password:\n\n  hunter2',
+    'remote: password:\nerror: hunter2',
+    // Every line of Git's remote output shares the prefix, so the prefix alone proves nothing.
+    'remote: Missing token:\nremote: Please sign in again',
+  ])('does not take an unrelated next line as the value: %j', (input) => {
+    expect(redactSecrets(input)).toBe(input);
+  });
+
+  it('keeps prose after a key line that ends in a scheme word', () => {
+    expect(redactSecrets('Authorization: Bearer\nnext line of prose')).toBe(
+      'Authorization: [REDACTED]\nnext line of prose'
+    );
   });
 });
 
@@ -708,6 +735,10 @@ describe('redaction time on adversarial input', () => {
     ['a folded comma followed by spaces and text', ' ', 'Authorization: x\n  a=b,', 'x y'],
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
+    ['repeated keys with empty values', 'password:\n'],
+    ['repeated keys with indented values', 'password:\n  x\n'],
+    ['keys whose next line is a long blank run', ' ', 'password:\n', 'x'],
+    ['keys whose next line is a long prefix-like run', 'r', 'remote: password:\n', ': x'],
     ['quoted keys followed by line breaks', '\n', '"password":', 'x'],
     ['quoted keys followed by prefixed blank lines', '\nremote: ', '"password":', 'x'],
     ['quoted keys followed by long line prefixes', '\n' + 'r'.repeat(40) + ' ', '"password":', 'x'],

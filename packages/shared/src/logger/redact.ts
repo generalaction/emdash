@@ -402,6 +402,118 @@ function redactJwts(value: string): string {
   return replaceTokens(value, 'REDACTED_JWT', find);
 }
 
+/** A raw or serialized line break at `index`, as its length, or 0. */
+function lineBreakLength(value: string, index: number): number {
+  const code = value.charCodeAt(index);
+  if (code === 13) return value.charCodeAt(index + 1) === 10 ? 2 : 1;
+  if (code === 10) return 1;
+  let end = index;
+  while (value.charCodeAt(end) === 92) end++;
+  if (end === index) return 0;
+  const letter = value.charCodeAt(end);
+  if (letter === 110) return end + 1 - index;
+  if (letter !== 114) return 0;
+  // A serialized "\r\n" is one break.
+  const next = lineBreakLength(value, end + 1);
+  return end + 1 - index + (next > 0 && value.charCodeAt(end + next) === 110 ? next : 0);
+}
+
+/** The start of the line containing `index`: just after the previous raw or serialized break. */
+function lineStart(value: string, index: number): number {
+  for (let at = index - 1; at >= 0; at--) {
+    const code = value.charCodeAt(at);
+    if (code === 10 || code === 13) return at + 1;
+    if ((code === 110 || code === 114) && value.charCodeAt(at - 1) === 92) return at + 1;
+  }
+  return 0;
+}
+
+const NEXT_LINE_KEY = new RegExp(
+  String.raw`\b(${SECRET_KEY_NAMES}|${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})\b(?:[ \t]*([:=]))?[ \t]*(?:(?:basic|bearer|token|digest|negotiate|ntlm)[ \t]*)?(?=\r|\n|\\+[nr])`,
+  'gi'
+);
+const HEADER_KEY = new RegExp(
+  String.raw`^(?:${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})$`,
+  'i'
+);
+const LINE_PREFIX = /^[^\s\\"'=]{1,40}[ \t]+/;
+const BLANKS_AT = /[ \t]*/y;
+const SEPARATOR_AT = /[ \t]*[:=][ \t]*/y;
+const KEY_LIKE_AT = /[\w.-]+[ \t]*[:=](?:[ \t]|$|\r|\n|\\+[nr])/y;
+const HEADER_VALUE_AT = new RegExp(credentialHeaderValue(), 'y');
+const SCALAR_AT = new RegExp(
+  String.raw`(?:(?:basic|bearer|token)[ \t]+)?(?:${JSON_LEVELS[0].string}|${JSON_LEVELS[1].string}|'[^'\\\r\n]*'|${SECRET_VALUE})`,
+  'iy'
+);
+/** After a value that stood alone on its line: optional closing delimiters, then the line's end. */
+const LONE_VALUE_END_AT = new RegExp(
+  String.raw`[ \t]*[,}\]]*[ \t]*(?=\r|\n|\\+[nr]|\\*"(?:${JSON_STRING_END})|$)`,
+  'y'
+);
+
+function matchAt(pattern: RegExp, value: string, index: number): string | null {
+  pattern.lastIndex = index;
+  const match = pattern.exec(value);
+  return match ? match[0] : null;
+}
+
+/**
+ * A sensitive key or credential header with no value on its own line (`password:`, then the value
+ * on the next line, or only a scheme word such as `Bearer` before the break), as YAML-like dumps
+ * and wrapped command output produce. The immediately following line may repeat the key line's
+ * one-word prefix (Git's `remote:`), which is skipped. After it, if the line is indented, one
+ * quoted or unquoted scalar there is redacted, or a credential header's whole value; if it is not
+ * indented, it counts only when that one scalar is all it holds, so prose after a key such as
+ * "Missing token:" is kept. The separator may also start the next line. A line that is itself a
+ * key (`username: x`) or is not immediately next is never consumed. Each candidate looks at its own
+ * two lines only.
+ */
+function redactNextLineValues(value: string): string {
+  let redacted = '';
+  let copiedUpTo = 0;
+  NEXT_LINE_KEY.lastIndex = 0;
+  for (let match = NEXT_LINE_KEY.exec(value); match; match = NEXT_LINE_KEY.exec(value)) {
+    const header = HEADER_KEY.test(match[1]);
+    let separated = match[2] !== undefined;
+    let at = match.index + match[0].length;
+    // The key line's text starts after any quote opening a JSON string on that line.
+    const keyLine = value.slice(lineStart(value, match.index), match.index);
+    const keyLinePrefix = LINE_PREFIX.exec(keyLine.slice(keyLine.lastIndexOf('"') + 1))?.[0];
+    let free = false;
+    for (let breaks = 0; breaks < 2; breaks++) {
+      const lineBreak = lineBreakLength(value, at);
+      if (lineBreak === 0) break;
+      at += lineBreak;
+      // A shared line prefix (every line of Git's remote output has one) is skipped, not trusted:
+      // after it the line must still be indented or hold only the value.
+      if (keyLinePrefix && value.startsWith(keyLinePrefix, at)) at += keyLinePrefix.length;
+      const indent = matchAt(BLANKS_AT, value, at) ?? '';
+      free ||= indent.length > 0;
+      at += indent.length;
+      if (separated) break;
+      const separator = matchAt(SEPARATOR_AT, value, at);
+      if (separator === null) break;
+      at += separator.length;
+      separated = true;
+      if (lineBreakLength(value, at) === 0) break;
+    }
+    if (!separated || lineBreakLength(value, at) > 0 || matchAt(KEY_LIKE_AT, value, at) !== null) {
+      continue;
+    }
+    // An indented or prefixed line under a header gives its whole value; otherwise one scalar.
+    const scalar = matchAt(header && free ? HEADER_VALUE_AT : SCALAR_AT, value, at);
+    if (!scalar) continue;
+    if (!free && matchAt(LONE_VALUE_END_AT, value, at + scalar.length) === null) continue;
+    // A quoted value keeps its quotes; anything else, scheme word included, becomes [REDACTED].
+    const quoted = !(header && free) && /^(?:\\*"|')/.test(scalar);
+    const replacement = quoted ? quotedRedaction(scalar) : '[REDACTED]';
+    redacted += `${value.slice(copiedUpTo, at)}${replacement}`;
+    copiedUpTo = at + scalar.length;
+    NEXT_LINE_KEY.lastIndex = copiedUpTo;
+  }
+  return copiedUpTo === 0 ? value : redacted + value.slice(copiedUpTo);
+}
+
 /** Encoded spaces (`%20` or `+`), unrolled like the loops above. */
 const PERCENT_SPACES = String.raw`\+*(?:%20\+*)*`;
 
@@ -423,6 +535,10 @@ const SECRET_PATTERNS: Redaction[] = [
     (_match: string, quote: string, keyName: string, separator: string, value: string) =>
       `${quote}${keyName}${quote}${separator}${quotedRedaction(value)}`,
   ],
+  // A sensitive key or credential header whose value starts on the next line. It runs before the
+  // same-line rules, which would otherwise take a lone scheme word (`Authorization: Bearer`) as the
+  // whole value.
+  redactNextLineValues,
   // Credential headers as arrays of values or HAR-style name/value pairs.
   ...jsonCredentialShapes(),
   // Credential headers: the whole value is redacted, whatever the scheme (Basic, Bearer, Digest,
