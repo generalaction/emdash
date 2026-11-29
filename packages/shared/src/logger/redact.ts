@@ -355,14 +355,18 @@ export const DEFAULT_REDACT_PATHS: string[] = [
   // matches keys case-sensitively and each wildcard costs time on every log call, so only the
   // lowercase and canonical forms one level deep are listed; other casings and deeper nesting are
   // left to the string scan, which matches these keys case-insensitively at any depth.
+  'Authorization',
   '*.Authorization',
+  '["Proxy-Authorization"]',
   '["proxy-authorization"]',
   '*["proxy-authorization"]',
   '*["Proxy-Authorization"]',
   'cookie',
+  'Cookie',
   '*.cookie',
   '*.Cookie',
   '*["set-cookie"]',
+  '["Set-Cookie"]',
   '*["Set-Cookie"]',
   '["x-api-key"]',
   '*["x-api-key"]',

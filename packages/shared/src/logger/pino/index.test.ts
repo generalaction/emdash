@@ -75,6 +75,20 @@ describe('createPinoLogger structured redaction', () => {
     expect(destination.lines[0]).not.toMatch(/fake\w+/);
   });
 
+  it('redacts canonical-case credential headers logged as top-level fields', () => {
+    const destination = captureLines();
+    const logger = createPinoLogger({ destination });
+
+    logger.warn('request failed', {
+      Authorization: 'Digest fakecanonical30',
+      'Proxy-Authorization': 'NTLM fakecanonical31',
+      Cookie: 'sid=fakecanonical32',
+      'Set-Cookie': 'sid=fakecanonical33',
+    });
+
+    expect(destination.lines[0]).not.toMatch(/fake\w+/);
+  });
+
   it('keeps credential headers nested deeper out of the file through the string scan', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-pino-test-'));
     tempDirs.push(dir);
