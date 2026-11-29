@@ -26,9 +26,26 @@ export const TERMINAL_PADDING_PX = 8;
 // default line height so ANSI block QR codes have no vertical seams.
 export const TERMINAL_LINE_HEIGHT = 1;
 export const TERMINAL_LETTER_SPACING = 0;
-// TUIs such as Claude Code emit ANSI black text that disappears on the dark
-// theme's background; xterm lifts any colour below this WCAG ratio.
+// The theme defines no ANSI palette, so TUIs that pick ANSI black or white for
+// the "other" polarity (e.g. Claude Code question titles) vanish on our
+// backgrounds. When a cell's foreground is below this WCAG ratio against its
+// background, xterm lightens or darkens the foreground until it meets the ratio.
+// This applies to ANSI, 256-colour, 24-bit and default foregrounds, on explicit
+// backgrounds and in the selection. Backgrounds never change, dim cells only
+// need half the ratio, and Powerline and box/block glyphs (U+2500–U+259F) are
+// skipped so bars and borders still blend. Inverted default colours are not
+// corrected.
 export const TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
+
+/**
+ * xterm options shared by every terminal the app creates, so cell metrics and
+ * the contrast floor cannot drift between terminal surfaces.
+ */
+export const SHARED_TERMINAL_OPTIONS = {
+  lineHeight: TERMINAL_LINE_HEIGHT,
+  letterSpacing: TERMINAL_LETTER_SPACING,
+  minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
+} as const satisfies ITerminalOptions;
 
 // ── Theme helpers ─────────────────────────────────────────────────────────────
 
@@ -131,9 +148,7 @@ export class FrontendPty {
       // column 0 and mangling column alignment, while leaving plain shells fine.
       fontFamily: buildTerminalFontFamily(),
       fontSize: 13,
-      lineHeight: TERMINAL_LINE_HEIGHT,
-      letterSpacing: TERMINAL_LETTER_SPACING,
-      minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
+      ...SHARED_TERMINAL_OPTIONS,
       allowProposedApi: true,
       scrollOnUserInput: false,
       linkHandler: {
