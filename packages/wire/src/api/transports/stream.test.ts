@@ -138,3 +138,54 @@ function concatChunks(chunks: Array<string | Uint8Array>): Uint8Array {
   }
   return out;
 }
+
+describe('streamTransport outbound backpressure', () => {
+  it('is absent when the output cannot report drain, so serve() posts directly', () => {
+    const transport = streamTransport(new FakeReadable(), new FakeWritable());
+    expect(transport.outbound).toBeUndefined();
+  });
+
+  it('reports a full stream from write() and forwards drain', () => {
+    const output = new EventEmitter() as EventEmitter & {
+      full: boolean;
+      chunks: Uint8Array[];
+      write(chunk: Uint8Array): boolean;
+    };
+    output.full = false;
+    output.chunks = [];
+    output.write = (chunk) => {
+      output.chunks.push(chunk);
+      return !output.full;
+    };
+    const transport = streamTransport(new FakeReadable(), output);
+    const outbound = transport.outbound!;
+    const message: WireMessage = { kind: 'cancel', id: 'call-1' };
+    const frame = outbound.encode(message);
+
+    // The frame is the one post() writes.
+    transport.post(message);
+    expect(output.chunks[0]).toEqual(frame);
+
+    expect(outbound.write(frame)).toBe(true);
+    output.full = true;
+    expect(outbound.write(frame)).toBe(false);
+
+    let drained = 0;
+    const unsubscribe = outbound.onDrain(() => {
+      drained += 1;
+    });
+    output.emit('drain');
+    expect(drained).toBe(1);
+    unsubscribe();
+    output.emit('drain');
+    expect(drained).toBe(1);
+  });
+
+  it('refuses writes after disconnect', () => {
+    const input = new FakeReadable();
+    const output = Object.assign(new EventEmitter(), { write: () => true });
+    const transport = streamTransport(input, output);
+    input.close();
+    expect(() => transport.outbound!.write(new Uint8Array([0]))).toThrow();
+  });
+});

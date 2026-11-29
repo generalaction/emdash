@@ -10,15 +10,46 @@ import {
 import { isDownloadFileOpenResult } from './blob-channel';
 import type { Controller } from './controller';
 import type { WireInstrumentation } from './instrumentation';
+import {
+  createOutboundScheduler,
+  type OutboundScheduler,
+  type OutboundSchedulerOptions,
+} from './outbound-scheduler';
 import { serializeWireError, WireError, type WireMessage, type WireTransport } from './protocol';
 import { formatStructuredCloneFailure, isStructuredCloneError } from './structured-clone';
 
 export type ServeOptions = {
   instrumentation?: WireInstrumentation;
   logger?: Logger;
+  /** Limits for the outbound queue used over transports with backpressure (`outbound`). */
+  outbound?: Omit<OutboundSchedulerOptions, 'onDrop'>;
 };
 
+const CONTROL_LANE = 'control';
+
+function topicLane(topic: string): string {
+  return `topic:${topic}`;
+}
+
+/** The lane a message travels in when the outbound queue is in use. */
+function laneFor(message: WireMessage): string {
+  switch (message.kind) {
+    case 'update':
+    case 'topic-gap':
+    case 'topic-error':
+      return topicLane(message.topic);
+    case 'blob-chunk':
+    case 'blob-end':
+    case 'blob-error':
+    case 'blob-close':
+      return `blob:${message.channel}`;
+    default:
+      return CONTROL_LANE;
+  }
+}
+
 type ServerAttachment = {
+  topic: string;
   attachId: string;
   signal: AbortSignal;
   ready: Promise<void>;
@@ -39,26 +70,54 @@ export function serve(
   const blobProducers = new Map<string, BlobProducer>();
   const blobConsumers = new Map<string, BlobConsumer>();
   const instrumentation = options.instrumentation;
+  // Over a byte stream, output is queued per topic and bounded instead of buffered by the stream
+  // without limit (#3497). Other transports are posted to directly.
+  const scheduler: OutboundScheduler | undefined = transport.outbound
+    ? createOutboundScheduler(transport.outbound, {
+        ...options.outbound,
+        onDrop: (event) =>
+          (options.logger ?? getCurrentLogger()).warn('Wire outbound backlog dropped', event),
+      })
+    : undefined;
 
-  function tryPost(message: WireMessage): PostAttempt {
+  function tryPost(message: WireMessage, lane: string = laneFor(message)): PostAttempt {
     try {
-      transport.post(message);
+      if (scheduler) scheduler.send(lane, message);
+      else transport.post(message);
       return { ok: true };
     } catch (error) {
       return { ok: false, error };
     }
   }
 
-  function post(message: WireMessage): void {
-    tryPost(message);
+  function post(message: WireMessage, lane?: string): void {
+    tryPost(message, lane);
+  }
+
+  /** Posts a live update; a live log topic's updates may be dropped and resynced. */
+  function postUpdate(message: WireMessage & { kind: 'update' }, droppable: boolean): void {
+    if (!scheduler || !droppable) {
+      post(message);
+      return;
+    }
+    try {
+      scheduler.sendDroppable(topicLane(message.topic), message, () => ({
+        kind: 'topic-gap',
+        topic: message.topic,
+        attachId: attached.get(message.topic)?.attachId ?? message.attachId,
+      }));
+    } catch {
+      // As post(): a frame that cannot be written is dropped; the follower resyncs on the gap.
+    }
   }
 
   function postSuccessfulResult(
     id: string,
     value: unknown,
-    context: string
+    context: string,
+    lane?: string
   ): ReturnType<typeof serializeWireError> | undefined {
-    const attempt = tryPost({ kind: 'result', id, ok: true, value });
+    const attempt = tryPost({ kind: 'result', id, ok: true, value }, lane);
     if (attempt.ok || !isStructuredCloneError(attempt.error)) return undefined;
 
     const serialized = serializeWireError(
@@ -71,7 +130,7 @@ export function serve(
         { cause: attempt.error }
       )
     );
-    post({ kind: 'result', id, ok: false, ...serialized });
+    post({ kind: 'result', id, ok: false, ...serialized }, lane);
     return serialized;
   }
 
@@ -85,7 +144,8 @@ export function serve(
       value?: unknown;
       errorCode?: string;
       errorMessage?: string;
-    }) => void
+    }) => void,
+    lane?: string
   ): void {
     const abort = new AbortController();
     calls.set(id, abort);
@@ -115,7 +175,7 @@ export function serve(
             );
             responseValue = { success: true, data: { meta: value.data.meta, channel } };
           }
-          const serializationError = postSuccessfulResult(id, responseValue, context);
+          const serializationError = postSuccessfulResult(id, responseValue, context, lane);
           if (serializationError) {
             if (downloadChannel) {
               blobProducers.get(downloadChannel)?.close();
@@ -149,7 +209,7 @@ export function serve(
             errorCode: serialized.code,
             errorMessage: serialized.message,
           });
-          post({ kind: 'result', id, ok: false, ...serialized });
+          post({ kind: 'result', id, ok: false, ...serialized }, lane);
         }
       )
       .finally(() => {
@@ -205,34 +265,42 @@ export function serve(
 
   function replySnapshot(id: string, topic: string): void {
     const start = performanceNow();
-    replyRequest(id, `snapshot '${topic}'`, async (signal) => {
-      if (signal.aborted) throw new WireError('CANCELLED', 'Wire snapshot cancelled');
-      try {
-        const lease = requireLiveLease(controller, topic);
+    replyRequest(
+      id,
+      `snapshot '${topic}'`,
+      async (signal) => {
+        if (signal.aborted) throw new WireError('CANCELLED', 'Wire snapshot cancelled');
         try {
-          const source = await lease.ready();
-          const snapshot = await source.snapshot();
+          const lease = requireLiveLease(controller, topic);
+          try {
+            const source = await lease.ready();
+            // The client is fetching the snapshot: from here on its updates are needed again.
+            scheduler?.resume(topicLane(topic));
+            const snapshot = await source.snapshot();
+            instrumentation?.snapshot?.({
+              requestId: id,
+              topic,
+              durationMs: performanceNow() - start,
+              ok: true,
+            });
+            return snapshot;
+          } finally {
+            await lease.release();
+          }
+        } catch (error) {
           instrumentation?.snapshot?.({
             requestId: id,
             topic,
             durationMs: performanceNow() - start,
-            ok: true,
+            ok: false,
+            errorCode: error instanceof WireError ? error.code : 'HANDLER_ERROR',
           });
-          return snapshot;
-        } finally {
-          await lease.release();
+          throw error;
         }
-      } catch (error) {
-        instrumentation?.snapshot?.({
-          requestId: id,
-          topic,
-          durationMs: performanceNow() - start,
-          ok: false,
-          errorCode: error instanceof WireError ? error.code : 'HANDLER_ERROR',
-        });
-        throw error;
-      }
-    });
+      },
+      undefined,
+      topicLane(topic)
+    );
   }
 
   function detachAll(): void {
@@ -244,6 +312,8 @@ export function serve(
     if (attachment.disposed) return;
     attachment.disposed = true;
     attachment.unsubscribe?.();
+    if (attached.get(attachment.topic) === undefined)
+      scheduler?.discard(topicLane(attachment.topic));
     // Release is fire-and-forget; a rejection here must never escape as an
     // unhandled rejection (fatal in the Electron main process).
     void attachment.release().catch((error: unknown) => {
@@ -276,111 +346,122 @@ export function serve(
         replySnapshot(message.id, message.topic);
         break;
       case 'attach':
-        replyRequest(message.id, `attach '${message.topic}'`, async (signal) => {
-          if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
-          const existing = attached.get(message.topic);
-          const isLiveAttachment = (attachment: ServerAttachment): boolean =>
-            !attachment.disposed &&
-            !attachment.signal.aborted &&
-            !signal.aborted &&
-            attached.get(message.topic) === attachment;
-          if (existing) {
-            if (existing.attachId === message.id) {
-              await existing.ready;
-              if (!isLiveAttachment(existing)) {
-                throw new WireError('CANCELLED', 'Wire attach superseded');
-              }
-              return undefined;
-            }
-            // Each connection owns one live attachment identity. Replacing a
-            // pending or established attachment prevents a late frame or
-            // detach from the previous identity from affecting the new one.
-            calls.get(existing.attachId)?.abort();
-            attached.delete(message.topic);
-            disposeAttachment(existing);
-            instrumentation?.topicDetach?.({
-              topic: message.topic,
-              attachmentCount: attached.size,
-            });
-          }
-          const lease = requireLiveLease(controller, message.topic);
-          const attachment: ServerAttachment = {
-            attachId: message.id,
-            signal,
-            ready: Promise.resolve(),
-            release: lease.release,
-            disposed: false,
-          };
-          attached.set(message.topic, attachment);
-          attachment.ready = (async () => {
-            try {
-              const source = await lease.ready();
-              if (
-                attachment.disposed ||
-                signal.aborted ||
-                attached.get(message.topic) !== attachment
-              ) {
-                return;
-              }
-
-              const unsubscribe = await source.subscribe(
-                (update) =>
-                  post({
-                    kind: 'update',
-                    topic: message.topic,
-                    attachId: attachment.attachId,
-                    update,
-                  }),
-                {
-                  onGap: () =>
-                    post({
-                      kind: 'topic-gap',
-                      topic: message.topic,
-                      attachId: attachment.attachId,
-                    }),
-                  signal,
-                  onError: (error, context) => {
-                    post({
-                      kind: 'topic-error',
-                      topic: message.topic,
-                      attachId: attachment.attachId,
-                      error: serializeWireError(error),
-                      retrying: context.retrying,
-                    });
-                    if (!context.retrying && attached.get(message.topic) === attachment) {
-                      attached.delete(message.topic);
-                      disposeAttachment(attachment);
-                    }
-                  },
+        replyRequest(
+          message.id,
+          `attach '${message.topic}'`,
+          async (signal) => {
+            if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
+            const existing = attached.get(message.topic);
+            const isLiveAttachment = (attachment: ServerAttachment): boolean =>
+              !attachment.disposed &&
+              !attachment.signal.aborted &&
+              !signal.aborted &&
+              attached.get(message.topic) === attachment;
+            if (existing) {
+              if (existing.attachId === message.id) {
+                await existing.ready;
+                if (!isLiveAttachment(existing)) {
+                  throw new WireError('CANCELLED', 'Wire attach superseded');
                 }
-              );
-              if (
-                attachment.disposed ||
-                signal.aborted ||
-                attached.get(message.topic) !== attachment
-              ) {
-                unsubscribe();
-                return;
+                return undefined;
               }
-              attachment.unsubscribe = unsubscribe;
-              instrumentation?.topicAttach?.({
+              // Each connection owns one live attachment identity. Replacing a
+              // pending or established attachment prevents a late frame or
+              // detach from the previous identity from affecting the new one.
+              calls.get(existing.attachId)?.abort();
+              attached.delete(message.topic);
+              disposeAttachment(existing);
+              instrumentation?.topicDetach?.({
                 topic: message.topic,
                 attachmentCount: attached.size,
               });
-            } catch (error) {
+            }
+            const lease = requireLiveLease(controller, message.topic);
+            const attachment: ServerAttachment = {
+              topic: message.topic,
+              attachId: message.id,
+              signal,
+              ready: Promise.resolve(),
+              release: lease.release,
+              disposed: false,
+            };
+            attached.set(message.topic, attachment);
+            attachment.ready = (async () => {
+              try {
+                const source = await lease.ready();
+                if (
+                  attachment.disposed ||
+                  signal.aborted ||
+                  attached.get(message.topic) !== attachment
+                ) {
+                  return;
+                }
+
+                const droppable = controller.liveTopicKind?.(message.topic) === 'liveLog';
+                const unsubscribe = await source.subscribe(
+                  (update) =>
+                    postUpdate(
+                      {
+                        kind: 'update',
+                        topic: message.topic,
+                        attachId: attachment.attachId,
+                        update,
+                      },
+                      droppable
+                    ),
+                  {
+                    onGap: () =>
+                      post({
+                        kind: 'topic-gap',
+                        topic: message.topic,
+                        attachId: attachment.attachId,
+                      }),
+                    signal,
+                    onError: (error, context) => {
+                      post({
+                        kind: 'topic-error',
+                        topic: message.topic,
+                        attachId: attachment.attachId,
+                        error: serializeWireError(error),
+                        retrying: context.retrying,
+                      });
+                      if (!context.retrying && attached.get(message.topic) === attachment) {
+                        attached.delete(message.topic);
+                        disposeAttachment(attachment);
+                      }
+                    },
+                  }
+                );
+                if (
+                  attachment.disposed ||
+                  signal.aborted ||
+                  attached.get(message.topic) !== attachment
+                ) {
+                  unsubscribe();
+                  return;
+                }
+                attachment.unsubscribe = unsubscribe;
+                instrumentation?.topicAttach?.({
+                  topic: message.topic,
+                  attachmentCount: attached.size,
+                });
+              } catch (error) {
+                if (attached.get(message.topic) === attachment) attached.delete(message.topic);
+                disposeAttachment(attachment);
+                throw error;
+              }
+            })();
+            await attachment.ready;
+            if (!isLiveAttachment(attachment)) {
               if (attached.get(message.topic) === attachment) attached.delete(message.topic);
               disposeAttachment(attachment);
-              throw error;
+              throw new WireError('CANCELLED', 'Wire attach superseded');
             }
-          })();
-          await attachment.ready;
-          if (!isLiveAttachment(attachment)) {
-            if (attached.get(message.topic) === attachment) attached.delete(message.topic);
-            disposeAttachment(attachment);
-            throw new WireError('CANCELLED', 'Wire attach superseded');
-          }
-          return undefined;
-        });
+            return undefined;
+          },
+          undefined,
+          topicLane(message.topic)
+        );
         break;
       case 'detach':
         {
