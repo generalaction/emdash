@@ -253,6 +253,38 @@ describe('scripts runtime contract', () => {
     }
   });
 
+  it('reports a start cancelled by shutdown as such, not as replaced', async () => {
+    const release = deferred<void>();
+    const fake = new FakePtySpawner();
+    const stopping = new ScriptsRuntime({
+      spawner: {
+        spawn: async (spec) => {
+          await release.promise;
+          return fake.spawn(spec);
+        },
+      },
+      userEnv: async () => ({ HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' }),
+      portProbe: async () => true,
+    });
+    const started = stopping.start({
+      workspacePath: WORKSPACE,
+      script: 'run',
+      provenance: 'manual',
+      facts: FACTS,
+      command: 'pnpm dev',
+      shellSetup: '',
+    });
+    await vi.waitFor(() => expect(fake.processes).toHaveLength(0));
+    await new Promise((resolve) => setImmediate(resolve));
+    stopping.dispose();
+    release.resolve();
+
+    await expect(started).resolves.toMatchObject({
+      success: true,
+      data: { status: 'cancelled', message: 'Scripts runtime shut down' },
+    });
+  });
+
   it('a re-run replaces the previous run record', async () => {
     await start('setup');
     spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });

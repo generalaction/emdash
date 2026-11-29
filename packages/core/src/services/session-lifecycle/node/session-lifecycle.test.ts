@@ -240,6 +240,25 @@ describe('createSessionLifecycle', () => {
       expect(sweepEntries).toBe(1);
     });
 
+    it('sweeps again after a sweep that finished synchronously', async () => {
+      const harness = makeHarness();
+      let calls = 0;
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        entries: () => [],
+        beforeSweep: () => {
+          calls += 1;
+          throw new Error('sync failure');
+        },
+      });
+
+      await lifecycle.sweepNow();
+      await lifecycle.sweepNow();
+
+      expect(calls).toBe(2);
+      lifecycle.dispose();
+    });
+
     it('isolates beforeSweep errors and keeps sweeping entries', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();

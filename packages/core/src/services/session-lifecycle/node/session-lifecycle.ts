@@ -339,7 +339,11 @@ export function createSessionLifecycle<TResume, TCtx>(
 
   const runSweep = async (): Promise<void> => {
     if (sweeping) return sweeping;
-    sweeping = (async () => {
+    // As in `evict`: a sweep that finishes synchronously (a sync `beforeSweep` throw with no
+    // entries) runs its `finally` before the assignment below, so record it only if unfinished.
+    let finished = false;
+    const self: { run?: Promise<void> } = {};
+    const run = (self.run = (async () => {
       try {
         try {
           await options.beforeSweep?.();
@@ -361,10 +365,12 @@ export function createSessionLifecycle<TResume, TCtx>(
           }
         }
       } finally {
-        sweeping = null;
+        finished = true;
+        if (self.run !== undefined && sweeping === self.run) sweeping = null;
       }
-    })();
-    return sweeping;
+    })());
+    if (!finished) sweeping = run;
+    return run;
   };
 
   scheduleNext();
