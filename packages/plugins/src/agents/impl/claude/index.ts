@@ -160,6 +160,10 @@ export const provider = registerPluginBehavior(plugin, {
     },
     enrich: enrichClaudeUpdate,
     forgetSession: forgetAgentTitles,
+    // claude-agent-acp starts a session without a configured `defaultMode` in `auto`, where
+    // Claude acts without asking. Emdash starts those new chats in Manual (`default`)
+    // instead; a mode picked in Emdash or set in Claude's settings is kept.
+    newSessionDefaults: [{ id: 'mode', from: 'auto', to: 'default' }],
   },
   auth: {
     checkStatus: claudeAuthStatus,

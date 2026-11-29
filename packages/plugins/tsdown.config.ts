@@ -22,7 +22,8 @@ const mainConfig = {
   format: ['esm'],
   dts: true,
   deps: {
-    neverBundle: ['zod', 'smol-toml', 'rolldown', '@emdash/core', '@emdash/shared'],
+    // Patterns, so subpath imports such as `rolldown/parseAst` stay external too.
+    neverBundle: ['zod', 'smol-toml', /^rolldown(?:\/|$)/, '@emdash/core', '@emdash/shared'],
   },
   sourcemap: true,
   clean: true,

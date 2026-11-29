@@ -72,7 +72,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.9.0",
-    "@anthropic-ai/claude-agent-sdk": "0.3.329",
+    "@anthropic-ai/claude-agent-sdk": "0.3.331",
     "@emdash/core": "workspace:*",
     "@emdash/shared": "workspace:*",
     "@gitbeaker/rest": "^43.8.0",

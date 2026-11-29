@@ -15,6 +15,7 @@ import {
 } from '#runtimes/acp/node/connection/source';
 import { SessionCell } from '#runtimes/acp/node/session/cell';
 import type { SessionCellCallbacks } from '#runtimes/acp/node/session/cell-deps';
+import type { IAcpBehavior } from '#services/agent-plugins/api/plugins';
 import type { ConversationHandle } from './conversation-handle';
 import type { ConnectionLeaseState, SessionRecord } from './conversation-types';
 import { registrationsToAcpMcpServers, summarizeAcpMcpServers } from './mcp-servers';
@@ -204,7 +205,7 @@ export class SessionMaterializer {
         record.cell.applySessionMeta({
           configOptions: response.configOptions,
         });
-        await this.applyDesiredConfiguration(record, entry);
+        await this.applyDesiredConfiguration(record, entry, binding.behavior.newSessionDefaults);
       }
 
       if (!this.callbacks.isCurrent(entry, epoch) || record.disposed) {
@@ -317,7 +318,20 @@ export class SessionMaterializer {
     return record;
   }
 
-  async applyDesiredConfiguration(record: SessionRecord, entry: ConversationHandle): Promise<void> {
+  async applyDesiredConfiguration(
+    record: SessionRecord,
+    entry: ConversationHandle,
+    newSessionDefaults: IAcpBehavior['newSessionDefaults'] = []
+  ): Promise<void> {
+    // A new session's provider defaults, for options the conversation has not chosen.
+    for (const { id, from, to } of newSessionDefaults) {
+      if (entry.descriptor.options?.[id] !== undefined) continue;
+      const option = record.cell.config.options?.find((o) => o.id === id);
+      if (!option || option.currentValue !== from || !acceptsProviderValue(option, to)) continue;
+      const applied = await record.cell.setOption(id, to);
+      if (!applied.success)
+        throw new Error(`Could not apply ${id}: ${JSON.stringify(applied.error)}`);
+    }
     let revision: number;
     do {
       revision = entry.desiredRevision;
@@ -426,13 +440,15 @@ function isSessionNotFound(
     seen.add(error);
     if (providerCheck?.(error, sessionId)) return true;
     const data = 'data' in error ? error.data : undefined;
+    // ACP "resource not found" names the session as `sessionId` (SDK 2.x adapters) or as
+    // the resource `uri` (older adapters).
     if (
       'code' in error &&
       error.code === -32002 &&
       data &&
       typeof data === 'object' &&
-      'uri' in data &&
-      data.uri === sessionId
+      (('sessionId' in data && data.sessionId === sessionId) ||
+        ('uri' in data && data.uri === sessionId))
     )
       return true;
     error = 'cause' in error ? error.cause : undefined;
