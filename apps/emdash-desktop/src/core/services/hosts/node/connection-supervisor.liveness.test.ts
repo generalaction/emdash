@@ -399,6 +399,67 @@ describe('Host connection liveness budgets', () => {
     }
   });
 
+  describe('a health request lost for good', () => {
+    // Pins today's policy: a health sample's request is never withdrawn, and later samples wait
+    // for it instead of sending another. One request lost by the peer therefore stays outstanding
+    // for the life of the channel.
+    async function loseTheFifteenSecondSample() {
+      await vi.advanceTimersByTimeAsync(14_999);
+      peer.current.dropRequests = true;
+      await vi.advanceTimersByTimeAsync(2);
+      peer.current.dropRequests = false;
+    }
+
+    it('stays ready while later requests are answered, and sends no further health request', async () => {
+      const attachment = await driver.getAttachment();
+      const calls = resourceClient(attachment);
+      await loseTheFifteenSecondSample();
+      const sentAfterLoss = peer.current.requestIds.length;
+      let answered = 0;
+      for (let second = 1; second <= 120; second += 1) {
+        if (second % 5 === 0) void calls.increment(undefined).then(() => (answered += 1));
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+
+      expect(answered).toBe(24);
+      expect(driver.state).toMatchObject({ kind: 'ready' });
+      expect(peer.opens).toBe(1);
+      // Only the application's own requests were sent: the lost sample is still the one awaited.
+      expect(peer.current.requestIds.length - sentAfterLoss).toBe(24);
+      expect(logger.info).toHaveBeenCalledWith('Host connection suspect', expect.anything());
+      expect(infoMessages()).not.toContain('Host connection answering again');
+    });
+
+    it('re-initializes Wire, without an SSH reset, once the later traffic stops', async () => {
+      const attachment = await driver.getAttachment();
+      const calls = resourceClient(attachment);
+      await loseTheFifteenSecondSample();
+      let lastAnswerAt = 0;
+      for (let second = 1; second <= 20; second += 1) {
+        if (second % 5 === 0)
+          void calls.increment(undefined).then(() => (lastAnswerAt = performance.now()));
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      // Nothing else is sent, so the channel falls silent while the lost request is outstanding,
+      // and the silence budget runs out 30 s after the last answer.
+      let detachedAt: number | undefined;
+      for (let step = 0; step < 100 && detachedAt === undefined; step += 1) {
+        await vi.advanceTimersByTimeAsync(500);
+        if (peer.channels[0]?.closed) detachedAt = performance.now();
+      }
+      expect(detachedAt! - lastAnswerAt).toBeGreaterThanOrEqual(30_000);
+      expect(detachedAt! - lastAnswerAt).toBeLessThanOrEqual(31_000);
+      expect(logger.info).toHaveBeenCalledWith(
+        'Host connection detached',
+        expect.objectContaining({ reason: 'silence', resetSsh: false })
+      );
+      expect(reset).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(driver.state.kind).toBe('ready');
+      expect(peer.opens).toBe(2);
+    });
+  });
+
   it('keeps early wake-ups working during the capped backoff', async () => {
     peer.current.dropRequests = true;
     sshProbeFails = true;
