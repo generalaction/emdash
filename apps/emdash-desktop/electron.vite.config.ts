@@ -48,7 +48,7 @@ const workspacePackages = [
   '@emdash/wire',
 ];
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   main: {
     root: 'src/main',
     envDir: resolve('.'),
@@ -60,6 +60,7 @@ export default defineConfig({
       'global.GENTLY': 'false',
     },
     build: {
+      emptyOutDir: command === 'build',
       externalizeDeps: {
         exclude: workspacePackages,
       },
@@ -89,6 +90,7 @@ export default defineConfig({
   preload: {
     root: 'src/entry',
     build: {
+      emptyOutDir: command === 'build',
       externalizeDeps: {
         exclude: workspacePackages,
       },
@@ -123,4 +125,4 @@ export default defineConfig({
       port: 3000,
     },
   },
-});
+}));

@@ -34,6 +34,15 @@ before running this target." A bare `nx build @emdash/emdash-desktop` therefore
 builds shared, core, plugins, and ui first, in dependency order, with parallelism
 where the graph allows.
 
+The `production` named input includes a project's `default` inputs while excluding
+its test files and `tsconfig.spec.json`. `build` and `typecheck` use
+`["production", "^production"]`, so a source or production-config change in an
+upstream package invalidates the dependent task. `typecheck` and `test` keep their
+own `default` inputs because they check their project's test files, then add
+`"^production"` so edits to a dependency's tests do not invalidate unrelated
+downstream checks while dependency production changes still do. Type-aware `lint`
+uses the same `default` plus `"^production"` inputs. `format:check` remains local.
+
 ## Common Commands
 
 All of these run from the repo root.
@@ -121,7 +130,9 @@ Targets not listed in `targetDefaults` (e.g. `package`, `rebuild`, `db:reset`,
 ## Local Caching
 
 Nx hashes each task's inputs — source files, config files, `pnpm-lock.yaml`, and
-`sharedGlobals` (`.oxlintrc.json`, `.oxfmtrc.json`) — and caches the output
+`sharedGlobals` (`.oxlintrc.json`, `.oxfmtrc.json`). Build, typecheck, test, and
+lint also hash the production inputs of every upstream dependency. Typecheck and
+test retain their own default inputs so project-local tests remain covered. Nx caches the output
 artifacts and terminal output in `.nx/cache/`. A cache hit replays the output
 instantly without re-running the task.
 
