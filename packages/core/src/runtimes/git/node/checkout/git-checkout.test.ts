@@ -599,20 +599,42 @@ describe('GitCheckout', () => {
       const utf16Commit = await checkout.commit('UTF-16 config café');
       if (!utf16Commit.success) throw new Error('UTF-16 commit failed');
       await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'UTF-16LE'], { cwd: repo });
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        commits: [{ subject: 'UTF-16 config café' }],
+      });
       await expect(checkout.getCommit(utf16Commit.data.hash)).resolves.toMatchObject({
         subject: 'UTF-16 config café',
       });
 
-      await execFileAsync('git', ['config', '--unset', 'i18n.logOutputEncoding'], { cwd: repo });
-      await writeFile(path.join(repo, 'latin1.txt'), 'latin1\n', 'utf8');
-      await checkout.stageAll();
-      const latinCommit = await checkout.commit('ISO-8859-1 café');
-      if (!latinCommit.success) throw new Error('ISO-8859-1 commit failed');
-      await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'ISO-8859-1'], {
+      await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'UTF-8'], { cwd: repo });
+      await execFileAsync('git', ['config', 'i18n.commitEncoding', 'ISO-8859-1'], { cwd: repo });
+      const { stdout: tree } = await execFileAsync('git', ['rev-parse', 'HEAD^{tree}'], {
         cwd: repo,
       });
-      await expect(checkout.getCommit(latinCommit.data.hash)).resolves.toMatchObject({
-        subject: 'ISO-8859-1 café',
+      const { stdout: parent } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo });
+      const latinSubject = 'ISO-8859-1 commit café';
+      const latinCommitObject = Buffer.concat([
+        Buffer.from(
+          `tree ${tree.trim()}\nparent ${parent.trim()}\nauthor Test User <test@example.com> 1700000000 +0000\ncommitter Test User <test@example.com> 1700000000 +0000\nencoding ISO-8859-1\n\n`,
+          'utf8'
+        ),
+        Buffer.from(latinSubject, 'latin1'),
+        Buffer.from('\n', 'utf8'),
+      ]);
+      await writeFile(path.join(repo, 'latin-commit'), latinCommitObject);
+      const { stdout: latinHash } = await execFileAsync(
+        'git',
+        ['hash-object', '-t', 'commit', '-w', 'latin-commit'],
+        { cwd: repo }
+      );
+      await execFileAsync('git', ['update-ref', 'refs/heads/main', latinHash.trim()], {
+        cwd: repo,
+      });
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        commits: [{ subject: latinSubject }],
+      });
+      await expect(checkout.getCommit(latinHash.trim())).resolves.toMatchObject({
+        subject: latinSubject,
       });
     } finally {
       await cleanup();
@@ -622,9 +644,96 @@ describe('GitCheckout', () => {
   it('rejects option-like commit revisions', async () => {
     const { checkout, cleanup } = await makeCheckout();
     try {
+      await expect(
+        checkout.getLog({
+          base: { kind: 'commit', sha: '--output=/tmp/evil' },
+          head: { kind: 'commit', sha: 'HEAD' },
+        })
+      ).rejects.toThrow("Invalid git revision: unsafe revision '--output=/tmp/evil'");
       await expect(checkout.getCommit('--output=/tmp/evil')).rejects.toThrow(
-        "Invalid git log output: unsafe revision '--output=/tmp/evil'"
+        "Invalid git revision: unsafe revision '--output=/tmp/evil'"
       );
+      await expect(checkout.getCommitFiles('--output=/tmp/evil')).rejects.toThrow(
+        "Invalid git revision: unsafe revision '--output=/tmp/evil'"
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects option-like blame revisions before invoking Git', async () => {
+    const { checkout, cleanup } = await makeCheckout();
+    try {
+      await expect(checkout.blame('tracked.txt', '--contents=/etc/passwd')).resolves.toEqual({
+        success: false,
+        error: {
+          type: 'git_error',
+          message: "Invalid git revision: unsafe revision '--contents=/etc/passwd'",
+        },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('reads 64-character hashes from SHA-256 repositories', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'emdash-git-checkout-sha256-'));
+    await execFileAsync('git', ['init', '--object-format=sha256', '-b', 'main'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: repo });
+    await writeFile(path.join(repo, 'tracked.txt'), 'sha256\n', 'utf8');
+    await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
+    await execFileAsync('git', ['commit', '-m', 'sha256 commit'], { cwd: repo });
+    const { checkout, cleanup } = await makeCheckout(repo);
+    try {
+      const log = await checkout.getLog();
+      expect(log.commits[0]?.hash).toMatch(/^[0-9a-f]{64}$/u);
+      await expect(checkout.getCommit(log.commits[0]!.hash)).resolves.toMatchObject({
+        hash: log.commits[0]!.hash,
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not ask Git to verify signatures while reading signed-looking commits', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      const { stdout: treeOutput } = await execFileAsync('git', ['rev-parse', 'HEAD^{tree}'], {
+        cwd: repo,
+      });
+      const { stdout: parentOutput } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: repo,
+      });
+      const commitObject = [
+        `tree ${treeOutput.trim()}`,
+        `parent ${parentOutput.trim()}`,
+        'author Test User <test@example.com> 1700000000 +0000',
+        'committer Test User <test@example.com> 1700000000 +0000',
+        'gpgsig -----BEGIN PGP SIGNATURE-----',
+        ' dummy signature',
+        ' -----END PGP SIGNATURE-----',
+        '',
+        'signed-looking commit',
+        '',
+      ].join('\n');
+      await writeFile(path.join(repo, 'signed-commit.txt'), commitObject, 'utf8');
+      const { stdout: signedHash } = await execFileAsync(
+        'git',
+        ['hash-object', '-t', 'commit', '-w', 'signed-commit.txt'],
+        { cwd: repo }
+      );
+      await execFileAsync('git', ['update-ref', 'refs/heads/main', signedHash.trim()], {
+        cwd: repo,
+      });
+      await execFileAsync('git', ['config', 'log.showSignature', 'true'], { cwd: repo });
+
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        commits: [{ subject: 'signed-looking commit' }],
+      });
+      await expect(checkout.getCommit(signedHash.trim())).resolves.toMatchObject({
+        subject: 'signed-looking commit',
+      });
     } finally {
       await cleanup();
     }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GitLogParseError } from '#runtimes/git/node/checkout/errors';
-import { parseLogRecords } from './log';
+import type { BoundExec } from '#services/exec/api';
+import { getCommit, getLog, parseLogRecords } from './log';
 
 const hash = 'a'.repeat(40);
 
@@ -52,5 +53,44 @@ describe('parseLogRecords', () => {
     expect(
       parseLogRecords(record([hash, '', 'subject', '', 'author', '-1', '']), new Set())
     ).toEqual([expect.objectContaining({ date: -1000 })]);
+  });
+});
+
+describe('log command options', () => {
+  it('disables signature display for log and commit reads', async () => {
+    const calls: string[][] = [];
+    const exec: BoundExec = {
+      file: 'git',
+      cwd: '/repo',
+      async exec(args) {
+        calls.push(args);
+        if (args[0] === 'log') {
+          return { stdout: record([hash, '', 'subject', '', 'author', '1', '']), stderr: '' };
+        }
+        if (args[0] === 'rev-list' && args[1] === '--count') {
+          return { stdout: '1\n', stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+      async execStreaming() {
+        return undefined;
+      },
+      async execBuffer() {
+        return { stdout: Buffer.from(''), stderr: '' };
+      },
+      spawn() {
+        throw new Error('not used');
+      },
+      withCwd() {
+        return this;
+      },
+    };
+
+    await getLog(exec, { limit: 1 });
+    await getCommit(exec, hash);
+
+    const logCalls = calls.filter((args) => args[0] === 'log');
+    expect(logCalls).toHaveLength(2);
+    for (const args of logCalls) expect(args).toContain('--no-show-signature');
   });
 });

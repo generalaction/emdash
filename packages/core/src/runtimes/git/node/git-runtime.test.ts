@@ -6,6 +6,9 @@ import { promisify } from 'node:util';
 import { ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { gitContract } from '#runtimes/git/api';
+import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
+import { GitCheckoutRuntime } from '#runtimes/git/node/checkout/checkout-runtime';
+import { GitLogParseError, GitRevisionValidationError } from '#runtimes/git/node/checkout/errors';
 import { hostPath } from '#runtimes/git/node/testing/paths';
 import { ExecError, type BoundExec } from '#services/exec/api';
 import type { IWatchService } from '#services/fs-watch/api';
@@ -85,6 +88,37 @@ function createFailingExec(error: unknown): BoundExec {
 }
 
 describe('GitRuntime', () => {
+  it('maps malformed log output to a git_error result', async () => {
+    const checkoutRuntime = new GitCheckoutRuntime({
+      useCheckout: async (_selector: unknown, run: (checkout: unknown) => Promise<unknown>) =>
+        run({
+          getLog: async () => {
+            throw new GitLogParseError('malformed record');
+          },
+          getCommitFiles: async () => {
+            throw new GitRevisionValidationError('--unsafe');
+          },
+        }),
+    } as unknown as GitAllocationGraph);
+
+    await expect(checkoutRuntime.getLog(checkoutSelector('/repo'))).resolves.toEqual({
+      success: false,
+      error: {
+        type: 'git_error',
+        message: 'Invalid git log output: malformed record',
+      },
+    });
+    await expect(
+      checkoutRuntime.getCommitFiles({ ...checkoutSelector('/repo'), hash: '--unsafe' })
+    ).resolves.toEqual({
+      success: false,
+      error: {
+        type: 'git_error',
+        message: "Invalid git revision: unsafe revision '--unsafe'",
+      },
+    });
+  });
+
   it('owns the live-model hosts served by the standard Git contract', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
 
