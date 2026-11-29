@@ -279,7 +279,6 @@ function scanTaskFields(text: string): ScannedTaskFields | null {
   const fields: TaskFields = {};
   let hasUnknown = false;
   let sawFreeText = false;
-  let freeTextContainsControl = false;
   let cursor = opening.end;
   while (cursor < input.length) {
     cursor = skipWhitespace(input, cursor);
@@ -301,14 +300,10 @@ function scanTaskFields(text: string): ScannedTaskFields | null {
     if (!element || element.name === TASK_NOTIFICATION_TAG) return null;
     const key = element.name as keyof TaskFields;
     if (isTaskField(key)) {
-      // A control tag seen inside the selected free-text span is literal quoted markup.
-      if (rejectsLateControlField(key, sawFreeText, freeTextContainsControl)) return null;
+      if (rejectsLateControlField(key, sawFreeText)) return null;
       if (Object.hasOwn(fields, key)) return null;
       fields[key] = element.content.trim();
-      if (isFreeTextField(key)) {
-        sawFreeText = true;
-        freeTextContainsControl ||= element.containsControlField ?? false;
-      }
+      if (isFreeTextField(key)) sawFreeText = true;
     } else {
       hasUnknown = true;
     }
@@ -321,7 +316,6 @@ type ParsedElement = {
   name: string;
   content: string;
   end: number;
-  containsControlField?: boolean;
 };
 
 function parseElement(text: string, start: number): ParsedElement | null {
@@ -353,8 +347,7 @@ function parseFreeTextElement(
   if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
 
   let cursor = opening.end;
-  let controlFieldSeen = false;
-  let lastClose: { start: number; end: number; containsControlField: boolean } | undefined;
+  let lastClose: { start: number; end: number } | undefined;
 
   while (cursor < text.length) {
     const nextTag = text.indexOf('<', cursor);
@@ -366,7 +359,6 @@ function parseFreeTextElement(
           name: opening.name,
           content: text.slice(opening.end, lastClose.start),
           end: lastClose.end,
-          containsControlField: lastClose.containsControlField,
         };
       }
       return null;
@@ -381,14 +373,12 @@ function parseFreeTextElement(
         lastClose = {
           start: nextTag,
           end: closing.end,
-          containsControlField: controlFieldSeen,
         };
       }
       if (followingTag?.kind === 'close' && followingTag.name === TASK_NOTIFICATION_TAG) {
         lastClose = {
           start: nextTag,
           end: closing.end,
-          containsControlField: controlFieldSeen,
         };
       }
       cursor = closing.end;
@@ -396,9 +386,6 @@ function parseFreeTextElement(
     }
 
     const tag = parseTag(text, nextTag);
-    if (tag?.kind === 'open' && isIdentityOrStateField(tag.name)) {
-      controlFieldSeen = true;
-    }
     cursor = tag?.end ?? nextTag + 1;
   }
 
@@ -407,7 +394,6 @@ function parseFreeTextElement(
     name: opening.name,
     content: text.slice(opening.end, lastClose.start),
     end: lastClose.end,
-    containsControlField: lastClose.containsControlField,
   };
 }
 
@@ -587,12 +573,8 @@ function isIdentityOrStateField(key: string): key is 'task-id' | 'tool-use-id' |
   return key === 'task-id' || key === 'tool-use-id' || key === 'status';
 }
 
-function rejectsLateControlField(
-  key: string,
-  sawFreeText: boolean,
-  freeTextContainsControl: boolean
-): boolean {
-  return isIdentityOrStateField(key) && sawFreeText && !freeTextContainsControl;
+function rejectsLateControlField(key: string, sawFreeText: boolean): boolean {
+  return isIdentityOrStateField(key) && sawFreeText;
 }
 
 function taskUpdate(fields: TaskFields): TaskNotification | null {
