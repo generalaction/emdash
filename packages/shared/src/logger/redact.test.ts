@@ -286,3 +286,111 @@ describe('redactAll', () => {
     expect(result).toContain('[REDACTED_EMAIL]');
   });
 });
+
+describe('PEM blocks', () => {
+  // Assembled at test time so the source holds no private-key armor line for secret scanners.
+  const armor = (edge: 'BEGIN' | 'END', label: string) => `-----${edge} ${label}-----`;
+  const key = [armor('BEGIN', 'PRIVATE KEY'), 'FAKEKEYBODY0123456789', armor('END', 'PRIVATE KEY')].join(
+    '\n'
+  );
+
+  it('redacts each block and keeps the text around it', () => {
+    expect(redactSecrets(`before\n${key}\nbetween\n${key}\nafter`)).toBe(
+      'before\n[REDACTED_PEM_BLOCK]\nbetween\n[REDACTED_PEM_BLOCK]\nafter'
+    );
+  });
+
+  it('redacts an encrypted block whose headers contain single dashes', () => {
+    const encrypted = [
+      armor('BEGIN', 'RSA PRIVATE KEY'),
+      'Proc-Type: 4,ENCRYPTED',
+      'DEK-Info: DES-EDE3-CBC,FAKE0123456789AB',
+      'FAKEENCRYPTEDBODY',
+      armor('END', 'RSA PRIVATE KEY'),
+    ].join('\n');
+    expect(redactSecrets(encrypted)).toBe('[REDACTED_PEM_BLOCK]');
+  });
+
+  it('redacts a block inside a serialized log line', () => {
+    const line = JSON.stringify({ msg: `key:\n${key}\ndone` });
+    expect(JSON.parse(redactAll(line))).toEqual({ msg: 'key:\n[REDACTED_PEM_BLOCK]\ndone' });
+  });
+
+  it('redacts the block that follows an unterminated BEGIN line', () => {
+    expect(redactSecrets(`-----BEGIN CERTIFICATE-----\nMIIB\n${key}`)).toBe(
+      '-----BEGIN CERTIFICATE-----\nMIIB\n[REDACTED_PEM_BLOCK]'
+    );
+  });
+
+  it('leaves dashed text that is not a PEM block alone', () => {
+    const text = '-----BEGIN-----\n----- not a key -----\n-----END X-----';
+    expect(redactSecrets(text)).toBe(text);
+  });
+});
+
+describe('anchored token, email, and URL patterns', () => {
+  const jwt = `eyJ${'a'.repeat(10)}.eyJ${'b'.repeat(10)}.${'c'.repeat(10)}`;
+
+  it.each([
+    [`OPENAI_API_KEY=sk-${'a'.repeat(24)}`, 'OPENAI_API_KEY=[REDACTED_OPENAI_KEY]'],
+    [`key sk-${'a'.repeat(24)} rejected`, 'key [REDACTED_OPENAI_KEY] rejected'],
+    [`(sk-ant-${'a'.repeat(24)})`, '([REDACTED_ANTHROPIC_KEY])'],
+    [`x glpat-${'a'.repeat(20)}`, 'x [REDACTED_GITLAB_TOKEN]'],
+    [`slack xoxb-${'1'.repeat(20)}`, 'slack [REDACTED_SLACK_TOKEN]'],
+    [`Bearer ${jwt}`, 'Bearer [REDACTED_JWT]'],
+    [
+      'see:https://fakeuser:fakepass@example.invalid/x',
+      'see:https://[REDACTED_CREDENTIALS]@example.invalid/x',
+    ],
+    ['clone xgit+ssh://u:p@host/x', 'clone xgit+ssh://[REDACTED_CREDENTIALS]@host/x'],
+  ])('redacts %s', (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+  });
+
+  it('redacts email addresses in prose, including dotted local parts', () => {
+    expect(redactPii('mail first.last+tag@mail.example.com, or a@b.co.')).toBe(
+      'mail [REDACTED_EMAIL], or [REDACTED_EMAIL].'
+    );
+  });
+});
+
+describe('redaction time on adversarial input', () => {
+  // A ~1 MB log line. Linear scans finish in milliseconds; a quadratic one takes minutes.
+  const SIZE = 1_000_000;
+  const BOUND_MS = 1_000;
+
+  function timed(redact: (value: string) => string, input: string): number {
+    const start = performance.now();
+    redact(input);
+    return performance.now() - start;
+  }
+
+  it.each([
+    ['repeated BEGIN lines', '-----BEGIN X-----'],
+    ['repeated BEGIN lines without labels', '-----BEGIN'],
+    ['BEGIN lines and dashes', '-----BEGIN X----------'],
+    ['a dotted run', 'a.'],
+    ['a dashed run', 'a-'],
+    ['an email-like run', 'a@a.'],
+    ['a Git host-like run', 'git@a.'],
+    ['a URL-like run', 'a://a:'],
+    ['repeated OpenAI prefixes', 'sk-'],
+    ['repeated Anthropic prefixes', 'sk-ant-'],
+    ['repeated GitLab prefixes', 'glpat-'],
+    ['repeated Slack prefixes', 'xoxb-'],
+    ['repeated JWT prefixes', 'eyJ-'],
+    ['JWT-like segments', 'eyJaaaaaaaa.'],
+    ['repeated GitHub prefixes', 'github_pat_'],
+    ['repeated key assignments', 'token='],
+    ['repeated credential headers', 'Authorization: '],
+    ['credential header quotes', 'Authorization: "a'],
+    ['credential header backslashes', 'Authorization: \\\\'],
+    ['repeated quoted keys', '"authorization":"\\'],
+    ['repeated escaped quoted keys', '\\"authorization\\":\\"'],
+    ['MAC- and IP-like runs', '0a:1.'],
+  ])('scans %s in linear time', (_shape, unit) => {
+    const input = unit.repeat(Math.ceil(SIZE / unit.length));
+    expect(timed(redactSecrets, input)).toBeLessThan(BOUND_MS);
+    expect(timed(redactPii, input)).toBeLessThan(BOUND_MS);
+  });
+});

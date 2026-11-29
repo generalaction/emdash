@@ -11,6 +11,9 @@
 
 type RedactionReplacement = string | ((substring: string, ...args: string[]) => string);
 
+/** A pattern and its replacement, or a function for what a regex cannot match in linear time. */
+type Redaction = [RegExp, RedactionReplacement] | ((value: string) => string);
+
 const SECRET_KEY_NAMES =
   'authorization|api[_-]?key|token|password|passphrase|secret|access[_-]?token|refresh[_-]?token|client[_-]?secret';
 
@@ -42,10 +45,58 @@ function credentialHeaderValue(stopChars = ''): string {
 /** A key/value value: one token, stopping at whitespace, delimiters, or a serialized line break. */
 const SECRET_VALUE = String.raw`(?:[^\s,"'}\\]|\\+[^\\\s,"'}nr])+`;
 
-const SECRET_PATTERNS: Array<[RegExp, RedactionReplacement]> = [
+const PEM_BEGIN = '-----BEGIN';
+const PEM_END = '-----END';
+const PEM_DASHES = '-----';
+const PEM_LABEL_MAX_LENGTH = 40;
+
+/** The index after `<label>-----` at `start`, for a 1–40 character label without `-` or a newline. */
+function pemLabelEnd(value: string, start: number): number {
+  for (let index = start; index < value.length && index - start <= PEM_LABEL_MAX_LENGTH; index++) {
+    const char = value[index];
+    if (char === '\n') return -1;
+    if (char !== '-') continue;
+    return index > start && value.startsWith(PEM_DASHES, index) ? index + PEM_DASHES.length : -1;
+  }
+  return -1;
+}
+
+/**
+ * Replaces each `-----BEGIN <label>-----` … `-----END <label>-----` block in one forward pass. After
+ * a BEGIN line the next `-----` must open the END line; otherwise scanning resumes from there. A lazy
+ * regex instead rescans to the end of the input from every BEGIN line, which is quadratic on a line
+ * of repeated BEGIN headers.
+ */
+function redactPemBlocks(value: string): string {
+  let redacted = '';
+  let copiedUpTo = 0;
+  let searchFrom = 0;
+  for (;;) {
+    const begin = value.indexOf(PEM_BEGIN, searchFrom);
+    if (begin === -1) break;
+    const bodyStart = pemLabelEnd(value, begin + PEM_BEGIN.length);
+    if (bodyStart === -1) {
+      searchFrom = begin + PEM_BEGIN.length;
+      continue;
+    }
+    const next = value.indexOf(PEM_DASHES, bodyStart);
+    if (next === -1) break;
+    const end = value.startsWith(PEM_END, next) ? pemLabelEnd(value, next + PEM_END.length) : -1;
+    if (end === -1 || next === bodyStart) {
+      searchFrom = next;
+      continue;
+    }
+    redacted += `${value.slice(copiedUpTo, begin)}[REDACTED_PEM_BLOCK]`;
+    copiedUpTo = searchFrom = end;
+  }
+  return copiedUpTo === 0 ? value : redacted + value.slice(copiedUpTo);
+}
+
+const SECRET_PATTERNS: Redaction[] = [
   // Any scheme://user:pass@ — covers postgres, mongodb, redis, mysql, amqp, https…
   // Runs first so a credential URL keeps its host instead of matching as `token:value`.
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
+  // The scheme is bounded so a long dotted or dashed run is not rescanned from every position.
+  [/([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
   // JSON-quoted key/value: "key":"value", with escapes inside the value.
   [
     new RegExp(
@@ -89,24 +140,26 @@ const SECRET_PATTERNS: Array<[RegExp, RedactionReplacement]> = [
     '$1$2[REDACTED]',
   ],
   // PEM blocks (private keys)
-  [/-----BEGIN[^-\n]{1,40}-----[\s\S]+?-----END[^-\n]{1,40}-----/g, '[REDACTED_PEM_BLOCK]'],
-  // Known token prefixes — order matters: vendor-specific before generic
+  redactPemBlocks,
+  // Known token prefixes — order matters: vendor-specific before generic. An unbounded token
+  // starts only where a token-character run starts, so no run is rescanned from inside itself.
   [/\bgh[oprsu]_[A-Za-z0-9]{36,255}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_[A-Za-z0-9_]{22,255}\b/g, '[REDACTED_GITHUB_TOKEN]'],
-  [/\bglpat-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_GITLAB_TOKEN]'],
+  [/(?<![\w-])glpat-[\w-]{20,}\b/g, '[REDACTED_GITLAB_TOKEN]'],
   [/\bnpm_[A-Za-z0-9]{36,}\b/g, '[REDACTED_NPM_TOKEN]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
   [/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_STRIPE_KEY]'],
-  [/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_ANTHROPIC_KEY]'],
-  [/\bsk-[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_OPENAI_KEY]'],
-  [/\bxox[baprs]-[A-Za-z0-9-]{20,}\b/g, '[REDACTED_SLACK_TOKEN]'],
-  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]'],
+  [/(?<![\w-])sk-ant-[\w-]{20,}\b/g, '[REDACTED_ANTHROPIC_KEY]'],
+  [/(?<![\w-])sk-[\w-]{20,}\b/g, '[REDACTED_OPENAI_KEY]'],
+  [/(?<![\w-])xox[baprs]-[A-Za-z0-9-]{20,}\b/g, '[REDACTED_SLACK_TOKEN]'],
+  [/(?<![\w-])eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}\b/g, '[REDACTED_JWT]'],
 ];
 
-const PII_PATTERNS: Array<[RegExp, RedactionReplacement]> = [
+const PII_PATTERNS: Redaction[] = [
   [/\b(git|hg|svn)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '$1@[REDACTED_HOST]'],
   [/\b(?:[A-F0-9]{2}:){5}[A-F0-9]{2}\b/gi, '[REDACTED_MAC]'],
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
+  // The local part starts only where its character run starts (see the token prefixes above).
+  [/(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
   [/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[REDACTED_IP]'],
   [/\b(?:[A-F0-9]{1,4}:){2,7}[A-F0-9]{1,4}\b/gi, '[REDACTED_IP]'],
   [/\/Users\/[^\s/]+/gi, '/Users/[REDACTED_USER]'],
@@ -114,9 +167,12 @@ const PII_PATTERNS: Array<[RegExp, RedactionReplacement]> = [
   [/[A-Z]:\\Users\\[^\s\\]+/gi, (match) => `${match.slice(0, 9)}[REDACTED_USER]`],
 ];
 
-function applyRedactions(value: string, patterns: Array<[RegExp, RedactionReplacement]>): string {
-  return patterns.reduce(
-    (redacted, [pattern, replacement]) => redacted.replace(pattern, replacement as string),
+function applyRedactions(value: string, redactions: Redaction[]): string {
+  return redactions.reduce(
+    (redacted, redaction) =>
+      typeof redaction === 'function'
+        ? redaction(redacted)
+        : redacted.replace(redaction[0], redaction[1] as string),
     value
   );
 }
