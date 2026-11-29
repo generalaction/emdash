@@ -13,6 +13,7 @@ import {
   type CatalogSkill,
 } from '@emdash/core/primitives/skills/api';
 import { log } from '@emdash/shared/logger';
+import { decodeHtmlEntities } from '@emdash/shared/util';
 import { app } from 'electron';
 import { catalogData } from '@core/primitives/mcp/api';
 import bundledCatalog from './bundled-catalog.json';
@@ -471,7 +472,11 @@ export class CatalogService {
         error,
       });
       const description = await this.fetchSkillShDescription(skill).catch(() => skill.description);
-      return generateSkillMd(skill.displayName, description);
+      return generateSkillMd(
+        skill.displayName,
+        description,
+        `# ${skill.displayName}\n\n${escapeMarkdownText(description)}\n`
+      );
     }
   }
 
@@ -544,7 +549,7 @@ export class CatalogService {
       this.extractHtmlMetaContent(html, 'description') ??
       this.extractHtmlMetaContent(html, 'og:description') ??
       '';
-    return this.decodeHtmlEntities(description).trim();
+    return decodeHtmlEntities(description).replace(/\s+/g, ' ').trim();
   }
 
   private extractHtmlMetaContent(html: string, name: string): string | null {
@@ -558,15 +563,6 @@ export class CatalogService {
       'i'
     );
     return html.match(nameBeforeContent)?.[1] ?? html.match(contentBeforeName)?.[1] ?? null;
-  }
-
-  private decodeHtmlEntities(value: string): string {
-    return value
-      .replace(/&quot;/g, '"')
-      .replace(/&#x27;|&#39;/g, "'")
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>');
   }
 
   private async fetchOpenAICatalog(): Promise<CatalogSkill[]> {
@@ -830,6 +826,14 @@ function parseSimpleYaml(content: string): Record<string, string> {
 }
 
 const MAX_SKILL_NAME_LENGTH = 64;
+
+/**
+ * Page metadata is plain text, but the generated SKILL.md body is markdown: escape the characters
+ * that would otherwise start a character reference or raw HTML so the text renders literally.
+ */
+function escapeMarkdownText(value: string): string {
+  return value.replace(/[\\&<]/g, '\\$&');
+}
 
 function getSkillShInstallName(sourceRef: string, skillPath: string): string {
   const sourceSlug = toSkillNameSlug(sourceRef.replace(/\//g, '-'));
