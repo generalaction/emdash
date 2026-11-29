@@ -1,5 +1,6 @@
 import type * as ChildProcessModule from 'node:child_process';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ vi.mock('node:child_process', async (original) => {
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
+const hasSsh = spawnSync('ssh', ['-V'], { stdio: 'ignore' }).error === undefined;
 describe('parseSshGOutput', () => {
   it('parses effective OpenSSH config output including repeated and none values', () => {
     const config = parseSshGOutput(`
@@ -211,20 +213,38 @@ exit 255
   });
 
   it('times out ssh -G so Match exec cannot hang callers indefinitely', async () => {
+    // Like a slow `Match exec` command: a child of ssh that outlives it and holds its pipes.
+    // The lookup must fail at the timeout, not when that child finally exits.
     const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-g-timeout-'));
     const sshPath = join(dir, 'ssh');
-    await writeFile(
-      sshPath,
-      `#!/bin/sh
-sleep 2
-`
-    );
+    const marker = join(dir, 'match-exec-finished');
+    await writeFile(sshPath, `#!/bin/sh\n/bin/sh -c 'sleep 3; touch "$0"' '${marker}'\n`);
     await chmod(sshPath, 0o755);
 
     await expect(resolveSshConfig('corp-dev', { sshPath, timeoutMs: 50 })).rejects.toThrow(
       'ssh -G timed out after 50ms'
     );
+    expect(existsSync(marker)).toBe(false);
   });
+
+  it.skipIf(!hasSsh)(
+    'fails at the timeout while a real Match exec command still runs',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-g-match-exec-'));
+      const marker = join(dir, 'match-exec-finished');
+      const configPath = join(dir, 'config');
+      await writeFile(configPath, `Match exec "sleep 3; touch '${marker}'"\n  User someone\n`);
+      const runner = createExecFileSshConfigRunner({
+        extraArgs: ['-F', configPath],
+        timeoutMs: 200,
+      });
+
+      await expect(resolveSshConfig('corp-dev', { runner })).rejects.toThrow(
+        'ssh -G timed out after 200ms'
+      );
+      expect(existsSync(marker)).toBe(false);
+    }
+  );
 
   it('bounds ssh -G output with maxBuffer', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-g-max-buffer-'));

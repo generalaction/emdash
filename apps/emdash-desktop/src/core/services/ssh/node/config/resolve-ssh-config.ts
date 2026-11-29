@@ -174,11 +174,22 @@ export function createExecFileSshConfigRunner(
       });
       let stdout = '';
       let stderr = '';
-      let failure: Error | undefined;
-      const fail = (error: Error) => {
-        failure ??= error;
-        child.kill('SIGKILL');
+      let settled = false;
+      const settle = (outcome: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        outcome();
       };
+      // On timeout or too much output, give up at once: a `Match exec` command inherits the
+      // pipes, so waiting for 'close' would wait for that command, however long it runs.
+      const fail = (error: Error) =>
+        settle(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.kill('SIGKILL');
+          reject(error);
+        });
       const timer = setTimeout(
         () => fail(new Error(`ssh -G timed out after ${timeoutMs}ms`)),
         timeoutMs
@@ -191,16 +202,15 @@ export function createExecFileSshConfigRunner(
         stderr = (stderr + chunk).slice(-maxBuffer);
       });
       // Keep the code, so a caller can tell a missing ssh (ENOENT) from a failing one.
-      child.on('error', (error: NodeJS.ErrnoException) => {
-        clearTimeout(timer);
-        reject(failure ?? Object.assign(new Error(error.message), { code: error.code }));
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        if (failure) reject(failure);
-        else if (code !== 0) reject(new Error(stderr.trim() || `ssh -G exited with code ${code}`));
-        else resolve({ stdout, stderr });
-      });
+      child.on('error', (error: NodeJS.ErrnoException) =>
+        settle(() => reject(Object.assign(new Error(error.message), { code: error.code })))
+      );
+      child.on('close', (code) =>
+        settle(() => {
+          if (code !== 0) reject(new Error(stderr.trim() || `ssh -G exited with code ${code}`));
+          else resolve({ stdout, stderr });
+        })
+      );
     });
 }
 
