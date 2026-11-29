@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { LiveSnapshot, LiveUpdate } from '../../api/channel';
 import type { LiveFollowerApplyResult, LiveMaterializer } from '../follower';
 import { applyPatches, type Patch } from '../state/immer-setup';
+import { assertSafePatches } from '../state/patch-safety';
 
 export interface StateStore<T> {
   reset(data: T): void;
@@ -21,6 +22,7 @@ export function createPlainStore<T>(): StateStore<T> {
     },
     apply(patches) {
       if (!ready) throw new Error('StateStore has not been seeded');
+      assertSafePatches(patches);
       value = applyPatches(value as object, patches) as T;
       return value;
     },
@@ -45,7 +47,11 @@ export function createStateMaterializer<T>(
     },
     apply(update: LiveUpdate): LiveFollowerApplyResult {
       try {
-        store.apply(update.delta as Patch[]);
+        // The delta comes from the peer, which may be an untrusted remote host. Refuse the
+        // whole batch before any store sees it; the follower then resyncs from a snapshot,
+        // so the replica never holds a partial apply.
+        assertSafePatches(update.delta);
+        store.apply(update.delta);
         if (!schema || readNodeEnv() === 'production') return { ok: true };
         const parsed = schema.safeParse(store.serialize());
         return parsed.success

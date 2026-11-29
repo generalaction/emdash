@@ -78,7 +78,17 @@ snapshots and ordered updates, then resync when:
 - schema validation fails in non-production builds.
 
 The reported resync reasons are `generation`, `sequence-gap`, `patch-failed`,
-and `validation`. Schema validation is skipped when `NODE_ENV === 'production'`;
+and `validation`.
+
+A peer can be an untrusted remote host, so the state materializer and every Wire
+`StateStore` check each delta with `assertSafePatches()` (`src/live/state/patch-safety.ts`)
+before applying any of it. A malformed patch, a `__proto__` path segment, `constructor`
+before the last segment, or a value with an own `__proto__` key (which `JSON.parse`
+creates) fails the whole batch with `UnsafePatchError`. The follower reports this as a
+`patch-failed` resync and refetches the snapshot, so a replica never keeps a partial
+apply. `constructor` and `prototype` are ordinary data keys everywhere else. Snapshots
+keep an own `__proto__` key as inert data. `assignDraft()` (diff publishing) reads and
+writes own properties only, and replaces an object that carries such a key as a whole. Schema validation is skipped when `NODE_ENV === 'production'`;
 the generation and sequence checks are the primary correctness mechanism.
 
 Every follower is constructed with a required resync failure policy that

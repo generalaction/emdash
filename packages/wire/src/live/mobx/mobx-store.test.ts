@@ -1,5 +1,7 @@
 import { reaction } from 'mobx';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { produceWithPatches } from '../state/immer-setup';
+import { UnsafePatchError } from '../state/patch-safety';
 import { createMobxLogStore } from './mobx-log-store';
 import { createImmutableMobxStore, createReactiveMobxStore } from './mobx-store';
 
@@ -51,6 +53,132 @@ describe('createReactiveMobxStore', () => {
 
     expect(store.current().count).toBe(2);
     expect(store.serialize()).toEqual({ count: 2 });
+  });
+
+  it('applies Immer-generated patches exactly like Immer, including unusual keys', () => {
+    type State = { files: Record<string, unknown>; list: unknown[] };
+    const base: State = {
+      files: { a: { size: 1 }, prototype: { size: 2 } },
+      list: [{ id: 1 }, { id: 2 }, { id: 3 }],
+    };
+    const mutators: Array<(draft: State) => void> = [
+      (draft) => {
+        // Bracket writes through a string key: these are data keys, not the inherited members.
+        const files: Record<string, unknown> = draft.files;
+        for (const [key, value] of [
+          ['constructor', { size: 3 }],
+          ['hasOwnProperty', { size: 4 }],
+          ['toString', 'text'],
+        ] as const) {
+          files[key as string] = value;
+        }
+      },
+      (draft) => {
+        (draft.files.prototype as { size: number }).size = 5;
+        delete draft.files.a;
+      },
+      (draft) => {
+        draft.list.splice(1, 1);
+        draft.list.push({ id: 4 }, { id: 5 });
+        (draft.list[0] as { id: number }).id = 0;
+      },
+      (draft) => {
+        draft.list.length = 1;
+      },
+    ];
+    let expected: State = base;
+    const store = createReactiveMobxStore<State>();
+    store.reset(base);
+    for (const mutate of mutators) {
+      const [next, patches] = produceWithPatches(expected, mutate);
+      expected = next as State;
+      store.apply(patches);
+      expect(store.serialize()).toEqual(expected);
+    }
+    expect(Object.hasOwn(store.current().files, 'constructor')).toBe(true);
+  });
+
+  describe('crafted patches', () => {
+    const proto = Object.prototype as Record<string, unknown>;
+    afterEach(() => {
+      delete proto.polluted;
+    });
+
+    it.each([
+      ['__proto__ parent', '[{"op":"add","path":["__proto__","polluted"],"value":"yes"}]'],
+      [
+        'nested __proto__ parent',
+        '[{"op":"replace","path":["tasks","__proto__","polluted"],"value":"yes"}]',
+      ],
+      [
+        'constructor.prototype parent',
+        '[{"op":"add","path":["tasks","constructor","prototype","polluted"],"value":"yes"}]',
+      ],
+      [
+        '__proto__ as the written key',
+        '[{"op":"replace","path":["tasks","__proto__"],"value":{"polluted":"yes"}}]',
+      ],
+    ])('refuses a %s without polluting or changing state', (_label, json) => {
+      const store = createReactiveMobxStore<{ tasks: Record<string, unknown>; count: number }>();
+      store.reset({ tasks: {}, count: 1 });
+
+      // The safe first patch must not land either: the batch is refused as a whole.
+      const patches = [{ op: 'replace', path: ['count'], value: 2 }, ...JSON.parse(json)];
+      expect(() => store.apply(patches)).toThrow(UnsafePatchError);
+
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(Object.getPrototypeOf(store.current().tasks)).toBe(Object.prototype);
+      expect(store.serialize()).toEqual({ tasks: {}, count: 1 });
+    });
+
+    it('only follows own properties, so inherited names cannot be traversed', () => {
+      const store = createReactiveMobxStore<{ tasks: Record<string, unknown> }>();
+      store.reset({ tasks: {} });
+      expect(() =>
+        store.apply([{ op: 'add', path: ['tasks', 'toString', 'x'], value: 1 }])
+      ).toThrow(/no own property toString/);
+      expect(() =>
+        store.apply([{ op: 'add', path: ['tasks', 'prototype', 'x'], value: 1 }])
+      ).toThrow(/no own property prototype/);
+    });
+
+    it('rejects array indexes that are not in range', () => {
+      const store = createReactiveMobxStore<{ list: number[] }>();
+      store.reset({ list: [1, 2] });
+      for (const path of [
+        ['list', 'length'],
+        ['list', -1],
+        ['list', 2],
+        ['list', '1.5'],
+      ]) {
+        expect(() => store.apply([{ op: 'replace', path, value: 0 }])).toThrow(UnsafePatchError);
+      }
+      store.apply([{ op: 'add', path: ['list', 2], value: 3 }]);
+      store.apply([{ op: 'add', path: ['list', '-'], value: 4 }]);
+      expect(store.serialize()).toEqual({ list: [1, 2, 3, 4] });
+    });
+
+    it('keeps an own __proto__ key in a seeded snapshot as inert data', () => {
+      const store = createReactiveMobxStore<Record<string, unknown>>();
+      store.reset(JSON.parse('{"env":{"__proto__":{"polluted":"yes"}}}'));
+      const env = store.current().env as Record<string, unknown>;
+      expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+      expect(env.polluted).toBeUndefined();
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    });
+  });
+});
+
+describe('createImmutableMobxStore crafted patches', () => {
+  it('refuses a value with an own __proto__ key before Immer copies it', () => {
+    const store = createImmutableMobxStore<{ tasks: Record<string, Record<string, unknown>> }>();
+    store.reset({ tasks: {} });
+    expect(() =>
+      store.apply(
+        JSON.parse('[{"op":"add","path":["tasks","t1"],"value":{"__proto__":{"isAdmin":true}}}]')
+      )
+    ).toThrow(UnsafePatchError);
+    expect(store.current()).toEqual({ tasks: {} });
   });
 });
 

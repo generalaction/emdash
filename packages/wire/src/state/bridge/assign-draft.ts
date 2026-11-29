@@ -14,10 +14,20 @@ const UNCHANGED_PROBE_DEPTH = 2;
  * without creating child drafts, which keeps publishing a large keyed record
  * proportional to its changed members. The produced patches are the same as a
  * full descent would produce.
+ *
+ * Only own properties are read or written. `next` may carry keys from files or peers, and
+ * `JSON.parse` turns `"__proto__"` into an own key; reading that key through a draft yields
+ * `Object.prototype`, and writing it through a draft replaces a prototype. An object with an
+ * own `__proto__` key on either side is therefore never descended into: it is replaced by a
+ * clone of `next`, which keeps the key as inert data. Downstream replicas refuse patches
+ * that carry such a key and resync from the snapshot, which has the same data.
  */
 export function assignDraft<T>(draft: T, next: T): T | void {
   if (!isObjectLike(draft) || !isObjectLike(next)) return structuredClone(next);
   const base = originalOf(draft);
+  if (Object.hasOwn(next, '__proto__') || Object.hasOwn(base, '__proto__')) {
+    return structuredClone(next);
+  }
   if (Array.isArray(draft) || Array.isArray(next)) {
     if (!Array.isArray(draft) || !Array.isArray(next)) return structuredClone(next);
     const baseArray = base as unknown[];
@@ -39,7 +49,8 @@ export function assignDraft<T>(draft: T, next: T): T | void {
   for (const key of Object.keys(nextRecord)) {
     const incoming = nextRecord[key];
     if (Object.hasOwn(baseRecord, key) && isUnchanged(baseRecord[key], incoming)) continue;
-    const replacement = assignDraftValue(draftRecord[key], incoming);
+    const current = Object.hasOwn(draftRecord, key) ? draftRecord[key] : undefined;
+    const replacement = assignDraftValue(current, incoming);
     if (replacement !== undefined) draftRecord[key] = replacement;
   }
 }

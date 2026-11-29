@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { produceWithPatches, type Patch } from '../../live/state/immer-setup';
+import { cell, peek } from '../core';
 import { assignDraft } from './assign-draft';
+import { publishStructural } from './publish-structural';
 
 /** The pre-optimization algorithm: always descends through the draft. */
 function referenceAssign<T>(draft: T, next: T): T | void {
@@ -81,6 +83,14 @@ describe('assignDraft', () => {
       },
     ],
     ['a top-level field', (next) => (next.root = '/other')],
+    [
+      'entries keyed by Object.prototype names',
+      (next) => {
+        for (const name of ['constructor', 'prototype', 'toString', 'hasOwnProperty', 'valueOf']) {
+          next.entries[name] = { name, size: 1, children: [] };
+        }
+      },
+    ],
   ];
 
   it.each(cases)('produces the same patches as a full descent for %s', (_name, change) => {
@@ -110,9 +120,95 @@ describe('assignDraft', () => {
     expect(value.entries.a).toEqual({ name: 'a', size: 5, children: [] });
   });
 
+  it('produces the same patches as a full descent when entries keyed constructor change', () => {
+    const base = model();
+    const ctor: string = 'constructor';
+    base.entries[ctor] = { name: 'constructor', size: 1, children: [] };
+    base.entries.prototype = { name: 'prototype', size: 1, children: ['p'] };
+    const next = structuredClone(base);
+    next.entries[ctor] = { name: 'constructor', size: 2, children: ['x'] };
+    next.entries.prototype = { name: 'prototype', size: 1, children: ['p'], meta: { tag: 'p' } };
+    const optimized = patchesFor(base, next, assignDraft);
+    const reference = patchesFor(base, next, referenceAssign);
+    expect(optimized.patches).toEqual(reference.patches);
+    expect(optimized.value).toEqual(next);
+    expect(Object.hasOwn(optimized.value.entries, 'constructor')).toBe(true);
+  });
+
   it('assigns into plain objects outside an Immer draft', () => {
     const target = { a: 1, b: { c: 2 } };
     assignDraft(target, { a: 1, b: { c: 3 } });
     expect(target).toEqual({ a: 1, b: { c: 3 } });
+  });
+});
+
+describe('assignDraft with an own __proto__ key', () => {
+  const proto = Object.prototype as Record<string, unknown>;
+  afterEach(() => {
+    delete proto.polluted;
+  });
+
+  // `JSON.parse` is how such keys arrive: from provider config files and from Wire peers.
+  const withProto = (json: string) => JSON.parse(json) as Record<string, unknown>;
+
+  it('does not pollute Object.prototype when next adds the key', () => {
+    const base = { env: { A: '1' } };
+    const next = withProto('{"env":{"A":"2","__proto__":{"polluted":"yes"}}}');
+    const { value, patches } = patchesFor(base, next as typeof base, assignDraft);
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    // The containing object is replaced whole, keeping the key as inert own data.
+    expect(patches).toEqual([{ op: 'replace', path: ['env'], value: next.env }]);
+    expect(Object.hasOwn(value.env, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(value.env)).toBe(Object.prototype);
+    expect(value.env).toStrictEqual(next.env);
+  });
+
+  it('replaces the root when next itself carries the key', () => {
+    const base = { a: 1 };
+    const next = withProto('{"a":1,"__proto__":{"polluted":"yes"}}');
+    const { value } = patchesFor(base, next as typeof base, assignDraft);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(value).toStrictEqual(next);
+  });
+
+  it('drops the key cleanly when the base had it and next does not', () => {
+    const base = withProto('{"env":{"A":"1","__proto__":{"x":1}}}') as {
+      env: Record<string, unknown>;
+    };
+    const next = { env: { A: '1' } };
+    const { value, patches } = patchesFor(base, next, assignDraft);
+    expect(patches).toEqual([{ op: 'replace', path: ['env'], value: { A: '1' } }]);
+    expect(value).toStrictEqual(next);
+  });
+
+  it('keeps diffing unaffected siblings normally', () => {
+    const base = {
+      servers: [
+        { name: 'a', env: { A: '1' } },
+        { name: 'b', env: { B: '1' } },
+      ],
+    };
+    const next = {
+      servers: [
+        { name: 'a', env: withProto('{"A":"1","__proto__":{"polluted":"yes"}}') },
+        { name: 'b', env: { B: '2' } },
+      ],
+    };
+    const { patches } = patchesFor(base, next as typeof base, assignDraft);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(patches).toEqual([
+      { op: 'replace', path: ['servers', 0, 'env'], value: next.servers[0]?.env },
+      { op: 'replace', path: ['servers', 1, 'env', 'B'], value: '2' },
+    ]);
+  });
+
+  it('does not pollute through publishStructural', () => {
+    const model = cell([{ name: 'srv', env: { A: '1' } as Record<string, string> }]);
+    publishStructural(model, [
+      { name: 'srv', env: withProto('{"A":"2","__proto__":{"polluted":"yes"}}') as never },
+    ]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.keys(peek(model)[0]?.env ?? {})).toEqual(['A', '__proto__']);
   });
 });
