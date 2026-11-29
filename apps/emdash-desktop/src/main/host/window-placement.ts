@@ -3,6 +3,12 @@ import type { Display, Rectangle } from 'electron';
 import { z } from 'zod';
 import { writeFileAtomically } from '@main/lib/atomic-file';
 
+/**
+ * Width of the invisible resize border Windows includes in window bounds on the
+ * left, right and bottom: 7 px at 100% scaling, with margin for rounding.
+ */
+export const WINDOWS_INVISIBLE_BORDER = 8;
+
 /** The main window's `minWidth` and `minHeight`. */
 export const MIN_WINDOW_SIZE = { width: 700, height: 500 } as const;
 
@@ -89,7 +95,8 @@ export function restoreWindowBounds(
   saved: WindowPlacement,
   displays: readonly WindowDisplay[],
   primary: WindowDisplay,
-  minimum: { width: number; height: number } = MIN_WINDOW_SIZE
+  minimum: { width: number; height: number } = MIN_WINDOW_SIZE,
+  invisibleBorder = 0
 ): Rectangle {
   const original = saved.workArea;
   const sameArea = (area: Rectangle) =>
@@ -109,8 +116,16 @@ export function restoreWindowBounds(
     width: Math.max(saved.bounds.width, Math.min(minimum.width, area.width)),
     height: Math.max(saved.bounds.height, Math.min(minimum.height, area.height)),
   };
+  // Windows counts an invisible resize border on the left, right and bottom
+  // as part of the bounds, so a snapped window extends past its work area.
+  const visible = {
+    x: bounds.x + invisibleBorder,
+    y: bounds.y,
+    width: bounds.width - 2 * invisibleBorder,
+    height: bounds.height - invisibleBorder,
+  };
   // Preserve deliberate tiling and windows spanning adjacent displays.
-  if (display && sameArea(area) && fullyVisible(bounds, displays)) {
+  if (display && sameArea(area) && fullyVisible(visible, displays)) {
     return bounds;
   }
 

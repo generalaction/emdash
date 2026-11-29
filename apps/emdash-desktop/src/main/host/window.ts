@@ -29,6 +29,7 @@ import {
   saveWindowPlacement,
   settleBounds,
   type WindowPlacement,
+  WINDOWS_INVISIBLE_BORDER,
 } from './window-placement';
 
 const placementsBeforeClose = new WeakMap<BrowserWindow, WindowPlacement>();
@@ -46,7 +47,12 @@ export function createMainWindow(): BrowserWindow {
   const path = join(app.getPath('userData'), 'main-window-placement.json');
   const saved = readWindowPlacement(path);
   const bounds = saved
-    ? restoreWindowBounds(saved, screen.getAllDisplays(), screen.getPrimaryDisplay())
+    ? restoreWindowBounds(
+        saved,
+        screen.getAllDisplays(),
+        screen.getPrimaryDisplay(),
+        ...restoreLimits()
+      )
     : undefined;
   const win = new BrowserWindow({
     ...(bounds ?? { width: 1400, height: 900 }),
@@ -296,6 +302,10 @@ function ensureMaximizedOnDisplay(win: BrowserWindow, bounds: Electron.Rectangle
   win.maximize();
 }
 
+function restoreLimits(): [typeof MIN_WINDOW_SIZE, number] {
+  return [MIN_WINDOW_SIZE, process.platform === 'win32' ? WINDOWS_INVISIBLE_BORDER : 0];
+}
+
 export function getMainWindow(): BrowserWindow | null {
   return mainWindow;
 }
@@ -311,7 +321,12 @@ export function showMainWindow(): BrowserWindow {
   if (hiddenPlacement) {
     ensureShownBounds(
       win,
-      restoreWindowBounds(hiddenPlacement, screen.getAllDisplays(), screen.getPrimaryDisplay())
+      restoreWindowBounds(
+        hiddenPlacement,
+        screen.getAllDisplays(),
+        screen.getPrimaryDisplay(),
+        ...restoreLimits()
+      )
     );
   }
   placementsBeforeClose.delete(win);

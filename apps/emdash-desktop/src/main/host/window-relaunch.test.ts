@@ -444,4 +444,15 @@ describe('main window relaunch', () => {
     await quit(win);
     expect(readWindowPlacement(placementPath())).toMatchObject({ bounds: later, maximized: false });
   });
+
+  it('restores a window snapped to the left half on Windows unchanged', async () => {
+    setPlatform('win32');
+    const snapped = { x: -7, y: 0, width: 807, height: 907 };
+    const first = launch();
+    settledMove(first, snapped);
+    await quit(first);
+    const reopened = launch();
+    expect(reopened.options).toMatchObject(snapped);
+    reopened.emit('closed');
+  });
 });

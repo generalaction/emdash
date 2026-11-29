@@ -8,6 +8,7 @@ import {
   restoreWindowBounds,
   saveWindowPlacement,
   settleBounds,
+  WINDOWS_INVISIBLE_BORDER,
 } from './window-placement';
 
 const primary = { id: 1, workArea: { x: 0, y: 24, width: 1280, height: 776 } };
@@ -199,5 +200,28 @@ describe('main window placement', () => {
     expect(settleBounds(applied, moved)).toBe(moved);
     const resized = { x: 100, y: 100, width: 900, height: 600 };
     expect(settleBounds(applied, resized)).toBe(resized);
+  });
+
+  it('keeps a window snapped on Windows, whose bounds include the invisible border', () => {
+    const area = { x: 0, y: 0, width: 1280, height: 760 };
+    const display = { id: 1, workArea: area };
+    // Measured on Windows Server 2022 at 100%: Win+Left reports these bounds.
+    const snapped = { x: -7, y: 0, width: 714, height: 767 };
+    const placement = { ...saved, bounds: snapped, displayId: 1, workArea: area };
+    expect(
+      restoreWindowBounds(placement, [display], display, MIN_WINDOW_SIZE, WINDOWS_INVISIBLE_BORDER)
+    ).toEqual(snapped);
+    // Without the border allowance the window is pulled 7 px in and shortened.
+    expect(restoreWindowBounds(placement, [display], display)).toEqual({
+      x: 0,
+      y: 0,
+      width: 714,
+      height: 760,
+    });
+    // The allowance never lets the title bar go above the work area.
+    const raised = { ...placement, bounds: { ...snapped, y: -7 } };
+    expect(
+      restoreWindowBounds(raised, [display], display, MIN_WINDOW_SIZE, WINDOWS_INVISIBLE_BORDER).y
+    ).toBe(0);
   });
 });
