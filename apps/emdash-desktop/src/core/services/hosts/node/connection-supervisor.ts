@@ -150,6 +150,8 @@ export class HostConnectionSupervisor {
   private lastFocusAt = -Infinity;
   private lastOnlineAt = -Infinity;
   private systemSuspended = false;
+  /** Monotonic time of the last `suspendSystem()`, until the matching `resume()`. */
+  private suspendedAt: number | undefined;
   private resettingSsh = false;
 
   constructor(private readonly options: HostConnectionSupervisorOptions) {
@@ -175,7 +177,10 @@ export class HostConnectionSupervisor {
       onRequestTimeout: () => this.revalidate('rpc-timeout'),
       // Data arrived: a slow indication clears at once, without waiting for the next sample.
       onInbound: () => {
-        if (this.slow) this.setSlow(false);
+        if (!this.slow) return;
+        this.setSlow(false);
+        // Requests may still be outstanding: notice the next silent stretch too.
+        this.watchForSlow();
       },
       onInputRejected: () => {
         if (this.episode) this.episode.inputRejected += 1;
@@ -679,6 +684,7 @@ export class HostConnectionSupervisor {
   suspendSystem(): void {
     if (this.scope.disposed) return;
     this.systemSuspended = true;
+    this.suspendedAt ??= this.clock.now();
     const pending = this.active !== undefined;
     this.cancel();
     if (pending && !this.runtimeConnection.connected) this.resetSsh();
@@ -689,6 +695,11 @@ export class HostConnectionSupervisor {
   resume(): void {
     if (this.scope.disposed) return;
     this.systemSuspended = false;
+    // Only a known suspend is taken off the unanswered streak, and only when the clock counted
+    // it (a monotonic clock does not advance during sleep on Linux and macOS). A resume without
+    // a suspend (a scheduling gap) discounts nothing.
+    const suspendedMs = this.suspendedAt === undefined ? 0 : this.clock.now() - this.suspendedAt;
+    this.suspendedAt = undefined;
     // Resume may arrive without suspend (or after the event loop was paused).
     this.cancel();
     if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected) {
@@ -698,7 +709,7 @@ export class HostConnectionSupervisor {
     }
     // Evidence gathered before sleep no longer counts; the next sample must earn fresh evidence.
     this.freshEvidenceRequired = true;
-    this.runtimeConnection.markEvidenceUncertain();
+    this.runtimeConnection.markEvidenceUncertain(suspendedMs);
     this.revalidate('resume');
   }
 

@@ -193,22 +193,119 @@ describe('HostRuntimeConnection', () => {
     }
     expect(runtime.liveness(budgets)).toMatchObject({ kind: 'unanswered' });
 
-    // Any answer ends the streak, including one to a different request.
+    // An answer to any outstanding request restarts the streak for what is still outstanding.
     await client(peerContract, runtime.connection).increment();
+    expect(runtime.liveness(budgets)).toMatchObject({ kind: 'pending', unansweredForMs: 0 });
+    // The streak ends when nothing is outstanding.
+    releaseHealth();
+    await vi.advanceTimersByTimeAsync(0);
     expect(runtime.liveness(budgets)).toEqual({ kind: 'idle' });
+  });
+
+  it('keeps one health request outstanding across unanswered samples until it is answered', async () => {
+    await runtime.establish(target, scope.signal);
+    const healthRequests = () => peer.current.requestIds.length;
+    const before = healthRequests();
+    const releaseHealth = peer.stallHealth();
+    await expect(
+      (async () => {
+        const first = runtime.probe(scope.signal);
+        await vi.advanceTimersByTimeAsync(51);
+        return first;
+      })()
+    ).resolves.toBe('unanswered');
+    // Still outstanding after its sample deadline: nothing was withdrawn.
+    expect(runtime.liveness(budgets)).toMatchObject({ kind: 'pending', unansweredForMs: 51 });
+    const second = runtime.probe(scope.signal);
+    await vi.advanceTimersByTimeAsync(51);
+    await expect(second).resolves.toBe('unanswered');
+    // The second sample waited for the same request instead of sending another.
+    expect(healthRequests() - before).toBe(1);
+    expect(runtime.liveness(budgets)).toMatchObject({ kind: 'pending', unansweredForMs: 102 });
+    // Its late answer is still an answer: the request was outstanding on this channel.
+    releaseHealth();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.liveness(budgets)).toEqual({ kind: 'idle' });
+  });
+
+  it.each(['timeout', 'cancel'] as const)(
+    'ends the streak when the only outstanding call is withdrawn by %s',
+    async (withdrawal) => {
+      await runtime.establish(target, scope.signal);
+      const caller = new AbortController();
+      const call = client(peerContract, runtime.connection).hang(undefined, {
+        timeoutMs: withdrawal === 'timeout' ? 100 : 0,
+        signal: caller.signal,
+      });
+      const rejected = expect(call).rejects.toMatchObject({
+        code: withdrawal === 'timeout' ? 'TIMEOUT' : 'CANCELLED',
+      });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(runtime.liveness(budgets)).toMatchObject({ kind: 'pending', unansweredForMs: 50 });
+      if (withdrawal === 'cancel') caller.abort();
+      await vi.advanceTimersByTimeAsync(51);
+      await rejected;
+      // Nothing awaits an answer any more, so nothing counts against the channel...
+      expect(runtime.liveness(budgets)).toEqual({ kind: 'idle' });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(runtime.liveness(budgets)).toEqual({ kind: 'idle' });
+      // ...and the next request is measured from when it was sent, not from the withdrawn one.
+      const releaseHealth = peer.stallHealth();
+      void runtime.probe(scope.signal).catch(() => {});
+      await vi.advanceTimersByTimeAsync(20);
+      expect(runtime.liveness(budgets)).toMatchObject({ kind: 'pending', unansweredForMs: 20 });
+      releaseHealth();
+    }
+  );
+
+  it('does not count a late result for a timed-out request as an answer', async () => {
+    await runtime.establish(target, scope.signal);
+    // A result the stream delivers after its request already timed out.
+    const first = peer.current;
+    const calls = client(peerContract, runtime.connection);
+    const seen = first.requestIds.length;
+    const timedOut = calls.increment(undefined, { timeoutMs: 10 });
+    // The request reached the peer synchronously; hold back its reply.
+    first.holdRepliesFor(first.requestIds.slice(seen));
+    await vi.advanceTimersByTimeAsync(0);
+    const rejected = expect(timedOut).rejects.toMatchObject({ code: 'TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(11);
+    await rejected;
+
+    const releaseHealth = peer.stallHealth();
+    void runtime.probe(scope.signal).catch(() => {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first.flushHeldReply()).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    // Bytes arrived, but the outstanding health request is still unanswered.
+    expect(runtime.liveness(budgets)).toMatchObject({
+      kind: 'pending',
+      silentForMs: 0,
+      unansweredForMs: 100,
+    });
     releaseHealth();
   });
 
-  it('discards evidence from before it is marked uncertain', async () => {
+  it('stops earlier bytes vouching once marked uncertain, discounting only suspended time', async () => {
     await runtime.establish(target, scope.signal);
     const releaseHealth = peer.stallHealth();
-    void runtime.probe(scope.signal);
+    void runtime.probe(scope.signal).catch(() => {});
     await vi.advanceTimersByTimeAsync(150);
-    runtime.markEvidenceUncertain();
+    // Resume after a 100 ms suspend that the clock counted.
+    runtime.markEvidenceUncertain(100);
     expect(runtime.heardSinceUncertain).toBe(false);
     await vi.advanceTimersByTimeAsync(150);
-    // 300 ms since the request, but only 150 ms count since evidence became uncertain.
-    expect(runtime.liveness(budgets)).toMatchObject({ kind: 'pending', unansweredForMs: 150 });
+    // 300 ms since the request; only the suspended 100 ms is taken off. Silence counts from the
+    // uncertainty floor, since nothing has been heard after it.
+    expect(runtime.liveness(budgets)).toMatchObject({
+      kind: 'pending',
+      unansweredForMs: 200,
+      silentForMs: 150,
+    });
+    // A resume without a suspend discounts nothing, however often it happens.
+    runtime.markEvidenceUncertain();
+    runtime.markEvidenceUncertain();
+    expect(runtime.liveness(budgets)).toMatchObject({ unansweredForMs: 200 });
     emitActivity();
     expect(runtime.heardSinceUncertain).toBe(true);
     releaseHealth();

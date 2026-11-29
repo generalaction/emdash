@@ -6,7 +6,6 @@ import {
   client,
   connect,
   replaceableTransport,
-  WireError,
   type Connection,
   type ContractClient,
   type WireTransport,
@@ -48,6 +47,8 @@ type ObservedChannel = {
   generation: number;
   evidence: ChannelLivenessEvidence;
   stop: Unsubscribe;
+  /** The channel's one outstanding health request, kept until answered or the channel goes. */
+  health: { answer: Promise<void>; connection: Connection } | undefined;
 };
 
 /** Owns Wire resources and single attempts. Recovery policy belongs to the supervisor. */
@@ -137,7 +138,12 @@ export class HostRuntimeConnection {
       this.releaseChannel();
       this.transport.install(observed.transport);
       if (!this.connected) throw new Error('Host disconnected during initialization');
-      this.channel = { generation: this.transport.generation, evidence, stop: observed.stop };
+      this.channel = {
+        generation: this.transport.generation,
+        evidence,
+        stop: observed.stop,
+        health: undefined,
+      };
       installed = true;
     } finally {
       if (!installed) {
@@ -150,10 +156,15 @@ export class HostRuntimeConnection {
   }
 
   /**
-   * Sends one health request on the current physical transport. A reply within the health
-   * deadline is `answered`; a deadline that passes on the same transport is `unanswered`. Any
-   * other failure (detach, supersession, cancellation) rejects. Health evidence applies only to
-   * the physical transport that received the request.
+   * One health sample on the current physical channel. A reply within `timeoutMs` is `answered`;
+   * a deadline that passes on the same channel is `unanswered`. Any other failure (detach,
+   * supersession, an error reply, cancellation) rejects.
+   *
+   * The health request is never withdrawn at the sample deadline: it stays outstanding, and keeps
+   * counting against the channel's unanswered and silence budgets, until it is answered or the
+   * channel is released. Later samples on the same channel wait for that request instead of
+   * sending another, so at most one health request is outstanding per channel. Health evidence
+   * applies only to the physical channel that carried the request.
    */
   async probe(
     callerSignal: AbortSignal,
@@ -161,26 +172,62 @@ export class HostRuntimeConnection {
   ): Promise<HealthSample> {
     const signal = AbortSignal.any([callerSignal, this.scope.signal]);
     signal.throwIfAborted();
+    const channel = this.currentChannel();
     const physical = this.transport.current;
-    const generation = this.transport.generation;
-    if (!physical) throw new Error('Host attachment is unavailable');
-    // Probe the physical transport directly: never queue or replay on its replacement.
-    const connection = connect(physical, { clock: this.options.clock, callTimeoutMs: timeoutMs });
-    try {
-      await client(workspaceWireContract, connection).health(undefined, { signal });
-      if (generation !== this.transport.generation) throw new Error('Superseded health response');
-      return 'answered';
-    } catch (error) {
-      const timedOut =
-        error instanceof WireError &&
-        error.code === 'TIMEOUT' &&
-        !signal.aborted &&
-        generation === this.transport.generation;
-      if (timedOut) return 'unanswered';
-      throw error;
-    } finally {
-      connection.dispose();
-    }
+    if (!channel || !physical) throw new Error('Host attachment is unavailable');
+    const health = (channel.health ??= this.sendHealth(channel, physical));
+    const outcome = await new Promise<'answered' | 'deadline'>((resolve, reject) => {
+      const onAbort = () => {
+        cleanup();
+        reject(signal.reason);
+      };
+      const deadline = this.options.clock.schedule(
+        timeoutMs,
+        () => {
+          cleanup();
+          resolve('deadline');
+        },
+        { unref: true }
+      );
+      const cleanup = () => {
+        deadline.dispose();
+        signal.removeEventListener('abort', onAbort);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      health.answer.then(
+        () => {
+          cleanup();
+          resolve('answered');
+        },
+        (error: unknown) => {
+          cleanup();
+          reject(error);
+        }
+      );
+    });
+    if (this.channel !== channel || channel.generation !== this.transport.generation)
+      throw new Error('Superseded health response');
+    return outcome === 'answered' ? 'answered' : 'unanswered';
+  }
+
+  /** Sends the channel's health request directly on its physical transport (no hold or replay). */
+  private sendHealth(
+    channel: ObservedChannel,
+    physical: WireTransport
+  ): NonNullable<ObservedChannel['health']> {
+    // No Wire deadline: a timeout would withdraw the request; the sample deadline is local.
+    const connection = connect(physical, { clock: this.options.clock, callTimeoutMs: 0 });
+    const answer = client(workspaceWireContract, connection)
+      .health(undefined)
+      .then(() => {});
+    const health = { answer, connection };
+    void answer
+      .catch(() => {})
+      .finally(() => {
+        if (channel.health === health) channel.health = undefined;
+        connection.dispose();
+      });
+    return health;
   }
 
   /** Applies `budgets` to the current physical channel's evidence; undefined when detached. */
@@ -188,9 +235,12 @@ export class HostRuntimeConnection {
     return this.currentChannel()?.evidence.assess(budgets);
   }
 
-  /** Discards the current channel's evidence gathered so far, e.g. after resume. */
-  markEvidenceUncertain(): void {
-    this.currentChannel()?.evidence.markUncertain();
+  /**
+   * Bytes heard so far on the current channel no longer vouch for it, e.g. after resume.
+   * `suspendedMs` is taken off its unanswered streak; see `ChannelLivenessEvidence.markUncertain`.
+   */
+  markEvidenceUncertain(suspendedMs = 0): void {
+    this.currentChannel()?.evidence.markUncertain(suspendedMs);
   }
 
   /** When a request was last answered on the current channel, or on the last released one. */
@@ -221,8 +271,11 @@ export class HostRuntimeConnection {
   private releaseChannel(): void {
     const channel = this.channel;
     this.channel = undefined;
-    if (channel) this.releasedAnsweredAt = channel.evidence.lastAnsweredAt;
-    channel?.stop();
+    if (!channel) return;
+    this.releasedAnsweredAt = channel.evidence.lastAnsweredAt;
+    channel.health?.connection.dispose();
+    channel.health = undefined;
+    channel.stop();
   }
 
   dispose(): Promise<void> {

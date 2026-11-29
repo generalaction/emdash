@@ -133,9 +133,18 @@ An ordinary RPC timeout requests validation; it is not conclusive evidence that 
 
 Health requests are samples, not verdicts. While a runtime attachment is maintained the supervisor
 samples every 15 seconds with a five-second deadline, and immediately again while a sample is
-unanswered. Each physical Wire channel keeps two clocks: when bytes last arrived, and the start
-of the current unanswered streak (the first request sent after the most recent answer; any
-`result` is an answer). The supervisor applies two budgets to that evidence (issue #3452):
+unanswered. A sample's deadline is local: the health request is not withdrawn when it passes, but
+stays outstanding until answered or the channel is released, and later samples wait for it rather
+than sending another (at most one health request is outstanding per channel).
+
+Each physical Wire channel keeps its own evidence: the ids of requests outstanding on it (added
+when posted, removed when their `result` arrives or when Wire withdraws them with `cancel` on a
+timeout or cancellation), when bytes last arrived, and the start of the current unanswered streak.
+The streak runs only while at least one request is outstanding; it clears when the set empties.
+Only a result for a request outstanding on that channel is an answer, and it restarts the streak
+for what remains outstanding. A result for a withdrawn request, like a pushed update or a partial
+frame, proves only that bytes arrive. The supervisor applies two budgets to that evidence (issue
+#3452):
 
 - **Silence (30 s):** no inbound byte while a request awaits an answer. The link is dead: detach
   the Wire channel, and replace SSH as well only if the bounded SSH probe also fails. TCP's
@@ -155,9 +164,11 @@ cannot indefinitely hide a wedged request/response path: the unanswered budget b
 Serving readiness or SSH-access requests does not move an already scheduled health sample.
 
 Resume immediately makes pre-sleep evidence uncertain and supersedes unfinished pre-sleep
-attempts: evidence gathered before resume no longer counts toward either clock. Probe an
-established attachment before replacing it; after resume an unanswered sample with no byte
-heard since is conclusive. Focus/online hints are
+attempts: bytes heard before resume no longer vouch for the channel, and silence counts from the
+resume. Probe an established attachment before replacing it; after resume an unanswered sample
+with no byte heard since is conclusive. Only the interval between a known suspend and its resume is
+taken off the unanswered streak; awake time always counts, so repeated resumes or scheduling gaps
+cannot postpone the unanswered budget. Focus/online hints are
 coalesced and throttled; neither bypasses stopped/blocked policy. Validate retained SSH and Wire
 evidence concurrently so dead SSH does not consume
 another channel-open deadline before replacement. An online hint expedites a scheduled backoff

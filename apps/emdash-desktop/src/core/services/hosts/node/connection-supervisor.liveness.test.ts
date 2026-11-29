@@ -85,17 +85,19 @@ describe('Host connection liveness budgets', () => {
   }
 
   it.each([4, 8, 12, 20])('stays ready through a %i s total stall', async (seconds) => {
-    // Stall both directions right as a health sample is sent.
+    // Stall both directions right as a health sample is sent. Like TCP, the stall delays the
+    // sample and its reply; nothing is lost.
     await vi.advanceTimersByTimeAsync(14_999);
-    peer.current.dropRequests = true;
-    peer.current.dropReplies = true;
+    peer.current.stall();
     for (let elapsed = 0; elapsed < seconds * 1_000; elapsed += 500) {
       await vi.advanceTimersByTimeAsync(500);
       expect(driver.state.kind).toBe('ready');
     }
-    peer.current.dropRequests = false;
-    peer.current.dropReplies = false;
+    peer.current.unstall();
     await vi.advanceTimersByTimeAsync(5_001);
+    expect(driver.state).toEqual({ kind: 'ready', generation: expect.any(Number) });
+    // Well past every budget: the delayed sample was answered and nothing is left outstanding.
+    await vi.advanceTimersByTimeAsync(120_000);
 
     expect(driver.state.kind).toBe('ready');
     expect(peer.opens).toBe(1);
@@ -140,6 +142,61 @@ describe('Host connection liveness budgets', () => {
       await vi.advanceTimersByTimeAsync(1_001);
       expect(peer.channels[0]?.closed).toBe(true);
     });
+  });
+
+  it('re-initializes a server that answers nothing while a stream flushes stale results', async () => {
+    // A half-open stream delivering results for requests that already timed out: bytes arrive,
+    // but they answer nothing outstanding.
+    const attachment = await driver.getAttachment();
+    const calls = resourceClient(attachment);
+    const channel = peer.current;
+    const seen = channel.requestIds.length;
+    const stale = Array.from({ length: 6 }, () =>
+      calls.increment(undefined, { timeoutMs: 500 }).catch(() => 'timed out')
+    );
+    channel.holdRepliesFor(channel.requestIds.slice(seen));
+    await vi.advanceTimersByTimeAsync(501);
+    await expect(Promise.all(stale)).resolves.toEqual(Array(6).fill('timed out'));
+    // From now on the server answers nothing new.
+    const release = peer.stallHealth();
+    let flushed = 0;
+    let detachedAt: number | undefined;
+    for (let second = 1; second <= 90 && detachedAt === undefined; second += 1) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      // One stale result every 12 s, well inside the 30 s silence budget.
+      if (second % 12 === 0 && channel.flushHeldReply()) flushed += 1;
+      if (channel.closed) detachedAt = second;
+    }
+    release();
+
+    expect(flushed).toBeGreaterThanOrEqual(5);
+    // The 15 s sample is the request nothing answers: 60 s later the budget runs out.
+    expect(detachedAt).toBeGreaterThanOrEqual(75);
+    expect(detachedAt).toBeLessThanOrEqual(76);
+    expect(reset).not.toHaveBeenCalled();
+    expect(peer.opens).toBe(2);
+  });
+
+  it('does not let a withdrawn call count against the next sample', async () => {
+    const attachment = await driver.getAttachment();
+    // Just after the 15 s sample is answered, a call starts that the server never answers; the
+    // caller cancels it at 28 s.
+    await vi.advanceTimersByTimeAsync(16_000);
+    const caller = new AbortController();
+    void resourceClient(attachment)
+      .hang(undefined, { timeoutMs: 0, signal: caller.signal })
+      .catch(() => {});
+    await vi.advanceTimersByTimeAsync(12_000);
+    caller.abort();
+    await vi.advanceTimersByTimeAsync(1_000);
+    // At 29 s the link goes silent; the 30 s sample is the first request after the withdrawal.
+    peer.current.dropRequests = true;
+    peer.current.dropReplies = true;
+    // Silence counts from that sample (30 s), not from the withdrawn call (16 s).
+    await vi.advanceTimersByTimeAsync(30_500);
+    expect(peer.channels[0]?.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(peer.channels[0]?.closed).toBe(true);
   });
 
   it.each([
@@ -340,14 +397,12 @@ describe('Host connection liveness budgets', () => {
     it('logs a recovered doubt without a detach', async () => {
       logger.info.mockClear();
       await vi.advanceTimersByTimeAsync(14_999);
-      peer.current.dropRequests = true;
-      peer.current.dropReplies = true;
-      await vi.advanceTimersByTimeAsync(8_000);
-      peer.current.dropRequests = false;
-      peer.current.dropReplies = false;
+      peer.current.stall();
+      await vi.advanceTimersByTimeAsync(10_000);
+      peer.current.unstall();
       await vi.advanceTimersByTimeAsync(5_001);
 
-      // The dropped sample is never answered, so about 10 s pass before the next answer.
+      // The delayed sample is answered when the stall ends, about 10 s after it was sent.
       expect(infoMessages()).toEqual([
         'Host connection suspect',
         'Host connection slow',
@@ -375,7 +430,7 @@ describe('Host connection liveness budgets', () => {
       }
     });
 
-    it('does not count time asleep against the unanswered budget', async () => {
+    it('does not count time asleep against the unanswered budget, but counts awake time', async () => {
       const model = await attachObservation();
       try {
         await vi.advanceTimersByTimeAsync(1_000);
@@ -383,15 +438,42 @@ describe('Host connection liveness budgets', () => {
         // 50 s awake: the 15 s sample has been unanswered for 35 s.
         await streamUpdates(49);
         driver.supervisor.suspendSystem();
+        // The clock counts this sleep (a monotonic clock does on some platforms); it is excluded.
         await vi.advanceTimersByTimeAsync(30_000);
         driver.supervisor.resume();
-        // Bytes keep arriving after resume, so only the unanswered budget applies, from resume.
-        await streamUpdates(58);
+        // Bytes keep arriving after resume. 35 s of the budget were spent awake before the
+        // suspend, so it runs out about 25 s after resume.
+        await streamUpdates(23);
         expect(peer.channels[0]?.closed).toBe(false);
         await streamUpdates(4);
         expect(peer.channels[0]?.closed).toBe(true);
         expect(reset).not.toHaveBeenCalled();
         release();
+      } finally {
+        await model.dispose();
+      }
+    });
+
+    it('does not let repeated resumes postpone the unanswered budget', async () => {
+      const model = await attachObservation();
+      try {
+        await vi.advanceTimersByTimeAsync(1_000);
+        const release = peer.stallHealth();
+        let detachedAt: number | undefined;
+        // A resume (or a scheduling gap) every 10 s, with no suspend before it.
+        await streamUpdates(80, (second) => {
+          if (second % 10 === 0 && !peer.channels[0]?.closed) driver.supervisor.resume();
+          if (detachedAt === undefined && peer.channels[0]?.closed) detachedAt = 1 + second;
+        });
+        release();
+        // The resume at 11 s sends the first sample nothing answers. Six more resumes follow, yet
+        // the budget still runs out 60 s after that sample.
+        expect(detachedAt).toBeGreaterThanOrEqual(71);
+        expect(detachedAt).toBeLessThanOrEqual(72);
+        expect(logger.info).toHaveBeenCalledWith(
+          'Host connection detached',
+          expect.objectContaining({ reason: 'unanswered', unansweredForMs: 60_000 })
+        );
       } finally {
         await model.dispose();
       }
