@@ -1,0 +1,133 @@
+import type { ChatContext, ChatState } from '@emdash/chat-ui';
+import { sessionStateSchema, type SessionState } from '@emdash/core/runtimes/acp/api/client';
+import { createScope } from '@emdash/shared/concurrency';
+import { action, makeObservable, observable, runInAction } from 'mobx';
+import { getChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
+import { getSharedChatContext } from '@core/features/conversations/api/browser/chat/shared-chat-context';
+import { getConversationsClient } from '@core/features/conversations/api/browser/client';
+import { log } from '@core/primitives/logging/browser/logger';
+import { asValueSource, replicaValueState } from './acp-live-session';
+
+const NO_PLAN = { getSnapshot: () => null, subscribe: () => () => {} };
+
+/**
+ * A subagent (ACP child session) of a conversation as a read-only chat: its live state and
+ * committed history, folded into its own ChatState. There is no composer and no prompting.
+ */
+export class AcpSubagentStore {
+  readonly chatContext: ChatContext = getSharedChatContext();
+  readonly chatState: ChatState;
+  loading = true;
+  /** The runtime has no transcript for this subagent (yet, or any more). */
+  unavailable = false;
+  private readonly scope;
+  private started = false;
+  private disposed = false;
+  private refreshing: Promise<void> | null = null;
+  private refreshAgain = false;
+
+  constructor(
+    readonly conversationId: string,
+    readonly sessionId: string,
+    readonly projectId: string,
+    readonly taskId: string
+  ) {
+    this.scope = createScope({ label: `acp-subagent:${conversationId}:${sessionId}` });
+    this.chatState = getChatUiRuntime().createChatState(this.chatContext, {
+      uri: `${conversationId}#subagent:${sessionId}`,
+    });
+    makeObservable(this, { loading: observable, unavailable: observable, retry: action });
+  }
+
+  /** Idempotent: subscribes to the subagent and loads its history once. */
+  bootstrap(): void {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    void this.connect();
+  }
+
+  retry(): void {
+    this.loading = true;
+    this.unavailable = false;
+    void this.refresh();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    void this.scope.dispose();
+    this.chatState.dispose();
+  }
+
+  private async connect(): Promise<void> {
+    try {
+      const client = (await getConversationsClient()).acp;
+      if (this.disposed) return;
+      const state = replicaValueState<SessionState>(
+        client.subagent.state(
+          { conversationId: this.conversationId, sessionId: this.sessionId },
+          'state'
+        ),
+        sessionStateSchema,
+        this.scope
+      );
+      const disconnect = getChatUiRuntime().connectSession(
+        this.chatState,
+        { plan: NO_PLAN, sessionState: asValueSource(state) },
+        { onTurnCommitted: () => void this.refresh() }
+      );
+      this.scope.add(disconnect);
+      // The first state means the runtime knows this subagent; its history may exist now.
+      this.scope.add(state.onChange(() => this.unavailable && void this.refresh()));
+      await this.refresh();
+    } catch (error) {
+      if (this.disposed) return;
+      log.warn('Failed to open ACP subagent', {
+        conversationId: this.conversationId,
+        sessionId: this.sessionId,
+        error,
+      });
+      runInAction(() => {
+        this.loading = false;
+        this.unavailable = true;
+      });
+    }
+  }
+
+  private refresh(): Promise<void> {
+    if (this.refreshing) {
+      this.refreshAgain = true;
+      return this.refreshing;
+    }
+    this.refreshing = (async () => {
+      try {
+        do {
+          this.refreshAgain = false;
+          await this.loadHistory();
+        } while (this.refreshAgain && !this.disposed);
+      } finally {
+        this.refreshing = null;
+      }
+    })();
+    return this.refreshing;
+  }
+
+  private async loadHistory(): Promise<void> {
+    const client = (await getConversationsClient()).acp;
+    const page = await client.loadHistory({
+      conversationId: this.conversationId,
+      subagentSessionId: this.sessionId,
+      limit: 500,
+    });
+    if (this.disposed) return;
+    runInAction(() => {
+      this.loading = false;
+      if (!page.success || page.data.kind === 'unavailable') {
+        this.unavailable = true;
+        return;
+      }
+      this.unavailable = false;
+      this.chatState.transcript.applyPage(page.data);
+    });
+  }
+}

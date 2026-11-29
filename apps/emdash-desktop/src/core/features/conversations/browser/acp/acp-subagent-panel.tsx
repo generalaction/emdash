@@ -1,0 +1,73 @@
+import type { ChatCommands } from '@emdash/chat-ui';
+import { observer } from 'mobx-react-lite';
+import { useMemo } from 'react';
+import { ChatTranscript } from '@core/features/conversations/api/browser/chat/chat-transcript';
+import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
+import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
+import type { AcpSubagentTabResource } from './acp-subagent-tab-provider';
+import { ACP_SUBAGENT_TAB_KIND, openSubagentTab } from './acp-subagent-tabs';
+import { useAgentIconSrc } from './agent-icon-src';
+import { createTranscriptFileCommands } from './transcript-file-commands';
+
+/** The read-only transcript of the active subagent tab: no composer, no prompting. */
+export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
+  const { pane } = usePaneContext();
+  const activeTab = pane.resolvedTabs.find((t) => t.isActive && t.kind === ACP_SUBAGENT_TAB_KIND);
+  const store = activeTab ? (activeTab.resource as AcpSubagentTabResource).store : null;
+  const providerId = store
+    ? conversationRegistry.get(store.taskId)?.conversations.get(store.conversationId)?.data
+        .providerId
+    : undefined;
+  const iconSrc = useAgentIconSrc(providerId);
+
+  const commands = useMemo<ChatCommands>(() => {
+    if (!store) return {};
+    const files = createTranscriptFileCommands({
+      projectId: store.projectId,
+      taskId: store.taskId,
+    });
+    return {
+      classifyLink: files.classifyLink,
+      onOpenFile: files.onOpenFile,
+      // A subagent's own subagents open in their own tabs.
+      onOpenSubagent: ({ sessionId, title }) =>
+        openSubagentTab(store.projectId, store.taskId, {
+          conversationId: store.conversationId,
+          sessionId,
+          title,
+        }),
+      subagentIcon: () => iconSrc,
+    };
+  }, [store, iconSrc]);
+
+  if (!store) return null;
+
+  const transcript = store.chatState.transcript.state;
+  const empty = transcript.displayTurns.length === 0 && transcript.activeTurnSnapshot === null;
+  return (
+    <div className="surface-paper relative h-full overflow-hidden bg-(--em-surface)">
+      <ChatTranscript
+        context={store.chatContext}
+        state={store.chatState}
+        composer="none"
+        stickToBottom
+        commands={commands}
+        style={{ position: 'absolute', inset: 0 }}
+      />
+      {empty && (store.loading || store.unavailable) && (
+        <div className="absolute inset-0 flex items-center justify-center text-sm text-foreground-muted">
+          {store.loading ? (
+            'Loading subagent…'
+          ) : (
+            <span>
+              This subagent isn’t available.{' '}
+              <button type="button" className="underline" onClick={() => store.retry()}>
+                Retry
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
