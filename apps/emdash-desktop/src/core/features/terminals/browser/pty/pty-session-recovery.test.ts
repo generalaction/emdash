@@ -1,5 +1,6 @@
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
+import { log } from '@core/primitives/logging/browser/logger';
 import type { FrontendPtyConnector } from '../../api/browser/pty/pty';
 import { PtySession } from '../../api/browser/pty/pty-session';
 
@@ -19,6 +20,41 @@ vi.mock('../../api/browser/pty/pty', () => ({
     dispose() {}
   },
 }));
+
+vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { warn: vi.fn() } }));
+
+describe('input while the session cannot send', () => {
+  it('counts input dropped at the session gate and reports it once when input flows again', async () => {
+    let hostReady = true;
+    const sendInput = vi.fn();
+    const session = new PtySession(
+      'terminal',
+      undefined,
+      undefined,
+      undefined,
+      { connect: () => () => {}, sendInput },
+      () => hostReady
+    );
+    await session.connect();
+    const pty = session.pty as unknown as { sendInput(data: string): void };
+
+    hostReady = false;
+    pty.sendInput('ab');
+    pty.sendInput('cde');
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(log.warn).not.toHaveBeenCalled();
+
+    hostReady = true;
+    pty.sendInput('f');
+    expect(sendInput).toHaveBeenCalledWith('f');
+    expect(log.warn).toHaveBeenCalledOnce();
+    expect(log.warn).toHaveBeenCalledWith(
+      'PtySession: dropped input while the session was unavailable',
+      expect.objectContaining({ sessionId: 'terminal', droppedChunks: 2, droppedChars: 5 })
+    );
+    session.dispose();
+  });
+});
 
 describe('retained terminal attachment recovery', () => {
   it('retries failed reconciliation without replacing the displayed terminal', async () => {
