@@ -25,6 +25,10 @@ import {
   getGitCheckoutStore,
   getGitRepositoryStore,
 } from '@core/features/source-control/api/browser/stores/source-control-selectors';
+import {
+  formatFetchErrorDetail,
+  formatPushErrorDetail,
+} from '@core/features/source-control/api/git-error-messages';
 import { useModalController, useOpenModal } from '@core/manifests/browser/modal-api';
 import { DEFAULT_REMOTE_NAME } from '@core/primitives/git/api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
@@ -44,15 +48,7 @@ type Tab = 'create' | 'link';
 
 function toErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === 'string' && error.length > 0) return error;
-  if (
-    error &&
-    typeof error === 'object' &&
-    'message' in error &&
-    typeof error.message === 'string' &&
-    error.message.length > 0
-  ) {
-    return error.message;
-  }
+  if (error instanceof Error && error.message.length > 0) return error.message;
   return fallback;
 }
 
@@ -208,7 +204,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       if (!repositoryStore) throw new Error('Git repository is unavailable');
       const fetchResult = await repositoryStore.fetchRemote(credentialAccount);
       if (!fetchResult.success) {
-        setError(toErrorMessage(fetchResult.error, 'Failed to fetch remote'));
+        setError(`Failed to fetch remote: ${formatFetchErrorDetail(fetchResult.error)}`);
         return;
       }
 
@@ -223,7 +219,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
           );
           return;
         }
-        setError(toErrorMessage(publishResult.error, 'Failed to publish branch'));
+        setError(`Failed to publish branch: ${formatPushErrorDetail(publishResult.error)}`);
         return;
       }
 

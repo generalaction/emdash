@@ -320,8 +320,39 @@ describe('project account persistence in GitHub actions', () => {
 
     expect(repository.addRemote).toHaveBeenCalledExactlyOnceWith('origin', repositoryUrl);
     expect(repository.fetchRemote).toHaveBeenCalledExactlyOnceWith(undefined);
-    expect(document.body.textContent).toContain('Authentication required');
+    expect(document.body.textContent).toContain(
+      'Failed to fetch remote: Git is not authenticated.'
+    );
     expect(checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect(controller.complete).not.toHaveBeenCalled();
+  });
+
+  it('never shows the raw Git output of a failed fetch or publish', async () => {
+    const rawGitOutput =
+      "fatal: repository 'https://FAKETOKEN123@git.example.com/o/r.git/' not found";
+    repository.fetchRemote.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'git_error', message: rawGitOutput },
+    });
+    await render('remote');
+    await act(async () => button('Link Existing').click());
+    await act(async () => page.getByRole('textbox', { name: 'Remote URL' }).fill(repositoryUrl));
+    await act(async () => button('Link & Publish').click());
+
+    expect(document.body.textContent).toContain('Failed to fetch remote: Git fetch failed.');
+    expect(document.body.textContent).not.toContain('FAKETOKEN123');
+    expect(checkout.publishCurrentBranch).not.toHaveBeenCalled();
+
+    checkout.publishCurrentBranch.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'auth_failed', message: rawGitOutput },
+    });
+    await act(async () => button('Link & Publish').click());
+
+    expect(document.body.textContent).toContain(
+      'Failed to publish branch: Git authentication failed.'
+    );
+    expect(document.body.textContent).not.toContain('FAKETOKEN123');
     expect(controller.complete).not.toHaveBeenCalled();
   });
 
