@@ -5,20 +5,7 @@ import type { UsageAccountView } from '../api/schemas';
 
 type LimitWindow = UsageAccountView['windows'][number];
 const percent = (value: number) => `${Number(value.toFixed(1))}%`;
-const providerName = (id: string) => (id === 'claude' ? 'Claude' : id === 'codex' ? 'Codex' : id);
 const windowName = (window: LimitWindow) => window.label.replace(/(^| · )5-hour$/, '$1Session');
-
-export function usageAccountTitle(view: UsageAccountView): string {
-  const plan = view.account.plan
-    ?.trim()
-    .replace(/^(?:claude|codex|chatgpt)\s+/i, '')
-    .replace(/\s+subscription$/i, '')
-    .replaceAll('_', ' ');
-  const name = providerName(view.providerId);
-  const subscription = plan ? `${name} ${plan.charAt(0).toUpperCase()}${plan.slice(1)}` : name;
-  const identity = view.account.organization?.trim() || view.account.email?.trim();
-  return identity ? `${subscription} (${identity})` : subscription;
-}
 
 export function UsageAccountSection({ view, title }: { view: UsageAccountView; title: string }) {
   return (

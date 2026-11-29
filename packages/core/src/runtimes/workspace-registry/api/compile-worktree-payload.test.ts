@@ -1,5 +1,6 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
-import { compileWorktreePayload } from './compile-worktree-payload';
+import { compileWorktreePayload, deriveWorktreePoolPath } from './compile-worktree-payload';
 
 describe('compileWorktreePayload', () => {
   it.each([
@@ -131,5 +132,134 @@ describe('compileWorktreePayload', () => {
         branchName: 'feature',
       })
     ).toThrow(/shorter worktree root or enable Git core\.longpaths/u);
+  });
+
+  it.each([
+    ['/worktrees/', '/repo/app', 'feature/login', '/worktrees/app-3ade6598/feature-login'],
+    // The POSIX pool hash covers the repository path as given, trailing slash included.
+    ['/worktrees///', '/repo/app/', 'feature/login', '/worktrees/app-e6c82f3b/feature-login'],
+    ['/', '/repo/app', 'feature', '/app-3ade6598/feature'],
+    ['//', '/repo/app', 'feature', '/app-3ade6598/feature'],
+    [
+      String.raw`C:\worktrees\\`,
+      String.raw`C:\Code\app`,
+      'feature',
+      String.raw`C:\worktrees\app-c7f5080a\feature`,
+    ],
+    [
+      String.raw`C:\worktrees/\/`,
+      String.raw`C:\Code\app`,
+      'feature',
+      String.raw`C:\worktrees\app-c7f5080a\feature`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      'fix: crash. . .',
+      String.raw`C:\worktrees\app-c7f5080a\fix- crash`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      'v1.2.',
+      String.raw`C:\worktrees\app-c7f5080a\v1.2`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      'a - - b',
+      String.raw`C:\worktrees\app-c7f5080a\a - - b`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\my app. .`,
+      'feature',
+      String.raw`C:\worktrees\my app-373599fd\feature`,
+    ],
+    [
+      String.raw`C:\worktrees`,
+      String.raw`C:\Code\app`,
+      `${'a'.repeat(54)} . . . . . b${'c'.repeat(10)}`,
+      String.raw`C:\worktrees\app-c7f5080a` + `\\${'a'.repeat(54)}-0920e0b7`,
+    ],
+  ])('joins root %j, repository %j and branch %j', (worktreeRoot, repoPath, branchName, path) => {
+    expect(compileWorktreePayload({ worktreeRoot, repoPath, branchName }).worktreePath).toBe(path);
+  });
+
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    [
+      'a POSIX root with a long slash run',
+      (size: number) =>
+        compileWorktreePayload({
+          repoPath: '/repo/app',
+          worktreeRoot: `/a${'/'.repeat(size)}b`,
+          branchName: 'feature',
+        }).worktreePath,
+    ],
+    [
+      'a Windows root with a long backslash run',
+      (size: number) => {
+        try {
+          return compileWorktreePayload({
+            repoPath: String.raw`C:\Code\app`,
+            worktreeRoot: `C:\\a${'\\'.repeat(size)}b`,
+            branchName: 'feature',
+          }).worktreePath;
+        } catch (error) {
+          // A deep Windows root exceeds the path budget; the error is raised after joining.
+          return error;
+        }
+      },
+    ],
+    [
+      'a Windows branch with a long space and dot run',
+      (size: number) =>
+        compileWorktreePayload({
+          repoPath: String.raw`C:\Code\app`,
+          worktreeRoot: String.raw`C:\worktrees`,
+          branchName: `a${' .'.repeat(size / 2)}b`,
+        }).worktreePath,
+    ],
+    [
+      'a Windows repository name with a long space run',
+      (size: number) =>
+        deriveWorktreePoolPath({
+          repoPath: `C:\\Code\\a${' '.repeat(size)}b`,
+          worktreeRoot: String.raw`C:\worktrees`,
+        }),
+    ],
+  ])(
+    'compiles %s in linear time',
+    (_name, compile) => {
+      const growth = measureGrowth(compile, { size: 1_000 });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
+
+  it('keeps the results for long runs', () => {
+    expect(
+      compileWorktreePayload({
+        repoPath: '/repo/app',
+        worktreeRoot: `/a${'/'.repeat(1_000)}b`,
+        branchName: 'feature',
+      }).worktreePath
+    ).toBe(`/a${'/'.repeat(1_000)}b/app-3ade6598/feature`);
+    // The shortened prefix is `a` plus spaces and dots, which Windows trimming removes.
+    expect(
+      compileWorktreePayload({
+        repoPath: String.raw`C:\Code\app`,
+        worktreeRoot: String.raw`C:\worktrees`,
+        branchName: `a${' .'.repeat(500)}b`,
+      }).worktreePath
+    ).toMatch(/^C:\\worktrees\\app-c7f5080a\\a-[a-f0-9]{8}$/u);
+    expect(
+      deriveWorktreePoolPath({
+        repoPath: `C:\\Code\\a${' '.repeat(1_000)}b`,
+        worktreeRoot: String.raw`C:\worktrees`,
+      })
+    ).toMatch(/^C:\\worktrees\\a-[a-f0-9]{8}-[a-f0-9]{8}$/u);
   });
 });

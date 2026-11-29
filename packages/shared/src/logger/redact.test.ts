@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { measureCpuMs } from '../testing/measure-growth';
 import { redactAll, redactPii, redactSecrets, withheldText } from './redact';
 import { LAYOUT_SECRET, layoutCases } from './redact-layout-cases';
 
@@ -863,10 +864,7 @@ describe('redaction time on adversarial input', () => {
   const RUNS = 5;
 
   function elapsed(redact: (value: string) => string, input: string): number {
-    const start = process.cpuUsage();
-    redact(input);
-    const { user, system } = process.cpuUsage(start);
-    return (user + system) / 1000;
+    return measureCpuMs(() => redact(input));
   }
 
   /** Whether the larger input stays within the growth bound: one fast-enough run suffices. */
