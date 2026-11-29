@@ -408,6 +408,16 @@ export class GitRepositoryStore {
     return invocation.result;
   }
 
+  async removeRemote(name: string) {
+    const model = await this.requireModel();
+    const invocation = await model.mutations.removeRemote({ name });
+    if (!invocation.result.success) return invocation.result;
+    await invocation.settled;
+    // Same catch-up as addRemote: `remotes` must no longer list the removed remote.
+    if (invocation.result.data.settled === false) await model.states.remotes.refresh();
+    return invocation.result;
+  }
+
   async fetchPrForReview(options: FetchPrForReviewOptions) {
     const client = await getSourceControlClient();
     return runDesktopLiveJob(

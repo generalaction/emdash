@@ -146,6 +146,19 @@ describe('createSourceControlWireController', () => {
         ],
       })
     );
+
+    await expect(
+      controller.call('repository.model.removeRemote', {
+        key,
+        input: { name: 'upstream' },
+        mutationId: 'mutation-2',
+      })
+    ).resolves.toMatchObject({ success: true });
+    expect(mutate).toHaveBeenLastCalledWith('removeRemote', {
+      key: { repository: hostPathFromNative(projectIdentity.path) },
+      input: { name: 'upstream' },
+      mutationId: 'mutation-2',
+    });
   });
 
   it('returns RuntimeResolveError from fallible procedures and mutations', async () => {

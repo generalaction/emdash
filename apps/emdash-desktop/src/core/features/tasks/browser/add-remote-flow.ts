@@ -1,0 +1,167 @@
+import type { Result } from '@emdash/shared';
+import type { GitRepositoryStore } from '@core/features/source-control/api/browser/stores/git-repository-store';
+import {
+  formatFetchErrorDetail,
+  formatPushErrorDetail,
+} from '@core/features/source-control/api/git-error-messages';
+import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
+
+export type LinkRemoteRepository = Pick<
+  GitRepositoryStore,
+  'addRemote' | 'removeRemote' | 'fetchRemote' | 'refreshLocal' | 'refreshRemote'
+>;
+/** The checkout store's publish, typed structurally (tasks may only use source-control's api). */
+export type LinkRemoteCheckout = {
+  publishCurrentBranch(
+    credentialAccount?: ProviderAccountRef
+  ): Promise<Result<unknown, Parameters<typeof formatPushErrorDetail>[0]>>;
+};
+
+export type LinkRemoteOutcome =
+  | { success: true }
+  /** `remoteKept`: the remote is still configured after the failure. */
+  | { success: false; error: string; remoteKept: boolean };
+
+function errorMessage(error: unknown, fallback: string): string {
+  if (typeof error === 'string' && error.length > 0) return error;
+  if (error instanceof Error && error.message.length > 0) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = (error as { message: unknown }).message;
+    if (typeof message === 'string' && message.length > 0) return message;
+  }
+  return fallback;
+}
+
+/**
+ * Adds `remoteName` → `url`, fetches it, and publishes the current branch.
+ *
+ * When the fetch or publish fails, the remote this call added is removed again, so the
+ * repository is back to the state it was in before (the panel offers Add Remote, and a
+ * retry is a first attempt). Only a remote this call added is ever removed: if
+ * `git remote add` fails (for example because the name is taken), nothing is undone.
+ * A publish rejected because the remote already has commits keeps the remote: linking
+ * worked, and the histories have to be integrated by hand.
+ */
+export async function linkRemoteAndPublish({
+  repository,
+  checkout,
+  remoteName,
+  url,
+  credentialAccount,
+}: {
+  repository: LinkRemoteRepository;
+  checkout: LinkRemoteCheckout;
+  remoteName: string;
+  url: string;
+  credentialAccount?: ProviderAccountRef;
+}): Promise<LinkRemoteOutcome> {
+  const added = await repository.addRemote(remoteName, url);
+  if (!added.success) {
+    return {
+      success: false,
+      error: errorMessage(added.error, 'Failed to add remote'),
+      remoteKept: false,
+    };
+  }
+
+  let failure: string;
+  try {
+    const fetched = await repository.fetchRemote(credentialAccount);
+    if (fetched.success) {
+      const published = await checkout.publishCurrentBranch(credentialAccount);
+      if (published.success) {
+        repository.refreshLocal();
+        repository.refreshRemote();
+        return { success: true };
+      }
+      if (published.error.type === 'rejected') {
+        repository.refreshLocal();
+        repository.refreshRemote();
+        return {
+          success: false,
+          error:
+            'Remote already has commits. Linking succeeded, but integrating histories must be resolved manually.',
+          remoteKept: true,
+        };
+      }
+      failure = `Failed to publish branch: ${formatPushErrorDetail(published.error)}`;
+    } else {
+      failure = `Failed to fetch remote: ${formatFetchErrorDetail(fetched.error)}`;
+    }
+  } catch (error) {
+    failure = errorMessage(error, 'An error occurred');
+  }
+
+  return undoAddedRemote(repository, remoteName, url, failure);
+}
+
+async function undoAddedRemote(
+  repository: LinkRemoteRepository,
+  remoteName: string,
+  url: string,
+  failure: string
+): Promise<LinkRemoteOutcome> {
+  let reason: string;
+  try {
+    const removed = await repository.removeRemote(remoteName);
+    if (removed.success) return { success: false, error: failure, remoteKept: false };
+    reason = errorMessage(removed.error, 'unknown error');
+  } catch (error) {
+    reason = errorMessage(error, 'unknown error');
+  }
+  repository.refreshRemote();
+  return {
+    success: false,
+    error:
+      `${failure} The remote "${remoteName}" (${url}) that was just added could not be removed ` +
+      `(${reason}), so it is still configured and may not work. ` +
+      `Remove it with \`git remote remove ${remoteName}\` before trying again.`,
+    remoteKept: true,
+  };
+}
+
+export type ForgeRepositoryRequest = {
+  provider: 'github' | 'gitlab';
+  accountId: string;
+  owner: string;
+  name: string;
+  isPrivate: boolean;
+};
+
+/** A forge repository this modal created, remembered so a retry does not create it again. */
+export type CreatedForgeRepository = { request: ForgeRepositoryRequest; url: string };
+
+function sameRequest(a: ForgeRepositoryRequest, b: ForgeRepositoryRequest): boolean {
+  return (
+    a.provider === b.provider &&
+    a.accountId === b.accountId &&
+    a.owner === b.owner &&
+    a.name === b.name &&
+    a.isPrivate === b.isPrivate
+  );
+}
+
+/**
+ * Returns the repository created by an earlier attempt for the same request, or creates
+ * it. Nothing is ever deleted on the forge: a repository created before a later step
+ * failed is reused by the retry.
+ */
+export async function ensureForgeRepository(
+  previous: CreatedForgeRepository | null,
+  request: ForgeRepositoryRequest,
+  create: (
+    request: ForgeRepositoryRequest
+  ) => Promise<{ success: true; url: unknown } | { success: false; error: string }>
+): Promise<
+  { success: true; repository: CreatedForgeRepository } | { success: false; error: string }
+> {
+  if (previous && sameRequest(previous.request, request)) {
+    return { success: true, repository: previous };
+  }
+  const created = await create(request);
+  if (!created.success) return created;
+  if (typeof created.url !== 'string' || !created.url) {
+    return { success: false, error: 'Created repository did not include a remote URL' };
+  }
+  return { success: true, repository: { request, url: created.url } };
+}
