@@ -109,6 +109,19 @@ function harness(options: { policy?: 'retry' | 'stale'; snapshotAt?: 'request' |
       const update = stream.shift();
       if (update) client.applyUpdate(update);
     },
+    /** The peer floods `count` frames at once (past the hold buffer's cap if large enough). */
+    flood(count: number) {
+      const generation = client.cursor?.generation ?? 1;
+      for (let i = 0; i < count; i += 1) {
+        client.applyUpdate({
+          generation,
+          baseSequence: 10_000 + i,
+          sequence: 10_001 + i,
+          timestamp: 0,
+          delta: [{ op: 'replace', path: ['missing', 'x'], value: i }],
+        });
+      }
+    },
     /**
      * The peer sends this frame with a patch that cannot be applied (it reaches through a key
      * the state does not own, or through `__proto__`), in place of the real one.
@@ -279,9 +292,19 @@ describe('live follower: a peer that keeps sending unappliable updates', () => {
     const next = random(seed);
     const h = harness();
     let elapsed = 0;
+    let floods = 0;
     while (elapsed < 60_000) {
       h.bump();
       h.deliverUnappliable(next() < 0.5);
+      // Waiting out a refusal backoff (stale, no refetch out): the peer tries to cut it short,
+      // by flooding past the hold cap or by sending a topic-gap frame (an invalidate).
+      if (h.client.stale && h.pending === 0) {
+        const roll = next();
+        if (roll < 0.25) {
+          h.flood(1_001 + Math.floor(next() * 2_000));
+          floods += 1;
+        } else if (roll < 0.4) h.client.invalidate();
+      }
       if (answerWith === 'immediately' || next() < 0.5) {
         while (h.pending > 0) h.answer();
       }
@@ -290,7 +313,7 @@ describe('live follower: a peer that keeps sending unappliable updates', () => {
       await h.clock.advanceBy(step);
       elapsed += step;
     }
-    return { refetches: h.refetches, elapsed, h };
+    return { refetches: h.refetches, elapsed, h, floods };
   }
 
   it('gets refetches at the policy pace, not the peer pace (2,000 seeds)', async () => {
@@ -298,14 +321,19 @@ describe('live follower: a peer that keeps sending unappliable updates', () => {
     // most one per 5 s, plus slack for a refetch already out when the minute ends.
     const bound = 1 + 3 + Math.ceil(60_000 / 5_000) + 2;
     const worst: number[] = [];
+    let floods = 0;
     for (let seed = 1; seed <= 2_000; seed += 1) {
-      const { refetches, h } = await run(seed, seed % 2 === 0 ? 'immediately' : 'randomly');
+      const result = await run(seed, seed % 2 === 0 ? 'immediately' : 'randomly');
+      const { refetches, h } = result;
+      floods += result.floods;
       worst.push(refetches);
       expect(refetches, `seed ${seed}`).toBeLessThanOrEqual(bound);
       expect(prototypeTouched(), `seed ${seed}`).toBe(false);
       expect(h.violation, `seed ${seed}`).toBeUndefined();
     }
     expect(Math.max(...worst)).toBeLessThanOrEqual(bound);
+    // The flood path was exercised.
+    expect(floods).toBeGreaterThan(100);
   }, 600_000);
 
   it('stays stale but recovers on the next trigger once the policy gives up', async () => {

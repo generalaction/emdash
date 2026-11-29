@@ -852,8 +852,8 @@ describe('refusals inside a resync episode', () => {
     f.client.dispose();
   });
 
-  it('ends a refusal backoff at once on refresh(), invalidate() or a full hold buffer, with one timer', async () => {
-    for (const trigger of ['refresh', 'invalidate', 'overflow'] as const) {
+  it('ends a refusal backoff early only on refresh(); a peer cannot shorten it', async () => {
+    for (const trigger of ['refresh', 'invalidate', 'overflow', 'repeated overflow'] as const) {
       const f = manual(
         resyncRetry({ schedule: retrySchedule({ delaysMs: [5_000], repeatLast: true }) })
       );
@@ -867,16 +867,78 @@ describe('refusals inside a resync episode', () => {
       expect(f.refetches).toBe(1);
       if (trigger === 'refresh') void f.client.refresh();
       else if (trigger === 'invalidate') f.client.invalidate();
-      else for (let i = 0; i <= 1_000; i += 1) f.client.applyUpdate(updateOf(1, i, i + 1));
+      else {
+        const floods = trigger === 'overflow' ? 1 : 5;
+        for (let flood = 0; flood < floods; flood += 1)
+          for (let i = 0; i <= 1_000; i += 1) f.client.applyUpdate(updateOf(1, i, i + 1));
+      }
       await f.clock.advanceBy(0);
-      expect(f.refetches, trigger).toBe(2);
+      if (trigger === 'refresh') {
+        // A local request: refetch now.
+        expect(f.refetches, trigger).toBe(2);
+      } else {
+        // Peer-reachable triggers: the resync stays needed but waits out the backoff.
+        expect(f.refetches, trigger).toBe(1);
+        await f.clock.advanceBy(4_989);
+        expect(f.refetches, trigger).toBe(1);
+        await f.clock.advanceBy(1);
+        expect(f.refetches, trigger).toBe(2);
+      }
       f.answer(snapshotOf(9, 1, 9));
       await f.clock.advanceBy(0);
       expect(f.client.stale, trigger).toBe(false);
-      // The interrupted wait left no timer behind: its delay passing triggers nothing.
+      // The wait left no timer behind: its delay passing triggers nothing.
       await f.clock.advanceBy(10_000);
       expect(f.refetches, trigger).toBe(2);
       f.client.dispose();
     }
+  });
+
+  it('discards what is still held when a replay stops, instead of one refetch per held frame', async () => {
+    const f = manual(resyncRetry());
+    void f.client.refresh();
+    await f.clock.advanceBy(0);
+    // While the refetch is out, the peer sends 500 frames that all leave a gap.
+    for (let i = 0; i < 500; i += 1) f.client.applyUpdate(updateOf(1, 100 + i, i));
+    f.answer(snapshotOf(0, 1, 0));
+    await f.clock.advanceBy(0);
+    // The first gap stops the replay; one more refetch covers every held frame.
+    expect(f.refetches).toBe(2);
+    f.answer(snapshotOf(7, 1, 7));
+    await f.clock.advanceBy(0);
+    expect(f.refetches).toBe(2);
+    expect(f.client.stale).toBe(false);
+    f.client.dispose();
+  });
+
+  it('reports nothing more after dispose() from a callback during a replay refusal', async () => {
+    const clock = createManualClock();
+    const pending: Array<(snapshot: LiveSnapshot<State>) => void> = [];
+    const failures: WireResyncFailedEvent[] = [];
+    const policy = vi.fn(resyncRetry());
+    const client: LiveStateClient<State> = new LiveStateClient<State>(
+      stateSchema,
+      () => new Promise<LiveSnapshot<State>>((resolve) => pending.push(resolve)),
+      () => {},
+      {
+        clock,
+        onResyncFailed: policy,
+        instrumentation: {
+          resync: (event) => {
+            if (event.reason === 'patch-failed') client.dispose();
+          },
+          resyncFailed: (event) => failures.push(event),
+        },
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    const refreshed = client.refresh().catch((error: Error) => error.message);
+    await clock.advanceBy(0);
+    client.applyUpdate(bad(1, 0));
+    pending.shift()?.(snapshotOf(0, 1, 0));
+    await clock.advanceBy(0);
+    expect(await refreshed).toMatch(/disposed/);
+    expect(failures).toEqual([]);
+    expect(policy).not.toHaveBeenCalled();
   });
 });

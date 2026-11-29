@@ -92,11 +92,24 @@ malformed delta, a path through a key the data does not own, an array index that
 canonical integer in range, or a write into something other than a plain object or array.
 Custom stores must keep the same semantics; Immer's `applyPatches` does not for patch values.
 
-Ownership: patch values become part of the replica's state without being copied, as Immer does
-for a root replace. Deltas are freshly deserialized by the transport (or are Immer patch values,
-which are immutable), and the applier never mutates a patch value or published state; it copies
-a container before writing into it. The materializer hands every store one private copy of each
-snapshot (`clonePlainData`), and built-in stores keep it without copying again.
+Isolation rule: once an update or snapshot is applied, nothing the producer, the transport or
+another subscriber holds shares mutable structure with a replica's state, on every transport
+and in production mode (where Immer does not freeze). The mechanism, in `src/api/ownership.ts`:
+
+- A transport that deserializes every message (stream, ports, Electron) or copies it (the
+  memory transport copies at `post`, as a serializing transport would) marks each received
+  update as the receiver's private copy.
+- The materializer takes that mark once. The first replica to apply a marked update keeps its
+  patch values without copying them (the common path: one subscriber over a port or stream
+  costs no copy). Anything else is copied with `clonePlainData` first: an update that was
+  never marked (a direct `LiveSource.subscribe`, a worker channel, a transport added later) and
+  every further subscriber of the same delivered object (two replicas on one topic and
+  connection).
+- Snapshots are always copied once by the materializer; stores keep that copy.
+
+A new transport that deserializes can mark what it receives to skip the copy; one that forgets
+pays for a copy, never for isolation. The applier never mutates a patch value or published
+state; it copies a container before writing into it.
 
 A refused update is handled inside the resync episode:
 
@@ -106,18 +119,24 @@ A refused update is handled inside the resync episode:
   the policy's pace, not its own. The attempt number keeps counting across episodes while
   refusals continue.
 - While held updates are replayed on a fresh snapshot, a refusal fails that attempt: the
-  replica is not reported fresh, held updates of the refused update's generation are dropped
-  (the next snapshot covers them), and the loop goes round again under the policy. It never stops
-  while holding.
+  replica is not reported fresh, and the loop goes round again under the policy. It never stops
+  while holding. While the peer is in such a streak (no update applied since its last refused
+  one), a replay it stops with a gap counts as a failed attempt too.
+- Whenever a replay stops (gap, generation change, refusal), what is still held is discarded:
+  it all arrived before the next refetch is requested, so that snapshot covers it. A peer that
+  floods frames during a resync therefore costs one refetch, not one per frame.
 - A give-up ends the episode exactly like a failed refetch: not holding, waiters rejected, stale
   until the next trigger.
 
-Both waits are the follower's one retry timer: `invalidate()`, a reattach, `refresh()` or a full
-hold buffer end it at once (only a wait already running; the refusal that starts an episode does
-not end its own backoff). An applied update resets the refusal count, and a refetch that starts
-clears a pending refusal backoff. Waits are logged as `wire <label> peer keeps sending updates
-that cannot be applied`. `assignDraft()` (diff publishing) reads and writes own properties only,
-and replaces an object that carries an own `__proto__` key as a whole.
+Refusal backoffs and refetch retries are the follower's one retry timer. A refetch retry ends at
+once on `invalidate()`, a reattach, `refresh()` or a full hold buffer. A refusal backoff ends
+early only on `refresh()` (a local request) or dispose: everything that reaches `invalidate()`
+during a backoff can come from the peer (a hold-buffer overflow, a topic-gap frame, and, through
+the same callback, a reattach), so it re-arms the resync and the wait continues. An applied
+update resets the refusal count, and a refetch that starts clears a pending refusal backoff.
+Waits are logged as `wire <label> peer keeps sending updates that cannot be applied`.
+`assignDraft()` (diff publishing) reads and writes own properties only, and replaces an object
+that carries an own `__proto__` key as a whole.
 
 Every follower is constructed with a required resync failure policy that
 decides what happens when the snapshot refetch itself fails. Wire ships two

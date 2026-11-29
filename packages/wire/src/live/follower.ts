@@ -100,6 +100,12 @@ export class LiveFollower<T> {
   private holding = false;
   /** Aborts the loop's current retry wait, so a new trigger is honoured at once. */
   private wakeController: AbortController | undefined;
+  /**
+   * The current wait is a refusal backoff. Only `refresh()` (a local request) and dispose end it;
+   * `invalidate()` cannot, because everything that reaches it during a backoff can come from the
+   * peer: a hold-buffer overflow, a topic-gap frame, and (indistinguishably) a reattach.
+   */
+  private waitingOnRefusal = false;
   /** The current episode already logged that it is waiting for the transport. */
   private loggedDisconnectWait = false;
   private waiters: RefreshWaiter[] = [];
@@ -177,8 +183,10 @@ export class LiveFollower<T> {
   /**
    * Replays held updates on a fresh seed, in arrival order, until none remain. The episode is still
    * open while this drains, so an update delivered re-entrantly (from an `onApplied` or change
-   * callback) is held on the same queue and drained here too. A gap or generation change stops
-   * the drain; the remaining updates stay held for the next seed.
+   * callback) is held on the same queue and drained here too. A gap, a generation change or a
+   * refused update stops the drain and discards what is still held: every held update arrived
+   * before the refetch that follows is requested, so that snapshot covers it. Keeping them would
+   * let a peer that floods gap frames during a resync force one refetch per held frame.
    */
   private drainHeldUpdates(): void {
     this.draining = true;
@@ -188,6 +196,15 @@ export class LiveFollower<T> {
         // Already folded into the snapshot.
         if (update.generation === this.generation && update.sequence <= this.sequence) continue;
         this.applyNow(update);
+        if (!this.needsResync) continue;
+        this.heldDuringResync = [];
+        // While the peer is sending updates we cannot apply (none applied since), a replay it
+        // stops with a gap counts as a failed attempt too, so it cannot buy an extra refetch.
+        if (this.refusedStreak > 0 && !this.replayRefusal) {
+          this.replayRefusal = {
+            error: new Error(`wire ${this.options.label} replay stopped by a misbehaving peer`),
+          };
+        }
       }
     } finally {
       this.draining = false;
@@ -237,17 +254,15 @@ export class LiveFollower<T> {
    *   starts its episode with a wait on the failure policy, so a peer that answers every resync
    *   with another unappliable update gets refetches at the policy's pace, not its own.
    * - While replaying held updates on a fresh snapshot, the attempt has failed: the replica is
-   *   not fresh. Held updates of the same generation depend on the refused one and are dropped
-   *   (the next snapshot covers them); the loop goes round again under the failure policy.
+   *   not fresh. The updates still held are dropped (the next snapshot covers them); the loop goes
+   *   round again under the failure policy.
    */
   private refuse(update: LiveUpdate, reason: WireResyncReason, details: Record<string, unknown>) {
     this.refusedStreak += 1;
     const error = details['error'] ?? new Error(`wire ${this.options.label} update refused`);
     if (this.draining) {
+      // drainHeldUpdates discards what is still held; the next snapshot covers it.
       this.replayRefusal = { error };
-      this.heldDuringResync = this.heldDuringResync.filter(
-        (held) => held.generation !== update.generation
-      );
     } else if (this.refusedStreak > 1) {
       this.refusalBackoff = { error };
     }
@@ -285,8 +300,10 @@ export class LiveFollower<T> {
     // While a loop runs, this re-arm is honoured before the loop can end or wait: a refetch in
     // flight is followed by another, and a retry wait is cut short.
     // Only a wait that was already running is cut short: a loop this call starts may begin with
-    // a refusal backoff, which the refusal that triggered it must not end.
-    const waiting = this.wakeController;
+    // a refusal backoff, which the refusal that triggered it must not end. A refusal backoff
+    // already running is not cut short either (see waitingOnRefusal); the resync stays needed
+    // and runs when the wait ends.
+    const waiting = this.waitingOnRefusal ? undefined : this.wakeController;
     this.needsResync = true;
     this.kick();
     waiting?.abort();
@@ -346,6 +363,8 @@ export class LiveFollower<T> {
         if (this.disposed) return this.endEpisode();
         this.seed(snapshot);
         this.drainHeldUpdates();
+        // A callback during the replay (instrumentation, onApplied) may have disposed us.
+        if (this.disposed) return this.endEpisode();
         const refusal = this.replayRefusal;
         if (!refusal) {
           this.resyncAttempt = 0;
@@ -449,6 +468,7 @@ export class LiveFollower<T> {
     // order, for the next seed; refresh() callers stay pending until a refetch succeeds.
     const wake = new AbortController();
     this.wakeController = wake;
+    this.waitingOnRefusal = refused;
     try {
       await this.clock.sleep(decision.delayMs, {
         signal: AbortSignal.any([this.disposeController.signal, wake.signal]),
@@ -461,7 +481,10 @@ export class LiveFollower<T> {
       }
       // Woken early by a trigger: retry now.
     } finally {
-      if (this.wakeController === wake) this.wakeController = undefined;
+      if (this.wakeController === wake) {
+        this.wakeController = undefined;
+        this.waitingOnRefusal = false;
+      }
     }
     return !this.disposed;
   }
