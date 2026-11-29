@@ -29,6 +29,8 @@ type ProjectAccountResolution = Result<
 
 /** Readiness of the Host serving a project's repository. */
 export type ProjectHostReadiness = {
+  /** Identity of that Host (its connection id). A different key means the project moved Host. */
+  key: string;
   ready(): boolean;
   /** Calls `handler` when the Host becomes ready; returns an unsubscribe. */
   onReady(handler: () => void): () => void;
@@ -38,6 +40,8 @@ export type ProjectHostReadiness = {
 export const DEFERRED_REFRESH_JITTER_MS = 2_000;
 
 type DeferredRefresh = {
+  /** The Host the episode waits for. */
+  key: string;
   count: number;
   since: number;
   stop: () => void;
@@ -61,6 +65,11 @@ type PullRequestsRegistrationOptions = {
    * remote Host is not ready, refreshes wait for it instead of failing and retrying.
    */
   hostReadiness?(projectId: string): ProjectHostReadiness | undefined;
+  /**
+   * Fires when a Host identity is removed or replaced (keyed like `ProjectHostReadiness.key`).
+   * Deferred refreshes waiting on that Host are re-evaluated instead of waiting on it forever.
+   */
+  onHostInvalidated?(handler: (key: string) => void): () => void;
   clock?: Clock;
   random?: () => number;
 };
@@ -105,6 +114,9 @@ export class PullRequestsRegistration implements Disposable {
       this.options.onProjectClosed((projectId) => {
         void this.onProjectClosed(projectId);
       }),
+      ...(this.options.onHostInvalidated
+        ? [this.options.onHostInvalidated((key) => this.hostInvalidated(key))]
+        : []),
     ];
   }
 
@@ -288,16 +300,23 @@ export class PullRequestsRegistration implements Disposable {
    */
   private deferWhileHostUnavailable(projectId: string): boolean {
     const readiness = this.options.hostReadiness?.(projectId);
-    if (!readiness || readiness.ready()) return false;
     const existing = this.deferred.get(projectId);
-    if (existing) {
+    if (!readiness || readiness.ready()) {
+      // This refresh runs now; a pending episode would only repeat it.
+      if (existing) this.cancelDeferred(projectId);
+      return false;
+    }
+    if (existing?.key === readiness.key) {
       existing.count += 1;
       return true;
     }
+    // The project now lives on a different Host: wait for that one, not the old one.
+    if (existing) this.cancelDeferred(projectId);
     const clock = this.options.clock ?? systemClock;
     const episode: DeferredRefresh = {
-      count: 1,
-      since: clock.now(),
+      key: readiness.key,
+      count: (existing?.count ?? 0) + 1,
+      since: existing?.since ?? clock.now(),
       stop: () => {},
       timer: undefined,
     };
@@ -333,6 +352,25 @@ export class PullRequestsRegistration implements Disposable {
     };
     episode.stop = readiness.onReady(resume);
     return true;
+  }
+
+  /**
+   * A Host identity was removed or replaced. Episodes waiting on it are re-evaluated: one whose
+   * project no longer resolves to a remote Host is dropped (the next open or remote change
+   * refreshes it), and any other refreshes now if its Host is ready or waits on its current Host.
+   */
+  private hostInvalidated(key: string): void {
+    for (const [projectId, episode] of [...this.deferred]) {
+      if (episode.key !== key) continue;
+      this.cancelDeferred(projectId);
+      if (!this.options.hostReadiness?.(projectId)) continue;
+      void this.refreshProject(projectId).catch((error) => {
+        log.warn('PullRequestsRegistration: failed to refresh after a host change', {
+          projectId,
+          error: String(error),
+        });
+      });
+    }
   }
 
   private cancelDeferred(projectId: string): void {

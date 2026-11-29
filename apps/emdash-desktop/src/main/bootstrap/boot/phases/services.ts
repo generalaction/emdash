@@ -636,6 +636,7 @@ export async function bootServices(
       if (!attached.success || attached.data.host.type !== 'remote') return undefined;
       const availability = desktopRuntimes.hostAvailability.state(attached.data.host);
       return {
+        key: attached.data.host.id,
         ready: () => peek(availability).kind === 'ready',
         onReady: (handler) => {
           const scope = createScope({ label: 'pull-requests-host-ready' });
@@ -650,6 +651,8 @@ export async function bootServices(
         },
       };
     },
+    onHostInvalidated: (handler) =>
+      infrastructure.hosts.onInvalidate(({ connectionId }) => handler(connectionId)),
     resolveProjectAuthContext: async (projectId, integrationId) =>
       await resolvePullRequestAccount(
         resolveProjectIntegrationAccount,
