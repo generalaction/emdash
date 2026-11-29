@@ -34,6 +34,7 @@ import {
 } from '#runtimes/acp/api';
 import { acceptsProviderValue } from '#runtimes/acp/api/models/config';
 import { wrapHiddenContext } from '#runtimes/acp/api/models/prompt';
+import { SubagentTranscripts } from '#runtimes/acp/api/reducer/subagent-transcripts';
 import {
   type Command,
   type DomainEvent,
@@ -61,6 +62,8 @@ export type SessionConfigCatalog =
 export class SessionCell {
   readonly machine: SessionMachine;
   readonly transcript: AcpTranscriptParser;
+  /** Transcripts of the conversation's subagents (ACP child sessions). */
+  readonly subagents: SubagentTranscripts;
   readonly rawLog: RawAcpLog;
   /** Diagnostics belong to this activation, not to transcript history or retained config. */
   readonly mcpStartupFailures = new Map<string, string>();
@@ -77,6 +80,9 @@ export class SessionCell {
     this._acpSessionId = deps.acpSessionId;
     this.machine = new SessionMachine(deps.conversationId);
     this.transcript = new AcpTranscriptParser({ conversationId: deps.conversationId });
+    this.subagents = new SubagentTranscripts(deps.conversationId, (sessionId) =>
+      this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId)
+    );
     this.rawLog = new RawAcpLog({
       conversationId: deps.conversationId,
       providerId: deps.providerId,
@@ -175,6 +181,8 @@ export class SessionCell {
   beginReplay(at = Date.now()): void {
     this.applyEvent({ type: 'ReplayStarted' });
     this.transcript.beginReplay(at);
+    // A replay reports every child again.
+    this.subagents.clear();
     this.lastRunningAgentCount = 0;
   }
 
@@ -243,10 +251,16 @@ export class SessionCell {
 
     const previousRunningAgentCount = this.lastRunningAgentCount;
     this.transcript.pushEvent(event);
+    if (event.kind === 'subagent_session') this.subagents.settle(event);
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     if (idleTranscriptEvent) this.scheduleQuiesce();
     this.emitTranscriptChanged();
+  }
+
+  /** An update a subagent (ACP child session `sessionId`) sent on its own session. */
+  pushSubagent(sessionId: string, event: NormalizedEvent): void {
+    this.subagents.push(sessionId, event);
   }
 
   async prompt(
@@ -448,6 +462,7 @@ export class SessionCell {
     this.preparedPromptEffects = null;
     this.effectDriver.dispose();
     this.permissions.drain(this.machine.pendingPermissions);
+    this.subagents.clear();
   }
 
   private dispatch(command: Command): Result<Effect[], AcpRuntimeError> {

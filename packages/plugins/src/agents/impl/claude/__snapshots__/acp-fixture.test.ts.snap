@@ -1209,6 +1209,1163 @@ SKIP only when another provider is being worked on (overrides all triggers): Ope
 
 exports[`Claude ACP fixture parsing > plan 1`] = `null`;
 
+exports[`Claude ACP fixture parsing > subagents 1`] = `
+[
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0",
+        "initiator": "user",
+        "items": [
+          {
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0:message:user:provider:"session-message:toolu_01VcT5DrgsW4TAkjFU4ka63A"",
+            "kind": "message",
+            "role": "user",
+            "seq": 0,
+            "text": "Read-only task in the repo at /private/tmp/emdash-acp-fixture-1795976832827. Do the reading and searching yourself.
+
+1. Read \`packages/core/src/acp/reducer/decode.ts\`.
+2. Search \`packages/core/src/acp/reducer\` for \`NormalizedEvent\`.
+
+Note: in earlier checks \`packages/core/src/acp/\` did not exist; the reducer appeared to live at \`packages/core/src/runtimes/acp/api/reducer/\`. First try the paths as given; if they don't exist, say so and use the \`runtimes/acp/api/reducer/\` paths instead.
+
+Report back, briefly:
+- Which paths you tried and whether they existed.
+- What decode.ts does (main exported function, its input and output, which update kinds it handles or ignores), with line numbers.
+- Every file in the reducer folder that references \`NormalizedEvent\` (exclude tests), and for each, one line on its role (defines it, produces it, consumes it, re-exports it), with line numbers.
+- The full list of files you actually opened or searched.
+Do not edit anything.",
+          },
+          {
+            "children": [
+              {
+                "command": "cd /private/tmp/emdash-acp-fixture-1795976832827; ls packages/core/src/acp/reducer/decode.ts packages/core/src/acp 2>&1; ls packages/core/src/runtimes/acp/api/reducer/ 2>&1; grep -rn "NormalizedEvent" packages/core/src/acp/reducer 2>&1 | head",
+                "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0:tool:toolu_01Ery2PbwAJypy9YQdLXrB9Y",
+                "inputSummary": "Check paths and grep",
+                "kind": "execute-tool-call",
+                "outputText": "ls: packages/core/src/acp: No such file or directory
+ls: packages/core/src/acp/reducer/decode.ts: No such file or directory
+acp-transcript-parser.test.ts
+content-stream.ts
+decode.ts
+event-routing.ts
+ids.ts
+index.ts
+item-fold.ts
+normalized-event.ts
+notifications.test.ts
+parser.ts
+reducer.ts
+stream-ownership.test.ts
+tool-runs.test.ts
+tool-runs.ts
+ugrep: warning: packages/core/src/acp/reducer: No such file or directory",
+                "seq": 1,
+                "status": "done",
+                "title": "cd /private/tmp/emdash-acp-fixture-1795976832827; ls packages/core/src/acp/reducer/decode.ts packages/core/src/acp 2>&1; ls packages/core/src/runtimes/acp/api/reducer/ 2>&1; grep -rn "NormalizedEvent" packages/core/src/acp/reducer 2>&1 | head",
+                "toolCallId": "toolu_01Ery2PbwAJypy9YQdLXrB9Y",
+              },
+              {
+                "command": "cd /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer; cat -n decode.ts; echo ----; grep -n "NormalizedEvent" --exclude='*.test.ts' *.ts",
+                "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0:tool:toolu_01DKX4udnZo4NnqxYLQVtVez",
+                "inputSummary": "Read decode.ts and grep NormalizedEvent",
+                "kind": "execute-tool-call",
+                "outputText": "     1	/**
+     2	 * Baseline ACP SessionUpdate decoder.
+     3	 *
+     4	 * Converts raw ACP SDK SessionUpdate notifications into the parser's internal
+     5	 * NormalizedEvent vocabulary. This is the parser-owned equivalent of the
+     6	 * legacy toAgentUpdate in agent-update.ts — it is stateless, pure, and
+     7	 * handles all ACP-specific decoding:
+     8	 *
+     9	 *   - Extracts text from content blocks for message and thinking variants.
+    10	 *   - Extracts diff blocks from ToolCallContent arrays.
+    11	 *   - Passes status and kind through unchanged (no UI-level remapping here).
+    12	 *   - Preserves missing message ids for the stateful reducer to segment.
+    13	 *   - Sets parentToolCallId to null (providers enrich via EnrichHook).
+    14	 *   - Returns { kind: 'ignored' } for variants not yet rendered.
+    15	 */
+    16	
+    17	import type { SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
+    18	import { isHiddenContextBlock } from '../models/prompt';
+    19	import type {
+    20	  NormalizedDiff,
+    21	  NormalizedEvent,
+    22	  NormalizedToolLocation,
+    23	  NormalizedToolStatus,
+    24	} from './normalized-event';
+    25	
+    26	function extractDiffs(
+    27	  content: ReadonlyArray<ToolCallContent> | null | undefined
+    28	): NormalizedDiff[] {
+    29	  if (!content) return [];
+    30	  const diffs: NormalizedDiff[] = [];
+    31	  for (const block of content) {
+    32	    if (block.type === 'diff') {
+    33	      diffs.push({ path: block.path, oldText: block.oldText ?? null, newText: block.newText });
+    34	    }
+    35	  }
+    36	  return diffs;
+    37	}
+    38	
+    39	function extractLocations(
+    40	  locations: ReadonlyArray<ToolCallLocation> | null | undefined
+    41	): NormalizedToolLocation[] {
+    42	  return (locations ?? []).map((location) => ({
+    43	    path: location.path,
+    44	    ...(location.line !== undefined && location.line !== null ? { line: location.line } : {}),
+    45	  }));
+    46	}
+    47	
+    48	function hasOwnField<T extends object>(value: T, field: PropertyKey): boolean {
+    49	  return Object.prototype.hasOwnProperty.call(value, field);
+    50	}
+    51	
+    52	function collectTextPayload(value: unknown, parts: string[]): void {
+    53	  if (!value || typeof value !== 'object') return;
+    54	  if (Array.isArray(value)) {
+    55	    for (const item of value) collectTextPayload(item, parts);
+    56	    return;
+    57	  }
+    58	
+    59	  const raw = value as { type?: unknown; text?: unknown; content?: unknown };
+    60	  if (raw.type === 'text' && typeof raw.text === 'string') {
+    61	    parts.push(raw.text);
+    62	    return;
+    63	  }
+    64	  collectTextPayload(raw.content, parts);
+    65	}
+    66	
+    67	function stripSingleCodeFence(text: string): string {
+    68	  const trimmed = text.trim();
+    69	  const match = /^\`\`\`[^\\n]*\\n([\\s\\S]*?)\\n\`\`\`$/.exec(trimmed);
+    70	  return match ? match[1] : text;
+    71	}
+    72	
+    73	function extractTextOutput(
+    74	  content: ReadonlyArray<ToolCallContent> | null | undefined
+    75	): string | undefined {
+    76	  if (!content) return undefined;
+    77	  const parts: string[] = [];
+    78	  for (const block of content) {
+    79	    const raw = block as { type?: unknown; content?: unknown; text?: unknown };
+    80	    if (raw.type === 'content') {
+    81	      collectTextPayload(raw.content, parts);
+    82	    } else if (raw.type === 'text' && typeof raw.text === 'string') {
+    83	      parts.push(raw.text);
+    84	    }
+    85	  }
+    86	  const text = parts.join('\\n');
+    87	  return text ? stripSingleCodeFence(text) : undefined;
+    88	}
+    89	
+    90	function extractTerminalId(update: SessionUpdate): string | undefined {
+    91	  const raw = update as unknown as { terminalId?: unknown; terminal_id?: unknown };
+    92	  if (typeof raw.terminalId === 'string') return raw.terminalId;
+    93	  if (typeof raw.terminal_id === 'string') return raw.terminal_id;
+    94	  return undefined;
+    95	}
+    96	
+    97	/**
+    98	 * Provider-supplied one-line purpose of a tool call. Checked on the update
+    99	 * itself and inside \`rawInput\` (Claude Code's Bash tool carries a
+   100	 * \`description\` argument there, and only on the \`tool_call_update\` that also
+   101	 * delivers the command).
+   102	 */
+   103	function extractInputSummary(update: SessionUpdate): string | undefined {
+   104	  const raw = update as unknown as {
+   105	    inputSummary?: unknown;
+   106	    input_summary?: unknown;
+   107	    description?: unknown;
+   108	    rawInput?: { description?: unknown } | null;
+   109	  };
+   110	  if (typeof raw.inputSummary === 'string') return raw.inputSummary;
+   111	  if (typeof raw.input_summary === 'string') return raw.input_summary;
+   112	  if (typeof raw.description === 'string') return raw.description;
+   113	  if (typeof raw.rawInput?.description === 'string') return raw.rawInput.description;
+   114	  return undefined;
+   115	}
+   116	
+   117	/**
+   118	 * Decode a raw ACP SessionUpdate into a NormalizedEvent.
+   119	 * Stateless — does not depend on turn or session context.
+   120	 */
+   121	export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
+   122	  switch (update.sessionUpdate) {
+   123	    case 'user_message_chunk': {
+   124	      if (update.content.type !== 'text' || !update.content.text) return { kind: 'ignored' };
+   125	      if (isHiddenContextBlock(update.content.text)) return { kind: 'ignored' };
+   126	      return {
+   127	        kind: 'message',
+   128	        role: 'user',
+   129	        messageId: update.messageId ?? null,
+   130	        text: update.content.text,
+   131	      };
+   132	    }
+   133	
+   134	    case 'agent_message_chunk': {
+   135	      if (update.content.type !== 'text' || !update.content.text) return { kind: 'ignored' };
+   136	      return {
+   137	        kind: 'message',
+   138	        role: 'assistant',
+   139	        messageId: update.messageId ?? null,
+   140	        text: update.content.text,
+   141	      };
+   142	    }
+   143	
+   144	    case 'agent_thought_chunk': {
+   145	      if (update.content.type !== 'text' || !update.content.text) return { kind: 'ignored' };
+   146	      return {
+   147	        kind: 'thinking',
+   148	        messageId: update.messageId ?? null,
+   149	        text: update.content.text,
+   150	      };
+   151	    }
+   152	
+   153	    case 'tool_call': {
+   154	      const terminalId = extractTerminalId(update);
+   155	      const inputSummary = extractInputSummary(update);
+   156	      return {
+   157	        kind: 'tool_call',
+   158	        toolCallId: update.toolCallId,
+   159	        title: update.title,
+   160	        toolKind: update.kind ?? null,
+   161	        status: (update.status as NormalizedToolStatus | undefined) ?? null,
+   162	        parentToolCallId: null,
+   163	        diffs: extractDiffs(update.content),
+   164	        locations: extractLocations(update.locations),
+   165	        ...(inputSummary !== undefined ? { inputSummary } : {}),
+   166	        ...(terminalId !== undefined ? { terminalId } : {}),
+   167	      };
+   168	    }
+   169	
+   170	    case 'tool_call_update': {
+   171	      const inputSummary = extractInputSummary(update);
+   172	      const outputText = extractTextOutput(update.content ?? undefined);
+   173	      const terminalId = extractTerminalId(update);
+   174	      const hasContent = hasOwnField(update, 'content');
+   175	      const hasLocations = hasOwnField(update, 'locations');
+   176	      return {
+   177	        kind: 'tool_update',
+   178	        toolCallId: update.toolCallId,
+   179	        parentToolCallId: null,
+   180	        ...(hasOwnField(update, 'title') ? { title: update.title ?? null } : {}),
+   181	        ...(hasOwnField(update, 'kind') ? { toolKind: update.kind ?? null } : {}),
+   182	        ...(hasOwnField(update, 'status')
+   183	          ? { status: (update.status as NormalizedToolStatus | undefined | null) ?? null }
+   184	          : {}),
+   185	        ...(hasContent ? { diffs: extractDiffs(update.content) } : {}),
+   186	        ...(hasLocations ? { locations: extractLocations(update.locations) } : {}),
+   187	        ...(inputSummary !== undefined ? { inputSummary } : {}),
+   188	        ...(outputText !== undefined ? { outputText } : {}),
+   189	        ...(terminalId !== undefined ? { terminalId } : {}),
+   190	      };
+   191	    }
+   192	
+   193	    case 'plan': {
+   194	      return {
+   195	        kind: 'plan',
+   196	        entries: update.entries.map((e) => ({
+   197	          content: e.content,
+   198	          status: e.status,
+   199	          priority: e.priority,
+   200	        })),
+   201	      };
+   202	    }
+   203	
+   204	    case 'config_option_update': {
+   205	      const raw = update as unknown as { configOptions?: unknown };
+   206	      const options = Array.isArray(raw.configOptions) ? raw.configOptions : [];
+   207	      return { kind: 'config', options };
+   208	    }
+   209	
+   210	    case 'available_commands_update': {
+   211	      const raw = update as unknown as { availableCommands?: unknown };
+   212	      const commands = Array.isArray(raw.availableCommands) ? raw.availableCommands : [];
+   213	      return { kind: 'commands', commands };
+   214	    }
+   215	
+   216	    case 'usage_update': {
+   217	      const raw = update as unknown as {
+   218	        used?: number;
+   219	        size?: number;
+   220	        cost?: { amount?: number; currency?: string } | null;
+   221	      };
+   222	      const contextUsed = raw.used ?? 0;
+   223	      const contextSize = raw.size ?? 0;
+   224	      const cost =
+   225	        raw.cost && typeof raw.cost.amount === 'number' && raw.cost.currency
+   226	          ? { amount: raw.cost.amount, currency: raw.cost.currency }
+   227	          : null;
+   228	      return { kind: 'usage', usage: { contextUsed, contextSize, cost } };
+   229	    }
+   230	
+   231	    case 'session_info_update': {
+   232	      const raw = update as unknown as { title?: string };
+   233	      if (!raw.title) return { kind: 'ignored' };
+   234	      return { kind: 'title', title: raw.title };
+   235	    }
+   236	
+   237	    // plan_update and plan_removed are UNSTABLE/ID-based ACP variants gated
+   238	    // behind PlanCapabilities — not emitted by Claude. Ignored for now.
+   239	    default:
+   240	      return { kind: 'ignored' };
+   241	  }
+   242	}
+----
+content-stream.ts:4:import type { NormalizedEvent } from './normalized-event';
+content-stream.ts:6:type ContentEvent = Extract<NormalizedEvent, { kind: 'message' | 'thinking' }>;
+decode.ts:5: * NormalizedEvent vocabulary. This is the parser-owned equivalent of the
+decode.ts:21:  NormalizedEvent,
+decode.ts:118: * Decode a raw ACP SessionUpdate into a NormalizedEvent.
+decode.ts:121:export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
+event-routing.ts:1:import type { NormalizedEvent } from './normalized-event';
+event-routing.ts:3:export type ToolEvent = Extract<NormalizedEvent, { parentToolCallId: string | null }>;
+event-routing.ts:18:export function isToolEvent(event: NormalizedEvent): event is ToolEvent {
+event-routing.ts:32:  event: NormalizedEvent,
+index.ts:37:  NormalizedEvent,
+parser.ts:41:import type { EnrichHook, NormalizedEvent } from './normalized-event';
+parser.ts:80:  pushEvent(event: NormalizedEvent, at = Date.now()): void {
+parser.ts:85:  advancesForeground(event: NormalizedEvent): boolean {
+item-fold.ts:2: * Item-level fold: NormalizedEvent -> TranscriptItem[].
+item-fold.ts:4: * foldItem applies one NormalizedEvent to an existing item list and returns
+item-fold.ts:32:  NormalizedEvent,
+item-fold.ts:39:  | Exclude<NormalizedEvent, { kind: 'message' | 'thinking' }>
+item-fold.ts:40:  | (Extract<NormalizedEvent, { kind: 'message' | 'thinking' }> & { itemId: string });
+item-fold.ts:309:  event: Extract<NormalizedEvent, { kind: 'subagent' | 'search' | 'mcp_tool' | 'web_fetch' }>,
+item-fold.ts:497:function planStatus(entries: Extract<NormalizedEvent, { kind: 'plan' }>['entries']): ToolStatus {
+item-fold.ts:504:  event: Extract<NormalizedEvent, { kind: 'plan' }>
+item-fold.ts:581: * Apply one NormalizedEvent to a turn's item list, returning an updated list.
+item-fold.ts:767:    // but the extended NormalizedEvent union requires a total switch.
+normalized-event.ts:4:  NormalizedEvent,
+reducer.ts:7: * A single reduce() call routes each NormalizedEvent to the appropriate slice:
+reducer.ts:47:import type { EnrichHook, NormalizedEvent } from './normalized-event';
+reducer.ts:75:  | { kind: 'event'; event: NormalizedEvent; at: number }
+reducer.ts:144:  event: Extract<NormalizedEvent, { kind: 'message' }>,
+reducer.ts:159:  event: NormalizedEvent,
+reducer.ts:171:  status: Extract<NormalizedEvent, { kind: 'subagent' }>['status']
+reducer.ts:187:  event: NormalizedEvent,
+reducer.ts:248:  event: NormalizedEvent,",
+                "seq": 2,
+                "status": "done",
+                "title": "cd /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer; cat -n decode.ts; echo ----; grep -n "NormalizedEvent" --exclude='*.test.ts' *.ts",
+                "toolCallId": "toolu_01DKX4udnZo4NnqxYLQVtVez",
+              },
+              {
+                "command": "cd /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer; cat -n normalized-event.ts | head -20; sed -n 25,45p index.ts; grep -rn "export type NormalizedEvent\\|type NormalizedEvent =" /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src | head; grep -n "decodeSessionUpdate" *.ts",
+                "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0:tool:toolu_019tUbJ8TdyHYp3kRKKnzSf7",
+                "inputSummary": "Check re-exports and definition site",
+                "kind": "execute-tool-call",
+                "outputText": "     1	export type {
+     2	  EnrichHook,
+     3	  NormalizedDiff,
+     4	  NormalizedEvent,
+     5	  NormalizedToolLocation,
+     6	  NormalizedToolStatus,
+     7	} from '#primitives/acp-transcript/api';
+export type { AgentState } from '../models/agents';
+export type {
+  PlanEntry,
+  PlanEntryInput,
+  PlanEntryPriority,
+  PlanEntryStatus,
+  PlanState,
+} from '../models/plan';
+
+export type {
+  EnrichHook,
+  NormalizedDiff,
+  NormalizedEvent,
+  NormalizedToolLocation,
+  NormalizedToolStatus,
+} from './normalized-event';
+
+export {
+  makeDiffId,
+  makeMessageId,
+  makeParentId,
+/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/primitives/acp-transcript/api/normalized-event.ts:38:export type NormalizedEvent =
+decode.ts:121:export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
+reducer.ts:43:import { decodeSessionUpdate } from './decode';
+reducer.ts:357:        ? deps.enrich(decodeSessionUpdate(input.update), input.update, {
+reducer.ts:360:        : decodeSessionUpdate(input.update);",
+                "seq": 3,
+                "status": "done",
+                "title": "cd /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer; cat -n normalized-event.ts | head -20; sed -n 25,45p index.ts; grep -rn "export type NormalizedEvent\\|type NormalizedEvent =" /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src | head; grep -n "decodeSessionUpdate" *.ts",
+                "toolCallId": "toolu_019tUbJ8TdyHYp3kRKKnzSf7",
+              },
+            ],
+            "groupKind": "tool-run",
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0:tool:toolu_01Ery2PbwAJypy9YQdLXrB9Y:group",
+            "kind": "tool-group",
+            "label": "Ran 3 commands",
+            "seq": 1,
+            "status": "done",
+          },
+          {
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:acabcb7641d82aca4:turn:0:message:assistant:provider:"session-message:toolu_01XSKqxiSyvSvnm97xhUUGPA"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 4,
+            "text": "**Paths tried**
+- \`packages/core/src/acp/reducer/decode.ts\`: does not exist. \`packages/core/src/acp/\` is missing entirely.
+- Searching \`packages/core/src/acp/reducer\` for \`NormalizedEvent\` failed with "No such file or directory".
+- So I used the fallback, \`packages/core/src/runtimes/acp/api/reducer/\`. It exists and has \`decode.ts\`.
+
+**decode.ts** (\`/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer/decode.ts\`)
+- Main export: \`export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent\` (line 121).
+  - It is stateless and pure.
+  - Input: a raw ACP SDK \`SessionUpdate\`.
+  - Output: a \`NormalizedEvent\`.
+  - Its only caller in this folder is \`reducer.ts\` (import at line 43, calls at lines 357 and 360, optionally wrapped by \`deps.enrich\`).
+- Update kinds it handles, in a switch on \`update.sessionUpdate\`:
+  - \`user_message_chunk\` (123): becomes \`message\`, role \`user\`. Ignored if the content is not text, is empty, or is a hidden context block (\`isHiddenContextBlock\`).
+  - \`agent_message_chunk\` (134): becomes \`message\`, role \`assistant\`. Ignored if not text or empty.
+  - \`agent_thought_chunk\` (144): becomes \`thinking\`. Ignored if not text or empty.
+  - \`tool_call\` (153): becomes \`tool_call\`.
+    - Carries title, toolKind and status.
+    - \`parentToolCallId\` is always null.
+    - Also carries diffs, locations, and optionally inputSummary and terminalId.
+  - \`tool_call_update\` (170): becomes \`tool_update\`.
+    - title, kind, status, content and locations are copied only when present on the update (checked with \`hasOwnField\`).
+    - Also carries optional inputSummary, outputText (text output with a single code fence removed) and terminalId.
+  - \`plan\` (193): becomes \`plan\` (entries with content, status and priority).
+  - \`config_option_update\` (204): becomes \`config\`.
+  - \`available_commands_update\` (210): becomes \`commands\`.
+  - \`usage_update\` (216): becomes \`usage\` (contextUsed, contextSize, cost).
+  - \`session_info_update\` (231): becomes \`title\`. Ignored if there is no title.
+- Update kinds it ignores: everything else falls to \`default\` and returns \`{ kind: 'ignored' }\` (239–240). A comment at 237–238 names \`plan_update\` and \`plan_removed\` as unstable variants Claude does not emit.
+- Helper functions (not exported): \`extractDiffs\` (26), \`extractLocations\` (39), \`hasOwnField\` (48), \`collectTextPayload\` (52), \`stripSingleCodeFence\` (67), \`extractTextOutput\` (73), \`extractTerminalId\` (90), \`extractInputSummary\` (103).
+
+**Files referencing \`NormalizedEvent\` in the reducer folder (tests excluded)**
+- \`normalized-event.ts:4\`: re-exports it from \`#primitives/acp-transcript/api\`. The actual definition is outside this folder, at \`packages/core/src/primitives/acp-transcript/api/normalized-event.ts:38\`.
+- \`index.ts:37\`: re-exports it from \`./normalized-event\`, as the folder's public API.
+- \`decode.ts:21,121\`: produces it from ACP \`SessionUpdate\`s (also named in comments at 5 and 118).
+- \`reducer.ts:47,75,144,159,171,187,248\`: consumes it. It wraps it in an input type (\`{kind:'event', event}\`, line 75), routes each event to state slices, and calls \`decodeSessionUpdate\` at 357/360.
+- \`item-fold.ts:32,39-40,309,497,504\`: consumes it by folding events into \`TranscriptItem[]\` (comments also at 2, 4, 581, 767).
+- \`parser.ts:41,80,85\`: consumes it through \`pushEvent(event)\` and \`advancesForeground(event)\`.
+- \`content-stream.ts:4,6\`: consumes it. It narrows to \`message | thinking\` events as \`ContentEvent\`.
+- \`event-routing.ts:1,3,18,32\`: consumes it. It defines \`ToolEvent\` (Extract by \`parentToolCallId\`), the \`isToolEvent\` type guard and a routing function.
+
+**Files actually opened or searched**
+- Tried, did not exist: \`packages/core/src/acp/reducer/decode.ts\`, \`packages/core/src/acp\`, \`packages/core/src/acp/reducer\`.
+- Listed: the \`packages/core/src/runtimes/acp/api/reducer/\` directory.
+- Read in full: \`decode.ts\`.
+- Read in part: \`normalized-event.ts\` (first 20 lines) and \`index.ts\` (lines 25–45).
+- Grepped for \`NormalizedEvent\` across all non-test \`*.ts\` in the reducer folder: content-stream, decode, event-routing, ids, index, item-fold, normalized-event, parser, reducer, tool-runs.
+- Grepped for \`decodeSessionUpdate\` across all \`*.ts\` in the reducer folder (tests included; only \`decode.ts\` and \`reducer.ts\` matched).
+- Grepped \`packages/core/src\` for where \`NormalizedEvent\` is defined, which pointed to \`primitives/acp-transcript/api/normalized-event.ts\`. That file was found but not opened.
+
+Nothing was edited.",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "acabcb7641d82aca4",
+  },
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a82d85b9bef5d45c7:turn:0",
+        "initiator": "user",
+        "items": [
+          {
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a82d85b9bef5d45c7:turn:0:message:user:provider:"session-message:toolu_01SU91yyLCFPDqYFfBVXyKfZ"",
+            "kind": "message",
+            "role": "user",
+            "seq": 0,
+            "text": "Read-only task in the repo at /private/tmp/emdash-acp-fixture-1795976832827. Summarize \`packages/core/src/acp/reducer/parser.ts\`. That path likely doesn't exist (\`packages/core/src/acp/\` was missing in earlier checks); if so, say so and use \`packages/core/src/runtimes/acp/api/reducer/parser.ts\` instead. Read the file yourself. Report in under 150 words: what it exports, its main class/functions and their roles (with line numbers), what it depends on in the reducer folder, and which path you actually read. Do not edit anything.",
+          },
+          {
+            "command": "cd /private/tmp/emdash-acp-fixture-1795976832827; ls packages/core/src/acp/reducer/parser.ts 2>&1; ls packages/core/src/runtimes/acp/api/reducer/; cat -n packages/core/src/runtimes/acp/api/reducer/parser.ts",
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a82d85b9bef5d45c7:turn:0:tool:toolu_01N5nMLUUu7tD5UoDZV5m87M",
+            "inputSummary": "Check paths and read parser file",
+            "kind": "execute-tool-call",
+            "outputText": "ls: packages/core/src/acp/reducer/parser.ts: No such file or directory
+acp-transcript-parser.test.ts
+content-stream.ts
+decode.ts
+event-routing.ts
+ids.ts
+index.ts
+item-fold.ts
+normalized-event.ts
+notifications.test.ts
+parser.ts
+reducer.ts
+stream-ownership.test.ts
+tool-runs.test.ts
+tool-runs.ts
+     1	/**
+     2	 * AcpTranscriptParser — stateful wrapper around the pure composite reducer.
+     3	 *
+     4	 * A single push() call folds one raw ACP SessionUpdate into all slices:
+     5	 *   - transcript (committed turns + active turn)
+     6	 *   - config     (model / effort / permission / collaboration options + commands)
+     7	 *   - usage      (contextUsed / contextSize / cost)
+     8	 *   - title      (session info title)
+     9	 *
+    10	 * Two usage modes:
+    11	 *
+    12	 *   Live streaming (push / endTurn):
+    13	 *     const parser = new AcpTranscriptParser({ conversationId, enrich });
+    14	 *     parser.push(sessionUpdate);
+    15	 *     parser.endTurn();             // called when prompt() resolves
+    16	 *     parser.history;               // committed turns
+    17	 *     parser.activeTurn;            // in-flight turn, or null
+    18	 *     parser.config;                // latest config state
+    19	 *     parser.usage;                 // latest usage, or null
+    20	 *     parser.title;                 // latest title, or null
+    21	 *
+    22	 *   Bounded replay (static):
+    23	 *     const result = AcpTranscriptParser.replay(updates, { conversationId, enrich });
+    24	 *     result.committed;             // finalized turns
+    25	 *     result.active;                // null after bounded replay
+    26	 *     result.config;                // SessionConfigState
+    27	 *     result.usage;                 // SessionUsage | null
+    28	 *     result.title;                 // string | null
+    29	 *
+    30	 * Provider enrichment:
+    31	 *   Pass an optional EnrichHook; baseline decoding is owned by the reducer.
+    32	 */
+    33	
+    34	import type { SessionUpdate } from '@agentclientprotocol/sdk';
+    35	import type { AgentState } from '../models/agents';
+    36	import type { SessionConfigState, SessionUsage } from '../models/config';
+    37	import type { PlanState } from '../models/plan';
+    38	import type { TranscriptSnapshot, TranscriptPosition } from '../models/transcript';
+    39	import type { TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
+    40	import { routeEvent } from './event-routing';
+    41	import type { EnrichHook, NormalizedEvent } from './normalized-event';
+    42	import { initialState, reduce, type ParserState, type ReducerDeps } from './reducer';
+    43	
+    44	export interface AcpTranscriptParserDeps {
+    45	  conversationId: string;
+    46	  enrich?: EnrichHook;
+    47	}
+    48	
+    49	export type ReplayResult = {
+    50	  committed: TranscriptTurn[];
+    51	  active: TranscriptTurn | null;
+    52	  config: SessionConfigState;
+    53	  usage: SessionUsage | null;
+    54	  title: string | null;
+    55	  agents: AgentState[];
+    56	  plan: PlanState | null;
+    57	};
+    58	
+    59	export type ReplayEntry = SessionUpdate | { update: SessionUpdate; ts?: number; at?: number };
+    60	
+    61	export class AcpTranscriptParser {
+    62	  private generation = crypto.randomUUID();
+    63	  private state: ParserState;
+    64	  private readonly deps: ReducerDeps;
+    65	
+    66	  constructor(deps: AcpTranscriptParserDeps) {
+    67	    this.state = initialState();
+    68	    this.deps = { ...deps };
+    69	  }
+    70	
+    71	  /**
+    72	   * Feed one raw ACP SessionUpdate into the parser.
+    73	   * Routes to the appropriate slice (transcript or config/usage/title).
+    74	   * For transcript-affecting variants, may open or close a turn.
+    75	   */
+    76	  push(update: SessionUpdate, at = Date.now()): void {
+    77	    this.state = reduce(this.state, { kind: 'update', update, at }, this.deps);
+    78	  }
+    79	
+    80	  pushEvent(event: NormalizedEvent, at = Date.now()): void {
+    81	    this.state = reduce(this.state, { kind: 'event', event, at }, this.deps);
+    82	  }
+    83	
+    84	  /** Shared with SessionCell so async state updates cannot create foreground activity. */
+    85	  advancesForeground(event: NormalizedEvent): boolean {
+    86	    return routeEvent(
+    87	      event,
+    88	      this.state.toolOwners,
+    89	      this.activeTurn?.id ?? null,
+    90	      this.state.planTurnId
+    91	    ).foreground;
+    92	  }
+    93	
+    94	  get position(): TranscriptPosition {
+    95	    return {
+    96	      generation: this.generation,
+    97	      historyRevision: this.historyRevision,
+    98	      lastCommittedTurnSeq: this.history.at(-1)?.seq ?? null,
+    99	    };
+   100	  }
+   101	
+   102	  get snapshot(): TranscriptSnapshot {
+   103	    return { ...this.position, activeTurn: this.activeTurn };
+   104	  }
+   105	
+   106	  /** Changes to committed history, including newly settled turns. */
+   107	  get historyRevision(): number {
+   108	    return this.state.historyRevision;
+   109	  }
+   110	
+   111	  /**
+   112	   * Explicitly close the active transcript turn.
+   113	   * Call this when prompt() resolves (stopReason is discarded — it belongs to
+   114	   * the session state machine, not the transcript).
+   115	   * No-op when there is no active turn.
+   116	   */
+   117	  endTurn(at = Date.now()): void {
+   118	    this.state = reduce(this.state, { kind: 'turn_end', at }, this.deps);
+   119	  }
+   120	
+   121	  settleTurn(outcome: TranscriptTurnOutcome, at = Date.now()): void {
+   122	    this.state = reduce(this.state, { kind: 'turn_end', outcome, at }, this.deps);
+   123	  }
+   124	
+   125	  beginReplay(at = Date.now()): void {
+   126	    this.generation = crypto.randomUUID();
+   127	    this.state = reduce(this.state, { kind: 'replay_start', at }, this.deps);
+   128	  }
+   129	
+   130	  endReplay(at = Date.now()): void {
+   131	    this.state = reduce(this.state, { kind: 'replay_end', at }, this.deps);
+   132	  }
+   133	
+   134	  /**
+   135	   * Reset all slices to their initial state.
+   136	   */
+   137	  reset(): void {
+   138	    this.generation = crypto.randomUUID();
+   139	    this.state = initialState();
+   140	  }
+   141	
+   142	  /** All finalized, committed turns in chronological order. */
+   143	  get history(): readonly TranscriptTurn[] {
+   144	    return this.state.transcript.committed;
+   145	  }
+   146	
+   147	  /** The in-flight turn, or null when the session is idle. */
+   148	  get activeTurn(): TranscriptTurn | null {
+   149	    return this.state.transcript.active;
+   150	  }
+   151	
+   152	  /** Latest materialized session config (models / efforts / modes / commands). */
+   153	  get config(): SessionConfigState {
+   154	    return this.state.config;
+   155	  }
+   156	
+   157	  /** Latest context-window usage, or null until the first usage_update arrives. */
+   158	  get usage(): SessionUsage | null {
+   159	    return this.state.usage;
+   160	  }
+   161	
+   162	  /** Latest session title from session_info_update, or null. */
+   163	  get title(): string | null {
+   164	    return this.state.title;
+   165	  }
+   166	
+   167	  get agents(): readonly AgentState[] {
+   168	    return this.state.agents;
+   169	  }
+   170	
+   171	  get plan(): PlanState | null {
+   172	    return this.state.plan;
+   173	  }
+   174	
+   175	  /**
+   176	   * Fold a finite iterable of SessionUpdates and return all four slices.
+   177	   *
+   178	   * The trailing active transcript turn (if any) is closed at EOF — there is
+   179	   * no stopReason available during replay. Config / usage / title are returned
+   180	   * as-of the last update seen.
+   181	   *
+   182	   * @param updates  An iterable of raw ACP SessionUpdate notifications.
+   183	   * @param deps     conversationId + optional EnrichHook.
+   184	   * @returns        { committed, active, config, usage, title }
+   185	   */
+   186	  static replay(updates: Iterable<ReplayEntry>, deps: AcpTranscriptParserDeps): ReplayResult {
+   187	    const parser = new AcpTranscriptParser(deps);
+   188	    let at = 0;
+   189	
+   190	    parser.beginReplay(at);
+   191	    for (const entry of updates) {
+   192	      const update = 'sessionUpdate' in entry ? entry : entry.update;
+   193	      at = 'sessionUpdate' in entry ? at : (entry.at ?? entry.ts ?? at);
+   194	      parser.push(update, at);
+   195	      at += 1;
+   196	    }
+   197	    parser.endReplay(at);
+   198	
+   199	    return {
+   200	      committed: [...parser.history],
+   201	      active: parser.activeTurn,
+   202	      config: parser.config,
+   203	      usage: parser.usage,
+   204	      title: parser.title,
+   205	      agents: [...parser.agents],
+   206	      plan: parser.plan,
+   207	    };
+   208	  }
+   209	}",
+            "seq": 1,
+            "status": "done",
+            "title": "cd /private/tmp/emdash-acp-fixture-1795976832827; ls packages/core/src/acp/reducer/parser.ts 2>&1; ls packages/core/src/runtimes/acp/api/reducer/; cat -n packages/core/src/runtimes/acp/api/reducer/parser.ts",
+            "toolCallId": "toolu_01N5nMLUUu7tD5UoDZV5m87M",
+          },
+          {
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a82d85b9bef5d45c7:turn:0:message:assistant:provider:"session-message:toolu_013CfMqSUzTdP5XDEvsRaGj1"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 2,
+            "text": "\`packages/core/src/acp/reducer/parser.ts\` does not exist, so I read \`/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer/parser.ts\` instead. I changed nothing.
+
+**Exports:** the interface \`AcpTranscriptParserDeps\` (L44: \`conversationId\`, optional \`enrich\`), the types \`ReplayResult\` (L49) and \`ReplayEntry\` (L59), and the class \`AcpTranscriptParser\` (L61).
+
+**Class \`AcpTranscriptParser\`:** a stateful wrapper that feeds each input into the pure \`reduce\`, updating transcript, config, usage, title, agents and plan.
+- Input: \`push\` (L76), \`pushEvent\` (L80)
+- Turn control: \`endTurn\` (L117), \`settleTurn\` (L121)
+- Replay control: \`beginReplay\` (L125), \`endReplay\` (L130)
+- \`reset\` (L137) clears all state
+- \`advancesForeground\` (L85) asks \`routeEvent\` whether an event counts as foreground activity
+- Getters (L94-173): \`position\`, \`snapshot\`, \`historyRevision\`, \`history\`, \`activeTurn\`, \`config\`, \`usage\`, \`title\`, \`agents\`, \`plan\`
+- Static \`replay\` (L186) folds a finite list of updates and returns a \`ReplayResult\`
+
+**Reducer-folder imports:** \`./reducer\` (\`initialState\`, \`reduce\`, \`ParserState\`, \`ReducerDeps\`), \`./event-routing\` (\`routeEvent\`), \`./normalized-event\` (\`EnrichHook\`, \`NormalizedEvent\`).",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "a82d85b9bef5d45c7",
+  },
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:ac335951bc4897b4d:turn:0",
+        "initiator": "user",
+        "items": [
+          {
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:ac335951bc4897b4d:turn:0:message:user:provider:"session-message:toolu_01PmyUpa6xB6hwNQPqGUWHst"",
+            "kind": "message",
+            "role": "user",
+            "seq": 0,
+            "text": "Read-only task in the repo at /private/tmp/emdash-acp-fixture-1795976832827. Summarize \`packages/core/src/acp/reducer/item-fold.ts\`. That path likely doesn't exist (\`packages/core/src/acp/\` was missing in earlier checks); if so, say so and use \`packages/core/src/runtimes/acp/api/reducer/item-fold.ts\` instead. Read the file yourself. Report in under 150 words: what it exports, its main functions and their roles (with line numbers), which event kinds it folds and into what, and which path you actually read. Do not edit anything.",
+          },
+          {
+            "children": [
+              {
+                "command": "cd /private/tmp/emdash-acp-fixture-1795976832827; ls packages/core/src/acp/reducer/item-fold.ts 2>&1; ls packages/core/src/runtimes/acp/api/reducer/ 2>&1; wc -l packages/core/src/runtimes/acp/api/reducer/item-fold.ts",
+                "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:ac335951bc4897b4d:turn:0:tool:toolu_01WfNVwq4LU9UuomMU3XbpGQ",
+                "kind": "execute-tool-call",
+                "outputText": "ls: packages/core/src/acp/reducer/item-fold.ts: No such file or directory
+acp-transcript-parser.test.ts
+content-stream.ts
+decode.ts
+event-routing.ts
+ids.ts
+index.ts
+item-fold.ts
+normalized-event.ts
+notifications.test.ts
+parser.ts
+reducer.ts
+stream-ownership.test.ts
+tool-runs.test.ts
+tool-runs.ts
+     822 packages/core/src/runtimes/acp/api/reducer/item-fold.ts",
+                "seq": 1,
+                "status": "done",
+                "title": "cd /private/tmp/emdash-acp-fixture-1795976832827; ls packages/core/src/acp/reducer/item-fold.ts 2>&1; ls packages/core/src/runtimes/acp/api/reducer/ 2>&1; wc -l packages/core/src/runtimes/acp/api/reducer/item-fold.ts",
+                "toolCallId": "toolu_01WfNVwq4LU9UuomMU3XbpGQ",
+              },
+              {
+                "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:ac335951bc4897b4d:turn:0:tool:toolu_01KkDi63e9THHbP1Do8C4har",
+                "kind": "read-tool-call",
+                "locations": [
+                  {
+                    "line": 1,
+                    "path": "/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer/item-fold.ts",
+                  },
+                ],
+                "seq": 2,
+                "status": "done",
+                "title": "Read /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer/item-fold.ts",
+                "toolCallId": "toolu_01KkDi63e9THHbP1Do8C4har",
+              },
+            ],
+            "groupKind": "tool-run",
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:ac335951bc4897b4d:turn:0:tool:toolu_01WfNVwq4LU9UuomMU3XbpGQ:group",
+            "kind": "tool-group",
+            "label": "Ran a command, read a file",
+            "seq": 1,
+            "status": "done",
+          },
+          {
+            "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:ac335951bc4897b4d:turn:0:message:assistant:provider:"session-message:toolu_015zmqDP8ctQ96rGZi8AkkF5"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 3,
+            "text": "\`packages/core/src/acp/reducer/item-fold.ts\` doesn't exist, so I read \`/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/reducer/item-fold.ts\` (822 lines).
+
+**Exports:**
+- \`FoldEvent\` type (L38): a NormalizedEvent; message and thinking events also need an \`itemId\`.
+- \`createToolCallItem\` (L154): turns a \`toolKind\` into a typed tool-call item (subagent, search, mcp, web-fetch, read, execute or unknown).
+- \`foldItem\` (L587): pure. Applies one event to a turn's item list.
+- \`finalizeItems\` (L781): settles a committed turn. Thinking becomes \`done\` with \`durationMs\`. Running foreground tools become \`done\`; background subtrees keep their status.
+
+**What \`foldItem\` folds:**
+- \`notification\` → added as a notification item.
+- \`message\` / \`thinking\` → new item, or text appended to the existing one.
+- \`tool_call\` / \`tool_update\` → tool-call items via \`updateToolCallItem\` (L205). Diffs become create-file/modify-file items (\`replaceFileOperations\`, L382).
+- \`subagent\`/\`search\`/\`mcp_tool\`/\`web_fetch\` → matching tool-call kinds (\`upsertSpecialEvent\`, L307).
+- \`plan\` → \`create-plan-tool-call\` (L501).
+- \`ignored\` → list unchanged.
+
+Except for notifications, results are flattened, then nested by \`parentToolCallId\` and grouped with \`wrapToolRuns\` (\`buildTree\`, L533).",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "ac335951bc4897b4d",
+  },
+  {
+    "active": {
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0",
+      "initiator": "user",
+      "items": [
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:message:user:provider:"session-message:toolu_01M6tSQCakx48w2BSNXmoYyK"",
+          "kind": "message",
+          "role": "user",
+          "seq": 0,
+          "text": "Read-only task in the repo at /private/tmp/emdash-acp-fixture-1795976832827. Search the whole repo (excluding node_modules, dist, out, release) for every usage of \`stopReason\` (also note related names like \`StopReason\` / \`stop_reason\` if they come up). Write a short summary (under 200 words): where the type/values are defined, which packages and files use it and for what (producing vs consuming), with file:line references, grouped by package. Mention the total count of matches. Do not edit anything.",
+        },
+        {
+          "children": [
+            {
+              "command": "cd /private/tmp/emdash-acp-fixture-1795976832827 && grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . ; echo; grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l; ls",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01D7opAPTeeVTRCmzaTWyULh",
+              "inputSummary": "Search repo for stopReason variants",
+              "kind": "execute-tool-call",
+              "outputText": "<persisted-output>
+Output too large (33.9KB). Full output saved to: /Users/user/.claude/projects/-private-tmp-emdash-acp-fixture-1795976832827/36acaabf-8aec-45b6-b962-291ee2718ee3/tool-results/bguw9aora.txt
+
+Preview (first 2KB):
+packages/ui/src/react/components/index.ts:1:export { ChatComposer, stopReasonNotice } from './chat-composer';
+packages/ui/src/react/components/chat-composer/index.tsx:63: * string so callers can forward the ACP StopReason without this package
+packages/ui/src/react/components/chat-composer/index.tsx:66:export function stopReasonNotice(reason: string): ComposerNotice | null {
+packages/ui/src/react/examples/chat-panel.stories.tsx:16:import { ChatComposer, stopReasonNotice } from '../components/chat-composer';
+packages/ui/src/react/examples/chat-panel.stories.tsx:421:        <LiveChatPanel notice={stopReasonNotice('max_turn_requests')} />
+packages/ui/src/react/examples/chat-panel.stories.tsx:431:        <LiveChatPanel notice={stopReasonNotice('refusal')} />
+packages/ui/src/react/examples/chat-panel.stories.tsx:441:        <LiveChatPanel notice={stopReasonNotice('max_tokens')} />
+packages/core/src/runtimes/acp/api/reducer/parser.ts:113:   * Call this when prompt() resolves (stopReason is discarded — it belongs to
+packages/core/src/runtimes/acp/api/reducer/parser.ts:179:   * no stopReason available during replay. Config / usage / title are returned
+packages/core/src/runtimes/acp/api/models/session.ts:4:import { stopReasonSchema } from './stop-reason';
+packages/core/src/runtimes/acp/api/models/session.ts:37:  lastStopReason: stopReasonSchema.nullable(),
+packages/core/src/runtimes/acp/api/models/session.ts:63:  lastStopReason: stopReasonSchema.nullable(),
+packages/core/src/runtimes/acp/api/models/stop-reason.ts:3:export const stopReasonSchema = z.enum([
+packages/core/src/runtimes/acp/api/models/stop-reason.ts:10:export type StopReason = z.infer<typeof stopReasonSchema>;
+packages/core/src/runtimes/acp/api/models/turns/turn.ts:2:import { stopReasonSchema } from '#runtimes/acp/api/models/stop-reason';
+packages/core/src/runtimes/acp/api/models/turns/turn.ts:19:export const doneTurnReasonSchema = z.union([stopReasonSchema, z.literal('quiesced')]);
+...
+</persisted-output>",
+              "seq": 1,
+              "status": "done",
+              "title": "cd /private/tmp/emdash-acp-fixture-1795976832827 && grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . ; echo; grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l; ls",
+              "toolCallId": "toolu_01D7opAPTeeVTRCmzaTWyULh",
+            },
+            {
+              "command": "cd /private/tmp/emdash-acp-fixture-1795976832827 && grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | cut -c1-200 | sed -n '17,400p'; grep -rlI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01VNMvJsyC4dHBijgZJyPfBR",
+              "inputSummary": "Show remaining matches, truncated",
+              "kind": "execute-tool-call",
+              "outputText": "<persisted-output>
+Output too large (31.4KB). Full output saved to: /Users/user/.claude/projects/-private-tmp-emdash-acp-fixture-1795976832827/36acaabf-8aec-45b6-b962-291ee2718ee3/tool-results/bhk2akn2j.txt
+
+Preview (first 2KB):
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:70:      lateTurn.resolve({ stopReason: 'cancelled' });
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:78:      lateTurn.resolve({ stopReason: 'cancelled' });
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:102:      lateTurn.resolve({ stopReason: 'cancelled' });
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:108:      lateTurn.resolve({ stopReason: 'cancelled' });
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:118:      siblingStopReason: 'end_turn',
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:147:      : { stopReason: 'end_turn' }
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:179:      lastStopReason: 'end_turn',
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:37:  const turn = deferred<{ stopReason: 'cancelled' | 'end_turn' }>();
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:457:      stopReason: 'end_turn';
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:475:    promptDeferred.resolve({ stopReason: 'end_turn' });
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:500:      stopReason: 'end_turn';
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:524:      stopReason: 'end_turn';
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:1088:    let resolvePrompt!: (value: { stopReason: 'end_turn' }) => void;
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:1092:          stopReason: 'end_turn';
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:1133:    resolvePrompt({ stopReason: 'end_turn' });
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:1256:    let resolvePrompt!: (value: { stopReason: 'end_turn' }) => void;
+...
+</persisted-output>",
+              "seq": 2,
+              "status": "done",
+              "title": "cd /private/tmp/emdash-acp-fixture-1795976832827 && grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | cut -c1-200 | sed -n '17,400p'; grep -rlI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l",
+              "toolCallId": "toolu_01VNMvJsyC4dHBijgZJyPfBR",
+            },
+          ],
+          "groupKind": "tool-run",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01D7opAPTeeVTRCmzaTWyULh:group",
+          "kind": "tool-group",
+          "label": "Ran 2 commands",
+          "seq": 1,
+          "status": "done",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:message:assistant:provider:"msg_011ChXhGd79aLVrdiuccncG2"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 3,
+          "text": "Too much; summarize per file counts instead.",
+        },
+        {
+          "children": [
+            {
+              "command": "cd /private/tmp/emdash-acp-fixture-1795976832827 && grep -rcI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | grep -v ':0$' | sort; echo; grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | grep -v '\\.test\\.\\|\\.stories\\.' | cut -c1-180",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01Gqb4kjSkdAP5mUedscgYnC",
+              "inputSummary": "Per-file counts and non-test matches",
+              "kind": "execute-tool-call",
+              "outputText": "apps/emdash-desktop/src/core/features/conversations/browser/acp/acp-recovery.test.ts:1
+apps/emdash-desktop/src/core/features/conversations/browser/conversation-manager.test.ts:1
+apps/emdash-desktop/src/core/features/conversations/node/sync/conversation-sync-service.db.test.ts:1
+apps/emdash-desktop/src/main/core/acp/agent-status-bridge.test.ts:1
+apps/emdash-desktop/src/main/core/acp/agent-status-transition.test.ts:6
+apps/emdash-desktop/src/main/core/acp/agent-status-transition.ts:2
+apps/emdash-desktop/src/main/core/acp/session-title-action.test.ts:1
+apps/emdash-desktop/src/renderer/tests/browser/acp-chat-continuity-harness.ts:1
+apps/emdash-desktop/src/renderer/tests/browser/acp-chat-startup-layout.test.tsx:2
+apps/emdash-desktop/src/renderer/tests/browser/acp-chat-store-reconnect.test.ts:3
+apps/emdash-desktop/src/renderer/tests/browser/acp-chat-store-restoration.test.ts:1
+apps/emdash-desktop/src/renderer/tests/browser/acp-chat-store-submission.test.ts:1
+packages/core/src/runtimes/acp/api/models/session.ts:3
+packages/core/src/runtimes/acp/api/models/stop-reason.ts:2
+packages/core/src/runtimes/acp/api/models/turns/turn.ts:2
+packages/core/src/runtimes/acp/api/reducer/parser.ts:2
+packages/core/src/runtimes/acp/node/acp-test-support.ts:2
+packages/core/src/runtimes/acp/node/api/contract.test.ts:1
+packages/core/src/runtimes/acp/node/machine/machine.test.ts:5
+packages/core/src/runtimes/acp/node/machine/machine.ts:10
+packages/core/src/runtimes/acp/node/runtime/prompt-acknowledgement.test.ts:13
+packages/core/src/runtimes/acp/node/runtime/prompt-acknowledgement.wire.test.ts:3
+packages/core/src/runtimes/acp/node/runtime/session-continuity.test.ts:1
+packages/core/src/runtimes/acp/node/runtime/session-manager.random.test.ts:7
+packages/core/src/runtimes/acp/node/runtime/session-manager.test.ts:55
+packages/core/src/runtimes/acp/node/runtime/session-router.review-random.test.ts:8
+packages/core/src/runtimes/acp/node/runtime/session-router.test.ts:4
+packages/core/src/runtimes/acp/node/runtime/session-teardown.test.ts:9
+packages/core/src/runtimes/acp/node/runtime/sessions-list-projector.ts:3
+packages/core/src/runtimes/acp/node/runtime/test/fixtures/late-prompt-worker.ts:3
+packages/core/src/runtimes/acp/node/runtime/transcript-continuity.wire.test.ts:21
+packages/core/src/runtimes/acp/node/session/cell.test.ts:18
+packages/core/src/runtimes/acp/node/session/cell.ts:11
+packages/core/src/runtimes/acp/node/session/raw-log.ts:1
+packages/core/src/runtimes/acp/node/state/live-models.ts:1
+packages/plugins/src/agents/acp-fixture-driver.ts:10
+packages/plugins/src/agents/impl/claude/__snapshots__/acp-fixture.test.ts.snap:7
+packages/plugins/src/agents/impl/claude/acp-transform.ts:2
+packages/plugins/src/agents/impl/claude/subagent-state.test.ts:20
+packages/plugins/src/agents/impl/codex/__snapshots__/acp-fixture.test.ts.snap:3
+packages/plugins/src/agents/impl/opencode/__snapshots__/acp-fixture.test.ts.snap:1
+packages/plugins/tooling/fixtures/acp/drive-parser.ts:1
+packages/plugins/tooling/fixtures/acp/recorder.ts:1
+packages/plugins/tooling/fixtures/acp/scenario.ts:1
+packages/plugins/tooling/fixtures/create-acp-transcript.ts:3
+packages/ui/src/react/components/chat-composer/index.tsx:2
+packages/ui/src/react/components/index.ts:1
+packages/ui/src/react/examples/chat-panel.stories.tsx:4
+
+packages/ui/src/react/components/index.ts:1:export { ChatComposer, stopReasonNotice } from './chat-composer';
+packages/ui/src/react/components/chat-composer/index.tsx:63: * string so callers can forward the ACP StopReason without this package
+packages/ui/src/react/components/chat-composer/index.tsx:66:export function stopReasonNotice(reason: string): ComposerNotice | null {
+packages/core/src/runtimes/acp/api/models/session.ts:4:import { stopReasonSchema } from './stop-reason';
+packages/core/src/runtimes/acp/api/models/session.ts:37:  lastStopReason: stopReasonSchema.nullable(),
+packages/core/src/runtimes/acp/api/models/session.ts:63:  lastStopReason: stopReasonSchema.nullable(),
+packages/core/src/runtimes/acp/api/models/stop-reason.ts:3:export const stopReasonSchema = z.enum([
+packages/core/src/runtimes/acp/api/models/stop-reason.ts:10:export type StopReason = z.infer<typeof stopReasonSchema>;
+packages/core/src/runtimes/acp/api/models/turns/turn.ts:2:import { stopReasonSchema } from '#runtimes/acp/api/models/stop-reason';
+packages/core/src/runtimes/acp/api/models/turns/turn.ts:19:export const doneTurnReasonSchema = z.union([stopReasonSchema, z.literal('quiesced')]);
+packages/core/src/runtimes/acp/api/reducer/parser.ts:113:   * Call this when prompt() resolves (stopReason is discarded — it belongs to
+packages/core/src/runtimes/acp/api/reducer/parser.ts:179:   * no stopReason available during replay. Config / usage / title are returned
+packages/core/src/runtimes/acp/node/acp-test-support.ts:98:  prompt = vi.fn().mockResolvedValue({ stopReason: 'end_turn' });
+packages/core/src/runtimes/acp/node/acp-test-support.ts:121:    this.prompt = vi.fn().mockResolvedValue({ stopReason: 'end_turn' });
+packages/core/src/runtimes/acp/node/runtime/sessions-list-projector.ts:47:      lastStopReason: cell?.sessionState.lastStopReason ?? null,
+packages/core/src/runtimes/acp/node/runtime/sessions-list-projector.ts:144:    lastStopReason: null,
+packages/core/src/runtimes/acp/node/runtime/sessions-list-projector.ts:185:    current.lastStopReason === candidate.lastStopReason &&
+packages/core/src/runtimes/acp/node/runtime/test/fixtures/late-prompt-worker.ts:15:  if (sessionId !== 'victim-session') return { stopReason: 'end_turn' };
+packages/core/src/runtimes/acp/node/runtime/test/fixtures/late-prompt-worker.ts:28:victimTurn.resolve({ stopReason: 'cancelled' });
+packages/core/src/runtimes/acp/node/runtime/test/fixtures/late-prompt-worker.ts:38:    siblingStopReason: rt.getSessionState('sibling').lastStopReason,
+packages/core/src/runtimes/acp/node/state/live-models.ts:30:  lastStopReason: null,
+packages/core/src/runtimes/acp/node/session/raw-log.ts:29:  stopReason: string | null | undefined;
+packages/core/src/runtimes/acp/node/machine/machine.ts:10:  StopReason,
+packages/core/src/runtimes/acp/node/machine/machine.ts:50:  readonly lastStopReason: StopReason | null;
+packages/core/src/runtimes/acp/node/machine/machine.ts:63:    lastStopReason: null,
+packages/core/src/runtimes/acp/node/machine/machine.ts:100:export type TurnOutcome = { kind: 'stopped'; stopReason: StopReason } | { kind: 'errored' };
+packages/core/src/runtimes/acp/node/machine/machine.ts:272:      const stopReason = ev.outcome.kind === 'stopped' ? ev.outcome.stopReason : null;
+packages/core/src/runtimes/acp/node/machine/machine.ts:281:          lastStopReason: stopReason,
+packages/core/src/runtimes/acp/node/machine/machine.ts:290:          ...(ev.outcome.kind === 'errored' || stopReason === 'cancelled'
+packages/core/src/runtimes/acp/node/machine/machine.ts:418:    lastStopReason: s.lastStopReason,
+packages/core/src/runtimes/acp/node/machine/machine.ts:461:  get lastStopReason(): StopReason | null {
+packages/core/src/runtimes/acp/node/machine/machine.ts:462:    return this.machine.current().lastStopReason;
+packages/core/src/runtimes/acp/node/session/cell.ts:22:  StopReason,
+packages/core/src/runtimes/acp/node/session/cell.ts:595:        stopReason: response.stopReason,
+packages/core/src/runtimes/acp/node/session/cell.ts:597:      outcome = outcomeFromStopReason(response.stopReason);
+packages/core/src/runtimes/acp/node/session/cell.ts:603:        stopReason: null,
+packages/core/src/runtimes/acp/node/session/cell.ts:774:): { kind: 'stopped'; stopReason: StopReason } | { kind: 'errored' } {
+packages/core/src/runtimes/acp/node/session/cell.ts:776:  if (outcome.kind === 'cancelled') return { kind: 'stopped', stopReason: 'cancelled' };
+packages/core/src/runtimes/acp/node/session/cell.ts:777:  return { kind: 'stopped', stopReason: toStopReason(outcome.reason) };
+packages/core/src/runtimes/acp/node/session/cell.ts:780:function outcomeFromStopReason(stopReason: StopReason): TranscriptTurnOutcome {
+packages/core/src/runtimes/acp/node/session/cell.ts:781:  if (stopReason === 'cancelled') return { kind: 'cancelled', reason: stopReason };
+packages/core/src/runtimes/acp/node/session/cell.ts:782:  return { kind: 'done', reason: stopReason };
+packages/core/src/runtimes/acp/node/session/cell.ts:793:function toStopReason(reason: TranscriptTurnOutcome['reason']): StopReason {
+packages/plugins/tooling/fixtures/acp/scenario.ts:240:      'Launch a background subagent to search the repo for every usage of \`stopReason\` and ' +
+packages/plugins/tooling/fixtures/acp/drive-parser.ts:21:  stopReason: string | null | undefined;
+packages/plugins/src/agents/acp-fixture-driver.ts:29:  stopReason: string | null | undefined;
+packages/plugins/src/agents/acp-fixture-driver.ts:80:        parser.settleTurn(outcomeFromRecordedStopReason(ev.stopReason), entry.ts);
+packages/plugins/src/agents/acp-fixture-driver.ts:91:function outcomeFromRecordedStopReason(
+packages/plugins/src/agents/acp-fixture-driver.ts:92:  stopReason: string | null | undefined
+packages/plugins/src/agents/acp-fixture-driver.ts:94:  if (stopReason === 'cancelled') return { kind: 'cancelled', reason: 'cancelled' };
+packages/plugins/src/agents/acp-fixture-driver.ts:96:    stopReason === 'end_turn' ||
+packages/plugins/src/agents/acp-fixture-driver.ts:97:    stopReason === 'max_tokens' ||
+packages/plugins/src/agents/acp-fixture-driver.ts:98:    stopReason === 'max_turn_requests' ||
+packages/plugins/src/agents/acp-fixture-driver.ts:99:    stopReason === 'refusal'
+packages/plugins/src/agents/acp-fixture-driver.ts:101:    return { kind: 'done', reason: stopReason };
+packages/plugins/tooling/fixtures/create-acp-transcript.ts:189:        const stopReason = promptResp.stopReason ?? null;
+packages/plugins/tooling/fixtures/create-acp-transcript.ts:190:        console.log(\`[fixture] ← stopReason: \${stopReason}\`);
+packages/plugins/tooling/fixtures/create-acp-transcript.ts:191:        recorder.record({ kind: 'prompt_result', sessionId, stopReason });
+packages/plugins/tooling/fixtures/acp/recorder.ts:36:  stopReason: string | null | undefined;
+packages/plugins/src/agents/impl/claude/acp-transform.ts:144:  const stopReason = (state as { stopReason?: unknown }).stopReason;
+packages/plugins/src/agents/impl/claude/acp-transform.ts:148:    status: stopReason === 'end_turn' ? 'completed' : 'failed',
+apps/emdash-desktop/src/renderer/tests/browser/acp-chat-continuity-harness.ts:46:  lastStopReason: null,
+apps/emdash-desktop/src/main/core/acp/agent-status-transition.ts:45:  if (summary.lastStopReason === 'cancelled') return resetAction(summary.conversationId);
+apps/emdash-desktop/src/main/core/acp/agent-status-transition.ts:46:  if (summary.lastStopReason !== null) return eventAction(summary, 'stop');",
+              "seq": 4,
+              "status": "done",
+              "title": "cd /private/tmp/emdash-acp-fixture-1795976832827 && grep -rcI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | grep -v ':0$' | sort; echo; grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | grep -v '\\.test\\.\\|\\.stories\\.' | cut -c1-180",
+              "toolCallId": "toolu_01Gqb4kjSkdAP5mUedscgYnC",
+            },
+            {
+              "command": "cd /private/tmp/emdash-acp-fixture-1795976832827 && sed -n 1,12p packages/core/src/runtimes/acp/api/models/stop-reason.ts; grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l; grep -rnI 'stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_011iAQ69mUg1LvEF1ap1B8AS",
+              "inputSummary": "Show enum definition and total counts",
+              "kind": "execute-tool-call",
+              "outputText": "import { z } from 'zod';
+
+export const stopReasonSchema = z.enum([
+  'end_turn',
+  'max_tokens',
+  'max_turn_requests',
+  'refusal',
+  'cancelled',
+]);
+export type StopReason = z.infer<typeof stopReasonSchema>;
+     262
+       0",
+              "seq": 5,
+              "status": "done",
+              "title": "cd /private/tmp/emdash-acp-fixture-1795976832827 && sed -n 1,12p packages/core/src/runtimes/acp/api/models/stop-reason.ts; grep -rnI -E 'stopReason|StopReason|stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l; grep -rnI 'stop_reason' --exclude-dir={node_modules,dist,out,release,.git} . | wc -l",
+              "toolCallId": "toolu_011iAQ69mUg1LvEF1ap1B8AS",
+            },
+            {
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01NgjTjddKszuiFceAtcz9Yh",
+              "kind": "unknown-tool-call",
+              "name": "SubagentHandback",
+              "seq": 6,
+              "status": "error",
+              "title": "SubagentHandback",
+              "toolCallId": "toolu_01NgjTjddKszuiFceAtcz9Yh",
+              "toolKind": "other",
+            },
+          ],
+          "groupKind": "tool-run",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01Gqb4kjSkdAP5mUedscgYnC:group",
+          "kind": "tool-group",
+          "label": "Ran 2 commands, used a tool",
+          "seq": 4,
+          "status": "error",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:message:assistant:provider:"msg_011ChXhHhNQdrfrR1fDkG1nW"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 7,
+          "text": "The handback call was refused because the session isn't in auto mode, so here is the report as plain text.
+
+I found 262 matches in 47 files for \`stopReason|StopReason|stop_reason\`, skipping node_modules, dist, out, release and .git. \`stop_reason\` never appears. About 190 of the matches are in tests and snapshots.
+
+**Where it's defined: packages/core**
+- \`/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/models/stop-reason.ts:3,10\` defines \`stopReasonSchema\` as a zod enum with \`end_turn\`, \`max_tokens\`, \`max_turn_requests\`, \`refusal\` and \`cancelled\`. It also exports \`type StopReason\`.
+- Used in schemas at \`models/session.ts:37,63\` (\`lastStopReason\`, nullable) and \`models/turns/turn.ts:19\` (\`doneTurnReasonSchema\` adds \`'quiesced'\`).
+
+**packages/core (producing)**
+- \`node/session/cell.ts:595-603,774-793\` reads \`response.stopReason\` from ACP \`prompt()\` and maps it to and from transcript outcomes.
+- \`node/machine/machine.ts:100,272-290,461\` uses it in \`TurnOutcome\` and stores \`lastStopReason\`.
+- \`sessions-list-projector.ts:47,144,185\` and \`state/live-models.ts:30\` carry \`lastStopReason\` through.
+
+**packages/plugins**
+- Fixture recording: \`tooling/fixtures/create-acp-transcript.ts:189-191\`, \`acp/recorder.ts:36\`.
+- Fixture replay: \`src/agents/acp-fixture-driver.ts:80-101\`.
+- \`impl/claude/acp-transform.ts:144-148\` consumes it: \`end_turn\` means completed, anything else means failed.
+
+**packages/ui (consuming)**
+- \`chat-composer/index.tsx:66\` has \`stopReasonNotice(reason)\`, re-exported at \`components/index.ts:1\` and used in \`chat-panel.stories.tsx\`.
+
+**apps/emdash-desktop (consuming)**
+- \`src/main/core/acp/agent-status-transition.ts:45-46\`: \`cancelled\` triggers a reset, any other non-null value sends a stop event.",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:tool:toolu_01VJcFVzdEb4MjevjJS4Bw14",
+          "kind": "unknown-tool-call",
+          "name": "SubagentHandback",
+          "seq": 8,
+          "status": "error",
+          "title": "SubagentHandback",
+          "toolCallId": "toolu_01VJcFVzdEb4MjevjJS4Bw14",
+          "toolKind": "other",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:subagent:a8ffd3ab582dde8ab:turn:0:message:assistant:provider:"msg_011ChXhJfEhqkR1mhJyn43rp"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 9,
+          "text": "I couldn't send the report with SubagentHandback. I tried twice and both calls were refused with "Only the auto-mode classifier can allow SubagentHandback: the session is not in auto mode." The session isn't in auto mode and I can't change that, so the full report is below as plain text.
+
+I found 262 matches in 47 files for \`stopReason|StopReason|stop_reason\`, skipping node_modules, dist, out, release and .git. \`stop_reason\` never appears. About 190 of the matches are in tests and snapshots.
+
+**Where it's defined: packages/core**
+- \`/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/api/models/stop-reason.ts:3,10\` defines \`stopReasonSchema\` as a zod enum with \`end_turn\`, \`max_tokens\`, \`max_turn_requests\`, \`refusal\` and \`cancelled\`. It also exports \`type StopReason\`.
+- Used in schemas at \`models/session.ts:37,63\` (\`lastStopReason\`, nullable) and \`models/turns/turn.ts:19\` (\`doneTurnReasonSchema\` adds \`'quiesced'\`).
+
+**packages/core (producing)**
+- \`node/session/cell.ts:595-603,774-793\` reads \`response.stopReason\` from ACP \`prompt()\` and maps it to and from transcript outcomes.
+- \`node/machine/machine.ts:100,272-290,461\` uses it in \`TurnOutcome\` and stores \`lastStopReason\`.
+- \`sessions-list-projector.ts:47,144,185\` and \`state/live-models.ts:30\` carry \`lastStopReason\` through.
+
+**packages/plugins**
+- Fixture recording: \`tooling/fixtures/create-acp-transcript.ts:189-191\`, \`acp/recorder.ts:36\`.
+- Fixture replay: \`src/agents/acp-fixture-driver.ts:80-101\`.
+- \`impl/claude/acp-transform.ts:144-148\` consumes it: \`end_turn\` means completed, anything else means failed.
+
+**packages/ui (consuming)**
+- \`chat-composer/index.tsx:66\` has \`stopReasonNotice(reason)\`, re-exported at \`components/index.ts:1\` and used in \`chat-panel.stories.tsx\`.
+
+**apps/emdash-desktop (consuming)**
+- \`src/main/core/acp/agent-status-transition.ts:45-46\`: \`cancelled\` triggers a reset, any other non-null value sends a stop event.",
+        },
+      ],
+      "seq": 0,
+    },
+    "committed": [],
+    "sessionId": "a8ffd3ab582dde8ab",
+  },
+]
+`;
+
 exports[`Claude ACP fixture parsing > title 1`] = `"Emdash meaning"`;
 
 exports[`Claude ACP fixture parsing > transcript 1`] = `

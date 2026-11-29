@@ -74,8 +74,7 @@ interface ModelConversation {
 
 /**
  * Drives the router through a random interleaving and checks, after every event:
- * - deliveries reach only the child's owner and never a torn-down conversation, and child
- *   tool events always nest under a run's call or an own call;
+ * - deliveries reach only the child's owner and never a torn-down conversation;
  * - a conversation's own child is never rejected after a reopen, on either process owner;
  * - each run of a child receives at most one cancel, however its `running` update and its
  *   link are ordered around Stops (cancels are attributed to the run current when sent);
@@ -97,6 +96,9 @@ function runSeed(seed: number): void {
     onCreateTerminal: async (conversationId) => {
       deliveries.push({ conversationId, event: null });
       return { terminalId: 't' };
+    },
+    onChildSessionUpdate: (conversationId, _childSessionId, _c, _p, event) => {
+      deliveries.push({ conversationId, event });
     },
     onChildStopDue: (_conversationId, _c, claim) => {
       due.push(claim);
@@ -208,7 +210,6 @@ function runSeed(seed: number): void {
     const bound = children.filter((c) => c.bound && convOf(c).registered);
     const action = r.int(12);
     let want: { conversation: string | null } | null = null;
-    let childEventFor: ModelChild | null = null;
 
     if (action === 0 && conv.registered) {
       parentCall(conv, r.chance(0.5) ? 'subagent' : 'tool_call');
@@ -246,7 +247,6 @@ function runSeed(seed: number): void {
       });
       const live = child.bound && convOf(child).registered;
       want = { conversation: live ? child.conversation : null };
-      childEventFor = live ? child : null;
     } else if (action === 4 && bound.length > 0) {
       // A child's run ends.
       const child = r.pick(bound);
@@ -363,16 +363,6 @@ function runSeed(seed: number): void {
           `step ${step} action ${action}: delivered to ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`
         );
       }
-    }
-    if (childEventFor && added.length === 1) {
-      const event = added[0]!.event;
-      const parent = event && 'parentToolCallId' in event ? event.parentToolCallId : null;
-      if (parent === null) fail(`step ${step}: a child tool event was forwarded without a parent`);
-      const runCalls = new Set(childEventFor.runs.map((run) => run.call));
-      if (!runCalls.has(parent!) && !childEventFor.ownCalls.has(parent!)) {
-        fail(`step ${step}: child event nested under ${parent}`);
-      }
-      childEventFor.ownCalls.add((event as { toolCallId: string }).toolCallId);
     }
     // Cancels sent later are attributed to the run current when they are sent.
     for (const claim of due.slice(dueBefore)) attribute(step, claim.childSessionId);

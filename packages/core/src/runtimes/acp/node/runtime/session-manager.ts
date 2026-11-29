@@ -127,6 +127,8 @@ export class SessionManager {
           this.handlePermissionRequest(conversationId, connection, params),
         onCreateTerminal: (conversationId, connection, params) =>
           this.handleCreateTerminal(conversationId, connection, params),
+        onChildSessionUpdate: (conversationId, childSessionId, connection, params, event) =>
+          this.handleChildSessionUpdate(conversationId, childSessionId, params, event),
         onChildStopDue: (conversationId, connection, claim) =>
           this.handleChildStopDue(conversationId, connection, claim),
       },
@@ -675,6 +677,23 @@ export class SessionManager {
     this.applyRawMeta(record.cell, params.update);
     record.cell.push(event);
     record.conversation.syncRecord(record);
+  }
+
+  private handleChildSessionUpdate(
+    conversationId: string,
+    childSessionId: string,
+    params: SessionNotification,
+    event: NormalizedEvent
+  ): void {
+    const record = this.recordForCallbacks(conversationId);
+    if (!record) return;
+    this.lifecycle.recordOutput(conversationId);
+    record.cell.recordRaw({
+      kind: 'session_update',
+      sessionId: params.sessionId,
+      update: params.update,
+    });
+    record.cell.pushSubagent(childSessionId, event);
   }
 
   private handlePermissionRequest(

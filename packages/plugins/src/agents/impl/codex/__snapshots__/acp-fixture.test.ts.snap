@@ -604,6 +604,210 @@ exports[`Codex ACP fixture parsing > config 1`] = `
 
 exports[`Codex ACP fixture parsing > plan 1`] = `null`;
 
+exports[`Codex ACP fixture parsing > subagents 1`] = `
+[
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0",
+        "initiator": "agent",
+        "items": [
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0:message:assistant:provider:"msg_0419d83dc484ff1e016b0c6b1d368087d28c6d7b71e975bfeb"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 0,
+            "text": "I’ll check the requested path and use Git history if it has moved.",
+          },
+          {
+            "children": [
+              {
+                "command": "if test -f packages/core/src/acp/reducer/decode.ts; then cat packages/core/src/acp/reducer/decode.ts; else git show aa73026cd:packages/core/src/acp/reducer/decode.ts; fi",
+                "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0:tool:exec-28df258f-0d87-46cf-a2df-2a876946ad75",
+                "kind": "execute-tool-call",
+                "seq": 1,
+                "status": "done",
+                "title": "if test -f packages/core/src/acp/reducer/decode.ts; then cat packages/core/src/acp/reducer/decode.ts; else git show aa73026cd:packages/core/src/acp/reducer/decode.ts; fi",
+                "toolCallId": "exec-28df258f-0d87-46cf-a2df-2a876946ad75",
+              },
+              {
+                "command": "if test -d packages/core/src/acp/reducer; then rg -l NormalizedEvent packages/core/src/acp/reducer; else git grep -l NormalizedEvent aa73026cd -- packages/core/src/acp/reducer; fi",
+                "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0:tool:exec-cf7e11ae-c361-4a79-83c1-f654c0d52451",
+                "kind": "execute-tool-call",
+                "seq": 2,
+                "status": "done",
+                "title": "if test -d packages/core/src/acp/reducer; then rg -l NormalizedEvent packages/core/src/acp/reducer; else git grep -l NormalizedEvent aa73026cd -- packages/core/src/acp/reducer; fi",
+                "toolCallId": "exec-cf7e11ae-c361-4a79-83c1-f654c0d52451",
+              },
+              {
+                "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0:tool:exec-df993259-6d55-435a-9e25-234879ae8917",
+                "kind": "search-tool-call",
+                "query": "for 'NormalizedEvent' in aa73026cd",
+                "seq": 3,
+                "status": "done",
+                "title": "Search for 'NormalizedEvent' in aa73026cd",
+                "toolCallId": "exec-df993259-6d55-435a-9e25-234879ae8917",
+              },
+            ],
+            "groupKind": "tool-run",
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0:tool:exec-28df258f-0d87-46cf-a2df-2a876946ad75:group",
+            "kind": "tool-group",
+            "label": "Ran 2 commands, ran a search",
+            "seq": 1,
+            "status": "done",
+          },
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0:message:assistant:provider:"msg_0419d83dc484ff1e016b0c6b23e8b087d2b84e8afa75cf6b8d"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 4,
+            "text": "The requested directory exists in commit \`aa73026cd\`. I read \`decode.ts\` in full and searched the directory for \`NormalizedEvent\`, finding five matching files.
+
+- \`decode.ts:34\` converts raw ACP session updates into \`NormalizedEvent\` values.
+- \`normalized-event.ts:24\` defines the type.
+- \`item-fold.ts:123\` applies an event to a turn’s transcript items.
+- \`index.ts:26\` lists the type among the module’s exports.
+- \`reducer.ts:6\` mentions event routing in a comment.",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a",
+  },
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f:turn:0",
+        "initiator": "agent",
+        "items": [
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f:turn:0:message:assistant:provider:"msg_0a03260e59c9b73c016b0c6b2f8c3887d2a20a92ec4de32ab5"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 0,
+            "text": "I’ll read \`parser.ts\` at commit \`aa73026cd\`.",
+          },
+          {
+            "command": "git show aa73026cd:packages/core/src/acp/reducer/parser.ts",
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f:turn:0:tool:exec-30566beb-6b9c-4286-b5db-a091f2767edf",
+            "kind": "execute-tool-call",
+            "seq": 1,
+            "status": "done",
+            "title": "git show aa73026cd:packages/core/src/acp/reducer/parser.ts",
+            "toolCallId": "exec-30566beb-6b9c-4286-b5db-a091f2767edf",
+          },
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f:turn:0:message:assistant:provider:"msg_0a03260e59c9b73c016b0c6b31b36887d29b7e3fbd313e4db1"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 2,
+            "text": "At \`aa73026cd\`, \`parser.ts\` wraps the reducer for live and replayed ACP updates, tracking transcript turns, configuration, usage, and title. Replay closes the final active turn automatically.",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f",
+  },
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1:turn:0",
+        "initiator": "agent",
+        "items": [
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1:turn:0:message:assistant:provider:"msg_048c82f977f23332016b0c6b31fd9887d292927d44d6f16a0b"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 0,
+            "text": "I’ll read \`item-fold.ts\` at commit \`aa73026cd\`.",
+          },
+          {
+            "command": "git show aa73026cd:packages/core/src/acp/reducer/item-fold.ts",
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1:turn:0:tool:exec-10bf6e61-48bb-4831-be50-852f06dedae1",
+            "kind": "execute-tool-call",
+            "seq": 1,
+            "status": "done",
+            "title": "git show aa73026cd:packages/core/src/acp/reducer/item-fold.ts",
+            "toolCallId": "exec-10bf6e61-48bb-4831-be50-852f06dedae1",
+          },
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1:turn:0:message:assistant:provider:"msg_048c82f977f23332016b0c6b34e7f487d2825f505dd4cdd38b"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 2,
+            "text": "\`item-fold.ts\` merges normalized events into a turn’s transcript items, appending message and thinking chunks and updating tools, diffs, and plans. When the turn is committed, \`finalizeItems\` closes streaming items and marks running operations done.",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1",
+  },
+  {
+    "active": null,
+    "committed": [
+      {
+        "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0",
+        "initiator": "agent",
+        "items": [
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0:message:assistant:provider:"msg_00097ce5e2ed0608016b0c6b3f08c087d2a675f2ed59528524"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 0,
+            "text": "I’ll count the matches and inspect how the runtime and renderer use \`stopReason\`.",
+          },
+          {
+            "children": [
+              {
+                "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0:tool:exec-4a0256fb-896e-40ea-999f-ec0167d930ce",
+                "kind": "search-tool-call",
+                "query": "for 'stopReason'",
+                "seq": 1,
+                "status": "done",
+                "title": "Search for 'stopReason'",
+                "toolCallId": "exec-4a0256fb-896e-40ea-999f-ec0167d930ce",
+              },
+              {
+                "command": ""rg -n 'stopReason' packages/core/src/runtimes/acp/node/session/cell.ts packages/plugins/src/agents/impl/claude/acp-transform.ts packages/core/src/runtimes/acp/node/machine/machine.ts packages/ui/src/react/components/chat-composer/index.tsx
+rg --hidden -g '"'!.git'"' --count-matches 'stopReason' | awk -F: '{n+="'$NF} END{print NR,n}'"'"",
+                "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0:tool:exec-3f392413-4166-478f-9144-2a4543612625",
+                "kind": "execute-tool-call",
+                "seq": 2,
+                "status": "done",
+                "title": ""rg -n 'stopReason' packages/core/src/runtimes/acp/node/session/cell.ts packages/plugins/src/agents/impl/claude/acp-transform.ts packages/core/src/runtimes/acp/node/machine/machine.ts packages/ui/src/react/components/chat-composer/index.tsx
+rg --hidden -g '"'!.git'"' --count-matches 'stopReason' | awk -F: '{n+="'$NF} END{print NR,n}'"'"",
+                "toolCallId": "exec-3f392413-4166-478f-9144-2a4543612625",
+              },
+            ],
+            "groupKind": "tool-run",
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0:tool:exec-4a0256fb-896e-40ea-999f-ec0167d930ce:group",
+            "kind": "tool-group",
+            "label": "Ran a command, ran a search",
+            "seq": 1,
+            "status": "done",
+          },
+          {
+            "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0:message:assistant:provider:"msg_00097ce5e2ed0608016b0c6b485ea887d2af5db6a91d57800b"",
+            "kind": "message",
+            "role": "assistant",
+            "seq": 3,
+            "text": "The case-sensitive search found 239 occurrences of \`stopReason\` across 33 files, including tests, fixtures, and snapshots. The ACP runtime records the prompt’s stop reason, uses it to distinguish completed and cancelled turns, and exposes it as \`lastStopReason\`. The Claude adapter uses \`end_turn\` to mark subagents completed, and the chat composer provides a helper for turning stop reasons into user-facing notices.",
+          },
+        ],
+        "seq": 0,
+      },
+    ],
+    "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567",
+  },
+]
+`;
+
 exports[`Codex ACP fixture parsing > title 1`] = `"Emdash overview"`;
 
 exports[`Codex ACP fixture parsing > transcript 1`] = `

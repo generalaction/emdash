@@ -29,6 +29,17 @@ export interface SessionRouteTarget {
     params: CreateTerminalRequest
   ): Promise<CreateTerminalResponse>;
   /**
+   * An update on child session `childSessionId` of `conversationId`: the child's own
+   * transcript, never the parent's. `params.sessionId` is the child's id.
+   */
+  onChildSessionUpdate(
+    conversationId: string,
+    childSessionId: string,
+    connection: AcpConnectionContext,
+    params: SessionNotification,
+    event: NormalizedEvent
+  ): void;
+  /**
    * A Stop covers `childSessionId`: its current run was started by a call the parent had
    * reported when the Stop was pressed, but the run only became known afterwards. The
    * router has already claimed the child's cancel.
@@ -64,21 +75,11 @@ interface ChildSessionRoute {
    * or route removal.
    */
   claim: { token: number; mark: number } | null;
-  /** Child tool events held while the conversation loads and the launch is unknown. */
-  held: { connection: AcpConnectionContext; params: SessionNotification; event: NormalizedEvent }[];
-  /**
-   * The parent's Agent call that launched the child: the id of the first message the parent
-   * sent the child, or the launch result that names it. Every forwarded child tool event
-   * nests under it.
-   */
-  launchCallId: string | null;
   /**
    * The parent call behind the child's current run: the launch, or the call that resumed it.
    * Null while the current run is not linked yet.
    */
   runCallId: string | null;
-  /** Calls the child reported itself, so deeper nesting inside the child is kept. Bounded. */
-  readonly ownCalls: Set<string>;
 }
 
 /** Per conversation on one process owner: numbered parent calls and the latest Stop mark. */
@@ -92,24 +93,13 @@ interface ConversationCalls {
   readonly launchByChild: Map<string, string>;
 }
 
-/**
- * Child-session updates that are folded into the parent conversation: the child's tool
- * calls, nested under the Agent call that launched the child. Everything else a child
- * session sends (its messages, config, usage, commands) belongs to the child and must not
- * reach the parent's transcript or turn state.
- */
-const CHILD_UPDATE_KINDS: ReadonlySet<string> = new Set(['tool_call', 'tool_call_update']);
 const CANCELLED_PERMISSION: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } };
 /** Parent calls numbered per conversation; the oldest number is dropped beyond this. */
 const CALL_NUMBER_LIMIT = 4096;
-/** Own calls remembered per child for deeper nesting; the oldest is dropped beyond this. */
-const CHILD_CALL_LIMIT = 512;
 /** Launch results remembered per conversation for children not announced yet. */
 const LAUNCH_RESULT_LIMIT = 256;
 /** Child ids of torn-down conversations remembered; the oldest entry is dropped beyond this. */
 const RETIRED_CHILD_LIMIT = 1024;
-/** Child tool events held per child while a load replays it before its link. */
-const HELD_EVENT_LIMIT = 256;
 
 type Resolved =
   | { kind: 'child'; childSessionId: string; route: ChildSessionRoute }
@@ -260,16 +250,6 @@ export class SessionRouter implements InboundRouter {
       if (this.loadingConversationByOwner.get(processOwner) === conversationId) {
         this.loadingConversationByOwner.delete(processOwner);
       }
-      // The replay is over: events still waiting for a link never get one.
-      for (const [childSessionId, route] of this.childRoutes.get(processOwner) ?? []) {
-        if (route.conversationId !== conversationId || route.held.length === 0) continue;
-        this.logger.warn('SessionManager: dropped child updates held for a link that never came', {
-          processOwner,
-          childSessionId,
-          count: route.held.length,
-        });
-        route.held = [];
-      }
     };
   }
 
@@ -359,101 +339,23 @@ export class SessionRouter implements InboundRouter {
   ): void {
     const { route, childSessionId } = resolved;
     const update = params.update;
-    if (update.sessionUpdate === 'session_message') {
-      // The parent's message to the child starts a run; its id is the call that did it.
-      if (update.senderSessionId === route.parentSessionId && update.messageId) {
-        this.linkRun(processOwner, childSessionId, route, update.messageId, connection);
-      }
-      return;
-    }
-    if (!CHILD_UPDATE_KINDS.has(update.sessionUpdate)) return;
+    // The parent's message to the child starts a run; its id is the call that did it.
     if (
-      route.launchCallId === null &&
-      this.loadingConversationByOwner.get(processOwner) === route.conversationId
+      update.sessionUpdate === 'session_message' &&
+      update.senderSessionId === route.parentSessionId &&
+      update.messageId
     ) {
-      // A replay can send a child's tool calls before the message that links it (a child
-      // transcript with no leading text): hold them until the link, or the end of the load.
-      if (route.held.length < HELD_EVENT_LIMIT) route.held.push({ connection, params, event });
-      else
-        this.logger.warn('SessionManager: dropped child update beyond the held limit', {
-          processOwner,
-          childSessionId,
-        });
-      return;
+      this.linkRun(processOwner, childSessionId, route, update.messageId, connection);
     }
-    this.forwardChildEvent(processOwner, childSessionId, route, connection, params, event);
-  }
-
-  private forwardChildEvent(
-    processOwner: string,
-    childSessionId: string,
-    route: ChildSessionRoute,
-    connection: AcpConnectionContext,
-    params: SessionNotification,
-    event: NormalizedEvent
-  ): void {
-    const nested = this.nestChildEvent(processOwner, route, event);
-    if (!nested) {
-      if (event.kind === 'ignored') return;
-      this.logger.warn('SessionManager: dropped child session update', {
-        processOwner,
-        childSessionId,
-        kind: event.kind,
-        launchCallId: route.launchCallId,
-      });
-      return;
-    }
-    // Deliver under the parent's session id: the conversation must never adopt the
-    // child's id as its own provider session.
-    this.target.onSessionUpdate(
+    // A child announces its own children on its session.
+    this.bindAnnouncedChild(processOwner, params, route.conversationId, connection);
+    this.target.onChildSessionUpdate(
       route.conversationId,
+      childSessionId,
       connection,
-      { ...params, sessionId: route.parentSessionId },
-      nested
+      params,
+      event
     );
-  }
-
-  /**
-   * Attaches a child tool event under the child's launching Agent call. A parent the event
-   * names is kept only when it is one of the child's own calls (deeper nesting); otherwise
-   * the launching call is the parent. So a forwarded child event always has a parent. A
-   * child's own Agent calls are dropped: their state reaches only the child. An event is
-   * dropped while the launching call is unknown, or when its id is a call the parent or
-   * another child of this conversation reported.
-   */
-  private nestChildEvent(
-    processOwner: string,
-    route: ChildSessionRoute,
-    event: NormalizedEvent
-  ): NormalizedEvent | null {
-    if (!isToolEvent(event) || event.kind === 'subagent') return null;
-    if (route.launchCallId === null) return null;
-    const calls = this.calls.get(processOwner)?.get(route.conversationId);
-    if (calls?.numbers.has(event.toolCallId)) return null;
-    if (this.ownedByOtherChild(processOwner, route, event.toolCallId)) return null;
-    const parentToolCallId =
-      event.parentToolCallId !== null && route.ownCalls.has(event.parentToolCallId)
-        ? event.parentToolCallId
-        : route.launchCallId;
-    addBounded(route.ownCalls, event.toolCallId, CHILD_CALL_LIMIT);
-    return { ...event, parentToolCallId };
-  }
-
-  private ownedByOtherChild(
-    processOwner: string,
-    route: ChildSessionRoute,
-    toolCallId: string
-  ): boolean {
-    for (const other of this.childRoutes.get(processOwner)?.values() ?? []) {
-      if (
-        other !== route &&
-        other.conversationId === route.conversationId &&
-        other.ownCalls.has(toolCallId)
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**
@@ -469,43 +371,15 @@ export class SessionRouter implements InboundRouter {
     callId: string,
     connection: AcpConnectionContext
   ): void {
-    const firstLink = route.launchCallId === null;
-    route.launchCallId ??= callId;
     if (route.runCallId === callId) return;
     route.runCallId = callId;
     route.runEnded = false;
     if (route.claim) {
       const run = this.calls.get(processOwner)?.get(route.conversationId)?.numbers.get(callId);
-      if (run === undefined || run <= route.claim.mark) {
-        this.releaseHeld(processOwner, childSessionId, route, firstLink);
-        return;
-      }
+      if (run === undefined || run <= route.claim.mark) return;
       route.claim = null;
     }
     this.cancelIfCovered(processOwner, childSessionId, route, connection);
-    this.releaseHeld(processOwner, childSessionId, route, firstLink);
-  }
-
-  /** Forwards the events held for this child's link, in order. */
-  private releaseHeld(
-    processOwner: string,
-    childSessionId: string,
-    route: ChildSessionRoute,
-    firstLink: boolean
-  ): void {
-    if (!firstLink || route.held.length === 0) return;
-    const held = route.held;
-    route.held = [];
-    for (const entry of held) {
-      this.forwardChildEvent(
-        processOwner,
-        childSessionId,
-        route,
-        entry.connection,
-        entry.params,
-        entry.event
-      );
-    }
   }
 
   /**
@@ -603,10 +477,7 @@ export class SessionRouter implements InboundRouter {
       active: state !== 'idle',
       runEnded: state === 'idle',
       claim: null,
-      held: [],
-      launchCallId: null,
       runCallId: null,
-      ownCalls: new Set(),
     };
     byChild.set(childSessionId, route);
     // The launch result that names this child may have come first.
@@ -678,15 +549,6 @@ export class SessionRouter implements InboundRouter {
       if (byChild.has(sessionId)) return true;
     }
     return false;
-  }
-}
-
-function addBounded(set: Set<string>, value: string, limit: number): void {
-  set.delete(value);
-  set.add(value);
-  if (set.size > limit) {
-    const oldest = set.values().next().value;
-    if (oldest !== undefined) set.delete(oldest);
   }
 }
 

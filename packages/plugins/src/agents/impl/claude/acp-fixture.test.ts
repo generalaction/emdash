@@ -12,7 +12,11 @@ import {
   transcriptTurnSchema,
 } from '@emdash/core/runtimes/acp/api';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { driveParser, loadFixture } from '../../../../tooling/fixtures/acp/drive-parser';
+import {
+  driveParser,
+  driveSubagents,
+  loadFixture,
+} from '../../../../tooling/fixtures/acp/drive-parser';
 import { enrichClaudeUpdate } from './acp-transform';
 
 const fixture = loadFixture(new URL('./fixtures/acp-transcript.json', import.meta.url));
@@ -31,6 +35,21 @@ afterAll(() => {
 });
 
 describe('Claude ACP fixture parsing', () => {
+  it('subagents', () => {
+    const subagents = driveSubagents(fixture, { enrich: enrichClaudeUpdate });
+    const announced = createParser()
+      .history.flatMap((turn) => turn.items)
+      .filter((item) => item.kind === 'subagent-session')
+      .map((item) => item.sessionId);
+    expect(subagents.map((subagent) => subagent.sessionId)).toEqual(announced);
+    for (const subagent of subagents) {
+      const turns = [...subagent.committed, ...(subagent.active ? [subagent.active] : [])];
+      for (const turn of turns) transcriptTurnSchema.parse(turn);
+      expect(turns.flatMap((turn) => turn.items).length).toBeGreaterThan(0);
+    }
+    expect(subagents).toMatchSnapshot();
+  });
+
   it('transcript', () => {
     const parser = createParser();
     expect({ committed: parser.history, active: parser.activeTurn }).toMatchSnapshot();
