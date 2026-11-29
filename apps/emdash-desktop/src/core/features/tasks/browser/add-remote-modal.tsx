@@ -44,7 +44,15 @@ type Tab = 'create' | 'link';
 
 function toErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === 'string' && error.length > 0) return error;
-  if (error instanceof Error && error.message.length > 0) return error.message;
+  if (
+    error &&
+    typeof error === 'object' &&
+    'message' in error &&
+    typeof error.message === 'string' &&
+    error.message.length > 0
+  ) {
+    return error.message;
+  }
   return fallback;
 }
 

@@ -96,8 +96,11 @@ export class RepositoryResource {
       this.commands.addRemote(context.input.name, context.input.url)
     );
     if (result.success) {
-      this.invalidate('remotes');
       this.invalidate('refs');
+      await context.observed(
+        'remotes',
+        this.states.remotes.refresh({ mutationIds: [context.mutationId] })
+      );
     }
     return result;
   }

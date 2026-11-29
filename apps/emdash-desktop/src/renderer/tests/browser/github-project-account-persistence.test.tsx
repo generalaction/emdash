@@ -308,6 +308,23 @@ describe('project account persistence in GitHub actions', () => {
     });
   });
 
+  it('shows the Git error when fetching a linked remote fails', async () => {
+    repository.fetchRemote.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'auth_required', message: 'Authentication required' },
+    });
+    await render('remote');
+    await act(async () => button('Link Existing').click());
+    await act(async () => page.getByRole('textbox', { name: 'Remote URL' }).fill(repositoryUrl));
+    await act(async () => button('Link & Publish').click());
+
+    expect(repository.addRemote).toHaveBeenCalledExactlyOnceWith('origin', repositoryUrl);
+    expect(repository.fetchRemote).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(document.body.textContent).toContain('Authentication required');
+    expect(checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect(controller.complete).not.toHaveBeenCalled();
+  });
+
   it('creates a GitLab remote with the selected account and nested group', async () => {
     mocks.createGitlabRepository.mockResolvedValueOnce({
       success: true,
