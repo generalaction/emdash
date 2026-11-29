@@ -411,7 +411,7 @@
     "db:generate:workspace-registry": "drizzle-kit generate --config drizzle-workspace-registry.config.ts && tsx scripts/bundle-drizzle-migrations.ts src/runtimes/workspace-registry/node/persistence/migrations"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^1.1.0",
+    "@agentclientprotocol/sdk": "^1.9.0",
     "@emdash/shared": "workspace:*",
     "@emdash/wire": "workspace:*",
     "@parcel/watcher": "^2.5.6",
