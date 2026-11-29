@@ -42,6 +42,8 @@ import type { GitCheckoutStore } from '../../../browser/stores/git-checkout-stor
  * per PR let both read their own without evicting each other.
  */
 const MAX_FILE_LISTS_PER_PR = 2;
+/** Backstop across PRs; entries for PRs the task no longer shows are also disposed. */
+const MAX_FILE_LISTS = 8;
 /** Bounds the record of attempted network fetches (one per PR url and commit ids). */
 const MAX_FALLBACK_RECORDS = 64;
 
@@ -83,6 +85,27 @@ export class PrStore {
       _prFiles: false,
       _prFilesFallbacks: false,
     });
+    // Unobserved file lists stop polling but their ref-event reaction stays live, so
+    // drop the lists of PRs the task no longer shows. Skipped while the association
+    // is still unknown, and only when the set of PR urls changes.
+    this._scope.add(
+      reaction(
+        () =>
+          this.associationStore.state.kind === 'unknown'
+            ? null
+            : this.pullRequests.map((pr) => pr.url).sort(),
+        (urls) => {
+          if (urls === null) return;
+          const shown = new Set(urls);
+          for (const [key, entry] of this._prFiles) {
+            if (shown.has(entry.url)) continue;
+            entry.resource.dispose();
+            this._prFiles.delete(key);
+          }
+        },
+        { equals: comparer.structural }
+      )
+    );
   }
 
   bindDetails(interest: () => { visible: boolean; comments: boolean }): void {
@@ -209,8 +232,14 @@ export class PrStore {
       return existing.resource;
     }
     const sameUrl = [...this._prFiles].filter(([, entry]) => entry.url === pr.url);
-    for (const [staleKey, stale] of sameUrl.slice(0, sameUrl.length - MAX_FILE_LISTS_PER_PR + 1)) {
-      stale.resource.dispose();
+    // Make room for the new entry: the oldest beyond each bound, least recently used first.
+    const overflow = (count: number, max: number) => Math.max(0, count - max + 1);
+    const stale = new Map([
+      ...sameUrl.slice(0, overflow(sameUrl.length, MAX_FILE_LISTS_PER_PR)),
+      ...[...this._prFiles].slice(0, overflow(this._prFiles.size, MAX_FILE_LISTS)),
+    ]);
+    for (const [staleKey, entry] of stale) {
+      entry.resource.dispose();
       this._prFiles.delete(staleKey);
     }
     const resource = new Resource<GitChange[]>(
@@ -243,8 +272,11 @@ export class PrStore {
   /** Allow one more network fetch for a PR whose files could not be loaded, and reload. */
   retryFiles(pr: PullRequest): void {
     const key = prFilesKey(pr);
+    const entry = this._prFiles.get(key);
+    // A retry while one is running would queue a second full network fetch.
+    if (!entry || entry.resource.loading) return;
     this._prFilesFallbacks.delete(key);
-    this._prFiles.get(key)?.resource.invalidate();
+    entry.resource.invalidate();
   }
 
   async mergePr(id: string, options: PullRequestMergeOptions): Promise<MergeResult> {

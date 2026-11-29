@@ -499,6 +499,109 @@ describe('PrStore missing review commits', () => {
     }
   });
 
+  it('ignores a retry while the previous retry is still loading', async () => {
+    const h = harness();
+    let settleRetry: (result: typeof unreachable) => void = () => {};
+    h.gitRepository.fetchRemote.mockImplementation(async (_account, options) => {
+      if (!options?.refspec) return { success: true, data: undefined };
+      if (prRefFetches(h).length === 2) {
+        return new Promise((resolve) => {
+          settleRetry = resolve;
+        });
+      }
+      return unreachable;
+    });
+    mocks.sourceClient.mockResolvedValue({
+      checkout: { getChangedFiles: vi.fn().mockResolvedValue(missing) },
+    });
+    const pr = missingHeadPr(h);
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    expect(prRefFetches(h)).toHaveLength(1);
+
+    h.store.retryFiles(pr);
+    await vi.waitFor(() => expect(prRefFetches(h)).toHaveLength(2));
+    // A second click lands while the first retry's network fetch is still running.
+    h.store.retryFiles(pr);
+    settleRetry(unreachable);
+    await vi.waitFor(() => expect(resource.loading).toBe(false));
+    await resource.load();
+    expect(prRefFetches(h)).toHaveLength(2);
+    expect(resource.error).toMatch(/^Could not fetch the pull request: /);
+  });
+
+  function otherPr(h: ReturnType<typeof harness>, number: number): PullRequest {
+    return {
+      ...missingHeadPr(h),
+      identifier: `#${number}`,
+      url: `https://github.com/example/repo/pull/${number}`,
+    } as PullRequest;
+  }
+
+  async function refEvent(h: ReturnType<typeof harness>, oid: string) {
+    runInAction(() => {
+      h.refs.branches = [{ oid }];
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+
+  it('disposes file lists for a PR the task no longer shows', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    vi.useFakeTimers();
+    try {
+      const first = missingHeadPr(h);
+      await h.store.getFiles(first).load();
+
+      const second = otherPr(h, 43);
+      h.association.setAssociation([second], { kind: 'unknown' });
+      await h.store.getFiles(second).load();
+      const loads = getChangedFiles.mock.calls.length;
+
+      await refEvent(h, 'moved');
+      expect(getChangedFiles).toHaveBeenCalledTimes(loads + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the same file list when the PR list refreshes with the same PRs', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const pr = missingHeadPr(h);
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    const loads = getChangedFiles.mock.calls.length;
+
+    h.association.setAssociation([{ ...h.pr }], { kind: 'unknown' });
+    expect(h.store.getFiles(pr)).toBe(resource);
+    expect(resource.data).toEqual(files);
+    expect(getChangedFiles).toHaveBeenCalledTimes(loads);
+  });
+
+  it('caps the file lists kept across PRs', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const prs = Array.from({ length: 12 }, (_, index) => otherPr(h, 100 + index));
+    h.association.setAssociation(prs, { kind: 'unknown' });
+    vi.useFakeTimers();
+    try {
+      for (const pr of prs) await h.store.getFiles(pr).load();
+      const loads = getChangedFiles.mock.calls.length;
+
+      await refEvent(h, 'moved');
+      expect(getChangedFiles).toHaveBeenCalledTimes(loads + 8);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not fetch a request ref when the diff is already available', async () => {
     const h = harness();
     const files = [{ path: 'review.txt', status: 'modified' }];
