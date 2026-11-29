@@ -104,25 +104,39 @@ export function formatIssueProviderId(id: string): string {
     .join(' ');
 }
 
+/**
+ * Issue text reaches agents inside XML-like wrappers: `<issue_context>` blocks for mentions and the
+ * `<emdash-hidden-context>` marker around ACP hidden context. Every field here comes from the issue
+ * tracker, so each `<` is written as `&lt;`: no title, body, comment or other field can then open
+ * or close any element, whatever its name, case or spacing. Text such as `a < b`, `List<String>`
+ * or an HTML snippet still reads naturally as `a &lt; b`, `List&lt;String>`.
+ *
+ * This only protects the framing. The issue text is still given to the agent as content.
+ */
+export function escapeUntrustedContextText(value: string): string {
+  return value.replace(/</g, '&lt;');
+}
+
 export function buildIssueContextText(issue: LinkedIssue): string {
-  const normalize = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
+  const field = (s: string) => escapeUntrustedContextText(s);
+  const normalize = (s: string) => field(s.replace(/[\r\n]+/g, ' ').trim());
 
   const parts: string[] = [
     `Provider: ${formatIssueProviderId(issue.provider)}`,
-    `Identifier: ${issue.identifier}`,
-    `Title: ${issue.title}`,
-    `URL: ${issue.url}`,
+    `Identifier: ${field(issue.identifier)}`,
+    `Title: ${field(issue.title)}`,
+    `URL: ${field(issue.url)}`,
   ];
 
   if (issue.description) parts.push(`Description: ${normalize(issue.description)}`);
-  if (issue.status) parts.push(`Status: ${issue.status}`);
-  if (issue.assignees?.length) parts.push(`Assignees: ${issue.assignees.join(', ')}`);
-  if (issue.project) parts.push(`Project: ${issue.project}`);
+  if (issue.status) parts.push(`Status: ${field(issue.status)}`);
+  if (issue.assignees?.length) parts.push(`Assignees: ${field(issue.assignees.join(', '))}`);
+  if (issue.project) parts.push(`Project: ${field(issue.project)}`);
 
   let text = parts.join('. ');
 
   if (issue.context) {
-    text += `\nContext:\n${issue.context}`;
+    text += `\nContext:\n${field(issue.context)}`;
   }
 
   return text;

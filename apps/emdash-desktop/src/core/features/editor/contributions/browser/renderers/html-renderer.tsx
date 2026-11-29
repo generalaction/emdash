@@ -9,6 +9,7 @@ import { readImageFile } from '@core/features/files/api/browser/file-content';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
+import { escapeInlineCodeText } from './inline-code-text';
 
 interface HtmlRendererProps {
   tab: FileTabResource;
@@ -191,7 +192,7 @@ async function processHtmlForPreview(
       const css = await fetchText(resolved);
       if (css == null) return;
       const style = doc.createElement('style');
-      style.textContent = escapeStyleText(
+      style.textContent = escapeInlineCodeText(
         await inlineCssUrls(css, resolved, workspacePath, fetchImage)
       );
       el.replaceWith(style);
@@ -214,7 +215,7 @@ async function processHtmlForPreview(
         if (attr.name === 'src') continue;
         script.setAttribute(attr.name, attr.value);
       }
-      script.textContent = escapeScriptText(js);
+      script.textContent = escapeInlineCodeText(js);
       el.replaceWith(script);
     }),
     // <img src="...">, <picture><source src="..."> → data URL.
@@ -238,14 +239,6 @@ async function processHtmlForPreview(
   (doc.body ?? doc.documentElement).appendChild(interceptor);
 
   return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
-}
-
-function escapeScriptText(js: string): string {
-  return js.replace(/<\/script>/gi, '<\\/script>');
-}
-
-function escapeStyleText(css: string): string {
-  return css.replace(/<\/style>/gi, '<\\/style>');
 }
 
 async function inlineCssUrls(
