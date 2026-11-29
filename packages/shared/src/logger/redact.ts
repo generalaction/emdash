@@ -259,6 +259,25 @@ const SECRET_PATTERNS: Redaction[] = [
     ),
     '$1$2[REDACTED]',
   ],
+  // Percent-encoded forms, as in a logged URL: `Authorization%3A%20Digest%20…` and
+  // `access_token%3D…`, where a name may also follow an escape such as `%3F` or `%26`. They fire
+  // only after a secret name and an encoded `:` or `=`, so ordinary encoded URLs are left alone.
+  // A header value runs to an encoded or raw `&`, line break, quote, or whitespace; a key/value
+  // value also stops at an encoded space, comma, or quote.
+  [
+    new RegExp(
+      String.raw`(?:\b|(?<=%[0-9A-F]{2}))(${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})(%3A(?:%20|\+)*)(?:[^\s&#"'\\%]|%(?!26|0A|0D)[0-9A-F]{2})+`,
+      'gi'
+    ),
+    '$1$2[REDACTED]',
+  ],
+  [
+    new RegExp(
+      String.raw`(?:\b|(?<=%[0-9A-F]{2}))(${SECRET_KEY_NAMES})(%3[AD](?:%20|\+)*)(?:(?:basic|bearer|token)(?:%20|\+)+)?(?:[^\s&#"'\\%+,]|%(?!26|0A|0D|20|2C|22|27)[0-9A-F]{2})+`,
+      'gi'
+    ),
+    '$1$2[REDACTED]',
+  ],
   // PEM blocks (private keys)
   redactPemBlocks,
   // Known token prefixes — order matters: vendor-specific before generic.

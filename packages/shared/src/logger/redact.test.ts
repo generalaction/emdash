@@ -372,6 +372,42 @@ describe('credential header arrays and name/value pairs', () => {
   });
 });
 
+describe('percent-encoded credentials', () => {
+  it.each([
+    [
+      'GET /?q=Authorization%3A%20Digest%20username%3D%22a%22%2C%20response%3D%22PCT_SECRET%22&page=2',
+      'GET /?q=Authorization%3A%20[REDACTED]&page=2',
+    ],
+    ['GET /cb?access_token%3DPCT_TOKEN%26x%3D1', 'GET /cb?access_token%3D[REDACTED]%26x%3D1'],
+    [
+      'GET /cb?next=%2Fhome%3Fpassword%3DPCT_PASS%26tab%3D1',
+      'GET /cb?next=%2Fhome%3Fpassword%3D[REDACTED]%26tab%3D1',
+    ],
+    [
+      'GET /cb?h=X-GitHub-Token%3A+SharedKey+PCT_VENDOR&ok=1',
+      'GET /cb?h=X-GitHub-Token%3A+[REDACTED]&ok=1',
+    ],
+    [
+      'GET /cb?h=proxy-authorization%3a%20NTLM%20PCT_NTLM',
+      'GET /cb?h=proxy-authorization%3a%20[REDACTED]',
+    ],
+  ])('redacts %s', (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+    expect(JSON.parse(redactAll(JSON.stringify({ msg: input })))).toEqual({ msg: expected });
+  });
+
+  it('leaves ordinary percent-encoded URLs alone', () => {
+    for (const url of [
+      'GET /search?q=reset%20password%20help&lang=en',
+      'GET /a%3Ab%3Dc?x=%E2%9C%93',
+      'GET /docs/authorization%20guide.html',
+      'GET /?redirect=https%3A%2F%2Fexample.invalid%2Ftoken-info',
+    ]) {
+      expect(redactSecrets(url)).toBe(url);
+    }
+  });
+});
+
 describe('redactPii', () => {
   it('redacts email addresses', () => {
     expect(redactPii('person@example.com')).toContain('[REDACTED_EMAIL]');
@@ -513,6 +549,9 @@ describe('redaction time on adversarial input', () => {
     ['repeated escaped quoted keys', '\\"authorization\\":\\"'],
     ['MAC- and IP-like runs', '0a:1.'],
     ['folded auth parameter lines', 'Authorization: x\n  a=b,'],
+    ['repeated encoded headers', 'Authorization%3A%20'],
+    ['repeated encoded keys', '%3Ftoken%3D'],
+    ['encoded escapes', '%3F%3F%3Fa'],
     ['repeated value keys', '"value":"a",'],
     ['repeated name/value pairs', '{"name":"Authorization","value":'],
     ['an unterminated credential array', '"a",', '"authorization":['],
