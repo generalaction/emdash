@@ -244,6 +244,12 @@ function jsonCredentialShapes(): Redaction[] {
   });
 }
 
+/** `[REDACTED]` in the same quotes as `value`: `"…"`, `\"…\"`, or `'…'`. */
+function quotedRedaction(value: string): string {
+  const quote = value.startsWith('\\') ? '\\"' : value[0];
+  return `${quote}[REDACTED]${quote}`;
+}
+
 /**
  * A vendor token found by its prefix, with the same matches as `\bPREFIX…`. That bare form starts a
  * match at every prefix inside a dashed run (`sk-sk-sk-…`) and rescans the run from each one, which
@@ -263,21 +269,16 @@ const SECRET_PATTERNS: Redaction[] = [
   // The scheme is bounded so a long dotted or dashed run is not rescanned from every position; a
   // longer run keeps its leading characters and still has its credentials redacted.
   [/([a-z0-9+.-]{1,32}:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
-  // JSON-quoted key/value: "key":"value", with escapes inside the value.
+  // JSON-quoted key/value: "key":"value" or \"key\":\"value\", with escapes inside the value and
+  // raw or serialized whitespace, line breaks included, around the colon (pretty-printed JSON). The
+  // value's quoting level is matched independently of the key's, as main did.
   [
     new RegExp(
-      String.raw`"(${QUOTED_SECRET_KEY_NAMES})"([ \t]*:[ \t]*)"(?:[^"\\\r\n]|\\.)*"`,
+      String.raw`(\\?")(${QUOTED_SECRET_KEY_NAMES})\1(${JSON_SPACE}:${JSON_SPACE})(${JSON_LEVELS[0].string}|${JSON_LEVELS[1].string})`,
       'gi'
     ),
-    '"$1"$2"[REDACTED]"',
-  ],
-  // The same, one serialization level deeper: \"key\":\"value\" inside a JSON string.
-  [
-    new RegExp(
-      String.raw`\\"(${QUOTED_SECRET_KEY_NAMES})\\"([ \t]*:[ \t]*)\\"(?:\\\\(?:\\.|[^"\\])|\\[^"\\]|[^"\\\r\n])*\\"`,
-      'gi'
-    ),
-    (_match, keyName: string, separator: string) => `\\"${keyName}\\"${separator}\\"[REDACTED]\\"`,
+    (_match: string, quote: string, keyName: string, separator: string, value: string) =>
+      `${quote}${keyName}${quote}${separator}${quotedRedaction(value)}`,
   ],
   // Credential headers as arrays of values or HAR-style name/value pairs.
   ...jsonCredentialShapes(),
@@ -288,6 +289,16 @@ const SECRET_PATTERNS: Redaction[] = [
   credentialHeader("(?<!')", CREDENTIAL_HEADER_NAMES),
   // Credential header families by suffix, in header position: the whole value, like Authorization.
   credentialHeader(HEADER_POSITION, CREDENTIAL_HEADER_FAMILY),
+  // An unquoted key with a quoted value (`password: "…"`, `token=\n  '…'`): the quotes bound the
+  // value, so it may follow a line break without swallowing the next line's text.
+  [
+    new RegExp(
+      String.raw`\b(${SECRET_KEY_NAMES})(${JSON_SPACE}[:=]${JSON_SPACE})(${JSON_LEVELS[0].string}|${JSON_LEVELS[1].string}|'[^'\\\r\n]*')`,
+      'gi'
+    ),
+    (_match: string, keyName: string, separator: string, value: string) =>
+      `${keyName}${separator}${quotedRedaction(value)}`,
+  ],
   // Unquoted key=value or key: value. An auth scheme word before the value is skipped so the
   // credential itself is redacted; nothing here crosses a line break.
   [

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { redactAll, redactPii, redactSecrets } from './redact';
+import { LAYOUT_SECRET, layoutCases } from './redact-layout-cases';
 
 // Shaped like a GitHub token without being one.
 const GITHUB_TOKEN = `ghp_${'a'.repeat(36)}`;
@@ -555,6 +556,74 @@ describe('anchored token, email, and URL patterns', () => {
   });
 });
 
+describe('key/value layouts redacted on main', () => {
+  // Generated, not hand-written: redact.main-layout-corpus.json records, as a bitset over
+  // layoutCases(), which inputs origin/main's redactSecrets redacts.
+  const corpus = JSON.parse(
+    readFileSync(new URL('./redact.main-layout-corpus.json', import.meta.url), 'utf8')
+  ) as { total: number; mainRedacts: number; bitset: string };
+  const bits = Buffer.from(corpus.bitset, 'base64');
+  const cases = [...layoutCases()];
+  const redactedOnMain = cases.filter((c) => (bits[c.index >> 3] >> (c.index & 7)) & 1);
+
+  // The one intentional difference: main let an unquoted value (with or without a scheme word)
+  // start on the line after its key or separator, which redacted the next line's first word in
+  // ordinary text. A quoted value may still follow a line break.
+  const unquotedAcrossLineBreak = (c: (typeof cases)[number]) =>
+    ['unquoted', 'bearer', 'basic'].includes(c.value) &&
+    (c.before.includes('\n') || c.after.includes('\n'));
+
+  it('enumerates the generated corpus', () => {
+    expect(cases).toHaveLength(corpus.total);
+    expect(redactedOnMain).toHaveLength(corpus.mainRedacts);
+    expect(corpus.mainRedacts).toBeGreaterThan(9000);
+  });
+
+  it('still redacts every layout main redacts, except an unquoted value across a line break', () => {
+    const leaks = redactedOnMain
+      .filter((c) => !unquotedAcrossLineBreak(c))
+      .filter((c) => redactSecrets(c.input).includes(LAYOUT_SECRET))
+      .map((c) => c.input);
+
+    expect(leaks).toEqual([]);
+  });
+
+  it('keeps the excluded layouts limited to bare or single-quoted keys', () => {
+    const excluded = redactedOnMain.filter(unquotedAcrossLineBreak);
+    expect(excluded.length).toBeGreaterThan(0);
+    expect(new Set(excluded.map((c) => c.keyQuote))).toEqual(new Set(['bare']));
+  });
+});
+
+describe('quoted values after line breaks', () => {
+  it.each([
+    ['{"password":\n"FAKE_PASSWORD"}', '{"password":\n"[REDACTED]"}'],
+    ['{\r\n  "token" :\r\n    "FAKE_PASSWORD"\r\n}', '{\r\n  "token" :\r\n    "[REDACTED]"\r\n}'],
+    [
+      '{\n  "client_secret"\n  :\n  "FAKE_PASSWORD",\n  "x": 1\n}',
+      '{\n  "client_secret"\n  :\n  "[REDACTED]",\n  "x": 1\n}',
+    ],
+    [
+      'config:\n  password: "FAKE_PASSWORD"\n  other: x',
+      'config:\n  password: "[REDACTED]"\n  other: x',
+    ],
+    ["token=\n  'FAKE_PASSWORD'", "token=\n  '[REDACTED]'"],
+  ])('redacts %j', (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+    expect(JSON.parse(redactAll(JSON.stringify({ msg: input })))).toEqual({ msg: expected });
+  });
+
+  it('redacts a quoted value at a different escape level from its key, as main did', () => {
+    expect(redactSecrets('"password":\\"FAKE_PASSWORD\\"')).toBe('"password":\\"[REDACTED]\\"');
+    expect(redactSecrets('\\"password\\": "FAKE_PASSWORD"')).toBe('\\"password\\": "[REDACTED]"');
+  });
+
+  it('still does not let an unquoted value start on the next line', () => {
+    expect(redactSecrets('token:\nnext line')).toBe('token:\nnext line');
+    expect(redactSecrets('password =\n  hunter')).toBe('password =\n  hunter');
+  });
+});
+
 describe('redaction time on adversarial input', () => {
   // A ~1 MB log line. Linear scans finish in milliseconds; a quadratic one takes minutes.
   const SIZE = 1_000_000;
@@ -620,6 +689,11 @@ describe('redaction time on adversarial input', () => {
     ['a folded comma followed by spaces and text', ' ', 'Authorization: x\n  a=b,', 'x y'],
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
+    ['quoted keys followed by line breaks', '\n', '"password":', 'x'],
+    ['quoted keys followed by serialized line breaks', '\\n', '"password":', 'x'],
+    ['repeated quoted keys across line breaks', '"token"\n:\n'],
+    ['bare keys followed by line breaks', '\n', 'password:', 'x'],
+    ['repeated bare keys across line breaks', 'token=\n'],
     ['repeated escaped quotes in a header value', '\\"', 'Authorization: Digest a="'],
     ['repeated backslash runs before quotes', '\\\\\\"x', 'Authorization: Digest a="'],
     ['repeated unbalanced quotes', '"a', 'Authorization: '],
