@@ -1149,6 +1149,7 @@ type RuntimeInternals = {
   generations: Map<string, unknown>;
   unexpectedRespawns: Map<string, unknown>;
   evictions: Map<string, unknown>;
+  stopTeardowns: Map<string, unknown>;
   queuedLaunches: Map<string, unknown>;
   promptSpills: Map<string, unknown>;
   registry: { get(key: string): unknown };
@@ -1430,6 +1431,7 @@ function leakContainers(runtime: TuiAgentsRuntime): LeakCheckContainer[] {
     mapContainer('generations', internals.generations),
     mapContainer('unexpectedRespawns', internals.unexpectedRespawns),
     mapContainer('evictions', internals.evictions),
+    mapContainer('stopTeardowns', internals.stopTeardowns),
     mapContainer('queuedLaunches', internals.queuedLaunches),
     mapContainer('promptSpills', internals.promptSpills),
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },

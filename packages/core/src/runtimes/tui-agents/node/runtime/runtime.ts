@@ -102,6 +102,8 @@ export class TuiAgentsRuntime {
   private readonly generations = new Map<string, number>();
   /** Evictions still running their steps, by key. */
   private readonly evictions = new Map<string, Promise<void>>();
+  /** tmux kills started by `stopSession` that have not finished, by key. */
+  private readonly stopTeardowns = new Map<string, Promise<void>>();
   /** Keys whose launch has claimed a generation and not yet finished. */
   private readonly launching = new Set<string>();
   /** Starts and resumes waiting for the key's launch mutex. */
@@ -337,8 +339,10 @@ export class TuiAgentsRuntime {
       const active = this.sessions.get(input.conversationId);
       if (active?.pty) return ok({ outcome: 'attached' });
 
-      // Claim before the first await so an eviction from here on cancels this start.
+      // Claim before the first await so an eviction from here on cancels this start, and
+      // record the input now so an idle sweep never judges a start the user just asked for.
       const generation = this.claimGeneration(input.conversationId);
+      this.lifecycle.recordInput(input.conversationId);
       const preparedInput = await this.preparePromptInput(input, generation);
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
@@ -349,7 +353,6 @@ export class TuiAgentsRuntime {
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
       }
-      this.lifecycle.recordInput(input.conversationId);
       this.unexpectedRespawns.delete(input.conversationId);
 
       const result = await this.spawnInto(
@@ -390,8 +393,10 @@ export class TuiAgentsRuntime {
       const active = this.sessions.get(input.conversationId);
       if (active?.pty) return ok({ outcome: 'attached' });
 
-      // Claim before the first await so an eviction from here on cancels this resume.
+      // Claim before the first await so an eviction from here on cancels this resume, and
+      // record the input now so an idle sweep never judges a resume the user just asked for.
       const generation = this.claimGeneration(input.conversationId);
+      this.lifecycle.recordInput(input.conversationId);
       const intent = input.sessionId ? 'resume' : 'fresh';
       const preparedInput =
         intent === 'fresh' ? await this.preparePromptInput(input, generation) : input;
@@ -408,7 +413,6 @@ export class TuiAgentsRuntime {
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
       }
-      this.lifecycle.recordInput(input.conversationId);
       this.unexpectedRespawns.delete(input.conversationId);
       this.setResumeState(input.conversationId, {
         requested: true,
@@ -436,7 +440,8 @@ export class TuiAgentsRuntime {
     const config = this.configs.get(conversationId);
     if (config) this.configs.set(conversationId, { ...config, intent: 'stopped' });
     this.unexpectedRespawns.delete(conversationId);
-    void this.killTmuxForConfig(config);
+    // A later launch waits for this kill, so it can never reach the restarted tmux session.
+    this.trackStopTeardown(conversationId, this.killTmuxForConfig(config));
     this.registry.dispose(conversationId);
     const active = this.sessions.get(conversationId);
     if (active) active.pty = null;
@@ -932,11 +937,27 @@ export class TuiAgentsRuntime {
     this.queuedLaunches.delete(conversationId);
   }
 
-  /** Waits until no eviction of the key is running; the caller claims the key right after. */
+  private trackStopTeardown(conversationId: string, teardown: Promise<void>): void {
+    const previous = this.stopTeardowns.get(conversationId);
+    const run: Promise<void> = Promise.all([previous, teardown.catch(() => undefined)]).then(() => {
+      if (this.stopTeardowns.get(conversationId) === run) {
+        this.stopTeardowns.delete(conversationId);
+      }
+    });
+    this.stopTeardowns.set(conversationId, run);
+  }
+
+  /**
+   * Waits until no eviction or stop teardown of the key is running; the caller claims the key
+   * right after, without awaiting in between.
+   */
   private async settleEvictions(conversationId: string): Promise<void> {
-    for (let pending = this.evictions.get(conversationId); pending;) {
-      await pending;
-      pending = this.evictions.get(conversationId);
+    const pending = () =>
+      this.evictions.get(conversationId) ?? this.stopTeardowns.get(conversationId);
+    let current = pending();
+    while (current) {
+      await current;
+      current = pending();
     }
   }
 
@@ -1116,6 +1137,8 @@ export class TuiAgentsRuntime {
     conversationId: string,
     activity: ActivityFields
   ): SessionSnapshotJudgment | null {
+    // A launch in flight is fresh activity (the user's, or a respawn's), never idle.
+    if (this.launching.has(conversationId)) return null;
     const config = this.configs.get(conversationId);
     if (!config || config.intent === 'stopped') return null;
     const state = peek(this.sessionsList.states.list)[conversationId];

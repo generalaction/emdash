@@ -24,7 +24,9 @@ const SEEDS = Number(process.env.TUI_INTERLEAVING_SEEDS ?? 3000);
 const STEPS = 32;
 const KEYS = ['k1', 'k2'] as const;
 type Key = (typeof KEYS)[number];
-type OpKind = 'start' | 'resume' | 'delete' | 'kill' | 'deactivate' | 'stop';
+type OpKind = 'start' | 'resume' | 'delete' | 'kill' | 'deactivate' | 'idle' | 'stop';
+/** Idle threshold given to the runtime; idle sweeps run at random points. */
+const IDLE_MS = 1_000;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -48,7 +50,10 @@ interface Op {
   key: Key;
   kind: OpKind;
   nonce?: string;
+  /** Manual-clock time the operation was requested at. */
+  at: number;
   done: boolean;
+  idleChecked?: boolean;
   result?: { success: boolean; data?: { outcome?: string }; error?: unknown };
 }
 
@@ -136,6 +141,7 @@ class Harness {
       spawner,
       clock: this.clock,
       platform: 'linux',
+      lifecycle: { session: { kind: 'idle-after', outputMs: IDLE_MS } },
       spillPrompt: async (prompt) => {
         const opId = Number(/op-(\d+)/.exec(prompt)?.[1] ?? -1);
         return this.gate('spill', false, () => {
@@ -194,7 +200,7 @@ class Harness {
 
   issue(kind: OpKind, key: Key): void {
     const id = ++this.nextOp;
-    const op: Op = { id, key, kind, done: false };
+    const op: Op = { id, key, kind, at: this.clock.now(), done: false };
     this.ops.push(op);
     let run: Promise<unknown>;
     if (kind === 'start' || kind === 'resume') {
@@ -224,6 +230,8 @@ class Harness {
       run = this.runtime.killSession(key);
     } else if (kind === 'deactivate') {
       run = this.runtime.deactivateSession(key, 'workspace-deactivated');
+    } else if (kind === 'idle') {
+      run = this.runtime.deactivateSession(key, 'idle');
     } else {
       run = this.runtime.stopSession(key);
     }
@@ -298,6 +306,40 @@ class Harness {
     for (const [nonce, count] of this.releases) expect(count, nonce).toBeLessThanOrEqual(1);
     for (const s of this.spawned) expect(s.proc.killCount).toBeLessThanOrEqual(1);
 
+    for (const op of this.ops) {
+      if (op.kind !== 'start' && op.kind !== 'resume') continue;
+      const message = JSON.stringify(op.result?.error ?? '');
+      if (!op.done || !message.includes('cancelled by a newer session operation')) continue;
+      // Only a user's delete, kill, stop or deactivation issued after a start may cancel it;
+      // an idle sweep never does.
+      const canceller = this.ops.find(
+        (other) =>
+          other.key === op.key &&
+          other.id > op.id &&
+          ['delete', 'kill', 'stop', 'deactivate'].includes(other.kind)
+      );
+      expect(canceller, `${op.kind} #${op.id} cancelled without a user operation`).toBeDefined();
+    }
+    for (const idle of this.ops) {
+      if (idle.kind !== 'idle' || !idle.done || idle.idleChecked) continue;
+      idle.idleChecked = true;
+      const before = this.ops.filter((o) => o.key === idle.key && o.id < idle.id);
+      const start = before.at(-1);
+      if (!start || (start.kind !== 'start' && start.kind !== 'resume')) continue;
+      if (!start.done || !start.result?.success || start.result.data?.outcome === 'attached')
+        continue;
+      if (idle.at - start.at >= IDLE_MS) continue;
+      if (this.ops.some((o) => o.key === idle.key && o.id > idle.id)) continue;
+      const own = this.spawned.filter((sp) => sp.opId === start.id);
+      if (own.some((sp) => sp.exitEmitted)) continue;
+      // An idle sweep never evicts a session started within its idle window.
+      const current = this.currentProcess(idle.key);
+      expect(current?.opId, `idle sweep #${idle.id} evicted ${start.kind} #${start.id}`).toBe(
+        start.id
+      );
+      expect(current!.proc.killCount).toBe(0);
+    }
+
     for (const key of KEYS) {
       const last = this.lastOp(key);
       // (d) A deleted session never has a record.
@@ -347,6 +389,8 @@ class Harness {
         'delete',
         'kill',
         'deactivate',
+        'idle',
+        'idle',
         'stop',
       ];
       const kind = kinds[Math.floor(this.random() * kinds.length)]!;
@@ -365,7 +409,8 @@ class Harness {
       const target = this.pickProcess();
       if (target && !target.proc.isExited) await this.emitFromStale(target, 'exit');
     } else {
-      await this.clock.advanceBy(1);
+      // Time passes: respawn timers fire and sessions may age past the idle threshold.
+      await this.clock.advanceBy(1 + Math.floor(this.random() * 2_500));
       vi.advanceTimersByTime(500);
       await settleAll();
     }
@@ -436,6 +481,8 @@ class Harness {
           expect(registered).toBeUndefined();
           expect(held).toBeUndefined();
           expect(internals.promptSpills.has(key)).toBe(false);
+          break;
+        case 'idle':
           break;
         case 'deactivate':
         case 'stop':
