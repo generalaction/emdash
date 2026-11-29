@@ -5,6 +5,11 @@
  * output, so a decoded `&amp;lt;` stays the literal text `&lt;` and removing one tag can never
  * assemble another. The result is plain text: callers must still escape it for whatever sink
  * they write it to (HTML, markdown, XML-ish prompt blocks).
+ *
+ * Only semicolon-terminated character references are decoded, on purpose. HTML parsers also
+ * decode some legacy references without a semicolon (`&amp` in text), but guessing where those
+ * end changes ordinary text such as `&copy2024` or URLs with `&lang=`; leaving them literal is the
+ * conservative choice for text we did not author.
  */
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
