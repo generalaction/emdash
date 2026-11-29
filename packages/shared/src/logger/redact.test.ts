@@ -687,14 +687,37 @@ describe('quoted values after line breaks', () => {
 });
 
 describe('redaction time on adversarial input', () => {
-  // A ~1 MB log line. Linear scans finish in milliseconds; a quadratic one takes minutes.
-  const SIZE = 1_000_000;
-  const BOUND_MS = 1_000;
+  // Growth, not a fixed time: each shape runs at SMALL and at GROWTH times SMALL characters. A
+  // linear scan takes about GROWTH times as long on the larger input; a quadratic one about GROWTH
+  // squared (16), and seconds at this size. Time is the CPU time this process used, not wall time,
+  // so a slower machine scales both sides alike and preemption on a busy one is not counted (with
+  // wall time, a small run fits in one time slice while a large one is preempted, which inflated the
+  // ratio up to fourfold on a shared core). Vitest runs each test file in its own process.
+  const SMALL = 16_000;
+  const GROWTH = 4;
+  const MAX_RATIO = 9;
+  // A larger run this short is below reliable timing, and far from a quadratic's seconds.
+  const NOISE_FLOOR_MS = 15;
+  const RUNS = 5;
 
-  function timed(redact: (value: string) => string, input: string): number {
-    const start = performance.now();
+  function elapsed(redact: (value: string) => string, input: string): number {
+    const start = process.cpuUsage();
     redact(input);
-    return performance.now() - start;
+    const { user, system } = process.cpuUsage(start);
+    return (user + system) / 1000;
+  }
+
+  /** Whether the larger input stays within the growth bound: one fast-enough run suffices. */
+  function growsLinearly(redact: (value: string) => string, small: string, large: string) {
+    redact(small);
+    let smallMs = Infinity;
+    for (let run = 0; run < RUNS; run++) smallMs = Math.min(smallMs, elapsed(redact, small));
+    const boundMs = Math.max(smallMs * MAX_RATIO, NOISE_FLOOR_MS);
+    let largeMs = Infinity;
+    for (let run = 0; run <= RUNS && largeMs >= boundMs; run++) {
+      largeMs = Math.min(largeMs, elapsed(redact, large));
+    }
+    return { smallMs, largeMs, boundMs };
   }
 
   it.each([
@@ -795,11 +818,23 @@ describe('redaction time on adversarial input', () => {
       'not a parameter',
     ],
     ['a long folded comma list that fails at its end', 'a=b,', 'Authorization: x\n  ', ' x y'],
-  ])('scans %s in linear time', (_shape, unit, head = '', tail = '') => {
-    const input = `${head}${unit.repeat(Math.ceil(SIZE / unit.length))}${tail}`;
-    expect(timed(redactSecrets, input)).toBeLessThan(BOUND_MS);
-    expect(timed(redactPii, input)).toBeLessThan(BOUND_MS);
-  });
+  ])(
+    'scans %s in linear time',
+    (_shape, unit, head = '', tail = '') => {
+      const make = (size: number) => `${head}${unit.repeat(Math.ceil(size / unit.length))}${tail}`;
+      const small = make(SMALL);
+      const large = make(SMALL * GROWTH);
+      for (const redact of [redactSecrets, redactPii]) {
+        const { smallMs, largeMs, boundMs } = growsLinearly(redact, small, large);
+        expect(
+          largeMs,
+          `${redact.name}: ${smallMs.toFixed(2)} ms -> ${largeMs.toFixed(2)} ms`
+        ).toBeLessThan(boundMs);
+      }
+    },
+    // A regression fails on the ratio; the timeout only stops one that is far slower.
+    60_000
+  );
 });
 
 describe('token shapes redacted on main', () => {
@@ -832,10 +867,12 @@ describe('token shapes redacted on main', () => {
   });
 });
 
-describe('multi-megabyte lines', () => {
-  // A worker's stderr line has no size limit. At 8 MB, a backtracking regex over one long run
-  // exhausted V8's stack and threw; the token scans are now loops, and nothing may throw out of
-  // redaction. Each case below threw before the fix it covers.
+// Each case runs the whole rule chain over 8 MB, which takes seconds on a slow runner.
+describe('multi-megabyte lines', { timeout: 60_000 }, () => {
+  // A worker's stderr line has no size limit. A backtracking regex over one long run exhausted V8's
+  // stack and threw; the token scans are now loops, and nothing may throw out of redaction. Each
+  // case below threw before the fix it covers. They first throw between 5 and 7 MB depending on the
+  // shape (none do at 4 MB), so 8 MB is the smallest size that fails for all of them.
   const SIZE = 8_000_000;
   const fill = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length));
 
