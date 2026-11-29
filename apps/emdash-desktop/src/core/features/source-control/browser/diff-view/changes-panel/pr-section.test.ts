@@ -4,7 +4,6 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '@core/primitives/logging/browser/logger';
-import { useCommits } from './components/pr-entry/use-commits';
 import { PullRequestsSectionBody } from './pr-section';
 
 const mocks = vi.hoisted(() => ({ getLog: vi.fn() }));
@@ -21,9 +20,9 @@ vi.mock('@emdash/ui/react/components', () => ({
     React.createElement('div', null, `${label}: ${description}`),
 }));
 vi.mock('@emdash/ui/react/primitives', () => ({
-  Button: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('button', null, children),
-  SplitButton: () => React.createElement('button'),
+  Button: ({ children, ...props }: { children?: React.ReactNode; [key: string]: unknown }) =>
+    React.createElement('button', props, children),
+  SplitButton: (props: { [key: string]: unknown }) => React.createElement('button', props),
   Tooltip: {
     Root: ({ children }: { children?: React.ReactNode }) =>
       React.createElement('div', null, children),
@@ -35,7 +34,7 @@ vi.mock('@emdash/ui/react/primitives', () => ({
   useToast: () => ({ toast: { error: vi.fn() } }),
 }));
 vi.mock('lucide-react', () => ({ Plus: () => null, RefreshCw: () => null }));
-vi.mock('mobx-react-lite', () => ({ observer: <T,>(component: T) => component }));
+vi.mock('mobx-react-lite', () => ({ observer: <T>(component: T) => component }));
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   asAvailableProject: () => ({ project: { type: 'local' } }),
   getProjectStore: () => ({}),
@@ -83,20 +82,20 @@ vi.mock('./components/changes-view-mode-toggle', () => ({
   ChangesViewModeToggle: () => null,
 }));
 vi.mock('./components/pr-entry/pr-entry', () => ({ PullRequestEntry: () => null }));
-vi.mock('./components/pr-entry/commits-list', () => ({
-  CommitRangeCommitsList: ({ range }: { range: { baseRefOid: string; headRefOid: string } }) => {
-    const query = useCommits('project-1', 'workspace-1', {
-      source: 'branch',
-      baseRefOid: range.baseRefOid,
-      headRefOid: range.headRefOid,
-    });
-    return React.createElement(
-      'div',
-      { 'data-testid': 'branch-commits-list' },
-      query.error instanceof Error ? query.error.message : 'pending'
-    );
-  },
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 43,
+    getVirtualItems: () => [],
+    measureElement: () => undefined,
+  }),
 }));
+vi.mock('../pane-selectors', () => ({ activeDiffEntry: () => null }));
+vi.mock('./hooks/use-prefetch-diff-models', () => ({
+  usePrefetchDiffModels: () => vi.fn(),
+}));
+vi.mock('./components/changes-list-item', () => ({ ChangesListItem: () => null }));
+vi.mock('./components/nested-changes-tree', () => ({ NestedChangesTree: () => null }));
+vi.mock('./components/pr-entry/use-commit-files', () => ({ useCommitFiles: () => ({ data: [] }) }));
 vi.mock('./components/section-header', () => ({ SectionHeader: () => null }));
 vi.mock('./hooks/use-changes-view-mode', () => ({
   useChangesViewMode: () => ({ mode: 'flat', setMode: vi.fn() }),
@@ -115,7 +114,7 @@ describe('PullRequestsSectionBody commit failures', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     host = dom.window.document.getElementById('root') as HTMLDivElement;
     root = createRoot(host);
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient = new QueryClient();
     mocks.getLog.mockResolvedValue({
       success: false,
       error: { type: 'git_error', message: 'Invalid git log output: malformed record' },
@@ -143,10 +142,17 @@ describe('PullRequestsSectionBody commit failures', () => {
     });
 
     await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="branch-commits-list"]')?.textContent).toBe(
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(
         'Invalid git log output: malformed record'
       );
     });
+    expect(host.textContent).not.toContain('Pull requests unavailable');
     expect(log.error).toHaveBeenCalledTimes(1);
+    const retry = Array.from(host.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Retry'
+    );
+    expect(retry).toBeDefined();
+    await act(async () => retry?.click());
+    await vi.waitFor(() => expect(mocks.getLog).toHaveBeenCalledTimes(2));
   });
 });
