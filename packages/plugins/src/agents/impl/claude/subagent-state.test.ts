@@ -60,6 +60,16 @@ describe('Claude subagent_update mapping', () => {
     [{ state: 'idle', stopReason: 'cancelled' }, 'failed'],
     [{ state: 'idle', stopReason: 'refusal' }, 'failed'],
     [{ state: 'idle', stopReason: 'max_tokens' }, 'failed'],
+    [{ state: 'idle', stopReason: 'max_turn_requests' }, 'failed'],
+    [
+      { state: 'idle', stopReason: 'error', error: { code: -32603, message: 'Agent crashed' } },
+      'failed',
+    ],
+    [{ state: 'idle', stopReason: 'error', error: null }, 'failed'],
+    [{ state: 'idle', stopReason: 'paused_for_review', detail: 'custom' }, 'failed'],
+    [{ state: 'idle', stopReason: null }, 'failed'],
+    [{ state: 'idle', stopReason: 7 }, 'failed'],
+    [{ state: 'idle', stopReason: 'end_turn', usage: { totalTokens: 10 } }, 'completed'],
     [{ state: 'idle' }, 'failed'],
   ] as const)('settles %j as %s', (state, status) => {
     expect(enrichClaudeUpdate(ignored, subagentUpdate(state))).toEqual({
@@ -163,6 +173,33 @@ describe('Claude Agent row titles', () => {
     expect(update).toMatchObject({ kind: 'subagent', title: 'Agent' });
   });
 
+  it('keeps titles apart for the same tool call id in two sessions', () => {
+    const agentUpdate = (scope: string, title: string | null) =>
+      enrichClaudeUpdate(
+        {
+          kind: 'tool_update',
+          toolCallId: 'toolu_reused',
+          title,
+          status: 'in_progress',
+          parentToolCallId: null,
+          diffs: [],
+          locations: [],
+        } as unknown as NormalizedEvent,
+        {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'toolu_reused',
+          ...(title ? { title } : {}),
+          _meta: meta,
+        } as SessionUpdate,
+        { scope }
+      );
+
+    agentUpdate('session-a', 'Summarize the logs');
+
+    expect(agentUpdate('session-b', null)).toMatchObject({ title: 'Agent' });
+    expect(agentUpdate('session-a', null)).toMatchObject({ title: 'Summarize the logs' });
+  });
+
   it('drops the oldest remembered title past 512 calls', () => {
     const agentUpdate = (toolCallId: string, title: string | null) =>
       enrichClaudeUpdate(
@@ -227,6 +264,21 @@ describe('Claude background agents settle live from subagent_update', () => {
       expect.objectContaining({ kind: 'spawn-subagent-tool-call', status: 'done' }),
     ]);
     expect(parser.activeTurn).toBeNull();
+  });
+
+  it('keeps a background agent running through a live unknown state', () => {
+    const parser = new AcpTranscriptParser(deps);
+    launch().forEach((update, i) => parser.push(update, i));
+    parser.push(subagentUpdate({ state: 'running' }), 2);
+    parser.endTurn(3);
+
+    parser.push(subagentUpdate({ state: 'unknown' }), 4);
+
+    expect(parser.agents).toEqual([
+      expect.objectContaining({ agentId: TASK, background: true, status: 'running' }),
+    ]);
+    parser.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }), 5);
+    expect(parser.agents[0]?.status).toBe('completed');
   });
 
   it('marks a cancelled background agent failed', () => {

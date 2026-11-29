@@ -224,6 +224,26 @@ describe('SessionCell prompts', () => {
       prompt: [{ type: 'text', text: 'queued' }],
     });
   });
+  it('settles a background agent left running by an unknown state when the process closes', () => {
+    const { cell } = makeCell();
+    cell.push({
+      kind: 'subagent',
+      toolCallId: 'tool-1',
+      agentId: 'agent-1',
+      title: 'Background agent',
+      status: 'in_progress',
+      parentToolCallId: null,
+      background: true,
+    });
+    // The Claude transform maps a child's `unknown` state to `ignored`.
+    cell.push({ kind: 'ignored' });
+    expect(cell.sessionState.backgroundAgentCount).toBe(1);
+
+    cell.processClosed(1);
+
+    expect(cell.transcript.agents).toMatchObject([{ agentId: 'agent-1', status: 'failed' }]);
+    expect(cell.sessionState.backgroundAgentCount).toBe(0);
+  });
   it('releases the queue when a background agent settles after the prompt result', async () => {
     const { cell, agent } = makeCell();
     agent.prompt = vi
