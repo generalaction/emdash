@@ -127,6 +127,9 @@ export async function resolveSshConnectConfig(
     ...authResult.config,
     strictVendor: false,
   };
+  // Honour `AddressFamily` for direct connections; proxy transports ignore these flags.
+  if (resolved?.addressFamily === 'inet') config.forceIPv4 = true;
+  if (resolved?.addressFamily === 'inet6') config.forceIPv6 = true;
 
   const forwardAgent = resolved?.forwardAgent ?? base.forwardAgent === true;
   applyForwardAgent(config, forwardAgent, agentResolved, authResult, deps);

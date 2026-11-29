@@ -56,6 +56,16 @@ The supervisor operates bounded adapters:
 The generic reconnecting Wire transport may remain for unrelated callers. This decision
 does not introduce a general actor framework or move Electron dependencies into Core.
 
+Additional channels to the same Host (for example the interactive lane proposed in PR #3448) stay
+under this supervisor; they do not bring their own recovery or liveness policy. Each physical
+channel is observed directly, before any wrapper, with its own `ChannelLivenessEvidence`, and its
+own requests (including any probe sent on it) recorded there. The supervisor decides how the
+channels' verdicts combine and fences each channel's generation. Rebasing #3448 must not take its
+`HostRuntimeConnection` wholesale: that removes this liveness policy and reopens the fail-open
+behaviour of #3452. Port the lane onto this `HostRuntimeConnection` instead. Wire's `onActivity`
+hook is a capability of a physical byte stream only; the replaceable and reconnecting wrappers do
+not expose it.
+
 ## Intent, demand, identity, and evidence
 
 Explicit Connect maintains the machine connection until Disconnect, including when no
@@ -131,19 +141,46 @@ an SSH keepalive cannot validate the channel serving the current logical attachm
 requests are generation-bound and must never be held for delivery on a replacement transport.
 An ordinary RPC timeout requests validation; it is not conclusive evidence that SSH is dead.
 
-Initial tuning is a 15-second health interval and a five-second response deadline while a
-runtime attachment is maintained. These are configurable policy inputs to the supervisor,
-not timing constants scattered through transports. Routine focus/online hints and idle polling
-keep a ready attachment usable while previous evidence remains fresh (within the health interval
-plus its response deadline). These probes preserve the ready snapshot on success, avoiding UI
-flicker, unnecessary store refreshes, and rejected terminal input. A failed probe demotes availability
-within its response deadline. Expiry or an explicit failure demotes
-availability; a small amount of incidental traffic must not indefinitely hide a wedged
-request/response path. Serving readiness or SSH-access requests does not move an already scheduled
-health deadline.
+Health requests are samples, not verdicts. While a runtime attachment is maintained the supervisor
+samples every 15 seconds with a five-second deadline, and immediately again while a sample is
+unanswered. A sample's deadline is local: the health request is not withdrawn when it passes, but
+stays outstanding until answered or the channel is released, and later samples wait for it rather
+than sending another (at most one health request is outstanding per channel).
+
+Each physical Wire channel keeps its own evidence: the ids of requests outstanding on it (added
+when posted, removed when their `result` arrives or when Wire withdraws them with `cancel` on a
+timeout or cancellation), when bytes last arrived, and the start of the current unanswered streak.
+The streak runs only while at least one request is outstanding; it clears when the set empties.
+Only a result for a request outstanding on that channel is an answer, and it restarts the streak
+for what remains outstanding. A result for a withdrawn request, like a pushed update or a partial
+frame, proves only that bytes arrive. The supervisor applies two budgets to that evidence (issue
+#3452):
+
+- **Silence (30 s):** no inbound byte while a request awaits an answer. The link is dead: detach
+  the Wire channel, and replace SSH as well only if the bounded SSH probe also fails. TCP's
+  exponential retransmission backoff stretches a total link drop of S seconds to up to about 2S
+  of silence after the link returns, so 30 s tolerates drops of about 15 s; a detach is costly
+  (in-flight input is rejected and the reconnect burst follows).
+- **Unanswered (60 s):** bytes keep arriving but no request has been answered. SSH is
+  demonstrably alive and the daemon is wedged: detach and re-initialize Wire only. Neither SSH
+  nor the daemon is restarted.
+
+Both clocks run only while a request awaits an answer, so an idle channel accrues nothing. A
+sample's deadline is shortened to the remaining budget, so verdicts land on the budget. A silence
+verdict is re-checked against current evidence after the SSH probe and immediately before the
+channel is replaced, so a channel that answered during the probe is kept. One
+missed sample, a request timeout, and focus/online hints only bring a sample forward; they keep
+the ready snapshot (and live input) until a budget is exhausted. The interval, deadline and
+budgets are supervisor options, not constants scattered through transports. Incidental traffic
+cannot indefinitely hide a wedged request/response path: the unanswered budget bounds it.
+Serving readiness or SSH-access requests does not move an already scheduled health sample.
 
 Resume immediately makes pre-sleep evidence uncertain and supersedes unfinished pre-sleep
-attempts. Probe an established attachment before replacing it. Focus/online hints are
+attempts: bytes heard before resume no longer vouch for the channel, and silence counts from the
+resume. Probe an established attachment before replacing it; after resume an unanswered sample
+with no byte heard since is conclusive. Only the interval between a known suspend and its resume is
+taken off the unanswered streak; awake time always counts, so repeated resumes or scheduling gaps
+cannot postpone the unanswered budget. Focus/online hints are
 coalesced and throttled; neither bypasses stopped/blocked policy. Validate retained SSH and Wire
 evidence concurrently so dead SSH does not consume
 another channel-open deadline before replacement. An online hint expedites a scheduled backoff
@@ -155,6 +192,12 @@ with a compact connection footer below the workspace instead of a banner above i
 Detect long scheduling gaps
 as additional uncertainty; do not rely on paused timers replaying missed health intervals.
 Use elapsed time for deadlines, and explicit resume/gap handling for evidence freshness.
+Every liveness duration, deadline and gap check uses the supervisor's clock, which is monotonic in
+production (`performance.now()`), so stepping the system clock cannot stretch or shrink a budget.
+Wall time is used only for timestamps that leave the supervisor (`nextAttemptAt`, logs). A monotonic
+clock does not advance during sleep on Linux and macOS, so there sleep is detected only through the
+suspend/resume hints, not as a scheduling gap; where it does advance during sleep, a timer firing
+late is detected as a gap.
 
 On failed Wire validation, detach the failed transport and attempt bounded channel replacement
 and initialization. When channel establishment stalls, use bounded independent SSH validation
@@ -172,6 +215,10 @@ terminal, and ACP attachments separately expose their resynchronization status. 
 session must not prevent the Host control plane from becoming ready.
 
 Transient failures retry with capped, jittered backoff while connection policy remains active.
+During the first two minutes of an outage the delay is capped at 10 s (most outages are short and
+the user is waiting); a capped delay is drawn from 8-10 s so Hosts that lose access together do not
+retry in lockstep. After that the schedule grows as usual. Online, focus, resume and explicit
+Retry still cut any scheduled delay short.
 Every attempt is bounded, but transient retry lifetime is not. Authentication, host-key,
 configuration, unsupported-platform, and incompatible-protocol failures stop automatic retries
 with a typed actionable issue. This replaces the current bounded overall Host recovery policy.
@@ -192,8 +239,10 @@ readiness waiters. A Connect cannot bypass an in-flight daemon operation.
 
 Machine and task usability indicators derive from Host availability. Preserve Project contexts,
 transcripts, terminal display, and logical session identities through outages. Routine checks of
-a recently healthy attachment remain invisible and accept live input. Show checking after sleep,
-expired evidence, or an explicit request failure; show reconnecting or a specific blocked issue
+a recently healthy attachment remain invisible and accept live input. While a ready Host has
+sent nothing for about 9 s with a request outstanding, show a non-blocking "connection is slow"
+indication (display only: live input and actions stay enabled; it clears on the next byte). Show
+checking after sleep or an explicit Retry; show reconnecting or a specific blocked issue
 when recovery is needed, and gate Host-dependent actions. Do not silently queue
 terminal keystrokes for later execution.
 

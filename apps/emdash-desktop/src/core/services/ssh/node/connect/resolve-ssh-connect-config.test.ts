@@ -958,6 +958,35 @@ describe('resolveSshConnectConfig', () => {
     expect(result.config.readyTimeout).toBe(0);
   });
 
+  it.each<[('inet' | 'inet6')?, { forceIPv4?: boolean; forceIPv6?: boolean }?]>([
+    ['inet', { forceIPv4: true }],
+    ['inet6', { forceIPv6: true }],
+    [undefined, {}],
+  ])('maps AddressFamily %s to the ssh2 family flags', async (addressFamily, flags = {}) => {
+    const result = await resolveSshConnectConfig(
+      {
+        kind: 'transient',
+        config: baseConfig({ sshConfigAlias: 'corp-dev', authType: 'agent' }),
+      },
+      deps({
+        resolveSshConfig: async () => ({
+          hostname: 'dev.internal',
+          user: 'deploy',
+          port: 22,
+          identityFile: [],
+          identityAgent: '/tmp/agent.sock',
+          identityAgentDisabled: false,
+          identitiesOnly: false,
+          forwardAgent: false,
+          ...(addressFamily ? { addressFamily } : {}),
+        }),
+      })
+    );
+
+    expect(result.config.forceIPv4).toBe(flags.forceIPv4);
+    expect(result.config.forceIPv6).toBe(flags.forceIPv6);
+  });
+
   it('loads persisted credentials and uses the first alias identity file for key auth', async () => {
     const readFiles: string[] = [];
     const result = await resolveSshConnectConfig(

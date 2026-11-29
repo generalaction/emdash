@@ -1,5 +1,5 @@
 import { normalizeExclusionPatterns } from '@emdash/core/primitives/exclusion-policy/api';
-import type { HostRef } from '@emdash/core/primitives/host/api';
+import { hostRefEquals, type HostRef } from '@emdash/core/primitives/host/api';
 import {
   encodeResourceUri,
   hostFileRef,
@@ -15,6 +15,7 @@ import {
 } from '@emdash/core/runtimes/file-search/api';
 import type { HostRuntimesClient, RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import type { Unsubscribe } from '@emdash/shared';
+import { WireError } from '@emdash/wire/rpc';
 import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
 import type { WorkspaceFileHit } from '@core/primitives/search/api';
 import { log } from '@main/lib/logger';
@@ -23,7 +24,20 @@ type FileSearchRuntimeClient = HostRuntimesClient['fileSearch'];
 
 export type FileSearchRuntimeOptions = {
   getSearchExclusions(): Promise<readonly string[]>;
+  /**
+   * Host readiness. A lease that cannot attach because its Host is unavailable waits for the Host
+   * to become ready and then attaches; without this, it stays unattached until the next acquire
+   * or exclusion refresh.
+   */
+  hostReadiness?: {
+    ready(host: HostRef): boolean;
+    /** Calls `listener` each time a Host becomes ready. */
+    onReady(listener: (host: HostRef) => void): Unsubscribe;
+  };
 };
+
+/** How an attach attempt ended. `unavailable`: the Host could not serve it now; retry when ready. */
+type AttachOutcome = 'attached' | 'closed' | 'unavailable' | 'failed';
 
 type ActiveRootLease = {
   readonly root: HostAbsolutePath;
@@ -42,6 +56,8 @@ type ActiveRootEntry = {
   desiredExclusionsRevision: number;
   lease: ActiveRootLease | undefined;
   transition: Promise<void>;
+  /** The last attach found the Host unavailable; reconcile again when it is ready. */
+  waitingForHost: boolean;
 };
 
 export function createFileSearchRuntime(
@@ -50,6 +66,14 @@ export function createFileSearchRuntime(
 ) {
   const activeRoots = new Map<string, ActiveRootEntry>();
   let exclusionsRevision = 0;
+  // Lives as long as the runtime (app lifetime); fires on every Host ready transition.
+  options.hostReadiness?.onReady((host) => {
+    for (const [key, entry] of activeRoots) {
+      if (!entry.waitingForHost || !hostRefEquals(entry.host, host)) continue;
+      entry.waitingForHost = false;
+      void enqueueReconcile(key, entry);
+    }
+  });
 
   const acquire = async (root: HostAbsolutePath, host: HostRef): Promise<void> => {
     const key = activeRootKey(root, host);
@@ -63,6 +87,7 @@ export function createFileSearchRuntime(
         desiredExclusionsRevision: -1,
         lease: undefined,
         transition: Promise.resolve(),
+        waitingForHost: false,
       };
       activeRoots.set(key, entry);
     }
@@ -144,9 +169,33 @@ export function createFileSearchRuntime(
       detach: undefined,
     };
     entry.lease = lease;
-    lease.pending = attachLease(runtimes, lease);
-    await lease.pending;
+    const attempt = attachLease(runtimes, lease);
+    lease.pending = attempt.then(() => {});
+    const outcome = await attempt;
     if (!lease.detach && entry.lease === lease) entry.lease = undefined;
+    if (outcome !== 'unavailable' || entry.interests <= 0 || activeRoots.get(key) !== entry) return;
+    deferUntilHostReady(key, entry);
+  }
+
+  /** One wait per unavailable episode; the Host's next ready transition reconciles the entry. */
+  function deferUntilHostReady(key: string, entry: ActiveRootEntry): void {
+    const readiness = options.hostReadiness;
+    if (!readiness) return;
+    if (readiness.ready(entry.host) && !entry.waitingForHost) {
+      // Ready again already (it returned while this attach failed): one immediate retry. If that
+      // fails too, wait for the next ready transition rather than retrying in a loop.
+      entry.waitingForHost = true;
+      void enqueueReconcile(key, entry).then(() => {
+        if (entry.lease?.detach) entry.waitingForHost = false;
+      });
+      return;
+    }
+    if (entry.waitingForHost) return;
+    entry.waitingForHost = true;
+    log.info('File-search root lease waits for the host to become ready', {
+      host: entry.host,
+      root: nativePathFromHost(entry.root),
+    });
   }
 
   async function resolveDesiredExclusions(entry: ActiveRootEntry): Promise<readonly string[]> {
@@ -171,21 +220,38 @@ export function createFileSearchRuntime(
 async function attachLease(
   runtimes: Pick<RuntimeBroker, 'client'>,
   lease: ActiveRootLease
-): Promise<void> {
+): Promise<AttachOutcome> {
   try {
     const runtime = await runtimes.client(lease.host);
     if (!runtime.success) {
+      if (runtime.error.type === 'host-unavailable') return 'unavailable';
       log.warn('Failed to resolve file-search runtime', {
         host: lease.host,
         root: nativePathFromHost(lease.root),
         error: runtime.error,
       });
-      return;
+      return 'failed';
     }
+    // A reattach the connection retries on its next reconnect (`retrying`) is expected while the
+    // Host is down: count those and report once when the lease reattaches.
+    let retriedReattachFailures = 0;
     const detach = await runtime.data.fileSearch.activeRoot
       .state({ root: lease.root, exclusions: [...lease.exclusions] }, 'status')
       .attach(() => {}, {
-        onReattachError: (error) => {
+        onReattach: () => {
+          if (retriedReattachFailures === 0) return;
+          log.warn('File-search root lease reattach failed while the host was unavailable', {
+            host: lease.host,
+            root: nativePathFromHost(lease.root),
+            failures: retriedReattachFailures,
+          });
+          retriedReattachFailures = 0;
+        },
+        onReattachError: (error, { retrying }) => {
+          if (retrying) {
+            retriedReattachFailures += 1;
+            return;
+          }
           log.warn('File-search root lease reattach failed', {
             host: lease.host,
             root: nativePathFromHost(lease.root),
@@ -195,15 +261,19 @@ async function attachLease(
       });
     if (lease.closed) {
       detach();
-      return;
+      return 'closed';
     }
     lease.detach = detach;
+    return 'attached';
   } catch (error) {
+    // The Host connection was down when the attach was sent; nothing retries it but us.
+    if (error instanceof WireError && error.code === 'DISCONNECTED') return 'unavailable';
     log.warn('File-search root lease attach threw unexpectedly', {
       host: lease.host,
       root: nativePathFromHost(lease.root),
       error: String(error),
     });
+    return 'failed';
   }
 }
 

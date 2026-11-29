@@ -34,6 +34,8 @@ export interface ResolvedSshConfig {
   userKnownHostsFile?: string[];
   /** `GlobalKnownHostsFile` entries, read-only. */
   globalKnownHostsFile?: string[];
+  /** OpenSSH `AddressFamily`; absent for `any`. */
+  addressFamily?: 'inet' | 'inet6';
 }
 
 export interface ResolveSshConfigOptions {
@@ -90,6 +92,7 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     return value === undefined ? undefined : parseInteger(value);
   };
 
+  const addressFamily = latest('addressfamily')?.trim().toLowerCase();
   const identityAgent = latest('identityagent');
   const forwardAgentValue = latest('forwardagent')?.trim();
   const normalizedForwardAgent = forwardAgentValue?.toLowerCase();
@@ -140,6 +143,7 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     ...(hostKeyAlias !== undefined && { hostKeyAlias }),
     ...(userKnownHostsFile !== undefined && { userKnownHostsFile }),
     ...(globalKnownHostsFile !== undefined && { globalKnownHostsFile }),
+    ...(addressFamily === 'inet' || addressFamily === 'inet6' ? { addressFamily } : {}),
   };
 }
 

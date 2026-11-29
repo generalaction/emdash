@@ -91,10 +91,25 @@ export const diffModeSchema = z.discriminatedUnion('kind', [
 ]);
 export type DiffMode = z.infer<typeof diffModeSchema>;
 
+export const safeGitRevisionSchema = z
+  .string()
+  .min(1)
+  .refine((value) => !value.startsWith('-'), 'Git revisions must not start with a dash');
+const safeGitBranchRefSchema = gitBranchRefSchema
+  .refine((branch) => branch.branch.length > 0, 'Git branch names must not be empty')
+  .refine(
+    (branch) => branch.type !== 'remote' || branch.remote.name.length > 0,
+    'Git remote names must not be empty'
+  )
+  .refine((branch) => {
+    const ref = branch.type === 'remote' ? `${branch.remote.name}/${branch.branch}` : branch.branch;
+    return !ref.startsWith('-');
+  }, 'Git revisions must not start with a dash');
+
 export const gitObjectRefSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('branch'), branch: gitBranchRefSchema }),
-  z.object({ kind: z.literal('commit'), sha: z.string() }),
-  z.object({ kind: z.literal('tag'), name: z.string() }),
+  z.object({ kind: z.literal('branch'), branch: safeGitBranchRefSchema }),
+  z.object({ kind: z.literal('commit'), sha: safeGitRevisionSchema }),
+  z.object({ kind: z.literal('tag'), name: safeGitRevisionSchema }),
 ]);
 export type GitObjectRef = z.infer<typeof gitObjectRefSchema>;
 
@@ -174,6 +189,8 @@ export const gitLogOptionsSchema = z.object({
 });
 export type GitLogOptions = z.infer<typeof gitLogOptionsSchema>;
 
+export const gitCommitHashSchema = safeGitRevisionSchema;
+
 export const commitOptionsSchema = z.object({
   amend: z.boolean().optional(),
   signoff: z.boolean().optional(),
@@ -183,7 +200,7 @@ export const commitOptionsSchema = z.object({
 export type CommitOptions = z.infer<typeof commitOptionsSchema>;
 
 export const pushOptionsSchema = z.object({
-  remote: z.string().optional(),
+  remote: safeGitRevisionSchema.optional(),
   force: z.boolean().optional(),
 });
 export type PushOptions = z.infer<typeof pushOptionsSchema>;
@@ -197,7 +214,7 @@ export const pushJobInputSchema = checkoutSelectorSchema.extend({
 export type PushJobInput = z.infer<typeof pushJobInputSchema>;
 
 export const publishJobInputSchema = checkoutSelectorSchema.extend({
-  remote: z.string().min(1),
+  remote: safeGitRevisionSchema,
   credentials: gitOperationCredentialsSchema.optional(),
 });
 export type PublishJobInput = z.infer<typeof publishJobInputSchema>;

@@ -236,6 +236,75 @@ Tool updates, plan revisions, and nested activity preserve the foreground stream
 materialize new rows. A late tool update amends its original turn and never opens a new agent turn.
 SessionCell uses the same foreground classification for idle activity/quiescence. Background tool
 rows remain running across foreground turn completion and settle from their own status updates.
+A background agent settles from a late `subagent_update` that may carry only its `agentId`; the
+reducer matches it to the launch row, and the cell's `AgentsChanged` count then releases
+`isGenerating`, `canCancel`, and the prompt queue. Cancelling the parent still settles every
+running agent as failed.
+
+### Child sessions
+
+Providers may declare extra client capabilities (`IAcpBehavior.clientCapabilities`, merged under
+the shared `initialize` fields). A provider that declares `subagents` reports each subagent as a
+child ACP session, announced by a `subagent_update` on its parent. Every rule below is decided by
+identity (which conversation, which launching call), never by what was seen when.
+
+**Binding.** `SessionRouter` binds a child id to the announcing connection generation and parent
+conversation. Every entry point that receives a session id (session updates, permission requests,
+`terminal/create`) resolves it through one lookup that checks child routes first. An announcement
+naming an id already known on any connection is rejected and logged; a child is never rebound.
+A root registration or a load naming a live child id on any connection is refused and logged.
+Claude's agent ids are durable (the same id comes back on replay and on a SendMessage resume),
+so teardown retires a conversation's child ids with the conversation that owned them: until that
+conversation announces the id again (on any process owner, which reclaims it), traffic on it is
+dropped and no other conversation may adopt it as a root or bind it as a child. At most 1024
+retired ids are kept; beyond that the oldest is forgotten and becomes an unknown id again. Only
+session updates may adopt an unknown id for a conversation being loaded; permission and terminal
+requests never do.
+
+**Launching call.** The adapter starts every run of a child with a `session_message` from the
+parent whose `messageId` is the call behind the run: the Agent call for a launch, the call that
+resumed it (such as SendMessage) for a resume. A launch result that names the child (`agentId`)
+links it too, in either order with the announcement. The first link is the child's launching
+call; the latest is its current run. A replay can send a child's tool calls before its link (a
+child transcript with no leading text): while the owning conversation is loading, a child's
+events are held until the link arrives (at most 256 per child) and dropped, with a log, if the
+load ends first.
+
+**Child traffic.** Only the child's `tool_call` and `tool_call_update` updates are routed, under
+the parent's session id. Each is attached under the child's launching call: a parent the event
+names is kept only when it is one of the child's own calls (deeper nesting, bounded per child).
+So a forwarded child event always has a parent, and the reducer never treats one as foreground:
+it cannot open or end a turn, or change usage or the background-agent count, in any phase. Child
+events before the launching call is known, a child's own Agent calls, and events whose id is a
+call of the parent or of another child of the conversation are dropped and logged. Everything
+else a child sends (messages, usage, config, commands, plans, `subagent_update`) is dropped.
+
+**Permissions.** A child's permission request goes to the owning conversation's permission UI
+and is answered on the same request, even when the child last reported `idle` (a resumed child
+can ask before its `running` update). It is cancelled only while a Stop's claim covers the
+child's current run. A forged child id from another connection has no route and is cancelled.
+
+**Stop.** The router numbers each tool call the parent reports, per conversation (bounded).
+`SessionManager.cancel` asks the router, synchronously and before anything is awaited, to record
+the current high-water mark and claim every active child of the conversation not claimed yet;
+it sends their `session/cancel` alongside the parent's, whatever the parent's returns. A run
+linked later is cancelled at once if its call is at or below the latest mark, so a child
+announced after Stop for a call that existed at Stop is cancelled, and a child launched by a
+later call (a queued prompt, an agent-initiated turn) never is. Cancels are counted per run: a
+claim records its Stop's mark, and a run linked after the claim whose call is at or below that
+mark is the claimed run (the adapter can report a resumed child `running` before the message that
+links the run), so it gets no second cancel. A newer run, `idle`, or route removal clears the
+claim; a linked run that becomes active again is checked against the latest mark. Each claim has
+a token: a failed child cancel releases only its own claim, so a later Stop can retry it without
+touching a newer claim. Work after an await checks that the session record is still the
+conversation's current one. A child that is never tied to a call is covered only if it was
+announced before the Stop.
+
+**Teardown.** Unregistering a conversation removes its child routes, call numbers and marks.
+The provider's `forgetSession` hook is called with the session's ACP session id and conversation
+id, so the Claude transform drops that session's remembered agent titles. The parent's own settle
+of running agents as failed is unchanged; it also settles a row a provider left running with an
+unobservable (`unknown`) state, on Stop and when the process closes.
 The required session `transcript` field contains the coherent active turn and history position;
 it is explicitly `null` before activation, during replay, and while suspended. There is no separate
 active-turn stream or session-level history-revision notification. Available history pages always

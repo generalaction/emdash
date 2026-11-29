@@ -52,6 +52,11 @@ export type LiveActionAvailability =
 
 export interface ProjectHostAccess {
   readonly state: ProjectHostAccessState;
+  /**
+   * Display only: ready, but no data has arrived for a while with a request outstanding. Live
+   * actions stay enabled; this only drives a "connection is slow" indication.
+   */
+  readonly slow?: boolean;
   readonly liveAction: LiveActionAvailability;
   observe<T>(observation: HostObservation<T>): ProjectHostObservation<T>;
   requireLive(): Result<void, ProjectAttachmentError>;

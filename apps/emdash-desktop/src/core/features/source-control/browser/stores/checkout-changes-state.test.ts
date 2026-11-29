@@ -10,6 +10,35 @@ import {
 } from './checkout-changes-state';
 
 describe('checkout changes state', () => {
+  it('shows files named like Object.prototype members as ordinary changes', () => {
+    // As the renderer receives status over Wire: JSON/structured clone keep `__proto__` as an
+    // own key of the entries record.
+    const status = JSON.parse(
+      JSON.stringify({
+        kind: 'ok',
+        entries: Object.fromEntries(
+          ['__proto__', 'constructor', 'toString', 'hasOwnProperty'].map((path, index) => [
+            path,
+            {
+              path,
+              index: index % 2 === 0 ? 'unmodified' : 'modified',
+              worktree: index % 2 === 0 ? 'modified' : 'unmodified',
+              isConflicted: false,
+            },
+          ])
+        ),
+        summary: { staged: 2, unstaged: 2, conflicted: 0, untracked: 0 },
+        operation: 'none',
+      })
+    ) as CheckoutStatusState;
+
+    const projected = projectCheckoutChanges(status, { staged: [], unstaged: [] });
+
+    expect(projected.unstaged.map((entry) => entry.path)).toEqual(['__proto__', 'toString']);
+    expect(projected.staged.map((entry) => entry.path)).toEqual(['constructor', 'hasOwnProperty']);
+    expect(projected.unstaged[0]).toEqual(change('__proto__', 'modified', 0, 0));
+  });
+
   it('derives side membership from status and enriches it with side-specific diff metadata', () => {
     const status = okStatus({
       'partial.ts': {

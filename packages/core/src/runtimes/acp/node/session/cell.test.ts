@@ -3,6 +3,7 @@ import { isOk } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
+import type { NormalizedEvent } from '#runtimes/acp/api';
 import { FakeAcpAgent } from '#runtimes/acp/node/acp-test-support';
 import { SessionCell } from './cell';
 import type { SessionCellDeps } from './cell-deps';
@@ -220,6 +221,111 @@ describe('SessionCell prompts', () => {
     expect(cell.sessionState.backgroundAgentCount).toBe(0);
     expect(cell.sessionState.queuedPrompts).toHaveLength(0);
     expect(agent.prompt).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'queued' }],
+    });
+  });
+  it('settles a background agent left running by an unknown state when the process closes', () => {
+    const { cell } = makeCell();
+    cell.push({
+      kind: 'subagent',
+      toolCallId: 'tool-1',
+      agentId: 'agent-1',
+      title: 'Background agent',
+      status: 'in_progress',
+      parentToolCallId: null,
+      background: true,
+    });
+    // The Claude transform maps a child's `unknown` state to `ignored`.
+    cell.push({ kind: 'ignored' });
+    expect(cell.sessionState.backgroundAgentCount).toBe(1);
+
+    cell.processClosed(1);
+
+    expect(cell.transcript.agents).toMatchObject([{ agentId: 'agent-1', status: 'failed' }]);
+    expect(cell.sessionState.backgroundAgentCount).toBe(0);
+  });
+  it('never lets a tool event with a parent open, end, or count work, in any phase', async () => {
+    const { cell, agent } = makeCell();
+    const nested = (toolCallId: string): NormalizedEvent => ({
+      kind: 'tool_call',
+      toolCallId,
+      title: 'Child call',
+      toolKind: 'execute',
+      status: 'pending',
+      parentToolCallId: 'agent-launch',
+      diffs: [],
+      locations: [],
+    });
+    const counts = () => ({
+      lifecycle: cell.sessionState.lifecycle,
+      agentTurnActive: cell.sessionState.agentTurnActive,
+      backgroundAgentCount: cell.sessionState.backgroundAgentCount,
+      queued: cell.sessionState.queuedPrompts.length,
+    });
+
+    // Ready, no turn.
+    let before = counts();
+    cell.push(nested('ready-call'));
+    expect(counts()).toEqual(before);
+    expect(cell.history().active).toBeNull();
+
+    // Working, then cancelling.
+    const turn = deferred<{ stopReason: 'cancelled' }>();
+    agent.prompt = vi.fn().mockReturnValueOnce(turn.promise);
+    const sent = cell.prompt({ text: 'work' });
+    await Promise.resolve();
+    before = counts();
+    cell.push(nested('working-call'));
+    expect(counts()).toEqual(before);
+    void cell.cancel();
+    before = counts();
+    cell.push(nested('cancelling-call'));
+    expect(counts()).toEqual(before);
+    turn.resolve({ stopReason: 'cancelled' });
+    await sent;
+
+    // Ready again after the turn ended.
+    before = counts();
+    cell.push(nested('after-call'));
+    expect(counts()).toEqual(before);
+    expect(cell.history().active).toBeNull();
+    cell.dispose();
+  });
+  it('releases the queue when a background agent settles after the prompt result', async () => {
+    const { cell, agent } = makeCell();
+    agent.prompt = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        cell.push({
+          kind: 'subagent',
+          toolCallId: 'tool-1',
+          agentId: 'agent-1',
+          title: 'Background agent',
+          status: 'in_progress',
+          parentToolCallId: null,
+          background: true,
+        });
+        return { stopReason: 'end_turn' };
+      })
+      .mockResolvedValue({ stopReason: 'end_turn' });
+    await cell.prompt({ text: 'launch' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cell.sessionState.backgroundAgentCount).toBe(1);
+    expect(cell.sessionState.isGenerating).toBe(true);
+    const queued = await cell.prompt({ text: 'queued' });
+    expect(queued).toEqual({ success: true, data: { queued: true } });
+    expect(agent.prompt).toHaveBeenCalledTimes(1);
+
+    // The adapter's late settle carries only the agent id (no tool call id).
+    cell.push({ kind: 'subagent_update', agentId: 'agent-1', status: 'completed' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(cell.transcript.agents).toMatchObject([{ agentId: 'agent-1', status: 'completed' }]);
+    expect(cell.sessionState.backgroundAgentCount).toBe(0);
+    expect(cell.sessionState.queuedPrompts).toHaveLength(0);
+    expect(agent.prompt).toHaveBeenCalledTimes(2);
+    expect(agent.prompt).toHaveBeenLastCalledWith({
       sessionId: 'session-1',
       prompt: [{ type: 'text', text: 'queued' }],
     });

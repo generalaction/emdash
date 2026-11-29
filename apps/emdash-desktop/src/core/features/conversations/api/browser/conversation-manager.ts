@@ -14,6 +14,7 @@ import {
   type LiveRuntimeObservation,
 } from '@core/features/projects/api/browser/live-runtime-observation';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
+import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
@@ -595,6 +596,10 @@ function createTuiAgentsConnector(
 ): FrontendPtyConnector {
   let logBinding: ReplicaLog | null = null;
   let clientPromise: ReturnType<typeof getConversationsClient> | null = null;
+  const dropped = new DroppedInputLog(
+    'ConversationManagerStore: dropped TUI input while the host was unavailable',
+    { conversationId }
+  );
   const client = () => {
     clientPromise ??= getConversationsClient();
     return clientPromise;
@@ -607,16 +612,24 @@ function createTuiAgentsConnector(
       });
       await logBinding.ready;
       return () => {
+        dropped.flush();
         void logBinding?.dispose();
         logBinding = null;
       };
     },
     sendInput(data: string) {
       const sentGeneration = generation();
-      if (sentGeneration === undefined) return;
+      if (sentGeneration === undefined) {
+        dropped.dropped(data);
+        return;
+      }
+      dropped.flush();
       void client()
         .then(async (runtime) => {
-          if (generation() !== sentGeneration) return;
+          if (generation() !== sentGeneration) {
+            dropped.dropped(data);
+            return;
+          }
           const result = await runtime.tui.sendInput({ conversationId, data });
           if (!result.success) {
             log.warn('ConversationManagerStore: TUI input failed', {

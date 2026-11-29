@@ -469,6 +469,9 @@ decides it:
    No account lookup, no HTTP request.
 2. **Connected accounts.** The router reads the local account inventory for each candidate. No
    HTTP request.
+   - If any candidate account lookup fails, routing stops with `account_lookup_failed` and
+     identifies the affected integration IDs. The router does not probe or claim the host because
+     ownership is unknown.
    - Accounts on the host under two or more integrations fail as `ambiguous_host`.
    - Accounts under one integration make it the only candidate. Without `probeHost`, it
      handles the host. With `probeHost`, its probe must accept the host; its result is handled
@@ -487,4 +490,6 @@ Probe results are cached in memory per integration and host: 15 minutes after an
 worker's `resolveIntegration` call the router; `pull-request-routing.ts` beside it holds the
 pull-request mappings. `ProviderRepository.provider` is the routed `integrationId`, and its
 `pullRequests` and `issues` capabilities report whether that integration registers those plugin
-kinds.
+kinds. Pull-request remote batch resolution keeps successful routes when another remote rejects,
+and logs only bounded error metadata for the rejected route. An account lookup failure is surfaced
+to the user with the affected integration IDs.

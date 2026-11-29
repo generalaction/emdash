@@ -134,7 +134,11 @@ export async function createProvider(
           if (!index.success || index.data.content === null || status.data.kind !== 'ok') {
             return false;
           }
-          const entry = status.data.entries[relative];
+          // Own lookup: a clean file named `constructor` or `toString` must not resolve to an
+          // inherited member.
+          const entry = Object.hasOwn(status.data.entries, relative)
+            ? status.data.entries[relative]
+            : undefined;
           return !entry || (entry.index === 'unmodified' && entry.worktree === 'unmodified');
         } catch {
           return false;

@@ -5,7 +5,7 @@ import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import { noopLogger } from '@emdash/shared/logger';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpServer } from '#primitives/mcp/api';
 import type {
   AgentAuthContext,
@@ -15,6 +15,7 @@ import type {
   PluginFs,
 } from '#services/agent-plugins/api/plugins';
 import { AgentPluginHost, createPluginRegistry } from '#services/agent-plugins/api/plugins';
+import { passthroughMcpAdapter } from '#services/agent-plugins/api/plugins/helpers/mcp';
 import {
   NodeExecutionContext,
   type ExecContextOptions,
@@ -53,6 +54,10 @@ class FakeExecutionContext implements IExecutionContext {
 // The auth runtime tears sessions down itself, so kill must not emit an exit.
 function makePtySpawner(): FakePtySpawner {
   return new FakePtySpawner({ exitOnKill: false });
+}
+
+function jsonFile(data: unknown): string {
+  return JSON.stringify(data, null, 2) + '\n';
 }
 
 class MemoryPluginFs implements PluginFs {
@@ -139,6 +144,65 @@ describe('AgentConfigRuntime', () => {
     await expect(runtime.removeMcpForAgent('claude', 'filesystem')).resolves.toEqual(ok(undefined));
     await expect(runtime.listMcpForAgent('claude')).resolves.toEqual(ok([]));
     await runtime.dispose();
+  });
+
+  describe('MCP config files with prototype-like keys', () => {
+    const proto = Object.prototype as Record<string, unknown>;
+    afterEach(() => {
+      delete proto.polluted;
+    });
+
+    async function publishedList(runtime: AgentConfigRuntime): Promise<McpServer[]> {
+      const lease = runtime.mcpLiveHost().acquireState(undefined, 'list');
+      const source = await lease.ready();
+      try {
+        return (await source.snapshot()).data as McpServer[];
+      } finally {
+        await lease.release();
+      }
+    }
+
+    it('does not pollute Object.prototype when a config file env carries __proto__', async () => {
+      const { runtime, fs } = makeRuntime({ mcp: passthroughMcpAdapter('.claude.json') });
+      await fs.write(
+        '.claude.json',
+        jsonFile({ mcpServers: { srv: { command: 'x', env: { A: '1' } } } })
+      );
+      await runtime.mcp.refresh();
+      // Raw text: `JSON.parse` turns this `__proto__` into an own key of `env`.
+      await fs.write(
+        '.claude.json',
+        '{"mcpServers":{"srv":{"command":"x","env":{"A":"2","__proto__":{"polluted":"yes"}}}}}'
+      );
+      await runtime.mcp.refresh();
+
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      const [server] = await publishedList(runtime);
+      expect(server?.env?.A).toBe('2');
+      expect(Object.hasOwn(server?.env ?? {}, '__proto__')).toBe(true);
+      expect(Object.getPrototypeOf(server?.env)).toBe(Object.prototype);
+      await runtime.dispose();
+    });
+
+    it.each(['__proto__', 'constructor', 'prototype', 'hasOwnProperty', 'toString'])(
+      'saves, lists and removes a server named %s like any other',
+      async (name) => {
+        const { runtime, fs } = makeRuntime({ mcp: passthroughMcpAdapter('.claude.json') });
+        await fs.write('.claude.json', jsonFile({ mcpServers: { other: { command: 'y' } } }));
+        await runtime.mcp.refresh();
+
+        const server: McpServer = { name, transport: 'stdio', command: 'x', providers: ['claude'] };
+        await expect(runtime.saveMcpServer(server)).resolves.toEqual(ok(undefined));
+        expect((await publishedList(runtime)).map((entry) => entry.name)).toEqual(['other', name]);
+        const written = JSON.parse((await fs.read('.claude.json')) ?? '{}');
+        expect(Object.keys(written.mcpServers)).toEqual(['other', name]);
+
+        await expect(runtime.removeMcpServer(name)).resolves.toEqual(ok(undefined));
+        expect((await publishedList(runtime)).map((entry) => entry.name)).toEqual(['other']);
+        expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+        await runtime.dispose();
+      }
+    );
   });
 
   it('creates and removes local skills through plugin fs', async () => {
@@ -385,6 +449,7 @@ function makeRuntime(
     providerPath?: string;
     exec?: IExecutionContext;
     sourceEnv?: Record<string, string>;
+    mcp?: NonNullable<CLIAgentPluginProvider['behavior']['mcp']>;
   } = {}
 ) {
   const exec = options.exec ?? new FakeExecutionContext();
@@ -426,7 +491,7 @@ function makeRuntime(
       auth: {
         checkStatus: options.authCheckStatus ?? vi.fn(async () => ({ kind: 'unknown' as const })),
       },
-      mcp: {
+      mcp: options.mcp ?? {
         readServers: vi.fn(async () => [...mcpServers]),
         writeServers: vi.fn(async (_pluginFs, servers) => {
           mcpServers.splice(0, mcpServers.length, ...servers);
@@ -473,6 +538,7 @@ function makeRuntime(
 
   return {
     exec,
+    fs,
     runtime: new AgentConfigRuntime({
       scope,
       agentHost,

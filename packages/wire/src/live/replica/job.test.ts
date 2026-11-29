@@ -96,6 +96,44 @@ describe('createLiveJobReplicaCache', () => {
   });
 });
 
+describe('createLiveJobReplicaCache with a result that carries a __proto__ key', () => {
+  const looseApi = defineContract({
+    build: liveJob({
+      input: z.object({ name: z.string() }),
+      progress: z.object({ step: z.string() }),
+      result: z.looseObject({ artifact: z.string() }),
+      error: z.object({ message: z.string() }),
+    }),
+  });
+
+  it('mirrors the state downstream as a whole value without polluting or swapping prototypes', async () => {
+    const upstream = createTestWire(looseApi, {
+      build: {
+        run: async () =>
+          ok(
+            JSON.parse('{"artifact":"x.zip","__proto__":{"isAdmin":true}}') as { artifact: string }
+          ),
+        toError: () => ({ message: 'failed' }),
+      },
+    }).client;
+    const jobs = createLiveJobReplicaCache(looseApi.build, upstream.build);
+    const downstream = createTestWire(looseApi, { build: jobs }).client;
+
+    const started = await downstream.build.start({ name: 'served' });
+    const handle = downstream.build.handle(started.jobId);
+    await waitFor(async () => (await handle.snapshot()).data.status === 'succeeded');
+
+    const final = (await handle.snapshot()).data;
+    if (final.status !== 'succeeded') throw new Error(`expected succeeded, got ${final.status}`);
+    const result = final.result as Record<string, unknown>;
+    expect(result.artifact).toBe('x.zip');
+    expect(result.isAdmin).toBeUndefined();
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).isAdmin).toBeUndefined();
+    await jobs.dispose();
+  });
+});
+
 function setup(
   run: (input: BuildInput, ctx: LiveJobContext<BuildProgress>) => Promise<BuildResult> | BuildResult
 ) {

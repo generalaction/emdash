@@ -1,4 +1,5 @@
 import { err, ok, type Result } from '@emdash/shared';
+import { isOneOf, trimWhile } from '@emdash/shared/util';
 
 export type RepositoryRef = {
   host: string;
@@ -26,8 +27,11 @@ function stripGitSuffix(value: string): string {
   return value.endsWith('.git') ? value.slice(0, -4) : value;
 }
 
+const isSlash = isOneOf('/');
+
 function normalizeSlug(slug: string): string | null {
-  const value = stripGitSuffix(slug.trim()).replace(/^\/+/, '').replace(/\/+$/, '');
+  // trimWhile, not /\/+$/: the end-anchored regex is quadratic on long slash runs.
+  const value = trimWhile(stripGitSuffix(slug.trim()), isSlash);
   if (!value || value.includes('\\')) return null;
   const parts = value.split('/').filter(Boolean);
   if (parts.length < 2) return null;
