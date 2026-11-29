@@ -805,9 +805,21 @@ it.each([
       expect(getComputedStyle(row.querySelector('[data-failed]')!).color).toBe(
         getComputedStyle(row.querySelector('span')!).color
       );
+      // Focus is still on the MCP trigger, so Escape closes the whole popover. Wait for it to
+      // unmount: focusing a row during its exit animation only works when the next step is fast.
       await userEvent.keyboard('{Escape}');
+      await vi.waitFor(() =>
+        expect(
+          document.querySelector('[role="dialog"][aria-label="Session MCP servers"]')
+        ).toBeNull()
+      );
+      expect(info.isConnected).toBe(false);
+      await page.getByRole('button', { name: '1 session MCP server, 1 startup failure' }).click();
+      const reopenedInfo = await vi.waitFor(
+        () => page.getByRole('button', { name: 'docs startup error' }).element() as HTMLElement
+      );
       await userEvent.keyboard('{Tab}');
-      info.focus();
+      reopenedInfo.focus();
       await vi.waitFor(() =>
         expect(page.getByRole('tooltip').element().textContent).toBe('Connection refused')
       );
