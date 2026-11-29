@@ -98,6 +98,7 @@ type HarnessOptions = {
   quantumBytes?: number;
   suppressMs?: number;
   resyncLogTailBytes?: number;
+  minAgeDropBytes?: number;
 };
 
 function harness(options: HarnessOptions) {
@@ -157,6 +158,7 @@ function harness(options: HarnessOptions) {
       maxBytes: options.maxBytes ?? 8_192,
       quantumBytes: options.quantumBytes ?? 512,
       suppressMs: options.suppressMs ?? 1_000,
+      minAgeDropBytes: options.minAgeDropBytes ?? 0,
       resyncLogTailBytes: options.resyncLogTailBytes,
     },
   });

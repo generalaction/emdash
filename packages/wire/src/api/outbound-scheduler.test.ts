@@ -60,6 +60,7 @@ function setup(options: Omit<OutboundSchedulerOptions, 'clock' | 'onDrop'> = {})
     maxAgeMs: 3_000,
     maxBytes: 10_000,
     suppressMs: 10_000,
+    minAgeDropBytes: 0,
     ...options,
     clock: { now: () => now },
     onDrop: (event) => drops.push(event),
@@ -200,6 +201,18 @@ describe('outbound scheduler', () => {
     h.resume();
     expect(h.written.map(label)).toEqual(['result:first', 'a:gap']);
     expect(h.drops).toEqual([expect.objectContaining({ lane: 'a', reason: 'age', frames: 2 })]);
+  });
+
+  it('does not age-drop a small backlog: it drains in its turn', () => {
+    const h = setup({ maxAgeMs: 1_000, minAgeDropBytes: 1_000 });
+    h.stall();
+    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.sendDroppable('quiet', update('quiet', 1), gap('quiet'));
+    h.advance(5_000);
+    h.scheduler.sendDroppable('quiet', update('quiet', 2), gap('quiet'));
+    h.resume();
+    expect(h.drops).toEqual([]);
+    expect(h.written.map(label)).toEqual(['result:first', 'quiet#1', 'quiet#2']);
   });
 
   it('drops a lane that would exceed the size bound and keeps memory under it', () => {

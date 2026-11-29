@@ -22,6 +22,12 @@ export type OutboundSchedulerOptions = {
   quantumBytes?: number;
   /** A lane whose oldest queued update is older than this drops its updates. */
   maxAgeMs?: number;
+  /**
+   * The age bound applies only to lanes holding more than this in queued updates. A small backlog
+   * drains in a few rounds; dropping it would cost a resync and save nothing, and when the whole
+   * stream stalls every lane ages together, including quiet ones.
+   */
+  minAgeDropBytes?: number;
   /** A lane holding more than this in queued updates drops them. */
   maxBytes?: number;
   /** How long a lane discards updates after a drop, at most, while waiting for the client. */
@@ -59,6 +65,7 @@ export type OutboundScheduler = {
 
 export const OUTBOUND_QUANTUM_BYTES = 16 * 1024;
 export const OUTBOUND_MAX_AGE_MS = 3_000;
+export const OUTBOUND_MIN_AGE_DROP_BYTES = 64 * 1024;
 export const OUTBOUND_MAX_BYTES = 4 * 1024 * 1024;
 export const OUTBOUND_SUPPRESS_MS = 10_000;
 
@@ -93,6 +100,7 @@ export function createOutboundScheduler(
   const clock = options.clock ?? systemClock;
   const quantum = Math.max(1, options.quantumBytes ?? OUTBOUND_QUANTUM_BYTES);
   const maxAgeMs = options.maxAgeMs ?? OUTBOUND_MAX_AGE_MS;
+  const minAgeDropBytes = options.minAgeDropBytes ?? OUTBOUND_MIN_AGE_DROP_BYTES;
   const maxBytes = options.maxBytes ?? OUTBOUND_MAX_BYTES;
   const suppressMs = options.suppressMs ?? OUTBOUND_SUPPRESS_MS;
   const lanes = new Map<string, Lane>();
@@ -234,7 +242,11 @@ export function createOutboundScheduler(
         const now = clock.now();
         while (!blocked && lane.head < lane.frames.length) {
           const frame = lane.frames[lane.head]!;
-          if (frame.droppable && now - frame.queuedAt > maxAgeMs) {
+          if (
+            frame.droppable &&
+            now - frame.queuedAt > maxAgeMs &&
+            lane.droppableBytes > minAgeDropBytes
+          ) {
             drop(lane, 'age', now);
             continue;
           }
@@ -297,7 +309,11 @@ export function createOutboundScheduler(
       const lane = laneFor(key);
       lane.gap = gap;
       const oldest = oldestDroppableAt(lane);
-      if (oldest !== undefined && now - oldest > maxAgeMs) {
+      if (
+        oldest !== undefined &&
+        now - oldest > maxAgeMs &&
+        lane.droppableBytes + bytes.byteLength > minAgeDropBytes
+      ) {
         drop(lane, 'age', now, bytes.byteLength);
       } else if (lane.droppableBytes + bytes.byteLength > maxBytes) {
         drop(lane, 'size', now, bytes.byteLength);

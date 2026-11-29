@@ -33,7 +33,7 @@ const CONTROL_LANE = 'control';
  * repaint a full screen many times over, but a fraction of the 1 MiB a full snapshot carries, so
  * resyncs do not become the new backlog on a slow link.
  */
-export const RESYNC_LOG_TAIL_BYTES = 256 * 1024;
+export const RESYNC_LOG_TAIL_BYTES = 128 * 1024;
 
 function topicLane(topic: string): string {
   return `topic:${topic}`;
