@@ -53,6 +53,16 @@ serveralivecountmax 2
       serverAliveCountMax: 2,
     });
   });
+
+  it.each([
+    ['inet', 'inet'],
+    ['inet6', 'inet6'],
+    ['any', undefined],
+  ])('parses AddressFamily %s', (value, expected) => {
+    const config = parseSshGOutput(`hostname h.example\naddressfamily ${value}\n`);
+    expect(config.addressFamily).toBe(expected);
+    expect('addressFamily' in config).toBe(expected !== undefined);
+  });
 });
 
 describe('resolveSshConfig', () => {
