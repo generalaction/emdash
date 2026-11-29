@@ -5,10 +5,21 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Least privilege for GITHUB_TOKEN: every job checks out the repository and nothing writes back
+# (no comments, statuses, releases, or artifacts).
+permissions:
+  contents: read
+
 jobs:
   checks:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow-level block, so contents is repeated here.
+    # nrwl/nx-set-shas reads workflow runs through the Actions API to find the last successful
+    # main build on workflow_dispatch; on pull_request it only uses git merge-base.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
