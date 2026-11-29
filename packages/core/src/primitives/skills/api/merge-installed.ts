@@ -1,3 +1,4 @@
+import { isOneOf, trimEndWhile, trimWhile } from '@emdash/shared/util';
 import type { CatalogIndex, CatalogSkill } from './types';
 import { isValidSkillName } from './validation';
 
@@ -60,13 +61,17 @@ export function getSkillInstallNameCandidates(skill: CatalogSkill): string[] {
   return installNames;
 }
 
+// trimWhile/trimEndWhile, not /\/+$/: the end-anchored regex is quadratic on long slash
+// runs, and these ids come from the skills.sh search API.
+const isSlash = isOneOf('/');
+
 export function normalizeSkillShPath(skillId: string): string {
-  const normalized = skillId.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const normalized = trimWhile(skillId.replaceAll('\\', '/'), isSlash);
   return normalized.endsWith('/SKILL.md') ? normalized.slice(0, -'/SKILL.md'.length) : normalized;
 }
 
 export function normalizeSkillShSkillId(skillId: string): string {
-  const normalized = skillId.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normalized = trimEndWhile(skillId.replaceAll('\\', '/'), isSlash);
   const withoutSkillMd = normalized.endsWith('/SKILL.md')
     ? normalized.slice(0, -'/SKILL.md'.length)
     : normalized;

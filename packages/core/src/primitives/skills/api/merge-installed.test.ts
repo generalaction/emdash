@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { mergeSkillsInstalledState } from './merge-installed';
+import {
+  mergeSkillsInstalledState,
+  normalizeSkillShPath,
+  normalizeSkillShSkillId,
+} from './merge-installed';
 import type { CatalogIndex, CatalogSkill } from './types';
 
 describe('mergeSkillsInstalledState', () => {
@@ -70,3 +74,34 @@ function skill(overrides: Partial<CatalogSkill>): CatalogSkill {
     ...overrides,
   };
 }
+
+describe('Skills.sh path normalisation', () => {
+  it.each([
+    ['skills/pdf', 'skills/pdf', 'pdf'],
+    ['skills/pdf/', 'skills/pdf', 'pdf'],
+    ['/skills/pdf//', 'skills/pdf', 'pdf'],
+    ['skills/pdf/SKILL.md', 'skills/pdf', 'pdf'],
+    ['skills\\pdf\\SKILL.md', 'skills/pdf', 'pdf'],
+    ['\\skills\\pdf\\', 'skills/pdf', 'pdf'],
+    ['pdf', 'pdf', 'pdf'],
+    ['a//b', 'a//b', 'b'],
+    ['skills/pdf/SKILL.md/', 'skills/pdf', 'pdf'],
+    ['/SKILL.md', 'SKILL.md', ''],
+    ['SKILL.md', 'SKILL.md', 'SKILL.md'],
+    ['//', '', ''],
+    ['', '', ''],
+  ])('normalises %j', (input, path, skillId) => {
+    expect(normalizeSkillShPath(input)).toBe(path);
+    expect(normalizeSkillShSkillId(input)).toBe(skillId);
+  });
+
+  it('normalises long slash runs in linear time', () => {
+    for (const separator of ['/', '\\']) {
+      const input = `a${separator.repeat(100_000)}b`;
+      const start = performance.now();
+      expect(normalizeSkillShPath(input)).toBe(`a${'/'.repeat(100_000)}b`);
+      expect(normalizeSkillShSkillId(input)).toBe('b');
+      expect(performance.now() - start).toBeLessThan(250);
+    }
+  });
+});
