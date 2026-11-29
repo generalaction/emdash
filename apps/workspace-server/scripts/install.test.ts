@@ -84,7 +84,11 @@ describe('workspace-server install.sh', () => {
       expect(await readLog(fixture.logs.tar)).not.toContain('--warning=no-unknown-keyword');
       expect(await readLog(fixture.logs.checksum)).toEqual(['shasum -a 256 -c -']);
       expect(await readLog(fixture.logs.node)).toEqual(['--input-type=module', '-e']);
-      expect(await readLog(fixture.logs.mv)).not.toContainEqual(expect.stringContaining('-T'));
+      // BSD mv has no -T. Check the options only: the temp paths are random and can contain "-T".
+      const mvOptionsWithT = (await readLog(fixture.logs.mv)).filter((line) =>
+        line.split(' ').some((arg) => /^-[A-Za-z]*T/.test(arg))
+      );
+      expect(mvOptionsWithT).toEqual([]);
 
       const second = spawnSync('sh', fixture.args, { env: fixture.env });
       expect(second.status, second.stderr.toString()).toBe(0);
