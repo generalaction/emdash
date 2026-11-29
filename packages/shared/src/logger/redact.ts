@@ -92,11 +92,25 @@ function redactPemBlocks(value: string): string {
   return copiedUpTo === 0 ? value : redacted + value.slice(copiedUpTo);
 }
 
+/**
+ * A vendor token found by its prefix, with the same matches as `\bPREFIX…`. That bare form starts a
+ * match at every prefix inside a dashed run (`sk-sk-sk-…`) and rescans the run from each one, which
+ * is quadratic. This form starts only at the beginning of a `[\w-]` run, skips lazily to the first
+ * prefix that follows a non-word character (where `\b` would start), and keeps the skipped text, so
+ * `foo-sk-…` still becomes `foo-[REDACTED_…]`. A prefix whose body fails is near the end of its
+ * run, so each run is scanned a bounded number of times. `guard` is a lookahead checked once per
+ * run, for a token whose tail lies past the run (a JWT's later segments).
+ */
+function prefixedToken(token: string, label: string, guard = ''): Redaction {
+  return [new RegExp(String.raw`(?<![\w-])${guard}([\w-]*?)(?<!\w)${token}`, 'g'), `$1[${label}]`];
+}
+
 const SECRET_PATTERNS: Redaction[] = [
   // Any scheme://user:pass@ — covers postgres, mongodb, redis, mysql, amqp, https…
   // Runs first so a credential URL keeps its host instead of matching as `token:value`.
-  // The scheme is bounded so a long dotted or dashed run is not rescanned from every position.
-  [/([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
+  // The scheme is bounded so a long dotted or dashed run is not rescanned from every position; a
+  // longer run keeps its leading characters and still has its credentials redacted.
+  [/([a-z0-9+.-]{1,32}:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
   // JSON-quoted key/value: "key":"value", with escapes inside the value.
   [
     new RegExp(
@@ -141,18 +155,21 @@ const SECRET_PATTERNS: Redaction[] = [
   ],
   // PEM blocks (private keys)
   redactPemBlocks,
-  // Known token prefixes — order matters: vendor-specific before generic. An unbounded token
-  // starts only where a token-character run starts, so no run is rescanned from inside itself.
+  // Known token prefixes — order matters: vendor-specific before generic.
   [/\bgh[oprsu]_[A-Za-z0-9]{36,255}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_[A-Za-z0-9_]{22,255}\b/g, '[REDACTED_GITHUB_TOKEN]'],
-  [/(?<![\w-])glpat-[\w-]{20,}\b/g, '[REDACTED_GITLAB_TOKEN]'],
+  prefixedToken(String.raw`glpat-[\w-]{20,}\b`, 'REDACTED_GITLAB_TOKEN'),
   [/\bnpm_[A-Za-z0-9]{36,}\b/g, '[REDACTED_NPM_TOKEN]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
   [/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_STRIPE_KEY]'],
-  [/(?<![\w-])sk-ant-[\w-]{20,}\b/g, '[REDACTED_ANTHROPIC_KEY]'],
-  [/(?<![\w-])sk-[\w-]{20,}\b/g, '[REDACTED_OPENAI_KEY]'],
-  [/(?<![\w-])xox[baprs]-[A-Za-z0-9-]{20,}\b/g, '[REDACTED_SLACK_TOKEN]'],
-  [/(?<![\w-])eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}\b/g, '[REDACTED_JWT]'],
+  prefixedToken(String.raw`sk-ant-[\w-]{20,}\b`, 'REDACTED_ANTHROPIC_KEY'),
+  prefixedToken(String.raw`sk-[\w-]{20,}\b`, 'REDACTED_OPENAI_KEY'),
+  prefixedToken(String.raw`xox[baprs]-[A-Za-z0-9-]{20,}\b`, 'REDACTED_SLACK_TOKEN'),
+  prefixedToken(
+    String.raw`eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}\b`,
+    'REDACTED_JWT',
+    String.raw`(?=[\w-]*\.eyJ[\w-]{8,}\.[\w-]{8,}\b)`
+  ),
 ];
 
 const PII_PATTERNS: Redaction[] = [

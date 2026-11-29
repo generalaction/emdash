@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { redactAll, redactPii, redactSecrets } from './redact';
 
@@ -290,9 +291,11 @@ describe('redactAll', () => {
 describe('PEM blocks', () => {
   // Assembled at test time so the source holds no private-key armor line for secret scanners.
   const armor = (edge: 'BEGIN' | 'END', label: string) => `-----${edge} ${label}-----`;
-  const key = [armor('BEGIN', 'PRIVATE KEY'), 'FAKEKEYBODY0123456789', armor('END', 'PRIVATE KEY')].join(
-    '\n'
-  );
+  const key = [
+    armor('BEGIN', 'PRIVATE KEY'),
+    'FAKEKEYBODY0123456789',
+    armor('END', 'PRIVATE KEY'),
+  ].join('\n');
 
   it('redacts each block and keeps the text around it', () => {
     expect(redactSecrets(`before\n${key}\nbetween\n${key}\nafter`)).toBe(
@@ -343,6 +346,13 @@ describe('anchored token, email, and URL patterns', () => {
       'see:https://[REDACTED_CREDENTIALS]@example.invalid/x',
     ],
     ['clone xgit+ssh://u:p@host/x', 'clone xgit+ssh://[REDACTED_CREDENTIALS]@host/x'],
+    [
+      `x a${'1'.repeat(40)}://u:FakePass@host/x`,
+      `x a${'1'.repeat(40)}://[REDACTED_CREDENTIALS]@host/x`,
+    ],
+    [`foo-sk-${'a'.repeat(24)}`, 'foo-[REDACTED_OPENAI_KEY]'],
+    [`apikey-sk-${'a'.repeat(24)}`, 'apikey-[REDACTED_OPENAI_KEY]'],
+    [`foo-eyJ${'a'.repeat(10)}.eyJ${'b'.repeat(10)}.${'c'.repeat(10)}`, 'foo-[REDACTED_JWT]'],
   ])('redacts %s', (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
   });
@@ -379,6 +389,9 @@ describe('redaction time on adversarial input', () => {
     ['repeated GitLab prefixes', 'glpat-'],
     ['repeated Slack prefixes', 'xoxb-'],
     ['repeated JWT prefixes', 'eyJ-'],
+    ['dash-prefixed JWT-like runs', 'eyJ-eyJaaaaaaaa.'],
+    ['dashed OpenAI prefixes after a word', 'x-sk-'],
+    ['short Slack bodies', 'xoxb-1_'],
     ['JWT-like segments', 'eyJaaaaaaaa.'],
     ['repeated GitHub prefixes', 'github_pat_'],
     ['repeated key assignments', 'token='],
@@ -392,5 +405,35 @@ describe('redaction time on adversarial input', () => {
     const input = unit.repeat(Math.ceil(SIZE / unit.length));
     expect(timed(redactSecrets, input)).toBeLessThan(BOUND_MS);
     expect(timed(redactPii, input)).toBeLessThan(BOUND_MS);
+  });
+});
+
+describe('token shapes redacted on main', () => {
+  // Generated, not hand-written: every combination of a token shape with a preceding and following
+  // context, kept where origin/main's redactAll removes the secret. The branch must remove it too.
+  const corpus = JSON.parse(
+    readFileSync(new URL('./redact.main-corpus.json', import.meta.url), 'utf8')
+  ) as {
+    // A token is prefix + body, stored apart so no vendor-shaped fake token sits in the repo.
+    tokens: Array<[shape: string, prefix: string, body: string, secret: string]>;
+    before: string[];
+    after: string[];
+    cases: Array<[token: number, before: number, after: number]>;
+  };
+
+  it('has a generated corpus', () => {
+    expect(corpus.cases.length).toBeGreaterThan(4000);
+  });
+
+  it('still removes every secret that main removes', () => {
+    const leaks = corpus.cases
+      .map(([token, before, after]) => {
+        const [shape, prefix, body, secret] = corpus.tokens[token];
+        const input = `${corpus.before[before]}${prefix}${body}${corpus.after[after]}`;
+        return { shape, input, output: redactAll(input), secret };
+      })
+      .filter(({ output, secret }) => output.includes(secret));
+
+    expect(leaks).toEqual([]);
   });
 });
