@@ -34,8 +34,12 @@ const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
  * Header position, for the suffix families: the start of a line (raw or serialized, optionally
  * indented or after a one-word prefix such as Git's `remote:`), or just after a quote. Prose such as
  * "we use the refresh-token: flow" mid-sentence is not in header position.
+ *
+ * The rule checks a word boundary and a bounded header name before this lookbehind, so the
+ * lookbehind runs only where such a header starts; its indentation is bounded too. Run at every
+ * position with an unbounded `[ \t]+`, it rescanned a whole run of blanks from each position.
  */
-const HEADER_POSITION = String.raw`(?<=(?:^|[\r\n"']|\\n)(?:[ \t]+|[^\s\\"'=]{1,40}[ \t]+)?)`;
+const HEADER_POSITION = String.raw`\b(?=(?:${CREDENTIAL_HEADER_FAMILY})[ \t]*:)(?<=(?:^|[\r\n"']|\\n)(?:[ \t]{1,64}|[^\s\\"'=]{1,40}[ \t]{1,64})?)`;
 
 /**
  * The value of a credential header, up to the end of its line. Redaction runs on raw text and on
@@ -78,7 +82,15 @@ const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?$
  * lines are redacted too; a stack frame, YAML, or prose line is not a parameter list and survives.
  * The separators make each split unambiguous, so matching stays linear.
  */
-const AUTH_PARAM_LINE = String.raw`${authParam('p1')}(?:(?:${BLANK}*,${BLANK}*|${BLANK}+)${authParam('p2')})*${BLANK}*,?${BLANK}*(?=[\r\n]|\\+[nr]|\\*"(?:[,}\]:]|$)|$)`;
+/**
+ * Between auth parameters: blanks with an optional comma, or a comma with optional blanks. Each
+ * alternative starts with a different character and every blank run is followed by a comma or by
+ * the end of the separator, so no two blank runs can split the same characters. The earlier
+ * `blanks*,?blanks*` could, which made a long blank run that fails at the end quadratic.
+ */
+const PARAM_SEPARATOR = String.raw`(?:${BLANK}+(?:,${BLANK}*)?|,${BLANK}*)`;
+
+const AUTH_PARAM_LINE = String.raw`${authParam('p1')}(?:${PARAM_SEPARATOR}${authParam('p2')})*${PARAM_SEPARATOR}?(?=[\r\n]|\\+[nr]|\\*"(?:[,}\]:]|$)|$)`;
 
 const AUTH_PARAM_CONTINUATION = new RegExp(
   String.raw`(${CONTINUATION_LEAD})${AUTH_PARAM_LINE}`,
