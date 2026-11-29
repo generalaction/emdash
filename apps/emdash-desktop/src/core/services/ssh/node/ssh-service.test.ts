@@ -1,5 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
+import type { Socket } from 'node:net';
+import { PassThrough } from 'node:stream';
 import { secret } from '@emdash/shared';
 import { Server, type Client, type ConnectConfig } from 'ssh2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +15,13 @@ import {
 } from './connect/resolve-ssh-connect-config';
 import { SshConnectionManager } from './lifecycle/ssh-connection-manager';
 import { SshService, type SshServiceDeps } from './ssh-service';
+
+/** Fake ssh2 clients never touch the socket; keep these tests off the network. */
+const connectedTcp = () => ({
+  socket: Promise.resolve(new PassThrough() as unknown as Socket),
+  describe: () => '',
+  cancel() {},
+});
 
 const { privateKey: hostKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -327,6 +336,7 @@ describe('SshService.testConnection', () => {
       }
     }
     const manager = new SshConnectionManager({
+      connectDirectTcp: connectedTcp,
       createClient: () => new DebugClient() as unknown as Client,
     });
     const service = createService({
@@ -376,6 +386,7 @@ describe('SshService.testConnection', () => {
       }
     }
     const errorManager = new SshConnectionManager({
+      connectDirectTcp: connectedTcp,
       createClient: () => new ErrorClient() as unknown as Client,
     });
     const errorService = createService({
@@ -404,6 +415,7 @@ describe('SshService.testConnection', () => {
     }
     const closingService = createService({
       manager: new SshConnectionManager({
+        connectDirectTcp: connectedTcp,
         createClient: () => new ClosingClient() as unknown as Client,
       }),
       resolve: async () => ({
@@ -427,6 +439,7 @@ describe('SshService.testConnection', () => {
     }
     const throwingService = createService({
       manager: new SshConnectionManager({
+        connectDirectTcp: connectedTcp,
         createClient: () => new ThrowingClient() as unknown as Client,
       }),
       resolve: async () => ({
