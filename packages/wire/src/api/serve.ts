@@ -110,11 +110,14 @@ export function serve(
       post(message);
       return;
     }
+    // The lane keeps the gap builder after the frame is encoded, so it captures strings only,
+    // never the message: no update object outlives its encoding (see ownership.ts).
+    const { topic, attachId } = message;
     try {
-      scheduler.sendDroppable(topicLane(message.topic), message, () => ({
+      scheduler.sendDroppable(topicLane(topic), message, () => ({
         kind: 'topic-gap',
-        topic: message.topic,
-        attachId: attached.get(message.topic)?.attachId ?? message.attachId,
+        topic,
+        attachId: attached.get(topic)?.attachId ?? attachId,
       }));
     } catch {
       // As post(): a frame that cannot be written is dropped; the follower resyncs on the gap.
