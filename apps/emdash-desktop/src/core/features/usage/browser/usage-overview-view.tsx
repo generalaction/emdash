@@ -2,7 +2,8 @@ import { EmptyState } from '@emdash/ui/react/components';
 import { PageLayout } from '@emdash/ui/react/patterns';
 import { Button, Icon } from '@emdash/ui/react/primitives';
 import type { UsageOverview } from '../api/schemas';
-import { UsageAccountSection, usageAccountTitle } from './usage-account-section';
+import { UsageAccountSection } from './usage-account-section';
+import { usageAccountTitle } from './usage-account-title';
 
 export function UsageOverviewView({
   overview,
