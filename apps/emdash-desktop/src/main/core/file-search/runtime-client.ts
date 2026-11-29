@@ -182,10 +182,26 @@ async function attachLease(
       });
       return;
     }
+    // A reattach the connection retries on its next reconnect (`retrying`) is expected while the
+    // Host is down: count those and report once when the lease reattaches.
+    let retriedReattachFailures = 0;
     const detach = await runtime.data.fileSearch.activeRoot
       .state({ root: lease.root, exclusions: [...lease.exclusions] }, 'status')
       .attach(() => {}, {
-        onReattachError: (error) => {
+        onReattach: () => {
+          if (retriedReattachFailures === 0) return;
+          log.warn('File-search root lease reattach failed while the host was unavailable', {
+            host: lease.host,
+            root: nativePathFromHost(lease.root),
+            failures: retriedReattachFailures,
+          });
+          retriedReattachFailures = 0;
+        },
+        onReattachError: (error, { retrying }) => {
+          if (retrying) {
+            retriedReattachFailures += 1;
+            return;
+          }
           log.warn('File-search root lease reattach failed', {
             host: lease.host,
             root: nativePathFromHost(lease.root),
