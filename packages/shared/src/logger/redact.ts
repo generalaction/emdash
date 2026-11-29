@@ -15,7 +15,7 @@ const SECRET_KEY_NAMES =
   'authorization|api[_-]?key|token|password|passphrase|secret|access[_-]?token|refresh[_-]?token|client[_-]?secret';
 
 /** Quoted (JSON) keys also cover credential headers serialized from header objects. */
-const QUOTED_SECRET_KEY_NAMES = `${SECRET_KEY_NAMES}|proxy[_-]authorization|cookie|set[_-]cookie|x[_-]api[_-]key|x[_-]auth[_-]token|x[_-]emdash[_-]token|private[_-]token`;
+const QUOTED_SECRET_KEY_NAMES = `${SECRET_KEY_NAMES}|proxy[_-]authorization|cookie|set[_-]cookie|x[_-]api[_-]key|x[_-]auth[_-]token|x[_-]emdash[_-]token|private[_-]token|x[_-]amz[_-]security[_-]token|x[_-]goog[_-]api[_-]key`;
 
 /** Headers whose whole value is a credential, whatever scheme or format it uses. */
 const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
@@ -153,6 +153,27 @@ export const DEFAULT_REDACT_PATHS: string[] = [
   '*.authorization',
   'set-cookie',
   'headers["set-cookie"]',
+  // Credential headers, as a top-level field or inside a field such as `headers`. fast-redact
+  // matches keys case-sensitively and each wildcard costs time on every log call, so only the
+  // lowercase and canonical forms one level deep are listed; other casings and deeper nesting are
+  // left to the string scan, which matches these keys case-insensitively at any depth.
+  '*.Authorization',
+  '["proxy-authorization"]',
+  '*["proxy-authorization"]',
+  '*["Proxy-Authorization"]',
+  'cookie',
+  '*.cookie',
+  '*.Cookie',
+  '*["set-cookie"]',
+  '*["Set-Cookie"]',
+  '["x-api-key"]',
+  '*["x-api-key"]',
+  '["x-auth-token"]',
+  '*["x-auth-token"]',
+  '["x-emdash-token"]',
+  '*["x-emdash-token"]',
+  '["private-token"]',
+  '*["private-token"]',
   'apiKey',
   'api_key',
   '*.apiKey',
