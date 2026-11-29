@@ -14,6 +14,22 @@ type RedactionReplacement = string | ((substring: string, ...args: string[]) => 
 /** A pattern and its replacement, or a function for what a regex cannot match in linear time. */
 type Redaction = [RegExp, RedactionReplacement] | ((value: string) => string);
 
+/**
+ * `(?:plain|special)*` written as `plain*(?:(?:special)plain*)*`. V8 runs a plain character-class
+ * loop without growing its backtracking stack, but a loop over an alternation pushes an entry per
+ * iteration and throws on a multi-megabyte run. `plain` is one character class and every `special`
+ * alternative starts with a character outside it, so the unrolled form matches the same text with
+ * one split. Only the specials (escapes) still cost a stack entry each.
+ */
+function unrolled(plain: string, special: string): string {
+  return String.raw`${plain}*(?:(?:${special})${plain}*)*`;
+}
+
+/** `(?:plain|special)+`, unrolled the same way. */
+function unrolledPlus(plain: string, special: string): string {
+  return String.raw`(?=${plain}|${special})${unrolled(plain, special)}`;
+}
+
 const SECRET_KEY_NAMES =
   'authorization|api[_-]?key|token|password|passphrase|secret|access[_-]?token|refresh[_-]?token|client[_-]?secret';
 
@@ -64,7 +80,11 @@ const HEADER_POSITION = String.raw`\b(?=(?:${CREDENTIAL_HEADER_FAMILY})[ \t]*:)(
  */
 function quotedSegment(group: string, stopChars = '', openGuard = ''): string {
   const slash = String.raw`\k<${group}>\\`;
-  return String.raw`(?<${group}>\\*)"${openGuard}(?:[^"\\\r\n${stopChars}]|\\+[^\\"nr\r\n${stopChars}]|(?:${slash}${slash})*${slash}\k<${group}>"|(?:${slash}${slash})+(?=\k<${group}>"))*\k<${group}>"`;
+  const content = unrolled(
+    String.raw`[^"\\\r\n${stopChars}]`,
+    String.raw`\\+[^\\"nr\r\n${stopChars}]|(?:${slash}${slash})*${slash}\k<${group}>"|(?:${slash}${slash})+(?=\k<${group}>")`
+  );
+  return String.raw`(?<${group}>\\*)"${openGuard}${content}\k<${group}>"`;
 }
 
 /**
@@ -90,6 +110,10 @@ const LINE_BREAK = String.raw`(?:\r?\n|(?:\\+r)?\\+n)`;
 /** A space or tab, raw or serialized. */
 const BLANK = String.raw`(?:[ \t]|\\+t)`;
 
+/** Runs of blanks, unrolled (see `unrolled`). */
+const BLANKS = unrolledPlus(String.raw`[ \t]`, String.raw`\\+t`);
+const OPTIONAL_BLANKS = unrolled(String.raw`[ \t]`, String.raw`\\+t`);
+
 /** One auth parameter: `name=token` or `name="quoted"`, at any escape level. */
 function authParam(group: string): string {
   return String.raw`[\w-]+[ \t]*=[ \t]*(?:${quotedSegment(group)}|[^\s,"\\]+)`;
@@ -99,7 +123,7 @@ function authParam(group: string): string {
  * The start of a folded (obs-fold) continuation line: a line break, an optional one-word line prefix
  * such as Git's `remote:` or curl's `>`, then indentation.
  */
-const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?${BLANK}+`;
+const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?${BLANKS}`;
 
 /**
  * A continuation line made only of auth parameters (`response="…", nonce=…`), separated by commas
@@ -114,7 +138,7 @@ const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?$
  * the end of the separator, so no two blank runs can split the same characters. The earlier
  * `blanks*,?blanks*` could, which made a long blank run that fails at the end quadratic.
  */
-const PARAM_SEPARATOR = String.raw`(?:${BLANK}+(?:,${BLANK}*)?|,${BLANK}*)`;
+const PARAM_SEPARATOR = String.raw`(?:${BLANKS}(?:,${OPTIONAL_BLANKS})?|,${OPTIONAL_BLANKS})`;
 
 const AUTH_PARAM_LINE = String.raw`${authParam('p1')}(?:${PARAM_SEPARATOR}${authParam('p2')})*${PARAM_SEPARATOR}?(?=[\r\n]|\\+[nr]|\\*"(?:[,}\]:]|$)|$)`;
 
@@ -143,7 +167,7 @@ function credentialHeader(position: string, names: string, stopChars = ''): Reda
 }
 
 /** A key/value value: one token, stopping at whitespace, delimiters, or a serialized line break. */
-const SECRET_VALUE = String.raw`(?:[^\s,"'}\\]|\\+[^\\\s,"'}nr])+`;
+const SECRET_VALUE = unrolledPlus(String.raw`[^\s,"'}\\]`, String.raw`\\+[^\\\s,"'}nr]`);
 
 const PEM_BEGIN = '-----BEGIN';
 const PEM_END = '-----END';
@@ -194,16 +218,20 @@ function redactPemBlocks(value: string): string {
 
 /** A JSON string at the top level of a serialized line, or one serialization level deeper. */
 const JSON_LEVELS = [
-  { literal: '"', quote: '"', string: String.raw`"(?:[^"\\\r\n]|\\.)*"` },
+  {
+    literal: '"',
+    quote: '"',
+    string: String.raw`"${unrolled(String.raw`[^"\\\r\n]`, String.raw`\\.`)}"`,
+  },
   {
     literal: '\\"',
     quote: String.raw`\\"`,
-    string: String.raw`\\"(?:\\\\(?:\\.|[^"\\])|\\[^"\\]|[^"\\\r\n])*\\"`,
+    string: String.raw`\\"${unrolled(String.raw`[^"\\\r\n]`, String.raw`\\\\(?:\\.|[^"\\])|\\[^"\\]`)}\\"`,
   },
 ];
 
 /** JSON whitespace, raw or serialized. */
-const JSON_SPACE = String.raw`(?:[ \t\r\n]|\\+[nrt])*`;
+const JSON_SPACE = unrolled(String.raw`[ \t\r\n]`, String.raw`\\+[nrt]`);
 
 /**
  * Credential headers in JSON shapes other than `"name":"value"`: an array of values
@@ -251,7 +279,10 @@ function jsonCredentialShapes(): Redaction[] {
  * blank, quote, backslash, or `=`, and only counts right after a line break, so matching stays
  * linear; it applies only before a quoted value.
  */
-const PREFIXED_JSON_SPACE = String.raw`(?:[ \t\r\n]|\\+[nrt]|(?<=\n|\\n)[^\s\\"'=]{1,40}(?=[ \t]))*`;
+const PREFIXED_JSON_SPACE = unrolled(
+  String.raw`[ \t\r\n]`,
+  String.raw`\\+[nrt]|(?<=\n|\\n)[^\s\\"'=]{1,40}(?=[ \t])`
+);
 
 /** `[REDACTED]` in the same quotes as `value`: `"…"`, `\"…\"`, or `'…'`. */
 function quotedRedaction(value: string): string {
@@ -259,18 +290,120 @@ function quotedRedaction(value: string): string {
   return `${quote}[REDACTED]${quote}`;
 }
 
-/**
- * A vendor token found by its prefix, with the same matches as `\bPREFIX…`. That bare form starts a
- * match at every prefix inside a dashed run (`sk-sk-sk-…`) and rescans the run from each one, which
- * is quadratic. This form starts only at the beginning of a `[\w-]` run, skips lazily to the first
- * prefix that follows a non-word character (where `\b` would start), and keeps the skipped text, so
- * `foo-sk-…` still becomes `foo-[REDACTED_…]`. A prefix whose body fails is near the end of its
- * run, so each run is scanned a bounded number of times. `guard` is a lookahead checked once per
- * run, for a token whose tail lies past the run (a JWT's later segments).
- */
-function prefixedToken(token: string, label: string, guard = ''): Redaction {
-  return [new RegExp(String.raw`(?<![\w-])${guard}([\w-]*?)(?<!\w)${token}`, 'g'), `$1[${label}]`];
+const isWordCode = (code: number): boolean =>
+  (code >= 48 && code <= 57) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  code === 95;
+const isWordOrDashCode = (code: number): boolean => isWordCode(code) || code === 45;
+const isAlnumOrDashCode = (code: number): boolean => isWordOrDashCode(code) && code !== 95;
+const isAlnumCode = (code: number): boolean => isWordCode(code) && code !== 95;
+
+/** Whether `index` is a word boundary (`\b`): word-ness changes across it. */
+function isBoundary(value: string, index: number): boolean {
+  const before = index > 0 && isWordCode(value.charCodeAt(index - 1));
+  const after = index < value.length && isWordCode(value.charCodeAt(index));
+  return before !== after;
 }
+
+/** The end of the maximal run of `body` characters starting at `from`. */
+function runEnd(value: string, from: number, body: (code: number) => boolean): number {
+  let index = from;
+  while (index < value.length && body(value.charCodeAt(index))) index++;
+  return index;
+}
+
+/**
+ * Where a greedy `body{min,}\b` starting at `from` ends: the last word boundary in the body run at
+ * least `min` characters in, or -1.
+ */
+function greedyBodyEnd(value: string, from: number, body: (code: number) => boolean, min: number) {
+  const max = runEnd(value, from, body);
+  for (let end = max; end >= from + min; end--) if (isBoundary(value, end)) return { end, max };
+  return { end: -1, max };
+}
+
+type TokenMatch = { start: number; end: number; resume: number };
+
+/**
+ * Replaces tokens found by `find`, scanning forward with loops rather than regex backtracking: a
+ * backtracking regex over a multi-megabyte token can exhaust the stack and throw, and logging must
+ * never throw. `find(value, from)` returns the next match at or after `from`, or null.
+ */
+function replaceTokens(
+  value: string,
+  label: string,
+  find: (value: string, from: number) => TokenMatch | null
+): string {
+  let redacted = '';
+  let copiedUpTo = 0;
+  let from = 0;
+  for (let match = find(value, from); match; match = find(value, from)) {
+    redacted += `${value.slice(copiedUpTo, match.start)}[${label}]`;
+    copiedUpTo = match.end;
+    from = match.resume;
+  }
+  return copiedUpTo === 0 ? value : redacted + value.slice(copiedUpTo);
+}
+
+/**
+ * A vendor token: one of `prefixes`, starting where `\b` would (the previous character is not a
+ * word character), then a greedy body of `body` characters ending at a word boundary at least `min`
+ * characters in: the same matches as `\bPREFIX[body]{min,}\b`. When a body fails, every later prefix
+ * in the same body run has a subset of its end positions and fails too, so the scan skips that run;
+ * each character is visited a bounded number of times.
+ */
+function prefixedToken(
+  prefixes: RegExp,
+  body: (code: number) => boolean,
+  min: number,
+  label: string
+): Redaction {
+  const find = (value: string, from: number): TokenMatch | null => {
+    const candidates = new RegExp(prefixes.source, 'g');
+    candidates.lastIndex = from;
+    for (let found = candidates.exec(value); found; found = candidates.exec(value)) {
+      const start = found.index;
+      if (start > 0 && isWordCode(value.charCodeAt(start - 1))) continue;
+      const bodyStart = start + found[0].length;
+      const { end, max } = greedyBodyEnd(value, bodyStart, body, min);
+      if (end !== -1) return { start, end, resume: end };
+      candidates.lastIndex = Math.max(max, start + 1);
+    }
+    return null;
+  };
+  return (value) => replaceTokens(value, label, find);
+}
+
+/**
+ * A JWT, as `\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}\b`: the first two segments run to the end of
+ * their `[\w-]` runs (the only place a `.` can follow), the third ends at a word boundary. If the
+ * first `eyJ` of a run fails, every later one in that run shares its tail and fails too.
+ */
+function redactJwts(value: string): string {
+  const segmentEnd = (from: number, min: number): number => {
+    const end = runEnd(value, from, isWordOrDashCode);
+    return end - from >= min && value.charCodeAt(end) === 46 ? end : -1;
+  };
+  const find = (input: string, from: number): TokenMatch | null => {
+    for (let start = input.indexOf('eyJ', from); start !== -1; start = input.indexOf('eyJ', from)) {
+      from = start + 1;
+      if (start > 0 && isWordCode(input.charCodeAt(start - 1))) continue;
+      const runStop = runEnd(input, start, isWordOrDashCode);
+      const first = segmentEnd(start + 3, 8);
+      const second =
+        first !== -1 && input.startsWith('eyJ', first + 1) ? segmentEnd(first + 4, 8) : -1;
+      const third = second !== -1 ? greedyBodyEnd(input, second + 1, isWordOrDashCode, 8).end : -1;
+      if (third !== -1) return { start, end: third, resume: third };
+      from = Math.max(from, runStop);
+    }
+    return null;
+  };
+  return replaceTokens(value, 'REDACTED_JWT', find);
+}
+
+/** Encoded spaces (`%20` or `+`), unrolled like the loops above. */
+const PERCENT_SPACES = String.raw`\+*(?:%20\+*)*`;
 
 const SECRET_PATTERNS: Redaction[] = [
   // Any scheme://user:pass@ — covers postgres, mongodb, redis, mysql, amqp, https…
@@ -325,14 +458,14 @@ const SECRET_PATTERNS: Redaction[] = [
   // value also stops at an encoded space, comma, or quote.
   [
     new RegExp(
-      String.raw`(?:\b|(?<=%[0-9A-F]{2}))(${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})(%3A(?:%20|\+)*)(?:[^\s&#"'\\%]|%(?!26|0A|0D)[0-9A-F]{2})+`,
+      String.raw`(?:\b|(?<=%[0-9A-F]{2}))(${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})(%3A${PERCENT_SPACES})${unrolledPlus(String.raw`[^\s&#"'\\%]`, '%(?!26|0A|0D)[0-9A-F]{2}')}`,
       'gi'
     ),
     '$1$2[REDACTED]',
   ],
   [
     new RegExp(
-      String.raw`(?:\b|(?<=%[0-9A-F]{2}))(${SECRET_KEY_NAMES})(%3[AD](?:%20|\+)*)(?:(?:basic|bearer|token)(?:%20|\+)+)?(?:[^\s&#"'\\%+,]|%(?!26|0A|0D|20|2C|22|27)[0-9A-F]{2})+`,
+      String.raw`(?:\b|(?<=%[0-9A-F]{2}))(${SECRET_KEY_NAMES})(%3[AD]${PERCENT_SPACES})(?:(?:basic|bearer|token)(?=%20|\+)${PERCENT_SPACES})?${unrolledPlus(String.raw`[^\s&#"'\\%+,]`, '%(?!26|0A|0D|20|2C|22|27)[0-9A-F]{2}')}`,
       'gi'
     ),
     '$1$2[REDACTED]',
@@ -342,18 +475,14 @@ const SECRET_PATTERNS: Redaction[] = [
   // Known token prefixes — order matters: vendor-specific before generic.
   [/\bgh[oprsu]_[A-Za-z0-9]{36,255}\b/g, '[REDACTED_GITHUB_TOKEN]'],
   [/\bgithub_pat_[A-Za-z0-9_]{22,255}\b/g, '[REDACTED_GITHUB_TOKEN]'],
-  prefixedToken(String.raw`glpat-[\w-]{20,}\b`, 'REDACTED_GITLAB_TOKEN'),
-  [/\bnpm_[A-Za-z0-9]{36,}\b/g, '[REDACTED_NPM_TOKEN]'],
+  prefixedToken(/glpat-/, isWordOrDashCode, 20, 'REDACTED_GITLAB_TOKEN'),
+  prefixedToken(/npm_/, isAlnumCode, 36, 'REDACTED_NPM_TOKEN'),
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]'],
-  [/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{20,}\b/g, '[REDACTED_STRIPE_KEY]'],
-  prefixedToken(String.raw`sk-ant-[\w-]{20,}\b`, 'REDACTED_ANTHROPIC_KEY'),
-  prefixedToken(String.raw`sk-[\w-]{20,}\b`, 'REDACTED_OPENAI_KEY'),
-  prefixedToken(String.raw`xox[baprs]-[A-Za-z0-9-]{20,}\b`, 'REDACTED_SLACK_TOKEN'),
-  prefixedToken(
-    String.raw`eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}\b`,
-    'REDACTED_JWT',
-    String.raw`(?=[\w-]*\.eyJ[\w-]{8,}\.[\w-]{8,}\b)`
-  ),
+  prefixedToken(/[spr]k_(?:live|test)_/, isAlnumCode, 20, 'REDACTED_STRIPE_KEY'),
+  prefixedToken(/sk-ant-/, isWordOrDashCode, 20, 'REDACTED_ANTHROPIC_KEY'),
+  prefixedToken(/sk-/, isWordOrDashCode, 20, 'REDACTED_OPENAI_KEY'),
+  prefixedToken(/xox[baprs]-/, isAlnumOrDashCode, 20, 'REDACTED_SLACK_TOKEN'),
+  redactJwts,
 ];
 
 const PII_PATTERNS: Redaction[] = [
@@ -378,16 +507,35 @@ function applyRedactions(value: string, redactions: Redaction[]): string {
   );
 }
 
+/**
+ * What replaces text whose redaction threw. Logging must never throw, and text that could not be
+ * redacted must never be written, so the whole text is withheld and only its length is kept.
+ */
+export function withheldText(value: string): string {
+  return `[REDACTED: ${value.length} characters withheld because redaction failed]`;
+}
+
+/** Runs `redact`, withholding the text instead of letting any error escape. */
+function failSafe(value: string, redact: (value: string) => string): string {
+  try {
+    return redact(value);
+  } catch {
+    return withheldText(value);
+  }
+}
+
 export function redactSecrets(value: string): string {
-  return applyRedactions(value, SECRET_PATTERNS);
+  return failSafe(value, (text) => applyRedactions(text, SECRET_PATTERNS));
 }
 
 export function redactPii(value: string): string {
-  return applyRedactions(value, PII_PATTERNS);
+  return failSafe(value, (text) => applyRedactions(text, PII_PATTERNS));
 }
 
 export function redactAll(value: string): string {
-  return redactPii(redactSecrets(value));
+  return failSafe(value, (text) =>
+    applyRedactions(applyRedactions(text, SECRET_PATTERNS), PII_PATTERNS)
+  );
 }
 
 /**
