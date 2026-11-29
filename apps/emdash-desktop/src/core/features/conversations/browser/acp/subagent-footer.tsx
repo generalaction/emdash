@@ -59,19 +59,24 @@ export function SubagentFooter({
   const model = selectedChoiceName(config, 'model');
   const effort = selectedChoiceName(config, 'thought_level');
   const status = subagentStatusText(info, working ? now : Date.now());
+  const parts = [model ?? info?.title ?? 'Subagent', effort, status].filter(
+    (part): part is string => Boolean(part)
+  );
   return (
     <div
-      className="mx-auto mb-3 flex w-full flex-col gap-1 rounded-xl border border-border bg-background-1 px-4 py-3"
+      className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-border bg-background-1 px-3 py-2 text-sm"
       data-subagent-footer
     >
-      <div className="flex min-w-0 items-center gap-2">
-        {iconSrc ? (
-          <img src={iconSrc} alt="" className="size-5 shrink-0" draggable={false} />
-        ) : null}
-        <span className="truncate text-foreground">{model ?? info?.title ?? 'Subagent'}</span>
-        {effort ? <span className="shrink-0 text-foreground-muted">{effort}</span> : null}
-      </div>
-      {status ? <span className="text-sm text-foreground-muted">{status}</span> : null}
+      {iconSrc ? <img src={iconSrc} alt="" className="size-4 shrink-0" draggable={false} /> : null}
+      {parts.map((part, index) => (
+        <span
+          key={part}
+          className={index === 0 ? 'truncate text-foreground' : 'shrink-0 text-foreground-muted'}
+        >
+          {index > 0 ? <span className="mr-2 text-foreground-passive">·</span> : null}
+          {part}
+        </span>
+      ))}
     </div>
   );
 }
