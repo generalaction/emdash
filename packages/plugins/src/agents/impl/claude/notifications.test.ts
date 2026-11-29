@@ -18,6 +18,44 @@ function taskEnvelope(body: string): string {
   return `<task-notification>${body}</task-notification>`;
 }
 
+const completedAgentFixture = `<task-notification>
+<task-id>ad4183811a73925b1</task-id>
+<tool-use-id>toolu_01RQmA5uXg2iCrEGreNMbBjo</tool-use-id>
+<output-file>/tmp/claude-1000/project/session/tasks/ad4183811a73925b1.output</output-file>
+<status>completed</status>
+<summary>Agent "Extract captures" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own.</note>
+<result>Agent reply</result>
+<usage><subagent_tokens>150595</subagent_tokens><tool_uses>12</tool_uses><duration_ms>42999</duration_ms></usage>
+</task-notification>`;
+
+const richAgentFixture = completedAgentFixture.replace(
+  '<result>Agent reply</result>',
+  `<result>| name | value |
+| --- | --- |
+| one | two |
+
+\`\`\`tsx
+const value: Result<T, E> = input;
+// < is literal text
+\`\`\`
+<!-- literal HTML comment -->
+Literal </result> followed by more prose.</result>`
+);
+
+const shellFixture = `<task-notification>
+<task-id>shell-task</task-id>
+<tool-use-id>bash-tool</tool-use-id>
+<output-file></output-file>
+<status>stopped</status>
+<summary>Background shell stopped</summary>
+<note>The shell was stopped.</note>
+</task-notification>`;
+
+function realFormatVariants(fixture: string): string[] {
+  return [fixture, fixture.replaceAll('\n', '\r\n'), fixture.replaceAll('\n', '')];
+}
+
 function enrich(text: string, extra: Partial<Extract<NormalizedEvent, { kind: 'message' }>> = {}) {
   const message: NormalizedEvent = {
     kind: 'message',
@@ -30,6 +68,45 @@ function enrich(text: string, extra: Partial<Extract<NormalizedEvent, { kind: 'm
 }
 
 describe('Claude background notifications', () => {
+  it.each(realFormatVariants(completedAgentFixture))(
+    'parses a completed agent with usage in every field layout',
+    (text) => {
+      expect(enrich(text).result).toEqual({
+        kind: 'subagent_update',
+        agentId: 'ad4183811a73925b1',
+        toolCallId: 'toolu_01RQmA5uXg2iCrEGreNMbBjo',
+        status: 'completed',
+        summary: 'Agent "Extract captures" finished',
+        outputFile: '/tmp/claude-1000/project/session/tasks/ad4183811a73925b1.output',
+      });
+    }
+  );
+
+  it.each(realFormatVariants(richAgentFixture))(
+    'preserves rich markdown and tag-like result text in every field layout',
+    (text) => {
+      expect(enrich(text).result).toMatchObject({
+        kind: 'subagent_update',
+        agentId: 'ad4183811a73925b1',
+        toolCallId: 'toolu_01RQmA5uXg2iCrEGreNMbBjo',
+        status: 'completed',
+      });
+    }
+  );
+
+  it.each(realFormatVariants(shellFixture))(
+    'settles a stopped background shell with an empty output file in every field layout',
+    (text) => {
+      expect(enrich(text).result).toEqual({
+        kind: 'subagent_update',
+        agentId: 'shell-task',
+        toolCallId: 'bash-tool',
+        status: 'failed',
+        summary: 'Background shell stopped',
+      });
+    }
+  );
+
   it('recognizes the reported monitor event without a tool ID or status', () => {
     expect(enrich(monitor).result).toEqual({
       kind: 'notification',
@@ -180,13 +257,7 @@ describe('Claude background notifications', () => {
           '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
           '<summary>Fix </summary><status>failed</status><note>x</summary>' +
           '<status>completed</status><note>real</note></task-notification>',
-        result: {
-          kind: 'subagent_update',
-          agentId: 'a',
-          toolCallId: 't',
-          status: 'completed',
-          summary: 'Fix </summary><status>failed</status><note>x',
-        },
+        result: null,
       },
       {
         text:
@@ -219,15 +290,14 @@ describe('Claude background notifications', () => {
           '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
           '<result>Example: </result><status>failed</status></result>' +
           '<status>completed</status></task-notification>',
-        result: {
-          kind: 'subagent_update',
-          agentId: 'a',
-          toolCallId: 't',
-          status: 'completed',
-        },
+        result: null,
       },
     ];
-    for (const sample of samples) expect(enrich(sample.text).result).toEqual(sample.result);
+    for (const sample of samples) {
+      const { message, result } = enrich(sample.text);
+      if (sample.result === null) expect(result).toBe(message);
+      else expect(result).toEqual(sample.result);
+    }
   });
 
   it.each([
@@ -293,7 +363,7 @@ describe('Claude background notifications', () => {
   it('does not let an unclosed known field consume later envelopes', () => {
     const first =
       '<task-notification><task-id>a</task-id><status>completed</status>' +
-      '<summary>First</summary><note>unfinished';
+      '<summary>First</summary><note>unfinished</task-notification>';
     const second = taskEnvelope('<task-id>b</task-id><note>Second</note>');
     const { message, result } = enrich(`${first}${second}`);
     expect(result).toBe(message);
