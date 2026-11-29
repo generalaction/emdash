@@ -1,5 +1,5 @@
 // Canonical OpenSSH resolution via `ssh -G`. Source of truth at connect time.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 export interface SshConfigRunnerResult {
   stdout: string;
@@ -164,29 +164,43 @@ export function createExecFileSshConfigRunner(
   const timeoutMs = options.timeoutMs ?? DEFAULT_SSH_G_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? DEFAULT_SSH_G_MAX_BUFFER;
 
+  // spawn rather than execFile: OpenSSH for Windows waits forever in `ssh -G` when its stdin is
+  // a pipe, even a closed one, and execFile cannot give the child a null stdin.
   return async (alias: string) =>
     await new Promise<SshConfigRunnerResult>((resolve, reject) => {
-      execFile(
-        sshPath,
-        [...extraArgs, '-G', alias],
-        { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer, windowsHide: true },
-        (error, stdout, stderr) => {
-          if (error) {
-            const execError = error as Error & { killed?: boolean; signal?: string | null };
-            if (execError.killed && execError.signal === 'SIGKILL') {
-              reject(new Error(`ssh -G timed out after ${timeoutMs}ms`));
-              return;
-            }
-            const message = stderr.trim() || error.message;
-            // Keep the code, so a caller can tell a missing ssh (ENOENT) from a failing one.
-            reject(
-              Object.assign(new Error(message), { code: (error as NodeJS.ErrnoException).code })
-            );
-            return;
-          }
-          resolve({ stdout, stderr });
-        }
+      const child = spawn(sshPath, [...extraArgs, '-G', alias], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      let stdout = '';
+      let stderr = '';
+      let failure: Error | undefined;
+      const fail = (error: Error) => {
+        failure ??= error;
+        child.kill('SIGKILL');
+      };
+      const timer = setTimeout(
+        () => fail(new Error(`ssh -G timed out after ${timeoutMs}ms`)),
+        timeoutMs
       );
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+        if (stdout.length > maxBuffer) fail(new Error('ssh -G stdout maxBuffer length exceeded'));
+      });
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-maxBuffer);
+      });
+      // Keep the code, so a caller can tell a missing ssh (ENOENT) from a failing one.
+      child.on('error', (error: NodeJS.ErrnoException) => {
+        clearTimeout(timer);
+        reject(failure ?? Object.assign(new Error(error.message), { code: error.code }));
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (failure) reject(failure);
+        else if (code !== 0) reject(new Error(stderr.trim() || `ssh -G exited with code ${code}`));
+        else resolve({ stdout, stderr });
+      });
     });
 }
 

@@ -1,5 +1,5 @@
 import type * as ChildProcessModule from 'node:child_process';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ import {
 
 vi.mock('node:child_process', async (original) => {
   const actual = await original<typeof ChildProcessModule>();
-  return { ...actual, execFile: vi.fn(actual.execFile) };
+  return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
 describe('parseSshGOutput', () => {
@@ -332,16 +332,28 @@ describe('createExecFileSshConfigRunner', () => {
     const sshPath = join(dir, 'ssh');
     await writeFile(sshPath, '#!/bin/sh\nprintf "hostname dev.internal\\n"\n');
     await chmod(sshPath, 0o755);
-    vi.mocked(execFile).mockClear();
+    vi.mocked(spawn).mockClear();
 
     await expect(createExecFileSshConfigRunner({ sshPath })('corp-dev')).resolves.toMatchObject({
       stdout: 'hostname dev.internal\n',
     });
-    expect(vi.mocked(execFile)).toHaveBeenCalledWith(
+    expect(vi.mocked(spawn)).toHaveBeenCalledWith(
       sshPath,
       ['-G', 'corp-dev'],
-      expect.objectContaining({ windowsHide: true }),
-      expect.any(Function)
+      expect.objectContaining({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     );
+  });
+
+  it('gives ssh -G no stdin to wait on, as OpenSSH for Windows would', async () => {
+    // OpenSSH for Windows never returns from ssh -G while its stdin is a pipe. Stand in for it
+    // with a script that reads stdin to the end before answering.
+    const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-config-stdin-'));
+    const sshPath = join(dir, 'ssh');
+    await writeFile(sshPath, '#!/bin/sh\ncat > /dev/null\nprintf "hostname dev.internal\\n"\n');
+    await chmod(sshPath, 0o755);
+
+    await expect(createExecFileSshConfigRunner({ sshPath })('corp-dev')).resolves.toMatchObject({
+      stdout: 'hostname dev.internal\n',
+    });
   });
 });
