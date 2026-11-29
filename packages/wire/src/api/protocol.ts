@@ -135,6 +135,9 @@ export type WireMessage =
   | WireBlobErrorMessage
   | WireBlobCloseMessage;
 
+/** A transport that may switch physical channels: it never reports byte-level activity. */
+export type ChannelSwitchingTransport = Omit<WireTransport, 'onActivity'> & { onActivity?: never };
+
 export type WireTransport = {
   post(message: WireMessage): void;
   onMessage(cb: (message: WireMessage) => void): Unsubscribe;
@@ -142,6 +145,11 @@ export type WireTransport = {
   /**
    * Fires whenever inbound bytes arrive, before they complete a message. A large frame on a slow
    * link can take many seconds to finish; byte arrival is still proof the peer is alive.
+   *
+   * A capability of one physical byte stream only (`streamTransport`). Wrappers that can switch
+   * between physical channels (`replaceableTransport`, `reconnectingTransport`) deliberately do
+   * not expose it (their types declare it `never`): activity above such a wrapper cannot say which
+   * channel or generation it came from. Observe each physical channel directly, before wrapping.
    */
   onActivity?(cb: () => void): Unsubscribe;
   /**

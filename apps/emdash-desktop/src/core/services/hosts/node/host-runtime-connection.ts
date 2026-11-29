@@ -51,7 +51,14 @@ type ObservedChannel = {
   health: { answer: Promise<void>; connection: Connection } | undefined;
 };
 
-/** Owns Wire resources and single attempts. Recovery policy belongs to the supervisor. */
+/**
+ * Owns Wire resources and single attempts. Recovery policy belongs to the supervisor.
+ *
+ * Each installed physical channel is observed directly, before the replaceable wrapper, with its
+ * own liveness evidence (ADR 0008). A second channel to the Host (PR #3448's interactive lane)
+ * must be observed the same way and stay under the supervisor; rebasing #3448 by taking its
+ * `HostRuntimeConnection` wholesale would remove this liveness policy.
+ */
 export class HostRuntimeConnection {
   readonly connection: Connection;
   readonly client: ContractClient<typeof workspaceWireContract>;

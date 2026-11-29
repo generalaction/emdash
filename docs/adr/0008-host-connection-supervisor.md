@@ -56,6 +56,16 @@ The supervisor operates bounded adapters:
 The generic reconnecting Wire transport may remain for unrelated callers. This decision
 does not introduce a general actor framework or move Electron dependencies into Core.
 
+Additional channels to the same Host (for example the interactive lane proposed in PR #3448) stay
+under this supervisor; they do not bring their own recovery or liveness policy. Each physical
+channel is observed directly, before any wrapper, with its own `ChannelLivenessEvidence`, and its
+own requests (including any probe sent on it) recorded there. The supervisor decides how the
+channels' verdicts combine and fences each channel's generation. Rebasing #3448 must not take its
+`HostRuntimeConnection` wholesale: that removes this liveness policy and reopens the fail-open
+behaviour of #3452. Port the lane onto this `HostRuntimeConnection` instead. Wire's `onActivity`
+hook is a capability of a physical byte stream only; the replaceable and reconnecting wrappers do
+not expose it.
+
 ## Intent, demand, identity, and evidence
 
 Explicit Connect maintains the machine connection until Disconnect, including when no

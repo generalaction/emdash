@@ -6,7 +6,12 @@ import {
   type Clock,
   type RetrySchedule,
 } from '@emdash/shared/scheduling';
-import { WireError, type WireMessage, type WireTransport } from '../protocol';
+import {
+  WireError,
+  type ChannelSwitchingTransport,
+  type WireMessage,
+  type WireTransport,
+} from '../protocol';
 
 export type ReconnectingTransportOptions = {
   backoffMs?: number[];
@@ -23,7 +28,11 @@ export type ReconnectFailureContext = {
   isReconnect: boolean;
 };
 
-export type ReconnectingTransport = WireTransport & {
+/**
+ * Reconnects through successive physical channels. It does not forward `onActivity`: observe each
+ * physical channel inside `connectOnce` (see `WireTransport.onActivity`).
+ */
+export type ReconnectingTransport = ChannelSwitchingTransport & {
   /** Resolves when the current physical connection has passed connectOnce readiness. */
   ready(): Promise<void>;
   onReconnect(cb: () => void): Unsubscribe;
