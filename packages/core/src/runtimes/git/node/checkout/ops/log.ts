@@ -6,7 +6,11 @@ import {
   type GitLogOptions,
   type GitLogResult,
 } from '#runtimes/git/api';
-import { checkoutFailures, GitLogParseError } from '#runtimes/git/node/checkout/errors';
+import {
+  assertSafeRevision,
+  checkoutFailures,
+  GitLogParseError,
+} from '#runtimes/git/node/checkout/errors';
 import type { BoundExec } from '#services/exec/api';
 import { parseNameStatus, parseNumstat } from './diff-parser';
 
@@ -122,6 +126,9 @@ export function parseLogRecords(stdout: string, remoteReachable: Set<string>): C
     if (parentHashes.some((parent) => !isObjectHash(parent))) {
       throw new GitLogParseError(`invalid parent hash in commit '${hash}'`);
     }
+    if (!/^-?\d+$/u.test(date)) {
+      throw new GitLogParseError(`invalid author date '${date}'`);
+    }
     commits.push({
       hash,
       parents: parentHashes,
@@ -138,12 +145,6 @@ export function parseLogRecords(stdout: string, remoteReachable: Set<string>): C
 
 function isObjectHash(value: string): boolean {
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value);
-}
-
-function assertSafeRevision(value: string): void {
-  if (value.startsWith('-')) {
-    throw new GitLogParseError(`unsafe revision '${value}'`);
-  }
 }
 
 export function parseDecoratedTags(decorations: string): string[] {

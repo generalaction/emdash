@@ -35,4 +35,22 @@ describe('parseLogRecords', () => {
       parseLogRecords(record(['bad', '', 'subject', '', 'author', '1', '']), new Set())
     ).toThrow("invalid commit hash 'bad'");
   });
+
+  it('rejects malformed parent hashes', () => {
+    expect(() =>
+      parseLogRecords(record([hash, 'not-a-hash', 'subject', '', 'author', '1', '']), new Set())
+    ).toThrow('invalid parent hash in commit');
+  });
+
+  it('rejects non-numeric author dates', () => {
+    expect(() =>
+      parseLogRecords(record([hash, '', 'subject', '', 'author', '12partial', '']), new Set())
+    ).toThrow("invalid author date '12partial'");
+  });
+
+  it('accepts negative numeric author dates', () => {
+    expect(
+      parseLogRecords(record([hash, '', 'subject', '', 'author', '-1', '']), new Set())
+    ).toEqual([expect.objectContaining({ date: -1000 })]);
+  });
 });
