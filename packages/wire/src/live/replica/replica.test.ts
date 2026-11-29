@@ -2,12 +2,15 @@ import { ok } from '@emdash/shared';
 import { createManualClock } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { LiveUpdate } from '../../api/channel';
 import type { LiveClientHandle, LiveModelClientHandle } from '../../api/client';
 import { defineContract, liveModel, liveState, mutation } from '../../api/define';
 import { expose } from '../../state/bridge/expose';
 import { cell, snapshot } from '../../state/core';
 import { createTestWire } from '../../testing';
+import { LiveStateSource } from '../state/source';
 import type { LiveModelProvider } from './provider';
+import type { ReplicaInstance } from './instance';
 import { createLiveModelReplicaCache } from './replica';
 
 const keySchema = z.object({ id: z.string() });
@@ -201,5 +204,194 @@ describe('createLiveModelReplicaCache', () => {
     expect(replica.peek(key)).toBeUndefined();
 
     await replica.dispose();
+  });
+});
+
+/**
+ * An upstream that hands the replica exactly what a stateless relay (such as
+ * the desktop main process) passes through: the owning source's own cursors.
+ */
+function controllableUpstream(initialGeneration = 1) {
+  let source = new LiveStateSource<{ count: number }>({ count: 0 }, initialGeneration);
+  const pushes = new Set<(update: LiveUpdate) => void>();
+  const reattaches = new Set<() => void>();
+  let dropUpdates = false;
+  const relay = (update: LiveUpdate) => {
+    if (dropUpdates) return;
+    for (const push of pushes) push(update);
+  };
+  let unsubscribe = source.subscribe(relay);
+  const stateHandle: LiveClientHandle<{ count: number }> = {
+    topic: 'counter/state',
+    snapshot: async () => source.snapshot(),
+    attach: async (push, options) => {
+      pushes.add(push);
+      if (options?.onReattach) reattaches.add(options.onReattach);
+      return () => {
+        pushes.delete(push);
+        if (options?.onReattach) reattaches.delete(options.onReattach);
+      };
+    },
+    asLiveSource() {
+      throw new Error('unused in this test');
+    },
+  };
+  const control = {
+    beforeResult: undefined as (() => void) | undefined,
+    /** A dropped connection that reattached: the stream continues in the same generation. */
+    reconnect() {
+      for (const reattach of reattaches) reattach();
+    },
+    /** The owning process restarted: same state, new generation, reattach. */
+    restart(generation: number) {
+      unsubscribe();
+      source = new LiveStateSource(structuredClone(source.snapshot().data), generation);
+      unsubscribe = source.subscribe(relay);
+      dropUpdates = false;
+      control.reconnect();
+    },
+    dropNextUpdates() {
+      dropUpdates = true;
+    },
+    current: () => source.snapshot().data,
+  };
+  const group = {
+    kind: 'liveModelClientHandle',
+    def: api.counter,
+    state: () => stateHandle,
+    mutate: async (_name: string, envelope: { key: unknown; mutationId: string }) => {
+      const cursor = source.produce(
+        (draft) => {
+          draft.count += 1;
+        },
+        { mutationIds: [envelope.mutationId] }
+      );
+      const count = source.snapshot().data.count;
+      control.beforeResult?.();
+      await Promise.resolve();
+      return ok({
+        data: { count },
+        cursors: [{ model: api.counter.states.state.id, key: envelope.key, cursor }],
+      });
+    },
+  } as unknown as LiveModelClientHandle<typeof api.counter>;
+  return { group, control };
+}
+
+/** Settles `promise` in event-loop turns only; manual time never moves. */
+async function withoutTime<T>(promise: Promise<T>): Promise<T | 'pending'> {
+  let outcome: { value: T } | undefined;
+  void promise.then((value) => (outcome = { value }));
+  for (let turn = 0; turn < 50 && !outcome; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return outcome ? outcome.value : 'pending';
+}
+
+async function mutateAndSettle(counter: ReplicaInstance<typeof api.counter>) {
+  const invocation = await withoutTime(counter.mutations.bump({}));
+  if (invocation === 'pending') return 'pending' as const;
+  const settled = await withoutTime(invocation.settled);
+  if (settled === 'pending') return 'pending' as const;
+  return invocation.result.success && invocation.result.data.settled !== false
+    ? ('settled' as const)
+    : ('unsettled' as const);
+}
+
+describe('settling mutations after the replica reseeded', () => {
+  async function start(initialGeneration = 1) {
+    const clock = createManualClock();
+    const { group, control } = controllableUpstream(initialGeneration);
+    const replica = createLiveModelReplicaCache(api.counter, group, { clock });
+    const lease = replica.acquire({ id: 'reseed' });
+    const counter = await lease.ready();
+    return {
+      clock,
+      control,
+      counter,
+      async dispose() {
+        await lease.release();
+        await replica.dispose();
+      },
+    };
+  }
+
+  it('settles promptly after an explicit refresh', async () => {
+    const { counter, dispose } = await start();
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    await counter.states.state.refresh();
+
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    expect(counter.states.state.current()).toEqual({ count: 2 });
+    await dispose();
+  });
+
+  it('settles promptly after a reconnect resynced the same generation', async () => {
+    const { control, counter, dispose } = await start();
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    control.reconnect();
+    await withoutTime(counter.states.state.refresh());
+
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    expect(counter.states.state.current()).toEqual({ count: 2 });
+    await dispose();
+  });
+
+  it('settles two mutations in flight at once on their own updates', async () => {
+    const { counter, dispose } = await start();
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    await counter.states.state.refresh();
+
+    const both = await withoutTime(
+      Promise.all([mutateAndSettle(counter), mutateAndSettle(counter)])
+    );
+    expect(both).toEqual(['settled', 'settled']);
+    expect(counter.states.state.current()).toEqual({ count: 3 });
+    await dispose();
+  });
+
+  it('settles a mutation that races a resync', async () => {
+    const { counter, dispose } = await start();
+    expect(await mutateAndSettle(counter)).toBe('settled');
+
+    const [outcome] = await Promise.all([mutateAndSettle(counter), counter.states.state.refresh()]);
+    expect(outcome).toBe('settled');
+    expect(counter.states.state.current()).toEqual({ count: 2 });
+    await dispose();
+  });
+
+  it('settles a mutation that races a generation change', async () => {
+    const { control, counter, dispose } = await start();
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    control.beforeResult = () => control.restart(2);
+
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    control.beforeResult = undefined;
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    expect(counter.states.state.current()).toEqual({ count: 3 });
+    await dispose();
+  });
+
+  it('settles on the restarted state when the update was lost before a restart', async () => {
+    const { control, counter, dispose } = await start();
+    control.dropNextUpdates();
+    control.beforeResult = () => control.restart(2);
+
+    expect(await mutateAndSettle(counter)).toBe('settled');
+    expect(counter.states.state.current()).toEqual({ count: 1 });
+    await dispose();
+  });
+
+  it('still times out with settled: false when an update is genuinely lost', async () => {
+    const { clock, control, counter, dispose } = await start();
+    control.dropNextUpdates();
+
+    const invocation = counter.mutations.bump({});
+    expect(await withoutTime(invocation)).toBe('pending');
+    await clock.advanceBy(15_000);
+    const resolved = await invocation;
+    expect(resolved.result.success && resolved.result.data.settled).toBe(false);
+    expect(counter.states.state.current()).toEqual({ count: 0 });
+    await dispose();
   });
 });
