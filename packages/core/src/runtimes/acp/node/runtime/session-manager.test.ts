@@ -229,6 +229,55 @@ describe('AcpRuntime session manager', () => {
     });
   });
 
+  describe('Codex modes saved before codex-acp 2', () => {
+    // How much each mode may do without asking: the old adapter (1.13) and the new one (2.12).
+    // Old "Ask for approval" (`read-only`) could edit the workspace; new `read-only` cannot.
+    const oldAccess = { 'read-only': 1, agent: 2, 'agent-full-access': 3 } as const;
+    const newAccess = { 'read-only': 0, 'workspace-write': 1, agent: 2, 'agent-full-access': 3 };
+    const codexModeOption = (currentValue: string) => ({
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode' as const,
+      type: 'select' as const,
+      currentValue,
+      options: [
+        { value: 'read-only', name: 'Read-only' },
+        { value: 'workspace-write', name: 'Workspace access' },
+        { value: 'agent', name: 'Auto review' },
+        { value: 'agent-full-access', name: 'Full access' },
+      ],
+    });
+
+    it.each([
+      ['read-only', 'read-only'],
+      ['agent', 'agent'],
+      ['agent-full-access', 'agent-full-access'],
+    ] as const)('restores %s as %s, never with more access', async (saved, restored) => {
+      const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 0 } });
+      let mode = 'agent';
+      h.agent.newSession.mockImplementation(async () => ({
+        sessionId: 'session-1',
+        configOptions: [codexModeOption(mode)],
+      }));
+      h.agent.setSessionConfigOption.mockImplementation(async ({ value }) => {
+        mode = String(value);
+        return { configOptions: [codexModeOption(mode)] };
+      });
+      const rt = new AcpRuntime(h.deps);
+      try {
+        const result = await rt.startSession(
+          makeStartInput({ options: { mode: saved } }),
+          'resume'
+        );
+        expect(result).toMatchObject({ success: true });
+        expect(mode).toBe(restored);
+        expect(newAccess[restored]).toBeLessThanOrEqual(oldAccess[saved]);
+      } finally {
+        await rt.dispose();
+      }
+    });
+  });
+
   it.each(['opus[1m]', 'claude-fable-5-1[1m]', 'gpt-6-sol', 'gpt-6-luna'])(
     'applies initial model %s before the first prompt and restores it on resume',
     async (model) => {
