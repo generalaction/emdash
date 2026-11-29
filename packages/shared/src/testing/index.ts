@@ -5,6 +5,7 @@ export { waitFor, type WaitForOptions } from './wait-for';
 export {
   GROWTH_TEST_TIMEOUT_MS,
   LINEAR_GROWTH_LIMIT,
+  measureCpuMs,
   measureGrowth,
   type Growth,
   type GrowthOptions,

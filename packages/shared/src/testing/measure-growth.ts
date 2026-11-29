@@ -35,43 +35,67 @@ export type Growth = {
  * depend on how fast the machine is. Times `run(size)` and `run(size * factor)` with the
  * same number of repetitions, alternating between them, keeps the fastest of several
  * samples of each, and returns their ratio: about `factor` for linear work and about
- * `factor ** 2` for quadratic work. Absolute times are never compared to a fixed bound,
- * so a slow or busy runner shifts both measurements together.
+ * `factor ** 2` for quadratic work. Times are CPU times (see {@link measureCpuMs}) and are
+ * never compared to a fixed bound, so a slow or busy runner shifts both measurements
+ * together.
  */
 export function measureGrowth(run: (size: number) => unknown, options: GrowthOptions): Growth {
   const factor = options.factor ?? 8;
   const samples = options.samples ?? 5;
   const minSampleMs = options.minSampleMs ?? 20;
   const large = options.size * factor;
+  const timeRuns = (size: number, repetitions: number) =>
+    measureCpuMs(() => {
+      for (let index = 0; index < repetitions; index += 1) run(size);
+    });
 
   // Warm up the JIT and any lazily built state for both sizes before calibrating, so the
   // repetition count reflects optimised code.
   for (let warmUp = 0; warmUp < 3; warmUp += 1) run(options.size);
   run(large);
-  let repetitions = 1;
-  while (repetitions < 1 << 16 && time(run, options.size, repetitions) < minSampleMs) {
-    repetitions *= 2;
-  }
 
-  for (let attempt = 0; ; attempt += 1) {
+  let repetitions = 1;
+  for (;;) {
     // Alternate the two sizes so that load from other processes, which comes and goes,
     // affects both measurements alike instead of only the later one.
     let smallMs = Number.POSITIVE_INFINITY;
     let largeMs = Number.POSITIVE_INFINITY;
     for (let sample = 0; sample < samples; sample += 1) {
-      smallMs = Math.min(smallMs, time(run, options.size, repetitions));
-      largeMs = Math.min(largeMs, time(run, large, repetitions));
+      smallMs = Math.min(smallMs, timeRuns(options.size, repetitions));
+      largeMs = Math.min(largeMs, timeRuns(large, repetitions));
     }
-    // Code that sped up after calibration gives samples too short to time reliably.
-    if (smallMs >= minSampleMs / 2 || attempt === 2 || repetitions >= 1 << 16) {
+    // Samples shorter than this are dominated by timer resolution and fixed costs. Keep
+    // adding repetitions, however many attempts that takes, until they are long enough.
+    if (smallMs >= minSampleMs / 2 || repetitions >= MAX_REPETITIONS) {
       return { ratio: largeMs / smallMs, smallMs, largeMs, repetitions };
     }
-    repetitions *= 2;
+    const scale = smallMs > 0 ? Math.ceil(minSampleMs / smallMs) : 16;
+    repetitions = Math.min(MAX_REPETITIONS, repetitions * Math.min(Math.max(scale, 2), 16));
   }
 }
 
-function time(run: (size: number) => unknown, size: number, repetitions: number): number {
-  const start = performance.now();
-  for (let index = 0; index < repetitions; index += 1) run(size);
-  return performance.now() - start;
+const MAX_REPETITIONS = 1 << 16;
+
+/**
+ * Runs `work` and returns the CPU time it used in milliseconds. CPU time, not wall time:
+ * a run that is preempted or waits for a busy core is not charged for the wait, so a short
+ * run that fits in one time slice and a long one split across many are timed alike. This
+ * is the process's CPU time: vitest runs each test file in its own process here, and on
+ * Linux `process.threadCpuUsage()` is far coarser (the same run read 1.8 to 6.0 ms on a busy
+ * core, where `process.cpuUsage()` read 4.4 ms every time). Falls back to wall time
+ * outside Node.
+ */
+export function measureCpuMs(work: () => unknown): number {
+  const node = (globalThis as { process?: { cpuUsage?: () => CpuUsage } }).process;
+  if (!node?.cpuUsage) {
+    const start = performance.now();
+    work();
+    return performance.now() - start;
+  }
+  const start = node.cpuUsage();
+  work();
+  const end = node.cpuUsage();
+  return (end.user - start.user + end.system - start.system) / 1000;
 }
+
+type CpuUsage = { user: number; system: number };
