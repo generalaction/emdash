@@ -656,4 +656,42 @@ describe('subagent transcripts through real runtime and Wire', () => {
     ]);
     await subagents.dispose();
   });
+
+  it('stops showing a subagent as working once its conversation stops', async () => {
+    h = await createHarness();
+    const subagents = remote(acpApiContract.subagent, h.client.subagent);
+    const turn = h.gate();
+    await h.send('delegate');
+    await vi.waitFor(() => expect(h.active).toBeTruthy());
+    await h.update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-1',
+      title: 'Explore',
+      state: { state: 'running' },
+    } as SessionUpdate);
+    await h.provider.client().sessionUpdate({
+      sessionId: 'child-1',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Reading…' },
+      } as SessionUpdate,
+    });
+    const model = subagents({ conversationId: h.conversationId, sessionId: 'child-1' });
+    await model.states.state.refresh();
+    await model.states.info.refresh();
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({ isGenerating: true })
+    );
+    // The turn ends while the subagent still runs in the background.
+    turn.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(async () => expect((await h.history()).turns).toHaveLength(1));
+
+    await h.runtime.stopSession(h.conversationId);
+
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({ isGenerating: false })
+    );
+    expect(snapshot(model.states.info).value?.state).not.toBe('running');
+    await subagents.dispose();
+  });
 });

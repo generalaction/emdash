@@ -184,6 +184,30 @@ describe('SessionRouter', () => {
         ]);
       });
 
+      it('treats an unknown state as no activity, so a later Stop never claims the child', async () => {
+        const { target, router, connection } = launched();
+        target.onPermissionRequest.mockResolvedValue({
+          outcome: { outcome: 'selected', optionId: 'allow' },
+        });
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child', { state: 'idle', stopReason: 'end_turn' }),
+          event('idle')
+        );
+        // codex-acp reports `unknown` for children that already went idle.
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child', { state: 'unknown' }),
+          event('unknown')
+        );
+
+        expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+        expect(router.requestStop(owner, 'conversation-a')).toEqual([]);
+        expect(await router.onPermissionRequest(connection, permission('child'))).toEqual({
+          outcome: { outcome: 'selected', optionId: 'allow' },
+        });
+      });
+
       it("keeps the parent's own updates on the parent transcript", () => {
         const { target, router, connection } = launched();
 
@@ -691,7 +715,7 @@ describe('SessionRouter', () => {
 function announcement(
   parentSessionId: string,
   childSessionId: string,
-  state: { state: 'running' | 'requires_action' | 'idle'; stopReason?: string } = {
+  state: { state: 'running' | 'requires_action' | 'idle' | 'unknown'; stopReason?: string } = {
     state: 'running',
   }
 ): SessionNotification {

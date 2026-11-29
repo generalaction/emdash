@@ -440,7 +440,8 @@ export class SessionRouter implements InboundRouter {
         existing.active = false;
         existing.runEnded = true;
         existing.claim = null;
-      } else if (state) {
+      } else if (state === 'running' || state === 'requires_action') {
+        // `unknown` is no activity: agents report it for children that already went idle.
         const resumed = !existing.active;
         if (resumed && existing.runEnded) {
           // Activity after `idle` with no new link yet: a new run whose call is not known.
@@ -474,7 +475,8 @@ export class SessionRouter implements InboundRouter {
     const route: ChildSessionRoute = {
       parentSessionId: params.sessionId,
       conversationId,
-      active: state !== 'idle',
+      // An announcement without a state is a child starting work; `unknown` confirms none.
+      active: state === undefined || state === 'running' || state === 'requires_action',
       runEnded: state === 'idle',
       claim: null,
       runCallId: null,

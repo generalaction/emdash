@@ -1028,6 +1028,20 @@ export class SessionManager {
     };
   }
 
+  /** Open subagent views keep their content but no longer show work in progress. */
+  private closeSubagents(
+    conversationId: string,
+    subagents: ReturnType<SessionCell['subagentFinalSnapshots']>
+  ): void {
+    for (const { sessionId, row, config } of subagents) {
+      const model = this.subagentHost.models.peekMember(subagentModelKey(conversationId, sessionId));
+      if (!model) continue;
+      model.state.set(closedSessionState);
+      model.config.set(config);
+      model.info.set(row);
+    }
+  }
+
   private publishSubagent(conversationId: string, sessionId: string): void {
     const model = this.subagentHost.models.peekMember(subagentModelKey(conversationId, sessionId));
     if (!model) return;
@@ -1094,7 +1108,9 @@ export class SessionManager {
   private async teardownRecord(record: SessionRecord): Promise<void> {
     if (record.disposed) return;
     record.disposed = true;
+    const subagents = record.cell.subagentFinalSnapshots();
     record.cell.dispose();
+    this.closeSubagents(record.input.conversationId, subagents);
     record.machineStateBinding.dispose();
     const behavior = this.deps.agentHost.resolveAcp(record.input.providerId)?.behavior;
     if (record.cell.acpSessionId) behavior?.forgetSession?.(record.cell.acpSessionId);

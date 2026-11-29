@@ -70,6 +70,8 @@ export interface ParserState {
   pendingTools: readonly ToolEvent[];
   planTurnId: string | null;
   historyRevision: number;
+  /** Between `replay_start` and `replay_end`. */
+  replaying: boolean;
 }
 
 export type ReducerInput =
@@ -103,6 +105,7 @@ export function initialState(): ParserState {
     pendingTools: [],
     planTurnId: null,
     historyRevision: 0,
+    replaying: false,
   };
 }
 
@@ -359,7 +362,8 @@ function upsertSubagent(
   t: TranscriptSlice,
   event: SubagentSessionEvent,
   at: number,
-  deps: ReducerDeps
+  deps: ReducerDeps,
+  replaying: boolean
 ): TranscriptSlice {
   const turns = t.active ? [...t.committed, t.active] : t.committed;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -389,6 +393,7 @@ function upsertSubagent(
       sessionId: event.sessionId,
       state: 'running',
       startedAt: at,
+      ...(replaying ? { replayed: true as const } : {}),
     },
     // The announcement itself means the child exists; an omitted state stays `running`.
     { ...event, state: event.state === undefined ? 'running' : event.state },
@@ -530,14 +535,14 @@ export function reduce(s: ParserState, input: ReducerInput, deps: ReducerDeps): 
 
 function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): ParserState {
   if (input.kind === 'replay_start') {
-    return initialState();
+    return { ...initialState(), replaying: true };
   }
 
   if (input.kind === 'replay_end') {
     const transcript = closeActive(s.transcript, input.at);
     return transcript === s.transcript
-      ? { ...s, segment: initialSegment() }
-      : { ...s, transcript, segment: initialSegment() };
+      ? { ...s, segment: initialSegment(), replaying: false }
+      : { ...s, transcript, segment: initialSegment(), replaying: false };
   }
 
   if (input.kind === 'turn_end') {
@@ -618,7 +623,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       );
       const transcript = launchedBy
         ? s.transcript
-        : upsertSubagent(s.transcript, event, input.at, deps);
+        : upsertSubagent(s.transcript, event, input.at, deps, s.replaying);
       const agents = updateSubagentAgent(s.agents, event, input.at);
       if (transcript === s.transcript && agents === s.agents) return s;
       assertTranscriptInvariants(transcript);

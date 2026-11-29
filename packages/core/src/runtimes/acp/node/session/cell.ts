@@ -22,6 +22,7 @@ import type {
   StopReason,
   ToolCallItem,
   ToolNode,
+  TranscriptSubagent,
   TranscriptTurn,
   TranscriptTurnOutcome,
 } from '#runtimes/acp/api';
@@ -679,6 +680,16 @@ export class SessionCell {
     });
 
     for (const agent of runningAgents) {
+      if (this.subagents.row(this.transcript, agent.agentId)) {
+        // A child session: end its run as stopped, which also settles its row and transcript.
+        this.push({
+          kind: 'subagent_session',
+          sessionId: agent.agentId,
+          state: 'idle',
+          stopReason: status === 'completed' ? 'end_turn' : 'cancelled',
+        });
+        continue;
+      }
       this.push({
         kind: 'subagent_update',
         agentId: agent.agentId,
@@ -686,6 +697,26 @@ export class SessionCell {
         status,
       });
     }
+  }
+
+  /**
+   * The last state of each subagent before this cell goes away: its row with any open run
+   * marked `unknown` (no longer observed), its config and its committed transcript position.
+   */
+  subagentFinalSnapshots(): Array<{
+    sessionId: string;
+    row: TranscriptSubagent | null;
+    config: SessionConfigState;
+  }> {
+    return this.subagents.sessionIds().map((sessionId) => {
+      const row = this.subagents.row(this.transcript, sessionId);
+      const open = row && (row.state === 'running' || row.state === 'requires_action');
+      return {
+        sessionId,
+        row: open ? { ...row, state: 'unknown' as const } : row,
+        config: this.subagents.get(sessionId)?.config ?? this.config,
+      };
+    });
   }
 
   private scheduleQuiesce(): void {

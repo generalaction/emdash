@@ -27,5 +27,10 @@ export const transcriptSubagentSchema = z.object({
   startedAt: z.number(),
   /** Epoch ms when the latest run went idle. Absent while running. */
   endedAt: z.number().optional(),
+  /**
+   * Announced while a load replayed the conversation: `startedAt` and `endedAt` are when it
+   * was replayed, not when it ran, so they say nothing about its duration.
+   */
+  replayed: z.literal(true).optional(),
 });
 export type TranscriptSubagent = z.infer<typeof transcriptSubagentSchema>;
