@@ -41,7 +41,15 @@ describe('SshClientProxy.forwardOutStreamLocal', () => {
       useAgent: false,
       password: 'secret',
     } satisfies SshConfig & { password: string };
-    const resolved = await resolveSshConnectConfig({ kind: 'transient', config: input });
+    const resolved = await resolveSshConnectConfig(
+      { kind: 'transient', config: input },
+      {
+        // Never run the real ssh -G: it reads the developer's ~/.ssh by passwd entry, not HOME.
+        resolveSshConfig: async () => {
+          throw Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' });
+        },
+      }
+    );
     const client = new Client();
 
     try {

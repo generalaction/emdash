@@ -6,6 +6,7 @@ import { secret } from '@emdash/shared';
 import { Server, type Client, type ConnectConfig } from 'ssh2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionState, SshConfig } from '@core/primitives/ssh/api';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { AppDb } from '@core/services/app-db/node/db';
 import type { SshConnectionRow } from '@core/services/app-db/node/schema';
 import {
@@ -144,6 +145,33 @@ describe('SshService connection intent', () => {
       row: fixture.row,
     });
   });
+
+  it('keeps a specific failure from config resolution, such as an unreadable known_hosts', async () => {
+    const fixture = createIntentFixture({ shouldConnect: 1 });
+    const failure = new SshConnectionFailure(
+      'configuration',
+      'Cannot read SSH known hosts file /home/u/.ssh/known_hosts: EACCES'
+    );
+    fixture.resolveConnectConfig.mockRejectedValueOnce(failure);
+
+    await expect(
+      fixture.service.control.establish('ssh-1', new AbortController().signal)
+    ).rejects.toBe(failure);
+  });
+
+  it('wraps any other config resolution error as a configuration failure', async () => {
+    const fixture = createIntentFixture({ shouldConnect: 1 });
+    const cause = new Error('ssh -G failed');
+    fixture.resolveConnectConfig.mockRejectedValueOnce(cause);
+
+    await expect(
+      fixture.service.control.establish('ssh-1', new AbortController().signal)
+    ).rejects.toMatchObject({
+      kind: 'configuration',
+      message: 'Could not resolve SSH configuration',
+      cause,
+    });
+  });
 });
 
 function createIntentFixture(options: {
@@ -259,7 +287,14 @@ describe('SshService.testConnection', () => {
     const service = createService({
       db: fixture.db,
       manager,
-      resolve: (input) => resolveSshConnectConfig(input, { getPassword }),
+      resolve: (input) =>
+        resolveSshConnectConfig(input, {
+          getPassword,
+          // Never run the real ssh -G: it reads the developer's ~/.ssh by passwd entry, not HOME.
+          resolveSshConfig: async () => {
+            throw Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' });
+          },
+        }),
     });
     try {
       await manager.createConnection('ssh-1', async () => ({
