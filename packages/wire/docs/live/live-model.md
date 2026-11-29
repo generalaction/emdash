@@ -85,14 +85,18 @@ A peer can be an untrusted remote host, and `JSON.parse` and structured clone ke
 environment variable or header with that name). Every Wire `StateStore` therefore applies
 patches with own-property semantics through `applyPatchesSafely()`
 (`src/live/state/patch-safety.ts`): paths are followed through own properties of plain objects
-and arrays only, keys are defined rather than assigned, and values are copied with
-`structuredClone`. A `__proto__` key in a patch or snapshot is kept as inert data and never
-reaches a prototype. What cannot be applied as data fails the whole batch with
-`UnsafePatchError` and is reported as a `patch-failed` resync: a malformed delta, a path
-through a key the data does not own, an array index out of range, or a write into something
-other than a plain object or array. Custom stores must keep the same semantics; Immer's
-`applyPatches` does not for patch values. The materializer hands every store a private
-structured clone of each snapshot.
+and arrays only, and keys are defined rather than assigned. A `__proto__` key in a patch or
+snapshot is kept as inert data and never reaches a prototype. What cannot be applied as data
+fails the whole batch with `UnsafePatchError` and is reported as a `patch-failed` resync: a
+malformed delta, a path through a key the data does not own, an array index that is not a
+canonical integer in range, or a write into something other than a plain object or array.
+Custom stores must keep the same semantics; Immer's `applyPatches` does not for patch values.
+
+Ownership: patch values become part of the replica's state without being copied, as Immer does
+for a root replace. Deltas are freshly deserialized by the transport (or are Immer patch values,
+which are immutable), and the applier never mutates a patch value or published state; it copies
+a container before writing into it. The materializer hands every store one private copy of each
+snapshot (`clonePlainData`), and built-in stores keep it without copying again.
 
 A peer that answers every resync with another update that cannot be applied does not get a
 refetch at its own pace: from the second refused update in a row, the follower treats each
