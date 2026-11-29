@@ -287,7 +287,14 @@ describe('SshService.testConnection', () => {
     const service = createService({
       db: fixture.db,
       manager,
-      resolve: (input) => resolveSshConnectConfig(input, { getPassword }),
+      resolve: (input) =>
+        resolveSshConnectConfig(input, {
+          getPassword,
+          // Never run the real ssh -G: it reads the developer's ~/.ssh by passwd entry, not HOME.
+          resolveSshConfig: async () => {
+            throw Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' });
+          },
+        }),
     });
     try {
       await manager.createConnection('ssh-1', async () => ({
