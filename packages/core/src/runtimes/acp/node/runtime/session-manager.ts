@@ -429,7 +429,16 @@ export class SessionManager {
 
   async cancel(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
-    return record ? record.cell.cancel() : ok();
+    if (!record) return ok();
+    const result = await record.cell.cancel();
+    if (!result.success) return result;
+    // Child sessions (subagents) survive a parent cancel; Stop stops them too.
+    const childSessionIds = this.router.childSessionIds(
+      routeOwnerId(record.processKey, record.processGeneration),
+      conversationId
+    );
+    await Promise.all(childSessionIds.map((id) => record.cell.cancelChildSession(id)));
+    return result;
   }
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {

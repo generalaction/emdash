@@ -224,6 +224,44 @@ describe('SessionCell prompts', () => {
       prompt: [{ type: 'text', text: 'queued' }],
     });
   });
+  it('releases the queue when a background agent settles after the prompt result', async () => {
+    const { cell, agent } = makeCell();
+    agent.prompt = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        cell.push({
+          kind: 'subagent',
+          toolCallId: 'tool-1',
+          agentId: 'agent-1',
+          title: 'Background agent',
+          status: 'in_progress',
+          parentToolCallId: null,
+          background: true,
+        });
+        return { stopReason: 'end_turn' };
+      })
+      .mockResolvedValue({ stopReason: 'end_turn' });
+    await cell.prompt({ text: 'launch' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(cell.sessionState.backgroundAgentCount).toBe(1);
+    expect(cell.sessionState.isGenerating).toBe(true);
+    const queued = await cell.prompt({ text: 'queued' });
+    expect(queued).toEqual({ success: true, data: { queued: true } });
+    expect(agent.prompt).toHaveBeenCalledTimes(1);
+
+    // The adapter's late settle carries only the agent id (no tool call id).
+    cell.push({ kind: 'subagent_update', agentId: 'agent-1', status: 'completed' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(cell.transcript.agents).toMatchObject([{ agentId: 'agent-1', status: 'completed' }]);
+    expect(cell.sessionState.backgroundAgentCount).toBe(0);
+    expect(cell.sessionState.queuedPrompts).toHaveLength(0);
+    expect(agent.prompt).toHaveBeenCalledTimes(2);
+    expect(agent.prompt).toHaveBeenLastCalledWith({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'queued' }],
+    });
+  });
 });
 describe('SessionCell provider results after disposal', () => {
   it('ignores a detached prompt result after disposal without starting the queue', async () => {

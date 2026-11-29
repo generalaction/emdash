@@ -236,6 +236,30 @@ Tool updates, plan revisions, and nested activity preserve the foreground stream
 materialize new rows. A late tool update amends its original turn and never opens a new agent turn.
 SessionCell uses the same foreground classification for idle activity/quiescence. Background tool
 rows remain running across foreground turn completion and settle from their own status updates.
+A background agent settles from a late `subagent_update` that may carry only its `agentId`; the
+reducer matches it to the launch row, and the cell's `AgentsChanged` count then releases
+`isGenerating`, `canCancel`, and the prompt queue. Cancelling the parent still settles every
+running agent as failed.
+
+### Child sessions
+
+Providers may declare extra client capabilities (`IAcpBehavior.clientCapabilities`, merged under
+the shared `initialize` fields). A provider that declares `subagents` reports each subagent as a
+child ACP session, announced by a `subagent_update` on its parent. `SessionRouter` binds the
+child id to the announcing connection generation and parent conversation, and removes it when
+that conversation is unregistered or the generation is invalidated. An announcement naming an
+id already registered on any connection is rejected and logged; a child is never rebound to
+another parent. Only the child's `tool_call` and `tool_call_update` updates are routed, under the
+parent's session id so the conversation never adopts the child's id; they nest under the
+spawning call through `parentToolCallId`. The child's messages, config, usage, commands, plans,
+`session_message`, and `subagent_update` updates are dropped, so nothing from a child can start,
+end, or cancel the parent turn or change its configuration. A child's permission request is
+routed to the parent conversation's permission UI and answered on the same request.
+`terminal/create` from a child session is not routed. Child sessions survive a parent
+`session/cancel` (the adapter keeps background subagents running for clients that can cancel
+them), so a user cancel (`SessionManager.cancel`) sends `session/cancel` for each child session
+bound to the conversation after cancelling the parent; the parent's own settle of running agents
+as failed is unchanged.
 The required session `transcript` field contains the coherent active turn and history position;
 it is explicitly `null` before activation, during replay, and while suspended. There is no separate
 active-turn stream or session-level history-revision notification. Available history pages always

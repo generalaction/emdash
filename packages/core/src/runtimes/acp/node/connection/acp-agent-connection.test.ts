@@ -88,6 +88,39 @@ describe('createAcpAgentConnection()', () => {
     }
   });
 
+  it('sends exactly the shared handshake when the provider adds no capabilities', async () => {
+    const agent = new FakeAcpAgent();
+    const initialize = vi.spyOn(agent, 'initialize');
+    const { host, behavior, scope } = makeCtx(agent);
+
+    await createAcpAgentConnection({ host, behavior }, connArgs(scope));
+
+    expect(initialize).toHaveBeenCalledOnce();
+    const params = initialize.mock.calls[0][0];
+    expect(Object.keys(params.clientCapabilities ?? {})).toEqual(['session', 'fs', 'terminal']);
+    expect(params.clientCapabilities).toEqual({
+      session: { configOptions: { boolean: {} } },
+      fs: { readTextFile: true, writeTextFile: true },
+      terminal: typeof host.spawnTerminal === 'function',
+    });
+  });
+
+  it('adds provider client capabilities without changing the shared fields', async () => {
+    const agent = new FakeAcpAgent();
+    const initialize = vi.spyOn(agent, 'initialize');
+    const { host, behavior, scope } = makeCtx(agent);
+    const withSubagents: IAcpBehavior = { ...behavior, clientCapabilities: { subagents: {} } };
+
+    await createAcpAgentConnection({ host, behavior: withSubagents }, connArgs(scope));
+
+    expect(initialize.mock.calls[0][0].clientCapabilities).toEqual({
+      subagents: {},
+      session: { configOptions: { boolean: {} } },
+      fs: { readTextFile: true, writeTextFile: true },
+      terminal: typeof host.spawnTerminal === 'function',
+    });
+  });
+
   it('derives MCP capabilities from agent capabilities', async () => {
     const agent = new FakeAcpAgent();
     agent.initialize = vi.fn().mockResolvedValue({

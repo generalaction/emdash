@@ -2105,4 +2105,29 @@ describe('provider-native option persistence', () => {
     expect(h.agent.prompt).not.toHaveBeenCalled();
     await runtime.dispose();
   });
+  it('cancels announced child sessions after cancelling the parent turn', async () => {
+    const { h, rt, client, conversationId } = await launchHarness('conv-child-cancel');
+    const turn = deferred<{ stopReason: 'cancelled' }>();
+    h.agent.prompt.mockReturnValueOnce(turn.promise);
+    const sent = rt.sendPrompt(conversationId, { text: 'launch a background agent' });
+    await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalledOnce());
+    await client.sessionUpdate({
+      sessionId: 'session-1',
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-1',
+        state: { state: 'running' },
+      } as SessionUpdate,
+    });
+
+    await expect(rt.cancelTurn(conversationId)).resolves.toEqual(ok());
+    turn.resolve({ stopReason: 'cancelled' });
+    await sent;
+
+    expect(h.agent.cancel.mock.calls.map(([params]) => params.sessionId)).toEqual([
+      'session-1',
+      'child-1',
+    ]);
+    await rt.dispose();
+  });
 });

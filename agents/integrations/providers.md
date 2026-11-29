@@ -47,6 +47,23 @@ markup. A stopped background shell currently follows the correlated mapping and 
 failed when its Bash tool-use id is present. Distinguishing a stopped shell from a cancelled
 agent requires reducer knowledge of which tool-use ids represent agents.
 
+Claude background agents settle from the ACP subagents protocol, not from those envelopes. The
+Claude plugin declares `clientCapabilities.subagents` through `IAcpBehavior.clientCapabilities`
+(no other provider adds capabilities; the shared handshake fields always win). With it, the
+bundled adapter (`@agentclientprotocol/claude-agent-acp` 0.93) reports each agent as a child
+session: a `subagent_update` on the parent whose `sessionId` is the agent's task id (the
+`agentId` of the async launch response). The Claude transform maps only terminal states: `idle`
+with `end_turn` completes the agent, `idle` with any other or no stop reason fails it (a
+`TaskStop`, a parent cancel, or a child the adapter finds dead after a reload). `running`,
+`requires_action`, and metadata-only updates are ignored, so replay never moves a settled agent
+back to running. The same updates arrive live and after `session/load`, including for
+conversations stored by older adapters. Adapter 0.93 strips stored task envelopes from replay and
+never sends them live, so the envelope parser above only serves other or older adapters. Without
+the capability the adapter sends no settle signal for background agents at all. Background
+shells get no live or replayed status from this path (their state is only published to AIR
+`asyncTasks` clients). The spawning `Agent` row keeps its task description: the adapter sends it
+once, so the transform remembers it per tool call id instead of relabelling the row "Agent".
+
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
 the CLI, including provider-specific home overrides and XDG/APPDATA conventions. Paths returned by

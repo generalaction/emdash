@@ -112,7 +112,7 @@ export async function createAcpAgentConnection(
 
   try {
     const initialized = await Promise.race([
-      initializeAgent(connection, host),
+      initializeAgent(connection, host, behavior.clientCapabilities),
       processClosed.then(failClosedBeforeReady),
     ]);
     const supportsLoadSession = initialized.agentCapabilities?.loadSession === true;
@@ -154,11 +154,17 @@ function onceProcessClosed(handle: AcpProcessHandle, logger: Logger): Promise<Pr
   });
 }
 
-function initializeAgent(agent: AcpAgentApi, host: AcpAgentProcessHost) {
+function initializeAgent(
+  agent: AcpAgentApi,
+  host: AcpAgentProcessHost,
+  extraCapabilities: IAcpBehavior['clientCapabilities']
+) {
   return agent.initialize({
     protocolVersion: 1,
     clientInfo: { name: 'emdash', version: '1' },
     clientCapabilities: {
+      // Provider additions first, so the runtime-owned fields below always win.
+      ...extraCapabilities,
       ...{ session: { configOptions: { boolean: {} } } },
       fs: { readTextFile: true, writeTextFile: true },
       terminal: typeof host.spawnTerminal === 'function',

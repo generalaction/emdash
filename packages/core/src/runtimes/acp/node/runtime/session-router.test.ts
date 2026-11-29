@@ -67,7 +67,163 @@ describe('SessionRouter', () => {
     expect(router.hasRoutesFor('conversation-a')).toBe(false);
     expect(router.isLoadingConversation('conversation-a')).toBe(false);
   });
+
+  describe('child sessions announced by subagent_update', () => {
+    const owner = 'claude:/repo:1';
+
+    function announced() {
+      const target = targetSpy();
+      const router = new SessionRouter(target, noopLogger);
+      const connection = context(1);
+      router.register(owner, 'parent', 'conversation-a');
+      router.onSessionUpdate(connection, announcement('parent', 'child'), event('announce'));
+      target.onSessionUpdate.mockClear();
+      return { target, router, connection };
+    }
+
+    it('routes the child tool calls into the parent conversation under the parent session id', () => {
+      const { target, router, connection } = announced();
+
+      router.onSessionUpdate(connection, notification('child', 'tool_call'), event('child-call'));
+      router.onSessionUpdate(
+        connection,
+        notification('child', 'tool_call_update'),
+        event('child-update')
+      );
+
+      expect(target.onSessionUpdate).toHaveBeenCalledTimes(2);
+      for (const [conversationId, , params] of target.onSessionUpdate.mock.calls) {
+        expect(conversationId).toBe('conversation-a');
+        expect(params.sessionId).toBe('parent');
+      }
+    });
+
+    it('drops child updates that would act on the parent turn or session state', () => {
+      const { target, router, connection } = announced();
+
+      for (const kind of [
+        'agent_message_chunk',
+        'agent_thought_chunk',
+        'user_message_chunk',
+        'usage_update',
+        'config_option_update',
+        'available_commands_update',
+        'current_mode_update',
+        'session_info_update',
+        'plan',
+        'session_message',
+        'subagent_update',
+      ]) {
+        router.onSessionUpdate(connection, notification('child', kind), event(kind));
+      }
+
+      expect(target.onSessionUpdate).not.toHaveBeenCalled();
+    });
+
+    it('routes a child permission request to the parent conversation', async () => {
+      const { target, router, connection } = announced();
+      target.onPermissionRequest.mockResolvedValue({
+        outcome: { outcome: 'selected', optionId: 'allow' },
+      });
+
+      const response = await router.onPermissionRequest(connection, permission('child'));
+
+      expect(target.onPermissionRequest).toHaveBeenCalledOnce();
+      expect(target.onPermissionRequest.mock.calls[0][0]).toBe('conversation-a');
+      expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+    });
+
+    it('rejects an announcement that names a session already registered on any connection', () => {
+      const target = targetSpy();
+      const warn = vi.fn();
+      const router = new SessionRouter(target, { ...noopLogger, warn });
+      const connection = context(1);
+      router.register(owner, 'parent', 'conversation-a');
+      router.register('codex:/repo:1', 'other-session', 'conversation-b');
+
+      router.onSessionUpdate(connection, announcement('parent', 'other-session'), event('a'));
+      target.onSessionUpdate.mockClear();
+      router.onSessionUpdate(connection, notification('other-session', 'tool_call'), event('b'));
+
+      expect(warn).toHaveBeenCalledWith(
+        'SessionManager: rejected child session announcement for a known sessionId',
+        expect.objectContaining({ childSessionId: 'other-session' })
+      );
+      expect(target.onSessionUpdate).not.toHaveBeenCalled();
+    });
+
+    it('never rebinds a child to a different parent', () => {
+      const { target, router, connection } = announced();
+      router.register(owner, 'second-parent', 'conversation-b');
+
+      router.onSessionUpdate(connection, announcement('second-parent', 'child'), event('again'));
+      target.onSessionUpdate.mockClear();
+      router.onSessionUpdate(connection, notification('child', 'tool_call'), event('call'));
+
+      expect(target.onSessionUpdate).toHaveBeenCalledOnce();
+      expect(target.onSessionUpdate.mock.calls[0][0]).toBe('conversation-a');
+      expect(target.onSessionUpdate.mock.calls[0][2].sessionId).toBe('parent');
+    });
+
+    it('binds a child to the announcing connection only', () => {
+      const { target, router } = announced();
+
+      router.onSessionUpdate(context(2), notification('child', 'tool_call'), event('other-gen'));
+
+      expect(target.onSessionUpdate).not.toHaveBeenCalled();
+    });
+
+    it('removes child routes when the parent conversation is unregistered', () => {
+      const { target, router, connection } = announced();
+
+      router.unregister(owner, 'conversation-a');
+      router.register(owner, 'parent', 'conversation-a');
+      router.onSessionUpdate(connection, notification('child', 'tool_call'), event('stale'));
+
+      expect(target.onSessionUpdate).not.toHaveBeenCalled();
+    });
+
+    it('lists the child sessions of one conversation on one generation', () => {
+      const { router, connection } = announced();
+      router.register(owner, 'other-parent', 'conversation-b');
+      router.onSessionUpdate(connection, announcement('other-parent', 'other-child'), event('b'));
+
+      expect(router.childSessionIds(owner, 'conversation-a')).toEqual(['child']);
+      expect(router.childSessionIds(owner, 'conversation-b')).toEqual(['other-child']);
+      expect(router.childSessionIds('claude:/repo:2', 'conversation-a')).toEqual([]);
+      router.unregister(owner, 'conversation-a');
+      expect(router.childSessionIds(owner, 'conversation-a')).toEqual([]);
+    });
+
+    it('removes child routes when the process generation is invalidated', () => {
+      const { target, router, connection } = announced();
+
+      router.invalidate(owner);
+      router.onSessionUpdate(connection, notification('child', 'tool_call'), event('stale'));
+
+      expect(target.onSessionUpdate).not.toHaveBeenCalled();
+    });
+  });
 });
+
+function announcement(parentSessionId: string, childSessionId: string): SessionNotification {
+  return {
+    sessionId: parentSessionId,
+    update: {
+      sessionUpdate: 'subagent_update',
+      sessionId: childSessionId,
+      state: { state: 'running' },
+    } as SessionNotification['update'],
+  };
+}
+
+function permission(sessionId: string) {
+  return {
+    sessionId,
+    toolCall: { toolCallId: 'tool-1' },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' as const }],
+  };
+}
 
 function targetSpy() {
   return {
