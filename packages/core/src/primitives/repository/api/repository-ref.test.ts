@@ -124,3 +124,68 @@ describe('parseRepositoryRefResult', () => {
     });
   });
 });
+
+describe('parseRepositoryRef remote URL forms', () => {
+  it.each([
+    ['https://github.com/owner/repo', 'github.com', 'owner/repo'],
+    ['https://github.com/owner/repo.git', 'github.com', 'owner/repo'],
+    ['https://github.com/owner/repo/', 'github.com', 'owner/repo'],
+    ['https://github.com//owner///repo//', 'github.com', 'owner/repo'],
+    ['  https://www.github.com/owner/repo.git  ', 'github.com', 'owner/repo'],
+    [
+      'http://gitlab.example.com:8443/group/sub/repo.git',
+      'gitlab.example.com:8443',
+      'group/sub/repo',
+    ],
+    ['ssh://git@github.com/owner/repo.git', 'github.com', 'owner/repo'],
+    ['ssh://git@github.com:22/owner/repo/', 'github.com', 'owner/repo'],
+    ['ssh://github.com//owner/repo', 'github.com', 'owner/repo'],
+    ['git@github.com:owner/repo.git', 'github.com', 'owner/repo'],
+    ['git@github.com:owner/repo', 'github.com', 'owner/repo'],
+    ['git@github.com:/owner/repo/', 'github.com', 'owner/repo'],
+    ['git@gitlab.com:group/sub/repo.git', 'gitlab.com', 'group/sub/repo'],
+    // `.git` is only stripped at the very end, before trailing slashes are removed. This
+    // matches main; a `.git/` remote keeps the suffix in the repository name.
+    ['https://github.com/owner/repo.git/', 'github.com', 'owner/repo.git'],
+    ['git@github.com:owner/repo.git/', 'github.com', 'owner/repo.git'],
+  ])('parses %s', (input, host, nameWithOwner) => {
+    expect(parseRepositoryRef(input)).toMatchObject({
+      host,
+      nameWithOwner,
+      repositoryUrl: `https://${host}/${nameWithOwner}`,
+    });
+  });
+
+  it.each([
+    ['owner/repo', 'owner/repo'],
+    ['owner/repo.git', 'owner/repo'],
+    ['group/sub/repo', 'group/sub/repo'],
+    ['owner/repo/', null],
+    ['/owner/repo', null],
+    ['owner', null],
+    ['owner/repo?tab=x', null],
+  ])('parses bare %s against the default host', (input, nameWithOwner) => {
+    expect(parseRepositoryRef(input, { defaultHost: 'github.com' })?.nameWithOwner ?? null).toBe(
+      nameWithOwner
+    );
+  });
+
+  it.each([
+    'https://github.com/',
+    'https://github.com/owner',
+    'git@github.com:',
+    'git@h:///',
+    '////',
+  ])('rejects %s', (input) => {
+    expect(parseRepositoryRef(input)).toBeNull();
+  });
+
+  it('parses remotes with long slash runs in linear time', () => {
+    const slashes = '/'.repeat(100_000);
+    for (const input of [`git@github.com:a${slashes}b`, `https://github.com/a${slashes}b`]) {
+      const start = performance.now();
+      expect(parseRepositoryRef(input)?.nameWithOwner).toBe('a/b');
+      expect(performance.now() - start).toBeLessThan(250);
+    }
+  });
+});
