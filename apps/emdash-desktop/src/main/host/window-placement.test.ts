@@ -1,8 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readWindowPlacement, restoreWindowBounds, saveWindowPlacement } from './window-placement';
+import {
+  MIN_WINDOW_SIZE,
+  readWindowPlacement,
+  restoreWindowBounds,
+  saveWindowPlacement,
+  settleBounds,
+} from './window-placement';
 
 const primary = { id: 1, workArea: { x: 0, y: 24, width: 1280, height: 776 } };
 const left = { id: 2, workArea: { x: -1920, y: 0, width: 1920, height: 1080 } };
@@ -76,5 +82,122 @@ describe('main window placement', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('applies the minimum window size before checking that the window is reachable', () => {
+    const corner = {
+      ...saved,
+      bounds: { x: 1279, y: 799, width: 1, height: 1 },
+      displayId: primary.id,
+      workArea: primary.workArea,
+    };
+    expect(restoreWindowBounds(corner, [primary], primary)).toEqual({
+      x: 1280 - MIN_WINDOW_SIZE.width,
+      y: 800 - MIN_WINDOW_SIZE.height,
+      ...MIN_WINDOW_SIZE,
+    });
+  });
+
+  it('caps the minimum size to a work area smaller than it', () => {
+    const small = { id: 1, workArea: { x: 0, y: 0, width: 640, height: 480 } };
+    const tiny = { ...saved, bounds: { x: 10, y: 10, width: 1, height: 1 } };
+    expect(restoreWindowBounds(tiny, [small], small)).toEqual({
+      x: 0,
+      y: 0,
+      width: 640,
+      height: 480,
+    });
+  });
+
+  it('fits a window into a lowered resolution on the same display', () => {
+    const before = { ...saved, displayId: primary.id, workArea: primary.workArea };
+    const lowered = { id: primary.id, workArea: { x: 0, y: 24, width: 1024, height: 676 } };
+    expect(
+      restoreWindowBounds(
+        { ...before, bounds: { x: 600, y: 250, width: 650, height: 500 } },
+        [lowered],
+        lowered
+      )
+    ).toEqual({ x: 324, y: 200, width: 700, height: 500 });
+  });
+
+  it('keeps a window on a display above the primary display', () => {
+    const above = { id: 4, workArea: { x: 0, y: -1080, width: 1920, height: 1080 } };
+    const bounds = { x: 100, y: -1000, width: 1200, height: 800 };
+    const onAbove = { ...saved, bounds, displayId: above.id, workArea: above.workArea };
+    expect(restoreWindowBounds(onAbove, [primary, above], primary)).toEqual(bounds);
+    expect(restoreWindowBounds(onAbove, [primary], primary)).toEqual({
+      x: 40,
+      y: 24,
+      width: 1200,
+      height: 776,
+    });
+  });
+
+  it('shrinks absurd saved sizes into the work area', () => {
+    const huge = { ...saved, bounds: { x: 0, y: 0, width: 100_000, height: 100_000 } };
+    expect(restoreWindowBounds(huge, [primary], primary)).toEqual(primary.workArea);
+  });
+
+  it('rejects zero, fractional, non-finite and missing values in a placement file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'emdash-placement-'));
+    const path = join(dir, 'placement.json');
+    try {
+      for (const bounds of [
+        { ...saved.bounds, width: 0 },
+        { ...saved.bounds, height: 0.5 },
+        { ...saved.bounds, x: null },
+        { x: 1, y: 2 },
+      ]) {
+        writeFileSync(path, JSON.stringify({ ...saved, bounds }));
+        expect(readWindowPlacement(path)).toBeUndefined();
+      }
+      writeFileSync(path, JSON.stringify({ ...saved, fullscreen: 'yes' }));
+      expect(readWindowPlacement(path)).toBeUndefined();
+      writeFileSync(path, '1e999');
+      expect(readWindowPlacement(path)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('never replaces a good file with unusable bounds and leaves no temporary file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'emdash-placement-'));
+    const path = join(dir, 'placement.json');
+    try {
+      saveWindowPlacement(path, saved);
+      expect(() =>
+        saveWindowPlacement(path, { ...saved, bounds: { x: 0, y: 0, width: 0, height: 0 } })
+      ).toThrow();
+      expect(readWindowPlacement(path)).toEqual(saved);
+      expect(readdirSync(dir)).toEqual(['placement.json']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('creates the missing profile directory and cleans up after a failed write', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'emdash-placement-'));
+    try {
+      const nested = join(dir, 'new-profile', 'placement.json');
+      saveWindowPlacement(nested, saved);
+      expect(readWindowPlacement(nested)).toEqual(saved);
+      // A directory where the file should be makes the final rename fail.
+      const blocked = join(dir, 'blocked');
+      saveWindowPlacement(join(blocked, 'x'), saved);
+      expect(() => saveWindowPlacement(blocked, saved)).toThrow();
+      expect(readdirSync(dir).sort()).toEqual(['blocked', 'new-profile']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps bounds the app applied when the platform reports them back with rounding', () => {
+    const applied = { x: 100, y: 100, width: 800, height: 600 };
+    expect(settleBounds(applied, { x: 98, y: 98, width: 808, height: 606 })).toBe(applied);
+    const moved = { x: 160, y: 100, width: 800, height: 600 };
+    expect(settleBounds(applied, moved)).toBe(moved);
+    const resized = { x: 100, y: 100, width: 900, height: 600 };
+    expect(settleBounds(applied, resized)).toBe(resized);
   });
 });

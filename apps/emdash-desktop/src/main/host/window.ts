@@ -22,10 +22,13 @@ import { log } from '@main/lib/logger';
 import { telemetryService } from '@main/lib/telemetry';
 import { APP_ORIGIN } from './protocol';
 import {
-  type WindowPlacement,
+  isUsableBounds,
+  MIN_WINDOW_SIZE,
   readWindowPlacement,
   restoreWindowBounds,
   saveWindowPlacement,
+  settleBounds,
+  type WindowPlacement,
 } from './window-placement';
 
 const placementsBeforeClose = new WeakMap<BrowserWindow, WindowPlacement>();
@@ -44,8 +47,8 @@ export function createMainWindow(): BrowserWindow {
     : undefined;
   const win = new BrowserWindow({
     ...(bounds ?? { width: 1400, height: 900 }),
-    minWidth: 700,
-    minHeight: 500,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     title: PRODUCT_NAME,
     // sRGB approximation of the theme --background tokens, so the window that
     // appears before the splash paints is not a white flash. System-theme
@@ -81,20 +84,49 @@ export function createMainWindow(): BrowserWindow {
     show: false,
   });
   mainWindow = win;
+  // Fullscreen wins when both flags were saved; it returns to the normal
+  // bounds, not to a maximized window.
+  const restoreFullscreen = saved?.fullscreen === true;
+  const restoreMaximized = !restoreFullscreen && saved?.maximized === true;
+  // The placement is tracked while the window is visible rather than read back
+  // at quit: a hidden or minimized window, and some platforms' maximized
+  // windows, no longer report their normal bounds.
+  const applied = bounds ?? win.getBounds();
+  const tracked = {
+    normal: applied,
+    maximized: restoreMaximized,
+    fullscreen: restoreFullscreen,
+  };
+  const trackNormalBounds = () => {
+    if (win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+    if (win.isMaximized() || win.isFullScreen()) return;
+    const normal = settleBounds(applied, win.getBounds());
+    if (isUsableBounds(normal)) tracked.normal = normal;
+  };
+  const trackState = () => {
+    if (win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+    tracked.fullscreen = win.isFullScreen();
+    tracked.maximized = !tracked.fullscreen && win.isMaximized();
+    trackNormalBounds();
+  };
+  win.on('move', trackNormalBounds);
+  win.on('resize', trackNormalBounds);
+  win.on('maximize', trackState);
+  win.on('unmaximize', trackState);
+  win.on('enter-full-screen', trackState);
+  win.on('leave-full-screen', trackState);
+  win.on('show', () => placementsBeforeClose.delete(win));
   const savePlacement = () => {
-    if (win.isDestroyed() || (!win.isVisible() && !win.isMinimized())) return;
+    if (win.isDestroyed()) return;
     try {
-      const maximized = win.isMaximized();
-      const fullscreen = win.isFullScreen();
-      const normal =
-        maximized || fullscreen || win.isMinimized() ? win.getNormalBounds() : win.getBounds();
-      const display = screen.getDisplayMatching(normal);
+      trackState();
+      const display = screen.getDisplayMatching(tracked.normal);
       const placement = {
-        bounds: normal,
+        bounds: tracked.normal,
         displayId: display.id,
         workArea: display.workArea,
-        maximized,
-        fullscreen,
+        maximized: tracked.maximized,
+        fullscreen: tracked.fullscreen,
       };
       placementsBeforeClose.set(win, placement);
       saveWindowPlacement(path, placement);
@@ -138,10 +170,13 @@ export function createMainWindow(): BrowserWindow {
   // the full renderer load. Electron's own guidance for complex apps is to
   // show immediately with a backgroundColor; the static splash in index.html
   // paints on top as soon as the HTML parses.
-  if (saved?.maximized) win.maximize();
-  if (saved?.fullscreen) win.setFullScreen(true);
+  if (restoreMaximized) win.maximize();
   mainWindow.show();
-  if (bounds && !saved?.maximized && !saved?.fullscreen) ensureShownBounds(win, bounds);
+  if (bounds && restoreMaximized) ensureMaximizedOnDisplay(win, bounds);
+  else if (bounds) ensureShownBounds(win, bounds);
+  // macOS enters fullscreen as an asynchronous Space transition, which needs a
+  // shown window that is already on its display.
+  if (restoreFullscreen) win.setFullScreen(true);
   const windowVisibleMs = Date.now() - (process.getCreationTime() ?? Date.now());
   log.info('boot-timeline', {
     mark: 'window-visible',
@@ -201,8 +236,12 @@ export function createMainWindow(): BrowserWindow {
   return mainWindow;
 }
 
+// macOS may show a window on the display under the pointer, and Windows sizes a
+// window for the primary display's scale factor before it reaches a display with
+// another one. Neither applies the requested bounds until after the window is
+// shown, so reapply them. Linux window managers own placement; Wayland ignores it.
 function ensureShownBounds(win: BrowserWindow, bounds: Electron.Rectangle): void {
-  if (process.platform !== 'darwin') return;
+  if (process.platform === 'linux') return;
   const actual = win.getBounds();
   if (
     actual.x !== bounds.x ||
@@ -214,6 +253,15 @@ function ensureShownBounds(win: BrowserWindow, bounds: Electron.Rectangle): void
   }
 }
 
+function ensureMaximizedOnDisplay(win: BrowserWindow, bounds: Electron.Rectangle): void {
+  if (process.platform === 'linux') return;
+  const target = screen.getDisplayMatching(bounds).id;
+  if (screen.getDisplayMatching(win.getBounds()).id === target) return;
+  win.unmaximize();
+  win.setBounds(bounds);
+  win.maximize();
+}
+
 export function getMainWindow(): BrowserWindow | null {
   return mainWindow;
 }
@@ -222,7 +270,7 @@ export function showMainWindow(): BrowserWindow {
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createMainWindow();
   if (win.isMinimized()) win.restore();
   const hiddenPlacement =
-    process.platform === 'darwin' && !win.isVisible() && !win.isMaximized() && !win.isFullScreen()
+    process.platform !== 'linux' && !win.isVisible() && !win.isMaximized() && !win.isFullScreen()
       ? placementsBeforeClose.get(win)
       : undefined;
   win.show();
