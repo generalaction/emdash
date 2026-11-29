@@ -9,7 +9,7 @@ import {
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { connectStdioAcp } from '../../helpers/acp-stdio';
 import { resolveAdapterAsset } from '../../helpers/adapter-assets';
-import { enrichClaudeUpdate } from './acp-transform';
+import { enrichClaudeUpdate, forgetAgentTitles } from './acp-transform';
 import { claudeAdapter } from './adapter';
 import { claudeAuthStatus } from './auth';
 import { buildClaudeHookConfig } from './hooks';
@@ -159,6 +159,10 @@ export const provider = registerPluginBehavior(plugin, {
       return connectStdioAcp(io, toClient);
     },
     enrich: enrichClaudeUpdate,
+    forgetSession: forgetAgentTitles,
+    // The adapter reports background agents as ACP subagents (child sessions with
+    // `subagent_update` state) only when the client declares this capability.
+    clientCapabilities: { subagents: {} },
   },
   auth: {
     checkStatus: claudeAuthStatus,

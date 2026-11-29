@@ -153,4 +153,15 @@ export type NormalizedEvent =
     }
   | { kind: 'ignored' };
 
-export type EnrichHook = (event: NormalizedEvent, raw: SessionUpdate) => NormalizedEvent;
+/**
+ * Where an update came from. `scope` identifies the provider session (or, when replaying a
+ * stored transcript, the conversation) so that state a hook keeps per tool call cannot
+ * leak between sessions that reuse an id.
+ */
+export type EnrichContext = { scope: string };
+
+export type EnrichHook = (
+  event: NormalizedEvent,
+  raw: SessionUpdate,
+  context?: EnrichContext
+) => NormalizedEvent;

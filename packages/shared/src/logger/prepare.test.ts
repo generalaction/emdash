@@ -28,6 +28,20 @@ describe('prepareFields', () => {
     expect(result.self).toBe('[Circular]');
   });
 
+  it('handles an error that is its own cause or sits in a cause cycle', () => {
+    const self = new Error('self');
+    self.cause = self;
+    const a = new Error('a');
+    const b = new Error('b', { cause: a });
+    a.cause = { wrapped: b };
+
+    expect((prepareFields({ error: self }) as { error: { cause: unknown } }).error.cause).toBe(
+      '[Circular]'
+    );
+    const chain = prepareFields(a) as { cause: { wrapped: { cause: unknown } } };
+    expect(chain.cause.wrapped.cause).toBe('[Circular]');
+  });
+
   it('passes primitives through unchanged', () => {
     expect(prepareFields('hello')).toBe('hello');
     expect(prepareFields(42)).toBe(42);

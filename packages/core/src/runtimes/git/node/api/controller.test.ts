@@ -69,11 +69,10 @@ async function makeRepo(): Promise<string> {
   return await realpath(repo);
 }
 
-async function makeRepoWithRemote(): Promise<{ repo: string; remote: string }> {
+async function makeRepoAndBareRemote(): Promise<{ repo: string; remote: string }> {
   const repo = await makeRepo();
   const remote = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-remote-'));
   await execFileAsync('git', ['init', '--bare'], { cwd: remote });
-  await execFileAsync('git', ['remote', 'add', 'origin', remote], { cwd: repo });
   return { repo, remote };
 }
 
@@ -448,13 +447,32 @@ describe('createGitController', () => {
     }
   });
 
-  it('publishes the canonical current branch and settles refreshed upstream state', async () => {
-    const { repo, remote } = await makeRepoWithRemote();
+  it('settles a newly added remote so it can be fetched and published to immediately', async () => {
+    const { repo, remote } = await makeRepoAndBareRemote();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
     const { client: git, dispose } = makeClient(runtime);
+    const fetchJobs = createLiveJobReplicaCache(gitContract.repository.fetch, git.repository.fetch);
     const jobs = createLiveJobReplicaCache(gitContract.checkout.publish, git.checkout.publish);
 
     try {
+      const repository = repositorySelector(repo);
+      const remotes = git.repository.model.state(repository, 'remotes');
+      expect((await remotes.snapshot()).data.remotes).toEqual([]);
+
+      const added = await git.repository.model.mutate('addRemote', {
+        key: repository,
+        input: { name: 'origin', url: remote },
+      });
+      expect(unwrap(added).cursors).toContainEqual(
+        expect.objectContaining({ model: gitContract.repository.model.states.remotes.id })
+      );
+      const remoteNames = (await remotes.snapshot()).data.remotes.map(({ name }) => name);
+      expect(remoteNames).toEqual(['origin']);
+
+      const fetch = await fetchJobs.start({ ...repository, remote: 'origin' });
+      await expect((await fetch.ready()).result).resolves.toBeUndefined();
+      await fetch.release();
+
       await execFileAsync('git', ['tag', 'main'], { cwd: repo });
       const before = await git.checkout.model.state(checkoutSelector(repo), 'head').snapshot();
       expect(before.data).toMatchObject({
@@ -490,6 +508,7 @@ describe('createGitController', () => {
 
       await lease.release();
     } finally {
+      await fetchJobs.dispose();
       await jobs.dispose();
       dispose();
       await runtime.dispose();

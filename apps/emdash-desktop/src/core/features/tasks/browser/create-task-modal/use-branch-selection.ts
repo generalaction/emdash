@@ -15,6 +15,8 @@ export function useBranchSelection(
   defaultBranch: GitBranchRef | undefined,
   currentBranchName: string | null,
   isUnborn: boolean,
+  /** Whether the project has a push remote; undefined while the remote list is still loading. */
+  pushRemoteAvailable: boolean | undefined,
   initial?: BranchSelectionInitial,
   createBranchAndWorktreeByDefault = true
 ) {
@@ -24,10 +26,22 @@ export function useBranchSelection(
   const [createBranchAndWorktreeOverride, setCreateBranchAndWorktreeOverride] = useState<
     boolean | undefined
   >(initial?.createBranchAndWorktree);
-  const [pushBranchOverride, setPushBranchOverride] = useState<boolean | undefined>(
-    initial?.pushBranch
+  // The push choice is scoped to the project it was made for, like the branch
+  // override below: switching projects drops it and the new project's default applies.
+  const [pushBranchOverride, setPushBranchOverride] = useState<
+    { projectId: string | undefined; value: boolean } | undefined
+  >(
+    initial?.pushBranch !== undefined
+      ? { projectId: selectedProjectId, value: initial.pushBranch }
+      : undefined
   );
-  const pushBranch = pushBranchOverride ?? pushOnCreateByDefault;
+  const pushBranchChoice =
+    pushBranchOverride !== undefined && pushBranchOverride.projectId === selectedProjectId
+      ? pushBranchOverride.value
+      : undefined;
+  const hasPushRemote = pushRemoteAvailable === true;
+  // Derived rather than stored, so the default settles once the remote list loads.
+  const pushBranch = pushBranchChoice ?? (hasPushRemote && pushOnCreateByDefault);
   const createBranchAndWorktreePreference =
     createBranchAndWorktreeOverride ?? createBranchAndWorktreeByDefault;
   const createBranchAndWorktree = isUnborn ? false : createBranchAndWorktreePreference;
@@ -65,9 +79,12 @@ export function useBranchSelection(
     },
     [selectedProjectId]
   );
-  const setPushBranch = useCallback((value: boolean) => {
-    setPushBranchOverride(value);
-  }, []);
+  const setPushBranch = useCallback(
+    (value: boolean) => {
+      setPushBranchOverride({ projectId: selectedProjectId, value });
+    },
+    [selectedProjectId]
+  );
   const setCreateBranchAndWorktree = useCallback(
     (value: boolean) => {
       if (isUnborn) return;
@@ -83,5 +100,8 @@ export function useBranchSelection(
     setCreateBranchAndWorktree,
     pushBranch,
     setPushBranch,
+    /** True when the user (or a stored automation) chose pushBranch for this project. */
+    pushBranchChosen: pushBranchChoice !== undefined,
+    hasPushRemote,
   };
 }

@@ -1,3 +1,4 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import {
   isGitHubDotComHost,
@@ -123,4 +124,77 @@ describe('parseRepositoryRefResult', () => {
       },
     });
   });
+});
+
+describe('parseRepositoryRef remote URL forms', () => {
+  it.each([
+    ['https://github.com/owner/repo', 'github.com', 'owner/repo'],
+    ['https://github.com/owner/repo.git', 'github.com', 'owner/repo'],
+    ['https://github.com/owner/repo/', 'github.com', 'owner/repo'],
+    ['https://github.com//owner///repo//', 'github.com', 'owner/repo'],
+    ['  https://www.github.com/owner/repo.git  ', 'github.com', 'owner/repo'],
+    [
+      'http://gitlab.example.com:8443/group/sub/repo.git',
+      'gitlab.example.com:8443',
+      'group/sub/repo',
+    ],
+    ['ssh://git@github.com/owner/repo.git', 'github.com', 'owner/repo'],
+    ['ssh://git@github.com:22/owner/repo/', 'github.com', 'owner/repo'],
+    ['ssh://github.com//owner/repo', 'github.com', 'owner/repo'],
+    ['git@github.com:owner/repo.git', 'github.com', 'owner/repo'],
+    ['git@github.com:owner/repo', 'github.com', 'owner/repo'],
+    ['git@github.com:/owner/repo/', 'github.com', 'owner/repo'],
+    ['git@gitlab.com:group/sub/repo.git', 'gitlab.com', 'group/sub/repo'],
+    // `.git` is only stripped at the very end, before trailing slashes are removed. This
+    // matches main; a `.git/` remote keeps the suffix in the repository name.
+    ['https://github.com/owner/repo.git/', 'github.com', 'owner/repo.git'],
+    ['git@github.com:owner/repo.git/', 'github.com', 'owner/repo.git'],
+  ])('parses %s', (input, host, nameWithOwner) => {
+    expect(parseRepositoryRef(input)).toMatchObject({
+      host,
+      nameWithOwner,
+      repositoryUrl: `https://${host}/${nameWithOwner}`,
+    });
+  });
+
+  it.each([
+    ['owner/repo', 'owner/repo'],
+    ['owner/repo.git', 'owner/repo'],
+    ['group/sub/repo', 'group/sub/repo'],
+    ['owner/repo/', null],
+    ['/owner/repo', null],
+    ['owner', null],
+    ['owner/repo?tab=x', null],
+  ])('parses bare %s against the default host', (input, nameWithOwner) => {
+    expect(parseRepositoryRef(input, { defaultHost: 'github.com' })?.nameWithOwner ?? null).toBe(
+      nameWithOwner
+    );
+  });
+
+  it.each([
+    'https://github.com/',
+    'https://github.com/owner',
+    'git@github.com:',
+    'git@h:///',
+    '////',
+  ])('rejects %s', (input) => {
+    expect(parseRepositoryRef(input)).toBeNull();
+  });
+
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['scp', (slashes: string) => `git@github.com:a${slashes}b`],
+    ['https', (slashes: string) => `https://github.com/a${slashes}b`],
+  ])(
+    'parses %s remotes with long slash runs in linear time',
+    (_form, remote) => {
+      expect(parseRepositoryRef(remote('/'.repeat(1_000)))?.nameWithOwner).toBe('a/b');
+      const growth = measureGrowth((size) => parseRepositoryRef(remote('/'.repeat(size))), {
+        size: 1_000,
+      });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
 // oxlint-disable-next-line emdash/core-module-boundaries -- regression exercises the real execution-error adapter behind IExecutionContext; production PTY code imports only the primitive
@@ -58,6 +59,50 @@ describe('tmux session naming', () => {
       /^über-café-日本-ready-[a-f0-9]{10}$/u
     );
   });
+});
+
+describe('tmux session label sanitising', () => {
+  // Names must not change across releases: existing sessions are found again by name.
+  it.each([
+    ['my-repo', 'my-repo'],
+    ['__a__', 'a'],
+    ['-_-', 'session'],
+    ['_a_b_', 'a_b'],
+    ['Feature/Login Flow', 'feature-login-flow'],
+    ['emdash.worktree:1', 'emdash-worktree-1'],
+    ['...', 'session'],
+    ['\ufb01x', 'fix'],
+    ['\uff21\uff22', 'ab'],
+    ['a__-__b', 'a__-__b'],
+    ['', 'session'],
+    [`${'-'.repeat(20)}a${'_'.repeat(20)}`, 'a'],
+    // NFKC plus en-US lowercasing turns İ into i and a combining dot, which becomes `-`.
+    ['\u0130stanbul', 'i-stanbul'],
+    ['émoji 😀 ok', 'émoji-ok'],
+    ['x'.repeat(100), 'x'.repeat(37)],
+  ])('names label %j as %j', (label, sanitized) => {
+    expect(makeTmuxSessionName('project:task:terminal', label)).toBe(`${sanitized}-e61f67c2e9`);
+  });
+
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['an underscore run', (size: number) => `a${'_'.repeat(size)}a`],
+    ['a dash and underscore run', (size: number) => `a${'-_'.repeat(size / 2)}a`],
+  ])(
+    'sanitises %s in linear time',
+    (_name, label) => {
+      expect(makeTmuxSessionName('project:task:terminal', label(1_000))).toMatch(
+        /^a[-_]+-[a-f0-9]{10}$/u
+      );
+      const growth = measureGrowth(
+        (size) => makeTmuxSessionName('project:task:terminal', label(size)),
+        { size: 1_000 }
+      );
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });
 
 describe('resolveTmuxSession', () => {
