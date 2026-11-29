@@ -3,6 +3,7 @@ import type { PullRequestAuthError } from '@emdash/plugins/pull-requests/schemas
 import { err, ok, type Result } from '@emdash/shared';
 import { KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
+import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
 import type { PullRequestSyncIdentity } from './sync-identity';
 
@@ -26,6 +27,23 @@ type ProjectAccountResolution = Result<
   }
 >;
 
+/** Readiness of the Host serving a project's repository. */
+export type ProjectHostReadiness = {
+  ready(): boolean;
+  /** Calls `handler` when the Host becomes ready; returns an unsubscribe. */
+  onReady(handler: () => void): () => void;
+};
+
+/** Upper bound of the random delay before deferred refreshes resume after a Host returns. */
+export const DEFERRED_REFRESH_JITTER_MS = 2_000;
+
+type DeferredRefresh = {
+  count: number;
+  since: number;
+  stop: () => void;
+  timer: TimerHandle | undefined;
+};
+
 type PullRequestsRegistrationOptions = {
   getClient: () => Promise<PullRequestsRegistrationClient>;
   onProjectOpened(handler: (projectId: string) => void): () => void;
@@ -38,6 +56,13 @@ type PullRequestsRegistrationOptions = {
     projectId: string,
     integrationId: string
   ): Promise<ProjectAccountResolution>;
+  /**
+   * The project's Host readiness; undefined when its Host is always available (local). While a
+   * remote Host is not ready, refreshes wait for it instead of failing and retrying.
+   */
+  hostReadiness?(projectId: string): ProjectHostReadiness | undefined;
+  clock?: Clock;
+  random?: () => number;
 };
 
 /**
@@ -51,6 +76,7 @@ export class PullRequestsRegistration implements Disposable {
   private readonly projectRepositoryUrls = new Map<string, string[]>();
   private readonly repositoryUnsubscribes = new Map<string, () => void>();
   private readonly repositoryLifecycle = new KeyedMutex();
+  private readonly deferred = new Map<string, DeferredRefresh>();
   private unsubscribes: Array<() => void> = [];
   private replayGeneration = 0;
 
@@ -88,6 +114,7 @@ export class PullRequestsRegistration implements Disposable {
     this.unsubscribes = [];
     for (const unsubscribe of this.repositoryUnsubscribes.values()) unsubscribe();
     this.repositoryUnsubscribes.clear();
+    for (const projectId of [...this.deferred.keys()]) this.cancelDeferred(projectId);
     this.projectRepositoryUrls.clear();
   }
 
@@ -128,6 +155,7 @@ export class PullRequestsRegistration implements Disposable {
   }
 
   async onProjectClosed(projectId: string): Promise<void> {
+    this.cancelDeferred(projectId);
     this.repositoryUnsubscribes.get(projectId)?.();
     this.repositoryUnsubscribes.delete(projectId);
     const removedUrls = this.projectRepositoryUrls.get(projectId) ?? [];
@@ -136,8 +164,11 @@ export class PullRequestsRegistration implements Disposable {
   }
 
   async refreshProject(projectId: string): Promise<void> {
+    if (this.deferWhileHostUnavailable(projectId)) return;
     const previousUrls = this.projectRepositoryUrls.get(projectId) ?? [];
     const repositoryUrls = await this.resolveRepositoryUrls(projectId);
+    // The Host dropped mid-resolve: keep the current registrations and wait for it.
+    if (repositoryUrls === undefined) return;
     this.projectRepositoryUrls.set(projectId, repositoryUrls);
 
     const client = await this.options.getClient();
@@ -201,7 +232,9 @@ export class PullRequestsRegistration implements Disposable {
 
   async deleteProjectData(projectId: string): Promise<void> {
     const repositoryUrls =
-      this.projectRepositoryUrls.get(projectId) ?? (await this.resolveRepositoryUrls(projectId));
+      this.projectRepositoryUrls.get(projectId) ??
+      (await this.resolveRepositoryUrls(projectId)) ??
+      [];
     this.projectRepositoryUrls.delete(projectId);
     const client = await this.options.getClient();
     await Promise.all(
@@ -234,16 +267,80 @@ export class PullRequestsRegistration implements Disposable {
     if (unsubscribe) this.repositoryUnsubscribes.set(projectId, unsubscribe);
   }
 
-  private async resolveRepositoryUrls(projectId: string): Promise<string[]> {
+  /** Resolved URLs, or undefined when the Host became unavailable and the refresh was deferred. */
+  private async resolveRepositoryUrls(projectId: string): Promise<string[] | undefined> {
     try {
       return await this.options.resolveProjectRepositoryUrls(projectId);
     } catch (error) {
+      if (this.deferWhileHostUnavailable(projectId)) return undefined;
       log.warn('PullRequestsRegistration: failed to resolve project remotes', {
         projectId,
         error: String(error),
       });
       return [];
     }
+  }
+
+  /**
+   * Defers a refresh while the project's Host is not ready. Repeated refreshes in one unavailable
+   * episode coalesce; when the Host returns, one refresh runs after a random delay (so many
+   * projects on one Host do not all resolve at once) and one warning reports the count.
+   */
+  private deferWhileHostUnavailable(projectId: string): boolean {
+    const readiness = this.options.hostReadiness?.(projectId);
+    if (!readiness || readiness.ready()) return false;
+    const existing = this.deferred.get(projectId);
+    if (existing) {
+      existing.count += 1;
+      return true;
+    }
+    const clock = this.options.clock ?? systemClock;
+    const episode: DeferredRefresh = {
+      count: 1,
+      since: clock.now(),
+      stop: () => {},
+      timer: undefined,
+    };
+    this.deferred.set(projectId, episode);
+    const resume = () => {
+      if (this.deferred.get(projectId) !== episode || episode.timer) return;
+      const jitterMs = Math.floor(
+        (this.options.random ?? Math.random)() * DEFERRED_REFRESH_JITTER_MS
+      );
+      episode.timer = clock.schedule(
+        jitterMs,
+        () => {
+          if (this.deferred.get(projectId) !== episode) return;
+          this.deferred.delete(projectId);
+          episode.stop();
+          log.warn(
+            'PullRequestsRegistration: deferred remote refreshes while the host was unavailable',
+            {
+              projectId,
+              deferred: episode.count,
+              unavailableMs: clock.now() - episode.since,
+            }
+          );
+          void this.refreshProject(projectId).catch((error) => {
+            log.warn('PullRequestsRegistration: failed to refresh after the host returned', {
+              projectId,
+              error: String(error),
+            });
+          });
+        },
+        { unref: true }
+      );
+    };
+    episode.stop = readiness.onReady(resume);
+    return true;
+  }
+
+  private cancelDeferred(projectId: string): void {
+    const episode = this.deferred.get(projectId);
+    if (!episode) return;
+    this.deferred.delete(projectId);
+    episode.stop();
+    void episode.timer?.dispose();
   }
 
   private async cancelUnreferenced(repositoryUrls: string[]): Promise<void> {

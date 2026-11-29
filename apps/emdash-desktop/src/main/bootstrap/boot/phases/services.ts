@@ -6,8 +6,9 @@ import {
 } from '@emdash/core/primitives/host/api';
 import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import { pullRequestsPluginRegistry } from '@emdash/plugins/pull-requests';
+import { createScope } from '@emdash/shared/concurrency';
 import { runWithTimeout } from '@emdash/shared/scheduling';
-import { peek } from '@emdash/wire/state';
+import { observe, peek } from '@emdash/wire/state';
 import { app, powerMonitor } from 'electron';
 import { AccountAuthServerClient } from '@core/features/account/node/services/account-auth-server-client';
 import { AccountOAuthClient } from '@core/features/account/node/services/account-oauth-client';
@@ -629,6 +630,25 @@ export async function bootServices(
         remotes.map((remote) => remote.url),
         (integrationId) => pullRequestsPluginRegistry.get(integrationId) !== undefined
       );
+    },
+    hostReadiness: (projectId) => {
+      const attached = projectManager.requireAttached(projectId);
+      if (!attached.success || attached.data.host.type !== 'remote') return undefined;
+      const availability = desktopRuntimes.hostAvailability.state(attached.data.host);
+      return {
+        ready: () => peek(availability).kind === 'ready',
+        onReady: (handler) => {
+          const scope = createScope({ label: 'pull-requests-host-ready' });
+          observe(
+            availability,
+            (snapshot) => {
+              if (snapshot.value?.kind === 'ready') handler();
+            },
+            { scope }
+          );
+          return () => void scope.dispose();
+        },
+      };
     },
     resolveProjectAuthContext: async (projectId, integrationId) =>
       await resolvePullRequestAccount(
