@@ -28,19 +28,49 @@ function emit(target: LogLevel, input: unknown[]): void {
 
 /** Fire-and-forget: logging must never throw or block, even before the wire is seeded. */
 function forwardToHost(target: LogLevel, input: unknown[]): void {
+  // Prepared now rather than once the client resolves, so later mutation by the caller is not
+  // logged, and so a value the port or the host cannot carry degrades instead of losing the line.
+  const prepared = input.map(toHostValue);
   try {
     void domainClient<LoggingClient>(loggingDomain, loggingWireContract)
       .then((client) =>
-        client.writeRendererLog({
-          level: target,
-          source: 'renderer',
-          input: input.map((value) => prepareFields(value)),
-        })
+        client.writeRendererLog({ level: target, source: 'renderer', input: prepared })
       )
       .catch(() => undefined);
   } catch {
     // Wire not seeded yet (early bootstrap, tests): console output already happened.
   }
+}
+
+/**
+ * Prepares one logged value for the host: redacted and normalized by `prepareFields`, then made
+ * structured-cloneable for the port and JSON-serializable for the host file log. Functions and
+ * symbols (which the port cannot clone) and BigInts (which JSON cannot encode) become short
+ * placeholders; a value that cannot be prepared at all (a throwing getter) becomes one.
+ */
+function toHostValue(value: unknown): unknown {
+  try {
+    return toPlainData(prepareFields(value));
+  } catch {
+    return '[Unserializable]';
+  }
+}
+
+function toPlainData(value: unknown): unknown {
+  switch (typeof value) {
+    case 'function':
+      return value.name ? `[Function: ${value.name}]` : '[Function]';
+    case 'symbol':
+      return `[${value.toString()}]`;
+    case 'bigint':
+      return `${value.toString()}n`;
+  }
+  // prepareFields returns a tree of fresh arrays and plain objects with cycles already cut.
+  if (Array.isArray(value)) return value.map(toPlainData);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, toPlainData(v)]));
+  }
+  return value;
 }
 
 export const log = {

@@ -1,7 +1,14 @@
 import { log as sharedLog, noopLogger, setRootLogger } from '@emdash/shared/logger';
+import {
+  connect,
+  createController,
+  defineContract,
+  domPortTransport,
+  serve,
+} from '@emdash/wire/rpc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loggingDomain, loggingWireContract } from '@core/primitives/logging/api/wire-contract';
-import { resetWireConnection } from '@core/primitives/wire/browser/connection';
+import { resetWireConnection, seedWireConnection } from '@core/primitives/wire/browser/connection';
 import { seedSliceWire } from '@core/primitives/wire/browser/testing';
 import { createRendererLogger, installRendererRootLogger, log } from './logger';
 
@@ -18,6 +25,41 @@ function seedReceiver(): RendererLogEntry[] {
       },
     })
   );
+  return received;
+}
+
+/**
+ * Like seedReceiver, but over a real MessageChannel, so every message is structured-cloned as it
+ * is between the renderer and the host (the in-memory test transport skips cloning).
+ */
+function seedClonedReceiver(): RendererLogEntry[] {
+  const received: RendererLogEntry[] = [];
+  const channel = new MessageChannel();
+  const controller = createController(
+    defineContract({ [loggingDomain]: loggingWireContract }),
+    {
+      [loggingDomain]: {
+        writeRendererLog: (entry: RendererLogEntry) => {
+          // The host serializes the entry for the file log; that must not throw either.
+          JSON.stringify(entry);
+          received.push(entry);
+        },
+      },
+    },
+    { validate: 'full' }
+  );
+  const stopServing = serve(domPortTransport(channel.port1), controller);
+  const connection = connect(domPortTransport(channel.port2));
+  resetWireConnection();
+  seedWireConnection(async () => connection);
+  handles.push({
+    async dispose() {
+      stopServing();
+      channel.port1.close();
+      channel.port2.close();
+      await controller.dispose?.();
+    },
+  });
   return received;
 }
 
@@ -106,6 +148,54 @@ describe('logging primitive', () => {
     expect(info).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledWith('shown', { scope: 's', costly: 'value' });
     expect(reads).toBe(1);
+  });
+
+  it('replaces values the port or the host file log cannot carry instead of dropping the line', async () => {
+    const received = seedClonedReceiver();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const circular = new Error('loop');
+    circular.cause = circular;
+    function onDone() {}
+
+    installRendererRootLogger();
+    sharedLog.warn('scope run failed', {
+      callback: onDone,
+      anonymous: [() => undefined],
+      tag: Symbol('tag'),
+      size: 10n,
+      error: circular,
+      ok: 'kept',
+    });
+    log.warn('loose', () => undefined, 1n);
+
+    await vi.waitFor(() => expect(received).toHaveLength(2));
+    expect(received[0]?.input).toEqual([
+      'scope run failed',
+      {
+        callback: '[Function: onDone]',
+        anonymous: ['[Function]'],
+        tag: '[Symbol(tag)]',
+        size: '10n',
+        error: expect.objectContaining({ name: 'Error', message: 'loop', cause: '[Circular]' }),
+        ok: 'kept',
+      },
+    ]);
+    expect(received[1]?.input).toEqual(['loose', '[Function]', '1n']);
+  });
+
+  it('logs a placeholder for a value whose preparation throws', async () => {
+    const received = seedReceiver();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const hostile = {
+      get boom(): never {
+        throw new Error('getter');
+      },
+    };
+
+    log.warn('hostile', hostile);
+
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]?.input).toEqual(['hostile', '[Unserializable]']);
   });
 
   it('writes to the console only before the wire is seeded, then forwards once seeded', async () => {
