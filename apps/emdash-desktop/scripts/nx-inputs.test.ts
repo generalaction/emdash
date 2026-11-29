@@ -1,0 +1,66 @@
+// Nx 24 does not export HashPlanInspector from its public package entrypoint. Keep this
+// internal import isolated here so this regression test inspects the resolved hash plan.
+import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector.js';
+import { createProjectGraphAsync } from 'nx/src/project-graph/project-graph.js';
+import { expect, describe, it } from 'vitest';
+
+const projects = ['@emdash/emdash-desktop', '@emdash/wire'] as const;
+const dependencySource = 'packages/shared/src/logger/redact.ts';
+const dependencyTestingSource = 'packages/shared/src/testing/index.ts';
+const dependencyTest = 'packages/shared/src/concurrency/async-cache.test.ts';
+const ownTestFiles = {
+  '@emdash/emdash-desktop': 'apps/emdash-desktop/scripts/test-commands.test.ts',
+  '@emdash/wire': 'packages/wire/src/api/channel.test.ts',
+} as const;
+const targets = ['build', 'typecheck', 'test', 'lint'] as const;
+
+let inspectorPromise: Promise<HashPlanInspector> | undefined;
+
+async function getInspector(): Promise<HashPlanInspector> {
+  inspectorPromise ??= (async () => {
+    const graph = await createProjectGraphAsync({ exitOnError: true });
+    const inspector = new HashPlanInspector(graph);
+    await inspector.init();
+    return inspector;
+  })();
+  return inspectorPromise;
+}
+
+async function filesFor(project: string, target: string): Promise<string[]> {
+  const plans = (await getInspector()).inspectTaskInputs({ project, target }, {});
+  return plans[`${project}:${target}`]?.files ?? [];
+}
+
+describe('Nx dependency inputs', () => {
+  it('keeps dependency production inputs in the cached targets', async () => {
+    for (const project of projects) {
+      for (const target of targets) {
+        const files = await filesFor(project, target);
+        expect(files, `${project}:${target}`).toContain(dependencySource);
+        expect(files, `${project}:${target}`).toContain(dependencyTestingSource);
+        expect(files, `${project}:${target}`).not.toContain(dependencyTest);
+      }
+    }
+  });
+
+  it('keeps project-local tests only on checks that inspect them', async () => {
+    for (const project of projects) {
+      for (const target of targets) {
+        const files = await filesFor(project, target);
+        if (target === 'build') {
+          expect(files, `${project}:${target}`).not.toContain(ownTestFiles[project]);
+        } else {
+          expect(files, `${project}:${target}`).toContain(ownTestFiles[project]);
+        }
+      }
+    }
+  });
+
+  it('keeps format checks local to their project', async () => {
+    for (const project of projects) {
+      expect(await filesFor(project, 'format:check')).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(/^packages\/shared\//)])
+      );
+    }
+  });
+});
