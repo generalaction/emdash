@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireResyncFailedEvent } from '../api/instrumentation';
 import { WireError } from '../api/protocol';
-import { resyncMarkStale, resyncRetry } from './follower';
+import { resyncMarkStale, resyncRetry, type LiveResyncFailurePolicy } from './follower';
 import { LiveJobClient } from './job';
 import { liveJobStateSchema } from './protocol';
 import { LiveStateClient } from './state';
@@ -645,5 +645,238 @@ describe('follower facing a peer that keeps sending updates that cannot be appli
       client.seed(snapshotOf(0, 1, 0));
     }
     client.dispose();
+  });
+});
+
+describe('refusal backoff after recovery', () => {
+  function refusedUpdate(generation: number, baseSequence: number): LiveUpdate {
+    return {
+      generation,
+      baseSequence,
+      sequence: baseSequence + 1,
+      timestamp: 0,
+      delta: [{ op: 'add', path: ['__proto__', 'polluted'], value: 'yes' }],
+    };
+  }
+
+  /**
+   * Refusal 1 refetches at once; refusal 2 waits on the schedule; refusal 3 arrives during that
+   * wait and is held. The wait ends, the refetch seeds, the held refusal 3 is replayed and refused
+   * (a failed attempt, held updates of its generation dropped), the next wait ends and the
+   * refetch after it recovers. Returns the client in that recovered state.
+   */
+  async function recoveredAfterRefusalDuringBackoff(onResyncFailed: LiveResyncFailurePolicy) {
+    const clock = createManualClock();
+    let refetches = 0;
+    const failures: WireResyncFailedEvent[] = [];
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        return snapshotOf(refetches, 1, 0);
+      },
+      () => {},
+      { clock, onResyncFailed, instrumentation: { resyncFailed: (event) => failures.push(event) } }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    client.applyUpdate(refusedUpdate(1, 0));
+    await clock.advanceBy(0);
+    expect(refetches).toBe(1);
+    client.applyUpdate(refusedUpdate(1, 0));
+    await clock.advanceBy(50);
+    client.applyUpdate(refusedUpdate(1, 0));
+    await clock.advanceBy(50);
+    // Refetch 2 seeded, then the held refusal was replayed and refused: not fresh, waiting.
+    expect(refetches).toBe(2);
+    expect(client.stale).toBe(true);
+    await clock.runAll();
+    expect(refetches).toBe(3);
+    expect(client.stale).toBe(false);
+    return { clock, client, failures, refetches: () => refetches };
+  }
+
+  const schedule = () =>
+    resyncRetry({ schedule: retrySchedule({ delaysMs: [100, 5_000], repeatLast: true }) });
+
+  it('does not delay the next ordinary resync once a quiet model has recovered', async () => {
+    const { clock, client, failures, refetches } =
+      await recoveredAfterRefusalDuringBackoff(schedule());
+    const failuresBefore = failures.length;
+    client.applyUpdate(updateOf(2, 0, 9));
+    await clock.advanceBy(0);
+    expect(refetches()).toBe(4);
+    expect(failures).toHaveLength(failuresBefore);
+    client.dispose();
+  });
+
+  it('does not delay or fail refresh() after an update has applied', async () => {
+    const { clock, client, failures, refetches } =
+      await recoveredAfterRefusalDuringBackoff(schedule());
+    const failuresBefore = failures.length;
+    client.applyUpdate(updateOf(1, 0, 5));
+    expect(client.getSnapshot()).toEqual({ count: 5 });
+    const refreshed = client.refresh();
+    await clock.advanceBy(0);
+    await expect(refreshed).resolves.toBeUndefined();
+    expect(refetches()).toBe(4);
+    expect(failures).toHaveLength(failuresBefore);
+    client.dispose();
+  });
+
+  it('still refetches on refresh() under a policy that gives up at once', async () => {
+    const { clock, client, refetches } = await recoveredAfterRefusalDuringBackoff(
+      // Retries attempts 1 and 2 (the two refusal waits above) and gives up on any other number,
+      // so a stale backoff (old code: attempt -1) would reject refresh() without refetching.
+      ({ attempt }) =>
+        attempt === 1 || attempt === 2 ? { kind: 'retry', delayMs: 100 } : { kind: 'give-up' }
+    );
+    client.applyUpdate(updateOf(1, 0, 5));
+    const refreshed = client.refresh();
+    await clock.advanceBy(0);
+    await expect(refreshed).resolves.toBeUndefined();
+    expect(refetches()).toBe(4);
+    client.dispose();
+  });
+});
+
+describe('refusals inside a resync episode', () => {
+  function bad(generation: number, baseSequence: number): LiveUpdate {
+    return {
+      generation,
+      baseSequence,
+      sequence: baseSequence + 1,
+      timestamp: 0,
+      delta: [{ op: 'add', path: ['missing', 'x'], value: 1 }],
+    };
+  }
+
+  /** A follower whose refetches are answered by the test, with the snapshot it chooses. */
+  function manual(onResyncFailed: LiveResyncFailurePolicy) {
+    const clock = createManualClock();
+    const pending: Array<(snapshot: LiveSnapshot<State>) => void> = [];
+    const applied: number[] = [];
+    const failures: WireResyncFailedEvent[] = [];
+    let refetches = 0;
+    const client: LiveStateClient<State> = new LiveStateClient<State>(
+      stateSchema,
+      () => {
+        refetches += 1;
+        return new Promise<LiveSnapshot<State>>((resolve) => pending.push(resolve));
+      },
+      () => {},
+      {
+        clock,
+        onResyncFailed,
+        onApplied: (update) => applied.push(update.sequence),
+        instrumentation: { resyncFailed: (event) => failures.push(event) },
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    return {
+      clock,
+      client,
+      applied,
+      failures,
+      get refetches() {
+        return refetches;
+      },
+      answer(snapshot: LiveSnapshot<State>) {
+        pending.shift()?.(snapshot);
+      },
+    };
+  }
+
+  it('fails the attempt on a refusal during replay, drops the dependent held updates and recovers', async () => {
+    const f = manual(
+      resyncRetry({ schedule: retrySchedule({ delaysMs: [100], repeatLast: true }) })
+    );
+    let settled: 'resolved' | 'rejected' | undefined;
+    void f.client.refresh().then(
+      () => (settled = 'resolved'),
+      () => (settled = 'rejected')
+    );
+    await f.clock.advanceBy(0);
+    expect(f.refetches).toBe(1);
+    // Held while the refetch is out: a good update, an unappliable one, and one after it.
+    f.client.applyUpdate(updateOf(1, 0, 1));
+    f.client.applyUpdate(bad(1, 1));
+    f.client.applyUpdate(updateOf(1, 2, 3));
+    f.answer(snapshotOf(0, 1, 0));
+    await f.clock.advanceBy(0);
+    // Update 1 applied on the snapshot, update 2 refused, update 3 (depends on 2) dropped.
+    expect(f.applied).toEqual([1]);
+    expect(f.client.stale).toBe(true);
+    expect(settled).toBeUndefined();
+    expect(f.failures.map((event) => event.attempt)).toEqual([1]);
+    // No refetch until the policy's delay has passed.
+    await f.clock.advanceBy(99);
+    expect(f.refetches).toBe(1);
+    await f.clock.advanceBy(1);
+    expect(f.refetches).toBe(2);
+    // The peer behaves again: the snapshot covers 2 and 3. Nothing is applied twice.
+    f.answer(snapshotOf(3, 1, 3));
+    await f.clock.advanceBy(0);
+    expect(settled).toBe('resolved');
+    expect(f.client.stale).toBe(false);
+    expect(f.client.getSnapshot()).toEqual({ count: 3 });
+    expect(f.applied).toEqual([1]);
+    f.client.applyUpdate(updateOf(1, 3, 4));
+    expect(f.applied).toEqual([1, 4]);
+    f.client.dispose();
+  });
+
+  it('gives up like a failed refetch: stale, not holding, waiters rejected, next trigger restarts', async () => {
+    const f = manual(resyncMarkStale());
+    let outcome: string | undefined;
+    void f.client.refresh().then(
+      () => (outcome = 'resolved'),
+      (error: Error) => (outcome = error.name)
+    );
+    await f.clock.advanceBy(0);
+    f.client.applyUpdate(bad(1, 0));
+    f.answer(snapshotOf(0, 1, 0));
+    await f.clock.advanceBy(0);
+    expect(outcome).toBe('UnsafePatchError');
+    expect(f.client.stale).toBe(true);
+    // Not holding: an update now applies directly, without a refetch.
+    f.client.applyUpdate(updateOf(1, 0, 1));
+    expect(f.applied).toEqual([1]);
+    expect(f.refetches).toBe(1);
+    // The next trigger starts a new episode.
+    const again = f.client.refresh();
+    await f.clock.advanceBy(0);
+    expect(f.refetches).toBe(2);
+    f.answer(snapshotOf(1, 1, 1));
+    await expect(again).resolves.toBeUndefined();
+    expect(f.client.stale).toBe(false);
+    f.client.dispose();
+  });
+
+  it('ends a refusal backoff at once on refresh(), invalidate() or a full hold buffer, with one timer', async () => {
+    for (const trigger of ['refresh', 'invalidate', 'overflow'] as const) {
+      const f = manual(
+        resyncRetry({ schedule: retrySchedule({ delaysMs: [5_000], repeatLast: true }) })
+      );
+      // Two refusals in a row outside an episode: the second episode starts with a wait.
+      f.client.applyUpdate(bad(1, 0));
+      await f.clock.advanceBy(0);
+      f.answer(snapshotOf(0, 1, 0));
+      await f.clock.advanceBy(0);
+      f.client.applyUpdate(bad(1, 0));
+      await f.clock.advanceBy(10);
+      expect(f.refetches).toBe(1);
+      if (trigger === 'refresh') void f.client.refresh();
+      else if (trigger === 'invalidate') f.client.invalidate();
+      else for (let i = 0; i <= 1_000; i += 1) f.client.applyUpdate(updateOf(1, i, i + 1));
+      await f.clock.advanceBy(0);
+      expect(f.refetches, trigger).toBe(2);
+      f.answer(snapshotOf(9, 1, 9));
+      await f.clock.advanceBy(0);
+      expect(f.client.stale, trigger).toBe(false);
+      // The interrupted wait left no timer behind: its delay passing triggers nothing.
+      await f.clock.advanceBy(10_000);
+      expect(f.refetches, trigger).toBe(2);
+      f.client.dispose();
+    }
   });
 });

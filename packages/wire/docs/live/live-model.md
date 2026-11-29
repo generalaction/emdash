@@ -98,12 +98,26 @@ which are immutable), and the applier never mutates a patch value or published s
 a container before writing into it. The materializer hands every store one private copy of each
 snapshot (`clonePlainData`), and built-in stores keep it without copying again.
 
-A peer that answers every resync with another update that cannot be applied does not get a
-refetch at its own pace: from the second refused update in a row, the follower treats each
-refetch as a failed resync and waits on the `onResyncFailed` policy's schedule (or stays stale
-when the policy gives up), logging `wire <label> peer keeps sending updates that cannot be
-applied`. An applied update resets the count. `assignDraft()` (diff publishing) reads and writes
-own properties only, and replaces an object that carries an own `__proto__` key as a whole.
+A refused update is handled inside the resync episode:
+
+- Outside an episode, the first refused update in a row refetches at once. From the second in a
+  row, the episode it starts first waits on the `onResyncFailed` policy, as after a failed
+  refetch, so a peer that answers every resync with another unappliable update gets refetches at
+  the policy's pace, not its own. The attempt number keeps counting across episodes while
+  refusals continue.
+- While held updates are replayed on a fresh snapshot, a refusal fails that attempt: the
+  replica is not reported fresh, held updates of the refused update's generation are dropped
+  (the next snapshot covers them), and the loop goes round again under the policy. It never stops
+  while holding.
+- A give-up ends the episode exactly like a failed refetch: not holding, waiters rejected, stale
+  until the next trigger.
+
+Both waits are the follower's one retry timer: `invalidate()`, a reattach, `refresh()` or a full
+hold buffer end it at once (only a wait already running; the refusal that starts an episode does
+not end its own backoff). An applied update resets the refusal count, and a refetch that starts
+clears a pending refusal backoff. Waits are logged as `wire <label> peer keeps sending updates
+that cannot be applied`. `assignDraft()` (diff publishing) reads and writes own properties only,
+and replaces an object that carries an own `__proto__` key as a whole.
 
 Every follower is constructed with a required resync failure policy that
 decides what happens when the snapshot refetch itself fails. Wire ships two
