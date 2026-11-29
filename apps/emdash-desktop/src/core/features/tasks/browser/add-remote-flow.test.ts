@@ -109,6 +109,51 @@ describe('linkRemoteAndPublish', () => {
     expect([...repo.remotes]).toEqual([]);
   });
 
+  it('keeps the remote and reports success when the push went through', async () => {
+    // The store reports a pushed branch as success even if a reread after it fails.
+    const repo = fakeRepository();
+
+    const result = await repo.link(GOOD_URL);
+
+    expect(result).toEqual({ success: true });
+    expect(repo.repository.removeRemote).not.toHaveBeenCalled();
+    expect([...repo.remotes]).toEqual([['origin', GOOD_URL]]);
+  });
+
+  it('keeps the remote when the publish outcome is unknown', async () => {
+    const repo = fakeRepository();
+    repo.checkout.publishCurrentBranch.mockRejectedValueOnce(new Error('connection lost'));
+
+    const result = await repo.link(GOOD_URL);
+
+    expect(result).toMatchObject({ success: false, remoteKept: true, linked: true });
+    expect(result.success === false && result.error).toBe(
+      'Publishing the branch did not report a result (connection lost), so it is unknown ' +
+        `whether it reached the remote. The remote "origin" (${GOOD_URL}) stays configured; ` +
+        'check the branch on the remote before publishing again.'
+    );
+    expect(repo.repository.removeRemote).not.toHaveBeenCalled();
+    expect([...repo.remotes]).toEqual([['origin', GOOD_URL]]);
+  });
+
+  it('does not fetch, and removes the remote it added, when the dialog goes during the add', async () => {
+    const repo = fakeRepository();
+    let active = true;
+    const add = repo.repository.addRemote.getMockImplementation()!;
+    repo.repository.addRemote.mockImplementationOnce(async (name: string, url: string) => {
+      const result = await add(name, url);
+      active = false;
+      return result;
+    });
+
+    const result = await repo.link(BAD_URL, 'origin', () => active);
+
+    expect(result).toMatchObject({ success: false, remoteKept: false });
+    expect(repo.repository.fetchRemote).not.toHaveBeenCalled();
+    expect(repo.repository.removeRemote).toHaveBeenCalledWith('origin');
+    expect([...repo.remotes]).toEqual([]);
+  });
+
   it('removes the remote it added when a later step throws', async () => {
     const repo = fakeRepository();
     repo.repository.fetchRemote.mockRejectedValueOnce(new Error('connection lost'));

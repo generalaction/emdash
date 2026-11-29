@@ -21,7 +21,8 @@ export type LinkRemoteOutcome =
   | { success: true }
   /**
    * `remoteKept`: the remote is still configured after the failure. `linked`: the remote
-   * was added and fetched and is kept on purpose; only the publish was rejected.
+   * was added and fetched and is kept on purpose; the publish was rejected or its outcome
+   * is unknown.
    */
   | { success: false; error: string; remoteKept: boolean; linked?: true };
 
@@ -40,16 +41,17 @@ function errorMessage(error: unknown, fallback: string): string {
 /**
  * Adds `remoteName` → `url`, fetches it, and publishes the current branch.
  *
- * When the fetch or publish fails, the remote this call added is removed again, so the
- * repository is back to the state it was in before (the panel offers Add Remote, and a
- * retry is a first attempt). Only a remote this call added is ever removed: if
+ * When the fetch fails, or the publish reports that the push failed, the remote this call
+ * added is removed again, so the repository is back to the state it was in before (the
+ * panel offers Add Remote, and a retry is a first attempt). Only a remote this call added is ever removed: if
  * `git remote add` fails (for example because the name is taken), nothing is undone.
  * A publish rejected because the remote already has commits keeps the remote: linking
- * worked, and the histories have to be integrated by hand.
+ * worked, and the histories have to be integrated by hand. A publish that throws instead
+ * of reporting a result also keeps the remote: the push may have gone through.
  *
  * `isActive` reports whether the dialog that started the call is still open. Once it
  * has gone, nothing new is started: no remote is added, and a remote added by this call
- * is removed again instead of being published.
+ * is removed again instead of being fetched or published.
  */
 export async function linkRemoteAndPublish({
   repository,
@@ -76,38 +78,60 @@ export async function linkRemoteAndPublish({
     };
   }
 
-  let failure: string;
+  if (!isActive()) return undoAddedRemote(repository, remoteName, url, DISMISSED);
+
+  let fetchFailure: string | null = null;
   try {
     const fetched = await repository.fetchRemote(credentialAccount);
-    if (fetched.success && !isActive()) {
-      failure = DISMISSED;
-    } else if (fetched.success) {
-      const published = await checkout.publishCurrentBranch(credentialAccount);
-      if (published.success) {
-        repository.refreshLocal();
-        repository.refreshRemote();
-        return { success: true };
-      }
-      if (published.error.type === 'rejected') {
-        repository.refreshLocal();
-        repository.refreshRemote();
-        return {
-          success: false,
-          error:
-            'Remote already has commits. Linking succeeded, but integrating histories must be resolved manually.',
-          remoteKept: true,
-          linked: true,
-        };
-      }
-      failure = `Failed to publish branch: ${formatPushErrorDetail(published.error)}`;
-    } else {
-      failure = `Failed to fetch remote: ${formatFetchErrorDetail(fetched.error)}`;
+    if (!fetched.success) {
+      fetchFailure = `Failed to fetch remote: ${formatFetchErrorDetail(fetched.error)}`;
     }
   } catch (error) {
-    failure = errorMessage(error, 'An error occurred');
+    fetchFailure = errorMessage(error, 'An error occurred');
   }
+  if (fetchFailure !== null) return undoAddedRemote(repository, remoteName, url, fetchFailure);
+  if (!isActive()) return undoAddedRemote(repository, remoteName, url, DISMISSED);
 
-  return undoAddedRemote(repository, remoteName, url, failure);
+  let published: Awaited<ReturnType<LinkRemoteCheckout['publishCurrentBranch']>>;
+  try {
+    published = await checkout.publishCurrentBranch(credentialAccount);
+  } catch (error) {
+    // No result: the push may or may not have reached the remote, so the remote stays.
+    repository.refreshLocal();
+    repository.refreshRemote();
+    return {
+      success: false,
+      error:
+        `Publishing the branch did not report a result (${errorMessage(error, 'unknown error')}), ` +
+        `so it is unknown whether it reached the remote. The remote "${remoteName}" (${url}) ` +
+        'stays configured; check the branch on the remote before publishing again.',
+      remoteKept: true,
+      linked: true,
+    };
+  }
+  if (published.success) {
+    repository.refreshLocal();
+    repository.refreshRemote();
+    return { success: true };
+  }
+  if (published.error.type === 'rejected') {
+    repository.refreshLocal();
+    repository.refreshRemote();
+    return {
+      success: false,
+      error:
+        'Remote already has commits. Linking succeeded, but integrating histories must be resolved manually.',
+      remoteKept: true,
+      linked: true,
+    };
+  }
+  // The push reported a failure, so nothing reached the remote: undo the add.
+  return undoAddedRemote(
+    repository,
+    remoteName,
+    url,
+    `Failed to publish branch: ${formatPushErrorDetail(published.error)}`
+  );
 }
 
 async function undoAddedRemote(
