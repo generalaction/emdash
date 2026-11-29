@@ -216,7 +216,8 @@ session must not prevent the Host control plane from becoming ready.
 
 Transient failures retry with capped, jittered backoff while connection policy remains active.
 During the first two minutes of an outage the delay is capped at 10 s (most outages are short and
-the user is waiting); after that the schedule grows as usual. Online, focus, resume and explicit
+the user is waiting); a capped delay is drawn from 8-10 s so Hosts that lose access together do not
+retry in lockstep. After that the schedule grows as usual. Online, focus, resume and explicit
 Retry still cut any scheduled delay short.
 Every attempt is bounded, but transient retry lifetime is not. Authentication, host-key,
 configuration, unsupported-platform, and incompatible-protocol failures stop automatic retries
