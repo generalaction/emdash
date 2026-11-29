@@ -102,11 +102,17 @@ export class WorkspaceRegistry {
       .map((group) => group.sort(compareWorkspaceRows));
   }
 
+  /**
+   * The oldest live row on the Host whose path has this identity. `excludingId` skips
+   * one row, so a caller checking its own row also sees a pre-existing collision
+   * partner even when its own row is the oldest.
+   */
   findLiveByPath(
     location: NonNullable<WorkspaceRow['location']>,
     sshConnectionId: string | null,
     path: string,
-    tx?: DrizzleTx
+    tx?: DrizzleTx,
+    excludingId?: string
   ): WorkspaceRow | undefined {
     const hostIdentity =
       sshConnectionId === null
@@ -118,7 +124,10 @@ export class WorkspaceRegistry {
       .from(workspaces)
       .where(and(eq(workspaces.location, location), hostIdentity, liveWorkspaces()))
       .all()
-      .filter((row) => row.path !== null && workspacePathIdentityKey(row.path) === key)
+      .filter(
+        (row) =>
+          row.id !== excludingId && row.path !== null && workspacePathIdentityKey(row.path) === key
+      )
       .sort(compareWorkspaceRows)[0];
   }
 
@@ -265,15 +274,28 @@ export class WorkspaceRegistry {
     let persistedPath = path;
     if (path !== undefined && path !== null) {
       const current = this.getLive(id, tx);
-      if (current?.location) {
-        if (
-          current.path === null ||
-          workspacePathIdentityKey(current.path) !== workspacePathIdentityKey(path)
-        ) {
-          const owner = this.findLiveByPath(current.location, current.sshConnectionId, path, tx);
-          if (owner && owner.id !== id) throw workspacePathCollision(path, id, owner.id);
+      if (current) {
+        const nextPath =
+          current.path !== null ? stableWorkspacePathDisplay(current.path, path) : path;
+        persistedPath = nextPath;
+        const location = observed.location ?? current.location;
+        const sshConnectionId =
+          observed.sshConnectionId !== undefined
+            ? observed.sshConnectionId
+            : current.sshConnectionId;
+        // A refresh that writes the stored path string back on the same Host cannot
+        // create or widen a collision, so only that case skips the per-Host scan
+        // (ADR 0005 snapshots refresh every row; scanning each one was quadratic).
+        // Any other write is checked against the target Host, including a new
+        // spelling of the same identity: unique indexes compare exact strings.
+        const unchanged =
+          nextPath === current.path &&
+          location === current.location &&
+          sshConnectionId === current.sshConnectionId;
+        if (location && !unchanged) {
+          const owner = this.findLiveByPath(location, sshConnectionId, nextPath, tx, id);
+          if (owner) throw workspacePathCollision(nextPath, id, owner.id);
         }
-        if (current.path !== null) persistedPath = stableWorkspacePathDisplay(current.path, path);
       }
     }
     return this.source(tx)
