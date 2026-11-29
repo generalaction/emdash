@@ -11,8 +11,7 @@ import { getMachinesClient } from '@core/features/machines/api/browser/client';
 import { isPrimaryMouseButton } from '@core/features/terminals/api/browser/pty/file-link-provider';
 import {
   buildTheme,
-  TERMINAL_LETTER_SPACING,
-  TERMINAL_LINE_HEIGHT,
+  SHARED_TERMINAL_OPTIONS,
   TERMINAL_PADDING_PX,
 } from '@core/features/terminals/api/browser/pty/pty';
 import { buildTerminalFontFamily } from '@core/features/terminals/api/browser/pty/terminal-font';
@@ -216,7 +215,7 @@ export const agentSignInModal = defineModal<void>()({
   size: 'lg',
 });
 
-function createLoginTerminal(): Terminal {
+export function createLoginTerminal(): Terminal {
   const terminal = new Terminal({
     // Placeholder grid until the mount-time resize measures the real cells.
     cols: 120,
@@ -225,8 +224,7 @@ function createLoginTerminal(): Terminal {
     scrollback: 1_000,
     fontFamily: buildTerminalFontFamily(),
     fontSize: TERMINAL_FONT_SIZE_DEFAULT,
-    lineHeight: TERMINAL_LINE_HEIGHT,
-    letterSpacing: TERMINAL_LETTER_SPACING,
+    ...SHARED_TERMINAL_OPTIONS,
     allowProposedApi: true,
     scrollOnUserInput: false,
     linkHandler: {
