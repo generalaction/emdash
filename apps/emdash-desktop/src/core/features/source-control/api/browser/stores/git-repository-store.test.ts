@@ -7,7 +7,7 @@ import type {
 import { localBranchRefSchema, remoteBranchRefSchema } from '@emdash/core/runtimes/git/api';
 import { ok } from '@emdash/shared';
 import { createManualClock, type ManualClock } from '@emdash/shared/testing';
-import { cell, expose, flushStateTurn } from '@emdash/wire/state';
+import { cell, expose, flushStateTurn, type Revision } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { observable } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -175,6 +175,25 @@ describe('GitRepositoryStore', () => {
       store.dispose();
     });
 
+    it('forwards refspec and fetch options to the fetch job', async () => {
+      remotesState.set({ remotes: [origin] });
+      mocks.fetchRun.mockResolvedValue(ok({ output: '' }));
+      const store = await startStore();
+      await store.fetchRemote(undefined, {
+        refspec: '+refs/pull/7/head:refs/emdash/pr/7/head',
+        noTags: true,
+      });
+      expect(mocks.fetchRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          remote: 'origin',
+          refspec: '+refs/pull/7/head:refs/emdash/pr/7/head',
+          noTags: true,
+        }),
+        expect.anything()
+      );
+      store.dispose();
+    });
+
     it('still resolves a default branch from well-known local branches', async () => {
       refsState.set(refs({ branches: [localBranch('main', 'a')] }));
       const store = await startStore();
@@ -320,13 +339,83 @@ describe('GitRepositoryStore', () => {
     });
     store.dispose();
   });
+
+  describe('adding a remote', () => {
+    beforeEach(() => {
+      mocks.fetchRun.mockResolvedValue(ok({ output: '' }));
+    });
+
+    it('lets fetchRemote use the new remote as soon as addRemote resolves', async () => {
+      const store = await startStore();
+      expect(store.baseRemote).toBeNull();
+
+      const added = await store.addRemote(origin.name, origin.url);
+      expect(added.success).toBe(true);
+      const fetched = await store.fetchRemote();
+
+      expect(fetched.success).toBe(true);
+      expect(mocks.fetchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 'project-1', remote: 'origin' }),
+        expect.anything()
+      );
+      store.dispose();
+    });
+
+    it('rereads the remotes when the replica did not settle on the new remote', async () => {
+      const store = await startStore();
+      const model = store['model'];
+      if (!model) throw new Error('repository model is not bound');
+      // The replica timed out waiting for the mutation's cursor (for example while
+      // reconnecting): the remote exists on the host but no update has arrived yet.
+      vi.spyOn(model.mutations, 'addRemote').mockImplementation(async () => ({
+        result: ok({ data: undefined, cursors: [], settled: false }),
+        settled: Promise.resolve(),
+      }));
+      const refreshRemotes = model.states.remotes.refresh.bind(model.states.remotes);
+      vi.spyOn(model.states.remotes, 'refresh').mockImplementation(async () => {
+        remotesState.set({ remotes: [origin] });
+        await refreshRemotes();
+      });
+
+      const added = await store.addRemote(origin.name, origin.url);
+      expect(added.success).toBe(true);
+      const fetched = await store.fetchRemote();
+
+      expect(fetched.success).toBe(true);
+      expect(mocks.fetchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ remote: 'origin' }),
+        expect.anything()
+      );
+      store.dispose();
+    });
+  });
 });
 
 function createSourceControlWire() {
-  const repositoryProvider = expose(sourceControlContract.repository.model, {
-    refs: refsState,
-    remotes: remotesState,
-  });
+  const repositoryProvider = expose(
+    sourceControlContract.repository.model,
+    { refs: refsState, remotes: remotesState },
+    {
+      mutations: {
+        // Mirrors the Git runtime: the remote list is re-read after `git remote add`
+        // returns, and the mutation resolves once that list has been published.
+        addRemote: async (context) => {
+          const revision = new Promise<Revision>((resolve) => {
+            setTimeout(() =>
+              resolve(
+                remotesState.update(
+                  (previous) => ({ remotes: [...previous.remotes, context.input] }),
+                  { mutationIds: [context.mutationId] }
+                )
+              )
+            );
+          });
+          await context.observed('remotes', revision);
+          return ok(undefined);
+        },
+      },
+    }
+  );
   const checkoutProvider = expose(sourceControlContract.checkout.model, {
     status: cell<CheckoutStatusState>({
       kind: 'ok',

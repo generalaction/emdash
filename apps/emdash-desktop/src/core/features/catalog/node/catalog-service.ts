@@ -13,6 +13,8 @@ import {
   type CatalogSkill,
 } from '@emdash/core/primitives/skills/api';
 import { log } from '@emdash/shared/logger';
+import { toLiteralMarkdownBlock } from '@emdash/shared/markdown';
+import { decodeHtmlEntities } from '@emdash/shared/util';
 import { app } from 'electron';
 import { catalogData } from '@core/primitives/mcp/api';
 import bundledCatalog from './bundled-catalog.json';
@@ -271,7 +273,7 @@ export class CatalogService {
   async resolveSkillInstall(skillId: string) {
     const skill = await this.getSkillContent(skillId);
     const skillMdContent =
-      skill.skillMdContent || generateSkillMd(skill.displayName, skill.description);
+      skill.skillMdContent || buildFallbackSkillMd(skill.displayName, skill.description);
     return {
       id: skill.id,
       installId: skill.installId ?? (skill.source === 'skillssh' ? undefined : skill.id),
@@ -471,7 +473,7 @@ export class CatalogService {
         error,
       });
       const description = await this.fetchSkillShDescription(skill).catch(() => skill.description);
-      return generateSkillMd(skill.displayName, description);
+      return buildFallbackSkillMd(skill.displayName, description);
     }
   }
 
@@ -544,7 +546,7 @@ export class CatalogService {
       this.extractHtmlMetaContent(html, 'description') ??
       this.extractHtmlMetaContent(html, 'og:description') ??
       '';
-    return this.decodeHtmlEntities(description).trim();
+    return decodeHtmlEntities(description).replace(/\s+/g, ' ').trim();
   }
 
   private extractHtmlMetaContent(html: string, name: string): string | null {
@@ -558,15 +560,6 @@ export class CatalogService {
       'i'
     );
     return html.match(nameBeforeContent)?.[1] ?? html.match(contentBeforeName)?.[1] ?? null;
-  }
-
-  private decodeHtmlEntities(value: string): string {
-    return value
-      .replace(/&quot;/g, '"')
-      .replace(/&#x27;|&#39;/g, "'")
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>');
   }
 
   private async fetchOpenAICatalog(): Promise<CatalogSkill[]> {
@@ -830,6 +823,24 @@ function parseSimpleYaml(content: string): Record<string, string> {
 }
 
 const MAX_SKILL_NAME_LENGTH = 64;
+
+/**
+ * SKILL.md for a catalog skill whose source document could not be fetched. The name and
+ * description come from the catalog source (for Skills.sh, the network), so they are treated
+ * as untrusted plain text: whitespace is collapsed so neither can add frontmatter lines, and the
+ * body quotes them in a literal code block so no Markdown in them is rendered.
+ */
+function buildFallbackSkillMd(displayName: string, description: string): string {
+  const name = displayName.replace(/\s+/g, ' ').trim();
+  const text = description.replace(/\s+/g, ' ').trim();
+  const body = [
+    "Emdash generated this file because the skill's SKILL.md could not be fetched from its source.",
+    'The catalog listing below is quoted verbatim from that source.',
+    '',
+    toLiteralMarkdownBlock(`name: ${name}\ndescription: ${text}`),
+  ].join('\n');
+  return generateSkillMd(name, text, body);
+}
 
 function getSkillShInstallName(sourceRef: string, skillPath: string): string {
   const sourceSlug = toSkillNameSlug(sourceRef.replace(/\//g, '-'));

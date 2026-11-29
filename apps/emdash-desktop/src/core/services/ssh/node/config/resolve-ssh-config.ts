@@ -28,6 +28,8 @@ export interface ResolvedSshConfig {
   connectTimeout?: number;
   serverAliveInterval?: number;
   serverAliveCountMax?: number;
+  /** OpenSSH `AddressFamily`; absent for `any`. */
+  addressFamily?: 'inet' | 'inet6';
 }
 
 export interface ResolveSshConfigOptions {
@@ -81,6 +83,7 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     return value === undefined ? undefined : parseInteger(value);
   };
 
+  const addressFamily = latest('addressfamily')?.trim().toLowerCase();
   const identityAgent = latest('identityagent');
   const forwardAgentValue = latest('forwardagent')?.trim();
   const normalizedForwardAgent = forwardAgentValue?.toLowerCase();
@@ -104,6 +107,7 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     connectTimeout: latestInt('connecttimeout'),
     serverAliveInterval: latestInt('serveraliveinterval'),
     serverAliveCountMax: latestInt('serveralivecountmax'),
+    ...(addressFamily === 'inet' || addressFamily === 'inet6' ? { addressFamily } : {}),
   };
 }
 
@@ -125,7 +129,7 @@ export function createExecFileSshConfigRunner(
       execFile(
         sshPath,
         [...extraArgs, '-G', alias],
-        { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer },
+        { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer, windowsHide: true },
         (error, stdout, stderr) => {
           if (error) {
             const execError = error as Error & { killed?: boolean; signal?: string | null };

@@ -48,7 +48,7 @@ const workspacePackages = [
   '@emdash/wire',
 ];
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   main: {
     root: 'src/main',
     envDir: resolve('.'),
@@ -60,6 +60,7 @@ export default defineConfig({
       'global.GENTLY': 'false',
     },
     build: {
+      emptyOutDir: command === 'build',
       externalizeDeps: {
         exclude: workspacePackages,
       },
@@ -70,6 +71,10 @@ export default defineConfig({
         },
         output: {
           entryFileNames: '[name].js',
+          // Windows packaged launches fail in Electron's legacy ESM main resolver for ssh2.
+          // Address its real entry directly, retaining the package layout for agent helpers
+          // and optional native crypto instead of relocating them into a bundled chunk.
+          paths: { ssh2: 'ssh2/lib/index.js' },
         },
       },
     },
@@ -85,6 +90,7 @@ export default defineConfig({
   preload: {
     root: 'src/entry',
     build: {
+      emptyOutDir: command === 'build',
       externalizeDeps: {
         exclude: workspacePackages,
       },
@@ -119,4 +125,4 @@ export default defineConfig({
       port: 3000,
     },
   },
-});
+}));

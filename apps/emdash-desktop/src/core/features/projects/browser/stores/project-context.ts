@@ -2,7 +2,7 @@ import { runtimeHostUnavailable } from '@emdash/core/primitives/runtime-resoluti
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type { RemoteModel } from '@emdash/wire/state';
-import { action, computed, makeObservable, observable } from 'mobx';
+import { action, comparer, computed, makeObservable, observable } from 'mobx';
 import type {
   projectsWireContract,
   ProjectAttachmentError,
@@ -46,8 +46,16 @@ class HydratingProjectHostAccess implements ProjectHostAccess {
       availability: observable.ref,
       clear: action,
       liveAction: computed,
-      state: computed,
+      // Structural: availability details that do not change the derived access state (such as
+      // the display-only `slow` flag) must not notify stores that react to `state`.
+      state: computed({ equals: comparer.structural }),
+      slow: computed,
     });
+  }
+
+  /** Display only: the Host is ready but has sent nothing for a while (see HostAvailabilityState). */
+  get slow(): boolean {
+    return this.availability?.kind === 'ready' && this.availability.slow === true;
   }
 
   get state(): ProjectHostAccessState {

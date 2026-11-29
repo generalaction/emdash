@@ -132,6 +132,7 @@ running (doctor reports it). See
 | --- | --- | --- |
 | Local packaging | `pnpm run package` / `package:mac` / `package:linux` / `package:win` | `apps/emdash-desktop/` |
 | Packaged language-server regression check | `EMDASH_TEST_PACKAGED_LSP=1 pnpm exec vitest run --project scripts scripts/release/lib/packaged-language-servers.test.ts` | `apps/emdash-desktop/` |
+| Packaged SSH regression check | `EMDASH_TEST_PACKAGED_SSH=1 pnpm exec vitest run --project scripts scripts/release/lib/packaged-ssh.test.ts` | `apps/emdash-desktop/` |
 | Rebuild native deps | `pnpm run rebuild` | `apps/emdash-desktop/` |
 | Lint-infra allowlists | `pnpm run prune:boundary-allowlists` | root |
 | Task graph | `pnpm run graph` | root |
@@ -139,6 +140,11 @@ running (doctor reports it). See
 
 - Local packaging without signing identities still produces installable
   artifacts; mac builds are unsigned/un-notarized and Gatekeeper will warn.
+- The packaged SSH check builds small stable/canary apps through the production main-process
+  configuration and packaging rules, then imports the emitted `ssh2` specifiers using the shipped
+  Electron runtime. Windows also checks that the relative Pageant helper is present and unpacked.
+  Release builds run the same check on the full finished app when its architecture matches the
+  build host. Keep `ssh2` external: its helpers and optional native crypto use package-relative paths.
 - The packaged language-server check requires built workspace dependencies and
   lets electron-builder download/cache the pinned Electron binary. It builds small
   stable/canary apps using the production
@@ -178,6 +184,7 @@ doctor lists any that are active.
 | `EMDASH_DB_FILE` | Point the app (and `db:reset`) at an isolated database file |
 | `EMDASH_USER_DATA_DIR` | Use an isolated profile directory (database, secrets, logs) |
 | `EMDASH_AUTH_SERVER_URL` | Development builds only: use another Emdash auth server, e.g. a local one; pair it with `EMDASH_USER_DATA_DIR` so its session stays separate |
+| `WAITLIST_API_URL` | Development builds only: send waitlist signups to another API, e.g. a local emdash.com dev server, instead of `https://emdash.com/api/waitlist` |
 | `EMDASH_SKIP_ELECTRON_REBUILD=1` | Skip the Electron-ABI rebuild in postinstall (CI sets this implicitly via `--ignore-scripts`) |
 | `EMDASH_DISABLE_NATIVE_DB=1` | Run without the native better-sqlite3 (also skips its rebuild) |
 | `EMDASH_DISABLE_PTY=1` | Run without PTY support |

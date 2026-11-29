@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scriptsContract } from '#runtimes/scripts/api';
 // oxlint-disable-next-line emdash/core-module-boundaries -- see above
 import type { ScriptRuns, ScriptRunState } from '#runtimes/scripts/api';
-import { ScriptRunsObserver, type ObservedScriptRun } from './scripts-plane';
+import {
+  createScriptsPlaneRunner,
+  ScriptRunsObserver,
+  type ObservedScriptRun,
+} from './scripts-plane';
 
 // Unit tests for the observation seam: the observer surfaces run transitions exactly
 // once, and a run vanishing from the model without settling (a scripts worker
@@ -174,5 +178,33 @@ describe('ScriptRunsObserver', () => {
     }));
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe('createScriptsPlaneRunner', () => {
+  it('reports a run replaced before it spawned without waiting on it', async () => {
+    const wait = vi.fn();
+    const runner = createScriptsPlaneRunner({
+      client: {
+        start: async () => ({
+          success: true as const,
+          data: run({ runId: 'r1', status: 'cancelled', message: 'Replaced by a newer run' }),
+        }),
+        stop: vi.fn(),
+        wait,
+      } as never,
+      factsFor: async () => ({ workspaceId: 'ws-1' }),
+    });
+
+    const outcome = await runner.run({
+      id: 'setup',
+      cwd: '/work/task',
+      command: 'pnpm install',
+      shellSetup: '',
+      env: {},
+    } as never);
+
+    expect(outcome).toMatchObject({ status: 'cancelled' });
+    expect(wait).not.toHaveBeenCalled();
   });
 });

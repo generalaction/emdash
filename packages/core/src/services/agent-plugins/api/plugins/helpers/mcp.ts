@@ -4,22 +4,43 @@ import type { McpServerRegistration } from '#services/agent-plugins/api/plugins/
 
 // ── Internal helpers ────────────────────────────────────────────────────────
 
+// Config files are parsed with `JSON.parse`/smol-toml, which keep `__proto__` as an own key,
+// and server names come from those files and from the UI. Every lookup below therefore reads
+// own properties only, so a name such as `constructor` or `__proto__` is just a name.
+// Server-key paths come from the adapter definitions, never from file content.
+const UNSAFE_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === 'object';
+}
+
+function ownValue(obj: unknown, key: string): unknown {
+  return isRecord(obj) && Object.hasOwn(obj, key) ? obj[key] : undefined;
+}
+
+function pathSegments(path: string): string[] {
+  const keys = path.split('.');
+  for (const key of keys) {
+    if (UNSAFE_PATH_SEGMENTS.has(key)) {
+      throw new Error(`Unsafe MCP config key path segment '${key}' in '${path}'`);
+    }
+  }
+  return keys;
+}
+
 function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
-  return path
-    .split('.')
-    .reduce<unknown>(
-      (cur, key) =>
-        cur != null && typeof cur === 'object' ? (cur as Record<string, unknown>)[key] : undefined,
-      obj
-    );
+  return pathSegments(path).reduce<unknown>((cur, key) => ownValue(cur, key), obj);
 }
 
 function setNestedValue(obj: Record<string, unknown>, path: string, value: unknown): void {
-  const keys = path.split('.');
+  const keys = pathSegments(path);
   const last = keys.pop()!;
   const target = keys.reduce<Record<string, unknown>>((cur, key) => {
-    if (cur[key] == null || typeof cur[key] !== 'object') cur[key] = {};
-    return cur[key] as Record<string, unknown>;
+    const next = ownValue(cur, key);
+    if (isRecord(next)) return next;
+    const created: Record<string, unknown> = {};
+    cur[key] = created;
+    return created;
   }, obj);
   target[last] = value;
 }
@@ -76,7 +97,8 @@ export function createMcpAdapter(shape: McpConfigShape) {
     parsed: Record<string, unknown>,
     serversKey = shape.serversKey,
     serversKeyIsLiteral = shape.serversKeyIsLiteral
-  ): unknown => (serversKeyIsLiteral ? parsed[serversKey] : getNestedValue(parsed, serversKey));
+  ): unknown =>
+    serversKeyIsLiteral ? ownValue(parsed, serversKey) : getNestedValue(parsed, serversKey);
 
   const setServers = (
     parsed: Record<string, unknown>,
@@ -85,6 +107,9 @@ export function createMcpAdapter(shape: McpConfigShape) {
     serversKeyIsLiteral = shape.serversKeyIsLiteral
   ): void => {
     if (serversKeyIsLiteral) {
+      if (UNSAFE_PATH_SEGMENTS.has(serversKey)) {
+        throw new Error(`Unsafe MCP config key '${serversKey}'`);
+      }
       parsed[serversKey] = servers;
       return;
     }
@@ -131,7 +156,7 @@ export function createMcpAdapter(shape: McpConfigShape) {
     try {
       const parsed = parseMcpFile(content, shape.format);
       const servers = getServers(parsed, serversKey, serversKeyIsLiteral) ?? {};
-      if (!(name in (servers as Record<string, unknown>))) return;
+      if (!isRecord(servers) || !Object.hasOwn(servers, name)) return;
       const filtered = Object.fromEntries(
         Object.entries(servers as Record<string, unknown>).filter(([k]) => k !== name)
       );
@@ -169,22 +194,11 @@ export function createMcpAdapter(shape: McpConfigShape) {
       const content = await fs.read(shape.configPath);
       const parsed: Record<string, unknown> = content ? parseMcpFile(content, shape.format) : {};
       const currentServers = getServers(parsed);
-      const currentEntries =
-        currentServers && typeof currentServers === 'object'
-          ? (currentServers as Record<string, unknown>)
-          : {};
+      // Object.fromEntries defines own properties, so any server name is stored as data.
       const native = Object.fromEntries(
         servers.map((server) => {
-          const current = currentEntries[server.name];
-          return [
-            server.name,
-            shape.toNative(
-              server,
-              current && typeof current === 'object'
-                ? (current as Record<string, unknown>)
-                : undefined
-            ),
-          ];
+          const current = ownValue(currentServers, server.name);
+          return [server.name, shape.toNative(server, isRecord(current) ? current : undefined)];
         })
       );
       setServers(parsed, native);
@@ -240,6 +254,68 @@ export function cursorMcpAdapter(configPath = '.cursor/mcp.json') {
       if ('url' in entry && !('command' in entry)) {
         (entry as Record<string, unknown>).type = 'http';
       }
+      return { name, ...entry } as McpServerRegistration;
+    },
+  });
+}
+
+const BOB_MANAGED_KEYS = [
+  'type',
+  'transport',
+  'command',
+  'args',
+  'env',
+  'cwd',
+  'url',
+  'headers',
+  'timeout',
+  'oauth',
+  'enabled',
+  'disabled',
+];
+
+/**
+ * Bob adapter — `mcpServers` JSON in the shape `bob mcp add` writes: an HTTP server is a bare
+ * `url` (no `type`), and a server is switched off with `disabled: true`. Bob-only settings on
+ * an existing entry (`alwaysAllow`, `disabledTools`) are kept.
+ * Config: ~/.bob/settings/mcp.json, key: mcpServers, JSON.
+ */
+export function bobMcpAdapter(configPath = '.bob/settings/mcp.json') {
+  return createMcpAdapter({
+    configPath,
+    format: 'json',
+    serversKey: 'mcpServers',
+    toNative(s, current) {
+      const preserved = current ? deepClone(current) : {};
+      for (const key of BOB_MANAGED_KEYS) delete preserved[key];
+
+      const entry: Record<string, unknown> = {};
+      const isHttp =
+        s.transport === 'http' ||
+        s.type === 'http' ||
+        (typeof s.url === 'string' && typeof s.command !== 'string');
+      if (isHttp) {
+        if (s.url !== undefined) entry.url = s.url;
+        if (s.headers !== undefined) entry.headers = s.headers;
+        // Bob turns OAuth off with `oauth.enabled: false` rather than a bare `false`.
+        if (s.oauth !== undefined) entry.oauth = s.oauth === false ? { enabled: false } : s.oauth;
+      } else {
+        if (s.command !== undefined) entry.command = s.command;
+        if (s.args !== undefined) entry.args = s.args;
+        if (s.env !== undefined) entry.env = s.env;
+        if (s.cwd !== undefined) entry.cwd = s.cwd;
+      }
+      if (s.timeout !== undefined) entry.timeout = s.timeout;
+      if (s.enabled === false) entry.disabled = true;
+      return { ...entry, ...preserved };
+    },
+    fromNative(name, raw) {
+      const { disabled, ...entry } = deepClone(raw);
+      if (typeof entry.url === 'string' && typeof entry.command !== 'string') {
+        entry.transport = 'http';
+        entry.type = 'http';
+      }
+      if (disabled === true) entry.enabled = false;
       return { name, ...entry } as McpServerRegistration;
     },
   });

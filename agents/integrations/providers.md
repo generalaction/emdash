@@ -7,13 +7,13 @@
 - `src/main/core/dependencies/dependency-managers.ts`
 - `src/main/core/pty/`
 
-## Current Providers (37)
+## Current Providers (38)
 
-codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero
+codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero, bob
 
-## Current ACP-Capable Providers (23)
+## Current ACP-Capable Providers (24)
 
-codex, claude, opencode, grok, devin, qwen, qoder, droid, cursor, copilot, hermes, auggie, goose, kimi, kilocode, kiro, cline, mistral, junie, mimocode, oh-my-pi, prime-agent, codebuddy
+codex, claude, opencode, grok, devin, qwen, qoder, droid, cursor, copilot, hermes, auggie, goose, kimi, kilocode, kiro, cline, mistral, junie, mimocode, oh-my-pi, prime-agent, codebuddy, bob
 
 ## Provider Metadata Includes
 
@@ -37,9 +37,36 @@ not cancelling. The task and conversation indicators consume this projected stat
 Provider-injected transcript notifications are normalized by the provider plugin, not by the
 Markdown renderer. Claude monitor envelopes become passive `notification` items; they do not open
 user turns, settle foreground work, or mark an idle session as generating. Task envelopes with a
-tool identity and an explicit known status continue to update subagent state. Missing or unknown
-statuses must not default to running. Incomplete or unrecognized envelopes remain readable message
-text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing markup.
+tool-use id, an explicit known status, and no `event` field update subagent state. The
+`stopped`, `killed`, `cancelled`, and `canceled` mappings apply only to these correlated
+notifications. Correlated notifications may contain unknown well-formed fields. Missing or
+unknown statuses must not default to running. Passive notifications stay strict, reject unknown
+fields, and never show `usage` metadata. Incomplete or unrecognized envelopes remain readable
+message text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing
+markup. A stopped background shell currently follows the correlated mapping and settles as
+failed when its Bash tool-use id is present. Distinguishing a stopped shell from a cancelled
+agent requires reducer knowledge of which tool-use ids represent agents.
+
+Claude background agents settle from the ACP subagents protocol, not from those envelopes. The
+Claude plugin declares `clientCapabilities.subagents` through `IAcpBehavior.clientCapabilities`
+(no other provider adds capabilities; the shared handshake fields always win). With it, the
+bundled adapter (`@agentclientprotocol/claude-agent-acp` 0.93) reports each agent as a child
+session: a `subagent_update` on the parent whose `sessionId` is the agent's task id (the
+`agentId` of the async launch response). The Claude transform maps only terminal states: `idle`
+with `end_turn` completes the agent, `idle` with any other or no stop reason fails it (a
+`TaskStop`, a parent cancel, or a child the adapter finds dead after a reload). `running`,
+`requires_action`, and metadata-only updates are ignored, so replay never moves a settled agent
+back to running. The same updates arrive live and after `session/load`, including for
+conversations stored by older adapters. Adapter 0.93 strips stored task envelopes from replay and
+never sends them live, so the envelope parser above only serves other or older adapters. Without
+the capability the adapter sends no settle signal for background agents at all. Background
+shells get no live or replayed status from this path (their state is only published to AIR
+`asyncTasks` clients). The spawning `Agent` row keeps its task description: the adapter sends it
+once, so the transform remembers it per session and tool call id (the enrich hook's `scope`;
+at most 512 titles, oldest dropped, and a session's titles dropped through `forgetSession` when
+it is torn down) instead of relabelling the row "Agent". The core runtime ties each child to the
+Agent call that launched it from the parent's first `session_message` to the child (its
+`messageId` is that call's id); see "Child sessions" in `agents/architecture/acp-runtime.md`.
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
@@ -52,6 +79,10 @@ installer checks the complete expected entry set before taking a per-root write 
 under the lock, and writes only when missing or stale. Existing JSON or TOML that cannot be parsed
 is left untouched and reported through logging. Global hooks are harmless in sessions outside
 Emdash: their commands exit successfully when the Emdash hook server environment is absent.
+On Windows each hook command is a single `powershell.exe ... -EncodedCommand` call, because agents
+run hooks through Git Bash, cmd.exe or PowerShell. Do not wrap it in `cmd.exe /c` or add
+`/`-style switches, redirects, or quotes: Git Bash rewrites `/c` into a path, and cmd.exe then
+reads the hook payload from stdin as commands.
 
 The global roots used by the built-in integrations are:
 
@@ -136,6 +167,10 @@ you select an OrcaRouter model from the OpenCode model picker.
   synchronizes standard stdio and HTTP MCP definitions in `~/.prime/agent/settings.json`. ACP
   sessions receive those definitions through `session/new`, and Prime exposes them to the model
   through its pre-imported `mcp` Python program.
+- IBM Bob runs `bob chat` in terminal mode and its native ACP server (`bob acp`) in chat mode.
+  The initial prompt follows `--` because Bob rejects a positional that looks like an option.
+  Emdash never passes `--accept-license` or `--trust`; auto-trusted worktrees are recorded in
+  `~/.bob/trustedFolders.json`, and MCP servers sync to `~/.bob/settings/mcp.json`.
 
 ## Adding Or Changing A Provider
 

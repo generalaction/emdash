@@ -240,6 +240,25 @@ describe('createSessionLifecycle', () => {
       expect(sweepEntries).toBe(1);
     });
 
+    it('sweeps again after a sweep that finished synchronously', async () => {
+      const harness = makeHarness();
+      let calls = 0;
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        entries: () => [],
+        beforeSweep: () => {
+          calls += 1;
+          throw new Error('sync failure');
+        },
+      });
+
+      await lifecycle.sweepNow();
+      await lifecycle.sweepNow();
+
+      expect(calls).toBe(2);
+      lifecycle.dispose();
+    });
+
     it('isolates beforeSweep errors and keeps sweeping entries', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
@@ -445,6 +464,25 @@ describe('createSessionLifecycle', () => {
       expect(steps).toEqual([]);
     });
 
+    it('still evicts on request after an idle-cause evict aborted', async () => {
+      const clock = createManualClock(0);
+      const harness = makeHarness();
+      const steps: string[] = [];
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness, {
+          evictSteps: [{ name: 'record', run: (key) => void steps.push(key) }],
+        }),
+        clock,
+        idlePolicy: { kind: 'idle-after', outputMs: 1_000 },
+      });
+      harness.judgments.set('s1', { running: true, busy: true });
+
+      await lifecycle.evict('s1', { cause: 'idle' });
+      await lifecycle.evict('s1', { cause: 'user' });
+
+      expect(steps).toEqual(['s1']);
+    });
+
     it('proceeds with an idle-cause evict when the session is still idle', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
@@ -562,6 +600,46 @@ describe('createSessionLifecycle', () => {
       expect(messages).toContain('TestRuntime: failed to persist active session intent');
       expect(messages).toContain('TestRuntime: failed to mark session intent suspended');
       expect(messages).toContain('TestRuntime: failed to remove session intent');
+    });
+
+    it('drains background writes, including ones enqueued while draining', async () => {
+      const harness = makeHarness();
+      const intents = createMemorySessionIntentStore();
+      const first = deferred<void>();
+      const second = deferred<void>();
+      const saveActive = intents.saveActive.bind(intents);
+      vi.spyOn(intents, 'saveActive')
+        .mockImplementationOnce(async (input) => {
+          await first.promise;
+          return saveActive(input);
+        })
+        .mockImplementationOnce(async (input) => {
+          await second.promise;
+          return saveActive(input);
+        });
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        clock: createManualClock(0),
+        conversation: { intents, activePayload: (key) => ({ payload: { key }, sessionId: null }) },
+      });
+      let drained = false;
+      try {
+        lifecycle.saveIntent('s1');
+        const draining = lifecycle.drainIntents().then(() => {
+          drained = true;
+        });
+        lifecycle.saveIntent('s2');
+        first.resolve();
+        await settle();
+        expect(drained).toBe(false);
+        second.resolve();
+        await draining;
+        expect(intents.snapshot().map((intent) => intent.conversationId)).toEqual(['s1', 's2']);
+      } finally {
+        first.resolve();
+        second.resolve();
+        lifecycle.dispose();
+      }
     });
   });
 

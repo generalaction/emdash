@@ -23,7 +23,7 @@
 import { appendFile, mkdir, rename, stat, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type pinoLib from 'pino';
-import { redactAll } from '../redact';
+import { redactAll, withheldText } from '../redact';
 
 export interface FileTransportOptions {
   /**
@@ -56,7 +56,8 @@ export interface FileTransport {
 export function createFileTransport(opts: FileTransportOptions): FileTransport {
   const maxBytes = opts.maxBytes ?? 5 * 1024 * 1024;
   const retainedFiles = opts.retainedFiles ?? 5;
-  const redact = opts.redact === false ? (line: string) => line : (opts.redact ?? redactAll);
+  const redact =
+    opts.redact === false ? (line: string) => line : withheldOnError(opts.redact ?? redactAll);
   let dirReady = false;
   let pendingWrite: Promise<void> = Promise.resolve();
 
@@ -136,4 +137,15 @@ export function trimToLineBoundary(value: string, maxBytes: number): string {
   const newline = sliced.indexOf('\n');
   if (newline === -1 || newline === sliced.length - 1) return sliced;
   return sliced.slice(newline + 1);
+}
+
+/** A custom redact function must not throw out of the logger either; a failing line is withheld. */
+function withheldOnError(redact: (line: string) => string): (line: string) => string {
+  return (line) => {
+    try {
+      return redact(line);
+    } catch {
+      return withheldText(line);
+    }
+  };
 }

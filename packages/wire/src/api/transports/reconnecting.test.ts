@@ -1,12 +1,22 @@
 import type { Unsubscribe } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { WireError, type WireMessage, type WireTransport } from '../protocol';
-import { reconnectingTransport } from './reconnecting';
+import { reconnectingTransport, type ReconnectingTransport } from './reconnecting';
 
 describe('reconnectingTransport', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('does not expose byte activity; observers attach inside connectOnce', async () => {
+    // Activity above the wrapper could not say which reconnected channel it came from.
+    expectTypeOf<ReconnectingTransport['onActivity']>().toEqualTypeOf<undefined>();
+    const inner = new FakeTransport();
+    const transport = reconnectingTransport(async () => inner);
+    await transport.ready();
+    expect('onActivity' in transport).toBe(false);
+    transport.close();
   });
 
   it('throws a DISCONNECTED WireError for posts before the first connection', async () => {

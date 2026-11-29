@@ -1,6 +1,6 @@
 import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import { openFixture } from '@tooling/utils/db';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sshConnections } from '@core/services/app-db/node/schema';
 import {
   createWorkspaceRegistry,
@@ -41,6 +41,7 @@ describe('WorkspaceRegistry', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fixture.close();
   });
 
@@ -107,6 +108,154 @@ describe('WorkspaceRegistry', () => {
       observedAt: Date.parse('2026-01-01T00:00:00.000Z'),
       updatedAt: '2026-01-02T00:00:00.000Z',
     });
+  });
+
+  it.each([
+    ['/repo', '/repo'],
+    ['C:\\Repo', 'c:\\REPO'],
+  ])('refreshes an unchanged stored path without scanning the host: %s', (path, incoming) => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    registry.adopt({ id: 'workspace', type: 'local', location: 'local', path });
+    const lookup = vi.spyOn(registry, 'findLiveByPath');
+
+    registry.refresh('workspace', { path: incoming, observedStatus: 'present' });
+
+    expect(lookup).not.toHaveBeenCalled();
+    expect(registry.getLive('workspace')).toMatchObject({ path, observedStatus: 'present' });
+  });
+
+  it('scans the host once when a refresh canonicalizes the stored spelling', () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    registry.adopt({ id: 'workspace', type: 'local', location: 'local', path: '/repo/../repo' });
+    const lookup = vi.spyOn(registry, 'findLiveByPath');
+
+    registry.refresh('workspace', { path: '/repo', observedStatus: 'present' });
+    registry.refresh('workspace', { path: '/repo', observedStatus: 'present' });
+
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(registry.getLive('workspace')?.path).toBe('/repo');
+  });
+
+  it('still rejects a refresh that moves into another workspace path', () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    registry.adopt({ id: 'first', type: 'local', location: 'local', path: '/first' });
+    registry.adopt({ id: 'second', type: 'local', location: 'local', path: '/second' });
+
+    expect(() => registry.refresh('first', { path: '/second' })).toThrow('collision');
+    expect(registry.getLive('first')?.path).toBe('/first');
+  });
+
+  function insertLegacyRows(
+    rows: ReadonlyArray<{
+      id: string;
+      path: string;
+      createdAt: string;
+      location?: 'local' | 'remote';
+      sshConnectionId?: string | null;
+    }>
+  ): void {
+    fixture.db
+      .insert(workspaceRegistryTable)
+      .values(
+        rows.map((row) => ({
+          id: row.id,
+          type: row.location === 'remote' ? ('project-ssh' as const) : ('local' as const),
+          kind: 'repository' as const,
+          location: row.location ?? 'local',
+          sshConnectionId: row.sshConnectionId ?? null,
+          path: row.path,
+          createdAt: row.createdAt,
+        }))
+      )
+      .run();
+  }
+
+  function thrownBy(run: () => unknown): Error | undefined {
+    try {
+      run();
+      return undefined;
+    } catch (error) {
+      return error as Error;
+    }
+  }
+
+  it.each([['newer'], ['older']])(
+    'rejects canonicalizing the %s spelling onto a path another live row stores',
+    (refreshedId) => {
+      // Two live rows can coexist on one Host: the unique index compares exact strings.
+      insertLegacyRows([
+        {
+          id: 'older',
+          path: refreshedId === 'older' ? '/repo/../repo' : '/repo',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: 'newer',
+          path: refreshedId === 'newer' ? '/repo/../repo' : '/repo',
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      ]);
+      const registry = createWorkspaceRegistry(fixture.db);
+      const before = fixture.db.select().from(workspaceRegistryTable).all();
+
+      const error = thrownBy(() =>
+        registry.refresh(refreshedId, { path: '/repo', observedStatus: 'present' })
+      );
+
+      expect(error?.name).not.toBe('SqliteError');
+      expect(error?.message).toMatch(/collision/);
+      expect(fixture.db.select().from(workspaceRegistryTable).all()).toEqual(before);
+    }
+  );
+
+  it('checks the target Host, not the source Host, when a refresh changes host', () => {
+    fixture.db
+      .insert(sshConnections)
+      .values({ id: 'ssh-1', name: 'One', host: 'one.example', username: 'user' })
+      .run();
+    insertLegacyRows([
+      { id: 'local-ws', path: 'C:\\Repo', createdAt: '2026-01-01T00:00:00.000Z' },
+      {
+        id: 'remote-ws',
+        path: 'c:\\REPO',
+        createdAt: '2026-01-02T00:00:00.000Z',
+        location: 'remote',
+        sshConnectionId: 'ssh-1',
+      },
+    ]);
+    const registry = createWorkspaceRegistry(fixture.db);
+
+    expect(() =>
+      registry.refresh('remote-ws', { location: 'local', sshConnectionId: null, path: 'c:\\REPO' })
+    ).toThrow('collision');
+    expect(registry.getLive('remote-ws')).toMatchObject({
+      location: 'remote',
+      sshConnectionId: 'ssh-1',
+      path: 'c:\\REPO',
+    });
+    expect(registry.pathCollisions()).toEqual([]);
+  });
+
+  it('refreshes one row of a pre-existing collision in place without writing a new path', () => {
+    // Deliberate, matching the Host record store: an in-place refresh that keeps the
+    // stored path string cannot create or widen a collision, so it is not rejected;
+    // the group stays reported by pathCollisions() for explicit repair.
+    insertLegacyRows([
+      { id: 'older', path: 'C:\\Repo', createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'newer', path: 'C:\\REPO', createdAt: '2026-01-02T00:00:00.000Z' },
+    ]);
+    const registry = createWorkspaceRegistry(fixture.db);
+
+    expect(registry.refresh('newer', { path: 'c:\\repo', observedStatus: 'missing' })).toBe(1);
+
+    expect(registry.getLive('newer')).toMatchObject({
+      path: 'C:\\REPO',
+      observedStatus: 'missing',
+    });
+    expect(registry.getLive('older')?.path).toBe('C:\\Repo');
+    expect(registry.pathCollisions().map((group) => group.map((row) => row.id))).toEqual([
+      ['older', 'newer'],
+    ]);
   });
 
   it('claims a Host record and explicitly retracks the same canonical id', () => {

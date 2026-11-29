@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getCurrentLogger, log, runWithLogger, setRootLogger } from '../context';
 import { noopLogger } from '../noop';
+import { redactAll } from '../redact';
 import { initProcessLogging } from './index';
 
 describe('initProcessLogging', () => {
@@ -41,6 +42,25 @@ describe('initProcessLogging', () => {
         scope: 'child',
       }),
     ]);
+
+    setRootLogger(noopLogger);
+  });
+
+  it('redacts each line before the destination when given a redact function', () => {
+    const writes: string[] = [];
+    const destination = { write: (line: string) => void writes.push(line) };
+    const logger = initProcessLogging({ name: 'test-server', destination, redact: redactAll });
+
+    logger.warn('remote: Authorization: Digest username="fake", response="fakeresponse"\nnext', {
+      chunk: 'Proxy-Authorization: NTLM fakentlm',
+    });
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).not.toMatch(/fakeresponse|fakentlm/);
+    expect(JSON.parse(writes[0])).toMatchObject({
+      msg: 'remote: Authorization: [REDACTED]\nnext',
+      chunk: 'Proxy-Authorization: [REDACTED]',
+    });
 
     setRootLogger(noopLogger);
   });

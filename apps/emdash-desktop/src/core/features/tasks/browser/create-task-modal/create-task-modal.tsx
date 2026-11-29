@@ -15,6 +15,10 @@ import {
 } from '@core/features/projects/api/browser/stores/project-selectors';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useProjectGitContext } from '@core/features/tasks/api/browser/create-task-modal/use-project-git-context';
+import {
+  MISSING_BRANCH_REASON,
+  MISSING_PUSH_REMOTE_REASON,
+} from '@core/features/tasks/api/browser/create-task-modal/use-workspace-config';
 import { useTaskSettings } from '@core/features/tasks/api/browser/hooks/useTaskSettings';
 import { taskHostActionAvailability } from '@core/features/tasks/api/browser/task-state/task-selectors';
 import { ConversationField } from '@core/features/tasks/contributions/browser/task-config/conversation-field';
@@ -129,7 +133,14 @@ export const CreateTaskModal = observer(function CreateTaskModal({
     : createAvailability.kind === 'disabled'
       ? (projectAvailabilityUi.getLiveActionDisabledReason(selectedProjectId) ??
         projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : undefined;
+      : state.workspaceConfig.missingBranch
+        ? MISSING_BRANCH_REASON
+        : state.workspaceConfig.missingPushRemote
+          ? MISSING_PUSH_REMOTE_REASON
+          : undefined;
+  // A disabled button shows no tooltip, so this reason is also rendered in the footer.
+  const visibleBlockedReason =
+    createDisabledReason === MISSING_PUSH_REMOTE_REASON ? createDisabledReason : undefined;
 
   return (
     <>
@@ -185,6 +196,15 @@ export const CreateTaskModal = observer(function CreateTaskModal({
         </div>
       </Dialog.Body>
       <Dialog.Footer>
+        {visibleBlockedReason && (
+          <p
+            id={CREATE_BLOCKED_REASON_ID}
+            role="status"
+            className="mr-auto text-xs text-foreground-warning"
+          >
+            {visibleBlockedReason}
+          </p>
+        )}
         <ConfirmButton
           variant="primary"
           size="sm"
@@ -194,6 +214,7 @@ export const CreateTaskModal = observer(function CreateTaskModal({
           }
           title={createDisabledReason}
           aria-label={createDisabledReason ? `Create. ${createDisabledReason}` : 'Create'}
+          aria-describedby={visibleBlockedReason ? CREATE_BLOCKED_REASON_ID : undefined}
         >
           Create
         </ConfirmButton>
@@ -201,6 +222,8 @@ export const CreateTaskModal = observer(function CreateTaskModal({
     </>
   );
 });
+
+const CREATE_BLOCKED_REASON_ID = 'create-task-blocked-reason';
 
 export const taskModal = defineModal<void>()({
   id: 'taskModal',

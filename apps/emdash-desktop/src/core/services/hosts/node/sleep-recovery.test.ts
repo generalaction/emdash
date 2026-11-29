@@ -73,7 +73,9 @@ describe('sleep recovery', () => {
         if (state.kind !== 'unavailable' || state.nextAttemptAt === undefined)
           throw new Error('missing retry');
         const remaining = state.nextAttemptAt - Date.now();
-        expect(remaining).toBe(30_000);
+        // Within the first two minutes of an outage the backoff is capped at 10 s.
+        expect(remaining).toBeGreaterThan(0);
+        expect(remaining).toBeLessThanOrEqual(10_000);
         peer.setOffline(false);
         if (cause === 'retry') {
           host.retry();

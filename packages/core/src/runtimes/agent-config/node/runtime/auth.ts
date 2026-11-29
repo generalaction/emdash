@@ -7,6 +7,7 @@ import {
   type ResourceCache,
   type Scope,
 } from '@emdash/shared/concurrency';
+import { isOneOf, trimEndWhile } from '@emdash/shared/util';
 import type { LiveLogSource } from '@emdash/wire/live';
 import type { AgentConfigAuthError, AuthStatusModelState } from '#runtimes/agent-config/api';
 import type { AgentAuthStatus, AgentHostError } from '#services/agent-plugins/api/plugins';
@@ -222,7 +223,7 @@ export class AgentAuthManager {
       {
         invocation: spawn.invocation,
         cwd: this.deps.agentHost.homeDir,
-        env,
+        env: spawn.env,
         cols: dimensions?.cols ?? DEFAULT_COLS,
         rows: dimensions?.rows ?? DEFAULT_ROWS,
       },
@@ -384,8 +385,12 @@ export class AgentAuthManager {
   }
 }
 
-function stripTrailingUrlPunctuation(url: string): string {
-  return url.replace(/[),.;\]]+$/u, '');
+// trimEndWhile, not /[),.;\]]+$/u: the end-anchored regex is quadratic on a long run in
+// provider output, and the workspace server runs this on Node.
+const isTrailingUrlPunctuation = isOneOf('),.;]');
+
+export function stripTrailingUrlPunctuation(url: string): string {
+  return trimEndWhile(url, isTrailingUrlPunctuation);
 }
 
 function errorMessage(error: unknown): string {

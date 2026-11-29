@@ -63,7 +63,7 @@ import { ConversationHandle } from './conversation-handle';
 import type { ActivationStartError, SessionRecord } from './conversation-types';
 import { persistedIntentV1Schema } from './session-intent-schemas';
 import { SessionMaterializer } from './session-materializer';
-import { routeOwnerId, SessionRouter } from './session-router';
+import { routeOwnerId, SessionRouter, type ChildStopClaim } from './session-router';
 import { SessionsListProjector, type SuspendedIntentListEntry } from './sessions-list-projector';
 import type { AcpRuntimeDeps, AcpStartInput, SendPromptInput } from './types';
 
@@ -127,6 +127,8 @@ export class SessionManager {
           this.handlePermissionRequest(conversationId, connection, params),
         onCreateTerminal: (conversationId, connection, params) =>
           this.handleCreateTerminal(conversationId, connection, params),
+        onChildStopDue: (conversationId, connection, claim) =>
+          this.handleChildStopDue(conversationId, connection, claim),
       },
       deps.logger
     );
@@ -429,7 +431,52 @@ export class SessionManager {
 
   async cancel(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
-    return record ? record.cell.cancel() : ok();
+    if (!record) return ok();
+    // Which children this Stop covers is fixed now, before anything is awaited: the router
+    // marks the parent calls reported so far and claims the active children they started.
+    // Children whose run becomes known later are checked against that mark by the router.
+    const children = this.router.requestStop(this.routeOwner(record), conversationId);
+    // Child sessions (subagents) survive a parent cancel, so Stop cancels them too, whatever
+    // the parent cancel returns.
+    const [result] = await Promise.all([
+      record.cell.cancel(),
+      this.cancelChildren(record, children),
+    ]);
+    return result;
+  }
+
+  /**
+   * Sends `session/cancel` to each child the router claimed for this record. A claim whose
+   * cancel failed is released, so a later Stop retries it, but only while the record is
+   * still the conversation's current one.
+   */
+  private async cancelChildren(record: SessionRecord, claims: ChildStopClaim[]): Promise<void> {
+    await Promise.all(
+      claims.map(async (claim) => {
+        const sent = await record.cell.cancelChildSession(claim.childSessionId);
+        if (sent || !this.isCurrentRecord(record)) return;
+        this.router.releaseChildCancel(this.routeOwner(record), record.input.conversationId, claim);
+      })
+    );
+  }
+
+  private handleChildStopDue(
+    conversationId: string,
+    connection: AcpConnectionContext,
+    claim: ChildStopClaim
+  ): void {
+    const record = this.recordForCallbacks(conversationId);
+    if (!record || !this.isCurrentRecord(record)) return;
+    if (this.routeOwner(record) !== routeOwnerId(connection.key, connection.generation)) return;
+    void this.cancelChildren(record, [claim]);
+  }
+
+  private isCurrentRecord(record: SessionRecord): boolean {
+    return !record.disposed && record.conversation.isCurrentRecord(record);
+  }
+
+  private routeOwner(record: SessionRecord): string {
+    return routeOwnerId(record.processKey, record.processGeneration);
   }
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {
@@ -684,6 +731,7 @@ export class SessionManager {
     await Promise.all(entries.map((entry) => entry.dispose()));
     for (const entry of entries) this.removeHandle(entry);
     this.suspendedIntents.clear();
+    await this.lifecycle.drainIntents();
     await Promise.all([this.sessionHost.dispose(), this.sessionsHost.dispose()]);
   }
 
@@ -970,6 +1018,9 @@ export class SessionManager {
     record.disposed = true;
     record.cell.dispose();
     record.machineStateBinding.dispose();
+    const behavior = this.deps.agentHost.resolveAcp(record.input.providerId)?.behavior;
+    if (record.cell.acpSessionId) behavior?.forgetSession?.(record.cell.acpSessionId);
+    behavior?.forgetSession?.(record.input.conversationId);
     this.router.unregister(
       routeOwnerId(record.processKey, record.processGeneration),
       record.input.conversationId

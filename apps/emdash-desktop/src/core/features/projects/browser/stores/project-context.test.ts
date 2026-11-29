@@ -1,6 +1,7 @@
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { cell, flushStateTurn, type RemoteModel } from '@emdash/wire/state';
+import { reaction } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectAttachmentState, projectsWireContract } from '@core/features/projects/api';
 import { ProjectContext as BrowserProjectContext } from '@core/features/projects/browser/stores/project-context';
@@ -436,6 +437,23 @@ describe('ProjectContext', () => {
       observedAt: 123,
     });
     expect(result.data).toBe(context);
+
+    // The display-only slow flag reaches `slow` without notifying stores that react to `state`,
+    // and live actions stay enabled.
+    const stateChanges: unknown[] = [];
+    const stopWatching = reaction(
+      () => context.host.state,
+      (state) => stateChanges.push(state)
+    );
+    availability.set({ kind: 'ready', generation: 3, slow: true });
+    flushStateTurn();
+    expect(context.host.slow).toBe(true);
+    expect(context.host.liveAction).toEqual({ kind: 'enabled' });
+    availability.set({ kind: 'ready', generation: 3 });
+    flushStateTurn();
+    expect(context.host.slow).toBe(false);
+    expect(stateChanges).toEqual([]);
+    stopWatching();
   });
 
   it('acknowledges and coalesces recovery without claiming Host access is live', async () => {
