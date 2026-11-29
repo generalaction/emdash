@@ -1,5 +1,6 @@
 import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api';
 import type { Disposable } from '@emdash/shared/concurrency';
+import { toast } from '@emdash/ui/react/primitives';
 import { ReplicaLog } from '@emdash/wire/live';
 import type { Terminal as XtermTerminal } from '@xterm/xterm';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
@@ -17,7 +18,12 @@ import {
 } from '@core/features/terminals/api/browser/client';
 import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
-import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import {
+  HELD_INPUT_MAX_AGE_MS,
+  HELD_INPUT_MAX_CHARS,
+  PtySession,
+  type HeldInputRefusal,
+} from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
 import { Resource } from '@core/primitives/async-resource/browser/resource';
 import { log } from '@core/primitives/logging/browser/logger';
@@ -185,6 +191,8 @@ export class TerminalManagerStore implements Disposable {
     const session = this.sessions.get(terminalId);
     if (!store) return;
 
+    // Keys typed into it while it was starting are never sent to a terminal being closed.
+    session?.discardHeldInput();
     runInAction(() => {
       this.terminals.delete(terminalId);
       this.sessions.delete(terminalId);
@@ -272,7 +280,9 @@ export class TerminalManagerStore implements Disposable {
           return !state ? 0 : state.kind === 'ready' ? state.hostGeneration : undefined;
         }
       ),
-      () => this.hostAccess?.liveAction.kind !== 'disabled'
+      () => this.hostAccess?.liveAction.kind !== 'disabled',
+      // Keys typed while the terminal starts or re-attaches are type-ahead (#3459).
+      { holdInputWhileConnecting: true, onInputRefused: notifyInputRefused }
     );
   }
 
@@ -293,6 +303,15 @@ export class TerminalStore {
     this.data = terminal;
     makeObservable(this, { data: observable });
   }
+}
+
+function notifyInputRefused(reason: HeldInputRefusal): void {
+  toast.warning('Some typed input was not sent', {
+    description:
+      reason === 'size'
+        ? `The terminal was not ready yet, and input past ${HELD_INPUT_MAX_CHARS.toLocaleString('en-US')} characters is not kept. Type it again once it is ready.`
+        : `The terminal was not ready within ${HELD_INPUT_MAX_AGE_MS / 1000} s, so what was typed meanwhile was discarded.`,
+  });
 }
 
 function terminalErrorMessage(error: { type: string; message?: string }): string {

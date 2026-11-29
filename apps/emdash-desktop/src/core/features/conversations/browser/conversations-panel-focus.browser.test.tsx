@@ -1,3 +1,4 @@
+import { reaction } from 'mobx';
 import { act, forwardRef, useImperativeHandle, useRef, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -120,16 +121,21 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
 
   /** The production re-attach after a Host generation change: ready -> connecting -> ready. */
   async function reattach(): Promise<void> {
-    const mounted: boolean[] = [];
-    const observer = new MutationObserver(() => mounted.push(agentInput() !== null));
-    observer.observe(host, { childList: true, subtree: true });
+    const before = agentInput();
+    const statuses: string[] = [];
+    const stop = reaction(
+      () => session.status,
+      (status) => statuses.push(status)
+    );
     await act(async () => {
       await session.refreshAttachment();
     });
     await settle();
-    observer.disconnect();
-    // The agent terminal really was unmounted and mounted again.
-    expect(mounted).toContain(false);
+    stop();
+    // The session really re-attached, and the agent terminal stayed mounted throughout so keys
+    // typed meanwhile are held (#3459).
+    expect(statuses).toEqual(['connecting', 'ready']);
+    expect(agentInput()).toBe(before);
   }
 
   it('returns focus to the agent terminal after it is remounted', async () => {
