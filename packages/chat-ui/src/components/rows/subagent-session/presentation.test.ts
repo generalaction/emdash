@@ -17,10 +17,10 @@ describe('subagent row presentation', () => {
     [{ state: 'requires_action' }, 'Needs input', 'running', true],
     [{ state: 'idle', outcome: 'completed' }, 'Completed', 'done', false],
     [{ state: 'idle', outcome: 'failed' }, 'Failed', 'failed', false],
-    [{ state: 'idle', outcome: 'cancelled' }, 'Stopped', 'failed', false],
-    [{ state: 'idle' }, 'Stopped', 'done', false],
+    [{ state: 'idle', outcome: 'cancelled' }, 'Stopped', 'stopped', false],
+    [{ state: 'idle' }, 'Stopped', 'stopped', false],
     [{ state: 'unknown', outcome: 'completed' }, 'Completed', 'done', false],
-    [{ state: 'unknown' }, 'Unknown', 'done', false],
+    [{ state: 'unknown' }, 'Unknown', 'stopped', false],
   ] as const)('shows %j as %s', (patch, label, tone, working) => {
     expect(subagentPresentation(item(patch))).toEqual({ label, tone, working });
   });

@@ -2,7 +2,11 @@ import type { TranscriptItem } from '@/model';
 
 export type SubagentSessionItem = Extract<TranscriptItem, { kind: 'subagent-session' }>;
 
-type Presentation = { label: string; tone: 'running' | 'done' | 'failed'; working: boolean };
+type Presentation = {
+  label: string;
+  tone: 'running' | 'done' | 'failed' | 'stopped';
+  working: boolean;
+};
 
 /** What the row says about the child's latest known state. */
 export function subagentPresentation(item: SubagentSessionItem): Presentation {
@@ -15,13 +19,13 @@ export function subagentPresentation(item: SubagentSessionItem): Presentation {
     case 'completed':
       return { label: 'Completed', tone: 'done', working: false };
     case 'cancelled':
-      return { label: 'Stopped', tone: 'failed', working: false };
+      return { label: 'Stopped', tone: 'stopped', working: false };
     case 'failed':
       return { label: 'Failed', tone: 'failed', working: false };
     default:
       return item.state === 'idle'
-        ? { label: 'Stopped', tone: 'done', working: false }
-        : { label: 'Unknown', tone: 'done', working: false };
+        ? { label: 'Stopped', tone: 'stopped', working: false }
+        : { label: 'Unknown', tone: 'stopped', working: false };
   }
 }
 

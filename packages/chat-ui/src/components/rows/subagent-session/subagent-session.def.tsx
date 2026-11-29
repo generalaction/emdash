@@ -13,12 +13,20 @@ import {
   statusDotDone,
   statusDotFailed,
   statusDotRunning,
+  statusDotStopped,
   SUBAGENT_SESSION_ROW_H,
   subtitle,
   text,
   title,
 } from './subagent-session.css';
 import { textShimmer } from '@styles/effects.css';
+
+const STATUS_DOT = {
+  running: statusDotRunning,
+  done: statusDotDone,
+  failed: statusDotFailed,
+  stopped: statusDotStopped,
+} as const;
 
 function SubagentSessionRow(props: { data: SubagentSessionItem }) {
   const commands = useCommands();
@@ -57,15 +65,7 @@ function SubagentSessionRow(props: { data: SubagentSessionItem }) {
         >
           {(src) => <img class={avatarIcon} src={src()} alt="" draggable={false} />}
         </Show>
-        <span
-          class={
-            presentation().tone === 'running'
-              ? statusDotRunning
-              : presentation().tone === 'failed'
-                ? statusDotFailed
-                : statusDotDone
-          }
-        />
+        <span class={STATUS_DOT[presentation().tone]} />
       </span>
       <span class={text}>
         <span class={clsx(title, presentation().working && textShimmer)} title={name()}>

@@ -27,19 +27,16 @@ export const row = style({
 export const avatar = style({
   position: 'relative',
   flexShrink: 0,
-  width: '32px',
-  height: '32px',
-  borderRadius: vars.radiusFull,
-  background: vars.bg1,
-  border: `1px solid ${vars.border}`,
+  width: '24px',
+  height: '24px',
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
 });
 
 export const avatarIcon = style({
-  width: '18px',
-  height: '18px',
+  width: '24px',
+  height: '24px',
   objectFit: 'contain',
 });
 
@@ -56,10 +53,10 @@ const pulse = keyframes({
 
 export const statusDot = style({
   position: 'absolute',
-  right: '-1px',
-  bottom: '-1px',
-  width: '10px',
-  height: '10px',
+  right: '-3px',
+  bottom: '-3px',
+  width: '8px',
+  height: '8px',
   borderRadius: vars.radiusFull,
   border: `2px solid ${vars.bg}`,
   boxSizing: 'content-box',
@@ -69,8 +66,9 @@ export const statusDotRunning = style([
   statusDot,
   { background: vars.link, animation: `${pulse} 1.6s ease-in-out infinite` },
 ]);
-export const statusDotDone = style([statusDot, { background: vars.fgPassive }]);
+export const statusDotDone = style([statusDot, { background: vars.diffAdded }]);
 export const statusDotFailed = style([statusDot, { background: vars.fgError }]);
+export const statusDotStopped = style([statusDot, { background: vars.fgPassive }]);
 
 export const text = style({
   display: 'flex',
