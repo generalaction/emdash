@@ -61,7 +61,7 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
     rangeIdentity,
     hashes: new Set(),
   }));
-  const { data, isFetchingNextPage, hasNextPage, fetchNextPage } = useCommits(
+  const { data, error, isError, isFetchingNextPage, hasNextPage, fetchNextPage } = useCommits(
     projectId,
     workspaceId,
     range
@@ -79,6 +79,14 @@ export const CommitRangeCommitsList = observer(function CommitRangeCommitsList({
     getScrollElement: () => parentRef.current,
     overscan: 5,
   });
+
+  if (isError) {
+    return (
+      <div role="alert" className="px-6 py-2 text-xs text-foreground-passive">
+        {error instanceof Error ? error.message : String(error)}
+      </div>
+    );
+  }
 
   const toggleExpanded = (hash: string) => {
     setExpanded((current) => {

@@ -16,6 +16,14 @@ export type CommitRange = {
   headRefOid: string;
 };
 
+export function shouldShowBranchCommits(
+  range: CommitRange | undefined,
+  count: number | undefined,
+  isError: boolean
+): boolean {
+  return !!range && (isError || (count !== undefined && count > 0));
+}
+
 export function commitRangeForPullRequest(pr: PullRequest): CommitRange {
   return {
     source: 'pull-request',
@@ -52,7 +60,7 @@ export function useCommits(projectId: string, workspaceId: string, range: Commit
           head: commitRef(range.headRefOid),
         },
       });
-      if (!result.success) throw new Error('Failed to load commits');
+      if (!result.success) throw new Error(result.error.message);
       return { commits: result.data.commits, aheadCount: result.data.totalCount };
     },
     initialPageParam: 0,
