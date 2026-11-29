@@ -32,6 +32,8 @@ import { useProjectWorkspaceOptions } from './use-project-workspace-options';
  * resolved the picker sits behind the Workspace Settings tab, so point there.
  */
 export const MISSING_BRANCH_REASON = 'Select a branch in Workspace Settings.';
+export const MISSING_PUSH_REMOTE_REASON =
+  'This project has no Git remote to push to. Add a remote, or turn off publishing in Workspace Settings.';
 
 /** Top-level workspace creation mode — drives which detail panel is shown. */
 export type WorkspaceMode = 'new-worktree' | 'existing';
@@ -71,6 +73,10 @@ export type WorkspaceConfigState = {
    * picked one. Surfaces use it to explain why submission is blocked.
    */
   missingBranch: boolean;
+  /**
+   * True when the branch is set to be pushed but the project has no push remote.
+   * `isValid` is false; surfaces show `MISSING_PUSH_REMOTE_REASON`.
+   */
   missingPushRemote: boolean;
   /**
    * When the user picks "Checkout branch" in the new-worktree preset and the
@@ -254,12 +260,14 @@ export function useWorkspaceConfig(opts: {
   const repo = projectId ? getGitRepositoryStore(projectId) : undefined;
   const baseRemote = repo?.baseRemote?.name ?? null;
   const pushRemote = repo?.pushRemote?.name ?? null;
+  // Until the remote list has loaded, "no push remote" is not yet known.
+  const remotesKnown = repo !== undefined && repo.remotesObservation.kind !== 'unavailable';
   const branchSelection = useBranchSelection(
     projectId,
     defaultBranch,
     currentBranch,
     isUnborn,
-    pushRemote !== null,
+    remotesKnown ? pushRemote !== null : undefined,
     initial?.branchSelection,
     createBranchAndWorktreeDefault
   );
@@ -373,12 +381,15 @@ export function useWorkspaceConfig(opts: {
 
   const missingBranch = presetId === 'new-worktree' && branchSelection.selectedBranch === undefined;
   const git = resolvedConfig.git;
+  const canPublish =
+    git.kind === 'create-branch' || (git.kind === 'pr-branch' && git.taskBranch !== undefined);
   const missingPushRemote =
-    pushRemote === null &&
-    (git.kind === 'create-branch' || (git.kind === 'pr-branch' && git.taskBranch !== undefined)) &&
-    git.pushBranch === true;
+    canPublish && remotesKnown && pushRemote === null && git.pushBranch === true;
+  // While remotes load, the push default is unsettled; wait unless the user turned publishing off.
+  const pushRemotePending =
+    canPublish && !remotesKnown && (git.pushBranch === true || !branchSelection.pushBranchChosen);
 
-  const isValid = useMemo((): boolean => {
+  const presetValid = useMemo((): boolean => {
     if (mode === 'existing') {
       if (presetId === 'repo-root') return !!repositoryWorkspaceId;
       return workspaceOptions.some(
@@ -419,6 +430,7 @@ export function useWorkspaceConfig(opts: {
     branchSelection.createBranchAndWorktree,
     branchConflict,
   ]);
+  const isValid = presetValid && !missingPushRemote && !pushRemotePending;
 
   return {
     mode,
