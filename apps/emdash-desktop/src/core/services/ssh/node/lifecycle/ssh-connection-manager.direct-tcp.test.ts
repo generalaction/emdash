@@ -223,6 +223,8 @@ describe('SshConnectionManager direct TCP connections', () => {
     tcp.resolve(late);
     await vi.waitFor(() => expect(destroy).toHaveBeenCalled());
     expect(clients[0]!.config).toBeUndefined();
+    // The connector stripped its listeners; a late error must not become uncaught.
+    expect(() => late.emit('error', new Error('ECONNRESET'))).not.toThrow();
   });
 
   it('destroys the connected socket once when ssh2 throws before taking it', async () => {
@@ -246,6 +248,7 @@ describe('SshConnectionManager direct TCP connections', () => {
 
     await expect(connecting).rejects.toThrow('Cannot parse privateKey');
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(() => socket.emit('error', new Error('ECONNRESET'))).not.toThrow();
     await manager.dropConnection('host');
     expect(destroy).toHaveBeenCalledTimes(1);
   });

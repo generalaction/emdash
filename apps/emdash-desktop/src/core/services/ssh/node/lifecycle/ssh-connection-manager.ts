@@ -198,7 +198,7 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
       if (cleaned) return;
       cleaned = true;
       if (entry.cleanup === cleanup) entry.cleanup = undefined;
-      if (directSocket && !directSocket.destroyed) directSocket.destroy();
+      if (directSocket) destroySocket(directSocket);
       resolved.cleanup();
     };
     entry.cleanup = cleanup;
@@ -320,7 +320,7 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
         .then(
           (sock) => {
             if (settled || cleaned || tcp !== connection) {
-              sock.destroy();
+              destroySocket(sock);
               return;
             }
             tcp = undefined;
@@ -355,6 +355,17 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
     this.emit('connection-event', event);
     this.deps.publishEvent?.(published);
   }
+}
+
+/**
+ * Destroys a socket the connector handed over. The connector strips its listeners, and ssh2 may
+ * never have adopted the socket, so keep a no-op `error` listener (as direct-tcp.ts does for losing
+ * attempts): a late error must not become an uncaught exception in the main process.
+ */
+function destroySocket(socket: net.Socket): void {
+  if (socket.destroyed) return;
+  socket.on('error', () => {});
+  socket.destroy();
 }
 
 /** ssh2's own forceIPv4/forceIPv6 semantics: exactly one of them restricts the family. */
