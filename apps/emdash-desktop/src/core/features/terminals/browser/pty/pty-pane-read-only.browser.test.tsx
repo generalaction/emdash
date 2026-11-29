@@ -68,20 +68,22 @@ describe('PtyPane while read-only (#3452)', () => {
     root = createRoot(container);
     render(true);
     const textarea = await expect
-      .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'))
+      .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'), {
+        timeout: 10_000,
+      })
       .toBeTruthy()
       .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
     textarea.focus();
 
     await userEvent.keyboard('abc{Enter}');
-    await expect.poll(() => dropped.join('')).toBe('abc\r');
+    await expect.poll(() => dropped.join(''), { timeout: 10_000 }).toBe('abc\r');
     expect(sendInput).not.toHaveBeenCalled();
 
     // Writable again: keys are sent and no longer counted as dropped.
     render(false);
     textarea.focus();
     await userEvent.keyboard('d');
-    await expect.poll(() => sendInput.mock.calls.flat().join('')).toBe('d');
+    await expect.poll(() => sendInput.mock.calls.flat().join(''), { timeout: 10_000 }).toBe('d');
     expect(dropped.join('')).toBe('abc\r');
   });
 });

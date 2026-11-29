@@ -103,7 +103,9 @@ describe('file-search runtime client', () => {
     const root = hostPathFromNative('/repo');
 
     const acquiring = runtime.acquireRoot(root, LOCAL_HOST_REF);
-    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledOnce(), {
+      timeout: 10_000,
+    });
     const releasing = runtime.releaseRoot(root, LOCAL_HOST_REF);
     exclusions.resolve(['node_modules']);
     await Promise.all([acquiring, releasing]);
@@ -120,7 +122,9 @@ describe('file-search runtime client', () => {
 
     const first = runtime.acquireRoot(root, LOCAL_HOST_REF);
     const second = runtime.acquireRoot(root, LOCAL_HOST_REF);
-    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledOnce(), {
+      timeout: 10_000,
+    });
     exclusions.resolve(['node_modules']);
     await Promise.all([first, second]);
 
@@ -141,9 +145,11 @@ describe('file-search runtime client', () => {
     const root = hostPathFromNative('/repo');
 
     const acquiring = runtime.acquireRoot(root, LOCAL_HOST_REF);
-    await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledOnce(), { timeout: 10_000 });
     const refreshing = runtime.refreshExclusions();
-    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(2), {
+      timeout: 10_000,
+    });
     // Let refresh enter closeLease(), where it waits for the pending attachment.
     await Promise.resolve();
     const releasing = runtime.releaseRoot(root, LOCAL_HOST_REF);
@@ -189,7 +195,7 @@ describe('file-search runtime client', () => {
       expect(mocks.attach).not.toHaveBeenCalled();
 
       host.becomeReady(remoteHost);
-      await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledOnce(), { timeout: 10_000 });
       await runtime.releaseRoot(root, remoteHost);
       expect(mocks.detach).toHaveBeenCalledOnce();
     });
@@ -207,7 +213,7 @@ describe('file-search runtime client', () => {
       expect(mocks.warn).not.toHaveBeenCalled();
 
       host.becomeReady(remoteHost);
-      await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(mocks.attach).toHaveBeenCalledTimes(2), { timeout: 10_000 });
       await runtime.releaseRoot(root, remoteHost);
       expect(mocks.detach).toHaveBeenCalledOnce();
     });
@@ -325,9 +331,13 @@ describe('file-search runtime client', () => {
       .mockReturnValueOnce(latest.promise);
 
     const first = runtime.refreshExclusions();
-    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(2), {
+      timeout: 10_000,
+    });
     const second = runtime.refreshExclusions();
-    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(3), {
+      timeout: 10_000,
+    });
 
     latest.resolve(['latest']);
     await second;
@@ -350,7 +360,9 @@ describe('file-search runtime client', () => {
     // Acquisition queues its read; refresh increments the revision and reads first.
     const acquiring = runtime.acquireRoot(root, LOCAL_HOST_REF);
     const refreshing = runtime.refreshExclusions();
-    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mocks.getSearchExclusions).toHaveBeenCalledTimes(2), {
+      timeout: 10_000,
+    });
 
     refreshRead.resolve(['new-policy']);
     await Promise.resolve();

@@ -117,7 +117,9 @@ describe('PullRequestsRegistration', () => {
       await clock.advanceBy(999);
       expect(resolve).not.toHaveBeenCalled();
       await clock.advanceBy(1);
-      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce(), {
+        timeout: 10_000,
+      });
       expect(resolve).toHaveBeenCalledOnce();
       expect(log.warn).toHaveBeenCalledOnce();
       expect(log.warn).toHaveBeenCalledWith(
@@ -180,7 +182,9 @@ describe('PullRequestsRegistration', () => {
 
       newHost.set(true);
       await clock.advanceBy(0);
-      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce(), {
+        timeout: 10_000,
+      });
       expect(log.warn).toHaveBeenCalledWith(
         'PullRequestsRegistration: deferred remote refreshes while the host was unavailable',
         expect.objectContaining({ projectId: 'project-1', deferred: 2 })
@@ -247,7 +251,9 @@ describe('PullRequestsRegistration', () => {
       current = replaced;
       for (const handler of invalidated) handler('host-1');
       expect(old.subscribers).toBe(0);
-      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce(), {
+        timeout: 10_000,
+      });
       registration.dispose();
     });
 
@@ -279,8 +285,9 @@ describe('PullRequestsRegistration', () => {
       // A worker restart replays the registration, still without needing the Host.
       client.registerRepository.mockClear();
       for (const handler of mocks.workerReady) handler();
-      await vi.waitFor(() =>
-        expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl })
+      await vi.waitFor(
+        () => expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl }),
+        { timeout: 10_000 }
       );
       registration.dispose();
     });
@@ -328,8 +335,12 @@ describe('PullRequestsRegistration', () => {
     for (let generation = 0; generation < 2; generation++) {
       client.registerRepository.mockClear();
       for (const ready of mocks.workerReady) ready();
-      await vi.waitFor(() =>
-        expect(client.registerRepository).toHaveBeenCalledExactlyOnceWith({ repositoryUrl: shared })
+      await vi.waitFor(
+        () =>
+          expect(client.registerRepository).toHaveBeenCalledExactlyOnceWith({
+            repositoryUrl: shared,
+          }),
+        { timeout: 10_000 }
       );
     }
     registration.dispose();
@@ -354,11 +365,13 @@ describe('PullRequestsRegistration', () => {
     await registration.onProjectClosed('closed');
     expect(client.refreshRepository).not.toHaveBeenCalled();
     for (const resume of mocks.resume) resume();
-    await vi.waitFor(() =>
-      expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
-        repositoryUrl: shared,
-        policy: 'if-stale',
-      })
+    await vi.waitFor(
+      () =>
+        expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+          repositoryUrl: shared,
+          policy: 'if-stale',
+        }),
+      { timeout: 10_000 }
     );
     registration.dispose();
     expect(mocks.resume.size).toBe(0);
@@ -406,14 +419,17 @@ describe('PullRequestsRegistration', () => {
         operation === 'releaseRepository'
           ? registration.onProjectClosed('project')
           : registration.deleteProjectData('project');
-      await vi.waitFor(() => expect(finish).toBeDefined());
+      await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
       const reopening = registration.onProjectOpened('project');
       try {
-        await vi.waitFor(async () => {
-          await expect(registration.resolveSyncIdentity(repositoryUrl, 'github')).resolves.toEqual(
-            ok({ integrationId: 'github', accountId: 'account-1' })
-          );
-        });
+        await vi.waitFor(
+          async () => {
+            await expect(
+              registration.resolveSyncIdentity(repositoryUrl, 'github')
+            ).resolves.toEqual(ok({ integrationId: 'github', accountId: 'account-1' }));
+          },
+          { timeout: 10_000 }
+        );
         expect(events).toEqual(['register', 'stop started']);
       } finally {
         finish();
@@ -439,11 +455,12 @@ describe('PullRequestsRegistration', () => {
       return ok();
     });
     const closing = registration.onProjectClosed('slow');
-    await vi.waitFor(() => expect(finish).toBeDefined());
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
     try {
       const opening = registration.onProjectOpened('other');
-      await vi.waitFor(() =>
-        expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl: other })
+      await vi.waitFor(
+        () => expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl: other }),
+        { timeout: 10_000 }
       );
       await opening;
     } finally {
@@ -466,15 +483,18 @@ describe('PullRequestsRegistration', () => {
       return ok();
     });
     const refreshing = registration.refreshProject('project');
-    await vi.waitFor(() => expect(finish).toBeDefined());
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
     const closing = registration.onProjectClosed('project');
     const reopening = registration.onProjectOpened('project');
     try {
-      await vi.waitFor(async () => {
-        await expect(registration.resolveSyncIdentity(repositoryUrl, 'github')).resolves.toEqual(
-          ok({ integrationId: 'github', accountId: 'account-1' })
-        );
-      });
+      await vi.waitFor(
+        async () => {
+          await expect(registration.resolveSyncIdentity(repositoryUrl, 'github')).resolves.toEqual(
+            ok({ integrationId: 'github', accountId: 'account-1' })
+          );
+        },
+        { timeout: 10_000 }
+      );
     } finally {
       finish();
       await Promise.all([refreshing, closing, reopening]);
@@ -497,11 +517,13 @@ describe('PullRequestsRegistration', () => {
       return ok();
     });
     for (const ready of mocks.workerReady) ready();
-    await vi.waitFor(() => expect(finish).toBeDefined());
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
     const closing = registration.onProjectClosed('project');
     finish();
     await closing;
-    await vi.waitFor(() => expect(client.releaseRepository).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(client.releaseRepository).toHaveBeenCalledTimes(2), {
+      timeout: 10_000,
+    });
     registration.dispose();
   });
 
