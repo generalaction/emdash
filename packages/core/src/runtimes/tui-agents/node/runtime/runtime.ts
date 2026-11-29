@@ -42,6 +42,7 @@ import { SessionGitCredentialChannels } from '#services/git-credential-channels/
 import {
   decodeLegacyTmuxSessionName,
   killTmuxSession,
+  TmuxCommandTimeoutError,
   listTmuxSessionActivity,
   logLocalPtySpawnWarnings,
   makeLegacyTmuxSessionName,
@@ -1293,6 +1294,20 @@ export class TuiAgentsRuntime {
   }
 
   private async killTmuxForConfig(config: TuiSessionConfig | undefined): Promise<void> {
+    try {
+      await this.killTmuxForConfigUnbounded(config);
+    } catch (error) {
+      // A hung tmux server: the kill did not complete, but whatever waits for it (a restart,
+      // an eviction) must not wait forever. The session may still exist.
+      if (!(error instanceof TmuxCommandTimeoutError)) throw error;
+      this.deps.logger.warn('TuiAgentsRuntime: tmux did not respond; session kill abandoned', {
+        conversationId: config?.input.conversationId,
+        error: error.message,
+      });
+    }
+  }
+
+  private async killTmuxForConfigUnbounded(config: TuiSessionConfig | undefined): Promise<void> {
     if ((this.deps.platform ?? process.platform) === 'win32') return;
     let sessionName: string | undefined;
     if (config?.input.tmux) {
@@ -1304,6 +1319,7 @@ export class TuiAgentsRuntime {
     }
     if (!sessionName) return;
     await killTmuxSession(this.deps.exec, sessionName, (error) => {
+      if (error instanceof TmuxCommandTimeoutError) throw error;
       this.deps.logger.debug('TuiAgentsRuntime: tmux session not found or already stopped', {
         sessionName,
         error: String(error),

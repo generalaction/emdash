@@ -16,7 +16,12 @@ import type {
 import type { ConversationLifecycleReporter } from '#services/conversation-reports/node';
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
 import type { IExecutionContext } from '#services/exec/api';
-import { makeLegacyTmuxSessionName, makeTmuxSessionName, type PtySpawner } from '#services/pty/api';
+import {
+  makeLegacyTmuxSessionName,
+  makeTmuxSessionName,
+  type PtySpawner,
+  TMUX_COMMAND_TIMEOUT_MS,
+} from '#services/pty/api';
 import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
 import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import {
@@ -485,11 +490,11 @@ describe('TuiAgentsRuntime', () => {
     if (invocation.kind !== 'argv') throw new Error('Expected argv invocation');
     expect(invocation.argv[1]).toMatch(/fix-login-[a-f0-9]{10}/u);
     expect(invocation.argv[1]).toContain('@emdash_identity');
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'list-sessions',
-      '-F',
-      '#{session_name}\t#{session_activity}\t#{@emdash_identity}',
-    ]);
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
   });
 
   it('resolves the Windows default shell, applies setup, and removes tmux intent', async () => {
@@ -598,13 +603,17 @@ describe('TuiAgentsRuntime', () => {
 
     expect(spawner.processes[0]!.killCount).toBeGreaterThan(0);
     await vi.waitFor(() => {
-      expect(exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', `=${sessionName}`]);
+      expect(exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', `=${sessionName}`], {
+        timeout: TMUX_COMMAND_TIMEOUT_MS,
+      });
     });
 
     await runtime.startSession(startInput({ tmux: { identity } }));
     await runtime.deleteSession('conversation-1');
     await vi.waitFor(() =>
-      expect(exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', `=${sessionName}`])
+      expect(exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', `=${sessionName}`], {
+        timeout: TMUX_COMMAND_TIMEOUT_MS,
+      })
     );
   });
 
@@ -686,11 +695,11 @@ describe('TuiAgentsRuntime', () => {
 
     await clock.advanceBy(1_200);
 
-    expect(exec).toHaveBeenCalledWith('tmux', [
-      'list-sessions',
-      '-F',
-      '#{session_name}\t#{session_activity}\t#{@emdash_identity}',
-    ]);
+    expect(exec).toHaveBeenCalledWith(
+      'tmux',
+      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     expect(spawner.processes[0]!.killCount).toBe(0);
     expect(peek(runtime.sessionsLiveModel.get(undefined)!.states.list)).toHaveProperty(
       'conversation-1'
@@ -1406,6 +1415,45 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
     expect(runtime['lifecycle'].activity('conversation-1').lastOutputAt).toBe(before);
     expect(reports.activities).toHaveLength(activities);
     await runtime.dispose();
+  });
+
+  it("lets a restart proceed when the previous stop's tmux kill never completes", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let hang = false;
+    const { runtime, spawner } = createRuntime({
+      exec: {
+        exec: vi.fn((_cmd: string, args?: string[]) =>
+          hang && args?.[0] === 'list-sessions'
+            ? new Promise<never>(() => undefined)
+            : Promise.resolve({ stdout: '', stderr: '' })
+        ),
+      },
+    });
+    const warn = vi.spyOn(runtime['deps'].logger, 'warn');
+    try {
+      const tmux = { identity: 'proj:task:conversation-1' };
+      await runtime.startSession(startInput({ tmux }));
+      hang = true;
+      await runtime.stopSession('conversation-1');
+      hang = false;
+      let restarted = false;
+      const restart = runtime.startSession(startInput({ tmux })).then((result) => {
+        restarted = true;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(TMUX_COMMAND_TIMEOUT_MS - 1);
+      expect(restarted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(restart).resolves.toEqual(ok({ outcome: 'started' }));
+      expect(spawner.processes).toHaveLength(2);
+      expect(
+        warn.mock.calls.filter(([message]) => String(message).includes('tmux did not respond'))
+      ).toHaveLength(1);
+    } finally {
+      await runtime.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it('never gives a restarted key a generation an earlier launch held', async () => {

@@ -34,6 +34,8 @@ export {
   buildTmuxShellLine,
   killTmuxSession,
   listTmuxSessions,
+  TMUX_COMMAND_TIMEOUT_MS,
+  TmuxCommandTimeoutError,
   type TmuxSessionInventoryEntry,
 } from './tmux-commands';
 export {
