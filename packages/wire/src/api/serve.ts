@@ -19,6 +19,8 @@ export type ServeOptions = {
 };
 
 type ServerAttachment = {
+  attachId: string;
+  signal: AbortSignal;
   ready: Promise<void>;
   unsubscribe?: Unsubscribe;
   release: () => Promise<void>;
@@ -277,13 +279,34 @@ export function serve(
         replyRequest(message.id, `attach '${message.topic}'`, async (signal) => {
           if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
           const existing = attached.get(message.topic);
+          const isLiveAttachment = (attachment: ServerAttachment): boolean =>
+            !attachment.disposed &&
+            !attachment.signal.aborted &&
+            !signal.aborted &&
+            attached.get(message.topic) === attachment;
           if (existing) {
-            await existing.ready;
-            if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
-            return undefined;
+            if (existing.attachId === message.id) {
+              await existing.ready;
+              if (!isLiveAttachment(existing)) {
+                throw new WireError('CANCELLED', 'Wire attach superseded');
+              }
+              return undefined;
+            }
+            // Each connection owns one live attachment identity. Replacing a
+            // pending or established attachment prevents a late frame or
+            // detach from the previous identity from affecting the new one.
+            calls.get(existing.attachId)?.abort();
+            attached.delete(message.topic);
+            disposeAttachment(existing);
+            instrumentation?.topicDetach?.({
+              topic: message.topic,
+              attachmentCount: attached.size,
+            });
           }
           const lease = requireLiveLease(controller, message.topic);
           const attachment: ServerAttachment = {
+            attachId: message.id,
+            signal,
             ready: Promise.resolve(),
             release: lease.release,
             disposed: false,
@@ -301,14 +324,26 @@ export function serve(
               }
 
               const unsubscribe = await source.subscribe(
-                (update) => post({ kind: 'update', topic: message.topic, update }),
+                (update) =>
+                  post({
+                    kind: 'update',
+                    topic: message.topic,
+                    attachId: attachment.attachId,
+                    update,
+                  }),
                 {
-                  onGap: () => post({ kind: 'topic-gap', topic: message.topic }),
+                  onGap: () =>
+                    post({
+                      kind: 'topic-gap',
+                      topic: message.topic,
+                      attachId: attachment.attachId,
+                    }),
                   signal,
                   onError: (error, context) => {
                     post({
                       kind: 'topic-error',
                       topic: message.topic,
+                      attachId: attachment.attachId,
                       error: serializeWireError(error),
                       retrying: context.retrying,
                     });
@@ -339,10 +374,10 @@ export function serve(
             }
           })();
           await attachment.ready;
-          if (signal.aborted) {
+          if (!isLiveAttachment(attachment)) {
             if (attached.get(message.topic) === attachment) attached.delete(message.topic);
             disposeAttachment(attachment);
-            throw new WireError('CANCELLED', 'Wire attach cancelled');
+            throw new WireError('CANCELLED', 'Wire attach superseded');
           }
           return undefined;
         });
@@ -350,15 +385,18 @@ export function serve(
       case 'detach':
         {
           const attachment = attached.get(message.topic);
-          if (attachment) {
+          if (
+            attachment &&
+            (message.attachId === undefined || message.attachId === attachment.attachId)
+          ) {
             attached.delete(message.topic);
             disposeAttachment(attachment);
+            instrumentation?.topicDetach?.({
+              topic: message.topic,
+              attachmentCount: attached.size,
+            });
           }
         }
-        instrumentation?.topicDetach?.({
-          topic: message.topic,
-          attachmentCount: attached.size,
-        });
         break;
       case 'cancel':
         instrumentation?.cancel?.({ callId: message.id, side: 'server' });

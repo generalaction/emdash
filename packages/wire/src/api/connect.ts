@@ -100,6 +100,10 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
   const pending = new Map<string, PendingCall>();
   const heldCallIds: string[] = [];
   const attachments = new Map<string, Attachment>();
+  // A stamped frame belongs to exactly one server attachment. A missing stamp
+  // is accepted for compatibility with old peers that used topic-only frames.
+  const isStaleTopicFrame = (topic: string, attachId: string | undefined): boolean =>
+    attachId !== undefined && attachments.get(topic)?.attachId !== attachId;
   const blobConsumers = new Map<string, BlobConsumer>();
   const blobProducers = new Map<string, BlobProducer>();
   const disconnectListeners = new Set<() => void>();
@@ -138,16 +142,19 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     }
 
     if (message.kind === 'update') {
+      if (isStaleTopicFrame(message.topic, message.attachId)) return;
       for (const push of attachments.get(message.topic)?.pushes ?? []) push(message.update);
       return;
     }
 
     if (message.kind === 'topic-gap') {
+      if (isStaleTopicFrame(message.topic, message.attachId)) return;
       notifyReattached(attachments.get(message.topic));
       return;
     }
 
     if (message.kind === 'topic-error') {
+      if (isStaleTopicFrame(message.topic, message.attachId)) return;
       const entry = attachments.get(message.topic);
       const error = wireErrorFromSerialized(message.error);
       notifyReattachError(entry, error, { retrying: message.retrying });
@@ -551,7 +558,11 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         current.attemptAbort?.abort(new WireError('CANCELLED', 'Wire attach cancelled'));
         current.attemptAbort = null;
         try {
-          transport.post({ kind: 'detach', topic });
+          transport.post({
+            kind: 'detach',
+            topic,
+            ...(current.attachId === undefined ? {} : { attachId: current.attachId }),
+          });
         } catch {
           // The peer may already be disconnected; local teardown is complete.
         }
@@ -585,7 +596,11 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       for (const [topic, entry] of attachments) {
         entry.attemptAbort?.abort(new WireError('DISCONNECTED', 'Wire connection disposed'));
         try {
-          transport.post({ kind: 'detach', topic });
+          transport.post({
+            kind: 'detach',
+            topic,
+            ...(entry.attachId === undefined ? {} : { attachId: entry.attachId }),
+          });
         } catch {
           // The underlying transport may already be disconnected.
         }

@@ -58,6 +58,7 @@ export type {
 } from '#runtimes/git/api/schemas';
 export {
   gitOperationCredentialsSchema,
+  safeGitRemoteUrlSchema,
   trustRepositoryResultSchema,
 } from '#runtimes/git/api/schemas';
 export type {
@@ -87,10 +88,12 @@ export type {
 export {
   denormalizeDiffTarget,
   diffModeSchema,
+  gitCommitHashSchema,
   gitFilePathSchema,
   gitFileSourceSchema,
   gitObjectRefSchema,
   normalizeDiffTarget,
+  safeGitRevisionSchema,
   toRangeString,
   toRefString,
 } from '#runtimes/git/api/checkout/schemas';

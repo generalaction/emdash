@@ -28,6 +28,13 @@
   socket, before waiting for authentication/ready. ProxyJump and ProxyCommand use child-stdio
   Duplex streams without `setNoDelay`; ssh2 safely skips these, so this does not configure
   the proxy child's TCP sockets.
+- Direct (non-proxy) connections open their TCP socket in the connection manager with
+  `transport/direct-tcp.ts` and hand ssh2 the connected socket; do not give ssh2 a bare
+  `host` to connect itself. Node's default address selection aborts each address but the last
+  after 250 ms, which fails dual-stack names on links slower than that (#3467). The connector
+  races addresses RFC 8305-style instead: it never aborts an earlier attempt, and the manager's
+  ready timeout bounds the whole connect. `AddressFamily` maps to ssh2's
+  `forceIPv4`/`forceIPv6`, which the connector reads.
 - An edit test loads the saved identity in the main process, tests the draft on a separate
   ephemeral connection, and never writes secrets or disconnects the saved connection.
   Stored secrets remain wrapped until SSH connect-config assembly; never send them to the UI.

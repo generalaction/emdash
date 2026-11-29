@@ -45,8 +45,13 @@ export type TrustRepositoryInput = z.infer<typeof trustRepositoryInputSchema>;
 export const trustRepositoryResultSchema = z.object({ added: z.boolean() });
 export type TrustRepositoryResult = z.infer<typeof trustRepositoryResultSchema>;
 
+export const safeGitRemoteUrlSchema = z
+  .string()
+  .min(1)
+  .refine((value) => !value.startsWith('-'), 'Git remote URLs must not start with a dash');
+
 export const cloneRepositoryJobInputSchema = z.object({
-  repositoryUrl: z.string(),
+  repositoryUrl: safeGitRemoteUrlSchema,
   targetPath: hostAbsolutePathSchema,
   credentials: gitOperationCredentialsSchema.optional(),
 });

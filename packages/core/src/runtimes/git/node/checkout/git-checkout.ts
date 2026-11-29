@@ -41,7 +41,7 @@ import { pushFailed } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
 import { execGitWithProgress } from '#runtimes/git/node/exec/transfer-progress';
 import type { BoundExec } from '#services/exec/api';
-import { checkoutFailures, InvalidCheckoutPathError } from './errors';
+import { assertSafeRevision, checkoutFailures, InvalidCheckoutPathError } from './errors';
 
 type GitCheckoutOptions = {
   identity: CheckoutIdentity;
@@ -168,6 +168,7 @@ export class GitCheckout {
     options: PushOptions = {},
     context: GitOperationContext = {}
   ): Promise<Result<{ output: string }, PushError>> {
+    if (options.remote) assertSafeRevision(options.remote);
     try {
       const args = ['push', '--progress'];
       if (options.force) args.push('--force-with-lease');
@@ -184,6 +185,7 @@ export class GitCheckout {
     remote: string,
     context: GitOperationContext = {}
   ): Promise<Result<{ output: string }, PushError>> {
+    assertSafeRevision(remote);
     try {
       const { stdout } = await this.exec.exec(['symbolic-ref', 'HEAD']);
       const branchRef = localBranchRefSchema.parse(stdout.trim());

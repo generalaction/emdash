@@ -10,6 +10,7 @@ import {
 } from '#runtimes/git/api';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { toHostAbsolutePath } from '#runtimes/git/node/allocation/paths';
+import { assertSafeGitRemoteUrl, assertSafeRevision } from '#runtimes/git/node/checkout/errors';
 import { commandFailed, gitFailure } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
 import {
@@ -66,6 +67,8 @@ export class GitRepository {
   // -- Remotes and network ----------------------------------------------------------
 
   async addRemote(name: string, url: string): Promise<Result<void, GitCommandError>> {
+    assertSafeRevision(name);
+    assertSafeGitRemoteUrl(url);
     return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url]));
   }
 
@@ -79,8 +82,10 @@ export class GitRepository {
   async fetch(
     remote?: string,
     context: GitOperationContext = {},
-    options: { refspec?: string; force?: boolean } = {}
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
   ): Promise<Result<void, FetchError>> {
+    if (remote) assertSafeRevision(remote);
+    if (options.refspec) assertSafeRevision(options.refspec);
     try {
       throwIfGitOpAborted(context.signal);
       await execGitWithProgress(
@@ -91,6 +96,7 @@ export class GitRepository {
           '--no-write-fetch-head',
           '--no-auto-maintenance',
           ...(options.force ? ['--force'] : []),
+          ...(options.noTags ? ['--no-tags'] : []),
           ...(remote ? [remote] : []),
           ...(options.refspec ? [options.refspec] : []),
         ],
@@ -110,6 +116,7 @@ export class GitRepository {
    * the blessed resolver, not this primitive.
    */
   async getDefaultBranch(remote: string): Promise<string | null> {
+    assertSafeRevision(remote);
     try {
       const { stdout } = await this.exec.exec(['symbolic-ref', `refs/remotes/${remote}/HEAD`]);
       const ref = stdout.trim();
@@ -143,7 +150,9 @@ export class GitRepository {
     options: FetchPrForReviewOptions,
     context: GitOperationContext = {}
   ): Promise<Result<void, FetchPrForReviewError>> {
+    assertSafeGitRemoteUrl(options.headRepositoryUrl);
     try {
+      assertSafeRevision(options.configuredRemote);
       if (options.isFork && options.sourceRef === undefined) {
         const forkRemote = remoteNameForRepositoryUrl(options.headRepositoryUrl);
         const remotes = await this.exec.exec(['remote'], { signal: context.signal });
@@ -152,11 +161,11 @@ export class GitRepository {
           .map((line) => line.trim())
           .filter(Boolean);
         if (names.includes(forkRemote)) {
-          await this.exec.exec(['remote', 'set-url', forkRemote, options.headRepositoryUrl], {
+          await this.exec.exec(['remote', 'set-url', '--', forkRemote, options.headRepositoryUrl], {
             signal: context.signal,
           });
         } else {
-          await this.exec.exec(['remote', 'add', forkRemote, options.headRepositoryUrl], {
+          await this.exec.exec(['remote', 'add', '--', forkRemote, options.headRepositoryUrl], {
             signal: context.signal,
           });
         }

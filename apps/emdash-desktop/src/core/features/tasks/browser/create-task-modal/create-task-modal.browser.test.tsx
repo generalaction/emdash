@@ -5,6 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
+import { MISSING_PUSH_REMOTE_REASON } from '@core/features/tasks/api/browser/create-task-modal/use-workspace-config';
+import { confirmRegistry } from '@core/primitives/keybindings/browser/confirm-registry';
 import { CreateTaskModal } from './create-task-modal';
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +17,9 @@ const mocks = vi.hoisted(() => ({
   select: vi.fn(),
   list: vi.fn(),
   missingBranch: false,
+  missingPushRemote: false,
+  canCreate: false,
+  create: vi.fn(),
 }));
 const repositoryUrl = 'https://gitlab.com/group/nested/repo';
 const mr = {
@@ -61,7 +66,10 @@ vi.mock('./use-create-task-state', async () => {
       const [linkedType, setLinkedType] = useState<string | null>(null);
       const [linkedPR, setLinkedPR] = useState(null);
       return {
-        workspaceConfig: { missingBranch: mocks.missingBranch },
+        workspaceConfig: {
+          missingBranch: mocks.missingBranch,
+          missingPushRemote: mocks.missingPushRemote,
+        },
         linkedType,
         setLinkedType,
         linkedPR,
@@ -74,7 +82,7 @@ vi.mock('./use-create-task-state', async () => {
   };
 });
 vi.mock('./use-create-task-callback', () => ({
-  useCreateTaskCallback: () => ({ canCreate: false }),
+  useCreateTaskCallback: () => ({ canCreate: mocks.canCreate, handleCreateTask: mocks.create }),
 }));
 vi.mock('./task-name-field', () => ({ TaskNameField: () => null }));
 vi.mock('./issue-combobox-field', () => ({ IssueComboboxField: () => null }));
@@ -108,9 +116,9 @@ vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
 vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
   getNavigation: () => ({}),
 }));
-vi.mock('@core/primitives/keybindings/browser/confirm-button', async () => ({
-  ConfirmButton: (await import('@emdash/ui/react/primitives')).Button,
-}));
+// The real ConfirmButton registers the app.confirm (Ctrl+Enter) action; only its
+// key hint, which needs the keybinding service, is stubbed.
+vi.mock('@core/primitives/keybindings/browser/shortcut', () => ({ BoundShortcut: () => null }));
 vi.mock('@core/features/integrations/api/browser/use-project-account', () => ({
   useProjectAccount: (...args: unknown[]) => {
     mocks.account(...args);
@@ -154,6 +162,8 @@ beforeEach(() => {
   mocks.provider = 'gitlab';
   mocks.supported = true;
   mocks.missingBranch = false;
+  mocks.missingPushRemote = false;
+  mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -220,6 +230,35 @@ it('explains a Create blocked on an unresolved base branch', async () => {
   await expect
     .element(create)
     .toHaveAccessibleName('Create. Select a branch in Workspace Settings.');
+});
+// Mirrors the app.confirm command: run the topmost confirm action only when it is enabled.
+function pressConfirmShortcut() {
+  const action = confirmRegistry.current;
+  if (action?.isEnabled()) action.trigger();
+}
+it('shows why Create is blocked by a missing push remote and refuses to submit', async () => {
+  mocks.missingPushRemote = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect.element(create).toHaveAccessibleName(`Create. ${MISSING_PUSH_REMOTE_REASON}`);
+  // A disabled button shows no tooltip, so the reason must be on screen.
+  const reason = page.getByRole('status').filter({ hasText: MISSING_PUSH_REMOTE_REASON });
+  await expect.element(reason).toBeVisible();
+  await expect.element(create).toHaveAccessibleDescription(MISSING_PUSH_REMOTE_REASON);
+
+  pressConfirmShortcut();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+it('submits with the confirm shortcut when nothing blocks Create', async () => {
+  mocks.canCreate = true;
+  await render();
+  await expect.element(page.getByRole('button', { name: 'Create', exact: true })).toBeEnabled();
+  expect(page.getByText(MISSING_PUSH_REMOTE_REASON).query()).toBeNull();
+
+  pressConfirmShortcut();
+  expect(mocks.create).toHaveBeenCalledTimes(1);
 });
 it('leaves Create without a reason when a branch is selected', async () => {
   await render();

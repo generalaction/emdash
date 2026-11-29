@@ -1,3 +1,4 @@
+import { htmlToText } from '@emdash/shared/util';
 import type { Project, User, WorkItem, WorkItemSearchItem } from '@makeplane/plane-node-sdk';
 import {
   PLANE_CLOUD_API_BASE_URL,
@@ -97,11 +98,8 @@ function toIdentifier(
 }
 
 export function stripHtml(value: string | null | undefined): string | null {
-  const stripped = value
-    ?.replace(/<[^>]*>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return stripped || null;
+  if (!value) return null;
+  return htmlToText(value).replace(/\s+/g, ' ').trim() || null;
 }
 
 function buildWorkItemUrl(credentials: PlaneCredentials, identifier: string): string | undefined {

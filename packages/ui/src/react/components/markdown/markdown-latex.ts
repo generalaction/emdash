@@ -18,10 +18,64 @@ const findClosingDelimiter = (value: string, delimiter: string, start: number) =
   return -1;
 };
 
-const appendDisplayMath = (result: string, value: string) => {
-  const trimmedResult = result.trimEnd();
-  const prefix = trimmedResult.length > 0 ? '\n' : '';
-  return `${trimmedResult}${prefix}$$\n${value.trim()}\n$$\n`;
+/**
+ * Memoises findClosingDelimiter per delimiter. Without it every unclosed `\(`, `\[` or `$$`
+ * rescans to the end of the message, which is quadratic. A search from `from` that found
+ * `found` (or nothing) answers any later start in `[from, found]` (or any later start).
+ */
+const createClosingDelimiterFinder = (value: string) => {
+  const searches = new Map<string, { from: number; found: number }>();
+  return (delimiter: string, start: number) => {
+    const previous = searches.get(delimiter);
+    if (previous && previous.from <= start && (previous.found === -1 || previous.found >= start)) {
+      return previous.found;
+    }
+    const found = findClosingDelimiter(value, delimiter, start);
+    searches.set(delimiter, { from: start, found });
+    return found;
+  };
+};
+
+/**
+ * Returns the length of the longest backtick run starting at or after a position, so a
+ * code-span opener can tell whether a closer exists without scanning the rest of the
+ * message. Built on first use, in one pass from the end.
+ */
+const createTickRunIndex = (value: string) => {
+  let longestFrom: Int32Array | null = null;
+  return (position: number) => {
+    if (!longestFrom) {
+      longestFrom = new Int32Array(value.length + 1);
+      let run = 0;
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        run = value[index] === '`' ? run + 1 : 0;
+        longestFrom[index] = Math.max(run, longestFrom[index + 1]!);
+      }
+    }
+    return longestFrom[position]!;
+  };
+};
+
+/**
+ * Removes trailing whitespace from the output built so far. The output is kept in parts
+ * because trimming one accumulated string flattens and copies all of it for every display
+ * block, which is quadratic in the number of blocks.
+ */
+const trimEndParts = (parts: string[]) => {
+  while (parts.length > 0) {
+    const trimmed = parts[parts.length - 1]!.trimEnd();
+    if (trimmed.length > 0) {
+      parts[parts.length - 1] = trimmed;
+      return;
+    }
+    parts.pop();
+  }
+};
+
+const appendDisplayMath = (parts: string[], value: string) => {
+  trimEndParts(parts);
+  const prefix = parts.length > 0 ? '\n' : '';
+  parts.push(`${prefix}$$\n${value.trim()}\n$$\n`);
 };
 
 /**
@@ -30,7 +84,15 @@ const appendDisplayMath = (result: string, value: string) => {
  * fenced code blocks.
  */
 export const normalizeLatexDelimiters = (content: string) => {
-  let result = '';
+  // Text that passes through unchanged is copied as one slice when the next rewrite (or
+  // the end) is reached, so only rewritten math adds separate parts.
+  const parts: string[] = [];
+  let copied = 0;
+  const copyUpTo = (end: number) => {
+    if (end > copied) parts.push(content.slice(copied, end));
+  };
+  const findClosing = createClosingDelimiterFinder(content);
+  const longestTickRunFrom = createTickRunIndex(content);
   let index = 0;
   let inFence = false;
   let fenceMarker = '';
@@ -54,27 +116,34 @@ export const normalizeLatexDelimiters = (content: string) => {
     }
 
     if (inFence) {
-      result += content[index];
       index += 1;
       continue;
     }
 
     if (content[index] === '`') {
       TICKS_RE.lastIndex = index;
-      const ticks = TICKS_RE.exec(content)![0];
-      const closing = content.indexOf(ticks, index + ticks.length);
-      if (closing !== -1) {
-        result += content.slice(index, closing + ticks.length);
-        index = closing + ticks.length;
+      const runEnd = index + TICKS_RE.exec(content)![0].length;
+      // A code span closes with a run as long as its opener. An opener with no closer falls
+      // back one backtick at a time, retrying each shorter suffix of the run, so the span
+      // that matches uses the longest run that also occurs later. Finding that length up
+      // front avoids rescanning the message from every backtick of a long unclosed run.
+      const length = Math.min(runEnd - index, longestTickRunFrom(runEnd));
+      if (length === 0) {
+        index = runEnd;
         continue;
       }
+      const start = runEnd - length;
+      index = content.indexOf(content.slice(start, runEnd), runEnd) + length;
+      continue;
     }
 
     if (content.startsWith('$$', index) && !isEscaped(content, index)) {
-      const closing = findClosingDelimiter(content, '$$', index + 2);
+      const closing = findClosing('$$', index + 2);
       if (closing !== -1) {
-        result = appendDisplayMath(result, content.slice(index + 2, closing));
+        copyUpTo(index);
+        appendDisplayMath(parts, content.slice(index + 2, closing));
         index = closing + 2;
+        copied = index;
         continue;
       }
     }
@@ -86,18 +155,21 @@ export const normalizeLatexDelimiters = (content: string) => {
         : null;
 
     if (delimiter) {
-      const closing = findClosingDelimiter(content, delimiter.close, index + delimiter.open.length);
+      const closing = findClosing(delimiter.close, index + delimiter.open.length);
       if (closing !== -1) {
         const inner = content.slice(index + delimiter.open.length, closing).trim();
-        result = delimiter.display ? appendDisplayMath(result, inner) : `${result}$${inner}$`;
+        copyUpTo(index);
+        if (delimiter.display) appendDisplayMath(parts, inner);
+        else parts.push(`$${inner}$`);
         index = closing + delimiter.close.length;
+        copied = index;
         continue;
       }
     }
 
-    result += content[index];
     index += 1;
   }
+  copyUpTo(content.length);
 
-  return result;
+  return parts.join('');
 };

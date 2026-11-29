@@ -7,13 +7,13 @@
 - `src/main/core/dependencies/dependency-managers.ts`
 - `src/main/core/pty/`
 
-## Current Providers (37)
+## Current Providers (38)
 
-codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero
+codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero, bob
 
-## Current ACP-Capable Providers (23)
+## Current ACP-Capable Providers (24)
 
-codex, claude, opencode, grok, devin, qwen, qoder, droid, cursor, copilot, hermes, auggie, goose, kimi, kilocode, kiro, cline, mistral, junie, mimocode, oh-my-pi, prime-agent, codebuddy
+codex, claude, opencode, grok, devin, qwen, qoder, droid, cursor, copilot, hermes, auggie, goose, kimi, kilocode, kiro, cline, mistral, junie, mimocode, oh-my-pi, prime-agent, codebuddy, bob
 
 ## Provider Metadata Includes
 
@@ -37,9 +37,15 @@ not cancelling. The task and conversation indicators consume this projected stat
 Provider-injected transcript notifications are normalized by the provider plugin, not by the
 Markdown renderer. Claude monitor envelopes become passive `notification` items; they do not open
 user turns, settle foreground work, or mark an idle session as generating. Task envelopes with a
-tool identity and an explicit known status continue to update subagent state. Missing or unknown
-statuses must not default to running. Incomplete or unrecognized envelopes remain readable message
-text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing markup.
+tool-use id, an explicit known status, and no `event` field update subagent state. The
+`stopped`, `killed`, `cancelled`, and `canceled` mappings apply only to these correlated
+notifications. Correlated notifications may contain unknown well-formed fields. Missing or
+unknown statuses must not default to running. Passive notifications stay strict, reject unknown
+fields, and never show `usage` metadata. Incomplete or unrecognized envelopes remain readable
+message text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing
+markup. A stopped background shell currently follows the correlated mapping and settles as
+failed when its Bash tool-use id is present. Distinguishing a stopped shell from a cancelled
+agent requires reducer knowledge of which tool-use ids represent agents.
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
@@ -140,6 +146,10 @@ you select an OrcaRouter model from the OpenCode model picker.
   synchronizes standard stdio and HTTP MCP definitions in `~/.prime/agent/settings.json`. ACP
   sessions receive those definitions through `session/new`, and Prime exposes them to the model
   through its pre-imported `mcp` Python program.
+- IBM Bob runs `bob chat` in terminal mode and its native ACP server (`bob acp`) in chat mode.
+  The initial prompt follows `--` because Bob rejects a positional that looks like an option.
+  Emdash never passes `--accept-license` or `--trust`; auto-trusted worktrees are recorded in
+  `~/.bob/trustedFolders.json`, and MCP servers sync to `~/.bob/settings/mcp.json`.
 
 ## Adding Or Changing A Provider
 

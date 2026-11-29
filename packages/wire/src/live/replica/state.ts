@@ -84,10 +84,6 @@ export class ReplicaState<T> implements LiveSource {
   }
 
   seed(snapshot: LiveSnapshot<T>): void {
-    this.upstreamBase = {
-      generation: snapshot.generation,
-      sequence: snapshot.sequence,
-    };
     this.client.seed(snapshot);
   }
 
@@ -159,8 +155,13 @@ export class ReplicaState<T> implements LiveSource {
     (await this.detachPromise)();
   }
 
-  /** Renumbers the local generation before the seed change fans out. */
+  /**
+   * Renumbers the local generation before the seed change fans out. Every seed,
+   * including a resync or refresh, restarts local sequence 0 at the seeded
+   * upstream cursor, so `localCursorFor` must translate from that cursor.
+   */
   private handleSeeded(): void {
+    this.upstreamBase = this.client.cursor;
     this.localGeneration = nextGeneration(this.localGeneration);
     this.localSequence = 0;
   }

@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commitsQueryKey, useCommits } from './use-commits';
+import { commitsQueryKey, shouldShowBranchCommits, useCommits } from './use-commits';
 
 const mocks = vi.hoisted(() => ({
   getLog: vi.fn(),
@@ -57,6 +57,13 @@ describe('useCommits', () => {
     expect(key).toEqual(['project-1', 'workspace-1', 'commits', 'branch', 'base', 'head']);
   });
 
+  it('keeps the Branch Commits section visible when its count fails', () => {
+    const range = { source: 'branch' as const, baseRefOid: 'base', headRefOid: 'head' };
+
+    expect(shouldShowBranchCommits(range, undefined, true)).toBe(true);
+    expect(shouldShowBranchCommits(range, undefined, false)).toBe(false);
+  });
+
   it('retains the branch commit presentation while a changed OID range loads', async () => {
     function Probe({ headRefOid }: { headRefOid: string }) {
       const result = useCommits('project-1', 'workspace-1', {
@@ -86,5 +93,82 @@ describe('useCommits', () => {
 
     await act(async () => resolveReplacement?.());
     await vi.waitFor(() => expect(host.textContent).toBe('Branch Commits:3'));
+  });
+
+  it('preserves the runtime error message for failed log calls', async () => {
+    mocks.getLog.mockReset();
+    mocks.getLog.mockResolvedValue({
+      success: false,
+      error: { type: 'git_error', message: 'Invalid git log output: malformed record' },
+    });
+
+    function Probe() {
+      const result = useCommits('project-1', 'workspace-1', {
+        source: 'branch',
+        baseRefOid: 'base-error',
+        headRefOid: 'head-error',
+      });
+      return React.createElement('span', null, result.isError ? result.error?.message : 'loading');
+    }
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(Probe)
+        )
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(host.textContent).toBe('Invalid git log output: malformed record')
+    );
+  });
+
+  it('does not refetch a failed log query when the list remounts', async () => {
+    mocks.getLog.mockReset();
+    mocks.getLog.mockResolvedValue({
+      success: false,
+      error: { type: 'git_error', message: 'Invalid git log output: malformed record' },
+    });
+
+    const range = {
+      source: 'branch' as const,
+      baseRefOid: 'base-loop',
+      headRefOid: 'head-loop',
+    };
+    function Child() {
+      const result = useCommits('project-1', 'workspace-1', range);
+      return React.createElement('span', null, result.error?.message ?? 'pending');
+    }
+    function Probe({ mounted }: { mounted: boolean }) {
+      const result = useCommits('project-1', 'workspace-1', range);
+      const showChild = mounted && (result.isPending || result.isError);
+      return showChild ? React.createElement(Child) : null;
+    }
+
+    const loopQueryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 3, retryDelay: 10 } },
+    });
+    const render = (mounted: boolean) =>
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: loopQueryClient },
+          React.createElement(Probe, { mounted })
+        )
+      );
+
+    await act(async () => render(true));
+    await vi.waitFor(() => expect(host.textContent).toContain('Invalid git log output'));
+    expect(mocks.getLog).toHaveBeenCalledTimes(1);
+
+    await act(async () => render(false));
+    await act(async () => render(true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(mocks.getLog).toHaveBeenCalledTimes(1);
+    await loopQueryClient.cancelQueries();
+    loopQueryClient.clear();
   });
 });

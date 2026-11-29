@@ -28,8 +28,10 @@ import {
   commitSchema,
   downloadMetaSchema,
   gitChangeSchema,
+  gitCommitHashSchema,
   gitFilePathSchema,
   gitLogOptionsSchema,
+  safeGitRevisionSchema,
   gitLogResultSchema,
   normalizedDiffTargetSchema,
   pullJobInputSchema,
@@ -100,19 +102,19 @@ export const gitCheckoutContract = defineContract({
     error: gitCommandErrorSchema,
   }),
   getCommit: fallible({
-    input: checkoutSelectorSchema.extend({ hash: z.string() }),
+    input: checkoutSelectorSchema.extend({ hash: gitCommitHashSchema }),
     data: z.object({ commit: commitSchema.nullable() }),
     error: gitCommandErrorSchema,
   }),
   getCommitFiles: fallible({
-    input: checkoutSelectorSchema.extend({ hash: z.string() }),
+    input: checkoutSelectorSchema.extend({ hash: gitCommitHashSchema }),
     data: z.object({ files: z.array(commitFileSchema) }),
     error: gitCommandErrorSchema,
   }),
   blame: fallible({
     input: checkoutSelectorSchema.extend({
       path: gitFilePathSchema,
-      ref: z.string().optional(),
+      ref: safeGitRevisionSchema.optional(),
     }),
     data: blameResultSchema,
     error: gitCommandErrorSchema,

@@ -104,6 +104,32 @@ export function formatIssueProviderId(id: string): string {
     .join(' ');
 }
 
+/** One line placed in each wrapper so the model can read the encoded issue text. */
+export const ISSUE_TEXT_ENCODING_NOTE =
+  'In the issue text below, "<" is written as "&lt;" and "&" as "&amp;".';
+
+/**
+ * Encode tracker text that is placed inside an XML-like wrapper (`<issue_context>` blocks and the
+ * `<emdash-hidden-context>` marker). With every `<` encoded, no title, body, comment or other
+ * tracker field can open or close any element, whatever its name, case or spacing; `&` is
+ * encoded too so text that already contains `&lt;` stays distinguishable.
+ *
+ * This only protects the framing. The issue text is still given to the agent as content.
+ */
+export function encodeUntrustedContextText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+}
+
+/** Tracker text prepared for a wrapper: the encoding note, then the encoded text. */
+export function wrapUntrustedIssueText(text: string): string {
+  return `${ISSUE_TEXT_ENCODING_NOTE}\n${encodeUntrustedContextText(text)}`;
+}
+
+/**
+ * Plain-text summary of an issue. Used as-is where no wrapper surrounds it (the terminal initial
+ * prompt and the context bar); wrap it with `wrapUntrustedIssueText` before placing it inside an
+ * XML-like wrapper.
+ */
 export function buildIssueContextText(issue: LinkedIssue): string {
   const normalize = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 
@@ -136,7 +162,7 @@ export function buildIssueMentionContextBlock(
     `<issue_context provider="${escapeXmlAttr(target.provider)}" identifier="${escapeXmlAttr(
       target.identifier
     )}">`,
-    buildIssueContextText(issue),
+    wrapUntrustedIssueText(buildIssueContextText(issue)),
     '</issue_context>',
   ].join('\n');
 }

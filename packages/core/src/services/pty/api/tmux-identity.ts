@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isOneOf, trimWhile } from '@emdash/shared/util';
 
 export const LEGACY_TMUX_SESSION_PREFIX = 'emdash-';
 export const TMUX_IDENTITY_OPTION = '@emdash_identity';
@@ -63,12 +64,15 @@ export function decodeTmuxIdentity(value: string): string | null {
 }
 
 function sanitizeTmuxSessionLabel(label: string): string {
-  const sanitized = label
+  const collapsed = label
     .normalize('NFKC')
     .toLocaleLowerCase('en-US')
     .replaceAll(/[.:]+/gu, '-')
     .replaceAll(/[^\p{Letter}\p{Number}_-]+/gu, '-')
-    .replaceAll(/-+/gu, '-')
-    .replaceAll(/^[-_]+|[-_]+$/gu, '');
-  return sanitized || 'session';
+    .replaceAll(/-+/gu, '-');
+  // trimWhile, not /^[-_]+|[-_]+$/gu: the regex is quadratic on a long `_` run. Names must
+  // stay byte-identical so existing tmux sessions keep resolving after an upgrade.
+  return trimWhile(collapsed, isDashOrUnderscore) || 'session';
 }
+
+const isDashOrUnderscore = isOneOf('-_');

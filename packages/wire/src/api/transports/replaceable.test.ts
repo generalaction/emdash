@@ -1,10 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { connect } from '../connect';
 import type { WireTransport } from '../protocol';
 import { memoryTransportPair } from './memory';
-import { replaceableTransport } from './replaceable';
+import { replaceableTransport, type ReplaceableTransport } from './replaceable';
 
 describe('replaceableTransport', () => {
+  it('does not expose byte activity; observers attach to the physical channel', () => {
+    // Activity above the wrapper could not say which installed channel it came from.
+    expectTypeOf<ReplaceableTransport['onActivity']>().toEqualTypeOf<undefined>();
+    const transport = replaceableTransport();
+    const onActivity = vi.fn(() => () => {});
+    transport.install({ ...memoryTransportPair().left, onActivity });
+    expect('onActivity' in transport).toBe(false);
+    expect(onActivity).not.toHaveBeenCalled();
+    transport.close();
+  });
+
   it('fences callbacks already queued by a retired physical transport', () => {
     const transport = replaceableTransport();
     let delayedDisconnect: (() => void) | undefined;

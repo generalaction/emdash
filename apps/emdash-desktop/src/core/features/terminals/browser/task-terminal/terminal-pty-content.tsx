@@ -2,6 +2,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
 import { type PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import { RetainTerminalFocus } from '@core/features/terminals/api/browser/pty/use-retained-terminal-focus';
 import { useTerminalSearch } from '@core/features/terminals/api/browser/pty/use-terminal-search';
 import { createWorkspaceTerminalAttachments } from '@core/features/terminals/api/browser/terminal-attachments';
 import { PaneSizingContextProvider } from '@core/features/terminals/contributions/browser/pty/pane-sizing-context';
@@ -80,15 +81,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
     }
   }, [autoFocus, activeSessionId]);
 
-  // Fire when the session transitions to 'ready'.
-  const sessionStatus = activeSession?.status;
-  useEffect(() => {
-    if (sessionStatus === 'ready' && focusPendingRef.current) {
-      focusPendingRef.current = false;
-      terminalRef.current?.focus();
-    }
-  }, [sessionStatus]);
-
   const sessionIds = useMemo(() => allSessionIds, [allSessionIds]);
   const dimensionSink = useMemo(() => createPaneDimensionSink(), []);
   // The resize controller already accounts for uniform padding; pass only the
@@ -107,6 +99,16 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   // once, with correct pre-mount dimensions already computed by the pane's
   // resize controller.
   const paneMeasured = (dimensionSink.dimensions?.height ?? 0) > 0;
+
+  // Fire when the session transitions to 'ready' (including after a re-attach) and once its
+  // terminal has mounted, which can follow the pane's first measurement.
+  const sessionStatus = activeSession?.status;
+  useEffect(() => {
+    if (sessionStatus === 'ready' && focusPendingRef.current && terminalRef.current) {
+      focusPendingRef.current = false;
+      terminalRef.current.focus();
+    }
+  }, [sessionStatus, paneMeasured]);
 
   return (
     <div
@@ -133,6 +135,7 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
               activeSession?.status === 'ready' &&
               activeSession.pty ? (
                 <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
+                  <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
                     <TerminalSearchOverlay
                       sessionId={activeSessionId}

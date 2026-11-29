@@ -1,9 +1,15 @@
+import { isOneOf, trimEndWhile } from '@emdash/shared/util';
 import { nativePathIdentityKey } from '#primitives/path/api';
 
 const WORKTREE_POOL_HASH_LENGTH = 8;
 const WINDOWS_REPOSITORY_SEGMENT_MAX = 48;
 const WINDOWS_BRANCH_SEGMENT_MAX = 64;
 const WINDOWS_GENERATED_PATH_BUDGET = 220;
+// Windows drops trailing spaces and dots from path segments. Trims use trimEndWhile, not
+// end-anchored regexes such as /[ .]+$/, which are quadratic on long runs.
+const isWindowsTrailingTrim = isOneOf(' .');
+const isWindowsSeparator = isOneOf('\\/');
+const isSlash = isOneOf('/');
 const SHA256_INITIAL = [
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ] as const;
@@ -84,10 +90,8 @@ function sanitizeBranchName(branchName: string, windows: boolean): string {
 }
 
 function sanitizeWindowsSegment(input: string, fallback: string): string {
-  const sanitized = input
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '-')
-    .replace(/-+/gu, '-')
-    .replace(/[ .]+$/gu, '');
+  const collapsed = input.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '-').replace(/-+/gu, '-');
+  const sanitized = trimEndWhile(collapsed, isWindowsTrailingTrim);
   if (!sanitized || sanitized === '.' || sanitized === '..') return fallback;
   // Windows treats the basename before the first dot as a device name, so adding
   // another extension/suffix does not make COM1.txt legal. Prefix the basename.
@@ -98,14 +102,19 @@ function sanitizeWindowsSegment(input: string, fallback: string): string {
 }
 
 function shortenWindowsSegment(segment: string, maxLength: number): string {
-  const characters = Array.from(segment);
+  // Only the first maxLength + 1 code points matter: whether the segment is too long, and
+  // the prefix kept. Splitting the whole segment into an array costs more per character
+  // as it grows, which a long branch name would pay for nothing.
+  const characters: string[] = [];
+  for (const character of segment) {
+    if (characters.length > maxLength) break;
+    characters.push(character);
+  }
   if (characters.length <= maxLength) return segment;
   const suffix = `-${sha256Hex(segment).slice(0, WORKTREE_POOL_HASH_LENGTH)}`;
   const prefixLength = Math.max(1, maxLength - suffix.length);
-  return `${characters
-    .slice(0, prefixLength)
-    .join('')
-    .replace(/[ .]+$/gu, '')}${suffix}`;
+  const prefix = characters.slice(0, prefixLength).join('');
+  return `${trimEndWhile(prefix, isWindowsTrailingTrim)}${suffix}`;
 }
 
 function windowsPathLengthError(worktreeRoot: string): Error {
@@ -125,8 +134,7 @@ function basename(filePath: string, separator: '/' | '\\'): string {
 }
 
 function joinPath(base: string, separator: '/' | '\\', segment: string): string {
-  const trailingSeparators = separator === '\\' ? /[\\/]+$/u : /\/+$/u;
-  const normalizedBase = base.replace(trailingSeparators, '');
+  const normalizedBase = trimEndWhile(base, separator === '\\' ? isWindowsSeparator : isSlash);
   return normalizedBase ? `${normalizedBase}${separator}${segment}` : `${separator}${segment}`;
 }
 

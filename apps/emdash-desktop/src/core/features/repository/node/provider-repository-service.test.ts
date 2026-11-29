@@ -137,4 +137,29 @@ describe('ProviderRepositoryService', () => {
       }).resolveProject('project-1')
     ).resolves.toEqual(err({ type: 'no_integration_for_host', host: 'git.example.com' }));
   });
+
+  it('preserves account lookup failures from routing', async () => {
+    mockProject({ hasRemote: true, selectedRemoteUrl: 'https://git.example.com/acme/repo' });
+    router.route.mockResolvedValue(
+      err({
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      })
+    );
+
+    await expect(
+      new ProviderRepositoryService({
+        projects: mockProjectManager,
+        loadProject,
+        router,
+      }).resolveProject('project-1')
+    ).resolves.toEqual(
+      err({
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      })
+    );
+  });
 });

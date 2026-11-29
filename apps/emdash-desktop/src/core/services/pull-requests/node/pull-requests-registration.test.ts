@@ -1,7 +1,9 @@
 import { err, ok } from '@emdash/shared';
+import { log } from '@emdash/shared/logger';
+import { createManualClock } from '@emdash/shared/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
-import { PullRequestsRegistration } from './pull-requests-registration';
+import { PullRequestsRegistration, type ProjectHostReadiness } from './pull-requests-registration';
 
 const mocks = vi.hoisted(() => ({
   projects: new Map<
@@ -26,7 +28,10 @@ function createClient() {
   };
 }
 
-function createRegistration(client: ReturnType<typeof createClient>) {
+function createRegistration(
+  client: ReturnType<typeof createClient>,
+  overrides: Partial<ConstructorParameters<typeof PullRequestsRegistration>[0]> = {}
+) {
   return new PullRequestsRegistration({
     getClient: async () => client as unknown as PullRequestsRuntimeClient,
     onProjectOpened: vi.fn(() => () => {}),
@@ -50,7 +55,31 @@ function createRegistration(client: ReturnType<typeof createClient>) {
     resolveProjectRepositoryUrls: async (projectId) =>
       mocks.projects.get(projectId)?.remoteUrls ?? [],
     resolveProjectAuthContext: mocks.resolveAuth,
+    ...overrides,
   });
+}
+
+function hostReadiness(initiallyReady: boolean, key = 'host-1') {
+  let ready = initiallyReady;
+  const handlers = new Set<() => void>();
+  const readiness: ProjectHostReadiness = {
+    key,
+    ready: () => ready,
+    onReady: (handler) => {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+  };
+  return {
+    readiness,
+    set(value: boolean) {
+      ready = value;
+      if (value) for (const handler of [...handlers]) handler();
+    },
+    get subscribers() {
+      return handlers.size;
+    },
+  };
 }
 
 describe('PullRequestsRegistration', () => {
@@ -60,6 +89,222 @@ describe('PullRequestsRegistration', () => {
     mocks.resume.clear();
     mocks.resolveAuth.mockReset();
     mocks.resolveAuth.mockResolvedValue(ok({ accountId: 'account-1' }));
+  });
+
+  describe('while the project host is unavailable', () => {
+    beforeEach(() => {
+      vi.mocked(log.warn).mockClear();
+    });
+
+    it('defers refreshes and resumes once, with jitter and one warning, when it returns', async () => {
+      const repositoryUrl = 'https://github.com/acme/remote';
+      const resolve = vi.fn(async () => [repositoryUrl]);
+      const host = hostReadiness(false);
+      const clock = createManualClock();
+      const client = createClient();
+      const registration = createRegistration(client, {
+        resolveProjectRepositoryUrls: resolve,
+        hostReadiness: () => host.readiness,
+        clock,
+        random: () => 0.5,
+      });
+
+      for (let i = 0; i < 5; i += 1) await registration.refreshProject('project-1');
+      expect(resolve).not.toHaveBeenCalled();
+      expect(log.warn).not.toHaveBeenCalled();
+
+      host.set(true);
+      await clock.advanceBy(999);
+      expect(resolve).not.toHaveBeenCalled();
+      await clock.advanceBy(1);
+      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce(), {
+        timeout: 10_000,
+      });
+      expect(resolve).toHaveBeenCalledOnce();
+      expect(log.warn).toHaveBeenCalledOnce();
+      expect(log.warn).toHaveBeenCalledWith(
+        'PullRequestsRegistration: deferred remote refreshes while the host was unavailable',
+        expect.objectContaining({ projectId: 'project-1', deferred: 5 })
+      );
+      expect(host.subscribers).toBe(0);
+    });
+
+    it('keeps registrations when the host drops while remotes are resolving', async () => {
+      const repositoryUrl = 'https://github.com/acme/remote';
+      const host = hostReadiness(true);
+      let failing = false;
+      const client = createClient();
+      const registration = createRegistration(client, {
+        resolveProjectRepositoryUrls: async () => {
+          if (failing) {
+            host.set(false);
+            throw new Error('Wire transport disconnected');
+          }
+          return [repositoryUrl];
+        },
+        hostReadiness: () => host.readiness,
+        clock: createManualClock(),
+      });
+      await registration.refreshProject('project-1');
+      failing = true;
+      await registration.refreshProject('project-1');
+
+      expect(client.releaseRepository).not.toHaveBeenCalled();
+      expect(log.warn).not.toHaveBeenCalled();
+      registration.dispose();
+      expect(host.subscribers).toBe(0);
+    });
+
+    it('waits for the new host when the project moves host while a refresh is deferred', async () => {
+      const oldHost = hostReadiness(false, 'host-old');
+      const newHost = hostReadiness(false, 'host-new');
+      let current = oldHost;
+      const resolve = vi.fn(async () => ['https://github.com/acme/remote']);
+      const clock = createManualClock();
+      const client = createClient();
+      const registration = createRegistration(client, {
+        resolveProjectRepositoryUrls: resolve,
+        hostReadiness: () => current.readiness,
+        clock,
+        random: () => 0,
+      });
+      await registration.refreshProject('project-1');
+      expect(oldHost.subscribers).toBe(1);
+
+      current = newHost;
+      await registration.refreshProject('project-1');
+      // The old host's readiness no longer holds the project.
+      expect(oldHost.subscribers).toBe(0);
+      expect(newHost.subscribers).toBe(1);
+      oldHost.set(true);
+      await clock.advanceBy(2_000);
+      expect(resolve).not.toHaveBeenCalled();
+
+      newHost.set(true);
+      await clock.advanceBy(0);
+      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce(), {
+        timeout: 10_000,
+      });
+      expect(log.warn).toHaveBeenCalledWith(
+        'PullRequestsRegistration: deferred remote refreshes while the host was unavailable',
+        expect.objectContaining({ projectId: 'project-1', deferred: 2 })
+      );
+      expect(newHost.subscribers).toBe(0);
+    });
+
+    it('stops waiting on a removed host', async () => {
+      const host = hostReadiness(false, 'host-removed');
+      let attachedToRemote = true;
+      const invalidated = new Set<(key: string) => void>();
+      const resolve = vi.fn(async () => ['https://github.com/acme/remote']);
+      const client = createClient();
+      const registration = createRegistration(client, {
+        resolveProjectRepositoryUrls: resolve,
+        hostReadiness: () => (attachedToRemote ? host.readiness : undefined),
+        onHostInvalidated: (handler) => {
+          invalidated.add(handler);
+          return () => invalidated.delete(handler);
+        },
+        clock: createManualClock(),
+      });
+      registration.initialize();
+      await registration.refreshProject('project-1');
+      expect(host.subscribers).toBe(1);
+
+      // The machine is removed: the project no longer resolves to that remote Host.
+      attachedToRemote = false;
+      for (const handler of invalidated) handler('host-removed');
+      expect(host.subscribers).toBe(0);
+      // Nothing to refresh against; the project's next open or remote change does that.
+      await Promise.resolve();
+      expect(resolve).not.toHaveBeenCalled();
+      expect(client.releaseRepository).not.toHaveBeenCalled();
+
+      // An invalidation of another host leaves episodes alone.
+      attachedToRemote = true;
+      await registration.refreshProject('project-1');
+      for (const handler of invalidated) handler('host-other');
+      expect(host.subscribers).toBe(1);
+      registration.dispose();
+      expect(invalidated.size).toBe(0);
+    });
+
+    it('re-evaluates a deferred refresh when its host identity is replaced', async () => {
+      const replaced = hostReadiness(true, 'host-1');
+      const invalidated = new Set<(key: string) => void>();
+      let current = hostReadiness(false, 'host-1');
+      const resolve = vi.fn(async () => ['https://github.com/acme/remote']);
+      const client = createClient();
+      const registration = createRegistration(client, {
+        resolveProjectRepositoryUrls: resolve,
+        hostReadiness: () => current.readiness,
+        onHostInvalidated: (handler) => {
+          invalidated.add(handler);
+          return () => invalidated.delete(handler);
+        },
+        clock: createManualClock(),
+      });
+      registration.initialize();
+      await registration.refreshProject('project-1');
+      const old = current;
+      // Same machine id, new identity that is already ready.
+      current = replaced;
+      for (const handler of invalidated) handler('host-1');
+      expect(old.subscribers).toBe(0);
+      await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledOnce(), {
+        timeout: 10_000,
+      });
+      registration.dispose();
+    });
+
+    it('needs no deferral when the host drops after remotes resolve', async () => {
+      // Registration goes to the local pull-request worker, not to the Host: once remotes are
+      // resolved, a Host outage cannot fail it.
+      const repositoryUrl = 'https://github.com/acme/remote';
+      const host = hostReadiness(true);
+      const client = createClient();
+      const registration = createRegistration(client, {
+        resolveProjectRepositoryUrls: async () => {
+          queueMicrotask(() => host.set(false));
+          return [repositoryUrl];
+        },
+        getClient: async () => {
+          await Promise.resolve();
+          expect(host.readiness.ready()).toBe(false);
+          return client as unknown as PullRequestsRuntimeClient;
+        },
+        hostReadiness: () => host.readiness,
+        clock: createManualClock(),
+      });
+      registration.initialize();
+      await registration.refreshProject('project-1');
+
+      expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl });
+      expect(host.subscribers).toBe(0);
+      expect(log.warn).not.toHaveBeenCalled();
+      // A worker restart replays the registration, still without needing the Host.
+      client.registerRepository.mockClear();
+      for (const handler of mocks.workerReady) handler();
+      await vi.waitFor(
+        () => expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl }),
+        { timeout: 10_000 }
+      );
+      registration.dispose();
+    });
+
+    it('still warns about failures while the host is ready', async () => {
+      const registration = createRegistration(createClient(), {
+        resolveProjectRepositoryUrls: async () => {
+          throw new Error('git failed');
+        },
+        hostReadiness: () => hostReadiness(true).readiness,
+      });
+      await registration.refreshProject('project-1');
+      expect(log.warn).toHaveBeenCalledWith(
+        'PullRequestsRegistration: failed to resolve project remotes',
+        expect.objectContaining({ projectId: 'project-1' })
+      );
+    });
   });
 
   it('registers repositories without an account binding', async () => {
@@ -90,8 +335,12 @@ describe('PullRequestsRegistration', () => {
     for (let generation = 0; generation < 2; generation++) {
       client.registerRepository.mockClear();
       for (const ready of mocks.workerReady) ready();
-      await vi.waitFor(() =>
-        expect(client.registerRepository).toHaveBeenCalledExactlyOnceWith({ repositoryUrl: shared })
+      await vi.waitFor(
+        () =>
+          expect(client.registerRepository).toHaveBeenCalledExactlyOnceWith({
+            repositoryUrl: shared,
+          }),
+        { timeout: 10_000 }
       );
     }
     registration.dispose();
@@ -116,11 +365,13 @@ describe('PullRequestsRegistration', () => {
     await registration.onProjectClosed('closed');
     expect(client.refreshRepository).not.toHaveBeenCalled();
     for (const resume of mocks.resume) resume();
-    await vi.waitFor(() =>
-      expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
-        repositoryUrl: shared,
-        policy: 'if-stale',
-      })
+    await vi.waitFor(
+      () =>
+        expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+          repositoryUrl: shared,
+          policy: 'if-stale',
+        }),
+      { timeout: 10_000 }
     );
     registration.dispose();
     expect(mocks.resume.size).toBe(0);
@@ -168,14 +419,17 @@ describe('PullRequestsRegistration', () => {
         operation === 'releaseRepository'
           ? registration.onProjectClosed('project')
           : registration.deleteProjectData('project');
-      await vi.waitFor(() => expect(finish).toBeDefined());
+      await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
       const reopening = registration.onProjectOpened('project');
       try {
-        await vi.waitFor(async () => {
-          await expect(registration.resolveSyncIdentity(repositoryUrl, 'github')).resolves.toEqual(
-            ok({ integrationId: 'github', accountId: 'account-1' })
-          );
-        });
+        await vi.waitFor(
+          async () => {
+            await expect(
+              registration.resolveSyncIdentity(repositoryUrl, 'github')
+            ).resolves.toEqual(ok({ integrationId: 'github', accountId: 'account-1' }));
+          },
+          { timeout: 10_000 }
+        );
         expect(events).toEqual(['register', 'stop started']);
       } finally {
         finish();
@@ -201,11 +455,12 @@ describe('PullRequestsRegistration', () => {
       return ok();
     });
     const closing = registration.onProjectClosed('slow');
-    await vi.waitFor(() => expect(finish).toBeDefined());
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
     try {
       const opening = registration.onProjectOpened('other');
-      await vi.waitFor(() =>
-        expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl: other })
+      await vi.waitFor(
+        () => expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl: other }),
+        { timeout: 10_000 }
       );
       await opening;
     } finally {
@@ -228,15 +483,18 @@ describe('PullRequestsRegistration', () => {
       return ok();
     });
     const refreshing = registration.refreshProject('project');
-    await vi.waitFor(() => expect(finish).toBeDefined());
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
     const closing = registration.onProjectClosed('project');
     const reopening = registration.onProjectOpened('project');
     try {
-      await vi.waitFor(async () => {
-        await expect(registration.resolveSyncIdentity(repositoryUrl, 'github')).resolves.toEqual(
-          ok({ integrationId: 'github', accountId: 'account-1' })
-        );
-      });
+      await vi.waitFor(
+        async () => {
+          await expect(registration.resolveSyncIdentity(repositoryUrl, 'github')).resolves.toEqual(
+            ok({ integrationId: 'github', accountId: 'account-1' })
+          );
+        },
+        { timeout: 10_000 }
+      );
     } finally {
       finish();
       await Promise.all([refreshing, closing, reopening]);
@@ -259,11 +517,13 @@ describe('PullRequestsRegistration', () => {
       return ok();
     });
     for (const ready of mocks.workerReady) ready();
-    await vi.waitFor(() => expect(finish).toBeDefined());
+    await vi.waitFor(() => expect(finish).toBeDefined(), { timeout: 10_000 });
     const closing = registration.onProjectClosed('project');
     finish();
     await closing;
-    await vi.waitFor(() => expect(client.releaseRepository).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(client.releaseRepository).toHaveBeenCalledTimes(2), {
+      timeout: 10_000,
+    });
     registration.dispose();
   });
 

@@ -25,6 +25,12 @@ export type InitProcessLoggingOptions = {
   bindings?: LogFields;
   destination?: pinoLib.DestinationStream;
   debugFlag?: boolean;
+  /**
+   * String redaction applied to each serialized line before it reaches the destination, for
+   * processes whose log lines are written out directly instead of through the redacting file
+   * transport (for example a daemon whose stderr is a log file).
+   */
+  redact?: (line: string) => string;
 };
 
 export function initProcessLogging(options: InitProcessLoggingOptions): Logger {
@@ -37,10 +43,18 @@ export function initProcessLogging(options: InitProcessLoggingOptions): Logger {
       pid: process.pid,
       ...options.bindings,
     },
-    destination: options.destination ?? pinoLib.destination(2),
+    destination: withRedaction(options.destination ?? pinoLib.destination(2), options.redact),
   });
 
   installAsyncLogContext();
   setRootLogger(logger);
   return logger;
+}
+
+function withRedaction(
+  destination: pinoLib.DestinationStream,
+  redact: ((line: string) => string) | undefined
+): pinoLib.DestinationStream {
+  if (!redact) return destination;
+  return { write: (line: string) => destination.write(redact(line)) };
 }
