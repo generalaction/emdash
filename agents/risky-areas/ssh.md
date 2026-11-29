@@ -18,13 +18,25 @@
 - do not bypass path-safety or shell validation helpers
 - verify how a change affects both connection setup and command execution
 - Host keys are verified against OpenSSH known_hosts (`connect/known-hosts.ts`): the files
-  `ssh -G` resolves for the alias, else `~/.ssh/known_hosts*` and the system file. A first-seen
-  host is recorded (trust on first use); a changed, `@revoked`, or differently-typed key for a
-  recorded host refuses the connection (nobody can approve it interactively), and an unreadable
-  file fails closed. A host is looked up under the one name OpenSSH uses: the `HostKeyAlias`
-  alone when set, else the host (an IPv6 address in its shortest spelling), written
-  `[host]:port` for ports other than 22. Only A-Z is lowercased. ssh2 accepts any host key
-  without this verifier, so never drop `hostVerifier` from the connect config.
+  `ssh -G` resolves for the alias, or for a manual host as typed (only its known_hosts settings
+  apply; OpenSSH's defaults only when no `ssh` is installed). A first-seen host is recorded
+  (`StrictHostKeyChecking=accept-new`), and refused when there is no user file to record it in;
+  a changed, `@revoked`, or differently-typed key for a recorded host refuses the connection
+  (nobody can approve it interactively), and an unreadable file fails closed. `ssh -G`
+  prints each file list unquoted on one line; `settleKnownHostsFiles` picks the reading that
+  names the most existing files and refuses when readings disagree, so a wrong split can
+  never hide a file. A host key type ssh2 cannot read is never trusted. A host is looked up under
+  the one name OpenSSH uses: the `HostKeyAlias` alone when set, else the host (an IP address
+  canonical: IPv6 shortest and unbracketed, IPv4 as a dotted quad), written `[host]:port` for
+  ports other than 22. Only A-Z is lowercased. ssh2 accepts any host key without this
+  verifier, so never drop `hostVerifier` from the connect config.
+- A host-key failure comes only from the verifier's recorded rejection: a server's DISCONNECT
+  text (ssh2 sets a numeric `code`) is labelled as the server's and never classified as
+  `host-key`, whose message tells the user what to run.
+- ssh2 calls `hostVerifier` before it checks the server's signature, and again on every
+  re-key. The verifier pins the first key it accepts for the connection, and a first-seen key
+  is written only from the connection manager's `handshake` event (`onHandshake`), once the
+  server has proven it holds the key.
 - The key types on file for a host are moved to the front of ssh2's `algorithms.serverHostKey`;
   OpenSSH prefers them too. ssh2 otherwise asks for Ed25519 first, so a server recorded by its
   ECDSA or RSA key would present a key that is not on file and be refused. Keep that ordering

@@ -291,6 +291,9 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
           );
         client.destroy();
       };
+      // ssh2 asks the host key verifier before it checks the server's signature; only a
+      // completed handshake proves the server holds the key, so first-seen keys wait for it.
+      client.on('handshake', () => resolved.onHandshake?.());
       client.on('error', fail);
       client.on('close', () => lose(new SshConnectionError('SSH connection closed before ready')));
       const start = (config: SshConnectResult['config']) => {
@@ -383,12 +386,19 @@ function classifyError(error: Error): SshConnectionFailure {
   if (error instanceof SshConnectionFailure) return error;
   // The message names the host, so keyword matching below could misread it (e.g. `auth.example`).
   if (error instanceof DirectTcpConnectError) return new SshConnectionError(error.message);
-  const text = describeConnectError(error);
+  // ssh2 reports a server's DISCONNECT with the server's own text and its numeric reason as
+  // `code`. Label it as the server's, without control characters, and never let it pass for
+  // a local host-key refusal, whose message tells the user what to run.
+  const remote = typeof (error as { code?: unknown }).code === 'number';
+  const text = remote
+    ? `The server closed the connection: ${describeConnectError(error).replace(/[\p{Cc}]+/gu, ' ')}`
+    : describeConnectError(error);
   const message = text.toLowerCase();
   if (
-    message.includes('host key') ||
-    message.includes('host fingerprint') ||
-    message.includes('host denied')
+    !remote &&
+    (message.includes('host key') ||
+      message.includes('host fingerprint') ||
+      message.includes('host denied'))
   ) {
     return new SshConnectionFailure('host-key', text, { cause: error });
   }

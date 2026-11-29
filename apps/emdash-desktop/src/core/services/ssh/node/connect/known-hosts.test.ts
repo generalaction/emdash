@@ -16,6 +16,7 @@ import {
   loadKnownHosts,
   matchesHostPatterns,
   parseKnownHosts,
+  settleKnownHostsFiles,
   type KnownHostsStore,
 } from './known-hosts';
 
@@ -115,6 +116,21 @@ describe('knownHostsName', () => {
     expect(knownHostsName('ÄMTER.Example', 2222)).toBe('[Ämter.example]:2222');
   });
 
+  it('spells an IPv4 address in any inet_aton form as the dotted quad it connects to', () => {
+    for (const host of ['127.1', '0x7f.1', '0177.0.0.1', '2130706433', '127.0.0.1']) {
+      expect(knownHostsName(host, 22)).toBe('127.0.0.1');
+      expect(knownHostsName(host, 2222)).toBe('[127.0.0.1]:2222');
+    }
+    for (const host of ['cafe', 'deadbeef', '1.2.3.4.5', '999.1.1.1']) {
+      expect(knownHostsName(host, 22)).toBe(host);
+    }
+  });
+
+  it('drops the brackets around an IPv6 address', () => {
+    expect(knownHostsName('[::1]', 22)).toBe('::1');
+    expect(knownHostsName('[2001:0DB8::0001]', 2222)).toBe('[2001:db8::1]:2222');
+  });
+
   it('spells an IPv6 address the short way OpenSSH records it', () => {
     // OpenSSH rewrites the address before it looks it up, whatever was typed.
     expect(knownHostsName('2001:0DB8:0000:0000:0000:0000:0000:0001', 22)).toBe('2001:db8::1');
@@ -144,6 +160,13 @@ describe('matchesHostPatterns', () => {
     expect(
       matchesHostPatterns(['[dev.example.com]:22'], knownHostsName('dev.example.com', 22))
     ).toBe(false);
+  });
+
+  it('matches wildcards without backtracking on a crafted pattern', () => {
+    const crafted = `${'*a'.repeat(40)}*b`;
+    expect(matchesHostPatterns([crafted], 'a'.repeat(60))).toBe(false);
+    expect(matchesHostPatterns([crafted], `${'a'.repeat(60)}b`)).toBe(true);
+    expect(matchesHostPatterns(['d*v.*.com'], 'dev.example.com')).toBe(true);
   });
 
   it('lets a negated pattern exclude a line that would otherwise match', () => {
@@ -339,6 +362,9 @@ describe('createHostKeyVerifier', () => {
     });
 
     expect(verifier.verify(key)).toBe(true);
+    // Nothing is recorded until the handshake proves the server holds the key.
+    expect(store.appended).toEqual([]);
+    verifier.handshakeComplete();
     expect(store.appended).toHaveLength(1);
     expect(store.appended[0]).toEqual({
       path: '/home/u/.ssh/known_hosts',
@@ -355,6 +381,7 @@ describe('createHostKeyVerifier', () => {
     expect(next.verify(hostKey())).toBe(false);
     expect(log.info).toHaveBeenCalledWith('SSH host key: recording first-seen key', {
       host: 'new.example.com:2222',
+      file: '/home/u/.ssh/known_hosts',
       fingerprint: hostKeyFingerprint(key),
     });
   });
@@ -371,6 +398,9 @@ describe('createHostKeyVerifier', () => {
       store,
     });
     expect(verifier.verify(key)).toBe(true);
+    // Nothing is recorded until the handshake proves the server holds the key.
+    expect(store.appended).toEqual([]);
+    verifier.handshakeComplete();
     expect(store.appended).toHaveLength(1);
     // What OpenSSH writes for the same options: the lowercased alias, no port.
     const recorded = store.appended[0]!.line;
@@ -393,17 +423,20 @@ describe('createHostKeyVerifier', () => {
     // The line OpenSSH wrote is "bastion ..."; looking up "[bastion]:2222" would miss it
     // and trust whatever key the server presents.
     const recorded = hostKey();
-    const verifier = createHostKeyVerifier({
-      host: '10.0.0.5',
-      port: 2222,
-      hostKeyAlias: 'Bastion',
-      entries: parseKnownHosts(line(hashedPattern('bastion'), recorded), '/home/u/.ssh/kh'),
-      store: memoryStore(),
-      platform: 'linux',
-    });
-    expect(verifier.verify(recorded)).toBe(true);
+    const entries = parseKnownHosts(line(hashedPattern('bastion'), recorded), '/home/u/.ssh/kh');
+    const connect = () =>
+      createHostKeyVerifier({
+        host: '10.0.0.5',
+        port: 2222,
+        hostKeyAlias: 'Bastion',
+        entries,
+        store: memoryStore(),
+        platform: 'linux',
+      });
+    expect(connect().verify(recorded)).toBe(true);
+    const verifier = connect();
     expect(verifier.verify(hostKey())).toBe(false);
-    expect(verifier.rejection()?.verdict.kind).toBe('changed');
+    expect(verifier.rejection()?.kind).toBe('changed');
     expect(verifier.rejection()?.message.endsWith('ssh-keygen -f /home/u/.ssh/kh -R bastion')).toBe(
       true
     );
@@ -425,7 +458,7 @@ describe('createHostKeyVerifier', () => {
     expect(verifier.verify(presented)).toBe(false);
     expect(store.appended).toEqual([]);
     const rejection = verifier.rejection();
-    expect(rejection?.verdict.kind).toBe('changed');
+    expect(rejection?.kind).toBe('changed');
     expect(rejection?.message).toContain(hostKeyFingerprint(presented));
     expect(rejection?.message).toContain(hostKeyFingerprint(recorded));
     expect(rejection?.message).toContain('/home/u/.ssh/known_hosts:1');
@@ -540,7 +573,7 @@ describe('createHostKeyVerifier', () => {
     expect(verifier.verify(presented)).toBe(false);
     expect(store.appended).toEqual([]);
     const rejection = verifier.rejection();
-    expect(rejection?.verdict.kind).toBe('mismatched-type');
+    expect(rejection?.kind).toBe('mismatched-type');
     expect(rejection?.message).toContain('it presented ssh-rsa');
     expect(rejection?.message).toContain('only records ssh-ed25519');
     expect(
@@ -571,6 +604,7 @@ describe('createHostKeyVerifier', () => {
       store,
     });
     expect(fresh.verify(recorded)).toBe(true);
+    fresh.handshakeComplete();
     expect(store.appended).toHaveLength(1);
     expect(store.appended[0]!.line.startsWith('new.example.com ')).toBe(true);
   });
@@ -584,7 +618,7 @@ describe('createHostKeyVerifier', () => {
       store: memoryStore(),
     });
     expect(verifier.verify(key)).toBe(false);
-    expect(verifier.rejection()?.verdict.kind).toBe('revoked');
+    expect(verifier.rejection()?.kind).toBe('revoked');
   });
 
   it('still connects when recording the new host fails, but says so', async () => {
@@ -600,9 +634,86 @@ describe('createHostKeyVerifier', () => {
       log: log as never,
     });
     expect(verifier.verify(hostKey())).toBe(true);
+    verifier.handshakeComplete();
     // The verifier's handler was attached first, so it has run once this one has.
     await failed.catch(() => {});
     expect(log.warn.mock.calls[0]?.[1]).toMatchObject({ error: 'EROFS: read-only file system' });
+  });
+
+  it('records a first-seen key once, and only after the handshake', () => {
+    const key = hostKey();
+    const store = memoryStore();
+    const verifier = createHostKeyVerifier({
+      host: 'new.example.com',
+      port: 22,
+      entries: [],
+      recordTo: '/home/u/.ssh/known_hosts',
+      store,
+    });
+    // A server that fails the signature check never completes the handshake: nothing is kept.
+    expect(verifier.verify(key)).toBe(true);
+    expect(store.appended).toEqual([]);
+    verifier.handshakeComplete();
+    // Re-keying presents the same key and completes another handshake: no second line.
+    expect(verifier.verify(key)).toBe(true);
+    verifier.handshakeComplete();
+    expect(store.appended).toHaveLength(1);
+  });
+
+  it.each([
+    ['a first-seen', [] as string[]],
+    ['a known', ['known']],
+  ])('pins %s key for the connection, refusing another key on re-key', (_label, lines) => {
+    const key = hostKey();
+    const store = memoryStore();
+    const verifier = createHostKeyVerifier({
+      host: 'dev.example.com',
+      port: 22,
+      entries: lines.length ? parseKnownHosts(line('dev.example.com', key), 'f') : [],
+      recordTo: '/home/u/.ssh/known_hosts',
+      store,
+    });
+    expect(verifier.verify(key)).toBe(true);
+    verifier.handshakeComplete();
+    const other = hostKey();
+    expect(verifier.verify(other)).toBe(false);
+    expect(verifier.rejection()).toMatchObject({
+      kind: 'switched',
+      message: expect.stringContaining(hostKeyFingerprint(other)),
+    });
+    expect(store.appended.length).toBe(lines.length ? 0 : 1);
+  });
+
+  it('refuses a first-seen key whose type cannot be read', () => {
+    const store = memoryStore();
+    const verifier = createHostKeyVerifier({
+      host: 'dev.example.com',
+      port: 22,
+      entries: [],
+      recordTo: '/home/u/.ssh/known_hosts',
+      store,
+    });
+    expect(verifier.verify(Buffer.from('not an ssh key blob'))).toBe(false);
+    verifier.handshakeComplete();
+    expect(store.appended).toEqual([]);
+  });
+
+  it('refuses a first-seen host when no user known_hosts file can record it', () => {
+    // UserKnownHostsFile none: OpenSSH's accept-new refuses too, having nowhere to pin the key.
+    const store = memoryStore();
+    const verifier = createHostKeyVerifier({
+      host: 'dev.example.com',
+      port: 22,
+      entries: [],
+      store,
+    });
+    expect(verifier.verify(hostKey())).toBe(false);
+    verifier.handshakeComplete();
+    expect(store.appended).toEqual([]);
+    expect(verifier.rejection()).toMatchObject({
+      kind: 'unrecordable',
+      message: expect.stringContaining('no UserKnownHostsFile'),
+    });
   });
 });
 
@@ -653,6 +764,43 @@ describe('fileKnownHostsStore', () => {
     expect(await readFile(file, 'utf8')).toBe(
       'a.example.com ssh-ed25519 AAAA\nb.example.com ssh-ed25519 BBBB\n'
     );
+  });
+});
+
+describe('settleKnownHostsFiles', () => {
+  const settle = (user: string[], files: Record<string, string | Error>) =>
+    settleKnownHostsFiles({ user, global: [] }, memoryStore(files)).then((f) => f.user);
+
+  it('keeps a list without spaces in its paths as it is, reading nothing', async () => {
+    const store = memoryStore();
+    const read = vi.spyOn(store, 'read');
+    await expect(
+      settleKnownHostsFiles({ user: ['/a/kh', '/a/kh2'], global: ['/etc/kh'] }, store)
+    ).resolves.toEqual({ user: ['/a/kh', '/a/kh2'], global: ['/etc/kh'] });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('keeps a path with a space when that is the reading naming an existing file', async () => {
+    const path = 'C:\\Users\\Jane Doe\\.ssh\\known_hosts';
+    await expect(settle([path], { [path]: '' })).resolves.toEqual([path]);
+    // Nothing exists yet: no reading hides a file, so the parser's guess stands.
+    await expect(settle([path], { 'C:\\Users\\Jane': new Error('EISDIR') })).resolves.toEqual([
+      path,
+    ]);
+  });
+
+  it('splits off a relative path when the joined guess would hide the real file', async () => {
+    // ssh -G printed "/home/u/.ssh/known_hosts relative_kh": the parser joined the words.
+    await expect(
+      settle(['/home/u/.ssh/known_hosts relative_kh'], { '/home/u/.ssh/known_hosts': '' })
+    ).resolves.toEqual(['/home/u/.ssh/known_hosts', 'relative_kh']);
+  });
+
+  it('refuses when two readings name different existing files', async () => {
+    await expect(settle(['/a b'], { '/a b': '', '/a': '' })).rejects.toMatchObject({
+      kind: 'configuration',
+      message: expect.stringContaining('Cannot tell which SSH known hosts files'),
+    });
   });
 });
 

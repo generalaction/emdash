@@ -5,6 +5,7 @@ import type { Logger } from '@emdash/shared/logger';
 import ssh2, { type BaseAgent, type ConnectConfig } from 'ssh2';
 import type { SshConfig } from '@core/primitives/ssh/api';
 import { sshConfigFromRow } from '@core/primitives/ssh/api';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { SshConnectionRow } from '@core/services/app-db/node/schema';
 import {
   resolveSshConfig as defaultResolveSshConfig,
@@ -22,6 +23,7 @@ import {
   defaultKnownHostsFiles,
   fileKnownHostsStore,
   loadKnownHosts,
+  settleKnownHostsFiles,
   type HostKeyRejection,
   type KnownHostsStore,
 } from './known-hosts';
@@ -36,6 +38,8 @@ export interface SshConnectResult {
   debugLogs: string[];
   /** Why the host key verifier refused the server, once it has; ssh2's own error is generic. */
   hostKeyRejection?: () => HostKeyRejection | undefined;
+  /** Call on each ssh2 `handshake` event: the server has proven it holds its host key. */
+  onHandshake?: () => void;
 }
 
 export type PersistedConnectInput = { kind: 'persisted'; row: SshConnectionRow };
@@ -98,7 +102,17 @@ export async function resolveSshConnectConfig(
   input: SshConnectInput,
   depsOverride: Partial<SshConnectDeps> = {}
 ): Promise<SshConnectResult> {
-  const deps = { ...defaultDeps(), ...depsOverride };
+  const given = { ...defaultDeps(), ...depsOverride };
+  // Agent lookup and known_hosts lookup may both ask ssh config about the same host.
+  const sshConfigs = new Map<string, Promise<ResolvedSshConfig>>();
+  const deps: SshConnectDeps = {
+    ...given,
+    resolveSshConfig: (alias) => {
+      let config = sshConfigs.get(alias);
+      if (!config) sshConfigs.set(alias, (config = given.resolveSshConfig(alias)));
+      return config;
+    },
+  };
   const base = baseConfigForInput(input);
   const alias = base.sshConfigAlias;
   const resolved = alias ? await deps.resolveSshConfig(alias) : undefined;
@@ -135,13 +149,18 @@ export async function resolveSshConnectConfig(
   applyForwardAgent(config, forwardAgent, agentResolved, authResult, deps);
 
   // ssh2 accepts any host key without a verifier. Known hosts come from the files
-  // OpenSSH would consult for this alias (or its defaults), read now because ssh2 calls
-  // the verifier synchronously during key exchange.
-  const knownHostsFiles = defaultKnownHostsFiles(deps.homeDir(), deps.env, resolved);
+  // OpenSSH would consult for this alias, or for a manual host as typed (its `Host`
+  // blocks apply too), read now because ssh2 calls the verifier synchronously during key
+  // exchange.
+  const knownHostsConfig = resolved ?? (await resolveManualKnownHostsConfig(base.host, deps));
+  const knownHostsFiles = await settleKnownHostsFiles(
+    defaultKnownHostsFiles(deps.homeDir(), deps.env, knownHostsConfig),
+    deps.knownHosts
+  );
   const hostKeys = createHostKeyVerifier({
     host,
     port,
-    ...(resolved?.hostKeyAlias ? { hostKeyAlias: resolved.hostKeyAlias } : {}),
+    ...(knownHostsConfig?.hostKeyAlias ? { hostKeyAlias: knownHostsConfig.hostKeyAlias } : {}),
     entries: await loadKnownHosts(
       [...knownHostsFiles.user, ...knownHostsFiles.global],
       deps.knownHosts
@@ -179,7 +198,35 @@ export async function resolveSshConnectConfig(
     debugLogs = transport.debugLogs;
   }
 
-  return { config, cleanup, debugLogs, hostKeyRejection: hostKeys.rejection };
+  return {
+    config,
+    cleanup,
+    debugLogs,
+    hostKeyRejection: hostKeys.rejection,
+    onHandshake: hostKeys.handshakeComplete,
+  };
+}
+
+/**
+ * The ssh config OpenSSH applies to a manual host, for its known_hosts settings only.
+ * Without an OpenSSH client there is no ssh config to apply, so its defaults stand; any
+ * other failure refuses the connection rather than guess which files hold the host's keys.
+ */
+async function resolveManualKnownHostsConfig(
+  host: string,
+  deps: SshConnectDeps
+): Promise<ResolvedSshConfig | undefined> {
+  try {
+    return await deps.resolveSshConfig(host);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw new SshConnectionFailure(
+      'configuration',
+      `Could not read the SSH config for ${host} to find its known_hosts files: ` +
+        (error instanceof Error ? error.message : String(error)),
+      { cause: error }
+    );
+  }
 }
 
 export function createSshConnectConfigResolver(deps: SshConnectDeps) {

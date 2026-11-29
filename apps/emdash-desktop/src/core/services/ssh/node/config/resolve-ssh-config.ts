@@ -47,9 +47,10 @@ export interface ResolveSshConfigOptions {
 }
 
 const SSH_ALIAS_PATTERN = /^[A-Za-z0-9._@%+:/[\]-]+$/;
-// How a path in `ssh -G` output can begin: POSIX root, home, Windows drive or share, or the
-// `__PROGRAMDATA__` placeholder OpenSSH for Windows prints for its system directory.
-const STARTS_PATH = /^(?:[/~]|[A-Za-z]:[\\/]|\\\\|__PROGRAMDATA__)/;
+// How a path in `ssh -G` output can begin: POSIX root, home (`~/`; current OpenSSH prints
+// it expanded), Windows drive or share, or the `__PROGRAMDATA__` placeholder OpenSSH for
+// Windows prints for its system directory.
+const STARTS_PATH = /^(?:\/|~[\\/]|[A-Za-z]:[\\/]|\\\\|__PROGRAMDATA__)/;
 const DEFAULT_SSH_G_TIMEOUT_MS = 10_000;
 const DEFAULT_SSH_G_MAX_BUFFER = 256 * 1024;
 
@@ -174,7 +175,10 @@ export function createExecFileSshConfigRunner(
               return;
             }
             const message = stderr.trim() || error.message;
-            reject(new Error(message));
+            // Keep the code, so a caller can tell a missing ssh (ENOENT) from a failing one.
+            reject(
+              Object.assign(new Error(message), { code: (error as NodeJS.ErrnoException).code })
+            );
             return;
           }
           resolve({ stdout, stderr });
@@ -204,7 +208,6 @@ export async function resolveSshConfig(
       maxBuffer: options.maxBuffer,
     });
   const { stdout } = await runner(trimmedAlias);
-
   return parseSshGOutput(stdout);
 }
 

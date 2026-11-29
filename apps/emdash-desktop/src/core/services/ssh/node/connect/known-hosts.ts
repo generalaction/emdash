@@ -4,7 +4,7 @@
 // changed key is refused.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
-import { isIPv6, SocketAddress } from 'node:net';
+import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { dirname, join } from 'node:path';
 import { quoteArg } from '@emdash/core/primitives/exec/api';
 import type { Logger } from '@emdash/shared/logger';
@@ -33,7 +33,12 @@ export type HostKeyVerdict =
   | { kind: 'revoked'; entry: KnownHostsEntry };
 
 export interface HostKeyRejection {
-  verdict: Extract<HostKeyVerdict, { kind: 'changed' | 'mismatched-type' | 'revoked' }>;
+  /**
+   * Why the key was refused: a verdict against known_hosts, `switched` for a server that
+   * presents another key when re-keying, `unrecordable` for a first-seen host with no
+   * user known_hosts file to pin its key in (`UserKnownHostsFile none`).
+   */
+  kind: 'changed' | 'mismatched-type' | 'revoked' | 'switched' | 'unrecordable';
   message: string;
 }
 
@@ -117,6 +122,76 @@ export function defaultKnownHostsFiles(
   return { user: user.map(expand), global: global.map(expand) };
 }
 
+/** More spaces than this in one known_hosts list is refused rather than searched. */
+const MAX_AMBIGUOUS_SPACES = 10;
+
+/**
+ * Settles where each known_hosts path ends. `ssh -G` prints each list on one line, unquoted,
+ * so `/a b /c` may be one path or several; the parser's guess keeps a space inside a path
+ * when the next word does not start like an absolute path. Every reading of the line is
+ * checked against the filesystem: the readings that name the most existing files win, and
+ * if they disagree on which files those are, the connection is refused. A wrong split can
+ * therefore never hide an existing known_hosts file and make a known host first-seen.
+ */
+export async function settleKnownHostsFiles(
+  files: KnownHostsFiles,
+  store: KnownHostsStore
+): Promise<KnownHostsFiles> {
+  return {
+    user: await settleKnownHostsList(files.user, store),
+    global: await settleKnownHostsList(files.global, store),
+  };
+}
+
+async function settleKnownHostsList(guess: string[], store: KnownHostsStore): Promise<string[]> {
+  const words = guess.join(' ').split(' ');
+  if (words.length === guess.length) return guess;
+  if (words.length - 1 > MAX_AMBIGUOUS_SPACES) {
+    throw ambiguousKnownHosts(guess, 'it has too many spaces to tell the paths apart');
+  }
+  const existing = new Map<string, Promise<boolean>>();
+  const exists = (path: string) => {
+    let found = existing.get(path);
+    if (!found) {
+      found = store.read(path).then(
+        (content) => content !== null,
+        () => false
+      );
+      existing.set(path, found);
+    }
+    return found;
+  };
+  let best: { reading: string[]; found: string[] }[] = [];
+  for (let separators = 0; separators < 2 ** (words.length - 1); separators += 1) {
+    const reading = [words[0]!];
+    for (let index = 1; index < words.length; index += 1) {
+      if (separators & (1 << (index - 1))) reading.push(words[index]!);
+      else reading[reading.length - 1] += ` ${words[index]}`;
+    }
+    if (reading.includes('')) continue;
+    const found: string[] = [];
+    for (const path of reading) if (await exists(path)) found.push(path);
+    if (best.length > 0 && found.length < best[0]!.found.length) continue;
+    if (best.length > 0 && found.length > best[0]!.found.length) best = [];
+    best.push({ reading, found });
+  }
+  const files = best[0]?.found.join('\n');
+  if (best.some((candidate) => candidate.found.join('\n') !== files)) {
+    throw ambiguousKnownHosts(guess, 'more than one reading of it names existing files');
+  }
+  const same = best.find((candidate) => candidate.reading.join('\n') === guess.join('\n'));
+  return (same ?? best[0])?.reading ?? guess;
+}
+
+function ambiguousKnownHosts(guess: string[], reason: string): SshConnectionFailure {
+  return new SshConnectionFailure(
+    'configuration',
+    `Cannot tell which SSH known hosts files "${guess.join(' ')}" names: ssh -G separates ` +
+      `them with spaces, and ${reason}. Use known_hosts paths without spaces in ` +
+      `UserKnownHostsFile and GlobalKnownHostsFile.`
+  );
+}
+
 export function expandHomePath(file: string, home: string): string {
   if (file === '~') return home;
   if (file.startsWith('~/') || file.startsWith('~\\')) return join(home, file.slice(2));
@@ -176,21 +251,37 @@ export function hostKeyFingerprint(key: Buffer): string {
  * replaces host and port alike, so every port shares the alias's keys. Otherwise it is
  * the host name, in brackets with the port unless the port is 22. OpenSSH lowercases
  * either before it matches or hashes, so `Dev.Example.com` finds the hashed line written
- * for `dev.example.com`, and it spells an IPv6 address the shortest way. One difference
- * remains: OpenSSH also expands an IPv4 address typed in a short form (`127.1`), which
- * stays as typed here.
+ * for `dev.example.com`, and it spells an IP address the canonical way: an IPv6 address
+ * the shortest way and without brackets, an IPv4 address typed in a short, octal, hex or
+ * decimal form (`127.1`, `0x7f.1`) as the dotted quad it connects to.
  */
 export function knownHostsName(host: string, port: number, hostKeyAlias?: string): string {
   if (hostKeyAlias) return lowercaseAscii(hostKeyAlias);
-  const name = shortestIPv6(lowercaseAscii(host));
+  const name = canonicalAddress(lowercaseAscii(host));
   return port === 22 ? name : `[${name}]:${port}`;
 }
 
-/** `2001:0db8:0:0:0:0:0:1` as `2001:db8::1`, keeping any `%zone`; other hosts unchanged. */
-function shortestIPv6(host: string): string {
-  const [address = host, ...zone] = host.split('%');
-  if (!isIPv6(address)) return host;
-  return [new SocketAddress({ address, family: 'ipv6' }).address, ...zone].join('%');
+/**
+ * An IP address as OpenSSH records it; other hosts unchanged. IPv6 loses one pair of
+ * brackets and is shortened (`[2001:0db8::0001]` as `2001:db8::1`), keeping any `%zone`.
+ * IPv4 in any form `inet_aton` accepts becomes a dotted quad; the WHATWG URL parser reads
+ * IPv4 exactly that way, so it is used only for names made of digits, dots and hex.
+ */
+function canonicalAddress(host: string): string {
+  const unbracketed = /^\[(.*)\]$/u.exec(host)?.[1] ?? host;
+  const [address = unbracketed, ...zone] = unbracketed.split('%');
+  if (isIPv6(address)) {
+    return [new SocketAddress({ address, family: 'ipv6' }).address, ...zone].join('%');
+  }
+  if (/^[0-9a-fx.]+$/u.test(host) && /\d/u.test(host)) {
+    try {
+      const parsed = new URL(`http://${host}/`).hostname;
+      if (isIPv4(parsed)) return parsed;
+    } catch {
+      // Not an address: keep the name as written.
+    }
+  }
+  return host;
 }
 
 /** Lowercases A-Z and nothing else, as OpenSSH does: `Ä` stays `Ä` in the name it uses. */
@@ -211,8 +302,8 @@ export function matchesHostPatterns(patterns: string[], name: string): boolean {
       continue;
     }
     const negated = pattern.startsWith('!');
-    const glob = globToRegExp(negated ? pattern.slice(1) : pattern);
-    if (!glob?.test(name)) continue;
+    const glob = negated ? pattern.slice(1) : pattern;
+    if (!glob || !matchesGlob(lowercaseAscii(glob), name)) continue;
     if (negated) return false;
     matched = true;
   }
@@ -310,7 +401,7 @@ export interface HostKeyVerifierOptions {
   /** OpenSSH `HostKeyAlias`: looked up and recorded in place of the host and port. */
   hostKeyAlias?: string;
   entries: readonly KnownHostsEntry[];
-  /** Where a first-seen key is recorded; omit to accept without recording. */
+  /** Where a first-seen key is recorded; without one, a first-seen host is refused. */
   recordTo?: string;
   store: KnownHostsStore;
   log?: Logger;
@@ -320,6 +411,12 @@ export interface HostKeyVerifierOptions {
 
 export interface HostKeyVerifier {
   verify: SyncHostVerifier;
+  /**
+   * Call once ssh2 reports the handshake complete. ssh2 calls `verify` before it checks
+   * the server's signature over the exchange, so a first-seen key is only recorded here,
+   * once the server has proven it holds the key.
+   */
+  handshakeComplete(): void;
   /** Set once `verify` refused a key, so the connection error can say why. */
   rejection(): HostKeyRejection | undefined;
   /** Host key algorithms to ask for first, so the server presents a key type on file. */
@@ -328,8 +425,11 @@ export interface HostKeyVerifier {
 
 /**
  * Builds the synchronous ssh2 `hostVerifier`. Entries are loaded up front because ssh2
- * calls the verifier in the middle of key exchange; recording a new host is the only
- * I/O and happens in the background, never blocking or failing the handshake.
+ * calls the verifier in the middle of key exchange. The first key accepted is pinned for
+ * the connection: ssh2 calls the verifier again on every re-key, and the server must
+ * present the same key then, as OpenSSH requires. Recording a first-seen key is the only
+ * I/O; it waits for {@link HostKeyVerifier.handshakeComplete} and runs in the background,
+ * never failing the connection.
  */
 export function createHostKeyVerifier(options: HostKeyVerifierOptions): HostKeyVerifier {
   const { host, port, store, log } = options;
@@ -338,60 +438,92 @@ export function createHostKeyVerifier(options: HostKeyVerifierOptions): HostKeyV
   const forget = (entry: KnownHostsEntry) =>
     forgetHostAdvice(entry.file, name, options.platform ?? process.platform);
   let rejection: HostKeyRejection | undefined;
+  let pinned: Buffer | undefined;
+  let unrecorded: Buffer | undefined;
+  const refuse = (kind: HostKeyRejection['kind'], fingerprint: string, message: string) => {
+    rejection = { kind, message };
+    log?.warn('SSH host key: refused', { host: target, fingerprint, verdict: kind });
+    return false;
+  };
   return {
     algorithms: knownHostKeyAlgorithms(options.entries, name),
     rejection: () => rejection,
+    handshakeComplete: () => {
+      const key = unrecorded;
+      unrecorded = undefined;
+      if (!key || !options.recordTo) return;
+      const file = options.recordTo;
+      log?.info('SSH host key: recording first-seen key', {
+        host: target,
+        file,
+        fingerprint: hostKeyFingerprint(key),
+      });
+      store.append(file, formatKnownHostsLine(name, key)).catch((error: unknown) => {
+        log?.warn('SSH host key: could not record first-seen key', {
+          host: target,
+          file,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    },
     verify: (key) => {
-      const verdict = judgeHostKey(options.entries, name, key);
       const fingerprint = hostKeyFingerprint(key);
+      if (pinned) {
+        if (pinned.equals(key)) return true;
+        return refuse(
+          'switched',
+          fingerprint,
+          `SSH host key for ${target} changed during the connection: it first presented ` +
+            `${hostKeyFingerprint(pinned)}, then ${fingerprint}. Refusing to continue.`
+        );
+      }
+      const verdict = judgeHostKey(options.entries, name, key);
       switch (verdict.kind) {
         case 'known':
+          pinned = Buffer.from(key);
           return true;
-        case 'unknown': {
-          log?.info('SSH host key: recording first-seen key', { host: target, fingerprint });
-          if (options.recordTo) {
-            const file = options.recordTo;
-            store.append(file, formatKnownHostsLine(name, key)).catch((error: unknown) => {
-              log?.warn('SSH host key: could not record first-seen key', {
-                host: target,
-                file,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            });
+        case 'unknown':
+          // Like StrictHostKeyChecking=accept-new: trust a new host only by pinning its key.
+          // A key whose type cannot be read is never trusted.
+          if (!options.recordTo || !hostKeyType(key)) {
+            return refuse(
+              'unrecordable',
+              fingerprint,
+              `SSH host key for ${target} (${hostKeyType(key)} ${fingerprint}) is not in ` +
+                `any known_hosts file, and no UserKnownHostsFile is configured to record it. ` +
+                `Refusing to connect. Add the host's key to a known_hosts file, or set ` +
+                `UserKnownHostsFile in your SSH config.`
+            );
           }
+          pinned = Buffer.from(key);
+          unrecorded = pinned;
           return true;
-        }
         case 'changed':
-          rejection = {
-            verdict,
-            message:
-              `SSH host key for ${target} has changed: it presented ${hostKeyType(key)} ` +
+          return refuse(
+            'changed',
+            fingerprint,
+            `SSH host key for ${target} has changed: it presented ${hostKeyType(key)} ` +
               `${fingerprint}, but ${verdict.entry.file}:${verdict.entry.line} records ` +
               `${hostKeyFingerprint(verdict.entry.key)}. Refusing to connect. If the host ` +
-              `was reinstalled, ${forget(verdict.entry)}`,
-          };
-          break;
+              `was reinstalled, ${forget(verdict.entry)}`
+          );
         case 'mismatched-type':
-          rejection = {
-            verdict,
-            message:
-              `SSH host key for ${target} has changed: it presented ${hostKeyType(key)} ` +
+          return refuse(
+            'mismatched-type',
+            fingerprint,
+            `SSH host key for ${target} has changed: it presented ${hostKeyType(key)} ` +
               `${fingerprint}, but ${verdict.entry.file}:${verdict.entry.line} only ` +
               `records ${verdict.entry.keyType} ${hostKeyFingerprint(verdict.entry.key)}. ` +
-              `Refusing to connect. If the host's keys were replaced, ${forget(verdict.entry)}`,
-          };
-          break;
+              `Refusing to connect. If the host's keys were replaced, ${forget(verdict.entry)}`
+          );
         case 'revoked':
-          rejection = {
-            verdict,
-            message:
-              `SSH host key for ${target} (${fingerprint}) is revoked by ` +
-              `${verdict.entry.file}:${verdict.entry.line}. Refusing to connect.`,
-          };
-          break;
+          return refuse(
+            'revoked',
+            fingerprint,
+            `SSH host key for ${target} (${fingerprint}) is revoked by ` +
+              `${verdict.entry.file}:${verdict.entry.line}. Refusing to connect.`
+          );
       }
-      log?.warn('SSH host key: refused', { host: target, fingerprint, verdict: verdict.kind });
-      return false;
     },
   };
 }
@@ -428,15 +560,33 @@ function matchesHashedPattern(pattern: string, name: string): boolean {
   return digest.length === hash.length && timingSafeEqual(digest, hash);
 }
 
-function globToRegExp(pattern: string): RegExp | undefined {
-  if (!pattern) return undefined;
-  const source = lowercaseAscii(pattern)
-    .split('')
-    .map((char) =>
-      char === '*' ? '.*' : char === '?' ? '.' : char.replace(/[.+^${}()|[\]\\]/gu, '\\$&')
-    )
-    .join('');
-  return new RegExp(`^${source}$`, 'u');
+/**
+ * Whether `text` matches a `*`/`?` wildcard pattern, in linear time: a backtracking regular
+ * expression built from a crafted pattern (`*a*a*a...b`) could hang the main process.
+ */
+function matchesGlob(pattern: string, text: string): boolean {
+  let p = 0;
+  let t = 0;
+  let star = -1;
+  let resume = 0;
+  while (t < text.length) {
+    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === text[t])) {
+      p += 1;
+      t += 1;
+    } else if (p < pattern.length && pattern[p] === '*') {
+      star = p;
+      resume = t;
+      p += 1;
+    } else if (star !== -1) {
+      p = star + 1;
+      resume += 1;
+      t = resume;
+    } else {
+      return false;
+    }
+  }
+  while (pattern[p] === '*') p += 1;
+  return p === pattern.length;
 }
 
 function decodeBase64(value: string): Buffer | undefined {

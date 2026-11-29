@@ -7,6 +7,7 @@ import {
   createHostKeyVerifier,
   fileKnownHostsStore,
   loadKnownHosts,
+  type HostKeyRejection,
   type KnownHostsStore,
 } from './known-hosts';
 
@@ -18,7 +19,7 @@ import {
 
 const hasSshKeygen = spawnSync('ssh-keygen', ['-?'], { stdio: 'ignore' }).error === undefined;
 
-type Verdict = 'known' | 'unknown' | 'changed' | 'mismatched-type' | 'revoked';
+type Verdict = 'known' | 'unknown' | HostKeyRejection['kind'];
 type KeyName = 'A' | 'B' | 'C' | 'D';
 
 interface PublicKey {
@@ -192,7 +193,8 @@ describe.skipIf(!hasSshKeygen)('known_hosts verdicts match ssh-keygen -F', { tim
         store,
       });
       const accepted = verifier.verify(Buffer.from(key.base64, 'base64'));
-      const rejection = verifier.rejection()?.verdict.kind;
+      verifier.handshakeComplete();
+      const rejection = verifier.rejection()?.kind;
       actual[keyName] = accepted ? (appended.length > 0 ? 'unknown' : 'known') : rejection!;
       // A refusal always explains itself; an acceptance never leaves a rejection behind.
       expect(accepted).toBe(rejection === undefined);

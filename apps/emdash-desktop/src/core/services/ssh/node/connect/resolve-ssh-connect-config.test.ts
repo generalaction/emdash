@@ -827,39 +827,43 @@ describe('resolveSshConnectConfig', () => {
         ? `[resolved.internal]:2201 ssh-ed25519 ${key.toString('base64')}\n`
         : null
     );
-    const result = await resolveSshConnectConfig(
-      {
-        kind: 'persisted',
-        row: row({
-          authType: 'password',
-          host: 'resolved.internal',
-          port: 2201,
-          username: 'resolved-user',
-          metadata: { sshConfigAlias: 'work' },
-        }),
-      },
-      deps({
-        knownHosts: { read, append: async () => {} },
-        resolveSshConfig: async () => ({
-          hostname: 'resolved.internal',
-          user: 'resolved-user',
-          port: 2201,
-          identityFile: [],
-          identityAgentDisabled: false,
-          identitiesOnly: false,
-          forwardAgent: false,
-          userKnownHostsFile: ['~/.ssh/custom_hosts'],
-          globalKnownHostsFile: [],
-        }),
-      })
-    );
+    const resolve = () =>
+      resolveSshConnectConfig(
+        {
+          kind: 'persisted',
+          row: row({
+            authType: 'password',
+            host: 'resolved.internal',
+            port: 2201,
+            username: 'resolved-user',
+            metadata: { sshConfigAlias: 'work' },
+          }),
+        },
+        deps({
+          knownHosts: { read, append: async () => {} },
+          resolveSshConfig: async () => ({
+            hostname: 'resolved.internal',
+            user: 'resolved-user',
+            port: 2201,
+            identityFile: [],
+            identityAgentDisabled: false,
+            identitiesOnly: false,
+            forwardAgent: false,
+            userKnownHostsFile: ['~/.ssh/custom_hosts'],
+            globalKnownHostsFile: [],
+          }),
+        })
+      );
+    const result = await resolve();
 
     expect(read.mock.calls.map(([path]) => path)).toEqual(['/home/test/.ssh/custom_hosts']);
     const verify = result.config.hostVerifier as (key: Buffer) => boolean;
     expect(verify(key)).toBe(true);
     expect(result.hostKeyRejection?.()).toBeUndefined();
-    expect(verify(otherKey)).toBe(false);
-    const message = result.hostKeyRejection?.()?.message ?? '';
+    // Each connection gets its own verifier, which pins the first key it accepted.
+    const next = await resolve();
+    expect((next.config.hostVerifier as (key: Buffer) => boolean)(otherKey)).toBe(false);
+    const message = next.hostKeyRejection?.()?.message ?? '';
     expect(message).toContain('resolved.internal:2201 has changed');
     // The recovery command edits the file that holds the stale line, not ssh-keygen's default.
     expect(message).toMatch(
@@ -868,6 +872,66 @@ describe('resolveSshConnectConfig', () => {
     // The server is asked for the key type on file first, as OpenSSH would ask.
     expect(result.config.algorithms).toEqual({
       serverHostKey: { remove: ['ssh-ed25519'], prepend: ['ssh-ed25519'], append: [] },
+    });
+  });
+
+  it('reads the known_hosts files ssh config sets for a manual host', async () => {
+    const read = vi.fn(async (_path: string) => null);
+    const resolveSshConfig = vi.fn(async () => ({
+      hostname: 'dev.example.com',
+      user: 'someone-else',
+      port: 2222,
+      identityFile: [],
+      identityAgentDisabled: false,
+      identitiesOnly: false,
+      forwardAgent: false,
+      userKnownHostsFile: ['/home/test/corp_known_hosts'],
+      globalKnownHostsFile: ['/opt/corp/ssh_known_hosts'],
+    }));
+    const result = await resolveSshConnectConfig(
+      {
+        kind: 'persisted',
+        row: row({ authType: 'password', host: 'dev.example.com', port: 22 }),
+      },
+      deps({ knownHosts: { read, append: async () => {} }, resolveSshConfig })
+    );
+
+    expect(resolveSshConfig).toHaveBeenCalledWith('dev.example.com');
+    expect(read.mock.calls.map(([path]) => path)).toEqual([
+      '/home/test/corp_known_hosts',
+      '/opt/corp/ssh_known_hosts',
+    ]);
+    // Only the known_hosts settings apply; the manual destination stays as entered.
+    expect(result.config).toMatchObject({ host: 'dev.example.com', port: 22 });
+  });
+
+  it('uses the default known_hosts files for a manual host when ssh is not installed', async () => {
+    const read = vi.fn(async (_path: string) => null);
+    await resolveSshConnectConfig(
+      { kind: 'persisted', row: row({ authType: 'password' }) },
+      deps({
+        knownHosts: { read, append: async () => {} },
+        resolveSshConfig: async () => {
+          throw Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' });
+        },
+      })
+    );
+    expect(read.mock.calls.map(([path]) => path)).toContain('/home/test/.ssh/known_hosts');
+  });
+
+  it('refuses a manual host when its ssh config cannot be read', async () => {
+    await expect(
+      resolveSshConnectConfig(
+        { kind: 'persisted', row: row({ authType: 'password' }) },
+        deps({
+          resolveSshConfig: async () => {
+            throw new Error('/home/test/.ssh/config line 3: Bad configuration option');
+          },
+        })
+      )
+    ).rejects.toMatchObject({
+      kind: 'configuration',
+      message: expect.stringContaining('Bad configuration option'),
     });
   });
 

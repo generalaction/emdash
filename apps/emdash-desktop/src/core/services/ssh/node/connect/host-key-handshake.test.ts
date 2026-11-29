@@ -1,5 +1,11 @@
 import { once } from 'node:events';
-import ssh2 from 'ssh2';
+import {
+  connect as connectTcp,
+  createServer,
+  type AddressInfo,
+  type Server as TcpServer,
+} from 'node:net';
+import ssh2, { type Connection } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SshConnectionManager } from '../lifecycle/ssh-connection-manager';
 import { defaultKnownHostsFiles, knownHostsName, type KnownHostsStore } from './known-hosts';
@@ -49,16 +55,22 @@ describe('host key verification over a real handshake', () => {
   afterEach(async () => {
     await manager.disconnectAll();
     for (const server of servers.splice(0)) server.close();
+    for (const proxy of proxies.splice(0)) proxy.close();
     authAttempts.length = 0;
+    serverConnections.length = 0;
   });
 
   /** Every authentication request any test server received. */
   const authAttempts: string[] = [];
+  /** Server side of every accepted connection, newest last. */
+  const serverConnections: Connection[] = [];
+  const proxies: TcpServer[] = [];
 
   /** A server that holds the given host keys (Ed25519 and ECDSA) and lets anyone in. */
   async function startServer(hostKeys = [ed25519.private, ecdsa.private]): Promise<number> {
     const server = new Server({ hostKeys });
     server.on('connection', (client) => {
+      serverConnections.push(client);
       client.on('authentication', (context) => {
         authAttempts.push(context.method);
         context.accept();
@@ -88,7 +100,15 @@ describe('host key verification over a real handshake', () => {
             password: 'secret',
           },
         },
-        { knownHosts, homeDir: () => HOME, env: {} }
+        {
+          knownHosts,
+          homeDir: () => HOME,
+          env: {},
+          // No OpenSSH client: the default known_hosts files apply.
+          resolveSshConfig: async () => {
+            throw Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' });
+          },
+        }
       )
     );
   }
@@ -161,5 +181,88 @@ describe('host key verification over a real handshake', () => {
       message: expect.stringContaining('is revoked by'),
     });
     expect(authAttempts).toEqual([]);
+  });
+
+  /**
+   * A man in the middle: relays to `port`, but swaps the server's Ed25519 public key in the
+   * key exchange reply for `impostor`, a key it presents without holding its private half.
+   * The client's host key verifier sees the impostor; the signature check after it fails.
+   */
+  async function startKeySwappingProxy(
+    port: number,
+    impostor: string
+  ): Promise<{
+    port: number;
+    swapped: () => boolean;
+  }> {
+    const blob = (publicKey: string) => {
+      const parsed = utils.parseKey(publicKey);
+      if (parsed instanceof Error) throw parsed;
+      return Buffer.from(parsed.getPublicSSH());
+    };
+    const real = blob(ed25519.public);
+    const fake = blob(impostor);
+    let swapped = false;
+    const proxy = createServer((downstream) => {
+      const upstream = connectTcp(port, '127.0.0.1');
+      downstream.pipe(upstream);
+      upstream.on('data', (chunk: Buffer) => {
+        const at = swapped ? -1 : chunk.indexOf(real);
+        if (at !== -1) {
+          fake.copy(chunk, at);
+          swapped = true;
+        }
+        downstream.write(chunk);
+      });
+      upstream.on('error', () => downstream.destroy());
+      downstream.on('error', () => upstream.destroy());
+      upstream.on('close', () => downstream.destroy());
+    });
+    proxies.push(proxy);
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    return { port: (proxy.address() as AddressInfo).port, swapped: () => swapped };
+  }
+
+  it('records nothing when the key exchange fails after the verifier accepted a key', async () => {
+    const port = await startServer([ed25519.private]);
+    const impostor = generateEd25519();
+    const proxy = await startKeySwappingProxy(port, impostor.public);
+    const knownHosts = memoryKnownHosts();
+
+    await expect(connect('ssh-1', proxy.port, knownHosts)).rejects.toThrow(/signature/i);
+    expect(proxy.swapped()).toBe(true);
+    expect(knownHosts.content()).toBe('');
+    expect(authAttempts).toEqual([]);
+  });
+
+  it('refuses a server that presents another key when re-keying, and records only once', async () => {
+    const port = await startServer([ed25519.private]);
+    const knownHosts = memoryKnownHosts();
+    await expect(connect('ssh-1', port, knownHosts)).resolves.toBeDefined();
+    const recorded = `${knownHostsName('127.0.0.1', port)} ${ed25519.public}\n`;
+    expect(knownHosts.content()).toBe(recorded);
+
+    // Re-keying with the same key passes and records nothing more.
+    const server = serverConnections.at(-1)!;
+    await new Promise<void>((resolve) => server.rekey(resolve));
+    expect(manager.getConnectionState('ssh-1')).toBe('connected');
+    expect(knownHosts.content()).toBe(recorded);
+
+    // Now the server swaps its host key (ssh2 shares the key table with the connection).
+    const failed = new Promise<unknown>((resolve) =>
+      manager.on('connection-event', (event: { type: string; error?: unknown }) => {
+        if (event.type === 'error') resolve(event.error);
+      })
+    );
+    const hostKeys = (server as unknown as { _protocol: { _hostKeys: Record<string, unknown> } })
+      ._protocol._hostKeys;
+    hostKeys['ssh-ed25519'] = utils.parseKey(generateEd25519().private);
+    server.rekey();
+    await expect(failed).resolves.toMatchObject({
+      kind: 'host-key',
+      message: expect.stringContaining('changed during the connection'),
+    });
+    expect(knownHosts.content()).toBe(recorded);
   });
 });

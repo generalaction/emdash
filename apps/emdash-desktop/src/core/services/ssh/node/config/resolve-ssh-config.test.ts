@@ -120,6 +120,12 @@ globalknownhostsfile none
 });
 
 describe('resolveSshConfig', () => {
+  it('keeps the error code when ssh cannot be started', async () => {
+    await expect(
+      resolveSshConfig('corp-dev', { sshPath: '/nonexistent/emdash-test/ssh' })
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('rejects aliases that could be interpreted as ssh options', async () => {
     await expect(resolveSshConfig('-F/tmp/config')).rejects.toThrow('Invalid SSH config alias');
     await expect(resolveSshConfig('--')).rejects.toThrow('Invalid SSH config alias');
