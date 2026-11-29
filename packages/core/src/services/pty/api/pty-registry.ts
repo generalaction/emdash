@@ -6,6 +6,14 @@ export interface PtyRegistryOptions {
   onSessionChanged?: (key: string, session: PtySession | null) => void;
 }
 
+/** A create superseded by a newer create for its key, or disposed, while it was spawning. */
+export class PtyCreateCancelledError extends Error {
+  constructor(readonly key: string) {
+    super(`PTY session '${key}' was replaced or disposed while it was starting`);
+    this.name = 'PtyCreateCancelledError';
+  }
+}
+
 export class PtyRegistry {
   private readonly sessions = new Map<string, PtySession>();
   /** Key -> claim of the newest create still spawning for it. */
@@ -43,7 +51,7 @@ export class PtyRegistry {
       // Superseded by a newer create, or disposed while spawning: the process never
       // becomes a session and never touches the key's entry.
       proc.kill();
-      throw new Error(`PTY session '${key}' was replaced or disposed while it was starting`);
+      throw new PtyCreateCancelledError(key);
     }
     this.claims.delete(key);
     options.onProcess?.(proc);

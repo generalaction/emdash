@@ -13,6 +13,7 @@ import {
 import {
   buildTerminalEnv,
   logLocalPtySpawnWarnings,
+  PtyCreateCancelledError,
   PtyRegistry,
   resolveLocalPtySpawn,
   type PtySpawner,
@@ -215,6 +216,21 @@ export class ScriptsRuntime {
         }
       );
     } catch (error) {
+      if (error instanceof PtyCreateCancelledError) {
+        // A newer start of this script claimed the run key while this one was spawning; that
+        // run is the one left running, and this one never started. It is not a failure.
+        const now = this.now();
+        return ok({
+          runId,
+          script: input.script,
+          provenance: input.provenance,
+          status: 'cancelled',
+          startedAt: now,
+          finishedAt: now,
+          outputTail: '',
+          message: 'Replaced by a newer run',
+        });
+      }
       return err({
         type: 'spawn-failed',
         message: error instanceof Error ? error.message : String(error),
