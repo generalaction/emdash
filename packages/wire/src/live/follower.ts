@@ -149,12 +149,15 @@ export class LiveFollower<T> {
     this.heldDuringResync.push(update);
   }
 
-  /** Replays held updates on a fresh seed; a gap or generation change triggers another resync. */
-  private replayHeldUpdates(): void {
-    const held = this.heldDuringResync;
-    this.heldDuringResync = [];
-    for (const update of held) {
-      if (this.needsResync) return;
+  /**
+   * Replays held updates on a fresh seed, in arrival order, until none remain. The loop is still
+   * running while this drains, so an update delivered re-entrantly (from an `onApplied` or change
+   * callback) is held on the same queue and drained here too. A gap or generation change stops
+   * the drain; the remaining updates stay held for the next seed.
+   */
+  private drainHeldUpdates(): void {
+    while (this.heldDuringResync.length > 0 && !this.needsResync && !this.disposed) {
+      const update = this.heldDuringResync.shift() as LiveUpdate;
       // Already folded into the snapshot.
       if (update.generation === this.generation && update.sequence <= this.sequence) continue;
       this.applyNow(update);
@@ -247,13 +250,14 @@ export class LiveFollower<T> {
   }
 
   private async runResyncLoop(): Promise<void> {
-    while (this.needsResync && !this.disposed) {
+    // Fresh only once no resync is needed and no held update is left unapplied.
+    while ((this.needsResync || this.heldDuringResync.length > 0) && !this.disposed) {
       this.needsResync = false;
       try {
         const snapshot = await this.refetchSnapshot();
         if (this.disposed) return;
         this.seed(snapshot);
-        this.replayHeldUpdates();
+        this.drainHeldUpdates();
         this.resyncAttempt = 0;
       } catch (error) {
         if (this.disposed) return;
