@@ -445,6 +445,25 @@ describe('createSessionLifecycle', () => {
       expect(steps).toEqual([]);
     });
 
+    it('still evicts on request after an idle-cause evict aborted', async () => {
+      const clock = createManualClock(0);
+      const harness = makeHarness();
+      const steps: string[] = [];
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness, {
+          evictSteps: [{ name: 'record', run: (key) => void steps.push(key) }],
+        }),
+        clock,
+        idlePolicy: { kind: 'idle-after', outputMs: 1_000 },
+      });
+      harness.judgments.set('s1', { running: true, busy: true });
+
+      await lifecycle.evict('s1', { cause: 'idle' });
+      await lifecycle.evict('s1', { cause: 'user' });
+
+      expect(steps).toEqual(['s1']);
+    });
+
     it('proceeds with an idle-cause evict when the session is still idle', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
