@@ -53,9 +53,35 @@ const HEADER_POSITION = String.raw`\b(?=(?:${CREDENTIAL_HEADER_FAMILY})[ \t]*:)(
  * Every token begins with a distinct character class, so matching stays linear. `group` names the
  * quote-level capture, which must be unique within one pattern.
  */
+/**
+ * A double-quoted segment, opened by a quote with `group` capturing the backslashes before it (none
+ * in raw text, one once serialized, three twice serialized). At that escape level each raw
+ * backslash is written as `\k<group>\\`, so a raw run of b backslashes before a quote appears as
+ * b·(k + 1) + k backslashes. The quote is escaped when b is odd (`username="a\"b"`) and closes the
+ * segment when b is even; both cases are consumed exactly, as are other escapes. A line break,
+ * raw or serialized, is never consumed. Every alternative starts differently or fails within one
+ * backslash run, so matching stays linear.
+ */
+function quotedSegment(group: string, stopChars = '', openGuard = ''): string {
+  const slash = String.raw`\k<${group}>\\`;
+  return String.raw`(?<${group}>\\*)"${openGuard}(?:[^"\\\r\n${stopChars}]|\\+[^\\"nr\r\n${stopChars}]|(?:${slash}${slash})*${slash}\k<${group}>"|(?:${slash}${slash})+(?=\k<${group}>"))*\k<${group}>"`;
+}
+
+/**
+ * What can follow a quote that closes a JSON string, at any serialization level: `}`, `]`, `:`, the
+ * end of input, or a comma and then another JSON value; whitespace may come first, raw or serialized.
+ * This is the whole JSON grammar after a string, so a quote not followed by it is never a JSON
+ * string end, while a Digest list's `", response=…` is not mistaken for one.
+ */
+const JSON_STRING_END = String.raw`(?:\s|\\+[nrt])*(?:,(?:\s|\\+[nrt])*(?:\\*"|[-\d{[]|true\b|false\b|null\b)|[}\]:]|$)`;
+
 function credentialHeaderValue(stopChars = '', group = 'q'): string {
-  const quotedSegment = String.raw`(?<${group}>\\*)"(?![,}\]:]|$)(?:[^"\\\r\n${stopChars}]|\\+[^\\"nr\r\n${stopChars}])*\k<${group}>"`;
-  return String.raw`(?:[^\r\n\\"${stopChars}]+|\\+[^\\"nr\r\n${stopChars}]|${quotedSegment})+`;
+  const segment = quotedSegment(group, stopChars, `(?!${JSON_STRING_END})`);
+  // A quote that opens no complete segment, such as the unbalanced quote in `"Basic abc`, is part
+  // of the value; one that may end a JSON string, or that is followed by a blank or line break
+  // (a closing quote around the header), is not.
+  const loneQuote = String.raw`\\*"(?!${JSON_STRING_END}|\s|\\+[nrt])`;
+  return String.raw`(?:[^\r\n\\"${stopChars}]+|\\+[^\\"nr\r\n${stopChars}]|${segment}|${loneQuote})+`;
 }
 
 /** A line break, raw or as serialized by JSON.stringify at any depth. */
@@ -66,7 +92,7 @@ const BLANK = String.raw`(?:[ \t]|\\+t)`;
 
 /** One auth parameter: `name=token` or `name="quoted"`, at any escape level. */
 function authParam(group: string): string {
-  return String.raw`[\w-]+[ \t]*=[ \t]*(?:(?<${group}>\\*)"(?:[^"\\\r\n]|\\+[^\\"nr\r\n])*\k<${group}>"|[^\s,"\\]+)`;
+  return String.raw`[\w-]+[ \t]*=[ \t]*(?:${quotedSegment(group)}|[^\s,"\\]+)`;
 }
 
 /**

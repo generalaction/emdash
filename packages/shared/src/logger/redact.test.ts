@@ -192,6 +192,50 @@ describe('credential headers', () => {
     expect(JSON.parse(redactAll(JSON.stringify({ msg: stderr })))).toEqual({ msg: expected });
   });
 
+  it.each([
+    [
+      'an escaped quote',
+      String.raw`Authorization: Digest username="a\"b", response="FAKE_RESPONSE"`,
+    ],
+    [
+      'an escaped backslash before the closing quote',
+      String.raw`Authorization: Digest username="a\\", response="FAKE_RESPONSE"`,
+    ],
+    [
+      'an escaped backslash and an escaped quote',
+      String.raw`Authorization: Digest username="a\\\"b", response="FAKE_RESPONSE"`,
+    ],
+    ['an unbalanced quote', 'Authorization: "Basic FAKE_RESPONSE'],
+    [
+      'an unbalanced quote ending in an escaped quote',
+      String.raw`Authorization: Digest username="a\", response=FAKE_RESPONSE`,
+    ],
+  ])('redacts a Digest value with %s, raw and serialized', (_case, header) => {
+    expect(redactSecrets(header)).toBe('Authorization: [REDACTED]');
+    let line = JSON.stringify({ msg: `${header}\nnext line stays` });
+    let expected: unknown = { msg: 'Authorization: [REDACTED]\nnext line stays' };
+    for (let level = 1; level <= 2; level += 1) {
+      const redacted = redactAll(line);
+      expect(redacted).not.toContain('FAKE_RESPONSE');
+      expect(JSON.parse(redacted)).toEqual(expected);
+      expected = { msg: JSON.stringify(expected) };
+      line = JSON.stringify({ msg: line });
+    }
+  });
+
+  it('redacts a folded parameter whose quoted value contains an escaped quote', () => {
+    const folded =
+      String.raw`Proxy-Authorization: Digest username="x",` +
+      '\n' +
+      String.raw`  realm="r\"q", response="FAKE_FOLDED"`;
+    expect(redactSecrets(`${folded}\nnext`)).toBe(
+      'Proxy-Authorization: [REDACTED]\n  [REDACTED]\nnext'
+    );
+    expect(JSON.parse(redactAll(JSON.stringify({ msg: `${folded}\nnext` })))).toEqual({
+      msg: 'Proxy-Authorization: [REDACTED]\n  [REDACTED]\nnext',
+    });
+  });
+
   it('ends a single-quoted header at its closing quote', () => {
     expect(
       redactAll('curl -H \'Authorization: Digest response="abc"\' https://api.example.invalid/x')
@@ -576,6 +620,11 @@ describe('redaction time on adversarial input', () => {
     ['a folded comma followed by spaces and text', ' ', 'Authorization: x\n  a=b,', 'x y'],
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
+    ['repeated escaped quotes in a header value', '\\"', 'Authorization: Digest a="'],
+    ['repeated backslash runs before quotes', '\\\\\\"x', 'Authorization: Digest a="'],
+    ['repeated unbalanced quotes', '"a', 'Authorization: '],
+    ['quotes followed by blanks', '"    ', 'Authorization: '],
+    ['repeated quoted parameters with escapes', 'a="b\\"c", ', 'Authorization: Digest '],
     ['a long run of tabs', '\t'],
     ['spaces after a line prefix', ' ', 'remote:', 'x'],
     ['spaces after a quote', ' ', '"', 'X-Foo-Token'],
