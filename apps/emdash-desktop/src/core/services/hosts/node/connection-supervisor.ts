@@ -109,6 +109,9 @@ export type HostConnectionSupervisorOptions = {
   };
 };
 
+/** A capped retry delay is drawn uniformly from [cap * (1 - this), cap]. */
+const CAPPED_RETRY_JITTER = 0.2;
+
 /** Per-sample debug lines are rate-limited to one per this interval unless the verdict changes. */
 const SAMPLE_LOG_INTERVAL_MS = 5_000;
 
@@ -955,14 +958,16 @@ export class HostConnectionSupervisor {
         const scheduled = this.retrySchedule.delayFor(attempt - 1);
         const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
         const early = outageMs < (this.options.earlyOutageWindowMs ?? 120_000);
+        const cap = Math.min(
+          linkAlive ? (this.options.liveLinkRetryCapMs ?? 10_000) : Infinity,
+          early ? (this.options.earlyOutageRetryCapMs ?? 10_000) : Infinity
+        );
+        // A capped delay keeps its own jitter below the cap, so Hosts that lose access together
+        // do not all retry in lockstep at exactly the cap.
         const delay =
-          scheduled === undefined
-            ? undefined
-            : Math.min(
-                scheduled,
-                linkAlive ? (this.options.liveLinkRetryCapMs ?? 10_000) : Infinity,
-                early ? (this.options.earlyOutageRetryCapMs ?? 10_000) : Infinity
-              );
+          scheduled === undefined || scheduled <= cap
+            ? scheduled
+            : Math.floor(cap * (1 - CAPPED_RETRY_JITTER * (this.options.random ?? Math.random)()));
         if (delay === undefined) {
           this.runtimePolicy = { kind: 'paused', reason: 'failed', issue };
           this.publish({ kind: 'paused', reason: 'failed', issue });

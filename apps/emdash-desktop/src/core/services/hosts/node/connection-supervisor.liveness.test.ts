@@ -346,9 +346,57 @@ describe('Host connection liveness budgets', () => {
     const late = gaps.filter(({ after }) => after > 130_000);
     expect(early.length).toBeGreaterThanOrEqual(10);
     expect(Math.max(...early.map(({ gap }) => gap))).toBeLessThanOrEqual(10_000);
-    // After two minutes the schedule grows again (20 s, then 30 s steps).
-    expect(Math.min(...late.map(({ gap }) => gap))).toBeGreaterThanOrEqual(20_000);
+    // After two minutes the schedule is exactly what it would be without the cap: by then the
+    // attempt count is past the 20 s step, so every delay is the repeating 30 s step (this
+    // driver's jitter source always returns 0.5, the midpoint).
+    expect(late.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(late.map(({ gap }) => gap))).toEqual(new Set([30_000]));
     expect(warnMessagesWithin()).toEqual(['Host connection lost']);
+  });
+
+  it('keeps capped retry delays jittered, never above 10 s', async () => {
+    // Hosts that lose access together must not retry in lockstep at exactly the cap.
+    const jitterPeer = createFaultPeer();
+    let draw = 0;
+    const jittered = createSupervisorDriver(jitterPeer, {
+      logger,
+      random: () => [0.05, 0.35, 0.65, 0.95][draw++ % 4]!,
+      ssh: {
+        connected: () => sshConnected,
+        establish: async () => {
+          sshAttempts.push(performance.now());
+          if (sshDown) throw new Error('Network unreachable');
+          sshConnected = true;
+        },
+        reset,
+        probe: async () => {
+          if (sshProbeFails) throw new Error('SSH path is blackholed');
+        },
+      },
+    });
+    try {
+      await jittered.connect();
+      sshAttempts.length = 0;
+      jitterPeer.current.dropRequests = true;
+      sshProbeFails = true;
+      sshDown = true;
+      jitterPeer.setOffline(true);
+      await vi.advanceTimersByTimeAsync(170_000);
+      const gaps = sshAttempts.slice(1).map((at, index) => at - sshAttempts[index]!);
+      // The first four schedule steps (0.5-5 s) are below the cap; every later one is capped.
+      const capped = gaps.slice(4);
+      expect(capped.length).toBeGreaterThanOrEqual(8);
+      for (const gap of capped) {
+        expect(gap).toBeGreaterThanOrEqual(8_000);
+        expect(gap).toBeLessThanOrEqual(10_000);
+      }
+      expect(new Set(capped).size).toBeGreaterThanOrEqual(3);
+    } finally {
+      const disposing = jittered.dispose();
+      await jitterPeer.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      await disposing;
+    }
   });
 
   it('keeps early wake-ups working during the capped backoff', async () => {
