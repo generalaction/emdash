@@ -100,6 +100,54 @@ describe('GitRepository', () => {
     }
   );
 
+  it('force-updates only a hidden PR ref and leaves local tags and branches alone', async () => {
+    const { repo, repository, cleanup } = await makeRepository();
+    const remoteRepo = await makeRepo();
+    try {
+      const base = (await git(remoteRepo, ['rev-parse', 'main'])).trim();
+      const commitOff = async (message: string) => {
+        await git(remoteRepo, ['checkout', '-q', '--detach', base]);
+        await git(remoteRepo, ['commit', '-q', '--allow-empty', '-m', message]);
+        const oid = (await git(remoteRepo, ['rev-parse', 'HEAD'])).trim();
+        await git(remoteRepo, ['checkout', '-q', 'main']);
+        return oid;
+      };
+      // The PR head's branch is named `main`, like the branch checked out locally.
+      const firstHead = await commitOff('pr head');
+      await git(remoteRepo, ['update-ref', 'refs/pull/42/head', firstHead]);
+      await git(remoteRepo, ['tag', 'v1', base]);
+      await git(remoteRepo, ['tag', 'pr-only', firstHead]);
+      await git(repo, ['remote', 'add', 'origin', remoteRepo]);
+      await git(repo, ['config', 'remote.origin.tagOpt', '--tags']);
+      await git(repo, ['fetch', '-q', 'origin', 'main']);
+      await git(repo, ['tag', '-d', 'pr-only']);
+      const localRefs = async () =>
+        git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags']);
+      const before = await localRefs();
+      const options = { refspec: '+refs/pull/42/head:refs/emdash/pr/42/head', noTags: true };
+      await expect(repository.fetch('origin', {}, options)).resolves.toMatchObject({
+        success: true,
+      });
+      expect((await git(repo, ['rev-parse', 'refs/emdash/pr/42/head'])).trim()).toBe(firstHead);
+
+      // The remote moves a tag and force-pushes the PR head.
+      await git(remoteRepo, ['tag', '-f', 'v1', firstHead]);
+      const secondHead = await commitOff('pr head, rewritten');
+      await git(remoteRepo, ['update-ref', 'refs/pull/42/head', secondHead]);
+
+      await expect(repository.fetch('origin', {}, options)).resolves.toEqual({
+        success: true,
+        data: undefined,
+      });
+      expect((await git(repo, ['rev-parse', 'refs/emdash/pr/42/head'])).trim()).toBe(secondHead);
+      expect(await localRefs()).toBe(before);
+      expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('main');
+    } finally {
+      await cleanup();
+      await rm(remoteRepo, { recursive: true, force: true });
+    }
+  });
+
   it('fetches tracking refs without writing FETCH_HEAD or spawning auto-maintenance', async () => {
     const { repo, repository, cleanup } = await makeRepository();
     const remoteRepo = await makeRepo();

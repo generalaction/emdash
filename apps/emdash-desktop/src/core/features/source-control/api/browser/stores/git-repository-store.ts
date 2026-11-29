@@ -377,7 +377,10 @@ export class GitRepositoryStore {
     return branch ? toBranchRef(branch) : undefined;
   }
 
-  async fetchRemote(credentialAccount?: ProviderAccountRef) {
+  async fetchRemote(
+    credentialAccount?: ProviderAccountRef,
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
+  ) {
     const baseRemote = this.baseRemote;
     if (baseRemote === null) {
       return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
@@ -387,6 +390,9 @@ export class GitRepositoryStore {
       ...repositorySelector(this.projectId),
       remote: baseRemote.name,
       credentialAccount,
+      refspec: options.refspec,
+      force: options.force,
+      noTags: options.noTags,
     });
   }
 

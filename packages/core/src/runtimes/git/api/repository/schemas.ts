@@ -32,6 +32,8 @@ export const fetchJobInputSchema = repositorySelectorSchema.extend({
   remote: safeGitRevisionSchema.optional(),
   refspec: safeGitRevisionSchema.optional(),
   force: z.boolean().optional(),
+  /** Pass --no-tags: fetch only the refspec, without following or creating tags. */
+  noTags: z.boolean().optional(),
   credentials: gitOperationCredentialsSchema.optional(),
 });
 export type FetchJobInput = z.infer<typeof fetchJobInputSchema>;
