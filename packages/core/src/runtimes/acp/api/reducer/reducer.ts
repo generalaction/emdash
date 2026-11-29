@@ -298,14 +298,15 @@ function subagentOutcome(stopReason: string | null | undefined): SubagentOutcome
 function patchSubagent(
   item: TranscriptSubagent,
   event: SubagentSessionEvent,
-  at: number
+  at: number,
+  replaying = false
 ): TranscriptSubagent {
   let next = item;
   const set = <K extends keyof TranscriptSubagent>(key: K, value: TranscriptSubagent[K]) => {
     if (next[key] === value) return;
     next = { ...next, [key]: value };
   };
-  const clear = (key: 'title' | 'description' | 'outcome' | 'endedAt') => {
+  const clear = (key: 'title' | 'description' | 'outcome' | 'endedAt' | 'replayed') => {
     if (!(key in next)) return;
     const { [key]: _removed, ...rest } = next;
     next = rest as TranscriptSubagent;
@@ -328,8 +329,12 @@ function patchSubagent(
       else clear('outcome');
       if (item.state !== 'idle' || next.endedAt === undefined) set('endedAt', at);
     } else if (state === 'running' || state === 'requires_action') {
-      // A later run of a reusable child: its time counts from this run, not the first one.
-      if (next.endedAt !== undefined) set('startedAt', at);
+      // A later run of a reusable child: its time counts from this run, not the first one,
+      // and a live run has real times even when the child was first seen in a replay.
+      if (next.endedAt !== undefined) {
+        set('startedAt', at);
+        if (!replaying) clear('replayed');
+      }
       clear('outcome');
       clear('endedAt');
     }
@@ -374,7 +379,7 @@ function upsertSubagent(
     );
     if (idx < 0) continue;
     const item = turn.items[idx] as TranscriptSubagent;
-    const next = patchSubagent(item, event, at);
+    const next = patchSubagent(item, event, at, replaying);
     if (next === item) return t;
     return replaceTurn(t, { ...turn, items: turn.items.map((it, j) => (j === idx ? next : it)) });
   }

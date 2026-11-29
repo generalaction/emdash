@@ -102,6 +102,24 @@ describe('the subagent row in the parent transcript', () => {
     ).toHaveLength(1);
   });
 
+  it('shows the time of a live run of a child first seen in a replay', () => {
+    const parser = new AcpTranscriptParser({ conversationId: 'conv' });
+    parser.beginReplay(0);
+    parser.pushEvent(announce('child', { state: 'running' }), 1);
+    parser.pushEvent(announce('child', { state: 'idle', stopReason: 'end_turn' }), 2);
+    parser.endReplay(3);
+    const row = () =>
+      parser.history
+        .concat(parser.activeTurn ? [parser.activeTurn] : [])
+        .flatMap((turn) => turn.items)
+        .find((item) => item.kind === 'subagent-session');
+    expect(row()).toMatchObject({ replayed: true });
+
+    parser.pushEvent(announce('child', { state: 'running' }), 50);
+    expect(row()).toMatchObject({ state: 'running', startedAt: 50 });
+    expect(row()).not.toHaveProperty('replayed');
+  });
+
   it('keeps the last outcome through a later unknown state', () => {
     const parser = new AcpTranscriptParser({ conversationId: 'conv' });
     parser.pushEvent(announce('child', { state: 'idle', stopReason: 'cancelled' }), 1);
