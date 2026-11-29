@@ -76,21 +76,30 @@ interface ChildSessionRoute {
    */
   claim: { token: number; mark: number } | null;
   /**
-   * The parent call behind the child's current run: the launch, or the call that resumed it.
-   * Null while the current run is not linked yet.
+   * The parent call behind the child's current run (a `callKey`): the launch, or the call that
+   * resumed it. Null while the current run is not linked yet.
    */
   runCallId: string | null;
 }
 
-/** Per conversation on one process owner: numbered parent calls and the latest Stop mark. */
+/**
+ * Per conversation on one process owner: numbered calls and the latest Stop mark. Calls of the
+ * root session and of its subagents share one order, so a Stop covers a call whichever session
+ * made it, including one that launches a nested subagent.
+ */
 interface ConversationCalls {
-  /** Parent tool call id → its order among the calls the parent reported. Bounded. */
+  /** `callKey` → its order among the calls the conversation's sessions reported. Bounded. */
   readonly numbers: Map<string, number>;
   next: number;
   /** The highest call number covered by a Stop; -1 before the first Stop. */
   stopMark: number;
-  /** Child session id → the call whose launch result named it, for a later announcement. Bounded. */
+  /** Child session id → the call (`callKey`) whose launch result named it. Bounded. */
   readonly launchByChild: Map<string, string>;
+}
+
+/** A tool call by the session that made it: ids are only unique per session. */
+function callKey(sessionId: string, toolCallId: string): string {
+  return JSON.stringify([sessionId, toolCallId]);
 }
 
 const CANCELLED_PERMISSION: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } };
@@ -148,7 +157,7 @@ export class SessionRouter implements InboundRouter {
     }
     const conversationId = resolved.conversationId;
     this.bindAnnouncedChild(processOwner, params, conversationId, connection);
-    this.recordParentCall(processOwner, conversationId, connection, event);
+    this.recordCall(processOwner, conversationId, params.sessionId, connection, event);
     this.target.onSessionUpdate(conversationId, connection, params, event);
   }
 
@@ -345,10 +354,12 @@ export class SessionRouter implements InboundRouter {
       update.senderSessionId === route.parentSessionId &&
       update.messageId
     ) {
-      this.linkRun(processOwner, childSessionId, route, update.messageId, connection);
+      const call = callKey(route.parentSessionId, update.messageId);
+      this.linkRun(processOwner, childSessionId, route, call, connection);
     }
-    // A child announces its own children on its session.
+    // A child announces its own children on its session, and its calls may launch them.
     this.bindAnnouncedChild(processOwner, params, route.conversationId, connection);
+    this.recordCall(processOwner, route.conversationId, childSessionId, connection, event);
     this.target.onChildSessionUpdate(
       route.conversationId,
       childSessionId,
@@ -491,34 +502,36 @@ export class SessionRouter implements InboundRouter {
   }
 
   /**
-   * Numbers each tool call the parent reports, in order. A launch result that names the
-   * child it started (`agentId`) ties that child to its launching call when the parent's
-   * first message to the child has not done so.
+   * Numbers each tool call a session of the conversation reports, in order. A launch result
+   * that names the child it started (`agentId`) ties that child to its launching call when
+   * the parent's first message to the child has not done so.
    */
-  private recordParentCall(
+  private recordCall(
     processOwner: string,
     conversationId: string,
+    sessionId: string,
     connection: AcpConnectionContext,
     event: NormalizedEvent
   ): void {
     if (!isToolEvent(event)) return;
     const calls = this.conversationCalls(processOwner, conversationId);
-    if (!calls.numbers.has(event.toolCallId)) {
-      calls.numbers.set(event.toolCallId, calls.next++);
+    const call = callKey(sessionId, event.toolCallId);
+    if (!calls.numbers.has(call)) {
+      calls.numbers.set(call, calls.next++);
       if (calls.numbers.size > CALL_NUMBER_LIMIT) {
         const oldest = calls.numbers.keys().next().value;
         if (oldest !== undefined) calls.numbers.delete(oldest);
       }
     }
     if (event.kind !== 'subagent' || !event.agentId) return;
-    calls.launchByChild.set(event.agentId, event.toolCallId);
+    calls.launchByChild.set(event.agentId, call);
     if (calls.launchByChild.size > LAUNCH_RESULT_LIMIT) {
       const oldest = calls.launchByChild.keys().next().value;
       if (oldest !== undefined) calls.launchByChild.delete(oldest);
     }
     const route = this.childRoutes.get(processOwner)?.get(event.agentId);
     if (route?.conversationId !== conversationId || route.runCallId !== null) return;
-    this.linkRun(processOwner, event.agentId, route, event.toolCallId, connection);
+    this.linkRun(processOwner, event.agentId, route, call, connection);
   }
 
   private conversationCalls(processOwner: string, conversationId: string): ConversationCalls {

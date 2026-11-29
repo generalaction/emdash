@@ -184,6 +184,41 @@ describe('SessionRouter', () => {
         ]);
       });
 
+      it.each([
+        ['cancels', 'before', 1],
+        ['spares', 'after', 0],
+      ] as const)(
+        '%s a nested child announced after Stop whose launch call came %s it',
+        (_label, when, cancels) => {
+          const { target, router, connection } = launched();
+          const spawn = () =>
+            router.onSessionUpdate(
+              connection,
+              notification('child', 'tool_call'),
+              tool('spawn', null)
+            );
+          if (when === 'before') spawn();
+          expect(ids(router.requestStop(owner, 'conversation-a'))).toEqual(['child']);
+          if (when === 'after') spawn();
+
+          router.onSessionUpdate(connection, announcement('child', 'grandchild'), event('nested'));
+          router.onSessionUpdate(
+            connection,
+            message('grandchild', 'spawn', 'child'),
+            event('link')
+          );
+
+          expect(target.onChildStopDue).toHaveBeenCalledTimes(cancels);
+          if (cancels) {
+            expect(target.onChildStopDue).toHaveBeenCalledWith(
+              'conversation-a',
+              connection,
+              expect.objectContaining({ childSessionId: 'grandchild' })
+            );
+          }
+        }
+      );
+
       it('treats an unknown state as no activity, so a later Stop never claims the child', async () => {
         const { target, router, connection } = launched();
         target.onPermissionRequest.mockResolvedValue({
