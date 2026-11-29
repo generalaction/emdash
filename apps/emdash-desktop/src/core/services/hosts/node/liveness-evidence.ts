@@ -11,7 +11,7 @@ export type LivenessBudgets = {
 };
 
 export const DEFAULT_LIVENESS_BUDGETS: LivenessBudgets = {
-  silenceBudgetMs: 20_000,
+  silenceBudgetMs: 30_000,
   unansweredBudgetMs: 60_000,
 };
 

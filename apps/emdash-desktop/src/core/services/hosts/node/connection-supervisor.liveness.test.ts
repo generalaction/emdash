@@ -9,7 +9,7 @@ import {
 } from './testing/connection-supervisor-fixture';
 
 // Issue #3452: how much silence and how much unanswered traffic a Host channel tolerates.
-// Defaults: 15 s health interval, 5 s sample deadline, 20 s silence, 60 s unanswered.
+// Defaults: 15 s health interval, 5 s sample deadline, 30 s silence, 60 s unanswered.
 
 describe('Host connection liveness budgets', () => {
   let peer: ReturnType<typeof createFaultPeer>;
@@ -83,7 +83,7 @@ describe('Host connection liveness budgets', () => {
     };
   }
 
-  it.each([4, 8, 12])('stays ready through a %i s total stall', async (seconds) => {
+  it.each([4, 8, 12, 20])('stays ready through a %i s total stall', async (seconds) => {
     // Stall both directions right as a health sample is sent.
     await vi.advanceTimersByTimeAsync(14_999);
     peer.current.dropRequests = true;
@@ -105,12 +105,12 @@ describe('Host connection liveness budgets', () => {
     { sshAlive: true, resets: 0 },
     { sshAlive: false, resets: 1 },
   ])(
-    'detaches a channel silent for 20 s and resets SSH only when its probe fails (SSH alive: $sshAlive)',
+    'detaches a channel silent for 30 s and resets SSH only when its probe fails (SSH alive: $sshAlive)',
     async ({ sshAlive, resets }) => {
       peer.current.dropRequests = true;
       sshProbeFails = !sshAlive;
-      // The sample sent at 15 s has been silent for 20 s at 35 s.
-      await vi.advanceTimersByTimeAsync(34_999);
+      // The sample sent at 15 s has been silent for 30 s at 45 s.
+      await vi.advanceTimersByTimeAsync(44_999);
       expect(driver.state.kind).toBe('ready');
       expect(reset).not.toHaveBeenCalled();
       sshProbeFails = !sshAlive;
@@ -164,9 +164,9 @@ describe('Host connection liveness budgets', () => {
     await vi.advanceTimersByTimeAsync(14_000);
     expect(driver.state.kind).toBe('ready');
     peer.current.dropReplies = true;
-    // Sample at 15 s, silent from 15 s: still ready at 34 s although nothing arrived after the
-    // last answer near 0 s (counting from it would have detached at 20 s).
-    await vi.advanceTimersByTimeAsync(20_000);
+    // Sample at 15 s, silent from 15 s: still ready at 44 s although nothing arrived after the
+    // last answer near 0 s (counting from it would have detached at 30 s).
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(peer.channels[0]?.closed).toBe(false);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(peer.channels[0]?.closed).toBe(true);
@@ -177,7 +177,7 @@ describe('Host connection liveness budgets', () => {
       logger.info.mockClear();
       peer.current.dropRequests = true;
       sshProbeFails = true;
-      await vi.advanceTimersByTimeAsync(35_001);
+      await vi.advanceTimersByTimeAsync(45_001);
       sshProbeFails = false;
       await vi.advanceTimersByTimeAsync(1_000);
 
@@ -190,7 +190,7 @@ describe('Host connection liveness budgets', () => {
       expect(logger.info.mock.calls[1]?.[1]).toMatchObject({
         reason: 'silence',
         resetSsh: true,
-        silentForMs: 20_000,
+        silentForMs: 30_000,
       });
       expect(logger.info.mock.calls[2]?.[1]).toMatchObject({
         reason: 'silence',
@@ -201,7 +201,7 @@ describe('Host connection liveness budgets', () => {
         attempts: 1,
         episodeMs: expect.any(Number),
       });
-      // Back-to-back samples during the 20 s of doubt: debug lines stay rate-limited.
+      // Back-to-back samples during the 30 s of doubt: debug lines stay rate-limited.
       expect(logger.debug.mock.calls.length).toBeLessThanOrEqual(8);
     });
 

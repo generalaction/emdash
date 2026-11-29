@@ -103,8 +103,8 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       peer.current.dropRequests = true;
       peer.setOffline(true);
 
-      // The next health sample is sent at 15 s; its silence reaches the 20 s budget at 35 s.
-      await vi.advanceTimersByTimeAsync(34_000);
+      // The next health sample is sent at 15 s; its silence reaches the 30 s budget at 45 s.
+      await vi.advanceTimersByTimeAsync(44_000);
       expect(host.state.kind).toBe('ready');
       await vi.advanceTimersByTimeAsync(1_001);
 
@@ -144,7 +144,7 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       host.revalidate('focus');
 
       // One missed five-second deadline is a sample, not a verdict (#3452).
-      await vi.advanceTimersByTimeAsync(19_999);
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(host.state.kind).toBe('ready');
       await vi.advanceTimersByTimeAsync(2);
       expect(host.state.kind).not.toBe('ready');
@@ -187,7 +187,7 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
         peer.setOffline(true);
 
         host.revalidate(cause);
-        await vi.advanceTimersByTimeAsync(20_001);
+        await vi.advanceTimersByTimeAsync(30_001);
 
         expect(host.state.kind).not.toBe('ready');
       });

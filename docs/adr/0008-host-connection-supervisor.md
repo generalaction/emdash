@@ -137,8 +137,11 @@ unanswered. Each physical Wire channel keeps two clocks: when bytes last arrived
 of the current unanswered streak (the first request sent after the most recent answer; any
 `result` is an answer). The supervisor applies two budgets to that evidence (issue #3452):
 
-- **Silence (20 s):** no inbound byte while a request awaits an answer. The link is dead: detach
-  the Wire channel, and replace SSH as well only if the bounded SSH probe also fails.
+- **Silence (30 s):** no inbound byte while a request awaits an answer. The link is dead: detach
+  the Wire channel, and replace SSH as well only if the bounded SSH probe also fails. TCP's
+  exponential retransmission backoff stretches a total link drop of S seconds to up to about 2S
+  of silence after the link returns, so 30 s tolerates drops of about 15 s; a detach is costly
+  (in-flight input is rejected and the reconnect burst follows).
 - **Unanswered (60 s):** bytes keep arriving but no request has been answered. SSH is
   demonstrably alive and the daemon is wedged: detach and re-initialize Wire only. Neither SSH
   nor the daemon is restarted.
