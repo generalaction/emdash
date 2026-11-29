@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { abortReason, throwIfAborted } from './abortable-wait';
-import { systemClock, waitWithSignal } from './clock';
+import { monotonicClock, systemClock, waitWithSignal } from './clock';
 
 describe('systemClock', () => {
   it('cancels scheduled callbacks through timer handles', async () => {
@@ -46,5 +46,23 @@ describe('systemClock', () => {
     const pending = waitWithSignal(new Promise<never>(() => {}), abort.signal, 'wait cancelled');
     abort.abort();
     await expect(pending).rejects.toThrow('This operation was aborted');
+  });
+});
+
+describe('monotonicClock', () => {
+  it('measures elapsed time that a backward or forward wall-clock step does not change', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    try {
+      const startedAt = monotonicClock.now();
+      vi.advanceTimersByTime(10_000);
+      vi.setSystemTime(Date.now() - 3_600_000);
+      vi.advanceTimersByTime(10_000);
+      vi.setSystemTime(Date.now() + 7_200_000);
+      vi.advanceTimersByTime(10_000);
+
+      expect(monotonicClock.now() - startedAt).toBe(30_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -45,6 +45,21 @@ export const systemClock: Clock = {
   },
 };
 
+/**
+ * `systemClock` with a monotonic `now()` (`performance.now()`): system clock corrections never
+ * move it, so durations and deadlines measured with it hold however the wall clock is stepped. Its
+ * values are not timestamps; compare them only with each other. Whether it advances while the
+ * machine is asleep is platform-defined (it does not on Linux and macOS), so callers that must
+ * discount sleep should exclude it explicitly. Timers are the same as `systemClock`'s.
+ */
+export const monotonicClock: Clock = {
+  now: () => performance.now(),
+  schedule: (delayMs, callback, options) => systemClock.schedule(delayMs, callback, options),
+  sleep(delayMs, options = {}) {
+    return sleepWithClock(monotonicClock, delayMs, options);
+  },
+};
+
 export function normalizeDelay(delayMs: number): number {
   if (!Number.isFinite(delayMs)) return MAX_TIMER_DELAY_MS;
   return Math.min(MAX_TIMER_DELAY_MS, Math.max(0, Math.floor(delayMs)));
