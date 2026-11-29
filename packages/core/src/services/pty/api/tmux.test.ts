@@ -54,6 +54,38 @@ describe('tmux session naming', () => {
   });
 });
 
+describe('tmux session label sanitising', () => {
+  // Names must not change across releases: existing sessions are found again by name.
+  it.each([
+    ['my-repo', 'my-repo'],
+    ['__a__', 'a'],
+    ['-_-', 'session'],
+    ['_a_b_', 'a_b'],
+    ['Feature/Login Flow', 'feature-login-flow'],
+    ['emdash.worktree:1', 'emdash-worktree-1'],
+    ['...', 'session'],
+    ['\ufb01x', 'fix'],
+    ['\uff21\uff22', 'ab'],
+    ['a__-__b', 'a__-__b'],
+    ['', 'session'],
+    [`${'-'.repeat(20)}a${'_'.repeat(20)}`, 'a'],
+    // NFKC plus en-US lowercasing turns İ into i and a combining dot, which becomes `-`.
+    ['\u0130stanbul', 'i-stanbul'],
+    ['émoji 😀 ok', 'émoji-ok'],
+    ['x'.repeat(100), 'x'.repeat(37)],
+  ])('names label %j as %j', (label, sanitized) => {
+    expect(makeTmuxSessionName('project:task:terminal', label)).toBe(`${sanitized}-e61f67c2e9`);
+  });
+
+  it('sanitises long dash and underscore runs in linear time', () => {
+    for (const label of [`a${'_'.repeat(100_000)}a`, `a${'-_'.repeat(50_000)}a`]) {
+      const start = performance.now();
+      expect(makeTmuxSessionName('project:task:terminal', label)).toMatch(/^a[-_]+-[a-f0-9]{10}$/u);
+      expect(performance.now() - start).toBeLessThan(250);
+    }
+  });
+});
+
 describe('resolveTmuxSession', () => {
   it('prefers metadata so a renamed session remains attachable', async () => {
     const identity = 'project:task:terminal';
