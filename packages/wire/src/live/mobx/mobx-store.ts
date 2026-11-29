@@ -1,4 +1,12 @@
-import { isObservableArray, isObservableObject, observable, remove, runInAction, set } from 'mobx';
+import {
+  isObservableArray,
+  isObservableObject,
+  observable,
+  remove,
+  runInAction,
+  set,
+  untracked,
+} from 'mobx';
 import type { StateStore } from '../../live/replica/store';
 import type { Patch } from '../../live/state/immer-setup';
 import {
@@ -6,6 +14,7 @@ import {
   asContainer,
   assertPatchShape,
   defineOwn,
+  isPlainContainer,
   leafArrayIndex,
   readOwnChild,
 } from '../../live/state/patch-safety';
@@ -44,9 +53,11 @@ export function createImmutableMobxStore<T>(): StateStore<T> {
 
 /**
  * Keeps an observable tree for property-level MobX tracking and applies patches to it in place,
- * with the same own-property semantics and refusals as `applyPatchesSafely`. MobX actions do not
- * roll back, so each write records its inverse; if a patch is refused partway through a batch,
- * the earlier writes are undone inside the same action and observers see no change.
+ * with the same own-property semantics and refusals as `applyPatchesSafely`. MobX reports every
+ * write at once (`observe` callbacks run synchronously, reactions are queued), and actions do not
+ * roll back, so a batch is validated read-only against the tree first, simulating earlier patches
+ * of the batch on a small overlay. Only a batch that validates is applied; a refused batch never
+ * touches an observable.
  */
 export function createReactiveMobxStore<T>(): StateStore<T> {
   let ready = false;
@@ -62,16 +73,9 @@ export function createReactiveMobxStore<T>(): StateStore<T> {
     apply(patches) {
       if (!ready) throw new Error('StateStore has not been seeded');
       assertPatchShape(patches);
+      untracked(() => validateBatch(value.get(), patches));
       runInAction(() => {
-        const undo: Array<() => void> = [];
-        try {
-          for (let index = 0; index < patches.length; index += 1) {
-            applyObservablePatch(value, patches[index]!, index, undo);
-          }
-        } catch (error) {
-          for (let step = undo.length - 1; step >= 0; step -= 1) undo[step]!();
-          throw error;
-        }
+        for (const patch of patches) applyObservablePatch(value, patch);
       });
       return value.get() as T;
     },
@@ -91,14 +95,84 @@ export function createReactiveMobxStore<T>(): StateStore<T> {
 
 type Root = { get(): unknown; set(value: unknown): void };
 
-function applyObservablePatch(root: Root, patch: Patch, index: number, undo: Array<() => void>) {
+/**
+ * Throws `UnsafePatchError` if any patch of the batch cannot be applied, without writing
+ * anything. Later patches are checked against the effect of earlier ones: object keys an earlier
+ * patch set or removed, and arrays it spliced, are tracked on an overlay keyed by the container.
+ */
+function validateBatch(root: unknown, patches: readonly Patch[]): void {
+  const keys = new Map<object, Map<string, { value: unknown } | undefined>>();
+  const arrays = new Map<object, unknown[]>();
+  let currentRoot = root;
+
+  const read = (node: unknown, patch: Patch, depth: number, index: number): unknown => {
+    const container = asContainer(node, patch, depth, index);
+    const segment = patch.path[depth]!;
+    if (Array.isArray(container)) {
+      return readOwnChild(arrays.get(container) ?? container, segment, patch, depth, index);
+    }
+    const overlay = keys.get(container);
+    const key = String(segment);
+    if (overlay?.has(key)) {
+      const entry = overlay.get(key);
+      if (entry) return entry.value;
+      // Removed earlier in the batch: same refusal as a key the data never had.
+      return readOwnChild({}, segment, patch, depth, index);
+    }
+    return readOwnChild(container, segment, patch, depth, index);
+  };
+
+  for (let index = 0; index < patches.length; index += 1) {
+    const patch = patches[index]!;
+    // The last patch's effect is never read, so it needs no overlay entry.
+    const record = index < patches.length - 1;
+    if (patch.path.length === 0) {
+      currentRoot = patch.value;
+      continue;
+    }
+    const last = patch.path.length - 1;
+    let node = currentRoot;
+    for (let depth = 0; depth < last; depth += 1) node = read(node, patch, depth, index);
+    const parent = asContainer(node, patch, last, index);
+    const segment = patch.path[last]!;
+
+    if (Array.isArray(parent)) {
+      const current = arrays.get(parent) ?? parent;
+      const position = leafArrayIndex(current, segment, patch, index);
+      if (!record) continue;
+      const next = arrays.get(parent) ?? parent.slice();
+      if (patch.op === 'remove') next.splice(position, 1);
+      else if (patch.op === 'add') next.splice(position, 0, patch.value);
+      else next[position] = patch.value;
+      arrays.set(parent, next);
+      continue;
+    }
+
+    if (!record) continue;
+    const key = String(segment);
+    let overlay = keys.get(parent);
+    if (!overlay) {
+      overlay = new Map();
+      keys.set(parent, overlay);
+    }
+    if (patch.op === 'remove') {
+      const present = overlay.has(key)
+        ? overlay.get(key) !== undefined
+        : Object.hasOwn(parent, key);
+      if (present) overlay.set(key, undefined);
+    } else {
+      overlay.set(key, { value: patch.value });
+    }
+  }
+}
+
+/** Applies a patch that `validateBatch` accepted, with the same own-property semantics. */
+function applyObservablePatch(root: Root, patch: Patch): void {
   if (patch.path.length === 0) {
-    const previous = root.get();
     root.set(toObservableData(patch.value));
-    undo.push(() => root.set(previous));
     return;
   }
-
+  const index = 0;
   let node: unknown = root.get();
   for (let depth = 0; depth < patch.path.length - 1; depth += 1) {
     node = readOwnChild(
@@ -115,34 +189,19 @@ function applyObservablePatch(root: Root, patch: Patch, index: number, undo: Arr
 
   if (Array.isArray(parent)) {
     const position = leafArrayIndex(parent, segment, patch, index);
-    if (patch.op === 'remove') {
-      const [removed] = parent.splice(position, 1);
-      undo.push(() => parent.splice(position, 0, removed));
-    } else if (patch.op === 'add') {
-      parent.splice(position, 0, toObservableData(patch.value));
-      undo.push(() => parent.splice(position, 1));
-    } else {
-      const previous = parent[position];
-      parent[position] = toObservableData(patch.value);
-      undo.push(() => {
-        parent[position] = previous;
-      });
-    }
+    if (patch.op === 'remove') parent.splice(position, 1);
+    else if (patch.op === 'add') parent.splice(position, 0, toObservableData(patch.value));
+    else parent[position] = toObservableData(patch.value);
     return;
   }
 
   const key = String(segment);
-  const had = Object.hasOwn(parent, key);
-  const previous = had ? parent[key] : undefined;
   if (patch.op === 'remove') {
-    if (!had) return;
-    removeOwn(parent, key);
-    undo.push(() => setOwn(parent, key, previous));
+    if (Object.hasOwn(parent, key)) removeOwn(parent, key);
     return;
   }
   // `set` defines an own observable property; it never assigns through the prototype chain.
   setOwn(parent, key, toObservableData(patch.value));
-  undo.push(() => (had ? setOwn(parent, key, previous) : removeOwn(parent, key)));
 }
 
 function setOwn(target: Record<string, unknown>, key: string, next: unknown): void {
@@ -162,6 +221,8 @@ function toObservableData<T>(data: T): T {
 
 function toPlainData(node: unknown): unknown {
   if (!isObject(node)) return node;
+  // Dates, maps, typed arrays and other non-plain values are returned as they are, as `toJS` does.
+  if (!isObservableObject(node) && !isObservableArray(node) && !isPlainContainer(node)) return node;
   if (Array.isArray(node) || isObservableArray(node)) {
     const array = node as unknown[];
     const out = new Array<unknown>(array.length);

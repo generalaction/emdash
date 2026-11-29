@@ -1,6 +1,6 @@
-import { comparer, reaction, toJS } from 'mobx';
+import { autorun, comparer, observe as observeChanges, reaction, Reaction, toJS } from 'mobx';
 import { afterEach, describe, expect, it } from 'vitest';
-import { produceWithPatches } from '../state/immer-setup';
+import { produceWithPatches, type Patch } from '../state/immer-setup';
 import { UnsafePatchError } from '../state/patch-safety';
 import { createMobxLogStore } from './mobx-log-store';
 import { createImmutableMobxStore, createReactiveMobxStore } from './mobx-store';
@@ -267,14 +267,35 @@ describe('createReactiveMobxStore observers', () => {
     snapshot.dispose();
   });
 
-  it('rolls a refused batch back inside the action, so observers see nothing', () => {
+  it('refuses a batch before touching anything: no autorun, reaction, Reaction or observe fires', () => {
     const store = seeded();
-    const snapshot = observe(store, (s) => ({
-      count: s.count,
-      keys: Object.keys(s.tasks),
-      list: [...s.list],
-    }));
-    const taskA = store.current().tasks.a;
+    const state = store.current();
+    const taskA = state.tasks.a;
+    let autoruns = 0;
+    const disposeAutorun = autorun(() => {
+      void state.count;
+      void Object.keys(state.tasks).length;
+      void state.list.length;
+      autoruns += 1;
+    });
+    const reactions: unknown[] = [];
+    const disposeReaction = reaction(
+      () => state.count,
+      (count) => reactions.push(count)
+    );
+    let invalidations = 0;
+    const tracker = new Reaction('observer', () => {
+      invalidations += 1;
+    });
+    tracker.track(() => {
+      void state.count;
+      void state.tasks.a?.title;
+      void state.list[0];
+    });
+    const observed: unknown[] = [];
+    const disposeObserve = observeChanges(state, (change) => observed.push(change));
+    const disposeListObserve = observeChanges(state.list, (change) => observed.push(change));
+
     expect(() =>
       store.apply([
         { op: 'replace', path: ['count'], value: 1 },
@@ -284,11 +305,64 @@ describe('createReactiveMobxStore observers', () => {
         { op: 'add', path: ['missing', 'x'], value: 1 },
       ])
     ).toThrow(UnsafePatchError);
-    expect(snapshot.seen).toEqual([]);
+
+    expect(autoruns).toBe(1);
+    expect(reactions).toEqual([]);
+    expect(invalidations).toBe(0);
+    expect(observed).toEqual([]);
     expect(store.serialize()).toEqual(seed());
-    // The original observable is restored, not a copy.
     expect(store.current().tasks.a).toBe(taskA);
-    snapshot.dispose();
+    disposeAutorun();
+    disposeReaction();
+    tracker.dispose();
+    disposeObserve();
+    disposeListObserve();
+  });
+
+  it('validates later patches against the effect of earlier ones in the same batch', () => {
+    const store = seeded();
+    // Through a key and an array element created earlier in the batch: accepted.
+    store.apply([
+      { op: 'add', path: ['tasks', 'b'], value: { title: 'B' } },
+      { op: 'replace', path: ['tasks', 'b', 'title'], value: 'B2' },
+      { op: 'add', path: ['list', 0], value: 'first' },
+      { op: 'replace', path: ['list', 2], value: 'Y' },
+      { op: 'add', path: ['list', 3], value: 'end' },
+    ]);
+    expect(store.serialize()).toEqual({
+      tasks: { a: { title: 'A' }, b: { title: 'B2' } },
+      list: ['first', 'x', 'Y', 'end'],
+      count: 0,
+    });
+    // Through a key removed earlier in the batch, or past an array shortened earlier: refused,
+    // and nothing applied.
+    for (const batch of [
+      [
+        { op: 'remove', path: ['tasks', 'a'] },
+        { op: 'replace', path: ['tasks', 'a', 'title'], value: 'gone' },
+      ],
+      [
+        { op: 'remove', path: ['list', 3] },
+        { op: 'replace', path: ['list', 3], value: 'past the end' },
+      ],
+      [
+        { op: 'replace', path: [], value: { tasks: {}, list: [], count: 9 } },
+        { op: 'replace', path: ['tasks', 'b', 'title'], value: 'old root' },
+      ],
+    ] as Patch[][]) {
+      const before = store.serialize();
+      expect(() => store.apply(batch)).toThrow(UnsafePatchError);
+      expect(store.serialize()).toEqual(before);
+    }
+  });
+
+  it('serializes non-plain values as they are, as toJS does', () => {
+    const store = createReactiveMobxStore<Record<string, unknown>>();
+    const when = new Date(5);
+    store.reset({ when, bytes: new Uint8Array([1, 2]) });
+    const out = store.serialize();
+    expect(out.when).toBeInstanceOf(Date);
+    expect(out.bytes).toBeInstanceOf(Uint8Array);
   });
 });
 
