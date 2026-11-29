@@ -352,6 +352,78 @@ describe('stale frames outlive other attachment changes', () => {
 });
 
 describe('replaced pending attachments', () => {
+  it.each(['replaced', 'detached'] as const)(
+    'cancels a same-id duplicate waiting for an attachment that is %s',
+    async (action) => {
+      const pair = transportPair();
+      const releases: string[] = [];
+      const source = {
+        snapshot: async () => ({}),
+        subscribe: async () => () => {},
+      };
+      const pendingReady = deferred<typeof source>();
+      let leaseNumber = 0;
+      const controller = {
+        call: async () => 'ok',
+        acquireLive: () => {
+          leaseNumber += 1;
+          if (leaseNumber === 1) {
+            return {
+              ready: () => pendingReady.promise,
+              release: async () => {
+                releases.push('A1');
+              },
+            };
+          }
+          return {
+            ready: async () => source,
+            release: async () => {
+              releases.push('A2');
+            },
+          };
+        },
+      } as unknown as Controller;
+      const stop = serve(pair.server, controller);
+
+      try {
+        pair.client.post({ kind: 'attach', id: 'A1', topic });
+        await vi.waitFor(() => expect(leaseNumber).toBe(1));
+        pair.client.post({ kind: 'attach', id: 'A1', topic });
+
+        if (action === 'replaced') {
+          pair.client.post({ kind: 'attach', id: 'A2', topic });
+          await vi.waitFor(() => expect(leaseNumber).toBe(2));
+        } else {
+          pair.client.post({ kind: 'detach', topic, attachId: 'A1' });
+        }
+
+        pendingReady.resolve(source);
+        await vi.waitFor(() =>
+          expect(pair.serverToClient.sent).toContainEqual(
+            expect.objectContaining({ kind: 'result', id: 'A1', ok: false, code: 'CANCELLED' })
+          )
+        );
+        expect(pair.serverToClient.sent).not.toContainEqual(
+          expect.objectContaining({ kind: 'result', id: 'A1', ok: true })
+        );
+
+        if (action === 'replaced') {
+          await vi.waitFor(() =>
+            expect(pair.serverToClient.sent).toContainEqual(
+              expect.objectContaining({ kind: 'result', id: 'A2', ok: true })
+            )
+          );
+          pair.client.post({ kind: 'detach', topic, attachId: 'A2' });
+          await vi.waitFor(() => expect(releases).toEqual(['A1', 'A2']));
+        } else {
+          await vi.waitFor(() => expect(releases).toEqual(['A1']));
+        }
+      } finally {
+        stop();
+      }
+    }
+  );
+
   it('aborts and rejects an attachment whose lease is still becoming ready', async () => {
     const pair = transportPair();
     const subscriptions: Subscription[] = [];
@@ -690,6 +762,7 @@ describe('topic attachment compatibility', () => {
         expect.objectContaining({ kind: 'detach', topic, attachId: expect.any(String) })
       );
       expect(clientFrames.every((frame) => isWireMessage(frame))).toBe(true);
+      expect(isWireMessage({ kind: 'detach', topic, attachId: 1 })).toBe(false);
       expect(isWireMessage({ kind: 'detach', topic, attachId: null })).toBe(false);
     } finally {
       connection.dispose();
