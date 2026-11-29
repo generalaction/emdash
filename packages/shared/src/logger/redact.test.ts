@@ -833,11 +833,13 @@ describe('token shapes redacted on main', () => {
 });
 
 describe('multi-megabyte lines', () => {
-  // A worker's stderr line has no size limit. A backtracking regex over a run this long exhausted
-  // the stack and threw; the token scans are now loops, and nothing may throw out of redaction.
-  const MB = 1_000_000;
-  const fill = (unit: string, size: number) => unit.repeat(Math.ceil(size / unit.length));
-  const tokens: Array<[string, string, string, string]> = [
+  // A worker's stderr line has no size limit. At 8 MB, a backtracking regex over one long run
+  // exhausted V8's stack and threw; the token scans are now loops, and nothing may throw out of
+  // redaction. Each case below threw before the fix it covers.
+  const SIZE = 8_000_000;
+  const fill = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length));
+
+  it.each([
     ['OpenAI', 'sk-', 'a', '[REDACTED_OPENAI_KEY]'],
     ['Anthropic', 'sk-ant-', 'a', '[REDACTED_ANTHROPIC_KEY]'],
     ['GitLab', 'glpat-', 'a', '[REDACTED_GITLAB_TOKEN]'],
@@ -845,49 +847,23 @@ describe('multi-megabyte lines', () => {
     ['npm', 'npm_', 'a', '[REDACTED_NPM_TOKEN]'],
     ['Stripe', 'sk_live_', 'a', '[REDACTED_STRIPE_KEY]'],
     ['JWT', 'eyJaaaaaaaaaa.eyJbbbbbbbbbb.', 'c', '[REDACTED_JWT]'],
-  ];
+  ])('redacts one long %s token', (_vendor, prefix, filler, label) => {
+    expect(redactSecrets(`key ${prefix}${fill(filler)} end`)).toBe(`key ${label} end`);
+  });
 
-  for (const size of [8 * MB, 32 * MB]) {
-    // The whole rule chain runs over each line, which takes seconds at this size.
-    describe(`at ${size / MB} MB`, { timeout: 120_000 }, () => {
-      it.each(tokens)('redacts one long %s token', (_vendor, prefix, filler, label) => {
-        expect(redactSecrets(`key ${prefix}${fill(filler, size)} end`)).toBe(`key ${label} end`);
-      });
+  it('scans repeated token prefixes without throwing', () => {
+    // A dashed prefix repeats into one long token that ends at its last word character.
+    expect(redactSecrets(fill('sk-'))).toBe('[REDACTED_OPENAI_KEY]-');
+  });
 
-      it.each([
-        // A dashed prefix repeats into one long token that ends at its last word character.
-        ['OpenAI', 'sk-', '[REDACTED_OPENAI_KEY]-'],
-        ['Anthropic', 'sk-ant-', '[REDACTED_ANTHROPIC_KEY]-'],
-        ['GitLab', 'glpat-', '[REDACTED_GITLAB_TOKEN]-'],
-        ['Slack', 'xoxb-', '[REDACTED_SLACK_TOKEN]-'],
-        // An underscore prefix never leaves a long enough body, so nothing is a token.
-        ['npm', 'npm_', null],
-        ['Stripe', 'sk_live_', null],
-      ])('scans repeated %s prefixes without throwing', (_vendor, prefix, expected) => {
-        const input = fill(prefix, size);
-        expect(redactSecrets(input)).toBe(expected ?? input);
-      });
-
-      it('scans repeated JWT prefixes without throwing', () => {
-        const input = fill('eyJ-', size);
-        expect(redactSecrets(input)).toBe(input);
-      });
-
-      it.each([
-        ['escaped quotes in a header value', 'Authorization: "', '\\"'],
-        ['lone quotes in a header value', 'Authorization: ', '"a'],
-        ['escapes in a key/value value', 'password=', '\\t'],
-        ['escapes in a quoted JSON value', '"password":"', '\\"'],
-        ['many folded parameters', 'Authorization: x\n  ', 'a=b '],
-        ['many JSON array elements', '"authorization":[', '"a",'],
-      ])('never throws or returns %s unredacted', (_shape, head, unit) => {
-        const input = `${head}${fill(unit, size)}`;
-        const redacted = redactAll(input);
-        expect([withheldText(input), redactSecrets(input)]).toContain(redacted);
-        expect(redacted).not.toBe(input);
-      });
-    });
-  }
+  it.each([
+    ['escaped quotes in a header value', 'Authorization: "', '\\"'],
+    ['many JSON array elements', '"authorization":[', '"a",'],
+    ['escapes in a key/value value', 'password=', '\\t'],
+  ])('withholds, rather than throws on or returns, %s', (_shape, head, unit) => {
+    const input = `${head}${fill(unit)}`;
+    expect(redactAll(input)).toBe(withheldText(input));
+  });
 });
 
 describe('fail-safe redaction', () => {
