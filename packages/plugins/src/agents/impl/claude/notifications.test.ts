@@ -59,7 +59,10 @@ describe('Claude background notifications', () => {
   it.each(['pending', 'in_progress', 'completed', 'failed'])(
     'preserves known subagent status %s',
     (status) => {
-      const text = `<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id><status>${status}</status><summary>Agent update</summary><output-file>/tmp/output</output-file></task-notification>`;
+      const text =
+        `<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>` +
+        `<status>${status}</status><summary>Agent update</summary><output-file>/tmp/output</output-file>` +
+        '<usage><total_tokens>15</total_tokens><tool_uses>2</tool_uses></usage></task-notification>';
       expect(enrich(text).result).toEqual({
         kind: 'subagent_update',
         agentId: 'a',
@@ -71,20 +74,79 @@ describe('Claude background notifications', () => {
     }
   );
 
-  it.each(['stopped', 'future-status', ''])(
-    'does not invent a running agent for status %j',
+  it.each(['stopped', 'killed', 'cancelled', 'canceled'])(
+    'maps terminal status %j to a failed subagent update',
     (status) => {
-      const text = `<task-notification><task-id>shell</task-id><tool-use-id>tool</tool-use-id><status>${status}</status><summary>Background shell ended</summary><note>Check partial results.</note><output-file>/tmp/output</output-file></task-notification>`;
-      const result = enrich(text).result;
-      expect(result).toMatchObject({ kind: 'notification', title: 'Background shell ended' });
-      expect(result).toHaveProperty(
-        'text',
-        [status && `Status: ${status}`, 'Check partial results.', 'Output: /tmp/output']
-          .filter(Boolean)
-          .join('\n\n')
-      );
+      const text =
+        `<task-notification><task-id>shell</task-id><tool-use-id>tool</tool-use-id>` +
+        `<status>${status}</status><summary>Background shell ended</summary>` +
+        '<usage><total_tokens>15</total_tokens></usage></task-notification>';
+      expect(enrich(text).result).toMatchObject({
+        kind: 'subagent_update',
+        agentId: 'shell',
+        toolCallId: 'tool',
+        status: 'failed',
+      });
     }
   );
+
+  it('keeps an unknown status as a passive notification', () => {
+    const text =
+      '<task-notification><task-id>shell</task-id><tool-use-id>tool</tool-use-id>' +
+      '<status>future-status</status><summary>Background shell ended</summary>' +
+      '<note>Check partial results.</note><output-file>/tmp/output</output-file></task-notification>';
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background shell ended',
+      text: 'Status: future-status\n\nCheck partial results.\n\nOutput: /tmp/output',
+    });
+  });
+
+  it('does not render usage XML in a passive notification', () => {
+    const text = monitor.replace(
+      '</event>',
+      '</event><usage><total_tokens>15</total_tokens><tool_uses>2</tool_uses></usage>'
+    );
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Monitor event: "main benchmark step results"',
+      text: '[Monitor expired after 30m with 12 events delivered. Re-arm it if you still need the watch.]',
+    });
+  });
+
+  it('accepts unknown well-formed fields for a correlated subagent update', () => {
+    const text =
+      '<task-notification><task-id>a</task-id><future>Keep me</future>' +
+      '<tool-use-id>t</tool-use-id><status>completed</status><summary>Agent update</summary>' +
+      '</task-notification>';
+    expect(enrich(text).result).toEqual({
+      kind: 'subagent_update',
+      agentId: 'a',
+      toolCallId: 't',
+      status: 'completed',
+      summary: 'Agent update',
+    });
+  });
+
+  it('parses reordered multiline attributes and nested same-name usage elements', () => {
+    const text = `<task-notification>
+      <usage kind="metrics">
+        <usage><total_tokens>15</total_tokens></usage>
+        <tool_uses>2</tool_uses>
+      </usage>
+      <summary>Agent update</summary>
+      <status>completed</status>
+      <tool-use-id>t</tool-use-id>
+      <task-id>a</task-id>
+    </task-notification>`;
+    expect(enrich(text).result).toEqual({
+      kind: 'subagent_update',
+      agentId: 'a',
+      toolCallId: 't',
+      status: 'completed',
+      summary: 'Agent update',
+    });
+  });
 
   it('treats monitor events as notifications even with tool correlation metadata', () => {
     const text = monitor.replace(
@@ -167,7 +229,7 @@ describe('Claude background notifications', () => {
     }
   });
 
-  it('settles a background agent with usage metadata even without an attached chat view', () => {
+  it('settles a background agent with usage metadata across live and replay paths', () => {
     const launch: SessionUpdate = {
       sessionUpdate: 'tool_call',
       toolCallId: 'review-tool',
@@ -194,6 +256,13 @@ describe('Claude background notifications', () => {
     background.push(completed, 3);
     expect(background.agents[0]?.status).toBe('completed');
     expect(foreground.agents[0]?.status).toBe('running');
+    expect(background.activeTurn).toBeNull();
+    expect(background.history.flatMap((turn) => turn.items)).toEqual([
+      expect.objectContaining({ kind: 'spawn-subagent-tool-call', status: 'done' }),
+    ]);
+    expect(
+      background.history.flatMap((turn) => turn.items).some((item) => item.kind === 'message')
+    ).toBe(false);
     const replay = AcpTranscriptParser.replay([launch, completed], deps);
     expect(replay.agents[0]?.status).toBe('completed');
   });

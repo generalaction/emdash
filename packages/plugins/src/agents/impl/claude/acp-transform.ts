@@ -18,8 +18,8 @@ export function enrichClaudeUpdate(update: NormalizedEvent, raw: SessionUpdate):
   if (update.kind === 'message' && update.role === 'user') {
     if (update.promptId || update.attachments?.length) return update;
     const text = update.text.trim();
-    const fields = parseTaskFields(text);
-    const notification = fields ? taskUpdate(fields) : null;
+    const parsed = scanTaskFields(text);
+    const notification = parsed ? taskUpdate(parsed.fields) : null;
     if (notification) {
       return {
         kind: 'subagent_update',
@@ -30,17 +30,16 @@ export function enrichClaudeUpdate(update: NormalizedEvent, raw: SessionUpdate):
         outputFile: notification.outputFile,
       };
     }
-    if (fields) {
+    if (parsed && !parsed.hasUnknown) {
       return {
         kind: 'notification',
-        title: fields.summary || 'Background task update',
+        title: parsed.fields.summary || 'Background task update',
         text: [
-          fields.event,
-          fields.status ? `Status: ${fields.status}` : undefined,
-          fields.note,
-          fields.result,
-          fields.usage,
-          fields['output-file'] ? `Output: ${fields['output-file']}` : undefined,
+          parsed.fields.event,
+          parsed.fields.status ? `Status: ${parsed.fields.status}` : undefined,
+          parsed.fields.note,
+          parsed.fields.result,
+          parsed.fields['output-file'] ? `Output: ${parsed.fields['output-file']}` : undefined,
         ]
           .filter(Boolean)
           .join('\n\n'),
@@ -255,24 +254,132 @@ type TaskFields = Partial<
   >
 >;
 
-/** Only consume a complete, standalone envelope whose fields we understand. */
+type ScannedTaskFields = {
+  fields: TaskFields;
+  hasUnknown: boolean;
+};
+
+/** Only consume a complete, standalone envelope made of top-level XML elements. */
 function parseTaskFields(text: string): TaskFields | null {
-  const body = /^<task-notification>([\s\S]*)<\/task-notification>$/.exec(text.trim())?.[1];
-  if (body === undefined) return null;
+  const parsed = scanTaskFields(text);
+  return parsed && !parsed.hasUnknown ? parsed.fields : null;
+}
+
+function scanTaskFields(text: string): ScannedTaskFields | null {
+  const envelope = /^<task-notification>([\s\S]*)<\/task-notification>$/.exec(text.trim());
+  if (!envelope) return null;
+  const body = envelope[1];
   const fields: TaskFields = {};
-  const pattern =
-    /<(task-id|tool-use-id|status|summary|event|note|result|output-file|usage)>([\s\S]*?)<\/\1>/g;
+  let hasUnknown = false;
   let end = 0;
-  for (const match of body.matchAll(pattern)) {
-    const key = match[1] as keyof TaskFields;
-    if (body.slice(end, match.index).trim() || fields[key] !== undefined) return null;
-    fields[key] = match[2].trim();
-    end = match.index + match[0].length;
+  while (end < body.length) {
+    const gap = /^\s*/.exec(body.slice(end))?.[0] ?? '';
+    end += gap.length;
+    if (end === body.length) break;
+    const element = parseElement(body, end);
+    if (!element) return null;
+    const key = element.name as keyof TaskFields;
+    if (Object.hasOwn(fields, key)) return null;
+    if (isTaskField(key)) fields[key] = element.content.trim();
+    else hasUnknown = true;
+    end = element.end;
   }
-  if (body.slice(end).trim() || !fields['task-id']) return null;
+  if (!fields['task-id']) return null;
   if (!fields.summary && !fields.event && !fields.note && !fields.result && !fields.status)
     return null;
-  return fields;
+  return { fields, hasUnknown };
+}
+
+type ParsedElement = { name: string; content: string; end: number };
+
+function parseElement(text: string, start: number): ParsedElement | null {
+  const opening = parseTag(text, start);
+  if (!opening || opening.kind !== 'open') return null;
+  if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
+
+  let cursor = opening.end;
+  while (cursor < text.length) {
+    const nextTag = text.indexOf('<', cursor);
+    if (nextTag < 0) return null;
+    const tag = parseTag(text, nextTag);
+    if (!tag) return null;
+    if (tag.kind === 'close') {
+      return tag.name === opening.name
+        ? { name: opening.name, content: text.slice(opening.end, nextTag), end: tag.end }
+        : null;
+    }
+    const child = parseElement(text, nextTag);
+    if (!child) return null;
+    cursor = child.end;
+  }
+  return null;
+}
+
+type ParsedTag =
+  | { kind: 'open'; name: string; selfClosing: boolean; end: number }
+  | { kind: 'close'; name: string; end: number };
+
+function parseTag(text: string, start: number): ParsedTag | null {
+  if (text[start] !== '<') return null;
+  let quote: string | undefined;
+  let end = start + 1;
+  for (; end < text.length; end++) {
+    const character = text[end];
+    if (quote) {
+      if (character === quote) quote = undefined;
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '>') {
+      break;
+    }
+  }
+  if (end >= text.length || quote) return null;
+  const source = text.slice(start, end + 1);
+  const closing = /^<\/([A-Za-z_:][\w:.-]*)\s*>$/.exec(source);
+  if (closing) return { kind: 'close', name: closing[1], end: end + 1 };
+  const opening = /^<([A-Za-z_:][\w:.-]*)([\s\S]*?)>$/u.exec(source);
+  if (!opening || !validAttributes(opening[2])) return null;
+  return {
+    kind: 'open',
+    name: opening[1],
+    selfClosing: /\/\s*>$/.test(source),
+    end: end + 1,
+  };
+}
+
+function validAttributes(source: string): boolean {
+  let cursor = 0;
+  while (cursor < source.length) {
+    while (/\s/.test(source[cursor] ?? '')) cursor++;
+    if (cursor === source.length || source[cursor] === '/') return cursor === source.length - 1;
+    const name = /^[A-Za-z_:][\w:.-]*/u.exec(source.slice(cursor));
+    if (!name) return false;
+    cursor += name[0].length;
+    while (/\s/.test(source[cursor] ?? '')) cursor++;
+    if (source[cursor] !== '=') return false;
+    cursor++;
+    while (/\s/.test(source[cursor] ?? '')) cursor++;
+    const quote = source[cursor];
+    if (quote !== '"' && quote !== "'") return false;
+    cursor = source.indexOf(quote, cursor + 1);
+    if (cursor < 0) return false;
+    cursor++;
+  }
+  return true;
+}
+
+function isTaskField(key: string): key is keyof TaskFields {
+  return (
+    key === 'task-id' ||
+    key === 'tool-use-id' ||
+    key === 'status' ||
+    key === 'summary' ||
+    key === 'event' ||
+    key === 'note' ||
+    key === 'result' ||
+    key === 'output-file' ||
+    key === 'usage'
+  );
 }
 
 function taskUpdate(fields: TaskFields): TaskNotification | null {
@@ -299,6 +406,11 @@ function toNotificationStatus(status: string | undefined): TaskNotification['sta
       return 'pending';
     case 'in_progress':
       return 'in_progress';
+    case 'stopped':
+    case 'killed':
+    case 'cancelled':
+    case 'canceled':
+      return 'failed';
     default:
       return null;
   }
