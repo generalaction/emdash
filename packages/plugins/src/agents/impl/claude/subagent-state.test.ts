@@ -1,7 +1,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { AcpTranscriptParser, type NormalizedEvent } from '@emdash/core/runtimes/acp/api';
 import { describe, expect, it } from 'vitest';
-import { enrichClaudeUpdate } from './acp-transform';
+import { enrichClaudeUpdate, forgetAgentTitles } from './acp-transform';
 
 // Shapes captured from @agentclientprotocol/claude-agent-acp 0.93.0 with the client
 // declaring `subagents: {}`, recorded from a live session.
@@ -198,6 +198,35 @@ describe('Claude Agent row titles', () => {
 
     expect(agentUpdate('session-b', null)).toMatchObject({ title: 'Agent' });
     expect(agentUpdate('session-a', null)).toMatchObject({ title: 'Summarize the logs' });
+  });
+
+  it('forgets the titles of a session that was torn down, and only those', () => {
+    const agentUpdate = (scope: string, toolCallId: string, title: string | null) =>
+      enrichClaudeUpdate(
+        {
+          kind: 'tool_update',
+          toolCallId,
+          title,
+          status: 'in_progress',
+          parentToolCallId: null,
+          diffs: [],
+          locations: [],
+        } as unknown as NormalizedEvent,
+        {
+          sessionUpdate: 'tool_call_update',
+          toolCallId,
+          ...(title ? { title } : {}),
+          _meta: meta,
+        } as SessionUpdate,
+        { scope }
+      );
+    agentUpdate('closed-session', 'toolu_forget', 'Old task');
+    agentUpdate('open-session', 'toolu_keep', 'Live task');
+
+    forgetAgentTitles('closed-session');
+
+    expect(agentUpdate('closed-session', 'toolu_forget', null)).toMatchObject({ title: 'Agent' });
+    expect(agentUpdate('open-session', 'toolu_keep', null)).toMatchObject({ title: 'Live task' });
   });
 
   it('drops the oldest remembered title past 512 calls', () => {

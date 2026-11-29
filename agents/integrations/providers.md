@@ -63,7 +63,10 @@ the capability the adapter sends no settle signal for background agents at all. 
 shells get no live or replayed status from this path (their state is only published to AIR
 `asyncTasks` clients). The spawning `Agent` row keeps its task description: the adapter sends it
 once, so the transform remembers it per session and tool call id (the enrich hook's `scope`;
-at most 512 titles, oldest dropped) instead of relabelling the row "Agent".
+at most 512 titles, oldest dropped, and a session's titles dropped through `forgetSession` when
+it is torn down) instead of relabelling the row "Agent". The core runtime ties each child to the
+Agent call that launched it from the parent's first `session_message` to the child (its
+`messageId` is that call's id); see "Child sessions" in `agents/architecture/acp-runtime.md`.
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
