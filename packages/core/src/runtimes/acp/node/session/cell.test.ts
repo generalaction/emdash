@@ -3,6 +3,7 @@ import { isOk } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
+import type { NormalizedEvent } from '#runtimes/acp/api';
 import { FakeAcpAgent } from '#runtimes/acp/node/acp-test-support';
 import { SessionCell } from './cell';
 import type { SessionCellDeps } from './cell-deps';
@@ -243,6 +244,53 @@ describe('SessionCell prompts', () => {
 
     expect(cell.transcript.agents).toMatchObject([{ agentId: 'agent-1', status: 'failed' }]);
     expect(cell.sessionState.backgroundAgentCount).toBe(0);
+  });
+  it('never lets a tool event with a parent open, end, or count work, in any phase', async () => {
+    const { cell, agent } = makeCell();
+    const nested = (toolCallId: string): NormalizedEvent => ({
+      kind: 'tool_call',
+      toolCallId,
+      title: 'Child call',
+      toolKind: 'execute',
+      status: 'pending',
+      parentToolCallId: 'agent-launch',
+      diffs: [],
+      locations: [],
+    });
+    const counts = () => ({
+      lifecycle: cell.sessionState.lifecycle,
+      agentTurnActive: cell.sessionState.agentTurnActive,
+      backgroundAgentCount: cell.sessionState.backgroundAgentCount,
+      queued: cell.sessionState.queuedPrompts.length,
+    });
+
+    // Ready, no turn.
+    let before = counts();
+    cell.push(nested('ready-call'));
+    expect(counts()).toEqual(before);
+    expect(cell.history().active).toBeNull();
+
+    // Working, then cancelling.
+    const turn = deferred<{ stopReason: 'cancelled' }>();
+    agent.prompt = vi.fn().mockReturnValueOnce(turn.promise);
+    const sent = cell.prompt({ text: 'work' });
+    await Promise.resolve();
+    before = counts();
+    cell.push(nested('working-call'));
+    expect(counts()).toEqual(before);
+    void cell.cancel();
+    before = counts();
+    cell.push(nested('cancelling-call'));
+    expect(counts()).toEqual(before);
+    turn.resolve({ stopReason: 'cancelled' });
+    await sent;
+
+    // Ready again after the turn ended.
+    before = counts();
+    cell.push(nested('after-call'));
+    expect(counts()).toEqual(before);
+    expect(cell.history().active).toBeNull();
+    cell.dispose();
   });
   it('releases the queue when a background agent settles after the prompt result', async () => {
     const { cell, agent } = makeCell();

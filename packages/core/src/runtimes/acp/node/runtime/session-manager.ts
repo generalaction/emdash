@@ -111,8 +111,6 @@ export class SessionManager {
   private readonly lifecycle: ConversationSessionLifecycle;
   private readonly listProjector: SessionsListProjector;
   private readonly materializer: SessionMaterializer;
-  /** Stops in progress per session record: the turn index current when Stop was pressed. */
-  private readonly stops = new WeakMap<SessionRecord, { turnIndex: number }>();
 
   constructor(
     private readonly deps: AcpRuntimeDeps & { logger: Logger },
@@ -129,6 +127,8 @@ export class SessionManager {
           this.handlePermissionRequest(conversationId, connection, params),
         onCreateTerminal: (conversationId, connection, params) =>
           this.handleCreateTerminal(conversationId, connection, params),
+        onChildStopDue: (conversationId, connection, childSessionId) =>
+          this.handleChildStopDue(conversationId, connection, childSessionId),
       },
       deps.logger
     );
@@ -432,59 +432,47 @@ export class SessionManager {
   async cancel(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
     if (!record) return ok();
-    // Open the Stop window before cancelling the parent, so a child announced while the
-    // adapter handles the cancel is cancelled too (see `stopInProgress`).
-    this.stops.set(record, { turnIndex: record.cell.machine.nextTurnIndex });
-    try {
-      return await record.cell.cancel();
-    } finally {
-      // Child sessions (subagents) survive a parent cancel; Stop stops them too, whatever
-      // the parent cancel returned.
-      await this.cancelChildren(
-        record,
-        this.router.activeChildSessionIds(this.routeOwner(record), conversationId)
-      );
-    }
-  }
-
-  /** Sends one `session/cancel` per active child; a claim whose cancel failed is released. */
-  private async cancelChildren(record: SessionRecord, childSessionIds: string[]): Promise<void> {
-    const owner = this.routeOwner(record);
-    const conversationId = record.input.conversationId;
-    await Promise.all(
-      childSessionIds
-        .filter((id) => this.router.claimChildCancel(owner, conversationId, id))
-        .map(async (id) => {
-          if (!(await record.cell.cancelChildSession(id)))
-            this.router.releaseChildCancel(owner, id);
-        })
-    );
+    // Which children this Stop covers is fixed now, before anything is awaited: the router
+    // marks the parent calls reported so far and claims the active children they started.
+    // Children whose run becomes known later are checked against that mark by the router.
+    const children = this.router.requestStop(this.routeOwner(record), conversationId);
+    // Child sessions (subagents) survive a parent cancel, so Stop cancels them too, whatever
+    // the parent cancel returns.
+    const [result] = await Promise.all([
+      record.cell.cancel(),
+      this.cancelChildren(record, children),
+    ]);
+    return result;
   }
 
   /**
-   * A Stop is in progress from the moment it is pressed until a new prompt starts, or until
-   * the parent turn has ended and no other child is still active. A child announced in that
-   * window is cancelled at once; one announced after it (the next turn's agent) is not.
+   * Sends `session/cancel` to each child the router claimed for this record. A claim whose
+   * cancel failed is released, so a later Stop retries it, but only while the record is
+   * still the conversation's current one.
    */
-  private stopInProgress(record: SessionRecord, announcedChildId: string): boolean {
-    const stop = this.stops.get(record);
-    if (!stop) return false;
-    const machine = record.cell.machine;
-    const open =
-      machine.nextTurnIndex === stop.turnIndex &&
-      (machine.isWorking ||
-        machine.agentTurnActive ||
-        this.router
-          .activeChildSessionIds(this.routeOwner(record), record.input.conversationId)
-          .some((id) => id !== announcedChildId));
-    if (!open) this.stops.delete(record);
-    return open;
+  private async cancelChildren(record: SessionRecord, childSessionIds: string[]): Promise<void> {
+    await Promise.all(
+      childSessionIds.map(async (id) => {
+        const sent = await record.cell.cancelChildSession(id);
+        if (sent || !this.isCurrentRecord(record)) return;
+        this.router.releaseChildCancel(this.routeOwner(record), record.input.conversationId, id);
+      })
+    );
   }
 
-  private cancelChildAnnouncedDuringStop(record: SessionRecord, update: SessionUpdate): void {
-    if (update.sessionUpdate !== 'subagent_update' || !update.sessionId) return;
-    if (!this.stopInProgress(record, update.sessionId)) return;
-    void this.cancelChildren(record, [update.sessionId]);
+  private handleChildStopDue(
+    conversationId: string,
+    connection: AcpConnectionContext,
+    childSessionId: string
+  ): void {
+    const record = this.recordForCallbacks(conversationId);
+    if (!record || !this.isCurrentRecord(record)) return;
+    if (this.routeOwner(record) !== routeOwnerId(connection.key, connection.generation)) return;
+    void this.cancelChildren(record, [childSessionId]);
+  }
+
+  private isCurrentRecord(record: SessionRecord): boolean {
+    return !record.disposed && record.conversation.isCurrentRecord(record);
   }
 
   private routeOwner(record: SessionRecord): string {
@@ -687,7 +675,6 @@ export class SessionManager {
     this.applyRawMeta(record.cell, params.update);
     record.cell.push(event);
     record.conversation.syncRecord(record);
-    this.cancelChildAnnouncedDuringStop(record, params.update);
   }
 
   private handlePermissionRequest(
@@ -1031,6 +1018,9 @@ export class SessionManager {
     record.disposed = true;
     record.cell.dispose();
     record.machineStateBinding.dispose();
+    const behavior = this.deps.agentHost.resolveAcp(record.input.providerId)?.behavior;
+    if (record.cell.acpSessionId) behavior?.forgetSession?.(record.cell.acpSessionId);
+    behavior?.forgetSession?.(record.input.conversationId);
     this.router.unregister(
       routeOwnerId(record.processKey, record.processGeneration),
       record.input.conversationId

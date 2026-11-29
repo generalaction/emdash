@@ -100,6 +100,12 @@ export interface IAcpBehavior {
   enrich?: EnrichHook;
 
   /**
+   * Called when a session is torn down, once with its ACP session id and once with its
+   * conversation id: the scopes `enrich` received for it. Drop any per-scope state.
+   */
+  forgetSession?: (scope: string) => void;
+
+  /**
    * Extra client capabilities this provider's adapter receives in `initialize`.
    * They are merged under the shared handshake, so a provider can add a capability
    * (for example `subagents`) but never change the runtime-owned fields.
