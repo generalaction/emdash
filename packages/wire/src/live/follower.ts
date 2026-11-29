@@ -89,7 +89,15 @@ export class LiveFollower<T> {
   private sequence = -1;
   private needsResync = false;
   private resyncAttempt = 0;
-  private loop: Promise<void> | undefined;
+  /** A resync loop is running. Set and cleared synchronously, never from a later microtask. */
+  private running = false;
+  /**
+   * Updates are held, not applied, because a resync episode will reseed before it ends: from the
+   * loop's start until its final drain, and while a resync waits for a reconnect. Cleared in the
+   * same synchronous step as the final drain, so no update can be held with nothing left to
+   * replay it.
+   */
+  private holding = false;
   private waiters: RefreshWaiter[] = [];
   private heldDuringResync: LiveUpdate[] = [];
   private disposed = false;
@@ -118,7 +126,7 @@ export class LiveFollower<T> {
 
   /** True while a resync is needed or in flight, including after a give-up. */
   get stale(): boolean {
-    return this.needsResync || this.loop !== undefined;
+    return this.needsResync || this.running;
   }
 
   seed(snapshot: LiveSnapshot<T>): void {
@@ -130,11 +138,11 @@ export class LiveFollower<T> {
 
   applyUpdate(update: LiveUpdate): void {
     if (this.disposed) return;
-    // While a refetch is in flight the local cursor is about to be replaced, so judging the
+    // While a resync episode is open the local cursor is about to be replaced, so judging the
     // update against it would only schedule another refetch. Hold it and replay it against
     // the new snapshot instead; on a busy source a refetch window always catches an update,
     // and re-running the loop for each one would never settle.
-    if (this.loop) {
+    if (this.holding) {
       this.holdDuringResync(update);
       return;
     }
@@ -151,8 +159,8 @@ export class LiveFollower<T> {
   }
 
   /**
-   * Replays held updates on a fresh seed, in arrival order, until none remain. The loop is still
-   * running while this drains, so an update delivered re-entrantly (from an `onApplied` or change
+   * Replays held updates on a fresh seed, in arrival order, until none remain. The episode is still
+   * open while this drains, so an update delivered re-entrantly (from an `onApplied` or change
    * callback) is held on the same queue and drained here too. A gap or generation change stops
    * the drain; the remaining updates stay held for the next seed.
    */
@@ -211,7 +219,7 @@ export class LiveFollower<T> {
     });
     // Joining an in-flight resync is enough to become fresh; only start a new
     // refetch when no loop is running.
-    if (!this.loop) this.needsResync = true;
+    if (!this.running) this.needsResync = true;
     this.kick();
     return promise;
   }
@@ -231,6 +239,7 @@ export class LiveFollower<T> {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.holding = false;
     this.heldDuringResync = [];
     this.disposeController.abort(this.disposedError());
     this.settleWaiters((waiter) => waiter.reject(this.disposedError()));
@@ -244,10 +253,21 @@ export class LiveFollower<T> {
   }
 
   private kick(): void {
-    if (this.loop) return;
-    this.loop = this.runResyncLoop().finally(() => {
-      this.loop = undefined;
+    if (this.running || this.disposed) return;
+    this.running = true;
+    this.holding = true;
+    void this.runResyncLoop().catch((error: unknown) => {
+      // Only a throwing policy or callback gets here; end the episode rather than wedge it.
+      this.endEpisode();
+      this.heldDuringResync = [];
+      this.settleWaiters((waiter) => waiter.reject(toError(error)));
     });
+  }
+
+  /** Ends the resync episode: updates apply directly again. Synchronous by design. */
+  private endEpisode(): void {
+    this.running = false;
+    this.holding = false;
   }
 
   private async runResyncLoop(): Promise<void> {
@@ -256,12 +276,12 @@ export class LiveFollower<T> {
       this.needsResync = false;
       try {
         const snapshot = await this.refetchSnapshot();
-        if (this.disposed) return;
+        if (this.disposed) return this.endEpisode();
         this.seed(snapshot);
         this.drainHeldUpdates();
         this.resyncAttempt = 0;
       } catch (error) {
-        if (this.disposed) return;
+        if (this.disposed) return this.endEpisode();
         this.needsResync = true;
         this.resyncAttempt += 1;
         const failure: LiveResyncFailureContext = {
@@ -286,6 +306,9 @@ export class LiveFollower<T> {
             { topic: this.options.topic, attempt: this.resyncAttempt }
           );
           this.resyncAttempt = 0;
+          // The loop stops but the episode stays open: updates keep being held, in order, for
+          // the resync the reattach starts.
+          this.running = false;
           return;
         }
         (this.options.logger ?? ambientLog).warn(`wire ${this.options.label} resync failed`, {
@@ -297,6 +320,7 @@ export class LiveFollower<T> {
         if (decision.kind === 'give-up') {
           this.resyncAttempt = 0;
           // Stale until the next trigger, whose resync starts from a fresh snapshot.
+          this.endEpisode();
           this.heldDuringResync = [];
           this.settleWaiters((waiter) => waiter.reject(toError(error)));
           return;
@@ -308,10 +332,13 @@ export class LiveFollower<T> {
           });
         } catch {
           // Disposed while waiting to retry; dispose already settled waiters.
-          return;
+          return this.endEpisode();
         }
       }
     }
+    // Fresh: the last drain left nothing held. End the episode in this same synchronous step,
+    // before any waiter resumes, so an update produced by a resumed caller applies directly.
+    this.endEpisode();
     if (!this.disposed) this.settleWaiters((waiter) => waiter.resolve());
   }
 
