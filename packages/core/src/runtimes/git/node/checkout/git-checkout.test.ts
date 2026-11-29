@@ -620,7 +620,7 @@ describe('GitCheckout', () => {
   });
 
   it('rejects option-like commit revisions', async () => {
-    const { repo, checkout, cleanup } = await makeCheckout();
+    const { checkout, cleanup } = await makeCheckout();
     try {
       await expect(checkout.getCommit('--output=/tmp/evil')).rejects.toThrow(
         "Invalid git log output: unsafe revision '--output=/tmp/evil'"
