@@ -32,14 +32,62 @@ const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
  * escape level it opened at. An opening quote followed by `,` `}` `]` `:` or the end of input is
  * the end of a JSON string, not a segment, so a serialized line stays valid JSON.
  *
- * Folded (obs-fold) continuation lines are not followed: RFC 9112 forbids senders to generate
- * them, and following indented lines would swallow ordinary text such as stack frames or YAML.
- *
- * Every token begins with a distinct character class, so matching stays linear.
+ * Every token begins with a distinct character class, so matching stays linear. `group` names the
+ * quote-level capture, which must be unique within one pattern.
  */
-function credentialHeaderValue(stopChars = ''): string {
-  const quotedSegment = String.raw`(?<q>\\*)"(?![,}\]:]|$)(?:[^"\\\r\n${stopChars}]|\\+[^\\"nr\r\n${stopChars}])*\k<q>"`;
+function credentialHeaderValue(stopChars = '', group = 'q'): string {
+  const quotedSegment = String.raw`(?<${group}>\\*)"(?![,}\]:]|$)(?:[^"\\\r\n${stopChars}]|\\+[^\\"nr\r\n${stopChars}])*\k<${group}>"`;
   return String.raw`(?:[^\r\n\\"${stopChars}]+|\\+[^\\"nr\r\n${stopChars}]|${quotedSegment})+`;
+}
+
+/** A line break, raw or as serialized by JSON.stringify at any depth. */
+const LINE_BREAK = String.raw`(?:\r?\n|(?:\\+r)?\\+n)`;
+
+/** A space or tab, raw or serialized. */
+const BLANK = String.raw`(?:[ \t]|\\+t)`;
+
+/** One auth parameter: `name=token` or `name="quoted"`, at any escape level. */
+function authParam(group: string): string {
+  return String.raw`[\w-]+[ \t]*=[ \t]*(?:(?<${group}>\\*)"(?:[^"\\\r\n]|\\+[^\\"nr\r\n])*\k<${group}>"|[^\s,"\\]+)`;
+}
+
+/**
+ * The start of a folded (obs-fold) continuation line: a line break, an optional one-word line prefix
+ * such as Git's `remote:` or curl's `>`, then indentation.
+ */
+const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?${BLANK}+`;
+
+/**
+ * A continuation line made only of auth parameters (`response="…", nonce=…`), separated by commas
+ * or whitespace and followed by the end of the line or of the enclosing JSON string. RFC 9112
+ * forbids senders to generate obs-fold, but remote command output is attacker-controlled, so these
+ * lines are redacted too; a stack frame, YAML, or prose line is not a parameter list and survives.
+ * The separators make each split unambiguous, so matching stays linear.
+ */
+const AUTH_PARAM_LINE = String.raw`${authParam('p1')}(?:(?:${BLANK}*,${BLANK}*|${BLANK}+)${authParam('p2')})*${BLANK}*,?${BLANK}*(?=[\r\n]|\\+[nr]|\\*"(?:[,}\]:]|$)|$)`;
+
+const AUTH_PARAM_CONTINUATION = new RegExp(
+  String.raw`(${CONTINUATION_LEAD})${AUTH_PARAM_LINE}`,
+  'g'
+);
+
+/**
+ * A credential header pattern: the name, the separator, the whole value, and any auth-parameter
+ * continuation lines, each of which is redacted while its line break and indentation are kept.
+ */
+function credentialHeader(position: string, names: string, stopChars = ''): Redaction {
+  return [
+    new RegExp(
+      String.raw`${position}\b(${names})([ \t]*:[ \t]*)${credentialHeaderValue(stopChars)}(?<continuation>(?:${CONTINUATION_LEAD}${AUTH_PARAM_LINE})*)`,
+      'gi'
+    ),
+    (...args: unknown[]) => {
+      const [, name, separator] = args as string[];
+      const { continuation } = args[args.length - 1] as { continuation: string };
+      const lines = continuation.replace(AUTH_PARAM_CONTINUATION, '$1[REDACTED]');
+      return `${name}${separator}[REDACTED]${lines}`;
+    },
+  ];
 }
 
 /** A key/value value: one token, stopping at whitespace, delimiters, or a serialized line break. */
@@ -130,20 +178,8 @@ const SECRET_PATTERNS: Redaction[] = [
   // Credential headers: the whole value is redacted, whatever the scheme (Basic, Bearer, Digest,
   // Negotiate, NTLM, AWS4-HMAC-SHA256, a quoted value…). Inside a single-quoted string, such as a
   // logged `curl -H 'Authorization: …' url`, the value also ends at the closing quote.
-  [
-    new RegExp(
-      String.raw`(?<=')\b(${CREDENTIAL_HEADER_NAMES})([ \t]*:[ \t]*)${credentialHeaderValue("'")}`,
-      'gi'
-    ),
-    '$1$2[REDACTED]',
-  ],
-  [
-    new RegExp(
-      String.raw`(?<!')\b(${CREDENTIAL_HEADER_NAMES})([ \t]*:[ \t]*)${credentialHeaderValue()}`,
-      'gi'
-    ),
-    '$1$2[REDACTED]',
-  ],
+  credentialHeader("(?<=')", CREDENTIAL_HEADER_NAMES, "'"),
+  credentialHeader("(?<!')", CREDENTIAL_HEADER_NAMES),
   // Unquoted key=value or key: value. An auth scheme word before the value is skipped so the
   // credential itself is redacted; nothing here crosses a line break.
   [

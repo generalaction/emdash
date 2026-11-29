@@ -198,15 +198,44 @@ describe('credential headers', () => {
     ).toBe("curl -H 'Authorization: [REDACTED]' https://api.example.invalid/x");
   });
 
-  it('does not follow a folded (obs-fold) continuation line', () => {
-    // RFC 9112 forbids generating obs-fold; following indented lines would swallow stack
-    // frames and YAML. The continuation therefore stays, which is the documented limit.
-    expect(redactSecrets('Authorization: Digest username="a",\n  realm="r"')).toBe(
-      'Authorization: [REDACTED]\n  realm="r"'
-    );
-    expect(redactSecrets('Authorization: Bearer abc\n    at fetch (client.ts:1:1)')).toBe(
-      'Authorization: [REDACTED]\n    at fetch (client.ts:1:1)'
-    );
+  it('redacts folded (obs-fold) continuation lines made of auth parameters', () => {
+    const folded = [
+      'remote: Authorization: Digest username="fake",',
+      'remote:   response="FOLDED_SECRET", nonce=n0nce,',
+      'remote: \tcnonce="FOLDED_CNONCE", opaque=fakeopaque',
+      'remote: Note: next line stays',
+    ].join('\n');
+    const expected = [
+      'remote: Authorization: [REDACTED]',
+      'remote:   [REDACTED]',
+      'remote: \t[REDACTED]',
+      'remote: Note: next line stays',
+    ].join('\n');
+
+    expect(redactSecrets(folded)).toBe(expected);
+    expect(
+      redactSecrets('Proxy-Authorization: Digest a=1,\n  realm="r", signature=FOLDED_SIG')
+    ).toBe('Proxy-Authorization: [REDACTED]\n  [REDACTED]');
+    const line = JSON.stringify({ msg: folded, nested: JSON.stringify({ msg: folded }) });
+    const parsed = JSON.parse(redactAll(line)) as { msg: string; nested: string };
+    expect(parsed.msg).toBe(expected);
+    expect(JSON.parse(parsed.nested)).toEqual({ msg: expected });
+  });
+
+  it('stops following continuation lines at the first line that is not auth parameters', () => {
+    for (const next of [
+      '    at fetch (client.ts:1:1)',
+      '  Accept: application/json',
+      '  timeout=30 seconds',
+      '  - item: value',
+      'unindented=value',
+    ]) {
+      const text = `Authorization: Digest username="a",\n  response="FOLDED_SECRET"\n${next}`;
+      expect(redactSecrets(text)).toBe(`Authorization: [REDACTED]\n  [REDACTED]\n${next}`);
+      expect(redactSecrets(`Authorization: Bearer abc\n${next}`)).toBe(
+        `Authorization: [REDACTED]\n${next}`
+      );
+    }
   });
 
   it('keeps ordinary sentences that use the words basic, token, and authorization', () => {
@@ -401,8 +430,19 @@ describe('redaction time on adversarial input', () => {
     ['repeated quoted keys', '"authorization":"\\'],
     ['repeated escaped quoted keys', '\\"authorization\\":\\"'],
     ['MAC- and IP-like runs', '0a:1.'],
-  ])('scans %s in linear time', (_shape, unit) => {
-    const input = unit.repeat(Math.ceil(SIZE / unit.length));
+    ['folded auth parameter lines', 'Authorization: x\n  a=b,'],
+    ['folded lines that fail at the end', 'Authorization: x\n  a=b=b=b=b c'],
+    ['repeated parameters on one folded line', 'a=b ', 'Authorization: x\n  '],
+    ['repeated quoted parameters on one folded line', 'a="b",', 'Authorization: x\n  '],
+    [
+      'a long folded parameter line that fails at its end',
+      'a=b ',
+      'Authorization: x\n  ',
+      'not a parameter',
+    ],
+    ['a long folded comma list that fails at its end', 'a=b,', 'Authorization: x\n  ', ' x y'],
+  ])('scans %s in linear time', (_shape, unit, head = '', tail = '') => {
+    const input = `${head}${unit.repeat(Math.ceil(SIZE / unit.length))}${tail}`;
     expect(timed(redactSecrets, input)).toBeLessThan(BOUND_MS);
     expect(timed(redactPii, input)).toBeLessThan(BOUND_MS);
   });
