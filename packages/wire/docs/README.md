@@ -181,6 +181,8 @@ For a complete state kernel example (`cell` + `expose` on the server,
 ## Event Stream Attachment Law
 
 Event streams retain no events, and a connection deduplicates attachments to the same topic.
+The deduplication is scoped to one connection. Two live-topic connections must not
+share a transport because a later attachment replaces the earlier server attachment.
 Anything a late attacher must learn therefore has to live in a retained snapshot or in the attach
 acknowledgment, never in an event-stream message. A one-shot `ready` event is not a valid readiness
 barrier: a consumer joining an already-attached topic will not cause the server to emit it again.
