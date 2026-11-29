@@ -1,12 +1,12 @@
 import { useCommands } from '@components/contexts/CommandsContext';
 import { defineUnit } from '@core/units';
-import { clsx } from 'clsx';
-import { createSignal, onCleanup, Show } from 'solid-js';
 import {
   formatElapsed,
   subagentPresentation,
   type TranscriptSubagent,
 } from '@emdash/core/runtimes/acp/api/client';
+import { clsx } from 'clsx';
+import { createSignal, onCleanup, Show } from 'solid-js';
 import {
   avatar,
   avatarFallback,
