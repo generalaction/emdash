@@ -436,8 +436,8 @@ const HEADER_KEY = new RegExp(
   String.raw`^(?:${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})$`,
   'i'
 );
-const LINE_PREFIX = /^[^\s\\"'=]{1,40}[ \t]+/;
-const BLANKS_AT = /[ \t]*/y;
+/** Longest shared line prefix considered, so comparing two lines stays bounded. */
+const MAX_LINE_PREFIX = 64;
 const SEPARATOR_AT = /[ \t]*[:=][ \t]*/y;
 const KEY_LIKE_AT = /[\w.-]+[ \t]*[:=](?:[ \t]|$|\r|\n|\\+[nr])/y;
 const HEADER_VALUE_AT = new RegExp(credentialHeaderValue(), 'y');
@@ -447,9 +447,50 @@ const SCALAR_AT = new RegExp(
 );
 /** After a value that stood alone on its line: optional closing delimiters, then the line's end. */
 const LONE_VALUE_END_AT = new RegExp(
-  String.raw`[ \t]*[,}\]]*[ \t]*(?=\r|\n|\\+[nr]|\\*"(?:${JSON_STRING_END})|$)`,
+  String.raw`[ \t]*(?:[,}\]]+[ \t]*)?(?:(?<=[ \t])#[^\r\n\\"]*)?(?=\r|\n|\\+[nr]|\\*"(?:${JSON_STRING_END})|$)`,
   'y'
 );
+
+/** A blank at `index` (space, tab, or a serialized tab): its length, or 0. */
+function blankLength(value: string, index: number): number {
+  const code = value.charCodeAt(index);
+  if (code === 32 || code === 9) return 1;
+  let end = index;
+  while (value.charCodeAt(end) === 92) end++;
+  return end > index && value.charCodeAt(end) === 116 ? end + 1 - index : 0;
+}
+
+/** The blanks at `index`: their length and their width, counting a tab as 8 columns. */
+function blanksAt(value: string, index: number): { length: number; width: number } {
+  let length = 0;
+  let width = 0;
+  for (
+    let blank = blankLength(value, index);
+    blank > 0;
+    blank = blankLength(value, index + length)
+  ) {
+    width += blank === 1 && value.charCodeAt(index + length) === 32 ? 1 : 8;
+    length += blank;
+  }
+  return { length, width };
+}
+
+/**
+ * The length of the line prefix the key line (`keyText`, the text before the key) shares with the
+ * line at `at`: the longest common start, at most `MAX_LINE_PREFIX` characters, that ends after a
+ * word and is followed by a blank in both lines (`remote:`, `npm ERR!`, `debug1:`), or 0.
+ */
+function sharedLinePrefix(keyText: string, value: string, at: number): number {
+  if (keyText.length === 0 || blankLength(keyText, 0) > 0) return 0;
+  const limit = Math.min(keyText.length, MAX_LINE_PREFIX);
+  let common = 0;
+  while (common < limit && keyText.charCodeAt(common) === value.charCodeAt(at + common)) common++;
+  for (let end = common; end > 0; end--) {
+    if (blankLength(keyText, end) === 0 || blankLength(value, at + end) === 0) continue;
+    if (blankLength(keyText, end - 1) === 0) return end;
+  }
+  return 0;
+}
 
 function matchAt(pattern: RegExp, value: string, index: number): string | null {
   pattern.lastIndex = index;
@@ -478,18 +519,19 @@ function redactNextLineValues(value: string): string {
     let at = match.index + match[0].length;
     // The key line's text starts after any quote opening a JSON string on that line.
     const keyLine = value.slice(lineStart(value, match.index), match.index);
-    const keyLinePrefix = LINE_PREFIX.exec(keyLine.slice(keyLine.lastIndexOf('"') + 1))?.[0];
+    const keyText = keyLine.slice(keyLine.lastIndexOf('"') + 1);
     let free = false;
     for (let breaks = 0; breaks < 2; breaks++) {
       const lineBreak = lineBreakLength(value, at);
       if (lineBreak === 0) break;
       at += lineBreak;
-      // A shared line prefix (every line of Git's remote output has one) is skipped, not trusted:
-      // after it the line must still be indented or hold only the value.
-      if (keyLinePrefix && value.startsWith(keyLinePrefix, at)) at += keyLinePrefix.length;
-      const indent = matchAt(BLANKS_AT, value, at) ?? '';
-      free ||= indent.length > 0;
-      at += indent.length;
+      // A line prefix both lines share (`remote:`, `npm ERR!`) is skipped, not trusted. After it,
+      // the line counts as indented only if its blanks are wider than the key line's there;
+      // otherwise it must hold only the value.
+      const prefix = sharedLinePrefix(keyText, value, at);
+      const indent = blanksAt(value, at + prefix);
+      free ||= indent.width > blanksAt(keyText, prefix).width;
+      at += prefix + indent.length;
       if (separated) break;
       const separator = matchAt(SEPARATOR_AT, value, at);
       if (separator === null) break;
@@ -500,12 +542,16 @@ function redactNextLineValues(value: string): string {
     if (!separated || lineBreakLength(value, at) > 0 || matchAt(KEY_LIKE_AT, value, at) !== null) {
       continue;
     }
-    // An indented or prefixed line under a header gives its whole value; otherwise one scalar.
-    const scalar = matchAt(header && free ? HEADER_VALUE_AT : SCALAR_AT, value, at);
+    // An indented line gives its whole value (a quoted value keeps its quotes); an unindented
+    // line gives one scalar that must be all the line holds, apart from a `# comment`.
+    const quotedScalar = header ? null : matchAt(SCALAR_AT, value, at);
+    const quoted = quotedScalar !== null && /^(?:\\*"|')/.test(quotedScalar);
+    const scalar =
+      free && !quoted
+        ? matchAt(HEADER_VALUE_AT, value, at)
+        : (quotedScalar ?? matchAt(SCALAR_AT, value, at));
     if (!scalar) continue;
     if (!free && matchAt(LONE_VALUE_END_AT, value, at + scalar.length) === null) continue;
-    // A quoted value keeps its quotes; anything else, scheme word included, becomes [REDACTED].
-    const quoted = !(header && free) && /^(?:\\*"|')/.test(scalar);
     const replacement = quoted ? quotedRedaction(scalar) : '[REDACTED]';
     redacted += `${value.slice(copiedUpTo, at)}${replacement}`;
     copiedUpTo = at + scalar.length;

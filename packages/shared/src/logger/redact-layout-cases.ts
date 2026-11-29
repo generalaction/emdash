@@ -12,8 +12,8 @@ export const LAYOUT_DIMENSIONS = {
   before: ['', ' ', '\t', '\n', '\r\n'],
   separators: [':', '='],
   after: ['', ' ', '\t', '\n', '\r\n', '\n  ', '\r\n\t'],
-  values: ['unquoted', 'double', 'single', 'escaped', 'bearer', 'basic'],
-  wrappers: ['raw', 'object', 'nested', 'yaml'],
+  values: ['unquoted', 'double', 'single', 'escaped', 'bearer', 'basic', 'two-words', 'commented'],
+  wrappers: ['raw', 'object', 'nested', 'yaml', 'remote', 'npm'],
   encodings: ['plain', 'serialized'],
 } as const;
 
@@ -43,6 +43,8 @@ function valueText(style: string): string {
   if (style === 'escaped') return `\\"${LAYOUT_SECRET}\\"`;
   if (style === 'bearer') return `Bearer ${LAYOUT_SECRET}`;
   if (style === 'basic') return `basic ${LAYOUT_SECRET}`;
+  if (style === 'two-words') return `${LAYOUT_SECRET} ${LAYOUT_SECRET}`;
+  if (style === 'commented') return `${LAYOUT_SECRET} # generated`;
   return LAYOUT_SECRET;
 }
 
@@ -50,6 +52,9 @@ function wrap(pair: string, wrapper: string): string {
   if (wrapper === 'object') return `{${pair}}`;
   if (wrapper === 'nested') return `{\n  "outer": {\n    ${pair},\n    "other": 1\n  }\n}`;
   if (wrapper === 'yaml') return `config:\n  ${pair}\n  other: x`;
+  // Command output that prefixes every line, as Git and npm do.
+  if (wrapper === 'remote') return pair.replace(/^|(?<=\n)/g, 'remote: ');
+  if (wrapper === 'npm') return pair.replace(/^|(?<=\n)/g, 'npm ERR! ');
   return pair;
 }
 

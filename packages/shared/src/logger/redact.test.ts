@@ -644,6 +644,17 @@ describe('quoted values after line breaks', () => {
       'remote: Authorization: [REDACTED]\nremote:   [REDACTED]',
     ],
     ['Authorization: Bearer\nFAKE_SECRET', 'Authorization: [REDACTED]\n[REDACTED]'],
+    // Any repeated line prefix, including multiword ones, CRLF, and a tab after the prefix.
+    ['npm ERR! password:\nnpm ERR! hunter2', 'npm ERR! password:\nnpm ERR! [REDACTED]'],
+    [
+      'remote: Authorization:\r\nremote:\tBasic FAKE_SECRET',
+      'remote: Authorization:\r\nremote:\t[REDACTED]',
+    ],
+    // An indented value is redacted to the end of its line.
+    ['password:\n  hunter two', 'password:\n  [REDACTED]'],
+    ['remote: password:\nremote:   hunter two', 'remote: password:\nremote:   [REDACTED]'],
+    // An unindented value may be followed by a comment, which is kept.
+    ['password:\nhunter2 # generated', 'password:\n[REDACTED] # generated'],
   ])('redacts a value on the line after its key: %j', (input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
     expect(JSON.parse(redactAll(JSON.stringify({ msg: input })))).toEqual({ msg: expected });
@@ -659,6 +670,11 @@ describe('quoted values after line breaks', () => {
     'remote: password:\nerror: hunter2',
     // Every line of Git's remote output shares the prefix, so the prefix alone proves nothing.
     'remote: Missing token:\nremote: Please sign in again',
+    'npm ERR! Missing token:\nnpm ERR! Please sign in again',
+    // A same-depth YAML sibling, a word that only starts like the prefix, and a value glued to `#`.
+    'config:\n  password:\n  other: x',
+    'the token:\ntherefore we stop',
+    'password:\nhunter2#notcomment more',
   ])('does not take an unrelated next line as the value: %j', (input) => {
     expect(redactSecrets(input)).toBe(input);
   });
@@ -736,6 +752,9 @@ describe('redaction time on adversarial input', () => {
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
     ['repeated keys with empty values', 'password:\n'],
+    ['a lone next-line value followed by blanks and text', ' ', 'password:\nhunter2', 'x'],
+    ['long shared line prefixes', 'a', 'password:\n', ' x'],
+    ['repeated keys behind a shared prefix', 'npm ERR! password:\nnpm ERR! '],
     ['repeated keys with indented values', 'password:\n  x\n'],
     ['keys whose next line is a long blank run', ' ', 'password:\n', 'x'],
     ['keys whose next line is a long prefix-like run', 'r', 'remote: password:\n', ': x'],
