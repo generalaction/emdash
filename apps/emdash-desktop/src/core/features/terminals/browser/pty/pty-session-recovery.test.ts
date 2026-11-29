@@ -17,6 +17,9 @@ vi.mock('../../api/browser/pty/pty', () => ({
     sendInput(data: string) {
       this.connector.sendInput?.(data);
     }
+    reportDroppedInput(data: string) {
+      this.connector.dropped?.(data);
+    }
     dispose() {}
   },
 }));
@@ -51,6 +54,37 @@ describe('input while the session cannot send', () => {
     expect(log.warn).toHaveBeenCalledWith(
       'PtySession: dropped input while the session was unavailable',
       expect.objectContaining({ sessionId: 'terminal', droppedChunks: 2, droppedChars: 5 })
+    );
+    session.dispose();
+  });
+
+  it('counts keys a read-only pane discarded together with input dropped at the gate', async () => {
+    let hostReady = true;
+    const sendInput = vi.fn();
+    const session = new PtySession(
+      'terminal',
+      undefined,
+      undefined,
+      undefined,
+      { connect: () => () => {}, sendInput },
+      () => hostReady
+    );
+    await session.connect();
+    const pty = session.pty as unknown as {
+      sendInput(data: string): void;
+      reportDroppedInput(data: string): void;
+    };
+    vi.mocked(log.warn).mockClear();
+
+    hostReady = false;
+    pty.reportDroppedInput('x');
+    pty.reportDroppedInput('y');
+    pty.sendInput('z');
+    hostReady = true;
+    pty.sendInput('!');
+    expect(log.warn).toHaveBeenCalledWith(
+      'PtySession: dropped input while the session was unavailable',
+      expect.objectContaining({ droppedChunks: 3, droppedChars: 3 })
     );
     session.dispose();
   });

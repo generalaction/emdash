@@ -97,6 +97,7 @@ export class PtySession {
                   resize: (cols, rows) => {
                     if (this.canConnect()) this.connector.resize?.(cols, rows);
                   },
+                  dropped: (data) => this.droppedInput.dropped(data),
                 }
               );
               runInAction(() => {

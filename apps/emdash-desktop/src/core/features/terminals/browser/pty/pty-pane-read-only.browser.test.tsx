@@ -1,0 +1,87 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { FrontendPty } from '@core/features/terminals/api/browser/pty/pty';
+import { createWorkspaceTerminalAttachments } from '@core/features/terminals/api/browser/terminal-attachments';
+import { PaneSizingContextProvider } from '@core/features/terminals/contributions/browser/pty/pane-sizing-context';
+import { PtyPane } from '@core/features/terminals/contributions/browser/pty/pty-pane';
+import type * as hostClientModule from '@core/primitives/desktop-host/browser/host-client';
+import {
+  createPaneDimensionSink,
+  PaneDimensionProvider,
+} from '@core/primitives/workbench-shell/browser/tabs/pane-dimension-provider';
+
+vi.mock('@core/services/settings/api/client', () => ({
+  getAppSettingsClient: async () => ({ get: async () => ({}) }),
+}));
+vi.mock('@core/primitives/desktop-host/browser/host-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof hostClientModule>()),
+  getHostClient: async () => ({ events: { subscribe: async () => () => {} } }),
+}));
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+let pty: FrontendPty | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  pty?.dispose();
+  root = null;
+  container = null;
+  pty = null;
+});
+
+describe('PtyPane while read-only (#3452)', () => {
+  // During a Host outage the pane is read-only: xterm discards keys before they reach the
+  // session, so they never pass the session's send gate. They must still count as lost input.
+  it('reports keys typed into a read-only pane as dropped, and sends nothing', async () => {
+    const sendInput = vi.fn();
+    const dropped: string[] = [];
+    pty = new FrontendPty('read-only-pane', undefined, undefined, undefined, {
+      connect: () => () => {},
+      sendInput,
+      dropped: (data) => dropped.push(data),
+    });
+    const sink = createPaneDimensionSink();
+    const render = (readOnly: boolean) =>
+      act(() =>
+        root!.render(
+          <div style={{ width: 800, height: 400 }}>
+            <PaneDimensionProvider sink={sink}>
+              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
+                <PtyPane
+                  attachments={createWorkspaceTerminalAttachments('workspace-1')}
+                  pty={pty!}
+                  readOnly={readOnly}
+                  sessionId={pty!.sessionId}
+                  workspaceId="workspace-1"
+                />
+              </PaneSizingContextProvider>
+            </PaneDimensionProvider>
+          </div>
+        )
+      );
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    render(true);
+    const textarea = await expect
+      .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'))
+      .toBeTruthy()
+      .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
+    textarea.focus();
+
+    await userEvent.keyboard('abc{Enter}');
+    await expect.poll(() => dropped.join('')).toBe('abc\r');
+    expect(sendInput).not.toHaveBeenCalled();
+
+    // Writable again: keys are sent and no longer counted as dropped.
+    render(false);
+    textarea.focus();
+    await userEvent.keyboard('d');
+    await expect.poll(() => sendInput.mock.calls.flat().join('')).toBe('d');
+    expect(dropped.join('')).toBe('abc\r');
+  });
+});
