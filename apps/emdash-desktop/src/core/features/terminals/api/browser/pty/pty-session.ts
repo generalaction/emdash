@@ -223,8 +223,12 @@ export class PtySession {
       },
       // Nothing reaches a session that is not ready; it gets the latest size once it is.
       resize: (cols, rows) => {
-        if (this.status === 'ready' && this.canConnect()) this.connector.resize?.(cols, rows);
-        else this.pendingSize = { cols, rows };
+        if (this.status === 'ready' && this.canConnect()) {
+          this.pendingSize = null;
+          this.connector.resize?.(cols, rows);
+        } else {
+          this.pendingSize = { cols, rows };
+        }
       },
       dropped: (data) => {
         this.droppedInput.dropped(data);
@@ -274,7 +278,9 @@ export class PtySession {
 
   /** Keys were lost during the hold: drop what is held and refuse the rest until ready. */
   private interrupt(): void {
-    if (!this.refusing) this.refuse('gap');
+    // Already refusing (a cap was hit): no second warning, but what is held still goes.
+    if (this.refusing) this.discardHeld();
+    else this.refuse('gap');
   }
 
   private refuse(reason: HeldInputRefusal): void {

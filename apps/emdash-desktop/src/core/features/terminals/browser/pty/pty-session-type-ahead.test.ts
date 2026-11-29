@@ -315,4 +315,40 @@ describe('terminal type-ahead while the session starts or re-attaches (#3459)', 
     stop();
     h.session.destroy();
   });
+
+  it('forgets a stashed size once a newer size is sent live', async () => {
+    let usable = true;
+    const h = harness({ holdInputWhileConnecting: true }, () => usable);
+    const connecting = h.session.connect();
+    await h.attach();
+    await connecting;
+    h.resize(80, 24);
+    usable = false;
+    h.resize(100, 30); // stashed while the Host is unavailable
+    usable = true;
+    h.resize(140, 50); // same-generation recovery: sent live
+    const reattach = h.session.refreshAttachment();
+    await h.attach();
+    await reattach;
+    expect(h.resized).toEqual([
+      [80, 24],
+      [140, 50],
+    ]);
+    h.session.destroy();
+  });
+
+  it('discards the prefix kept at a size cap when the Host reconnects while holding', async () => {
+    const onInputRefused = vi.fn();
+    const h = harness({ holdInputWhileConnecting: true, onInputRefused });
+    const connecting = h.session.connect();
+    h.type('echo ok');
+    h.type('x'.repeat(HELD_INPUT_MAX_CHARS));
+    expect(onInputRefused).toHaveBeenCalledWith('size');
+    const retry = h.session.refreshAttachment();
+    await h.attach();
+    await Promise.all([connecting, retry]);
+    expect(h.sent).toEqual([]);
+    expect(onInputRefused).toHaveBeenCalledOnce();
+    h.session.destroy();
+  });
 });
