@@ -18,11 +18,15 @@ describe('Host connection liveness budgets', () => {
   let sshProbeFails: boolean;
   /** While set, SSH probes wait for it before answering. */
   let sshProbeGate: Promise<void> | undefined;
+  /** While set, SSH cannot be established (the link is down). */
+  let sshDown: boolean;
+  const sshAttempts: number[] = [];
   const reset = vi.fn(() => {
     sshConnected = false;
   });
   const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
   const infoMessages = () => logger.info.mock.calls.map(([message]) => message);
+  const warnMessagesWithin = () => logger.warn.mock.calls.map(([message]) => message);
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -33,12 +37,16 @@ describe('Host connection liveness budgets', () => {
     sshConnected = true;
     sshProbeFails = false;
     sshProbeGate = undefined;
+    sshDown = false;
+    sshAttempts.length = 0;
     peer = createFaultPeer();
     driver = createSupervisorDriver(peer, {
       logger,
       ssh: {
         connected: () => sshConnected,
         establish: async () => {
+          sshAttempts.push(performance.now());
+          if (sshDown) throw new Error('Network unreachable');
           sshConnected = true;
         },
         reset,
@@ -314,6 +322,52 @@ describe('Host connection liveness budgets', () => {
       await vi.advanceTimersByTimeAsync(0);
       await disposing;
     }
+  });
+
+  it('retries at most every 10 s for the first two minutes of an outage, then backs off', async () => {
+    // A total outage: the channel goes silent and SSH can neither answer nor be re-established.
+    peer.current.dropRequests = true;
+    sshProbeFails = true;
+    sshDown = true;
+    peer.setOffline(true);
+    let lostAt: number | undefined;
+    for (let second = 1; second <= 400; second += 1) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      if (lostAt === undefined && peer.channels[0]?.closed) lostAt = performance.now();
+    }
+    expect(lostAt).toBeDefined();
+    const attempts = sshAttempts.filter((at) => at >= lostAt!);
+    const gaps = attempts.slice(1).map((at, index) => ({
+      // When the delay before this attempt began, relative to the outage.
+      after: attempts[index]! - lostAt!,
+      gap: attempts[index + 1]! - attempts[index]!,
+    }));
+    const early = gaps.filter(({ after }) => after < 110_000);
+    const late = gaps.filter(({ after }) => after > 130_000);
+    expect(early.length).toBeGreaterThanOrEqual(10);
+    expect(Math.max(...early.map(({ gap }) => gap))).toBeLessThanOrEqual(10_000);
+    // After two minutes the schedule grows again (20 s, then 30 s steps).
+    expect(Math.min(...late.map(({ gap }) => gap))).toBeGreaterThanOrEqual(20_000);
+    expect(warnMessagesWithin()).toEqual(['Host connection lost']);
+  });
+
+  it('keeps early wake-ups working during the capped backoff', async () => {
+    peer.current.dropRequests = true;
+    sshProbeFails = true;
+    sshDown = true;
+    peer.setOffline(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(peer.channels[0]?.closed).toBe(true);
+    const before = sshAttempts.length;
+    // The link returns; an online hint retries at once instead of waiting out the delay.
+    sshDown = false;
+    sshProbeFails = false;
+    peer.setOffline(false);
+    peer.current.dropRequests = false;
+    driver.revalidate('online');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sshAttempts.length).toBeGreaterThan(before);
+    expect(driver.state.kind).toBe('ready');
   });
 
   it('retries a wedged server at most every 10 s plus the initialize deadline while SSH answers', async () => {

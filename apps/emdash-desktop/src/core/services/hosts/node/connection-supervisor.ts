@@ -88,6 +88,13 @@ export type HostConnectionSupervisorOptions = {
    * failed), as when only the workspace server is unresponsive. Defaults to 10 s.
    */
   liveLinkRetryCapMs?: number;
+  /**
+   * Longest retry delay during the first `earlyOutageWindowMs` of an outage (defaults: 10 s for
+   * 2 min). Most outages are short and the user is waiting; after the window the schedule grows
+   * as usual so a long outage is not hammered.
+   */
+  earlyOutageRetryCapMs?: number;
+  earlyOutageWindowMs?: number;
   openTimeoutMs?: number;
   initializeTimeoutMs?: number;
   preparationTimeoutMs?: number;
@@ -838,6 +845,8 @@ export class HostConnectionSupervisor {
 
   private async recover(attemptScope: Scope, epoch: number): Promise<void> {
     const signal = attemptScope.signal;
+    // An outage is measured from its episode (detach or loss), or from this run when none began.
+    const startedAt = this.episode?.startedAt ?? this.clock.now();
     let attempt = 0;
     while (this.isCurrent(attemptScope, epoch)) {
       attempt += 1;
@@ -944,10 +953,16 @@ export class HostConnectionSupervisor {
         }
         if (!this.isCurrent(attemptScope, epoch)) return;
         const scheduled = this.retrySchedule.delayFor(attempt - 1);
+        const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
+        const early = outageMs < (this.options.earlyOutageWindowMs ?? 120_000);
         const delay =
-          scheduled !== undefined && linkAlive
-            ? Math.min(scheduled, this.options.liveLinkRetryCapMs ?? 10_000)
-            : scheduled;
+          scheduled === undefined
+            ? undefined
+            : Math.min(
+                scheduled,
+                linkAlive ? (this.options.liveLinkRetryCapMs ?? 10_000) : Infinity,
+                early ? (this.options.earlyOutageRetryCapMs ?? 10_000) : Infinity
+              );
         if (delay === undefined) {
           this.runtimePolicy = { kind: 'paused', reason: 'failed', issue };
           this.publish({ kind: 'paused', reason: 'failed', issue });
