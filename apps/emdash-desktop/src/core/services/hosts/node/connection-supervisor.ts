@@ -612,14 +612,18 @@ export class HostConnectionSupervisor {
   private sampleDeadlineMs(): number {
     const deadline = this.options.healthTimeoutMs ?? 5_000;
     const verdict = this.runtimeConnection.liveness(this.budgets);
-    if (verdict?.kind !== 'pending') return deadline;
+    if (verdict === undefined || verdict.kind === 'idle') return deadline;
+    // A budget is already spent: conclude now instead of waiting a full deadline.
+    if (verdict.kind !== 'pending') return 1;
     const untilSlow = this.slow ? Infinity : this.slowAfterMs - verdict.silentForMs;
     const remaining = Math.min(
       this.budgets.silenceBudgetMs - verdict.silentForMs,
       this.budgets.unansweredBudgetMs - verdict.unansweredForMs,
       untilSlow > 0 ? untilSlow : Infinity
     );
-    return Math.max(1, Math.min(deadline, remaining));
+    // Rounded up: timers take whole milliseconds, and one that fired a fraction early would
+    // find the budget not quite spent.
+    return Math.max(1, Math.min(deadline, Math.ceil(remaining)));
   }
 
   /**
@@ -638,7 +642,7 @@ export class HostConnectionSupervisor {
       return;
     }
     this.slowTimer = this.clock.schedule(
-      remaining,
+      Math.ceil(remaining),
       () => {
         this.slowTimer = undefined;
         this.watchForSlow();

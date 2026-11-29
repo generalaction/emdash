@@ -273,6 +273,49 @@ describe('Host connection liveness budgets', () => {
     }
   });
 
+  it('lands the unanswered verdict on the budget when the remaining time is fractional', async () => {
+    // Timers take whole milliseconds. A deadline rounded down ends a fraction short of the budget,
+    // and the next sample then starts with the budget already spent.
+    const fractionalPeer = createFaultPeer();
+    const fractional = createSupervisorDriver(fractionalPeer, {
+      logger,
+      unansweredBudgetMs: 60_000.4,
+    });
+    try {
+      await fractional.connect();
+      const attachment = await fractional.getAttachment();
+      const model = remote(peerContract.observation, resourceClient(attachment).observation);
+      const value = model(undefined).states.value;
+      const scope = createScope({ label: 'fractional-observer' });
+      observe(value, () => {}, { scope });
+      await value.refresh();
+      logger.info.mockClear();
+      const release = fractionalPeer.stallHealth();
+      let detachedAt: number | undefined;
+      for (let second = 1; second <= 80 && detachedAt === undefined; second += 1) {
+        fractionalPeer.observation.set(second);
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (fractionalPeer.channels[0]?.closed) detachedAt = second;
+      }
+      release();
+      await scope.dispose();
+      await model.dispose();
+
+      // The 15 s sample is the first request nothing answers: 60 s later, not a deadline later.
+      expect(detachedAt).toBeGreaterThanOrEqual(75);
+      expect(detachedAt).toBeLessThanOrEqual(76);
+      expect(logger.info).toHaveBeenCalledWith(
+        'Host connection detached',
+        expect.objectContaining({ reason: 'unanswered' })
+      );
+    } finally {
+      const disposing = fractional.dispose();
+      await fractionalPeer.dispose();
+      await vi.advanceTimersByTimeAsync(0);
+      await disposing;
+    }
+  });
+
   it('retries a wedged server at most every 10 s plus the initialize deadline while SSH answers', async () => {
     const releaseHealth = peer.stallHealth();
     const releaseInitialize = peer.stallInitialize();
