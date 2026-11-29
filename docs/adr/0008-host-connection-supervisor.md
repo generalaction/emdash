@@ -156,7 +156,9 @@ frame, proves only that bytes arrive. The supervisor applies two budgets to that
   nor the daemon is restarted.
 
 Both clocks run only while a request awaits an answer, so an idle channel accrues nothing. A
-sample's deadline is shortened to the remaining budget, so verdicts land on the budget. One
+sample's deadline is shortened to the remaining budget, so verdicts land on the budget. A silence
+verdict is re-checked against current evidence after the SSH probe and immediately before the
+channel is replaced, so a channel that answered during the probe is kept. One
 missed sample, a request timeout, and focus/online hints only bring a sample forward; they keep
 the ready snapshot (and live input) until a budget is exhausted. The interval, deadline and
 budgets are supervisor options, not constants scattered through transports. Incidental traffic

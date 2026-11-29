@@ -16,6 +16,8 @@ describe('Host connection liveness budgets', () => {
   let driver: ReturnType<typeof createSupervisorDriver>;
   let sshConnected: boolean;
   let sshProbeFails: boolean;
+  /** While set, SSH probes wait for it before answering. */
+  let sshProbeGate: Promise<void> | undefined;
   const reset = vi.fn(() => {
     sshConnected = false;
   });
@@ -30,6 +32,7 @@ describe('Host connection liveness budgets', () => {
     logger.debug.mockClear();
     sshConnected = true;
     sshProbeFails = false;
+    sshProbeGate = undefined;
     peer = createFaultPeer();
     driver = createSupervisorDriver(peer, {
       logger,
@@ -40,6 +43,7 @@ describe('Host connection liveness budgets', () => {
         },
         reset,
         probe: async () => {
+          if (sshProbeGate) await sshProbeGate;
           if (sshProbeFails) throw new Error('SSH path is blackholed');
         },
       },
@@ -197,6 +201,30 @@ describe('Host connection liveness budgets', () => {
     expect(peer.channels[0]?.closed).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(peer.channels[0]?.closed).toBe(true);
+  });
+
+  it('keeps a channel that answers while its SSH probe is still running', async () => {
+    let releaseSsh = () => {};
+    // The sample sent at 15 s stalls; at 45 s the silence budget runs out and SSH is probed.
+    await vi.advanceTimersByTimeAsync(14_999);
+    peer.current.stall();
+    sshProbeGate = new Promise<void>((resolve) => {
+      releaseSsh = resolve;
+    });
+    await vi.advanceTimersByTimeAsync(30_500);
+    expect(peer.channels[0]?.closed).toBe(false);
+    // The stalled sample and its answer arrive while the SSH probe is outstanding.
+    peer.current.unstall();
+    await vi.advanceTimersByTimeAsync(0);
+    releaseSsh();
+    sshProbeGate = undefined;
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(peer.channels[0]?.closed).toBe(false);
+    expect(peer.opens).toBe(1);
+    expect(reset).not.toHaveBeenCalled();
+    expect(driver.state.kind).toBe('ready');
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it.each([

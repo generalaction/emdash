@@ -455,64 +455,77 @@ export class HostConnectionSupervisor {
       return;
     }
     if (!this.isCurrent(attemptScope, epoch)) return;
-    let verdict: LivenessVerdict =
-      sample === 'answered'
-        ? { kind: 'idle' }
-        : (this.runtimeConnection.liveness(this.budgets) ?? {
-            kind: 'silent',
-            silentForMs: 0,
-            unansweredForMs: 0,
-          });
-    if (strict && verdict.kind === 'pending' && !this.runtimeConnection.heardSinceUncertain)
-      verdict = { ...verdict, kind: 'silent' };
+    const sampledGeneration = this.runtimeConnection.generation;
+    const assess = (): LivenessVerdict => {
+      const current = this.runtimeConnection.liveness(this.budgets) ?? {
+        kind: 'silent',
+        silentForMs: 0,
+        unansweredForMs: 0,
+      };
+      return strict && current.kind === 'pending' && !this.runtimeConnection.heardSinceUncertain
+        ? { ...current, kind: 'silent' }
+        : current;
+    };
+    let verdict: LivenessVerdict = sample === 'answered' ? { kind: 'idle' } : assess();
     this.logSample(sample, verdict);
-    switch (verdict.kind) {
-      case 'idle':
-        // Answered, or another request was answered since this sample was sent.
-        if (this.suspectSince !== undefined) {
-          this.info('Host connection answering again', {
-            suspectForMs: this.clock.now() - this.suspectSince,
-          });
-          this.suspectSince = undefined;
-        }
-        this.lastValidatedAt = this.wallNow();
-        this.suspect = false;
-        this.freshEvidenceRequired = false;
-        if (peek(this.state).kind !== 'ready')
-          this.publish({ kind: 'ready', generation: this.generation });
-        this.resolveWaiters();
-        return;
-      case 'pending':
-        if (verdict.silentForMs >= this.slowAfterMs) this.setSlow(true, verdict.silentForMs);
-        if (this.suspectSince === undefined) {
-          this.suspectSince = this.clock.now();
-          this.info('Host connection suspect', {
+    for (;;) {
+      switch (verdict.kind) {
+        case 'idle':
+          // Answered, or nothing is outstanding any more.
+          if (this.suspectSince !== undefined) {
+            this.info('Host connection answering again', {
+              suspectForMs: this.clock.now() - this.suspectSince,
+            });
+            this.suspectSince = undefined;
+          }
+          this.lastValidatedAt = this.wallNow();
+          this.suspect = false;
+          this.freshEvidenceRequired = false;
+          if (peek(this.state).kind !== 'ready')
+            this.publish({ kind: 'ready', generation: this.generation });
+          this.resolveWaiters();
+          return;
+        case 'pending':
+          if (verdict.silentForMs >= this.slowAfterMs) this.setSlow(true, verdict.silentForMs);
+          if (this.suspectSince === undefined) {
+            this.suspectSince = this.clock.now();
+            this.info('Host connection suspect', {
+              silentForMs: verdict.silentForMs,
+              unansweredForMs: verdict.unansweredForMs,
+              cause: this.lastCause,
+            });
+          }
+          this.suspect = true;
+          return;
+        case 'unanswered':
+          this.replaceWire({
+            reason: 'unanswered',
+            resetSsh: false,
             silentForMs: verdict.silentForMs,
             unansweredForMs: verdict.unansweredForMs,
-            cause: this.lastCause,
           });
+          return;
+        case 'silent': {
+          const ssh = await sshHealthy();
+          if (!this.isCurrent(attemptScope, epoch)) return;
+          // The channel was replaced or lost while SSH was probed; that path owns recovery.
+          if (this.runtimeConnection.generation !== sampledGeneration) return;
+          // Bytes or an answer may have arrived during the SSH probe: decide on current evidence.
+          const now = assess();
+          if (now.kind !== 'silent') {
+            this.logSample('after-ssh-probe', now);
+            verdict = now;
+            continue;
+          }
+          this.replaceWire({
+            reason: strict ? 'silent-after-resume' : 'silence',
+            resetSsh: !ssh.healthy,
+            ssh,
+            silentForMs: now.silentForMs,
+            unansweredForMs: now.unansweredForMs,
+          });
+          return;
         }
-        this.suspect = true;
-        return;
-      case 'unanswered':
-        this.replaceWire({
-          reason: 'unanswered',
-          resetSsh: false,
-          silentForMs: verdict.silentForMs,
-          unansweredForMs: verdict.unansweredForMs,
-        });
-        return;
-      case 'silent': {
-        const ssh = await sshHealthy();
-        if (!this.isCurrent(attemptScope, epoch)) return;
-        this.replaceWire({
-          reason: strict ? 'silent-after-resume' : 'silence',
-          resetSsh: !ssh.healthy,
-          ssh,
-          silentForMs: verdict.silentForMs,
-          unansweredForMs: verdict.unansweredForMs,
-        });
-        return;
       }
     }
   }
