@@ -21,6 +21,7 @@ export type ProviderRepositoryError =
   | { type: 'invalid_remote' }
   | { type: 'no_integration_for_host'; host: string }
   | { type: 'ambiguous_host'; host: string; integrationIds: string[] }
+  | { type: 'account_lookup_failed'; host: string; integrationIds: string[] }
   | { type: 'host_unreachable'; host: string; reason: string }
   | { type: 'host_error'; host: string; reason: string };
 
@@ -36,6 +37,8 @@ export function providerRepositoryErrorMessage(error: ProviderRepositoryError): 
       return `No connected integration handles ${error.host}. Connect an account for that host in settings.`;
     case 'ambiguous_host':
       return `More than one integration (${error.integrationIds.join(', ')}) claims ${error.host}.`;
+    case 'account_lookup_failed':
+      return `Could not list accounts for ${error.integrationIds.join(', ')} while resolving ${error.host}. Check the integration connection in Settings.`;
     case 'host_unreachable':
       return `Could not reach ${error.host}.`;
     case 'host_error':
