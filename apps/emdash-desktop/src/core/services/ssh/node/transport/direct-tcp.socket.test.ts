@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { LookupAddress } from 'node:dns';
+import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connectDirectTcp } from './direct-tcp';
@@ -14,6 +15,17 @@ import { connectDirectTcp } from './direct-tcp';
  * Assertions are about order and outcome, not wall-clock windows, so they hold on slow CI
  * runners; the fake-timer tests in direct-tcp.test.ts pin the exact timing.
  */
+/** Polls /proc until the process is in the stopped state (`T`). Linux only, like these tests. */
+async function waitUntilStopped(pid: number): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt++) {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The state follows the parenthesised command name, which may itself contain spaces.
+    if (stat.slice(stat.lastIndexOf(')') + 2).startsWith('T')) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`process ${pid} did not stop`);
+}
+
 describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets', () => {
   const cleanups: Array<() => void> = [];
   afterEach(() => {
@@ -42,6 +54,9 @@ describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets
     child.disconnect();
     expect(Number.isInteger(port) && port > 0).toBe(true);
     child.kill('SIGSTOP');
+    // kill() only sends the signal; fill the queue once the child is really stopped, or it may
+    // still accept the fillers.
+    await waitUntilStopped(child.pid!);
     // Fill the accept queue (backlog 1 holds two) until a connect no longer completes. A
     // completing connect is handled in the kernel, so the generous wait only matters when full.
     let full = false;
@@ -150,7 +165,13 @@ describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets
 
   it('falls back to the next address while the first never answers, and drops the first', async () => {
     const listener = await slowListener();
-    const fast = net.createServer((socket) => socket.destroy());
+    // Keep accepted sockets open until cleanup, so the winner is not closed under the test.
+    const accepted: net.Socket[] = [];
+    const fast = net.createServer((socket) => {
+      socket.on('error', () => {});
+      accepted.push(socket);
+    });
+    cleanups.push(() => accepted.forEach((socket) => socket.destroy()));
     await new Promise<void>((resolve) => fast.listen({ host: '127.0.0.2', port: 0 }, resolve));
     cleanups.push(() => fast.close());
     const fastPort = (fast.address() as net.AddressInfo).port;
