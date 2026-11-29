@@ -51,7 +51,11 @@ export function buildAgentClient(
 ): Client {
   return {
     sessionUpdate: async (params: SessionNotification): Promise<void> => {
-      router.onSessionUpdate(connection, params, connection.normalize(params.update));
+      router.onSessionUpdate(
+        connection,
+        params,
+        connection.normalize(params.update, params.sessionId)
+      );
     },
 
     requestPermission: (params: RequestPermissionRequest): Promise<RequestPermissionResponse> => {
