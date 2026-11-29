@@ -51,6 +51,17 @@ describe('createPinoLogger structured redaction', () => {
     expect(record.headers.accept).toBe('application/json');
   });
 
+  it('redacts array-valued credential headers without the string scan', () => {
+    const destination = captureLines();
+    const logger = createPinoLogger({ destination });
+
+    logger.warn('request failed', {
+      headers: { authorization: ['Digest fakearray20'], 'set-cookie': ['sid=fakearray21'] },
+    });
+
+    expect(destination.lines[0]).not.toMatch(/fake\w+/);
+  });
+
   it('redacts dashed credential headers logged as top-level fields', () => {
     const destination = captureLines();
     const logger = createPinoLogger({ destination });

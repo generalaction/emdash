@@ -154,6 +154,58 @@ function redactPemBlocks(value: string): string {
   return copiedUpTo === 0 ? value : redacted + value.slice(copiedUpTo);
 }
 
+/** A JSON string at the top level of a serialized line, or one serialization level deeper. */
+const JSON_LEVELS = [
+  { literal: '"', quote: '"', string: String.raw`"(?:[^"\\\r\n]|\\.)*"` },
+  {
+    literal: '\\"',
+    quote: String.raw`\\"`,
+    string: String.raw`\\"(?:\\\\(?:\\.|[^"\\])|\\[^"\\]|[^"\\\r\n])*\\"`,
+  },
+];
+
+/** JSON whitespace, raw or serialized. */
+const JSON_SPACE = String.raw`(?:[ \t\r\n]|\\+[nrt])*`;
+
+/**
+ * Credential headers in JSON shapes other than `"name":"value"`: an array of values
+ * (`"authorization":["Digest …"]`) and a HAR-style name/value pair
+ * (`{"name":"Authorization","value":"Digest …"}`, in either key order). Each value string is
+ * replaced; the structure and whitespace stay. Every pattern starts at a key and scans forward
+ * once, so matching stays linear.
+ */
+function jsonCredentialShapes(): Redaction[] {
+  const w = JSON_SPACE;
+  const headerNames = `${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY}`;
+  return JSON_LEVELS.flatMap(({ literal, quote: q, string }): Redaction[] => {
+    const redacted = `${literal}[REDACTED]${literal}`;
+    const element = new RegExp(string, 'g');
+    return [
+      [
+        new RegExp(
+          String.raw`(${q}(?:${QUOTED_SECRET_KEY_NAMES})${q}${w}:${w})(\[${w}${string}(?:${w},${w}${string})*${w}\])`,
+          'gi'
+        ),
+        (_match: string, key: string, values: string) => key + values.replace(element, redacted),
+      ],
+      [
+        new RegExp(
+          String.raw`(${q}name${q}${w}:${w}${q}(?:${headerNames})${q}${w},${w}${q}value${q}${w}:${w})${string}`,
+          'gi'
+        ),
+        `$1${redacted}`,
+      ],
+      [
+        new RegExp(
+          String.raw`(${q}value${q}${w}:${w})${string}(${w},${w}${q}name${q}${w}:${w}${q}(?:${headerNames})${q})`,
+          'gi'
+        ),
+        `$1${redacted}$2`,
+      ],
+    ];
+  });
+}
+
 /**
  * A vendor token found by its prefix, with the same matches as `\bPREFIX…`. That bare form starts a
  * match at every prefix inside a dashed run (`sk-sk-sk-…`) and rescans the run from each one, which
@@ -189,6 +241,8 @@ const SECRET_PATTERNS: Redaction[] = [
     ),
     (_match, keyName: string, separator: string) => `\\"${keyName}\\"${separator}\\"[REDACTED]\\"`,
   ],
+  // Credential headers as arrays of values or HAR-style name/value pairs.
+  ...jsonCredentialShapes(),
   // Credential headers: the whole value is redacted, whatever the scheme (Basic, Bearer, Digest,
   // Negotiate, NTLM, AWS4-HMAC-SHA256, a quoted value…). Inside a single-quoted string, such as a
   // logged `curl -H 'Authorization: …' url`, the value also ends at the closing quote.

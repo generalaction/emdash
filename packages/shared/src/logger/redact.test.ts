@@ -327,6 +327,51 @@ describe('JSON-quoted credentials', () => {
   });
 });
 
+describe('credential header arrays and name/value pairs', () => {
+  const shapes: Array<[string, unknown]> = [
+    ['an Authorization array', { authorization: ['Digest ARRAY_SECRET', 'Basic ARRAY_SECRET'] }],
+    ['a Set-Cookie array', { headers: { 'Set-Cookie': ['sid=ARRAY_SECRET; Path=/', 'b=2'] } }],
+    ['a vendor header array', { headers: { 'x-github-token': ['SharedKey ARRAY_SECRET'] } }],
+    ['a name/value pair', { headers: [{ name: 'Authorization', value: 'Digest ARRAY_SECRET' }] }],
+    [
+      'a value/name pair',
+      { headers: [{ value: 'NTLM ARRAY_SECRET', name: 'proxy-authorization' }] },
+    ],
+    ['a cookie pair', { headers: [{ name: 'Cookie', value: 'sid=ARRAY_SECRET' }] }],
+    ['a vendor pair', { headers: [{ name: 'X-Amz-Security-Token', value: 'ARRAY_SECRET' }] }],
+  ];
+
+  it.each(shapes)('redacts %s at every serialization level', (_shape, value) => {
+    for (const line of [
+      JSON.stringify(value),
+      JSON.stringify(value, null, 2),
+      JSON.stringify({ msg: JSON.stringify(value) }),
+      JSON.stringify({ msg: JSON.stringify(value, null, 2) }),
+    ]) {
+      const redacted = redactAll(line);
+      expect(redacted).not.toContain('ARRAY_SECRET');
+      expect(() => JSON.parse(redacted)).not.toThrow();
+    }
+  });
+
+  it('keeps the structure and non-credential entries', () => {
+    const value = {
+      headers: [
+        { name: 'Authorization', value: 'Digest ARRAY_SECRET' },
+        { name: 'Accept', value: 'application/json' },
+      ],
+      accept: ['json', 'text'],
+    };
+    expect(JSON.parse(redactAll(JSON.stringify(value)))).toEqual({
+      headers: [
+        { name: 'Authorization', value: '[REDACTED]' },
+        { name: 'Accept', value: 'application/json' },
+      ],
+      accept: ['json', 'text'],
+    });
+  });
+});
+
 describe('redactPii', () => {
   it('redacts email addresses', () => {
     expect(redactPii('person@example.com')).toContain('[REDACTED_EMAIL]');
@@ -468,6 +513,10 @@ describe('redaction time on adversarial input', () => {
     ['repeated escaped quoted keys', '\\"authorization\\":\\"'],
     ['MAC- and IP-like runs', '0a:1.'],
     ['folded auth parameter lines', 'Authorization: x\n  a=b,'],
+    ['repeated value keys', '"value":"a",'],
+    ['repeated name/value pairs', '{"name":"Authorization","value":'],
+    ['an unterminated credential array', '"a",', '"authorization":['],
+    ['repeated credential arrays', '"authorization":["a",'],
     ['repeated vendor headers', 'x-a-token: '],
     ['vendor-like dashed names', 'x-a-b-c-'],
     ['vendor-like names after line breaks', '\na-a-a-a-a-a-a-a-a-a-a-a-'],
