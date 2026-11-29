@@ -285,7 +285,7 @@ function scanTaskFields(text: string): ScannedTaskFields | null {
 
     const closing = parseClosingTag(input, cursor);
     if (closing?.name === TASK_NOTIFICATION_TAG) {
-      if (input.slice(closing.end).trim()) return null;
+      if (closing.end !== input.length) return null;
       if (
         !fields['task-id'] ||
         (!fields.summary && !fields.event && !fields.note && !fields.result && !fields.status)
@@ -325,38 +325,41 @@ function parseLeafElement(
 ): ParsedElement | null {
   if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
 
-  let depth = 1;
   let cursor = opening.end;
   while (cursor < text.length) {
     const nextTag = text.indexOf('<', cursor);
     if (nextTag < 0) return null;
-    const directClose = parseClosingTag(text, nextTag);
-    if (directClose?.name === TASK_NOTIFICATION_TAG) return null;
-    if (directClose?.name === opening.name) {
-      depth--;
-      if (depth === 0) {
-        return {
-          name: opening.name,
-          content: text.slice(opening.end, nextTag),
-          end: directClose.end,
-        };
-      }
-      cursor = directClose.end;
-      continue;
-    }
+    const boundary = parseEnvelopeTag(text, nextTag);
+    if (boundary) return null;
 
-    const tag = parseTag(text, nextTag);
-    if (!tag) {
+    const closing = parseClosingTag(text, nextTag);
+    if (closing?.name !== opening.name) {
       cursor = nextTag + 1;
       continue;
     }
 
-    if (tag.name === TASK_NOTIFICATION_TAG) return null;
-    if (tag.kind === 'open' && tag.name === opening.name && !tag.selfClosing) {
-      depth++;
-      if (depth > MAX_TASK_ELEMENT_DEPTH) return null;
+    const following = skipWhitespace(text, closing.end);
+    const followingBoundary = parseEnvelopeTag(text, following);
+    if (followingBoundary?.kind === 'close') {
+      return {
+        name: opening.name,
+        content: text.slice(opening.end, nextTag),
+        end: closing.end,
+      };
     }
-    cursor = tag.end;
+    if (followingBoundary) return null;
+
+    const nextElement = parseTag(text, following);
+    if (nextElement?.kind === 'open') {
+      if (nextElement.name === TASK_NOTIFICATION_TAG) return null;
+      return {
+        name: opening.name,
+        content: text.slice(opening.end, nextTag),
+        end: closing.end,
+      };
+    }
+
+    cursor = closing.end;
   }
   return null;
 }
@@ -411,12 +414,13 @@ function parseTag(text: string, start: number): ParsedTag | null {
   let end = nameEnd;
   for (; end < text.length; end++) {
     const character = text[end];
+    if (character === '<') {
+      return null;
+    }
     if (quote) {
       if (character === quote) quote = undefined;
     } else if (character === '"' || character === "'") {
       quote = character;
-    } else if (character === '<') {
-      return null;
     } else if (character === '>') {
       break;
     }
@@ -432,6 +436,11 @@ function parseTag(text: string, start: number): ParsedTag | null {
     selfClosing: text[close] === '/',
     end: end + 1,
   };
+}
+
+function parseEnvelopeTag(text: string, start: number): ParsedTag | null {
+  const tag = parseTag(text, start);
+  return tag?.name === TASK_NOTIFICATION_TAG ? tag : null;
 }
 
 function parseClosingTag(
