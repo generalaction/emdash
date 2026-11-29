@@ -155,7 +155,13 @@ function claudeToolName(raw: SessionUpdate): string | null {
  * transcript replaces a subagent row's title on every update, so remember the last
  * described title per tool call and reuse it, instead of relabelling the row "Agent".
  * The generic initial title "Task" is not a description. Tool call ids are unique
- * per provider session, and the map is bounded.
+ * per provider session.
+ *
+ * The map is module-level, shared by every Claude conversation in the process, and
+ * holds at most AGENT_TITLE_LIMIT (512) titles. Setting a title moves its call to the
+ * newest position; past the limit, the oldest call's title is dropped. Nothing else
+ * changes: an update that names its title still shows it, and only a later untitled
+ * update for a dropped call shows "Agent" again, as it did before this map existed.
  */
 const AGENT_TITLE_LIMIT = 512;
 const agentTitles = new Map<string, string>();

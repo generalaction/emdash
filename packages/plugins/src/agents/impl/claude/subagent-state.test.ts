@@ -162,6 +162,47 @@ describe('Claude Agent row titles', () => {
     );
     expect(update).toMatchObject({ kind: 'subagent', title: 'Agent' });
   });
+
+  it('drops the oldest remembered title past 512 calls', () => {
+    const agentUpdate = (toolCallId: string, title: string | null) =>
+      enrichClaudeUpdate(
+        {
+          kind: 'tool_update',
+          toolCallId,
+          title,
+          status: 'in_progress',
+          parentToolCallId: null,
+          diffs: [],
+          locations: [],
+        } as unknown as NormalizedEvent,
+        {
+          sessionUpdate: 'tool_call_update',
+          toolCallId,
+          ...(title ? { title } : {}),
+          _meta: meta,
+        } as SessionUpdate
+      );
+    const untitled = (toolCallId: string) => agentUpdate(toolCallId, null);
+    const titled = (toolCallId: string) => agentUpdate(toolCallId, `Describe ${toolCallId}`);
+
+    const fill = (prefix: string, count: number) => {
+      for (let i = 0; i < count; i++) titled(`toolu_${prefix}_${i}`);
+    };
+
+    titled('toolu_evict_stale');
+    titled('toolu_evict_refreshed');
+    fill('a', 300);
+    titled('toolu_evict_refreshed');
+    fill('b', 300);
+
+    // 601 newer titles pushed the stale one out; the refreshed one has 300 newer.
+    expect(untitled('toolu_evict_stale')).toMatchObject({ title: 'Agent' });
+    expect(untitled('toolu_evict_refreshed')).toMatchObject({
+      title: 'Describe toolu_evict_refreshed',
+    });
+    // A dropped call still shows a title its update names.
+    expect(titled('toolu_evict_stale')).toMatchObject({ title: 'Describe toolu_evict_stale' });
+  });
 });
 
 describe('Claude background agents settle live from subagent_update', () => {
