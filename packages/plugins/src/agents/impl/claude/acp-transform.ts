@@ -23,6 +23,9 @@ export function enrichClaudeUpdate(
   raw: SessionUpdate,
   context?: Parameters<EnrichHook>[2]
 ): NormalizedEvent {
+  const mcpFailure = mcpServerStatusFailure(update, raw);
+  if (mcpFailure) return mcpFailure;
+
   if (update.kind === 'message' && update.role === 'user') {
     if (update.promptId || update.attachments?.length) return update;
     const text = update.text.trim();
@@ -106,8 +109,42 @@ type ClaudeMeta = {
     parentToolUseId?: unknown;
     toolName?: unknown;
     toolResponse?: unknown;
+    kind?: unknown;
+    server?: unknown;
+    servers?: unknown;
   };
 };
+
+/**
+ * The adapter reports a client MCP server that failed to start or needs authentication as
+ * an agent message (a quoted `**title:** description` line) tagged
+ * `_meta.claudeCode.kind: 'mcpServerStatus'` with the server name(s), for clients without
+ * the `session.notices` capability. It is a startup diagnostic, like Codex's, not part of
+ * Claude's reply.
+ */
+function mcpServerStatusFailure(
+  update: NormalizedEvent,
+  raw: SessionUpdate
+): NormalizedEvent | null {
+  if (update.kind !== 'message' || update.role !== 'assistant') return null;
+  const meta = claudeMeta(raw);
+  if (meta?.kind !== 'mcpServerStatus') return null;
+  const servers = Array.isArray(meta.servers)
+    ? meta.servers.filter((name): name is string => typeof name === 'string' && name.length > 0)
+    : typeof meta.server === 'string' && meta.server
+      ? [meta.server]
+      : [];
+  if (servers.length === 0) return null;
+  const text = update.text
+    .split('\n')
+    .map((line) => line.replace(/^\s*>\s?/, ''))
+    .join('\n')
+    .trim();
+  // Keep the description after the bold label; fall back to the label itself.
+  const match = /^\*\*([^*]+?):?\*\*:?\s*([\s\S]*)$/.exec(text);
+  const error = (match?.[2] || match?.[1] || text).trim();
+  return { kind: 'mcp_startup_failure', server: servers.join(', '), error };
+}
 
 type AsyncLaunch = {
   agentId: string;
