@@ -7,30 +7,38 @@ import type { WireMessage, WireOutbound } from './protocol';
  *
  * While the stream takes frames, they are written at once, in order, exactly as `post` would.
  * Once it reports backpressure, frames are encoded immediately (only bytes are kept, never a
- * message or update object) and queued in lanes: one per topic, one per blob channel, one for
- * everything else. On drain, lanes are served by deficit round robin, so a quiet topic's frame
- * waits behind at most one quantum per busy lane instead of behind every queued byte.
+ * message or update object) and queued in one of two kinds of lane:
  *
- * Droppable frames (live log updates) are bounded per lane by age and size. Past either limit the
- * lane's queued updates are dropped and replaced by a gap frame, after which the lane discards
- * updates until the client asks for that topic's snapshot (`resume`) or `suppressMs` passes.
- * The client resyncs from the snapshot, which covers everything dropped or discarded.
+ * - **The ordered lane** holds everything that is not live-log output: call results, live state,
+ *   jobs, events, blobs. It is a plain FIFO, so these frames leave in exactly the order they were
+ *   posted, as on a stream without this queue.
+ * - **One lane per live-log topic** (terminal and agent output) holds that topic's updates, its
+ *   gap and error frames, and the results of its attach and snapshot requests, in post order.
+ *
+ * On drain, the ordered lane and the log lanes are served by deficit round robin, so a quiet
+ * session's output and every result wait behind at most one quantum per busy log, not behind
+ * every queued byte. Only log output may be overtaken.
+ *
+ * A log lane's queued updates are bounded by age and size. Past either limit they are dropped and
+ * replaced by one gap frame, after which the lane discards updates until the client asks for that
+ * topic's snapshot (`resume`), or until the gap has been written and `suppressMs` has passed. The
+ * client resyncs from the snapshot, which covers everything dropped or discarded.
  */
 export type OutboundSchedulerOptions = {
   clock?: Pick<Clock, 'now'>;
   /** Bytes a lane may send per round. */
   quantumBytes?: number;
-  /** A lane whose oldest queued update is older than this drops its updates. */
+  /** A log lane whose oldest queued update is older than this drops its updates. */
   maxAgeMs?: number;
   /**
-   * The age bound applies only to lanes holding more than this in queued updates. A small backlog
-   * drains in a few rounds; dropping it would cost a resync and save nothing, and when the whole
-   * stream stalls every lane ages together, including quiet ones.
+   * The age bound applies only to log lanes holding more than this in queued updates. A small
+   * backlog drains in a few rounds; dropping it would cost a resync and save nothing, and when the
+   * whole stream stalls every lane ages together, including quiet ones.
    */
   minAgeDropBytes?: number;
-  /** A lane holding more than this in queued updates drops them. */
+  /** A log lane holding more than this in queued updates drops them. */
   maxBytes?: number;
-  /** How long a lane discards updates after a drop, at most, while waiting for the client. */
+  /** How long a log lane discards updates after a drop, once its gap is written, at most. */
   suppressMs?: number;
   onDrop?: (event: OutboundDropEvent) => void;
 };
@@ -44,22 +52,31 @@ export type OutboundDropEvent = {
 };
 
 export type OutboundScheduler = {
-  /** Writes or queues a frame that is never dropped. Throws if the message cannot be encoded. */
-  send(lane: string, message: WireMessage): void;
   /**
-   * Writes or queues a frame that may be dropped under the lane's bound. `gap` builds the frame
-   * that replaces dropped ones; it is called at drop time, so it sees the current attachment.
+   * Writes or queues a frame. Without `logLane` it goes in the ordered lane. With it, it goes in
+   * that log topic's lane: a `topic-gap` or `topic-error` belongs to the current attachment (and is
+   * discarded with it); a `result` is owed to the client and is never dropped or discarded.
+   * Throws if the message cannot be encoded.
    */
-  sendDroppable(lane: string, message: WireMessage, gap: () => WireMessage): void;
+  send(message: WireMessage, logLane?: string): void;
+  /**
+   * Writes or queues a log update that may be dropped under the lane's bound. `gap` builds the
+   * frame that replaces dropped ones; it is called at drop time, so it sees the current attachment.
+   */
+  sendDroppable(logLane: string, message: WireMessage, gap: () => WireMessage): void;
   /**
    * The client is fetching this lane's snapshot: updates from now on are needed again. True when
    * the lane dropped output since its last snapshot, i.e. this snapshot is that drop's resync.
    */
-  resume(lane: string): boolean;
-  /** Discards a lane's queued droppable frames and any suppression (the topic was detached). */
-  discard(lane: string): void;
-  /** Bytes currently queued across all lanes. */
-  queuedBytes(): number;
+  resume(logLane: string): boolean;
+  /**
+   * The lane's attachment ended: discard its queued updates, gap and error frames and any
+   * suppression. Queued attach and snapshot results are kept.
+   */
+  discard(logLane: string): void;
+  /** Bytes queued across all lanes; with a log lane, that lane's queued updates (the bounded part). */
+  queuedBytes(logLane?: string): number;
+  /** Drops everything queued and stops writing for good. */
   dispose(): void;
 };
 
@@ -69,25 +86,39 @@ export const OUTBOUND_MIN_AGE_DROP_BYTES = 64 * 1024;
 export const OUTBOUND_MAX_BYTES = 4 * 1024 * 1024;
 export const OUTBOUND_SUPPRESS_MS = 10_000;
 
+/** The key of the ordered lane; log lanes use their own keys. */
+const ORDERED = '\u0000ordered';
+
+/**
+ * - `update`: a log update, droppable.
+ * - `scoped`: a log topic's gap or error frame, discarded with its attachment.
+ * - `gap`: the gap frame of a drop; scoped, and suppresses the lane until written.
+ * - `kept`: a result, or any frame of the ordered lane; never dropped or discarded.
+ */
+type FrameKind = 'update' | 'scoped' | 'gap' | 'kept';
+
 type QueuedFrame = {
   bytes: Uint8Array;
-  droppable: boolean;
+  kind: FrameKind;
   queuedAt: number;
 };
 
 /** Takes the place of a frame once it is written, so its bytes are not kept alive. */
-const SENT: QueuedFrame = { bytes: new Uint8Array(0), droppable: false, queuedAt: 0 };
+const SENT: QueuedFrame = { bytes: new Uint8Array(0), kind: 'kept', queuedAt: 0 };
 
 type Lane = {
   key: string;
   frames: QueuedFrame[];
   head: number;
   bytes: number;
-  droppableBytes: number;
-  droppableFrames: number;
+  updateBytes: number;
+  updateFrames: number;
   deficit: number;
   active: boolean;
   gap: (() => WireMessage) | undefined;
+  /** A drop's gap frame is queued and not yet written. */
+  gapQueued: boolean;
+  /** After the drop's gap is written, updates are discarded until then (or `resume`). */
   suppressUntil: number | undefined;
   /** Output was dropped and no snapshot of this lane has been requested since. */
   awaitingResync: boolean;
@@ -129,11 +160,12 @@ export function createOutboundScheduler(
         frames: [],
         head: 0,
         bytes: 0,
-        droppableBytes: 0,
-        droppableFrames: 0,
+        updateBytes: 0,
+        updateFrames: 0,
         deficit: 0,
         active: false,
         gap: undefined,
+        gapQueued: false,
         suppressUntil: undefined,
         awaitingResync: false,
       };
@@ -143,8 +175,8 @@ export function createOutboundScheduler(
   }
 
   function forgetIfIdle(lane: Lane): void {
-    if (lane.active || lane.frames.length > lane.head || lane.suppressUntil !== undefined) return;
-    if (lane.awaitingResync) return;
+    if (lane.active || lane.frames.length > lane.head) return;
+    if (lane.suppressUntil !== undefined || lane.awaitingResync) return;
     lanes.delete(lane.key);
   }
 
@@ -153,67 +185,80 @@ export function createOutboundScheduler(
     try {
       accepted = outbound.write(bytes);
     } catch {
-      // Disconnected: stop writing. serve() disposes the scheduler on disconnect.
+      // The stream failed: the transport reports a disconnect and serve() disposes this queue.
       accepted = false;
     }
     if (!accepted) blocked = true;
   }
 
-  function enqueue(lane: Lane, bytes: Uint8Array, droppable: boolean, now: number): void {
-    lane.frames.push({ bytes, droppable, queuedAt: now });
+  function enqueue(lane: Lane, bytes: Uint8Array, kind: FrameKind, now: number): void {
+    lane.frames.push({ bytes, kind, queuedAt: now });
     lane.bytes += bytes.byteLength;
     queuedFrames += 1;
     queuedBytes += bytes.byteLength;
-    if (droppable) {
-      lane.droppableBytes += bytes.byteLength;
-      lane.droppableFrames += 1;
+    if (kind === 'update') {
+      lane.updateBytes += bytes.byteLength;
+      lane.updateFrames += 1;
     }
+    if (kind === 'gap') lane.gapQueued = true;
     if (!lane.active) {
       lane.active = true;
       ring.push(lane);
     }
   }
 
-  function oldestDroppableAt(lane: Lane): number | undefined {
-    if (lane.droppableFrames === 0) return undefined;
+  function oldestUpdateAt(lane: Lane): number | undefined {
+    if (lane.updateFrames === 0) return undefined;
     for (let index = lane.head; index < lane.frames.length; index += 1) {
       const frame = lane.frames[index]!;
-      if (frame.droppable) return frame.queuedAt;
+      if (frame.kind === 'update') return frame.queuedAt;
     }
     return undefined;
   }
 
-  function removeDroppable(lane: Lane): { frames: number; bytes: number } {
+  /** Removes the queued frames of the given kinds; returns how many updates went, and bytes. */
+  function remove(lane: Lane, kinds: ReadonlySet<FrameKind>): { frames: number; bytes: number } {
     const kept: QueuedFrame[] = [];
     let frames = 0;
     let bytes = 0;
+    let removedBytes = 0;
+    let removedFrames = 0;
     for (let index = lane.head; index < lane.frames.length; index += 1) {
       const frame = lane.frames[index]!;
-      if (frame.droppable) {
+      if (!kinds.has(frame.kind)) {
+        kept.push(frame);
+        continue;
+      }
+      removedFrames += 1;
+      removedBytes += frame.bytes.byteLength;
+      if (frame.kind === 'update') {
         frames += 1;
         bytes += frame.bytes.byteLength;
-      } else {
-        kept.push(frame);
       }
+      if (frame.kind === 'gap') lane.gapQueued = false;
     }
     lane.frames = kept;
     lane.head = 0;
-    lane.bytes -= bytes;
-    lane.droppableBytes = 0;
-    lane.droppableFrames = 0;
-    queuedFrames -= frames;
-    queuedBytes -= bytes;
+    lane.bytes -= removedBytes;
+    lane.updateBytes -= bytes;
+    lane.updateFrames -= frames;
+    queuedFrames -= removedFrames;
+    queuedBytes -= removedBytes;
     return { frames, bytes };
   }
 
-  /** Drops the lane's queued updates, queues one gap frame and starts suppression. */
+  const UPDATES: ReadonlySet<FrameKind> = new Set(['update']);
+  const ATTACHMENT_SCOPED: ReadonlySet<FrameKind> = new Set(['update', 'scoped', 'gap']);
+
+  /** Drops the lane's queued updates, queues one gap frame (unless one is still queued). */
   function drop(lane: Lane, reason: 'age' | 'size', now: number, extra = 0): void {
-    const oldest = oldestDroppableAt(lane) ?? now;
-    const removed = removeDroppable(lane);
-    lane.suppressUntil = now + suppressMs;
+    const oldest = oldestUpdateAt(lane) ?? now;
+    const removed = remove(lane, UPDATES);
     lane.awaitingResync = true;
-    const gap = lane.gap?.();
-    if (gap) enqueue(lane, outbound.encode(gap), false, now);
+    if (!lane.gapQueued) {
+      const gap = lane.gap?.();
+      if (gap) enqueue(lane, outbound.encode(gap), 'gap', now);
+    }
     options.onDrop?.({
       lane: lane.key,
       reason,
@@ -224,28 +269,40 @@ export function createOutboundScheduler(
   }
 
   function suppressing(lane: Lane, now: number): boolean {
+    if (lane.gapQueued) return true;
     if (lane.suppressUntil === undefined) return false;
     if (now < lane.suppressUntil) return true;
     lane.suppressUntil = undefined;
     return false;
   }
 
+  function detachFromRing(lane: Lane): void {
+    lane.active = false;
+    lane.deficit = 0;
+    if (inService === lane) inService = undefined;
+    const index = ring.indexOf(lane);
+    if (index >= 0) {
+      ring.splice(index, 1);
+      if (index < next) next -= 1;
+    }
+  }
+
   function pump(): void {
     if (pumping || disposed) return;
     pumping = true;
     try {
-      while (!blocked && ring.length > 0) {
+      while (!blocked && !disposed && ring.length > 0) {
         if (next >= ring.length) next = 0;
         const lane = ring[next]!;
         if (lane !== inService) lane.deficit += quantum;
         inService = lane;
         const now = clock.now();
-        while (!blocked && lane.head < lane.frames.length) {
+        while (!blocked && !disposed && lane.head < lane.frames.length) {
           const frame = lane.frames[lane.head]!;
           if (
-            frame.droppable &&
+            frame.kind === 'update' &&
             now - frame.queuedAt > maxAgeMs &&
-            lane.droppableBytes > minAgeDropBytes
+            lane.updateBytes > minAgeDropBytes
           ) {
             drop(lane, 'age', now);
             continue;
@@ -257,12 +314,17 @@ export function createOutboundScheduler(
           lane.bytes -= frame.bytes.byteLength;
           queuedFrames -= 1;
           queuedBytes -= frame.bytes.byteLength;
-          if (frame.droppable) {
-            lane.droppableBytes -= frame.bytes.byteLength;
-            lane.droppableFrames -= 1;
+          if (frame.kind === 'update') {
+            lane.updateBytes -= frame.bytes.byteLength;
+            lane.updateFrames -= 1;
+          }
+          if (frame.kind === 'gap') {
+            lane.gapQueued = false;
+            lane.suppressUntil = now + suppressMs;
           }
           write(frame.bytes);
         }
+        if (disposed) return;
         if (blocked && lane.head < lane.frames.length) break;
         inService = undefined;
         if (lane.head >= lane.frames.length) {
@@ -285,16 +347,27 @@ export function createOutboundScheduler(
     }
   }
 
+  function writeOrQueue(lane: Lane, bytes: Uint8Array, kind: FrameKind, now: number): void {
+    if (!blocked && queuedFrames === 0) {
+      write(bytes);
+      if (kind === 'gap') lane.suppressUntil = now + suppressMs;
+      forgetIfIdle(lane);
+      return;
+    }
+    enqueue(lane, bytes, kind, now);
+    pump();
+  }
+
   return {
-    send(key, message) {
+    send(message, logLane) {
       if (disposed) return;
       const bytes = outbound.encode(message);
-      if (!blocked && queuedFrames === 0) {
-        write(bytes);
+      const now = clock.now();
+      if (logLane === undefined) {
+        writeOrQueue(laneFor(ORDERED), bytes, 'kept', now);
         return;
       }
-      enqueue(laneFor(key), bytes, false, clock.now());
-      pump();
+      writeOrQueue(laneFor(logLane), bytes, message.kind === 'result' ? 'kept' : 'scoped', now);
     },
     sendDroppable(key, message, gap) {
       if (disposed) return;
@@ -308,17 +381,17 @@ export function createOutboundScheduler(
       }
       const lane = laneFor(key);
       lane.gap = gap;
-      const oldest = oldestDroppableAt(lane);
+      const oldest = oldestUpdateAt(lane);
       if (
         oldest !== undefined &&
         now - oldest > maxAgeMs &&
-        lane.droppableBytes + bytes.byteLength > minAgeDropBytes
+        lane.updateBytes + bytes.byteLength > minAgeDropBytes
       ) {
         drop(lane, 'age', now, bytes.byteLength);
-      } else if (lane.droppableBytes + bytes.byteLength > maxBytes) {
+      } else if (lane.updateBytes + bytes.byteLength > maxBytes) {
         drop(lane, 'size', now, bytes.byteLength);
       } else {
-        enqueue(lane, bytes, true, now);
+        enqueue(lane, bytes, 'update', now);
       }
       pump();
     },
@@ -334,29 +407,25 @@ export function createOutboundScheduler(
     discard(key) {
       const lane = lanes.get(key);
       if (!lane) return;
-      removeDroppable(lane);
+      remove(lane, ATTACHMENT_SCOPED);
       lane.suppressUntil = undefined;
       lane.awaitingResync = false;
       lane.gap = undefined;
-      if (lane.head >= lane.frames.length && lane.active) {
-        lane.active = false;
-        lane.deficit = 0;
-        if (inService === lane) inService = undefined;
-        const index = ring.indexOf(lane);
-        if (index >= 0) {
-          ring.splice(index, 1);
-          if (index < next) next -= 1;
-        }
-      }
+      if (lane.head >= lane.frames.length && lane.active) detachFromRing(lane);
       forgetIfIdle(lane);
     },
-    queuedBytes: () => queuedBytes,
+    queuedBytes: (lane) => (lane === undefined ? queuedBytes : (lanes.get(lane)?.updateBytes ?? 0)),
     dispose() {
       if (disposed) return;
       disposed = true;
       unsubscribeDrain();
+      for (const lane of lanes.values()) {
+        lane.frames = [];
+        lane.gap = undefined;
+      }
       lanes.clear();
       ring.length = 0;
+      inService = undefined;
       queuedFrames = 0;
       queuedBytes = 0;
     },

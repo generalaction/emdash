@@ -85,4 +85,12 @@ describe('trimLiveLogSnapshot', () => {
     const other = { generation: 1, sequence: 1, timestamp: 0, data: { items: [1, 2, 3] } };
     expect(trimLiveLogSnapshot(other, 1)).toBe(other);
   });
+
+  it('treats a non-positive or invalid size as zero, never moving past the end', () => {
+    for (const size of [0, -5, Number.NaN]) {
+      const trimmed = trimLiveLogSnapshot(snapshot('hello'), size);
+      expect(trimmed.data.text).toBe('');
+      expect(trimmed.data.baseOffset).toBe(105);
+    }
+  });
 });

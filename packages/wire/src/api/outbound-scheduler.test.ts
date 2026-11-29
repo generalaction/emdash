@@ -105,7 +105,7 @@ describe('outbound scheduler', () => {
   it('writes at once, in order, while the stream takes frames', () => {
     const h = setup();
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
-    h.scheduler.send('control', { kind: 'result', id: 'r1', ok: true, value: 1 });
+    h.scheduler.send({ kind: 'result', id: 'r1', ok: true, value: 1 });
     h.scheduler.sendDroppable('b', update('b', 1), gap('b'));
     h.scheduler.sendDroppable('a', update('a', 2), gap('a'));
 
@@ -131,7 +131,7 @@ describe('outbound scheduler', () => {
   it('serves a quiet lane after at most one quantum per busy lane', () => {
     const h = setup({ quantumBytes: 300 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     for (let sequence = 1; sequence <= 50; sequence += 1) {
       h.scheduler.sendDroppable('busy-1', update('busy-1', sequence), gap('busy-1'));
       h.scheduler.sendDroppable('busy-2', update('busy-2', sequence), gap('busy-2'));
@@ -152,7 +152,7 @@ describe('outbound scheduler', () => {
   it('does not give a lane an extra quantum when the stream fills up while serving it', () => {
     const h = setup({ quantumBytes: 1_000 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     for (let sequence = 1; sequence <= 40; sequence += 1) {
       h.scheduler.sendDroppable('a', update('a', sequence), gap('a'));
       h.scheduler.sendDroppable('b', update('b', sequence), gap('b'));
@@ -194,7 +194,7 @@ describe('outbound scheduler', () => {
   it('checks age again when a lane is served, instead of sending stale output', () => {
     const h = setup({ maxAgeMs: 3_000, quantumBytes: 100 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
     h.scheduler.sendDroppable('a', update('a', 2), gap('a'));
     h.advance(5_000);
@@ -206,7 +206,7 @@ describe('outbound scheduler', () => {
   it('does not age-drop a small backlog: it drains in its turn', () => {
     const h = setup({ maxAgeMs: 1_000, minAgeDropBytes: 1_000 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     h.scheduler.sendDroppable('quiet', update('quiet', 1), gap('quiet'));
     h.advance(5_000);
     h.scheduler.sendDroppable('quiet', update('quiet', 2), gap('quiet'));
@@ -219,7 +219,7 @@ describe('outbound scheduler', () => {
     const frameBytes = new TextEncoder().encode(JSON.stringify(update('a', 1))).byteLength;
     const h = setup({ maxBytes: frameBytes * 5 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     for (let sequence = 1; sequence <= 5; sequence += 1) {
       h.scheduler.sendDroppable('a', update('a', sequence), gap('a'));
     }
@@ -238,9 +238,9 @@ describe('outbound scheduler', () => {
   it('never drops frames sent as non-droppable, and keeps them in lane order around the gap', () => {
     const h = setup({ maxAgeMs: 1_000 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
-    h.scheduler.send('a', { kind: 'result', id: 'snapshot', ok: true, value: {} });
+    h.scheduler.send({ kind: 'result', id: 'snapshot', ok: true, value: {} }, 'a');
     h.scheduler.sendDroppable('a', update('a', 2), gap('a'));
     h.advance(2_000);
     h.scheduler.sendDroppable('a', update('a', 3), gap('a'));
@@ -251,7 +251,7 @@ describe('outbound scheduler', () => {
   it('stops suppressing after the suppression window even if the client never asks', () => {
     const h = setup({ maxAgeMs: 1_000, suppressMs: 10_000 });
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
     h.advance(1_500);
     h.scheduler.sendDroppable('a', update('a', 2), gap('a'));
@@ -266,7 +266,7 @@ describe('outbound scheduler', () => {
   it('discards a detached lane', () => {
     const h = setup();
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
     h.scheduler.sendDroppable('b', update('b', 1), gap('b'));
     h.scheduler.discard('a');
@@ -278,11 +278,74 @@ describe('outbound scheduler', () => {
   it('stops writing once disposed', () => {
     const h = setup();
     h.stall();
-    h.scheduler.send('control', { kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
     h.scheduler.dispose();
     h.resume();
-    h.scheduler.send('control', { kind: 'result', id: 'late', ok: true, value: undefined });
+    h.scheduler.send({ kind: 'result', id: 'late', ok: true, value: undefined });
     expect(h.written.map(label)).toEqual(['result:first']);
+  });
+
+  it("detach discards the attachment's queued updates, gap and errors but keeps an owed result", () => {
+    const h = setup({ maxBytes: 200 });
+    h.stall();
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
+    h.scheduler.sendDroppable('a', update('a', 1), gap('a'));
+    h.scheduler.send({ kind: 'result', id: 'snapshot', ok: true, value: {} }, 'a');
+    h.scheduler.send(
+      {
+        kind: 'topic-error',
+        topic: 'a',
+        attachId: 'attach-a',
+        error: { code: 'HANDLER_ERROR', message: 'x' },
+        retrying: true,
+      },
+      'a'
+    );
+    for (let sequence = 2; sequence <= 8; sequence += 1) {
+      h.scheduler.sendDroppable('a', update('a', sequence), gap('a'));
+    }
+    expect(h.drops).toHaveLength(1);
+    h.scheduler.discard('a');
+    h.resume();
+    expect(h.written.map(label)).toEqual(['result:first', 'result:snapshot']);
+    expect(h.scheduler.queuedBytes()).toBe(0);
+  });
+
+  it('keeps non-log frames in post order behind each other while log lanes are overtaken', () => {
+    const h = setup({ quantumBytes: 100 });
+    h.stall();
+    h.scheduler.send({ kind: 'result', id: 'first', ok: true, value: undefined });
+    for (let sequence = 1; sequence <= 5; sequence += 1) {
+      h.scheduler.sendDroppable('busy', update('busy', sequence), gap('busy'));
+    }
+    h.scheduler.send({
+      kind: 'update',
+      topic: 'records',
+      update: { generation: 1, baseSequence: 0, sequence: 1, timestamp: 0, delta: [] },
+    });
+    h.scheduler.send({ kind: 'result', id: 'create', ok: true, value: undefined });
+    h.resume();
+    const order = h.written.map((message) =>
+      message.kind === 'update' && message.topic === 'records' ? 'records#1' : label(message)
+    );
+    // The result never passes the state update posted before it; log output may be passed.
+    expect(order.indexOf('records#1')).toBeLessThan(order.indexOf('result:create'));
+    expect(order.indexOf('result:create')).toBeLessThan(order.indexOf('busy#5'));
+  });
+
+  it('stops writing when the stream throws, until the connection is disposed', () => {
+    const h = setup();
+    const write = h.outbound.write;
+    h.outbound.write = () => {
+      throw new Error('EPIPE');
+    };
+    h.scheduler.send({ kind: 'result', id: 'lost', ok: true, value: undefined });
+    h.outbound.write = write;
+    h.scheduler.send({ kind: 'result', id: 'queued', ok: true, value: undefined });
+    expect(h.written).toEqual([]);
+    expect(h.scheduler.queuedBytes()).toBeGreaterThan(0);
+    h.scheduler.dispose();
+    expect(h.scheduler.queuedBytes()).toBe(0);
   });
 });

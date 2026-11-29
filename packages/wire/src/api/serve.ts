@@ -26,35 +26,12 @@ export type ServeOptions = {
   outbound?: Omit<OutboundSchedulerOptions, 'onDrop'> & { resyncLogTailBytes?: number };
 };
 
-const CONTROL_LANE = 'control';
-
 /**
  * The resync after a dropped log backlog gets this much of the log's retained tail. Enough to
  * repaint a full screen many times over, but a fraction of the 1 MiB a full snapshot carries, so
  * resyncs do not become the new backlog on a slow link.
  */
 export const RESYNC_LOG_TAIL_BYTES = 128 * 1024;
-
-function topicLane(topic: string): string {
-  return `topic:${topic}`;
-}
-
-/** The lane a message travels in when the outbound queue is in use. */
-function laneFor(message: WireMessage): string {
-  switch (message.kind) {
-    case 'update':
-    case 'topic-gap':
-    case 'topic-error':
-      return topicLane(message.topic);
-    case 'blob-chunk':
-    case 'blob-end':
-    case 'blob-error':
-    case 'blob-close':
-      return `blob:${message.channel}`;
-    default:
-      return CONTROL_LANE;
-  }
-}
 
 type ServerAttachment = {
   topic: string;
@@ -78,8 +55,9 @@ export function serve(
   const blobProducers = new Map<string, BlobProducer>();
   const blobConsumers = new Map<string, BlobConsumer>();
   const instrumentation = options.instrumentation;
-  // Over a byte stream, output is queued per topic and bounded instead of buffered by the stream
-  // without limit (#3497). Other transports are posted to directly.
+  // Over a byte stream, output is queued and bounded instead of buffered by the stream without
+  // limit (#3497): everything in post order, except live-log output, which is queued per topic,
+  // may be overtaken and may be dropped. Other transports are posted to directly.
   const scheduler: OutboundScheduler | undefined = transport.outbound
     ? createOutboundScheduler(transport.outbound, {
         ...options.outbound,
@@ -87,12 +65,29 @@ export function serve(
           (options.logger ?? getCurrentLogger()).warn('Wire outbound backlog dropped', event),
       })
     : undefined;
-  /** Requests whose result travels in a topic's lane (attach, snapshot), by request id. */
+  /** Attach and snapshot requests of a live-log topic: their result travels in its lane. */
   const resultLanes = new Map<string, string>();
 
-  function tryPost(message: WireMessage, lane: string = laneFor(message)): PostAttempt {
+  /** The queue lane of a live-log topic; undefined for every other topic (the ordered lane). */
+  function logLane(topic: string): string | undefined {
+    if (!scheduler || controller.liveTopicKind?.(topic) !== 'liveLog') return undefined;
+    return `log:${topic}`;
+  }
+
+  function laneFor(message: WireMessage): string | undefined {
+    if (
+      message.kind === 'update' ||
+      message.kind === 'topic-gap' ||
+      message.kind === 'topic-error'
+    ) {
+      return logLane(message.topic);
+    }
+    return undefined;
+  }
+
+  function tryPost(message: WireMessage, lane: string | undefined = laneFor(message)): PostAttempt {
     try {
-      if (scheduler) scheduler.send(lane, message);
+      if (scheduler) scheduler.send(message, lane);
       else transport.post(message);
       return { ok: true };
     } catch (error) {
@@ -104,9 +99,9 @@ export function serve(
     tryPost(message, lane);
   }
 
-  /** Posts a live update; a live log topic's updates may be dropped and resynced. */
-  function postUpdate(message: WireMessage & { kind: 'update' }, droppable: boolean): void {
-    if (!scheduler || !droppable) {
+  /** Posts a live update; a live-log topic's updates may be dropped and resynced. */
+  function postUpdate(message: WireMessage & { kind: 'update' }, lane: string | undefined): void {
+    if (!scheduler || lane === undefined) {
       post(message);
       return;
     }
@@ -114,7 +109,7 @@ export function serve(
     // never the message: no update object outlives its encoding (see ownership.ts).
     const { topic, attachId } = message;
     try {
-      scheduler.sendDroppable(topicLane(topic), message, () => ({
+      scheduler.sendDroppable(lane, message, () => ({
         kind: 'topic-gap',
         topic,
         attachId: attached.get(topic)?.attachId ?? attachId,
@@ -278,7 +273,8 @@ export function serve(
 
   function replySnapshot(id: string, topic: string): void {
     const start = performanceNow();
-    resultLanes.set(id, topicLane(topic));
+    const lane = logLane(topic);
+    if (lane) resultLanes.set(id, lane);
     replyRequest(id, `snapshot '${topic}'`, async (signal) => {
       if (signal.aborted) throw new WireError('CANCELLED', 'Wire snapshot cancelled');
       try {
@@ -286,15 +282,14 @@ export function serve(
         try {
           const source = await lease.ready();
           // The client is fetching the snapshot: from here on its updates are needed again.
-          const afterDrop = scheduler?.resume(topicLane(topic)) ?? false;
+          const afterDrop = lane ? (scheduler?.resume(lane) ?? false) : false;
           const full = await source.snapshot();
-          const snapshot =
-            afterDrop && controller.liveTopicKind?.(topic) === 'liveLog'
-              ? trimLiveLogSnapshot(
-                  full,
-                  options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
-                )
-              : full;
+          const snapshot = afterDrop
+            ? trimLiveLogSnapshot(
+                full,
+                options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
+              )
+            : full;
           instrumentation?.snapshot?.({
             requestId: id,
             topic,
@@ -327,8 +322,10 @@ export function serve(
     if (attachment.disposed) return;
     attachment.disposed = true;
     attachment.unsubscribe?.();
-    if (attached.get(attachment.topic) === undefined)
-      scheduler?.discard(topicLane(attachment.topic));
+    // Its queued log frames go with it, unless the topic already has a newer attachment.
+    const current = attached.get(attachment.topic);
+    const lane = logLane(attachment.topic);
+    if (lane && (current === undefined || current === attachment)) scheduler?.discard(lane);
     // Release is fire-and-forget; a rejection here must never escape as an
     // unhandled rejection (fatal in the Electron main process).
     void attachment.release().catch((error: unknown) => {
@@ -361,7 +358,10 @@ export function serve(
         replySnapshot(message.id, message.topic);
         break;
       case 'attach':
-        resultLanes.set(message.id, topicLane(message.topic));
+        {
+          const lane = logLane(message.topic);
+          if (lane) resultLanes.set(message.id, lane);
+        }
         replyRequest(message.id, `attach '${message.topic}'`, async (signal) => {
           if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
           const existing = attached.get(message.topic);
@@ -410,9 +410,11 @@ export function serve(
                 return;
               }
 
-              const droppable = controller.liveTopicKind?.(message.topic) === 'liveLog';
+              const lane = logLane(message.topic);
               const unsubscribe = await source.subscribe(
-                (update) =>
+                (update) => {
+                  // A superseded or detached attachment's late output is not sent.
+                  if (attachment.disposed) return;
                   postUpdate(
                     {
                       kind: 'update',
@@ -420,17 +422,21 @@ export function serve(
                       attachId: attachment.attachId,
                       update,
                     },
-                    droppable
-                  ),
+                    lane
+                  );
+                },
                 {
-                  onGap: () =>
+                  onGap: () => {
+                    if (attachment.disposed) return;
                     post({
                       kind: 'topic-gap',
                       topic: message.topic,
                       attachId: attachment.attachId,
-                    }),
+                    });
+                  },
                   signal,
                   onError: (error, context) => {
+                    if (attachment.disposed) return;
                     post({
                       kind: 'topic-error',
                       topic: message.topic,
@@ -529,6 +535,8 @@ export function serve(
 
   const unsubscribeMessage = transport.onMessage(handleMessage);
   const unsubscribeDisconnect = transport.onDisconnect(() => {
+    // Nothing more can be written: drop the queue first, so cancellations do not queue behind it.
+    scheduler?.dispose();
     abortAll();
     detachAll();
     closeAllBlobChannels();
@@ -537,8 +545,10 @@ export function serve(
   return () => {
     unsubscribeMessage();
     unsubscribeDisconnect();
-    abortAll();
     detachAll();
+    // A stopped serve() writes nothing more over a byte stream, even if the stream stays open.
+    scheduler?.dispose();
+    abortAll();
     closeAllBlobChannels();
   };
 }

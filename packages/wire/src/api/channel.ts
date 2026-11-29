@@ -94,9 +94,10 @@ export function trimLiveLogSnapshot<T>(
 ): LiveSnapshot<T> {
   const parsed = liveLogSnapshotDataSchema.safeParse(snapshot.data);
   if (!parsed.success) return snapshot;
+  const limit = maxBytes > 0 ? Math.floor(maxBytes) : 0;
   const bytes = textEncoder.encode(parsed.data.text);
-  if (bytes.byteLength <= maxBytes) return snapshot;
-  let cut = bytes.byteLength - maxBytes;
+  if (bytes.byteLength <= limit) return snapshot;
+  let cut = bytes.byteLength - limit;
   const newline = bytes.indexOf(0x0a, cut);
   if (newline >= 0 && newline < bytes.byteLength - 1) cut = newline + 1;
   while (cut < bytes.byteLength && (bytes[cut]! & 0xc0) === 0x80) cut += 1;

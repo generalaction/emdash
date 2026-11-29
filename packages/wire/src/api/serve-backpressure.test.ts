@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { LiveLogSource } from '../live/log/source';
 import { ReplicaLog } from '../live/replica/log';
+import { LiveStateSource } from '../live/state/source';
+import type { LiveSource, LiveUpdate } from './channel';
 import { connect } from './connect';
 import type { Controller } from './controller';
 import { isWireMessage, type WireMessage } from './protocol';
@@ -18,6 +20,7 @@ const decoder = new TextDecoder();
 function link(highWaterMark: number, now: () => number) {
   const clientInput = new EventEmitter();
   const drains = new Set<() => void>();
+  const failures = new Set<() => void>();
   const chunks: Uint8Array[] = [];
   let buffered = 0;
   let needsDrain = false;
@@ -33,8 +36,9 @@ function link(highWaterMark: number, now: () => number) {
       if (buffered >= highWaterMark) needsDrain = true;
       return buffered < highWaterMark;
     },
-    on(event: 'drain', cb: () => void) {
+    on(event: 'drain' | 'error' | 'close', cb: () => void) {
       if (event === 'drain') drains.add(cb);
+      else failures.add(cb);
       return output;
     },
   };
@@ -47,6 +51,10 @@ function link(highWaterMark: number, now: () => number) {
     },
     get buffered() {
       return buffered;
+    },
+    /** The output stream errors (the input stays open, as with stdio). */
+    failOutput() {
+      for (const cb of failures) cb();
     },
     /** Moves up to `limit` bytes to the client. */
     deliver(limit = Number.POSITIVE_INFINITY) {
@@ -255,7 +263,7 @@ describe('serve over a stream with backpressure', () => {
     for (let index = 0; index < 50; index += 1) busy.append(`line ${index} ${'z'.repeat(100)}\n`);
     h.advance(400);
     busy.append('after the bound\n');
-    expect(h.drops).toEqual([expect.objectContaining({ lane: 'topic:log:0' })]);
+    expect(h.drops).toEqual([expect.objectContaining({ lane: 'log:log:0' })]);
     expect(
       h.link.frames.some(
         (frame) => frame.message.kind === 'topic-gap' && frame.message.topic === 'log:0'
@@ -382,4 +390,149 @@ describe('serve over a stream with backpressure', () => {
       h.close();
     }
   );
+
+  /** A server with one log and one live-state topic over a link the test drives. */
+  function mixed(highWaterMark = 64) {
+    const now = 0;
+    const log = new LiveLogSource({ generation: 1 });
+    const records = new LiveStateSource<{ ids: string[] }>({ ids: [] }, 1);
+    const sources = new Map<string, LiveSource>([
+      ['log:0', log],
+      ['records', records],
+    ]);
+    const controller: Controller = {
+      call: async (path, input) => {
+        if (path !== 'create') return undefined;
+        // As a host-side create does: the record update is emitted before the call returns.
+        const id = (input as { id: string }).id;
+        records.produce((draft) => {
+          draft.ids.push(id);
+        });
+        return { id };
+      },
+      resolveLive: (topic) => sources.get(topic) ?? null,
+      acquireLive: (topic) => {
+        const source = sources.get(topic);
+        return source ? { ready: async () => source, release: async () => {} } : null;
+      },
+      liveTopicKind: (topic) => (topic === 'log:0' ? 'liveLog' : 'liveModel'),
+    };
+    const serverToClient = link(highWaterMark, () => now);
+    const serverInput = new EventEmitter();
+    const clientOutput = {
+      write(chunk: string | Uint8Array) {
+        queueMicrotask(() => serverInput.emit('data', chunk));
+        return true;
+      },
+    };
+    const stop = serve(streamTransport(serverInput as never, serverToClient.output), controller, {
+      outbound: { clock: { now: () => now }, quantumBytes: 64 },
+    });
+    const connection = connect(streamTransport(serverToClient.clientInput as never, clientOutput), {
+      callTimeoutMs: 0,
+    });
+    return { log, records, serverInput, link: serverToClient, connection, stop };
+  }
+
+  async function attached(
+    h: ReturnType<typeof mixed>,
+    topic: string,
+    push: (update: LiveUpdate) => void
+  ) {
+    const pending = h.connection.attach(topic, push);
+    for (let round = 0; round < 10; round += 1) {
+      while (h.link.buffered > 0) h.link.deliver();
+      await settleIo();
+    }
+    return await pending;
+  }
+
+  it('a create result never reaches the client before an older record update (review)', async () => {
+    const h = mixed();
+    const seen: number[] = [];
+    await attached(h, 'log:0', () => {});
+    await attached(h, 'records', (update) => seen.push(update.sequence));
+    // Back the link up with log output, then queue a record update from before the create.
+    for (let index = 0; index < 10; index += 1) h.log.append(`${'z'.repeat(80)}\n`);
+    h.records.produce((draft) => {
+      draft.ids.push('older');
+    });
+    let seenAtResult: number[] | undefined;
+    const created = h.connection.call('create', { id: 'new' }).then(() => {
+      seenAtResult = [...seen];
+    });
+    await settleIo();
+    while (h.link.buffered > 0 || seenAtResult === undefined) {
+      h.link.deliver(64);
+      await settleIo();
+    }
+    await created;
+    // Both record updates, the older one first, were applied before the create's result.
+    expect(seenAtResult).toEqual([1, 2]);
+    h.connection.dispose();
+    h.stop();
+  });
+
+  it('an output error ends the connection and drops the queue, though the input stays open', async () => {
+    const h = mixed();
+    await attached(h, 'log:0', () => {});
+    for (let index = 0; index < 10; index += 1) h.log.append(`${'q'.repeat(80)}\n`);
+    const framesAtDisconnect = h.link.frames.length;
+    h.link.failOutput();
+    h.link.deliver();
+    await settleIo();
+    expect(h.link.frames.length).toBe(framesAtDisconnect);
+    h.connection.dispose();
+    h.stop();
+  });
+
+  it('late output from a superseded attachment is not sent', async () => {
+    const callbacks: Array<(update: LiveUpdate) => void> = [];
+    const log = new LiveLogSource({ generation: 1 });
+    // A source that can still call a subscriber after it unsubscribed, as a forwarded one can.
+    const leaky: LiveSource = {
+      snapshot: () => log.snapshot(),
+      subscribe: (cb) => {
+        callbacks.push(cb);
+        return () => {};
+      },
+    };
+    const controller: Controller = {
+      call: async () => undefined,
+      resolveLive: () => leaky,
+      acquireLive: () => ({ ready: async () => leaky, release: async () => {} }),
+      liveTopicKind: () => 'liveLog',
+    };
+    const serverToClient = link(1 << 20, () => 0);
+    const serverInput = new EventEmitter();
+    const stop = serve(streamTransport(serverInput as never, serverToClient.output), controller);
+    const connection = connect(
+      streamTransport(serverToClient.clientInput as never, {
+        write(chunk: string | Uint8Array) {
+          queueMicrotask(() => serverInput.emit('data', chunk));
+          return true;
+        },
+      }),
+      { callTimeoutMs: 0 }
+    );
+    const detach = connection.attach('log:0', () => {});
+    await settleIo();
+    serverToClient.deliver();
+    (await detach)();
+    await settleIo();
+    const before = serverToClient.frames.length;
+    log.append('late');
+    callbacks[0]!({
+      generation: 1,
+      baseSequence: 0,
+      sequence: 1,
+      timestamp: 0,
+      delta: { chunk: 'late' },
+    });
+    expect(
+      serverToClient.frames.slice(before).filter((frame) => frame.message.kind === 'update')
+    ).toEqual([]);
+    connection.dispose();
+    stop();
+  });
 });

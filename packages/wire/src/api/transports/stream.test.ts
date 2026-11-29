@@ -188,4 +188,33 @@ describe('streamTransport outbound backpressure', () => {
     input.close();
     expect(() => transport.outbound!.write(new Uint8Array([0]))).toThrow();
   });
+
+  it('ends the transport when the output errors or closes while the input stays open', () => {
+    for (const event of ['error', 'close'] as const) {
+      const output = Object.assign(new EventEmitter(), { write: () => true });
+      const transport = streamTransport(new FakeReadable(), output);
+      let disconnected = 0;
+      transport.onDisconnect(() => {
+        disconnected += 1;
+      });
+      output.emit(event);
+      expect(disconnected).toBe(1);
+      expect(() => transport.outbound!.write(new Uint8Array([0]))).toThrow();
+    }
+  });
+
+  it('ends the transport when writing to the output throws', () => {
+    const output = Object.assign(new EventEmitter(), {
+      write: (): boolean => {
+        throw new Error('EPIPE');
+      },
+    });
+    const transport = streamTransport(new FakeReadable(), output);
+    let disconnected = 0;
+    transport.onDisconnect(() => {
+      disconnected += 1;
+    });
+    expect(() => transport.outbound!.write(new Uint8Array([0]))).toThrow('EPIPE');
+    expect(disconnected).toBe(1);
+  });
 });
