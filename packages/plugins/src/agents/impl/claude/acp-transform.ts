@@ -278,6 +278,8 @@ function scanTaskFields(text: string): ScannedTaskFields | null {
 
   const fields: TaskFields = {};
   let hasUnknown = false;
+  let sawFreeText = false;
+  let freeTextContainsControl = false;
   let cursor = opening.end;
   while (cursor < input.length) {
     cursor = skipWhitespace(input, cursor);
@@ -299,8 +301,14 @@ function scanTaskFields(text: string): ScannedTaskFields | null {
     if (!element || element.name === TASK_NOTIFICATION_TAG) return null;
     const key = element.name as keyof TaskFields;
     if (isTaskField(key)) {
+      // A control tag seen inside the selected free-text span is literal quoted markup.
+      if (rejectsLateControlField(key, sawFreeText, freeTextContainsControl)) return null;
       if (Object.hasOwn(fields, key)) return null;
       fields[key] = element.content.trim();
+      if (isFreeTextField(key)) {
+        sawFreeText = true;
+        freeTextContainsControl ||= element.containsControlField ?? false;
+      }
     } else {
       hasUnknown = true;
     }
@@ -309,59 +317,96 @@ function scanTaskFields(text: string): ScannedTaskFields | null {
   return null;
 }
 
-type ParsedElement = { name: string; content: string; end: number };
+type ParsedElement = {
+  name: string;
+  content: string;
+  end: number;
+  containsControlField?: boolean;
+};
 
 function parseElement(text: string, start: number): ParsedElement | null {
   const opening = parseTag(text, start);
   if (!opening || opening.kind !== 'open') return null;
   if (opening.name === TASK_NOTIFICATION_TAG) return null;
-  if (isLeafTaskField(opening.name)) return parseLeafElement(text, opening);
+  if (isScalarTaskField(opening.name)) return parseScalarElement(text, opening);
+  if (isFreeTextField(opening.name)) return parseFreeTextElement(text, opening);
   return parseStructuredElement(text, opening);
 }
 
-function parseLeafElement(
+function parseScalarElement(
+  text: string,
+  opening: Extract<ParsedTag, { kind: 'open' }>
+): ParsedElement | null {
+  if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
+
+  const nextTag = text.indexOf('<', opening.end);
+  if (nextTag < 0) return null;
+  const closing = parseClosingTag(text, nextTag);
+  if (closing?.name !== opening.name) return null;
+  return { name: opening.name, content: text.slice(opening.end, nextTag), end: closing.end };
+}
+
+function parseFreeTextElement(
   text: string,
   opening: Extract<ParsedTag, { kind: 'open' }>
 ): ParsedElement | null {
   if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
 
   let cursor = opening.end;
+  let controlFieldSeen = false;
+  let lastClose: { start: number; end: number; containsControlField: boolean } | undefined;
+
   while (cursor < text.length) {
     const nextTag = text.indexOf('<', cursor);
     if (nextTag < 0) return null;
     const boundary = parseEnvelopeTag(text, nextTag);
-    if (boundary) return null;
+    if (boundary) {
+      if (boundary.kind === 'close' && lastClose) {
+        return {
+          name: opening.name,
+          content: text.slice(opening.end, lastClose.start),
+          end: lastClose.end,
+          containsControlField: lastClose.containsControlField,
+        };
+      }
+      return null;
+    }
 
     const closing = parseClosingTag(text, nextTag);
-    if (closing?.name !== opening.name) {
-      cursor = nextTag + 1;
+    if (closing?.name === opening.name) {
+      const following = skipWhitespace(text, closing.end);
+      const followingTag = parseTag(text, following);
+      if (followingTag?.kind === 'open') if (followingTag.name === opening.name) return null;
+      if (followingTag?.kind === 'open')
+        lastClose = {
+          start: nextTag,
+          end: closing.end,
+          containsControlField: controlFieldSeen,
+        };
+      if (followingTag?.kind === 'close' && followingTag.name === TASK_NOTIFICATION_TAG)
+        lastClose = {
+          start: nextTag,
+          end: closing.end,
+          containsControlField: controlFieldSeen,
+        };
+      cursor = closing.end;
       continue;
     }
 
-    const following = skipWhitespace(text, closing.end);
-    const followingBoundary = parseEnvelopeTag(text, following);
-    if (followingBoundary?.kind === 'close') {
-      return {
-        name: opening.name,
-        content: text.slice(opening.end, nextTag),
-        end: closing.end,
-      };
+    const tag = parseTag(text, nextTag);
+    if (tag?.kind === 'open' && isIdentityOrStateField(tag.name)) {
+      controlFieldSeen = true;
     }
-    if (followingBoundary) return null;
-
-    const nextElement = parseTag(text, following);
-    if (nextElement?.kind === 'open') {
-      if (nextElement.name === TASK_NOTIFICATION_TAG) return null;
-      return {
-        name: opening.name,
-        content: text.slice(opening.end, nextTag),
-        end: closing.end,
-      };
-    }
-
-    cursor = closing.end;
+    cursor = tag?.end ?? nextTag + 1;
   }
-  return null;
+
+  if (!lastClose) return null;
+  return {
+    name: opening.name,
+    content: text.slice(opening.end, lastClose.start),
+    end: lastClose.end,
+    containsControlField: lastClose.containsControlField,
+  };
 }
 
 function parseStructuredElement(
@@ -526,8 +571,26 @@ function isTaskField(key: string): key is keyof TaskFields {
   );
 }
 
-function isLeafTaskField(key: string): key is Exclude<keyof TaskFields, 'usage'> {
-  return key !== 'usage' && isTaskField(key);
+function isScalarTaskField(
+  key: string
+): key is 'task-id' | 'tool-use-id' | 'status' | 'output-file' {
+  return key === 'task-id' || key === 'tool-use-id' || key === 'status' || key === 'output-file';
+}
+
+function isFreeTextField(key: string): key is 'summary' | 'event' | 'note' | 'result' {
+  return key === 'summary' || key === 'event' || key === 'note' || key === 'result';
+}
+
+function isIdentityOrStateField(key: string): key is 'task-id' | 'tool-use-id' | 'status' {
+  return key === 'task-id' || key === 'tool-use-id' || key === 'status';
+}
+
+function rejectsLateControlField(
+  key: string,
+  sawFreeText: boolean,
+  freeTextContainsControl: boolean
+): boolean {
+  return isIdentityOrStateField(key) && sawFreeText && !freeTextContainsControl;
 }
 
 function taskUpdate(fields: TaskFields): TaskNotification | null {
