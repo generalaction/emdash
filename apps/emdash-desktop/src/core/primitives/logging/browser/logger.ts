@@ -15,8 +15,12 @@ type LoggingClient = ContractClient<typeof loggingWireContract>;
 
 const level = resolveLogLevel({ envLevel: import.meta.env.VITE_LOG_LEVEL });
 
+function isEnabled(target: LogLevel): boolean {
+  return target === 'error' || isLevelEnabled(target, level);
+}
+
 function emit(target: LogLevel, input: unknown[]): void {
-  if (target !== 'error' && !isLevelEnabled(target, level)) return;
+  if (!isEnabled(target)) return;
   // eslint-disable-next-line no-console
   console[target](...input);
   forwardToHost(target, input);
@@ -49,8 +53,11 @@ export const log = {
 
 /** Strict `Logger` over the renderer sink, so shared-package code can log in the renderer. */
 export function createRendererLogger(bindings: LogFields = {}): Logger {
+  // A snapshot, so a caller mutating its bindings object later does not change this logger.
+  const own = { ...bindings };
   const write = (target: LogLevel, message: string, fields?: LogFields) => {
-    const merged = { ...bindings, ...fields };
+    if (!isEnabled(target)) return;
+    const merged = fields ? { ...own, ...fields } : own;
     emit(target, Object.keys(merged).length > 0 ? [message, merged] : [message]);
   };
   return {
@@ -59,7 +66,7 @@ export function createRendererLogger(bindings: LogFields = {}): Logger {
     info: (message, fields) => write('info', message, fields),
     warn: (message, fields) => write('warn', message, fields),
     error: (message, fields) => write('error', message, fields),
-    child: (childBindings) => createRendererLogger({ ...bindings, ...childBindings }),
+    child: (childBindings) => createRendererLogger({ ...own, ...childBindings }),
   };
 }
 
