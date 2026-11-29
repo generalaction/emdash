@@ -100,4 +100,24 @@ describe('htmlToText', () => {
     const prose = '&'.repeat(100_000) + '<'.repeat(100_000);
     expect(htmlToText(prose)).toBe(prose);
   });
+
+  it('separates table cells with tabs and rows with line breaks', () => {
+    expect(
+      htmlToText('<table><tr><th>Key</th><th>Value</th></tr><tr><td>a</td><td>b</td></tr></table>')
+    ).toBe('Key\tValue\na\tb\n');
+  });
+
+  it('starts block elements on their own line without doubling breaks', () => {
+    expect(htmlToText('above<hr>below')).toBe('above\nbelow');
+    expect(htmlToText('<section>one</section><section>two</section>')).toBe('one\ntwo\n');
+    expect(htmlToText('text<div>block</div>after')).toBe('text\nblock\nafter');
+    expect(htmlToText('<dl><dt>term</dt><dd>def</dd></dl>')).toBe('term\ndef\n');
+  });
+
+  it('adds nothing at inline element boundaries', () => {
+    expect(htmlToText('un<b>believ</b>able <span>x</span><a href="#">y</a><code>z</code>')).toBe(
+      'unbelievable xyz'
+    );
+    expect(htmlToText('<b>bold</b><i>italic</i>')).toBe('bolditalic');
+  });
 });

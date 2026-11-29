@@ -52,6 +52,37 @@ const BREAK_AFTER_CLOSING_TAGS = new Set([
   'h5',
   'h6',
 ]);
+// Other block-level elements: they start and end on their own line (without doubling breaks).
+const BLOCK_TAGS = new Set([
+  ...BREAK_AFTER_CLOSING_TAGS,
+  'address',
+  'article',
+  'aside',
+  'caption',
+  'dd',
+  'details',
+  'dl',
+  'dt',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'footer',
+  'form',
+  'header',
+  'hr',
+  'main',
+  'nav',
+  'ol',
+  'section',
+  'summary',
+  'table',
+  'tbody',
+  'tfoot',
+  'thead',
+  'ul',
+]);
+// Table cells after the first on a row are separated by a tab.
+const CELL_TAGS = new Set(['td', 'th']);
 const RAW_TEXT_TAGS = new Set(['script', 'style']);
 
 function fromCodePoint(codePoint: number): string {
@@ -132,15 +163,21 @@ function findRawTextEnd(html: string, start: number, tagName: string): number {
   return match ? match.index : html.length;
 }
 
+function lastChar(out: string[]): string | undefined {
+  const chunk = out[out.length - 1];
+  return chunk === undefined ? undefined : chunk[chunk.length - 1];
+}
+
 export type HtmlToTextOptions = {
   /** Replace non-breaking spaces with ordinary spaces. Defaults to true. */
   normalizeNbsp?: boolean;
 };
 
 /**
- * Convert an HTML fragment to plain text: tags and comments are dropped (with line breaks for
- * `<br>` and the end of block elements), `<script>`/`<style>` bodies are dropped, and character
- * references are decoded. A `<` that does not start a tag is kept as text, as browsers do.
+ * Convert an HTML fragment to plain text: tags and comments are dropped, block elements and `<br>`
+ * start a new line, table cells on a row are separated by tabs, inline elements (`b`, `span`,
+ * `a`, `code`, …) add nothing, `<script>`/`<style>` bodies are dropped, and character references
+ * are decoded. A `<` that does not start a tag is kept as text, as browsers do.
  */
 export function htmlToText(html: string, options: HtmlToTextOptions = {}): string {
   const normalizeNbsp = options.normalizeNbsp ?? true;
@@ -181,8 +218,13 @@ export function htmlToText(html: string, options: HtmlToTextOptions = {}): strin
         while (isTagNameChar(html[nameEnd])) nameEnd += 1;
         const tagName = html.slice(nameStart, nameEnd).toLowerCase();
         index = findTagEnd(html, nameEnd);
+        const last = lastChar(out);
         if (!closing && BREAK_BEFORE_TAGS.has(tagName)) out.push('\n');
-        if (closing && BREAK_AFTER_CLOSING_TAGS.has(tagName)) out.push('\n');
+        else if (closing && BREAK_AFTER_CLOSING_TAGS.has(tagName)) out.push('\n');
+        else if (BLOCK_TAGS.has(tagName) && last !== undefined && last !== '\n') out.push('\n');
+        else if (!closing && CELL_TAGS.has(tagName) && last !== undefined && !/\s/.test(last)) {
+          out.push('\t');
+        }
         if (!closing && RAW_TEXT_TAGS.has(tagName)) {
           index = findRawTextEnd(html, index, tagName);
         }

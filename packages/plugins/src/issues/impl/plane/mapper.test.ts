@@ -21,4 +21,18 @@ describe('plane stripHtml', () => {
     expect(stripHtml(null)).toBeNull();
     expect(stripHtml('<p></p>')).toBeNull();
   });
+
+  it('separates adjacent table cells', () => {
+    expect(stripHtml('<table><tr><td>First</td><td>Second</td></tr></table>')).toBe('First Second');
+  });
+
+  it('keeps words of a realistic description with a heading, list and table apart', () => {
+    expect(
+      stripHtml(
+        '<h2>Steps to reproduce</h2><ol><li>Open <b>Settings</b></li><li>Click <code>Save</code></li></ol><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody><tr><td>Browser</td><td>Firefox 128</td></tr><tr><td>Plan</td><td>Pro</td></tr></tbody></table><p>Expected: un<em>changed</em> settings.</p>'
+      )
+    ).toBe(
+      'Steps to reproduce Open Settings Click Save Field Value Browser Firefox 128 Plan Pro Expected: unchanged settings.'
+    );
+  });
 });

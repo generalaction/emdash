@@ -44,4 +44,20 @@ describe('featurebase toIssueData description', () => {
     expect(description('')).toBeUndefined();
     expect(description('<p><br></p>')).toBeUndefined();
   });
+
+  it('separates adjacent table cells and rows', () => {
+    expect(description('<table><tr><td>First</td><td>Second</td></tr></table>')).toBe(
+      'First\tSecond'
+    );
+  });
+
+  it('keeps the structure of a realistic description with a heading, list and table', () => {
+    expect(
+      description(
+        '<h2>Steps to reproduce</h2><ol><li>Open <b>Settings</b></li><li>Click <code>Save</code></li></ol><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody><tr><td>Browser</td><td>Firefox 128</td></tr><tr><td>Plan</td><td>Pro</td></tr></tbody></table><p>Expected: un<em>changed</em> settings.</p>'
+      )
+    ).toBe(
+      'Steps to reproduce\nOpen Settings\nClick Save\nField\tValue\nBrowser\tFirefox 128\nPlan\tPro\nExpected: unchanged settings.'
+    );
+  });
 });
