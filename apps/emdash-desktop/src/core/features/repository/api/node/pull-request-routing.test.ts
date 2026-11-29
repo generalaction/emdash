@@ -1,12 +1,37 @@
+import {
+  defineRepositoryPlugin,
+  registerRepositoryPluginBehavior,
+  type RepositoryPluginProvider,
+} from '@emdash/plugins/repository';
 import { err, ok } from '@emdash/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectIntegrationAccountResolution } from '@core/features/integrations/api/node/project-integration-account-resolver';
 import {
   pullRequestRepositoryUrls,
   resolvePullRequestAccount,
   resolvePullRequestIntegration,
 } from './pull-request-routing';
-import type { RepositoryRouteResult } from './repository-router';
+import { RepositoryRouter, type RepositoryRouteResult } from './repository-router';
+
+const logWarn = vi.hoisted(() => vi.fn());
+
+vi.mock('@emdash/shared/logger', () => ({
+  log: {
+    warn: logWarn,
+    child: vi.fn(() => ({})),
+  },
+}));
+
+function repositoryPlugin(integrationId: string, knownHosts: string[]): RepositoryPluginProvider {
+  const definition = defineRepositoryPlugin({ integrationId }, { repository: { knownHosts } }, {});
+  return registerRepositoryPluginBehavior(definition, {
+    repository: {
+      listOwners: async () => ok([]),
+      createRepository: async () => err({ type: 'generic', message: 'unused' }),
+      deleteRepository: async () => ok(),
+    },
+  });
+}
 
 function routed(integrationId: string, repositoryUrl: string): RepositoryRouteResult {
   const ref = new URL(repositoryUrl);
@@ -18,6 +43,10 @@ function routed(integrationId: string, repositoryUrl: string): RepositoryRouteRe
 }
 
 describe('pullRequestRepositoryUrls', () => {
+  beforeEach(() => {
+    logWarn.mockClear();
+  });
+
   it('keeps remotes routed to an integration with pull requests, de-duplicated', async () => {
     const route = vi.fn(async (url: string | null | undefined) => {
       if (url?.includes('github.com')) return routed('github', 'https://github.com/acme/app');
@@ -33,6 +62,71 @@ describe('pullRequestRepositoryUrls', () => {
           'https://gitlab.com/acme/app',
           'https://git.example.com/acme/app',
         ],
+        (integrationId) => integrationId === 'github'
+      )
+    ).resolves.toEqual(['https://github.com/acme/app']);
+  });
+
+  it('keeps fulfilled routes when another remote rejects', async () => {
+    const route = vi.fn(async (url: string | null | undefined) => {
+      if (url?.includes('github.com')) return routed('github', 'https://github.com/acme/app');
+      throw new Error('route failed');
+    });
+    await expect(
+      pullRequestRepositoryUrls(
+        route,
+        ['git@github.com:acme/app.git', 'https://git.example.com/acme/app'],
+        (integrationId) => integrationId === 'github'
+      )
+    ).resolves.toEqual(['https://github.com/acme/app']);
+    expect(logWarn).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls[0]).toEqual([
+      'PullRequest routing failed for remote',
+      { errorName: 'Error' },
+    ]);
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
+  });
+
+  it('keeps fulfilled routes when another remote throws synchronously', async () => {
+    const route = vi.fn((url: string | null | undefined) => {
+      if (url?.includes('github.com')) {
+        return Promise.resolve(routed('github', 'https://github.com/acme/app'));
+      }
+      throw new Error('route failed');
+    });
+    await expect(
+      pullRequestRepositoryUrls(
+        route,
+        ['https://github.com/acme/app.git', 'https://git.example.com/acme/app.git'],
+        (integrationId) => integrationId === 'github'
+      )
+    ).resolves.toEqual(['https://github.com/acme/app']);
+    expect(logWarn).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls[0]).toEqual([
+      'PullRequest routing failed for remote',
+      { errorName: 'Error' },
+    ]);
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
+  });
+
+  it('keeps a GitHub remote when a custom-host remote has an account lookup failure', async () => {
+    const router = new RepositoryRouter({
+      plugins: () => [
+        repositoryPlugin('github', ['github.com']),
+        repositoryPlugin('gitlab', ['gitlab.com']),
+      ],
+      listAccounts: async (integrationId) => {
+        if (integrationId === 'gitlab') throw new Error('malformed stored connection');
+        return [];
+      },
+    });
+
+    await expect(
+      pullRequestRepositoryUrls(
+        router.route.bind(router),
+        ['https://github.com/acme/app.git', 'https://git.example.com/acme/app.git'],
         (integrationId) => integrationId === 'github'
       )
     ).resolves.toEqual(['https://github.com/acme/app']);
@@ -70,6 +164,27 @@ describe('resolvePullRequestIntegration', () => {
         'https://git.example.com/acme/app'
       )
     ).resolves.toMatchObject(err({ type: 'unsupported_provider', host: 'git.example.com' }));
+  });
+
+  it('reports account lookup failures with the affected integrations', async () => {
+    await expect(
+      resolvePullRequestIntegration(
+        async () =>
+          err({
+            type: 'account_lookup_failed',
+            host: 'git.example.com',
+            integrationIds: ['gitlab'],
+          }),
+        'https://git.example.com/acme/app'
+      )
+    ).resolves.toMatchObject({
+      success: false,
+      error: {
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      },
+    });
   });
 });
 

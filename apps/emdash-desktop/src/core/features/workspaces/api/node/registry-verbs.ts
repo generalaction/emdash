@@ -24,12 +24,11 @@ export class WorkspaceCreations {
     const existing = this.inFlight.get(workspaceId);
     if (existing) return existing;
     const promise = work()
-      .catch(
-        (error): WorkspaceCreationOutcome =>
-          err({
-            stage: 'transport',
-            message: error instanceof Error ? error.message : String(error),
-          })
+      .catch((error): WorkspaceCreationOutcome =>
+        err({
+          stage: 'transport',
+          message: error instanceof Error ? error.message : String(error),
+        })
       )
       .finally(() => {
         this.inFlight.delete(workspaceId);
@@ -89,6 +88,8 @@ export async function createWorktreeThroughRegistry(
   }
   const repositoryId = repository.data.id;
 
+  // Waits for the whole pipeline: the contract gives this verb no call deadline, since
+  // `git worktree add` on a large repository has no fixed bound.
   const created = await registry.createWorktree({
     workspaceId: spec.workspaceId,
     repositoryId,

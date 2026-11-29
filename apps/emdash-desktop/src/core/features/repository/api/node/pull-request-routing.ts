@@ -3,6 +3,7 @@ import {
   parseRepositoryRef,
 } from '@emdash/core/primitives/repository/api';
 import { err, ok, type Result } from '@emdash/shared';
+import { log } from '@emdash/shared/logger';
 import type { ProjectIntegrationAccountResolver } from '@core/features/integrations/api/node/project-integration-account-resolver';
 import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
 import type { RepositoryRouter } from './repository-router';
@@ -11,7 +12,8 @@ type Route = Pick<RepositoryRouter, 'route'>['route'];
 
 export type PullRequestIntegrationResult = Result<
   { integrationId: string },
-  { type: 'unsupported_provider' | 'host_unreachable'; host: string; reason: string }
+  | { type: 'unsupported_provider' | 'host_unreachable'; host: string; reason: string }
+  | { type: 'account_lookup_failed'; host: string; integrationIds: string[]; reason: string }
 >;
 
 export type PullRequestAccountResult = Result<
@@ -28,14 +30,22 @@ export async function pullRequestRepositoryUrls(
   remoteUrls: string[],
   hasPullRequests: (integrationId: string) => boolean
 ): Promise<string[]> {
-  const routed = await Promise.all(remoteUrls.map(async (url) => await route(url)));
+  const routed = await Promise.allSettled(remoteUrls.map(async (url) => await route(url)));
   return [
     ...new Set(
-      routed.flatMap((result) =>
-        result.success && hasPullRequests(result.data.integrationId)
+      routed.flatMap((entry) => {
+        if (entry.status === 'rejected') {
+          log.warn('PullRequest routing failed for remote', {
+            errorName:
+              entry.reason instanceof Error ? entry.reason.name.slice(0, 64) : typeof entry.reason,
+          });
+          return [];
+        }
+        const result = entry.value;
+        return result.success && hasPullRequests(result.data.integrationId)
           ? [result.data.repository.repositoryUrl]
-          : []
-      )
+          : [];
+      })
     ),
   ];
 }
@@ -51,6 +61,14 @@ export async function resolvePullRequestIntegration(
   const error = result.error;
   if (error.type === 'host_unreachable' || error.type === 'host_error') {
     return err({ type: 'host_unreachable', host, reason: error.reason });
+  }
+  if (error.type === 'account_lookup_failed') {
+    return err({
+      type: 'account_lookup_failed',
+      host,
+      integrationIds: error.integrationIds,
+      reason: providerRepositoryErrorMessage(error),
+    });
   }
   return err({ type: 'unsupported_provider', host, reason: providerRepositoryErrorMessage(error) });
 }
