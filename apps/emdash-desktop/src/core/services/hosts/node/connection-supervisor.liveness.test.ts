@@ -19,14 +19,19 @@ describe('Host connection liveness budgets', () => {
   const reset = vi.fn(() => {
     sshConnected = false;
   });
+  const logger = { info: vi.fn(), debug: vi.fn() };
+  const infoMessages = () => logger.info.mock.calls.map(([message]) => message);
 
   beforeEach(async () => {
     vi.useFakeTimers();
     reset.mockClear();
+    logger.info.mockClear();
+    logger.debug.mockClear();
     sshConnected = true;
     sshProbeFails = false;
     peer = createFaultPeer();
     driver = createSupervisorDriver(peer, {
+      logger,
       ssh: {
         connected: () => sshConnected,
         establish: async () => {
@@ -165,6 +170,56 @@ describe('Host connection liveness budgets', () => {
     expect(peer.channels[0]?.closed).toBe(false);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(peer.channels[0]?.closed).toBe(true);
+  });
+
+  describe('connection events', () => {
+    it('logs suspect, detach, SSH reset and ready with the reason and episode length', async () => {
+      logger.info.mockClear();
+      peer.current.dropRequests = true;
+      sshProbeFails = true;
+      await vi.advanceTimersByTimeAsync(35_001);
+      sshProbeFails = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect(infoMessages()).toEqual([
+        'Host connection suspect',
+        'Host connection detached',
+        'Host SSH connection reset',
+        'Host connection ready',
+      ]);
+      expect(logger.info.mock.calls[1]?.[1]).toMatchObject({
+        reason: 'silence',
+        resetSsh: true,
+        silentForMs: 20_000,
+      });
+      expect(logger.info.mock.calls[2]?.[1]).toMatchObject({
+        reason: 'silence',
+        sshProbe: 'failed',
+      });
+      expect(logger.info.mock.calls[3]?.[1]).toMatchObject({
+        reason: 'silence',
+        attempts: 1,
+        episodeMs: expect.any(Number),
+      });
+      // Back-to-back samples during the 20 s of doubt: debug lines stay rate-limited.
+      expect(logger.debug.mock.calls.length).toBeLessThanOrEqual(8);
+    });
+
+    it('logs a recovered doubt without a detach', async () => {
+      logger.info.mockClear();
+      await vi.advanceTimersByTimeAsync(14_999);
+      peer.current.dropRequests = true;
+      peer.current.dropReplies = true;
+      await vi.advanceTimersByTimeAsync(8_000);
+      peer.current.dropRequests = false;
+      peer.current.dropReplies = false;
+      await vi.advanceTimersByTimeAsync(5_001);
+
+      expect(infoMessages()).toEqual([
+        'Host connection suspect',
+        'Host connection answering again',
+      ]);
+    });
   });
 
   describe('suspend and resume', () => {

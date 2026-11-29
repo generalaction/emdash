@@ -81,9 +81,18 @@ export type HostConnectionSupervisorOptions = {
   client?: { id: string; appVersion: string };
   onReady?(attachment: WorkspaceServerConnection): void;
   log?(state: HostConnectionState, detail: Record<string, unknown>): void;
+  /** Connection events: transitions at info, per-sample detail at debug (rate-limited). */
+  logger?: {
+    info?(message: string, fields?: Record<string, unknown>): void;
+    debug?(message: string, fields?: Record<string, unknown>): void;
+  };
 };
 
+/** Per-sample debug lines are rate-limited to one per this interval unless the verdict changes. */
+const SAMPLE_LOG_INTERVAL_MS = 5_000;
+
 type Waiter = { kind: 'ssh' | 'runtime'; resolve(): void; reject(error: unknown): void };
+type SshProbeResult = { healthy: boolean; elapsedMs: number };
 
 /** One lifecycle owner; physical adapters never schedule another recovery loop. */
 export class HostConnectionSupervisor {
@@ -116,6 +125,11 @@ export class HostConnectionSupervisor {
   /** After resume or a scheduling gap, an unanswered sample with no bytes since is conclusive. */
   private freshEvidenceRequired = false;
   private timerDueAt: number | undefined;
+  /** When the channel was first found suspect in the current doubt episode. */
+  private suspectSince: number | undefined;
+  /** The current outage, from detach or loss until the next ready. */
+  private episode: { startedAt: number; reason: string } | undefined;
+  private lastSampleLog = { at: -Infinity, kind: '' };
   private lastFocusAt = -Infinity;
   private lastOnlineAt = -Infinity;
   private systemSuspended = false;
@@ -149,6 +163,7 @@ export class HostConnectionSupervisor {
           !this.runtimeWanted
         )
           return;
+        this.beginEpisode('transport-closed');
         void this.timer?.dispose();
         this.timer = undefined;
         this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
@@ -347,22 +362,24 @@ export class HostConnectionSupervisor {
       .exit.then(() => this.finishAttempt(attemptScope, epoch));
   }
 
-  private probeSsh(signal: AbortSignal): Promise<boolean> {
+  private probeSsh(signal: AbortSignal): Promise<SshProbeResult> {
+    const startedAt = this.clock.now();
+    const elapsed = () => this.clock.now() - startedAt;
     return runWithTimeout((inner) => this.options.ssh.probe(inner), {
       signal,
       clock: this.clock,
       timeoutMs: this.options.healthTimeoutMs ?? 5_000,
     }).then(
-      () => true,
-      () => false
+      () => ({ healthy: true, elapsedMs: elapsed() }),
+      () => ({ healthy: false, elapsedMs: elapsed() })
     );
   }
 
   /** SSH-only intent: the retained SSH connection is the only evidence. */
   private async validateSshOnly(attemptScope: Scope, epoch: number): Promise<void> {
-    const healthy = await this.probeSsh(attemptScope.signal);
+    const ssh = await this.probeSsh(attemptScope.signal);
     if (!this.isCurrent(attemptScope, epoch)) return;
-    if (healthy) {
+    if (ssh.healthy) {
       this.lastValidatedAt = this.clock.now();
       this.publish(
         this.runtimeBlock
@@ -372,7 +389,7 @@ export class HostConnectionSupervisor {
       this.resolveWaiters();
       return;
     }
-    this.replaceWire(true);
+    this.replaceWire({ reason: 'ssh-probe-failed', resetSsh: true, ssh });
   }
 
   /**
@@ -393,11 +410,16 @@ export class HostConnectionSupervisor {
     let sample: 'answered' | 'unanswered';
     try {
       sample = await this.runtimeConnection.probe(signal, this.sampleDeadlineMs());
-    } catch {
+    } catch (error) {
       // Detached, superseded or cancelled: this transport cannot serve the attachment.
-      const healthy = await sshHealthy();
+      const ssh = await sshHealthy();
       if (!this.isCurrent(attemptScope, epoch)) return;
-      this.replaceWire(!healthy);
+      this.replaceWire({
+        reason: 'health-request-failed',
+        resetSsh: !ssh.healthy,
+        ssh,
+        error: String(error),
+      });
       return;
     }
     if (!this.isCurrent(attemptScope, epoch)) return;
@@ -411,9 +433,16 @@ export class HostConnectionSupervisor {
           });
     if (strict && verdict.kind === 'pending' && !this.runtimeConnection.heardSinceUncertain)
       verdict = { ...verdict, kind: 'silent' };
+    this.logSample(sample, verdict);
     switch (verdict.kind) {
       case 'idle':
         // Answered, or another request was answered since this sample was sent.
+        if (this.suspectSince !== undefined) {
+          this.info('Host connection answering again', {
+            suspectForMs: this.clock.now() - this.suspectSince,
+          });
+          this.suspectSince = undefined;
+        }
         this.lastValidatedAt = this.clock.now();
         this.suspect = false;
         this.freshEvidenceRequired = false;
@@ -422,26 +451,85 @@ export class HostConnectionSupervisor {
         this.resolveWaiters();
         return;
       case 'pending':
+        if (this.suspectSince === undefined) {
+          this.suspectSince = this.clock.now();
+          this.info('Host connection suspect', {
+            silentForMs: verdict.silentForMs,
+            unansweredForMs: verdict.unansweredForMs,
+            cause: this.lastCause,
+          });
+        }
         this.suspect = true;
         return;
       case 'unanswered':
-        this.replaceWire(false);
+        this.replaceWire({
+          reason: 'unanswered',
+          resetSsh: false,
+          silentForMs: verdict.silentForMs,
+          unansweredForMs: verdict.unansweredForMs,
+        });
         return;
       case 'silent': {
-        const healthy = await sshHealthy();
+        const ssh = await sshHealthy();
         if (!this.isCurrent(attemptScope, epoch)) return;
-        this.replaceWire(!healthy);
+        this.replaceWire({
+          reason: strict ? 'silent-after-resume' : 'silence',
+          resetSsh: !ssh.healthy,
+          ssh,
+          silentForMs: verdict.silentForMs,
+          unansweredForMs: verdict.unansweredForMs,
+        });
         return;
       }
     }
   }
 
   /** Detaches the Wire channel for replacement; `resetSsh` also replaces the SSH connection. */
-  private replaceWire(resetSsh: boolean): void {
+  private replaceWire(
+    detail: { reason: string; resetSsh: boolean; ssh?: SshProbeResult } & Record<string, unknown>
+  ): void {
+    const { reason, resetSsh, ssh, ...evidence } = detail;
+    this.info('Host connection detached', { reason, resetSsh, ...evidence });
+    this.beginEpisode(reason);
     this.suspect = false;
+    this.suspectSince = undefined;
     this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
     this.runtimeConnection.detach();
-    if (resetSsh) this.resetSsh();
+    if (resetSsh) {
+      this.info('Host SSH connection reset', {
+        reason,
+        sshProbe: ssh ? (ssh.healthy ? 'ok' : 'failed') : 'not-run',
+        sshProbeElapsedMs: ssh?.elapsedMs,
+      });
+      this.resetSsh();
+    }
+  }
+
+  private beginEpisode(reason: string): void {
+    this.episode ??= { startedAt: this.clock.now(), reason };
+  }
+
+  private info(message: string, fields: Record<string, unknown> = {}): void {
+    this.options.logger?.info?.(message, { host: this.options.host, ...fields });
+  }
+
+  /** One debug line per sample, rate-limited unless the verdict kind changes. */
+  private logSample(sample: string, verdict: LivenessVerdict): void {
+    const now = this.clock.now();
+    if (
+      verdict.kind === this.lastSampleLog.kind &&
+      now - this.lastSampleLog.at < SAMPLE_LOG_INTERVAL_MS
+    )
+      return;
+    this.lastSampleLog = { at: now, kind: verdict.kind };
+    this.options.logger?.debug?.('Host health sample', {
+      host: this.options.host,
+      sample,
+      verdict: verdict.kind,
+      ...(verdict.kind === 'idle'
+        ? {}
+        : { silentForMs: verdict.silentForMs, unansweredForMs: verdict.unansweredForMs }),
+    });
   }
 
   private get budgets(): LivenessBudgets {
@@ -484,6 +572,8 @@ export class HostConnectionSupervisor {
       this.sshBlocked
     )
       return;
+    this.info('Host connection lost', { reason: 'ssh-closed' });
+    this.beginEpisode('ssh-closed');
     this.runtimeConnection.detach();
     this.publish({ kind: 'recovering', phase: 'connecting', attempt: 1 });
     if (!this.active) this.start();
@@ -504,8 +594,11 @@ export class HostConnectionSupervisor {
     this.systemSuspended = false;
     // Resume may arrive without suspend (or after the event loop was paused).
     this.cancel();
-    if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected)
+    if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected) {
+      this.info('Host SSH connection reset', { reason: 'resume-without-channel' });
+      this.beginEpisode('resume-without-channel');
       this.resetSsh();
+    }
     // Evidence gathered before sleep no longer counts; the next sample must earn fresh evidence.
     this.freshEvidenceRequired = true;
     this.runtimeConnection.markEvidenceUncertain();
@@ -666,6 +759,15 @@ export class HostConnectionSupervisor {
           this.suspect = false;
           this.freshEvidenceRequired = false;
           this.publish({ kind: 'ready', generation: this.generation });
+          const episode = this.episode;
+          this.episode = undefined;
+          this.info('Host connection ready', {
+            generation: this.generation,
+            attempts: attempt,
+            ...(episode
+              ? { reason: episode.reason, episodeMs: this.clock.now() - episode.startedAt }
+              : {}),
+          });
           this.options.onReady?.(this.attachment);
           this.resolveWaiters();
           return;
@@ -695,6 +797,11 @@ export class HostConnectionSupervisor {
             });
           } catch {
             if (!this.isCurrent(attemptScope, epoch)) return;
+            this.info('Host SSH connection reset', {
+              reason: 'channel-establishment-failed',
+              phase,
+              attempt,
+            });
             this.resetSsh();
           }
         }
