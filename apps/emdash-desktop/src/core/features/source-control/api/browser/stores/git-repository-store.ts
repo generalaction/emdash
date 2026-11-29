@@ -404,7 +404,7 @@ export class GitRepositoryStore {
     // `settled: false` means the replica did not catch up within the timeout (for
     // example while reconnecting). Read the remotes again so callers such as
     // fetchRemote() see the remote that was just added.
-    if (invocation.result.data.settled === false) await model.states.remotes.refresh();
+    if (invocation.result.data.settled === false) await catchUpRemotes(model);
     return invocation.result;
   }
 
@@ -414,7 +414,7 @@ export class GitRepositoryStore {
     if (!invocation.result.success) return invocation.result;
     await invocation.settled;
     // Same catch-up as addRemote: `remotes` must no longer list the removed remote.
-    if (invocation.result.data.settled === false) await model.states.remotes.refresh();
+    if (invocation.result.data.settled === false) await catchUpRemotes(model);
     return invocation.result;
   }
 
@@ -530,6 +530,19 @@ async function loadDefaultBranch(projectId: string, remote: string | null) {
     remote,
   });
   return result.success ? { success: true as const, data: result.data.branch } : result;
+}
+
+/**
+ * Rereads the remotes after a remote mutation that committed on the host. A failed
+ * reread does not undo the mutation, so it must not turn its success into a failure:
+ * the live model still delivers the new list once it reconnects.
+ */
+async function catchUpRemotes(model: RepositoryRemoteMember): Promise<void> {
+  try {
+    await model.states.remotes.refresh();
+  } catch {
+    // The mutation's result stands; see above.
+  }
 }
 
 function waitForRepositoryModel(

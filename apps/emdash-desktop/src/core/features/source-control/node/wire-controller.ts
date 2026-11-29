@@ -14,7 +14,7 @@ import {
   type LiveJobEndpointDef,
   type LiveSource,
 } from '@emdash/wire/rpc';
-import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
+import { createController, WireError, type CallMeta, type Controller } from '@emdash/wire/rpc';
 import type {
   GitOperationCredentialsLease,
   GitCredentialsService,
@@ -167,15 +167,27 @@ function createRepositoryModelProvider({
         project.git.repository.model.state(project.repository, name).asLiveSource()
       ),
     async runMutation(name, envelope) {
-      return withAttachedProject(projects, envelope.key.projectId, (project) =>
-        forwardModelMutation(
-          project.git.repository.model,
-          sourceControlContract.repository.model,
-          name,
-          envelope,
-          project.repository
-        )
-      ) as ReturnType<LiveModelProvider<typeof contract>['runMutation']>;
+      return withAttachedProject(projects, envelope.key.projectId, async (project) => {
+        try {
+          return await forwardModelMutation(
+            project.git.repository.model,
+            sourceControlContract.repository.model,
+            name,
+            envelope,
+            project.repository
+          );
+        } catch (error) {
+          // Workspace servers before protocol 12.3 do not serve removeRemote.
+          if (error instanceof WireError && error.code === 'UNKNOWN_PROCEDURE') {
+            return err({
+              type: 'git_error' as const,
+              message:
+                'The Emdash workspace server on this machine is too old for this Git action. Update it.',
+            });
+          }
+          throw error;
+        }
+      }) as ReturnType<LiveModelProvider<typeof contract>['runMutation']>;
     },
   };
 }

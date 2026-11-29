@@ -165,6 +165,28 @@ describe('linkRemoteAndPublish', () => {
     expect(repo.repository.refreshRemote).toHaveBeenCalled();
   });
 
+  it('names the remote left behind when the workspace server is too old to remove it', async () => {
+    const repo = fakeRepository();
+    // What the source-control controller answers for a server before protocol 12.3.
+    repo.repository.removeRemote.mockResolvedValueOnce(
+      err({
+        type: 'git_error',
+        message:
+          'The Emdash workspace server on this machine is too old for this Git action. Update it.',
+      }) as never
+    );
+
+    const result = await repo.link(BAD_URL);
+
+    expect(result).toMatchObject({ success: false, remoteKept: true });
+    if (result.success) return;
+    expect(result.error).toContain(
+      `The remote "origin" (${BAD_URL}) that was just added could not be removed (The Emdash workspace server on this machine is too old for this Git action. Update it.), so it is still configured`
+    );
+    expect(result.error).toContain('git remote remove origin');
+    expect(result.error).not.toContain('Unknown procedure');
+  });
+
   it('names the remote left behind when removing it throws', async () => {
     const repo = fakeRepository();
     repo.repository.removeRemote.mockRejectedValueOnce(new Error('Runtime unavailable'));

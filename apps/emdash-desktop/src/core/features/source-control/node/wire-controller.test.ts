@@ -1,7 +1,7 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { err, ok } from '@emdash/shared';
 import type { LiveSource } from '@emdash/wire/rpc';
-import { encodeTopic } from '@emdash/wire/rpc';
+import { encodeTopic, WireError } from '@emdash/wire/rpc';
 import { describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { sourceControlContract } from '../api';
@@ -159,6 +159,38 @@ describe('createSourceControlWireController', () => {
       input: { name: 'upstream' },
       mutationId: 'mutation-2',
     });
+  });
+
+  it('reports a mutation an older workspace server does not serve as a Git error', async () => {
+    const mutate = vi.fn(async (name: string) => {
+      throw new WireError('UNKNOWN_PROCEDURE', `Unknown procedure 'git.repository.model.${name}'`);
+    });
+    const controller = createSourceControlWireController({
+      runtimes: { client: vi.fn() } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => checkoutIdentity),
+        resolveProject: vi.fn(async () => projectIdentity),
+      },
+      projects: attachedProjects({
+        git: { repository: { model: { def: gitContract.repository.model, mutate } } },
+        repository: { repository: hostPathFromNative(projectIdentity.path) },
+      }),
+      mintOperationCredentials: vi.fn(async () => undefined),
+    });
+
+    const result = await controller.call('repository.model.removeRemote', {
+      key: { projectId: projectIdentity.projectId },
+      input: { name: 'origin' },
+      mutationId: 'mutation-1',
+    });
+
+    expect(result).toEqual(
+      err({
+        type: 'git_error',
+        message:
+          'The Emdash workspace server on this machine is too old for this Git action. Update it.',
+      })
+    );
   });
 
   it('returns RuntimeResolveError from fallible procedures and mutations', async () => {

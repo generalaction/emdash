@@ -390,6 +390,28 @@ describe('GitRepositoryStore', () => {
     });
   });
 
+  describe('when rereading the remotes fails after the mutation committed', () => {
+    it.each(['addRemote', 'removeRemote'] as const)('%s still reports success', async (name) => {
+      const store = await startStore();
+      const model = store['model'];
+      if (!model) throw new Error('repository model is not bound');
+      vi.spyOn(model.mutations, name).mockImplementation(async () => ({
+        result: ok({ data: undefined, cursors: [], settled: false }),
+        settled: Promise.resolve(),
+      }));
+      vi.spyOn(model.states.remotes, 'refresh').mockRejectedValue(new Error('disconnected'));
+
+      const result =
+        name === 'addRemote'
+          ? await store.addRemote(origin.name, origin.url)
+          : await store.removeRemote(origin.name);
+
+      expect(result.success).toBe(true);
+      expect(model.states.remotes.refresh).toHaveBeenCalledTimes(1);
+      store.dispose();
+    });
+  });
+
   describe('removing a remote', () => {
     it('leaves no remote behind once removeRemote resolves', async () => {
       const store = await startStore();
