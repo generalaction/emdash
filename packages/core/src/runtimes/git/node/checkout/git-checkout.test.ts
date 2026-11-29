@@ -536,22 +536,95 @@ describe('GitCheckout', () => {
   it('keeps log records intact when commit messages contain control characters', async () => {
     const { repo, checkout, cleanup } = await makeCheckout();
     try {
-      const subject = 'subject with \u001f separator';
-      const body = 'body with \u001e record break\nand a second line';
+      const author = 'Control \u001f Author \t \u0007 \u001b[31m';
+      const subject = 'subject with \u001f separator \u001b[31mred\u001b[0m';
+      const body = 'body with \u001e record break\n\nand a second line\t\r\u0007';
+      await execFileAsync('git', ['config', 'user.name', author], { cwd: repo });
       await writeFile(path.join(repo, 'control.txt'), 'payload\n', 'utf8');
       await checkout.stageAll();
-      const commitResult = await checkout.commit(`${subject}\n\n${body}`);
+      const commitResult = await checkout.commit(`${subject}\n\n${body}`, { noVerify: true });
       if (!commitResult.success) throw new Error('commit failed');
+      await execFileAsync('git', ['tag', 'control-tag', commitResult.data.hash], { cwd: repo });
 
-      const log = await checkout.getLog();
-      expect(log.totalCount).toBe(2);
-      expect(log.commits).toHaveLength(2);
-      expect(log.commits[0]).toMatchObject({ subject, body, author: 'Test User' });
-      expect(log.commits[0].date).toBeGreaterThan(0);
-      expect(log.commits[1]).toMatchObject({ subject: 'init' });
+      await execFileAsync('git', ['commit', '--allow-empty', '--allow-empty-message', '-m', ''], {
+        cwd: repo,
+      });
+      const { stdout: emptyHash } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: repo,
+      });
+      const emptyCommitHash = emptyHash.trim();
+
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        totalCount: 3,
+        commits: [{ hash: emptyCommitHash, subject: '', body: '', tags: [] }],
+      });
+      await expect(checkout.getLog({ limit: 1, skip: 1 })).resolves.toMatchObject({
+        commits: [
+          {
+            hash: commitResult.data.hash,
+            subject,
+            body,
+            author,
+            tags: ['control-tag'],
+          },
+        ],
+      });
+      await expect(checkout.getLog({ limit: 1, skip: 2 })).resolves.toMatchObject({
+        commits: [{ subject: 'init' }],
+      });
 
       const commit = await checkout.getCommit(commitResult.data.hash);
-      expect(commit).toMatchObject({ hash: commitResult.data.hash, subject, body });
+      expect(commit).toMatchObject({
+        hash: commitResult.data.hash,
+        subject,
+        body,
+        author,
+        tags: ['control-tag'],
+      });
+      await expect(checkout.getCommit(emptyCommitHash)).resolves.toMatchObject({
+        hash: emptyCommitHash,
+        subject: '',
+        tags: [],
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('decodes log output as UTF-8 despite repository encoding settings', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await writeFile(path.join(repo, 'utf16.txt'), 'utf16\n', 'utf8');
+      await checkout.stageAll();
+      const utf16Commit = await checkout.commit('UTF-16 config café');
+      if (!utf16Commit.success) throw new Error('UTF-16 commit failed');
+      await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'UTF-16LE'], { cwd: repo });
+      await expect(checkout.getCommit(utf16Commit.data.hash)).resolves.toMatchObject({
+        subject: 'UTF-16 config café',
+      });
+
+      await execFileAsync('git', ['config', '--unset', 'i18n.logOutputEncoding'], { cwd: repo });
+      await writeFile(path.join(repo, 'latin1.txt'), 'latin1\n', 'utf8');
+      await checkout.stageAll();
+      const latinCommit = await checkout.commit('ISO-8859-1 café');
+      if (!latinCommit.success) throw new Error('ISO-8859-1 commit failed');
+      await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'ISO-8859-1'], {
+        cwd: repo,
+      });
+      await expect(checkout.getCommit(latinCommit.data.hash)).resolves.toMatchObject({
+        subject: 'ISO-8859-1 café',
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects option-like commit revisions', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await expect(checkout.getCommit('--output=/tmp/evil')).rejects.toThrow(
+        "Invalid git log output: unsafe revision '--output=/tmp/evil'"
+      );
     } finally {
       await cleanup();
     }
