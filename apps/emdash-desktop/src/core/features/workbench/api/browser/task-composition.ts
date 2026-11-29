@@ -50,6 +50,7 @@ import {
   deleteSplitPaneLayoutEntries,
   resolvePaneLayoutFilePaths,
   sanitizeDiffSelection,
+  sanitizePaneLayoutConversations,
 } from '@core/features/workbench/browser/task-composition-state';
 import type { WorkspaceStore } from '@core/features/workspaces/api/browser/stores/workspace';
 import { workspaceRegistry } from '@core/features/workspaces/api/browser/stores/workspace-registry';
@@ -567,37 +568,4 @@ function sanitizeTerminalSelection(
       ? undefined
       : value.activeItem;
   return { ...value, tabOrder, activeTabId, activeItem };
-}
-
-function sanitizePaneLayoutConversations(
-  value: TaskPaneLayoutState,
-  conversationIds: ReadonlySet<string>
-): TaskPaneLayoutState {
-  const groups = value.groups.map((group) => {
-    const tabs = group.tabManager.tabs.filter(
-      (tab) =>
-        (tab.kind !== 'conversation' && tab.kind !== 'acp-chat') ||
-        conversationIds.has(tab.conversationId)
-    );
-    const activeTabId =
-      group.tabManager.activeTabId && tabs.some((tab) => tab.tabId === group.tabManager.activeTabId)
-        ? group.tabManager.activeTabId
-        : tabs[0]?.tabId;
-    return {
-      ...group,
-      tabManager: {
-        ...group.tabManager,
-        tabs,
-        activeTabId,
-      },
-    };
-  });
-  const activeGroupId = groups.some((group) => group.groupId === value.activeGroupId)
-    ? value.activeGroupId
-    : groups[0]?.groupId;
-  return {
-    ...value,
-    groups,
-    activeGroupId: activeGroupId ?? value.activeGroupId,
-  };
 }

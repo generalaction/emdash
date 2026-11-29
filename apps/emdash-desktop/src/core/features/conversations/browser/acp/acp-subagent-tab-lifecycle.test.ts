@@ -1,0 +1,89 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
+import { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
+import { releaseAcpChatResourceManager } from './acp-chat-resource-manager';
+import { acpChatTabProvider } from './acp-chat-tab-provider';
+import { acpSubagentTabProvider } from './acp-subagent-tab-provider';
+
+const layout = vi.hoisted(() => ({ groups: [] as Array<{ pane: unknown }> }));
+vi.mock('@core/features/workbench/api/browser/task-composition-selectors', () => ({
+  getTaskComposition: () => ({ paneLayout: layout }),
+}));
+vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
+  getProjectHostAccess: () => undefined,
+}));
+vi.mock('@core/features/conversations/api/browser/client', () => ({
+  getConversationsClient: async () => ({ markConversationSeen: vi.fn() }),
+}));
+vi.mock('./acp-chat-store', () => ({
+  AcpChatStore: class {
+    constructor(
+      readonly conversationId: string,
+      readonly projectId: string,
+      readonly taskId: string
+    ) {}
+    bootstrap() {}
+    dispose() {}
+  },
+}));
+vi.mock('./acp-subagent-store', () => ({
+  AcpSubagentStore: class {
+    constructor(
+      readonly conversationId: string,
+      readonly sessionId: string,
+      readonly projectId: string,
+      readonly taskId: string
+    ) {}
+    bootstrap() {}
+    dispose() {}
+  },
+}));
+vi.mock('./acp-chat-panel', () => ({ AcpChatPanel: () => null }));
+vi.mock('./acp-subagent-panel', () => ({ AcpSubagentPanel: () => null }));
+vi.mock('../conversation-agent-icon', () => ({ ConversationAgentIcon: () => null }));
+vi.mock('@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item', () => ({
+  GenericTabDragPreview: () => null,
+  GenericTabItem: () => null,
+}));
+
+afterEach(() => {
+  releaseAcpChatResourceManager('task-1');
+  layout.groups = [];
+});
+
+function paneWithChatAndSubagent() {
+  const context = { viewId: 'task-1', projectId: 'project-1', taskId: 'task-1' };
+  const pane = new PaneStore(
+    createTabRegistry([acpChatTabProvider, acpSubagentTabProvider]),
+    context,
+    { isViewActive: () => true }
+  );
+  layout.groups = [{ pane }];
+  pane.open('acp-chat', { conversationId: 'c1' });
+  const chatTabId = pane.activeTabId!;
+  pane.open('acp-subagent', { conversationId: 'c1', sessionId: 'child-1', title: 'Explore' });
+  const subagentTabId = pane.activeTabId!;
+  return { pane, chatTabId, subagentTabId };
+}
+
+describe('subagent tabs in a real pane', () => {
+  it('close when the user closes their chat', () => {
+    const { pane, chatTabId } = paneWithChatAndSubagent();
+    try {
+      pane.requestCloseTab(chatTabId);
+      expect(pane.resolvedTabs).toEqual([]);
+    } finally {
+      pane.dispose();
+    }
+  });
+
+  it('stay open when "close others" keeps the subagent tab', () => {
+    const { pane, subagentTabId } = paneWithChatAndSubagent();
+    try {
+      pane.closeOthers(subagentTabId);
+      expect(pane.resolvedTabs.map((tab) => tab.tabId)).toEqual([subagentTabId]);
+    } finally {
+      pane.dispose();
+    }
+  });
+});

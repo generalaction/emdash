@@ -22,9 +22,15 @@ export class AcpChatTabResource implements TabResource {
     // The manager disposes the store after grace when the last tab is closed.
   }
 
-  onClose(): void {
-    // Subagents are part of their conversation: closing it closes their tabs too.
-    closeSubagentTabs(this.store.projectId, this.store.taskId, this.store.conversationId);
+  onClose(context?: { keptTabId?: string }): void {
+    // Subagents are part of their conversation: closing it closes their tabs too, except one
+    // that a "close others" keeps.
+    closeSubagentTabs(
+      this.store.projectId,
+      this.store.taskId,
+      this.store.conversationId,
+      context?.keptTabId
+    );
     const conversation = conversationRegistry
       .get(this.store.taskId)
       ?.conversations.get(this.store.conversationId);

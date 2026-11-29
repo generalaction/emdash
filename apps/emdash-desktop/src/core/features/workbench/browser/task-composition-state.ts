@@ -70,3 +70,37 @@ export function deleteSplitPaneLayoutEntries(
     if (key.includes(needle)) storage.deleteEntry(key);
   }
 }
+
+/** Drops chat and subagent tabs whose conversation no longer exists. */
+export function sanitizePaneLayoutConversations(
+  value: TaskPaneLayoutState,
+  conversationIds: ReadonlySet<string>
+): TaskPaneLayoutState {
+  const groups = value.groups.map((group) => {
+    const tabs = group.tabManager.tabs.filter(
+      (tab) =>
+        (tab.kind !== 'conversation' && tab.kind !== 'acp-chat' && tab.kind !== 'acp-subagent') ||
+        conversationIds.has(tab.conversationId)
+    );
+    const activeTabId =
+      group.tabManager.activeTabId && tabs.some((tab) => tab.tabId === group.tabManager.activeTabId)
+        ? group.tabManager.activeTabId
+        : tabs[0]?.tabId;
+    return {
+      ...group,
+      tabManager: {
+        ...group.tabManager,
+        tabs,
+        activeTabId,
+      },
+    };
+  });
+  const activeGroupId = groups.some((group) => group.groupId === value.activeGroupId)
+    ? value.activeGroupId
+    : groups[0]?.groupId;
+  return {
+    ...value,
+    groups,
+    activeGroupId: activeGroupId ?? value.activeGroupId,
+  };
+}

@@ -30,16 +30,25 @@ interface SubagentTabLayout {
   }>;
 }
 
-/** Closes every subagent tab of `conversationId`, in every pane of the task. */
-export function closeSubagentTabs(projectId: string, taskId: string, conversationId: string): void {
+/** Closes every subagent tab of `conversationId` but `keptTabId`, in every pane of the task. */
+export function closeSubagentTabs(
+  projectId: string,
+  taskId: string,
+  conversationId: string,
+  keptTabId?: string
+): void {
   const layout = getTaskComposition(projectId, taskId)?.paneLayout;
-  if (layout) closeSubagentTabsIn(layout, conversationId);
+  if (layout) closeSubagentTabsIn(layout, conversationId, keptTabId);
 }
 
-export function closeSubagentTabsIn(layout: SubagentTabLayout, conversationId: string): void {
+export function closeSubagentTabsIn(
+  layout: SubagentTabLayout,
+  conversationId: string,
+  keptTabId?: string
+): void {
   for (const { pane } of layout.groups) {
     for (const tab of pane.resolvedTabs) {
-      if (tab.kind !== ACP_SUBAGENT_TAB_KIND) continue;
+      if (tab.kind !== ACP_SUBAGENT_TAB_KIND || tab.tabId === keptTabId) continue;
       const resource = tab.resource as { store?: { conversationId?: string } };
       if (resource.store?.conversationId === conversationId) pane.closeTab(tab.tabId);
     }
