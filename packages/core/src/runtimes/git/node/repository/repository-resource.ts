@@ -96,8 +96,11 @@ export class RepositoryResource {
       this.commands.addRemote(context.input.name, context.input.url)
     );
     if (result.success) {
-      this.invalidate('remotes');
       this.invalidate('refs');
+      await context.observed(
+        'remotes',
+        this.states.remotes.refresh({ mutationIds: [context.mutationId] })
+      );
     }
     return result;
   }
@@ -105,7 +108,7 @@ export class RepositoryResource {
   async fetch(
     remote: string | undefined,
     context: GitOperationContext,
-    options: { refspec?: string; force?: boolean } = {}
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
   ) {
     const result = await this.execute(() => this.commands.fetch(remote, context, options), true);
     this.invalidate('refs');

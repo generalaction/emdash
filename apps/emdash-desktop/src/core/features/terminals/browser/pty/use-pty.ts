@@ -254,6 +254,15 @@ export function usePty(
     };
   }, [pty, readOnly]);
 
+  // A read-only pane (Host unavailable) discards keys inside xterm, before any send. xterm still
+  // reports them through `onKey`; count them with the session's other dropped input.
+  useEffect(() => {
+    const subscription = pty.terminal.onKey(({ key }) => {
+      if (readOnlyRef.current && key) pty.reportDroppedInput(key);
+    });
+    return () => subscription.dispose();
+  }, [pty]);
+
   const pasteFromClipboard = useCallback(() => {
     const customPasteFromClipboard = onPasteFromClipboardRef.current;
     if (customPasteFromClipboard) {

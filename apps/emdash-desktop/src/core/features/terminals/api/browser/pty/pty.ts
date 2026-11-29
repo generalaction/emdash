@@ -26,6 +26,26 @@ export const TERMINAL_PADDING_PX = 8;
 // default line height so ANSI block QR codes have no vertical seams.
 export const TERMINAL_LINE_HEIGHT = 1;
 export const TERMINAL_LETTER_SPACING = 0;
+// The theme defines no ANSI palette, so TUIs that pick ANSI black or white for
+// the "other" polarity (e.g. Claude Code question titles) vanish on our
+// backgrounds. When a cell's foreground is below this WCAG ratio against its
+// background, xterm lightens or darkens the foreground until it meets the ratio.
+// This applies to ANSI, 256-colour, 24-bit and default foregrounds, on explicit
+// backgrounds and in the selection. Backgrounds never change, dim cells only
+// need half the ratio, and Powerline and box/block glyphs (U+2500–U+259F) are
+// skipped so bars and borders still blend. Inverted default colours are not
+// corrected.
+export const TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
+
+/**
+ * xterm options shared by every terminal the app creates, so cell metrics and
+ * the contrast floor cannot drift between terminal surfaces.
+ */
+export const SHARED_TERMINAL_OPTIONS = {
+  lineHeight: TERMINAL_LINE_HEIGHT,
+  letterSpacing: TERMINAL_LETTER_SPACING,
+  minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
+} as const satisfies ITerminalOptions;
 
 // ── Theme helpers ─────────────────────────────────────────────────────────────
 
@@ -39,6 +59,8 @@ export type FrontendPtyConnector = {
   connect(terminal: Terminal): Promise<() => void> | (() => void);
   sendInput?(data: string): void;
   resize?(cols: number, rows: number): void;
+  /** Input the view discarded before sending it (e.g. keys typed into a read-only pane). */
+  dropped?(data: string): void;
 };
 
 export function readXtermCssVars(): ITerminalOptions['theme'] {
@@ -128,8 +150,7 @@ export class FrontendPty {
       // column 0 and mangling column alignment, while leaving plain shells fine.
       fontFamily: buildTerminalFontFamily(),
       fontSize: 13,
-      lineHeight: TERMINAL_LINE_HEIGHT,
-      letterSpacing: TERMINAL_LETTER_SPACING,
+      ...SHARED_TERMINAL_OPTIONS,
       allowProposedApi: true,
       scrollOnUserInput: false,
       linkHandler: {
@@ -325,6 +346,11 @@ export class FrontendPty {
 
   sendInput(data: string): void {
     this.connector.sendInput?.(data);
+  }
+
+  /** Records input the view discarded without sending, so it counts as lost. */
+  reportDroppedInput(data: string): void {
+    this.connector.dropped?.(data);
   }
 
   resizeBackend(cols: number, rows: number): void {

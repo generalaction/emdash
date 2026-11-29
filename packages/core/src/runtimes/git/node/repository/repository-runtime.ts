@@ -74,6 +74,7 @@ export class GitRepositoryRuntime {
         {
           refspec: input.refspec,
           force: input.force,
+          noTags: input.noTags,
         }
       )
     );
@@ -98,9 +99,8 @@ export class GitRepositoryRuntime {
     selector: RepositorySelector,
     read: (resource: RepositoryResource) => Promise<T>
   ) {
-    return this.run(
-      selector,
-      async (resource): Promise<Result<T, never>> => ok(await read(resource))
+    return this.run(selector, async (resource): Promise<Result<T, never>> =>
+      ok(await read(resource))
     );
   }
 

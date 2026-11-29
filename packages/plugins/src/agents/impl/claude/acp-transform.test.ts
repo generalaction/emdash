@@ -349,4 +349,31 @@ describe('parseTaskNotification', () => {
       summary: 'Background command "Search & report" completed',
     });
   });
+
+  it('accepts an unknown trailing field on the subagent path', () => {
+    expect(
+      parseTaskNotification(
+        '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+          '<status>completed</status><summary>Done</summary><future>metadata</future>' +
+          '</task-notification>'
+      )
+    ).toEqual({
+      taskId: 'a',
+      toolUseId: 't',
+      status: 'completed',
+      summary: 'Done',
+    });
+  });
+
+  it.each([
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary><result>bad</task-notification></result>',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary><usage><task-notification /></usage>' +
+      '</task-notification>',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary></task-notification> prose',
+  ])('rejects an envelope boundary violation %s', (text) => {
+    expect(parseTaskNotification(text)).toBeNull();
+  });
 });

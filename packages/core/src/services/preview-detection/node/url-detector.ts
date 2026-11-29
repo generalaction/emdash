@@ -1,5 +1,6 @@
 import net from 'node:net';
 import { recordSpawn } from '@emdash/shared/perf';
+import { stripBelTerminatedOsc } from '@emdash/shared/util';
 import { normalizeTerminalHttpUrl } from '#services/preview-detection/api';
 
 /**
@@ -107,12 +108,12 @@ export function wireTerminalUrlDetector({
   return stop;
 }
 
-function stripTerminalControls(value: string): string {
-  return value
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/\r/g, '')
-    .replace(/\x1b\][^\x07]*\x07/g, '')
-    .replace(/\x1b\][^\x1b]*\x1b\\/g, '');
+// stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
+// `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
+// before the OSC passes here, unlike in the scripts runtime; the order affects the result.
+export function stripTerminalControls(value: string): string {
+  const withoutCsi = value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '');
+  return stripBelTerminatedOsc(withoutCsi).replace(/\x1b\][^\x1b]*\x1b\\/g, '');
 }
 
 function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {

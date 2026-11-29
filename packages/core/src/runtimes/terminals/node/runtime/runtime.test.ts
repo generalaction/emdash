@@ -18,7 +18,11 @@ import type {
   TerminalShellResolver,
 } from '#primitives/terminal-shell/api';
 import type { TerminalSessionState } from '#runtimes/terminals/api';
-import { makeLegacyTmuxSessionName, makeTmuxSessionName } from '#services/pty/api';
+import {
+  makeLegacyTmuxSessionName,
+  makeTmuxSessionName,
+  TMUX_COMMAND_TIMEOUT_MS,
+} from '#services/pty/api';
 import { FakePtySpawner } from '#services/pty/testing';
 import {
   expectNoSessionResidue,
@@ -282,6 +286,29 @@ describe('TerminalsRuntime', () => {
     expect(await sessions(runtime)).toEqual({});
     expectNoSessionResidue(sessionKey, leakContainers(runtime));
     await scope.dispose();
+  });
+
+  it('keeps a restarted terminal running when the retired PTY exits late', async () => {
+    const spawner = new FakePtySpawner({ exitOnKill: false });
+    const scope = createScope({ label: 'test-terminals-late-exit' });
+    const runtime = new TerminalsRuntime({ spawner, userEnv: async () => testUserEnv(), scope });
+    const workspace = testWorkspace();
+    const key = { workspace, id: 'terminal-1' };
+    const sessionKey = `${workspaceKey(workspace)}:terminal-1`;
+
+    try {
+      await runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+      await runtime.kill(key);
+      await runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+      expect((await sessions(runtime))[sessionKey]).toMatchObject({ status: 'running', pid: 2 });
+
+      spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });
+
+      expect((await sessions(runtime))[sessionKey]).toMatchObject({ status: 'running', pid: 2 });
+    } finally {
+      runtime.dispose();
+      await scope.dispose();
+    }
   });
 
   it('kill also evicts a retained exited terminal', async () => {
@@ -595,16 +622,16 @@ describe('TerminalsRuntime', () => {
 
     expect(result).toEqual({ success: true, data: undefined });
     expect(exec.exec).toHaveBeenCalledTimes(3);
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeLegacyTmuxSessionName('session1')}`,
-    ]);
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeLegacyTmuxSessionName('session2')}`,
-    ]);
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeLegacyTmuxSessionName('session1')}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeLegacyTmuxSessionName('session2')}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     await scope.dispose();
   });
 
@@ -633,17 +660,19 @@ describe('TerminalsRuntime', () => {
     });
 
     expect(result).toEqual({ success: true, data: undefined });
-    expect(exec.exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', '=manually-renamed']);
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeTmuxSessionName(identity, 'workspace')}`,
-    ]);
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeLegacyTmuxSessionName(identity)}`,
-    ]);
+    expect(exec.exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', '=manually-renamed'], {
+      timeout: TMUX_COMMAND_TIMEOUT_MS,
+    });
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeTmuxSessionName(identity, 'workspace')}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeLegacyTmuxSessionName(identity)}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     await scope.dispose();
   });
 
@@ -665,16 +694,16 @@ describe('TerminalsRuntime', () => {
     });
 
     expect(result).toEqual({ success: true, data: undefined });
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeTmuxSessionName(identity, 'Fix login')}`,
-    ]);
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeLegacyTmuxSessionName(identity)}`,
-    ]);
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeTmuxSessionName(identity, 'Fix login')}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeLegacyTmuxSessionName(identity)}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     await scope.dispose();
   });
 
@@ -699,16 +728,16 @@ describe('TerminalsRuntime', () => {
     });
 
     expect(result).toEqual({ success: true, data: undefined });
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeTmuxSessionName(identity, 'workspace')}`,
-    ]);
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'kill-session',
-      '-t',
-      `=${makeLegacyTmuxSessionName(identity)}`,
-    ]);
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeTmuxSessionName(identity, 'workspace')}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['kill-session', '-t', `=${makeLegacyTmuxSessionName(identity)}`],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     expect(logger.warn).toHaveBeenCalledOnce();
     await scope.dispose();
   });
@@ -796,11 +825,11 @@ describe('TerminalsRuntime', () => {
     if (invocation.kind !== 'argv') throw new Error('Expected argv invocation');
     expect(invocation.argv[1]).toMatch(/fix-login-[a-f0-9]{10}/u);
     expect(invocation.argv[1]).toContain('@emdash_identity');
-    expect(exec.exec).toHaveBeenCalledWith('tmux', [
-      'list-sessions',
-      '-F',
-      '#{session_name}\t#{session_activity}\t#{@emdash_identity}',
-    ]);
+    expect(exec.exec).toHaveBeenCalledWith(
+      'tmux',
+      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      { timeout: TMUX_COMMAND_TIMEOUT_MS }
+    );
     await scope.dispose();
   });
 

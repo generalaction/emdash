@@ -1,5 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
-import { isWireMessage, type WireTransport } from '../protocol';
+import { markReceivedCopy } from '../ownership';
+import { isWireMessage, type WireMessage, type WireTransport } from '../protocol';
 
 export type DomPortLike = {
   postMessage(message: unknown): void;
@@ -11,7 +12,16 @@ export type DomPortLike = {
 
 export function domPortTransport(port: DomPortLike): WireTransport {
   const disconnectListeners = new Set<() => void>();
-  const messageListeners = new Set<(event: { data?: unknown }) => void>();
+  const callbacks = new Set<(message: WireMessage) => void>();
+  // One native listener dispatches to every callback, so a message is marked once, and only
+  // when a single callback will read it (see ownership.ts).
+  const dispatch = (event: { data?: unknown }): void => {
+    if (!isWireMessage(event.data)) return;
+    // postMessage structured-cloned it: the receiver's own copy.
+    if (callbacks.size === 1) markReceivedCopy(event.data);
+    for (const cb of [...callbacks]) cb(event.data);
+  };
+  let listening = false;
   const notifyDisconnect = (): void => {
     for (const listener of disconnectListeners) listener();
   };
@@ -22,14 +32,17 @@ export function domPortTransport(port: DomPortLike): WireTransport {
   return {
     post: (message) => port.postMessage(message),
     onMessage(cb): Unsubscribe {
-      const listener = (event: { data?: unknown }) => {
-        if (isWireMessage(event.data)) cb(event.data);
-      };
-      messageListeners.add(listener);
-      port.addEventListener('message', listener);
+      callbacks.add(cb);
+      if (!listening) {
+        listening = true;
+        port.addEventListener('message', dispatch);
+      }
       return () => {
-        messageListeners.delete(listener);
-        port.removeEventListener?.('message', listener);
+        callbacks.delete(cb);
+        if (callbacks.size === 0 && listening) {
+          listening = false;
+          port.removeEventListener?.('message', dispatch);
+        }
       };
     },
     onDisconnect(cb): Unsubscribe {
@@ -37,8 +50,9 @@ export function domPortTransport(port: DomPortLike): WireTransport {
       return () => disconnectListeners.delete(cb);
     },
     close() {
-      for (const listener of messageListeners) port.removeEventListener?.('message', listener);
-      messageListeners.clear();
+      if (listening) port.removeEventListener?.('message', dispatch);
+      listening = false;
+      callbacks.clear();
       port.removeEventListener?.('close', notifyDisconnect);
       disconnectListeners.clear();
       port.close?.();

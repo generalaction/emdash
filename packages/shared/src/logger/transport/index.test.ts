@@ -57,6 +57,27 @@ describe('createFileTransport redaction contract', () => {
     expect(written).toContain(`destination ${VENDOR_TOKEN}`);
   });
 
+  it('withholds a line, never writing it raw, when a custom redact function throws', async () => {
+    const path = await tempLogPath();
+    const transport = createFileTransport({
+      path,
+      redact: () => {
+        throw new RangeError('Maximum call stack size exceeded');
+      },
+    });
+    const line = JSON.stringify({ msg: `token is ${VENDOR_TOKEN}` });
+
+    expect(() => transport.write(line)).not.toThrow();
+    expect(() => transport.asDestination().write(line)).not.toThrow();
+    await transport.flush();
+
+    const written = await readFile(path, 'utf8');
+    expect(written).not.toContain(VENDOR_TOKEN);
+    expect(written).toBe(
+      `[REDACTED: ${line.length} characters withheld because redaction failed]\n`.repeat(2)
+    );
+  });
+
   it('lets a custom redact function replace the default through both paths', async () => {
     const path = await tempLogPath();
     const transport = createFileTransport({

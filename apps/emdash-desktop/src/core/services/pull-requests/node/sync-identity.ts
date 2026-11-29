@@ -11,7 +11,8 @@ export type PullRequestSyncIdentityResolver = (
 
 export type PullRequestIntegrationResolution = Result<
   { integrationId: string },
-  { type: 'unsupported_provider' | 'host_unreachable'; host: string; reason: string }
+  | { type: 'unsupported_provider' | 'host_unreachable'; host: string; reason: string }
+  | { type: 'account_lookup_failed'; host: string; integrationIds: string[]; reason: string }
 >;
 
 export type PullRequestIntegrationResolver = (

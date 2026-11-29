@@ -20,6 +20,7 @@ import { projectViewDef } from '@core/features/projects/contributions/views';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useSearchFocusHotkeys } from '@core/primitives/keybindings/browser';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
+import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
 import {
   usePullRequestsStore,
   type PullRequestListView,
@@ -202,6 +203,7 @@ export const PullRequestView = observer(function PullRequestView() {
   const repositoryStore = getGitRepositoryStore(projectId);
   const repositoryUrl = repositoryStore?.pullRequestRepositoryUrl ?? null;
   const provider = repositoryStore?.providerRepository?.provider ?? 'github';
+  const providerRepositoryObservation = repositoryStore?.providerRepositoryObservation;
   const { integrationById } = useIntegrationsContext();
   const providerName =
     integrationById[provider]?.name ?? (provider === 'gitlab' ? 'GitLab' : 'GitHub');
@@ -211,6 +213,21 @@ export const PullRequestView = observer(function PullRequestView() {
     projectId && account?.value === null && accounts
       ? providerAccountReportingState(providerName, account.provenance, accounts.length > 0)
       : null;
+
+  if (
+    providerRepositoryObservation &&
+    providerRepositoryObservation.kind !== 'unavailable' &&
+    !providerRepositoryObservation.value.success &&
+    providerRepositoryObservation.value.error.type === 'account_lookup_failed'
+  ) {
+    return (
+      <div className="flex h-full min-h-0 w-full flex-col">
+        <p className="text-muted-foreground py-4 text-center text-sm">
+          {providerRepositoryErrorMessage(providerRepositoryObservation.value.error)}
+        </p>
+      </div>
+    );
+  }
 
   if (!repositoryUrl) {
     return (
