@@ -38,6 +38,9 @@ export class PtyRegistry {
         this.options.onSessionChanged?.(key, session);
       },
     });
+    // An overlapping create() for the same key may have registered while this one awaited
+    // the spawn; dispose it rather than orphan a live process behind this session.
+    if (options.replaceExisting ?? true) this.dispose(key);
     this.sessions.set(key, session);
     this.options.onSessionChanged?.(key, session);
     return session;

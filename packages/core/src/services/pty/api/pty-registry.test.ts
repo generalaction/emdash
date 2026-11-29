@@ -86,6 +86,27 @@ describe('PtyRegistry', () => {
     expect(onSessionChanged).not.toHaveBeenCalled();
   });
 
+  it('disposes a session overwritten by an overlapping create for the same key', async () => {
+    const spawner = new FakePtySpawner({ exitOnKill: false });
+    const onSessionChanged = vi.fn();
+    const registry = new PtyRegistry(spawner, { onSessionChanged });
+    const onExit = vi.fn();
+
+    const [first, second] = await Promise.all([
+      registry.create('auth:claude', spec, { onExit }),
+      registry.create('auth:claude', spec),
+    ]);
+    onSessionChanged.mockClear();
+
+    expect(spawner.processes[0]!.killCount).toBe(1);
+    spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });
+
+    expect(registry.get('auth:claude')).toBe(second);
+    expect(first.exitStatus).toBeNull();
+    expect(onExit).not.toHaveBeenCalled();
+    expect(onSessionChanged).not.toHaveBeenCalled();
+  });
+
   it('does not report an exit emitted synchronously while disposing', async () => {
     const spawner = new FakePtySpawner();
     const onSessionChanged = vi.fn();

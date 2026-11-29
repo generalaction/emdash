@@ -16,8 +16,8 @@ import type {
 import type { ConversationLifecycleReporter } from '#services/conversation-reports/node';
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
 import type { IExecutionContext } from '#services/exec/api';
-import { makeLegacyTmuxSessionName, makeTmuxSessionName } from '#services/pty/api';
-import { FakePtySpawner } from '#services/pty/testing';
+import { makeLegacyTmuxSessionName, makeTmuxSessionName, type PtySpawner } from '#services/pty/api';
+import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
 import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import {
   expectNoSessionResidue,
@@ -782,6 +782,60 @@ describe('TuiAgentsRuntime', () => {
     expect(peek(runtime.sessionsLiveModel.get(undefined)!.states.list)).toEqual({});
     expectNoSessionResidue('conversation-1', leakContainers(runtime));
   });
+
+  it.each(['deleteSession', 'killSession', 'deactivateSession'] as const)(
+    'ignores a late PTY after %s cancels its pending spawn and the session restarts',
+    async (method) => {
+      const reports = createRecordingConversationLifecycleReporter();
+      const { runtime, spawner, agentHost } = createRuntime({ conversationReports: reports });
+      const unsubscribe = await runtime
+        .outputLog({ conversationId: 'conversation-1' })
+        .subscribe(() => {});
+      const release = deferred<void>();
+      const late = new FakePtyProcess(99, { exitOnKill: false });
+      const spawn = spawner.spawn.bind(spawner);
+      const pendingSpawner: PtySpawner = spawner;
+      pendingSpawner.spawn = async (spec) => {
+        if (spawner.processes.length > 0) return spawn(spec);
+        spawner.processes.push(late);
+        await release.promise;
+        return late;
+      };
+
+      const first = runtime.startSession(startInput());
+      await vi.waitFor(() => expect(spawner.processes).toHaveLength(1));
+      await (method === 'deactivateSession'
+        ? runtime.deactivateSession('conversation-1', 'workspace')
+        : runtime[method]('conversation-1'));
+      release.resolve();
+      expect((await first).success).toBe(false);
+
+      // Hold the restart after it claims its generation, before it spawns.
+      const command = deferred<void>();
+      const buildPromptCommand = vi.mocked(agentHost.buildPromptCommand);
+      const buildCommand = buildPromptCommand.getMockImplementation()!;
+      buildPromptCommand.mockImplementationOnce(async (...args) => {
+        await command.promise;
+        return buildCommand(...args);
+      });
+      const second = runtime.startSession(startInput());
+      await vi.waitFor(() => expect(buildPromptCommand).toHaveBeenCalledTimes(2));
+      const ended = reports.ended.length;
+
+      late.emitData('stale output');
+      late.emitExit({ exitCode: 0, signal: null });
+
+      const list = peek(runtime.sessionsLiveModel.get(undefined)!.states.list);
+      expect(list['conversation-1']).toMatchObject({ status: 'starting' });
+      const snapshot = await runtime.outputLog({ conversationId: 'conversation-1' }).snapshot();
+      expect(JSON.stringify(snapshot)).not.toContain('stale output');
+      expect(reports.ended).toHaveLength(ended);
+      command.resolve();
+      await expect(second).resolves.toEqual(ok({ outcome: 'started' }));
+      unsubscribe();
+      await runtime.dispose();
+    }
+  );
 
   it('aborts reconcile without suspending intents when the tmux listing fails', async () => {
     const intents = createMemorySessionIntentStore();
