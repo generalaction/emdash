@@ -96,7 +96,7 @@ const safeRevisionPartSchema = z
   .min(1)
   .refine((value) => !value.startsWith('-'), 'Git revisions must not start with a dash');
 const safeGitBranchRefSchema = gitBranchRefSchema.refine(
-  (branch) => !branch.branch.startsWith('-'),
+  (branch) => !branch.branch.startsWith('-') && !branch.remote?.name.startsWith('-'),
   'Git revisions must not start with a dash'
 );
 
