@@ -519,3 +519,131 @@ describe('follower resync failure policy', () => {
     }
   });
 });
+
+describe('follower facing a peer that keeps sending updates that cannot be applied', () => {
+  // Valid shape, but the path reaches through a key the state does not own.
+  function refusedUpdate(generation: number, baseSequence: number): LiveUpdate {
+    return {
+      generation,
+      baseSequence,
+      sequence: baseSequence + 1,
+      timestamp: 0,
+      delta: [{ op: 'add', path: ['__proto__', 'polluted'], value: 'yes' }],
+    };
+  }
+
+  it('waits on the resync policy schedule instead of refetching at the peer pace', async () => {
+    const clock = createManualClock();
+    const failures: WireResyncFailedEvent[] = [];
+    const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+    const logger = {
+      level: 'debug' as const,
+      debug: () => {},
+      info: () => {},
+      warn: (message: string, fields?: Record<string, unknown>) =>
+        warnings.push({ message, fields }),
+      error: () => {},
+      child: () => logger,
+    };
+    let refetches = 0;
+    // The hostile peer: after every snapshot it immediately sends another unusable update.
+    const peerSends = () => queueMicrotask(() => client.applyUpdate(refusedUpdate(1, 0)));
+    const client: LiveStateClient<State> = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        peerSends();
+        return snapshotOf(refetches, 1, 0);
+      },
+      () => {},
+      {
+        clock,
+        logger,
+        onResyncFailed: resyncRetry({
+          schedule: retrySchedule({ delaysMs: [100, 200, 400], repeatLast: true }),
+        }),
+        instrumentation: { resyncFailed: (event) => failures.push(event) },
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+
+    client.applyUpdate(refusedUpdate(1, 0));
+    await clock.advanceBy(0);
+    // The first refusal resyncs at once, like any other patch failure.
+    expect(refetches).toBe(1);
+
+    // Every further refusal in a row waits for the next delay of the schedule.
+    await clock.advanceBy(99);
+    expect(refetches).toBe(1);
+    await clock.advanceBy(1);
+    expect(refetches).toBe(2);
+    await clock.advanceBy(199);
+    expect(refetches).toBe(2);
+    await clock.advanceBy(1);
+    expect(refetches).toBe(3);
+    await clock.advanceBy(400);
+    expect(refetches).toBe(4);
+
+    // The peer answered the fourth snapshot too, so the fourth wait has begun.
+    expect(failures.map((event) => [event.attempt, event.willRetry])).toEqual([
+      [1, true],
+      [2, true],
+      [3, true],
+      [4, true],
+    ]);
+    expect(warnings.map((entry) => entry.message)).toContain(
+      'wire live model peer keeps sending updates that cannot be applied'
+    );
+    expect(warnings.some((entry) => entry.fields?.['reason'] === 'patch-failed')).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    client.dispose();
+  });
+
+  it('stops refetching when the policy gives up and stays stale', async () => {
+    const clock = createManualClock();
+    let refetches = 0;
+    const client: LiveStateClient<State> = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        queueMicrotask(() => client.applyUpdate(refusedUpdate(1, 0)));
+        return snapshotOf(refetches, 1, 0);
+      },
+      () => {},
+      { clock, onResyncFailed: resyncMarkStale() }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+
+    client.applyUpdate(refusedUpdate(1, 0));
+    await clock.runAll();
+    expect(refetches).toBe(1);
+    expect(client.stale).toBe(true);
+    client.dispose();
+  });
+
+  it('resets the streak once an update applies', async () => {
+    const clock = createManualClock();
+    let refetches = 0;
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        return snapshotOf(0, 1, 0);
+      },
+      () => {},
+      { clock, onResyncFailed: resyncRetry() }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    for (let round = 1; round <= 3; round += 1) {
+      // Refused, then an ordinary update applies: each refusal is a first refusal again and
+      // resyncs at once, with no backoff.
+      client.applyUpdate(refusedUpdate(1, 0));
+      await clock.advanceBy(0);
+      expect(refetches).toBe(round);
+      client.applyUpdate(updateOf(1, 0, round));
+      expect(client.getSnapshot()).toEqual({ count: round });
+      client.seed(snapshotOf(0, 1, 0));
+    }
+    client.dispose();
+  });
+});

@@ -13,7 +13,7 @@ const update = (delta: unknown) => ({
 });
 
 describe('createStateMaterializer', () => {
-  it('refuses unsafe deltas before any store sees them', () => {
+  it('refuses malformed deltas before any store sees them', () => {
     const apply = vi.fn((_patches: Patch[]) => ({ tasks: {} }));
     const custom: StateStore<{ tasks: object }> = {
       reset: vi.fn(),
@@ -25,12 +25,44 @@ describe('createStateMaterializer', () => {
     materializer.seed(snapshot);
 
     const result = materializer.apply(
-      update(JSON.parse('[{"op":"add","path":["tasks","t"],"value":{"__proto__":{"x":1}}}]'))
+      update(JSON.parse('[{"op":"move","from":["a"],"path":["tasks","t"]}]'))
     );
 
     expect(result).toMatchObject({ ok: false, reason: 'patch-failed' });
     expect(result.ok ? undefined : result.details?.error).toBeInstanceOf(UnsafePatchError);
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('hands every store a private clone of the snapshot', () => {
+    const reset = vi.fn();
+    const custom: StateStore<{ tasks: Record<string, unknown> }> = {
+      reset,
+      apply: () => ({ tasks: {} }),
+      current: () => ({ tasks: {} }),
+      serialize: () => ({ tasks: {} }),
+    };
+    const data = JSON.parse('{"tasks":{"__proto__":{"isAdmin":true}}}');
+    createStateMaterializer(custom).seed({ generation: 1, sequence: 0, timestamp: 0, data });
+
+    const received = reset.mock.calls[0]?.[0];
+    expect(received).not.toBe(data);
+    expect(received.tasks).not.toBe(data.tasks);
+    expect(received).toStrictEqual(data);
+    expect(Object.hasOwn(received.tasks, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(received.tasks)).toBe(Object.prototype);
+  });
+
+  it('applies a value with an own __proto__ key as data', () => {
+    const store = createPlainStore<{ tasks: Record<string, Record<string, unknown>> }>();
+    const materializer = createStateMaterializer(store);
+    materializer.seed(snapshot);
+    expect(
+      materializer.apply(
+        update(JSON.parse('[{"op":"add","path":["tasks","t"],"value":{"__proto__":{"x":1}}}]'))
+      )
+    ).toEqual({ ok: true });
+    expect(store.current().tasks.t!.x).toBeUndefined();
+    expect(Object.keys(store.current().tasks.t!)).toEqual(['__proto__']);
   });
 
   it('applies ordinary deltas', () => {

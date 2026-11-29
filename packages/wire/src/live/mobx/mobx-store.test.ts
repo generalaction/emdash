@@ -1,4 +1,4 @@
-import { reaction } from 'mobx';
+import { reaction, toJS } from 'mobx';
 import { afterEach, describe, expect, it } from 'vitest';
 import { produceWithPatches } from '../state/immer-setup';
 import { UnsafePatchError } from '../state/patch-safety';
@@ -114,10 +114,6 @@ describe('createReactiveMobxStore', () => {
         'constructor.prototype parent',
         '[{"op":"add","path":["tasks","constructor","prototype","polluted"],"value":"yes"}]',
       ],
-      [
-        '__proto__ as the written key',
-        '[{"op":"replace","path":["tasks","__proto__"],"value":{"polluted":"yes"}}]',
-      ],
     ])('refuses a %s without polluting or changing state', (_label, json) => {
       const store = createReactiveMobxStore<{ tasks: Record<string, unknown>; count: number }>();
       store.reset({ tasks: {}, count: 1 });
@@ -136,10 +132,35 @@ describe('createReactiveMobxStore', () => {
       store.reset({ tasks: {} });
       expect(() =>
         store.apply([{ op: 'add', path: ['tasks', 'toString', 'x'], value: 1 }])
-      ).toThrow(/no own property toString/);
+      ).toThrow(/no own property 'toString'/);
       expect(() =>
         store.apply([{ op: 'add', path: ['tasks', 'prototype', 'x'], value: 1 }])
-      ).toThrow(/no own property prototype/);
+      ).toThrow(/no own property 'prototype'/);
+    });
+
+    it('round-trips a literal __proto__ key as an own observable property', () => {
+      const store = createReactiveMobxStore<{ env: Record<string, unknown> }>();
+      store.reset({ env: { A: '1' } });
+      const seen: unknown[] = [];
+      for (const step of [
+        '[{"op":"add","path":["env","__proto__"],"value":{"polluted":"yes"}}]',
+        '[{"op":"replace","path":["env","__proto__","polluted"],"value":"again"}]',
+        '[{"op":"replace","path":["env","__proto__"],"value":{"polluted":"third"}}]',
+        '[{"op":"remove","path":["env","__proto__"]}]',
+      ]) {
+        store.apply(JSON.parse(step));
+        const env = store.current().env;
+        seen.push(Object.hasOwn(env, '__proto__') ? toJS(env['__proto__']) : undefined);
+        expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+        expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+      }
+      expect(seen).toEqual([
+        { polluted: 'yes' },
+        { polluted: 'again' },
+        { polluted: 'third' },
+        undefined,
+      ]);
+      expect(store.serialize()).toEqual({ env: { A: '1' } });
     });
 
     it('rejects array indexes that are not in range', () => {
@@ -170,15 +191,16 @@ describe('createReactiveMobxStore', () => {
 });
 
 describe('createImmutableMobxStore crafted patches', () => {
-  it('refuses a value with an own __proto__ key before Immer copies it', () => {
+  it('keeps a value with an own __proto__ key as data instead of swapping its prototype', () => {
     const store = createImmutableMobxStore<{ tasks: Record<string, Record<string, unknown>> }>();
     store.reset({ tasks: {} });
-    expect(() =>
-      store.apply(
-        JSON.parse('[{"op":"add","path":["tasks","t1"],"value":{"__proto__":{"isAdmin":true}}}]')
-      )
-    ).toThrow(UnsafePatchError);
-    expect(store.current()).toEqual({ tasks: {} });
+    store.apply(
+      JSON.parse('[{"op":"add","path":["tasks","t1"],"value":{"__proto__":{"isAdmin":true}}}]')
+    );
+    const task = store.current().tasks.t1!;
+    expect(task.isAdmin).toBeUndefined();
+    expect(Object.getPrototypeOf(task)).toBe(Object.prototype);
+    expect(Object.keys(task)).toEqual(['__proto__']);
   });
 });
 

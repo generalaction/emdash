@@ -19,8 +19,8 @@ const UNCHANGED_PROBE_DEPTH = 2;
  * `JSON.parse` turns `"__proto__"` into an own key; reading that key through a draft yields
  * `Object.prototype`, and writing it through a draft replaces a prototype. An object with an
  * own `__proto__` key on either side is therefore never descended into: it is replaced by a
- * clone of `next`, which keeps the key as inert data. Downstream replicas refuse patches
- * that carry such a key and resync from the snapshot, which has the same data.
+ * clone of `next`, which keeps the key as inert data. Replicas apply the resulting patch with
+ * own-property semantics, so they hold the same data without a resync.
  */
 export function assignDraft<T>(draft: T, next: T): T | void {
   if (!isObjectLike(draft) || !isObjectLike(next)) return structuredClone(next);

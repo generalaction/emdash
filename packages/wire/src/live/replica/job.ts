@@ -135,11 +135,10 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
       return;
     }
 
-    const local = this.local;
-    if (local) {
-      local.produce((draft) => replaceDraft(draft, state));
-    }
-    this.store.reset(state as ReplicaJobState<Def>);
+    // `state` comes from the peer. Mirror it as one whole-value replacement and hand the store a
+    // private clone; never copy its keys onto an existing object by assignment.
+    this.local?.replace(structuredClone(state));
+    this.store.reset(structuredClone(state) as ReplicaJobState<Def>);
     if (state.status !== 'running') void this.detachUpstream();
   }
 
@@ -244,11 +243,4 @@ export function createPlainJobStore<T>(): JobStore<T> {
       return value as T;
     },
   };
-}
-
-function replaceDraft<T>(draft: T, next: T): void {
-  for (const key of Object.keys(draft as object)) {
-    delete (draft as Record<string, unknown>)[key];
-  }
-  Object.assign(draft as object, structuredClone(next));
 }

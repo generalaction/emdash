@@ -80,16 +80,26 @@ snapshots and ordered updates, then resync when:
 The reported resync reasons are `generation`, `sequence-gap`, `patch-failed`,
 and `validation`.
 
-A peer can be an untrusted remote host, so the state materializer and every Wire
-`StateStore` check each delta with `assertSafePatches()` (`src/live/state/patch-safety.ts`)
-before applying any of it. A malformed patch, a `__proto__` path segment, `constructor`
-before the last segment, or a value with an own `__proto__` key (which `JSON.parse`
-creates) fails the whole batch with `UnsafePatchError`. The follower reports this as a
-`patch-failed` resync and refetches the snapshot, so a replica never keeps a partial
-apply. `constructor` and `prototype` are ordinary data keys everywhere else. Snapshots
-keep an own `__proto__` key as inert data. `assignDraft()` (diff publishing) reads and
-writes own properties only, and replaces an object that carries such a key as a whole. Schema validation is skipped when `NODE_ENV === 'production'`;
-the generation and sequence checks are the primary correctness mechanism.
+A peer can be an untrusted remote host, and `JSON.parse` and structured clone keep a
+`"__proto__"` key as an ordinary own key, which legitimate data may contain (a file,
+environment variable or header with that name). Every Wire `StateStore` therefore applies
+patches with own-property semantics through `applyPatchesSafely()`
+(`src/live/state/patch-safety.ts`): paths are followed through own properties of plain objects
+and arrays only, keys are defined rather than assigned, and values are copied with
+`structuredClone`. A `__proto__` key in a patch or snapshot is kept as inert data and never
+reaches a prototype. What cannot be applied as data fails the whole batch with
+`UnsafePatchError` and is reported as a `patch-failed` resync: a malformed delta, a path
+through a key the data does not own, an array index out of range, or a write into something
+other than a plain object or array. Custom stores must keep the same semantics; Immer's
+`applyPatches` does not for patch values. The materializer hands every store a private
+structured clone of each snapshot.
+
+A peer that answers every resync with another update that cannot be applied does not get a
+refetch at its own pace: from the second refused update in a row, the follower treats each
+refetch as a failed resync and waits on the `onResyncFailed` policy's schedule (or stays stale
+when the policy gives up), logging `wire <label> peer keeps sending updates that cannot be
+applied`. An applied update resets the count. `assignDraft()` (diff publishing) reads and writes
+own properties only, and replaces an object that carries an own `__proto__` key as a whole.
 
 Every follower is constructed with a required resync failure policy that
 decides what happens when the snapshot refetch itself fails. Wire ships two
