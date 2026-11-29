@@ -6,7 +6,7 @@ import {
   type GitLogOptions,
   type GitLogResult,
 } from '#runtimes/git/api';
-import { checkoutFailures } from '#runtimes/git/node/checkout/errors';
+import { checkoutFailures, GitLogParseError } from '#runtimes/git/node/checkout/errors';
 import type { BoundExec } from '#services/exec/api';
 import { parseNameStatus, parseNumstat } from './diff-parser';
 
@@ -16,12 +16,14 @@ import { parseNameStatus, parseNumstat } from './diff-parser';
 const FIELD_SEP = '\x00';
 const LOG_FIELD_COUNT = 7;
 // `%at` is the author date as unix epoch seconds; the wire carries epoch ms.
-export const LOG_FORMAT = '%H%x00%P%x00%s%x00%b%x00%an%x00%at%x00%D';
+const LOG_FORMAT = '%H%x00%P%x00%s%x00%b%x00%an%x00%at%x00%D';
 
 export async function getLog(exec: BoundExec, options: GitLogOptions = {}): Promise<GitLogResult> {
   const maxCount = typeof options.limit === 'number' ? Math.max(1, Math.floor(options.limit)) : 50;
   const skip = typeof options.skip === 'number' ? Math.max(0, Math.floor(options.skip)) : 0;
   const head = options.head ? toRefString(options.head) : 'HEAD';
+  assertSafeRevision(head);
+  if (options.base) assertSafeRevision(toRefString(options.base));
   const range = options.base ? `${toRefString(options.base)}..${head}` : head;
   const [{ stdout }, { stdout: countOutput }, remoteReachable] = await Promise.all([
     exec.exec([
@@ -29,12 +31,15 @@ export async function getLog(exec: BoundExec, options: GitLogOptions = {}): Prom
       `--max-count=${maxCount}`,
       `--skip=${skip}`,
       '--decorate=full',
+      '--encoding=UTF-8',
+      '--no-show-signature',
       `--format=${LOG_FORMAT}`,
       '-z',
+      '--end-of-options',
       range,
       '--',
     ]),
-    exec.exec(['rev-list', '--count', range, '--']),
+    exec.exec(['rev-list', '--count', '--end-of-options', range, '--']),
     getRemoteReachableCommits(exec),
   ]);
   return {
@@ -44,13 +49,17 @@ export async function getLog(exec: BoundExec, options: GitLogOptions = {}): Prom
 }
 
 export async function getCommit(exec: BoundExec, hash: string): Promise<Commit | null> {
+  assertSafeRevision(hash);
   try {
     const { stdout } = await exec.exec([
       'log',
       '--max-count=1',
       '--decorate=full',
+      '--encoding=UTF-8',
+      '--no-show-signature',
       `--format=${LOG_FORMAT}`,
       '-z',
+      '--end-of-options',
       hash,
       '--',
     ]);
@@ -67,6 +76,7 @@ export async function getCommitFiles(
   hash: string,
   toPortablePath: (filePath: string) => PortableRelativePath
 ): Promise<CommitFile[]> {
+  assertSafeRevision(hash);
   const { stdout } = await exec.exec(['cat-file', 'commit', hash]);
   const firstParent = stdout
     .split('\n\n', 1)[0]
@@ -89,18 +99,32 @@ export async function getCommitFiles(
 }
 
 export function parseLogRecords(stdout: string, remoteReachable: Set<string>): Commit[] {
-  // `-z` terminates the last record too, leaving an empty tail after the split.
-  const fields = stdout.split(FIELD_SEP);
-  if (fields[fields.length - 1] === '') fields.pop();
+  if (stdout.length === 0) return [];
+  if (!stdout.endsWith(FIELD_SEP)) {
+    throw new GitLogParseError('missing trailing NUL terminator');
+  }
+  const fields = stdout.slice(0, -FIELD_SEP.length).split(FIELD_SEP);
+  if (fields.length % LOG_FIELD_COUNT !== 0) {
+    throw new GitLogParseError(
+      `expected fields in groups of ${LOG_FIELD_COUNT}, received ${fields.length}`
+    );
+  }
   const commits: Commit[] = [];
-  for (let i = 0; i + LOG_FIELD_COUNT <= fields.length; i += LOG_FIELD_COUNT) {
+  for (let i = 0; i < fields.length; i += LOG_FIELD_COUNT) {
     const [hash, parents, subject, body, author, date, decorations] = fields.slice(
       i,
       i + LOG_FIELD_COUNT
     );
+    if (!isObjectHash(hash)) {
+      throw new GitLogParseError(`invalid commit hash '${hash}'`);
+    }
+    const parentHashes = parents ? parents.split(' ').filter(Boolean) : [];
+    if (parentHashes.some((parent) => !isObjectHash(parent))) {
+      throw new GitLogParseError(`invalid parent hash in commit '${hash}'`);
+    }
     commits.push({
       hash,
-      parents: parents ? parents.split(' ').filter(Boolean) : [],
+      parents: parentHashes,
       subject,
       body: body.trim(),
       author,
@@ -110,6 +134,16 @@ export function parseLogRecords(stdout: string, remoteReachable: Set<string>): C
     });
   }
   return commits;
+}
+
+function isObjectHash(value: string): boolean {
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value);
+}
+
+function assertSafeRevision(value: string): void {
+  if (value.startsWith('-')) {
+    throw new GitLogParseError(`unsafe revision '${value}'`);
+  }
 }
 
 export function parseDecoratedTags(decorations: string): string[] {

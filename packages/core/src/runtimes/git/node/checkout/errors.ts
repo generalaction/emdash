@@ -18,6 +18,14 @@ export class InvalidCheckoutPathError extends Error {
   }
 }
 
+export class GitLogParseError extends Error {
+  override readonly name = 'GitLogParseError';
+
+  constructor(message: string) {
+    super(`Invalid git log output: ${message}`);
+  }
+}
+
 export const checkoutFailures = {
   command(error: unknown): Err<GitCommandError> {
     if (error instanceof InvalidCheckoutPathError) {

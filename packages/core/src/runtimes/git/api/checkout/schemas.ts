@@ -91,10 +91,19 @@ export const diffModeSchema = z.discriminatedUnion('kind', [
 ]);
 export type DiffMode = z.infer<typeof diffModeSchema>;
 
+const safeRevisionPartSchema = z
+  .string()
+  .min(1)
+  .refine((value) => !value.startsWith('-'), 'Git revisions must not start with a dash');
+const safeGitBranchRefSchema = gitBranchRefSchema.refine(
+  (branch) => !branch.branch.startsWith('-'),
+  'Git revisions must not start with a dash'
+);
+
 export const gitObjectRefSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('branch'), branch: gitBranchRefSchema }),
-  z.object({ kind: z.literal('commit'), sha: z.string() }),
-  z.object({ kind: z.literal('tag'), name: z.string() }),
+  z.object({ kind: z.literal('branch'), branch: safeGitBranchRefSchema }),
+  z.object({ kind: z.literal('commit'), sha: safeRevisionPartSchema }),
+  z.object({ kind: z.literal('tag'), name: safeRevisionPartSchema }),
 ]);
 export type GitObjectRef = z.infer<typeof gitObjectRefSchema>;
 
@@ -173,6 +182,8 @@ export const gitLogOptionsSchema = z.object({
   head: gitObjectRefSchema.optional(),
 });
 export type GitLogOptions = z.infer<typeof gitLogOptionsSchema>;
+
+export const gitCommitHashSchema = safeRevisionPartSchema;
 
 export const commitOptionsSchema = z.object({
   amend: z.boolean().optional(),

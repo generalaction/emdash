@@ -87,6 +87,7 @@ export type {
 export {
   denormalizeDiffTarget,
   diffModeSchema,
+  gitCommitHashSchema,
   gitFilePathSchema,
   gitFileSourceSchema,
   gitObjectRefSchema,
