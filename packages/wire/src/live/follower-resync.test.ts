@@ -343,8 +343,9 @@ describe('follower resync failure policy', () => {
     }
   );
 
-  it('waits for reattach instead of retrying on a timer while the transport is disconnected', async () => {
+  it('retries quietly on its schedule while disconnected, and at once on reattach', async () => {
     const clock = createManualClock();
+    const logger = { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() };
     let refetches = 0;
     let connected = false;
     const client = new LiveStateClient<State>(
@@ -355,7 +356,13 @@ describe('follower resync failure policy', () => {
         return snapshotOf(5, 1, 3);
       },
       () => {},
-      { clock, onResyncFailed: resyncRetry() }
+      {
+        clock,
+        logger: logger as never,
+        onResyncFailed: resyncRetry({
+          schedule: retrySchedule({ delaysMs: [1_000, 30_000], repeatLast: true }),
+        }),
+      }
     );
     client.seed(snapshotOf(0, 1, 0));
     const refreshed = client.refresh();
@@ -363,17 +370,20 @@ describe('follower resync failure policy', () => {
     void refreshed.then(() => {
       settled = true;
     });
-    await clock.advanceBy(60_000);
-
-    expect(refetches).toBe(1);
+    // The retry wait is the loop's own waker; nothing is parked.
+    for (let step = 0; step < 3; step += 1) await clock.advanceBy(1_000);
+    expect(refetches).toBe(2);
     expect(client.stale).toBe(true);
     expect(settled).toBe(false);
+    // An expected disconnect is logged once at debug, never as a failure.
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.debug).toHaveBeenCalledTimes(1);
 
-    // The replica's onReattach hook invalidates the follower after reconnect.
+    // Now waiting out 30 s: the replica's onReattach hook ends the wait at once.
     connected = true;
     client.invalidate();
     await refreshed;
-    expect(refetches).toBe(2);
+    expect(refetches).toBe(3);
     expect(client.getSnapshot()).toEqual({ count: 5 });
   });
 

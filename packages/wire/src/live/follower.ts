@@ -92,12 +92,16 @@ export class LiveFollower<T> {
   /** A resync loop is running. Set and cleared synchronously, never from a later microtask. */
   private running = false;
   /**
-   * Updates are held, not applied, because a resync episode will reseed before it ends: from the
-   * loop's start until its final drain, and while a resync waits for a reconnect. Cleared in the
-   * same synchronous step as the final drain, so no update can be held with nothing left to
-   * replay it.
+   * Updates are held, not applied, because the running resync episode will reseed before it
+   * ends. Holding implies running: the loop never stops while holding (it waits on its retry
+   * backoff instead), so a held update always has a loop left to replay it. Cleared in the same
+   * synchronous step as the final drain, or when the episode is abandoned (give-up, dispose).
    */
   private holding = false;
+  /** Aborts the loop's current retry wait, so a new trigger is honoured at once. */
+  private wakeController: AbortController | undefined;
+  /** The current episode already logged that it is waiting for the transport. */
+  private loggedDisconnectWait = false;
   private waiters: RefreshWaiter[] = [];
   private heldDuringResync: LiveUpdate[] = [];
   private disposed = false;
@@ -218,9 +222,10 @@ export class LiveFollower<T> {
       this.waiters.push({ resolve, reject });
     });
     // Joining an in-flight resync is enough to become fresh; only start a new
-    // refetch when no loop is running.
+    // refetch when no loop is running. A loop waiting out a retry delay retries now.
     if (!this.running) this.needsResync = true;
     this.kick();
+    this.wake();
     return promise;
   }
 
@@ -231,8 +236,15 @@ export class LiveFollower<T> {
    */
   invalidate(): void {
     if (this.disposed) return;
+    // While a loop runs, this re-arm is honoured before the loop can end or wait: a refetch in
+    // flight is followed by another, and a retry wait is cut short.
     this.needsResync = true;
     this.kick();
+    this.wake();
+  }
+
+  private wake(): void {
+    this.wakeController?.abort();
   }
 
   /** Cancels any resync retry loop and rejects pending refresh promises. */
@@ -256,6 +268,7 @@ export class LiveFollower<T> {
     if (this.running || this.disposed) return;
     this.running = true;
     this.holding = true;
+    this.loggedDisconnectWait = false;
     void this.runResyncLoop().catch((error: unknown) => {
       // Only a throwing policy or callback gets here; end the episode rather than wedge it.
       this.endEpisode();
@@ -282,6 +295,11 @@ export class LiveFollower<T> {
         this.resyncAttempt = 0;
       } catch (error) {
         if (this.disposed) return this.endEpisode();
+        // Re-armed while this refetch was out (invalidate, reattach, a held-update overflow):
+        // that trigger asked for a resync after the request was sent, so run it now rather than
+        // count this failure or wait. If the transport is still down, the next refetch fails
+        // without a re-arm and takes the normal path below.
+        if (this.needsResync) continue;
         this.needsResync = true;
         this.resyncAttempt += 1;
         const failure: LiveResyncFailureContext = {
@@ -297,26 +315,6 @@ export class LiveFollower<T> {
           attempt: this.resyncAttempt,
           willRetry: decision.kind === 'retry',
         });
-        if (decision.kind === 'retry' && isDisconnected(error)) {
-          // The transport is down, so a timed retry can only fail again. Stay stale with
-          // waiters pending: on reconnect the connection re-attaches every topic, and the
-          // replica that owns this follower invalidates it from its onReattach hook.
-          (this.options.logger ?? ambientLog).debug(
-            `wire ${this.options.label} resync waiting for reconnect`,
-            { topic: this.options.topic, attempt: this.resyncAttempt }
-          );
-          this.resyncAttempt = 0;
-          // The loop stops but the episode stays open: updates keep being held, in order, for
-          // the resync the reattach starts.
-          this.running = false;
-          return;
-        }
-        (this.options.logger ?? ambientLog).warn(`wire ${this.options.label} resync failed`, {
-          topic: this.options.topic,
-          attempt: this.resyncAttempt,
-          willRetry: decision.kind === 'retry',
-          error,
-        });
         if (decision.kind === 'give-up') {
           this.resyncAttempt = 0;
           // Stale until the next trigger, whose resync starts from a fresh snapshot.
@@ -325,14 +323,39 @@ export class LiveFollower<T> {
           this.settleWaiters((waiter) => waiter.reject(toError(error)));
           return;
         }
+        if (isDisconnected(error)) {
+          // Expected while the transport is down; a reattach normally wakes the wait below at
+          // once. Logged once per episode so an outage does not flood the log.
+          if (!this.loggedDisconnectWait) {
+            this.loggedDisconnectWait = true;
+            (this.options.logger ?? ambientLog).debug(
+              `wire ${this.options.label} resync waiting for reconnect`,
+              { topic: this.options.topic, attempt: this.resyncAttempt }
+            );
+          }
+        } else {
+          (this.options.logger ?? ambientLog).warn(`wire ${this.options.label} resync failed`, {
+            topic: this.options.topic,
+            attempt: this.resyncAttempt,
+            willRetry: true,
+            error,
+          });
+        }
+        // The loop never stops while holding: it waits out the policy's delay, and any trigger
+        // (invalidate, reattach, refresh, overflow) ends the wait early. Updates stay held, in
+        // order, for the next seed; refresh() callers stay pending until a refetch succeeds.
+        const wake = new AbortController();
+        this.wakeController = wake;
         try {
           await this.clock.sleep(decision.delayMs, {
-            signal: this.disposeController.signal,
+            signal: AbortSignal.any([this.disposeController.signal, wake.signal]),
             unref: true,
           });
         } catch {
-          // Disposed while waiting to retry; dispose already settled waiters.
-          return this.endEpisode();
+          if (this.disposed) return this.endEpisode();
+          // Woken early by a trigger: retry now.
+        } finally {
+          if (this.wakeController === wake) this.wakeController = undefined;
         }
       }
     }
