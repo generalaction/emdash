@@ -49,13 +49,20 @@ describe('host key verification over a real handshake', () => {
   afterEach(async () => {
     await manager.disconnectAll();
     for (const server of servers.splice(0)) server.close();
+    authAttempts.length = 0;
   });
 
-  /** A server that holds an Ed25519 and an ECDSA host key and lets anyone in. */
-  async function startServer(): Promise<number> {
-    const server = new Server({ hostKeys: [ed25519.private, ecdsa.private] });
+  /** Every authentication request any test server received. */
+  const authAttempts: string[] = [];
+
+  /** A server that holds the given host keys (Ed25519 and ECDSA) and lets anyone in. */
+  async function startServer(hostKeys = [ed25519.private, ecdsa.private]): Promise<number> {
+    const server = new Server({ hostKeys });
     server.on('connection', (client) => {
-      client.on('authentication', (context) => context.accept());
+      client.on('authentication', (context) => {
+        authAttempts.push(context.method);
+        context.accept();
+      });
       client.on('error', () => {});
     });
     servers.push(server);
@@ -113,6 +120,8 @@ describe('host key verification over a real handshake', () => {
       ),
     });
     expect(knownHosts.content()).toContain(previous.public);
+    // ssh2 checks the key during key exchange, so nothing reached the server's auth handler.
+    expect(authAttempts).toEqual([]);
   });
 
   it('records a first-seen host and recognizes it on the next connection', async () => {
@@ -120,11 +129,37 @@ describe('host key verification over a real handshake', () => {
     const knownHosts = memoryKnownHosts();
 
     await expect(connect('ssh-1', port, knownHosts)).resolves.toBeDefined();
-    await expect
-      .poll(() => knownHosts.content())
-      .toBe(`${knownHostsName('127.0.0.1', port)} ${ed25519.public}\n`);
+    // The verifier starts the append during key exchange; the memory store applies it at once.
+    expect(knownHosts.content()).toBe(`${knownHostsName('127.0.0.1', port)} ${ed25519.public}\n`);
 
     await expect(connect('ssh-2', port, knownHosts)).resolves.toBeDefined();
     expect(knownHosts.content().trim().split('\n')).toHaveLength(1);
+  });
+
+  it('refuses a server offering only a key type not on file, before any authentication', async () => {
+    // Saved by its Ed25519 key; an impersonator holding only an ECDSA key must not be
+    // trusted as a first sighting, nor receive the password.
+    const port = await startServer([ecdsa.private]);
+    const saved = `${knownHostsName('127.0.0.1', port)} ${ed25519.public}\n`;
+    const knownHosts = memoryKnownHosts(saved);
+
+    await expect(connect('ssh-1', port, knownHosts)).rejects.toMatchObject({
+      name: 'SshConnectionFailure',
+      kind: 'host-key',
+      message: expect.stringContaining(`only records ssh-ed25519`),
+    });
+    expect(authAttempts).toEqual([]);
+    expect(knownHosts.content()).toBe(saved);
+  });
+
+  it('refuses a revoked host key before any authentication', async () => {
+    const port = await startServer([ed25519.private]);
+    const knownHosts = memoryKnownHosts(`@revoked * ${ed25519.public}\n`);
+
+    await expect(connect('ssh-1', port, knownHosts)).rejects.toMatchObject({
+      kind: 'host-key',
+      message: expect.stringContaining('is revoked by'),
+    });
+    expect(authAttempts).toEqual([]);
   });
 });

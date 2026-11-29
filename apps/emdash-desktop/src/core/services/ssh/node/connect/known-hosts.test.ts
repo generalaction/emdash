@@ -339,7 +339,7 @@ describe('createHostKeyVerifier', () => {
     });
 
     expect(verifier.verify(key)).toBe(true);
-    await vi.waitFor(() => expect(store.appended).toHaveLength(1));
+    expect(store.appended).toHaveLength(1);
     expect(store.appended[0]).toEqual({
       path: '/home/u/.ssh/known_hosts',
       line: `[new.example.com]:2222 ssh-ed25519 ${key.toString('base64')}\n`,
@@ -371,7 +371,7 @@ describe('createHostKeyVerifier', () => {
       store,
     });
     expect(verifier.verify(key)).toBe(true);
-    await vi.waitFor(() => expect(store.appended).toHaveLength(1));
+    expect(store.appended).toHaveLength(1);
     // What OpenSSH writes for the same options: the lowercased alias, no port.
     const recorded = store.appended[0]!.line;
     expect(recorded).toBe(`bastion ssh-ed25519 ${key.toString('base64')}\n`);
@@ -571,7 +571,7 @@ describe('createHostKeyVerifier', () => {
       store,
     });
     expect(fresh.verify(recorded)).toBe(true);
-    await vi.waitFor(() => expect(store.appended).toHaveLength(1));
+    expect(store.appended).toHaveLength(1);
     expect(store.appended[0]!.line.startsWith('new.example.com ')).toBe(true);
   });
 
@@ -589,12 +589,8 @@ describe('createHostKeyVerifier', () => {
 
   it('still connects when recording the new host fails, but says so', async () => {
     const log = { info: vi.fn(), warn: vi.fn() };
-    const store: KnownHostsStore = {
-      read: async () => null,
-      append: async () => {
-        throw new Error('EROFS: read-only file system');
-      },
-    };
+    const failed = Promise.reject(new Error('EROFS: read-only file system'));
+    const store: KnownHostsStore = { read: async () => null, append: () => failed };
     const verifier = createHostKeyVerifier({
       host: 'dev.example.com',
       port: 22,
@@ -604,7 +600,8 @@ describe('createHostKeyVerifier', () => {
       log: log as never,
     });
     expect(verifier.verify(hostKey())).toBe(true);
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalled());
+    // The verifier's handler was attached first, so it has run once this one has.
+    await failed.catch(() => {});
     expect(log.warn.mock.calls[0]?.[1]).toMatchObject({ error: 'EROFS: read-only file system' });
   });
 });
