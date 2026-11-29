@@ -32,6 +32,9 @@ import {
 } from './window-placement';
 
 const placementsBeforeClose = new WeakMap<BrowserWindow, WindowPlacement>();
+// How long the window's bounds must stay unchanged before they count as the
+// user's normal bounds; longer than the macOS fullscreen animation's frame gaps.
+const BOUNDS_SETTLE_MS = 500;
 let mainWindow: BrowserWindow | null = null;
 
 export function applyNativeTheme(theme: Theme): void {
@@ -97,28 +100,58 @@ export function createMainWindow(): BrowserWindow {
     maximized: restoreMaximized,
     fullscreen: restoreFullscreen,
   };
-  const trackNormalBounds = () => {
-    if (win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+  // Startup restoration below maximizes, moves and enters fullscreen on its own;
+  // none of its intermediate bounds are the user's.
+  let restoring = true;
+  // A move or resize taken alone may be a frame of a transition: macOS animates
+  // fullscreen for about half a second while isFullScreen() is still false, and
+  // Windows moves a window dragged to the top edge just before maximizing it.
+  // Record bounds only once they have been still for a moment, and drop pending
+  // bounds when a transition starts.
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelSettle = () => {
+    clearTimeout(settleTimer);
+    settleTimer = undefined;
+  };
+  const recordNormalBounds = () => {
+    settleTimer = undefined;
+    if (restoring || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
     if (win.isMaximized() || win.isFullScreen()) return;
     const normal = settleBounds(applied, win.getBounds());
     if (isUsableBounds(normal)) tracked.normal = normal;
   };
+  const scheduleNormalBounds = () => {
+    if (restoring) return;
+    cancelSettle();
+    settleTimer = setTimeout(recordNormalBounds, BOUNDS_SETTLE_MS);
+  };
   const trackState = () => {
-    if (win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+    if (restoring || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
     tracked.fullscreen = win.isFullScreen();
     tracked.maximized = !tracked.fullscreen && win.isMaximized();
-    trackNormalBounds();
   };
-  win.on('move', trackNormalBounds);
-  win.on('resize', trackNormalBounds);
-  win.on('maximize', trackState);
-  win.on('unmaximize', trackState);
-  win.on('enter-full-screen', trackState);
-  win.on('leave-full-screen', trackState);
+  const onTransition = () => {
+    cancelSettle();
+    trackState();
+  };
+  const onReturnToNormal = () => {
+    onTransition();
+    scheduleNormalBounds();
+  };
+  win.on('move', scheduleNormalBounds);
+  win.on('resize', scheduleNormalBounds);
+  win.on('maximize', onTransition);
+  win.on('minimize', cancelSettle);
+  win.on('enter-full-screen', onTransition);
+  win.on('unmaximize', onReturnToNormal);
+  win.on('restore', onReturnToNormal);
+  win.on('leave-full-screen', onReturnToNormal);
+  win.once('closed', cancelSettle);
   win.on('show', () => placementsBeforeClose.delete(win));
   const savePlacement = () => {
     if (win.isDestroyed()) return;
     try {
+      // Bounds still settling are not saved: they may be a transition's frame.
       trackState();
       const display = screen.getDisplayMatching(tracked.normal);
       const placement = {
@@ -177,6 +210,7 @@ export function createMainWindow(): BrowserWindow {
   // macOS enters fullscreen as an asynchronous Space transition, which needs a
   // shown window that is already on its display.
   if (restoreFullscreen) win.setFullScreen(true);
+  restoring = false;
   const windowVisibleMs = Date.now() - (process.getCreationTime() ?? Date.now());
   log.info('boot-timeline', {
     mark: 'window-visible',

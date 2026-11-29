@@ -60,7 +60,8 @@ vi.mock('electron', async () => {
     setBounds = vi.fn((bounds: Rectangle) => {
       env.calls.push('setBounds');
       this.bounds = env.report(bounds);
-      this.emit('resize');
+      // macOS reports the change after the call returns.
+      setTimeout(() => this.emit('move'), 0);
     });
     moveTo(bounds: Rectangle) {
       this.bounds = bounds;
@@ -163,6 +164,13 @@ const setPlatform = (platform: NodeJS.Platform) =>
 const writePlacement = (placement: object) =>
   writeFileSync(placementPath(), JSON.stringify(placement));
 
+const SETTLE_MS = 500;
+
+function settledMove(win: FakeWindow, bounds: Rectangle): void {
+  win.moveTo(bounds);
+  vi.advanceTimersByTime(SETTLE_MS);
+}
+
 async function emitBeforeQuit(): Promise<void> {
   const { app } = await import('electron');
   (app as unknown as EventEmitter).emit('before-quit');
@@ -180,6 +188,7 @@ function launch(): FakeWindow {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   env.profile = mkdtempSync(join(tmpdir(), 'emdash-relaunch-'));
   env.displays = [primary];
   env.report = (bounds) => bounds;
@@ -191,6 +200,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   setPlatform(originalPlatform);
   process.getCreationTime = originalGetCreationTime;
   rmSync(env.profile, { recursive: true, force: true });
@@ -211,7 +221,7 @@ describe('main window relaunch', () => {
     async (event) => {
       const { app } = await import('electron');
       const first = launch();
-      first.moveTo(moved);
+      settledMove(first, moved);
       if (event === 'close') first.emit('close', { preventDefault: vi.fn() });
       else await emitBeforeQuit();
       first.emit('closed');
@@ -224,7 +234,7 @@ describe('main window relaunch', () => {
 
   it('restores maximized over the normal bounds and un-maximizes to them', async () => {
     const first = launch();
-    first.moveTo(moved);
+    settledMove(first, moved);
     first.maximize();
     await quit(first);
     expect(readWindowPlacement(placementPath())).toMatchObject({ bounds: moved, maximized: true });
@@ -264,7 +274,7 @@ describe('main window relaunch', () => {
 
   it('keeps the maximized state of a window minimized from maximized', async () => {
     const win = launch();
-    win.moveTo(moved);
+    settledMove(win, moved);
     win.maximize();
     win.minimize();
     await quit(win);
@@ -273,7 +283,7 @@ describe('main window relaunch', () => {
 
   it('saves the last placement of a window hidden before quitting', async () => {
     const win = launch();
-    win.moveTo(moved);
+    settledMove(win, moved);
     win.hide();
     await emitBeforeQuit();
     expect(readWindowPlacement(placementPath())?.bounds).toEqual(moved);
@@ -282,8 +292,8 @@ describe('main window relaunch', () => {
 
   it('ignores unusable bounds reported by the platform', async () => {
     const win = launch();
-    win.moveTo(moved);
-    win.moveTo({ x: 0, y: 0, width: 0, height: 0 });
+    settledMove(win, moved);
+    settledMove(win, { x: 0, y: 0, width: 0, height: 0 });
     await quit(win);
     expect(readWindowPlacement(placementPath())?.bounds).toEqual(moved);
   });
@@ -291,7 +301,7 @@ describe('main window relaunch', () => {
   it('does not drift when the platform rounds the restored bounds', async () => {
     env.report = (b) => ({ x: b.x - 2, y: b.y - 2, width: b.width + 8, height: b.height + 6 });
     let win = launch();
-    win.moveTo(moved);
+    settledMove(win, moved);
     for (let launchCount = 0; launchCount < 5; launchCount++) {
       await quit(win);
       win = launch();
@@ -304,7 +314,7 @@ describe('main window relaunch', () => {
     // A non-empty directory in place of the file makes the final rename fail.
     mkdirSync(join(placementPath(), 'child'), { recursive: true });
     const win = launch();
-    win.moveTo(moved);
+    settledMove(win, moved);
     await expect(quit(win)).resolves.toBeUndefined();
     expect(env.warn).toHaveBeenCalledWith('Could not save main window placement', {
       error: expect.any(Error),
@@ -319,7 +329,7 @@ describe('main window relaunch', () => {
       env.displays = [primary, external];
       const onExternal = { x: 1800, y: 100, width: 1000, height: 700 };
       const first = launch();
-      first.moveTo(onExternal);
+      settledMove(first, onExternal);
       await quit(first);
       // Windows sizes a new window for the primary display's scale factor;
       // macOS may show it on the display under the pointer.
@@ -331,7 +341,7 @@ describe('main window relaunch', () => {
     }
   );
 
-  it('maximizes on the saved display when the window first shows on another one', () => {
+  it('maximizes on the saved display when the window first shows on another one', async () => {
     setPlatform('darwin');
     env.displays = [primary, external];
     writePlacement({
@@ -345,7 +355,14 @@ describe('main window relaunch', () => {
     const win = launch();
     expect(env.calls).toEqual(['maximize', 'show', 'unmaximize', 'setBounds', 'maximize']);
     expect(win.getBounds()).toEqual(external.workArea);
-    win.emit('closed');
+    vi.advanceTimersByTime(SETTLE_MS);
+    // The restoration's own unmaximize on the primary display is not recorded.
+    await quit(win);
+    expect(readWindowPlacement(placementPath())).toMatchObject({
+      bounds: { x: 1800, y: 100, width: 1000, height: 700 },
+      displayId: external.id,
+      maximized: true,
+    });
   });
 
   it('reopens the same hidden window on the remaining display after unplugging its monitor', () => {
@@ -353,7 +370,7 @@ describe('main window relaunch', () => {
     env.displays = [primary, external];
     env.allowClose = false;
     const win = launch();
-    win.moveTo({ x: 1800, y: 100, width: 800, height: 500 });
+    settledMove(win, { x: 1800, y: 100, width: 800, height: 500 });
     const preventDefault = vi.fn();
     win.emit('close', { preventDefault });
     expect(preventDefault).toHaveBeenCalledOnce();
@@ -369,16 +386,62 @@ describe('main window relaunch', () => {
     setPlatform('darwin');
     env.allowClose = false;
     const win = launch();
-    win.moveTo(moved);
+    settledMove(win, moved);
     win.emit('close', { preventDefault: vi.fn() });
     // For example, the quit confirmation shows the window and is then cancelled.
     win.show();
     const later = { x: 300, y: 200, width: 900, height: 600 };
-    win.moveTo(later);
+    settledMove(win, later);
     win.hide();
     showMainWindow();
     expect(win.setBounds).not.toHaveBeenCalled();
     expect(win.getBounds()).toEqual(later);
     win.emit('closed');
+  });
+
+  it('does not record the frames of a fullscreen animation', async () => {
+    const win = launch();
+    settledMove(win, moved);
+    // macOS reports growing frames while isFullScreen() is still false.
+    win.moveTo({ x: 60, y: 40, width: 1200, height: 760 });
+    vi.advanceTimersByTime(SETTLE_MS / 2);
+    win.moveTo(primary.workArea);
+    vi.advanceTimersByTime(SETTLE_MS / 2);
+    win.setFullScreen(true);
+    vi.advanceTimersByTime(SETTLE_MS * 2);
+    await quit(win);
+    expect(readWindowPlacement(placementPath())).toMatchObject({
+      bounds: moved,
+      fullscreen: true,
+    });
+  });
+
+  it('does not record the move that precedes maximizing a window dragged to the top', async () => {
+    const win = launch();
+    settledMove(win, moved);
+    win.moveTo({ ...moved, y: 0 });
+    win.maximize();
+    vi.advanceTimersByTime(SETTLE_MS * 2);
+    await quit(win);
+    expect(readWindowPlacement(placementPath())).toMatchObject({ bounds: moved, maximized: true });
+  });
+
+  it('keeps the last settled bounds when quitting during a transition', async () => {
+    const win = launch();
+    settledMove(win, moved);
+    win.moveTo({ x: 60, y: 40, width: 1200, height: 760 });
+    await quit(win);
+    expect(readWindowPlacement(placementPath())?.bounds).toEqual(moved);
+  });
+
+  it('records bounds after returning to the normal state', async () => {
+    const win = launch();
+    settledMove(win, moved);
+    win.maximize();
+    win.unmaximize();
+    const later = { x: 300, y: 200, width: 900, height: 600 };
+    settledMove(win, later);
+    await quit(win);
+    expect(readWindowPlacement(placementPath())).toMatchObject({ bounds: later, maximized: false });
   });
 });
