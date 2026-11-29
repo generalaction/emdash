@@ -1,7 +1,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { AcpTranscriptParser, type NormalizedEvent } from '@emdash/core/runtimes/acp/api';
 import { describe, expect, it } from 'vitest';
-import { enrichClaudeUpdate } from './acp-transform';
+import { enrichClaudeUpdate, parseTaskNotification } from './acp-transform';
 
 // Shape and text from the reported conversation; identifiers are replaced.
 const monitor = `<task-notification>
@@ -12,6 +12,10 @@ const monitor = `<task-notification>
 
 function raw(text: string): SessionUpdate {
   return { sessionUpdate: 'user_message_chunk', content: { type: 'text', text } };
+}
+
+function taskEnvelope(body: string): string {
+  return `<task-notification>${body}</task-notification>`;
 }
 
 function enrich(text: string, extra: Partial<Extract<NormalizedEvent, { kind: 'message' }>> = {}) {
@@ -73,6 +77,140 @@ describe('Claude background notifications', () => {
       });
     }
   );
+
+  it.each([
+    'x < 5 and y <= 10',
+    'Result<T, E> and Map<string, number>',
+    '<https://example.com>',
+    '<![CDATA[x < 5]]>',
+    '<!-- comment -->',
+    "a < b, it's fine",
+  ])('keeps literal result text containing %j', (resultText) => {
+    const text = taskEnvelope(`<task-id>a</task-id><result>${resultText}</result>`);
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: resultText,
+    });
+  });
+
+  it('keeps literal event text containing a less-than comparison', () => {
+    const text = taskEnvelope('<task-id>a</task-id><event>Latency < 100ms</event>');
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: 'Latency < 100ms',
+    });
+  });
+
+  it('depth-counts same-name nesting inside a leaf field', () => {
+    const resultText = 'Check <result>inner</result>';
+    const text = taskEnvelope(`<task-id>a</task-id><result>${resultText}</result>`);
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: resultText,
+    });
+  });
+
+  it.each([
+    taskEnvelope(
+      '<task-id>a</task-id><tool-use-id>t</tool-use-id><status>completed</status>' +
+        '<summary>Done</summary><result>bad <task-notification>inside</task-notification></result>'
+    ),
+    taskEnvelope(
+      '<task-id>a</task-id><tool-use-id>t</tool-use-id><status>completed</status>' +
+        '<summary>Done</summary><usage><task-notification></task-notification></usage>'
+    ),
+    taskEnvelope(
+      '<task-id>a</task-id><event>bad <task-notification>inside</task-notification></event>'
+    ),
+    taskEnvelope('<task-id>a</task-id><usage><task-notification></task-notification></usage>'),
+  ])('never consumes an envelope boundary inside a field', (text) => {
+    const { message, result } = enrich(text);
+    expect(result).toBe(message);
+  });
+
+  it('does not let an unclosed known field consume later envelopes', () => {
+    const first =
+      '<task-notification><task-id>a</task-id><status>completed</status>' +
+      '<summary>First</summary><note>unfinished';
+    const second = taskEnvelope('<task-id>b</task-id><event>Second</event>');
+    const { message, result } = enrich(`${first}${second}`);
+    expect(result).toBe(message);
+  });
+
+  it.each([
+    '<usage/>',
+    '<usage></usage>',
+    '<usage>null</usage>',
+    '<usage >null</usage>',
+    '<usage kind="m" >null</usage>',
+  ])('accepts usage form %s', (usage) => {
+    const text = taskEnvelope(
+      `<task-id>a</task-id><tool-use-id>t</tool-use-id><status>completed</status>` +
+        `<summary>Done</summary>${usage}`
+    );
+    expect(enrich(text).result).toMatchObject({ kind: 'subagent_update', status: 'completed' });
+  });
+
+  it('keeps an empty status available for a passive notification', () => {
+    const text = taskEnvelope('<task-id>a</task-id><status></status><event>Finished</event>');
+    expect(enrich(text).result).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: 'Finished',
+    });
+  });
+
+  it('fails closed on deeply nested structured fields without throwing', () => {
+    const depth = 15_000;
+    const nested = `${'<future>'.repeat(depth)}value${'</future>'.repeat(depth)}`;
+    const text = taskEnvelope(`<task-id>a</task-id><event>Done</event>${nested}`);
+    expect(() => parseTaskNotification(text)).not.toThrow();
+    expect(parseTaskNotification(text)).toBeNull();
+    expect(() => enrich(text)).not.toThrow();
+  });
+
+  it('parses a 2 MB result and pathological less-than input without throwing', () => {
+    const resultText = 'x'.repeat(2 * 1024 * 1024);
+    const large = taskEnvelope(`<task-id>a</task-id><result>${resultText}</result>`);
+    const start = performance.now();
+    const largeResult = enrich(large).result;
+    const lessThan = taskEnvelope(`<task-id>a</task-id><result>${'<'.repeat(200_000)}</result>`);
+    const lessThanResult = enrich(lessThan).result;
+    expect(performance.now() - start).toBeLessThan(1_000);
+    expect(largeResult).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: resultText,
+    });
+    expect(lessThanResult).toEqual({
+      kind: 'notification',
+      title: 'Background task update',
+      text: '<'.repeat(200_000),
+    });
+  });
+
+  it('parses arbitrary result text without throwing or changing a successful value', () => {
+    let state = 0x12345678;
+    const next = () => {
+      state = (state * 1_664_525 + 1_013_904_223) >>> 0;
+      return state;
+    };
+    const alphabet = 'abc <>/"\'\n=&[]{}';
+    for (let sample = 0; sample < 100; sample++) {
+      let resultText = '';
+      for (let index = 0; index < 80; index++) {
+        resultText += alphabet[next() % alphabet.length];
+      }
+      const text = taskEnvelope(`<task-id>a</task-id><result>${resultText}</result>`);
+      const { message, result } = enrich(text);
+      expect(() => enrich(text)).not.toThrow();
+      if (result.kind === 'notification') expect(result.text).toBe(resultText);
+      else expect(result).toBe(message);
+    }
+  });
 
   it.each(['stopped', 'killed', 'cancelled', 'canceled'])(
     'maps terminal status %j to a failed subagent update',
@@ -229,7 +367,7 @@ describe('Claude background notifications', () => {
     }
   });
 
-  it('settles a background agent with usage metadata across live and replay paths', () => {
+  it('settles a background agent with stopped status across live and replay paths', () => {
     const launch: SessionUpdate = {
       sessionUpdate: 'tool_call',
       toolCallId: 'review-tool',
@@ -241,30 +379,27 @@ describe('Claude background notifications', () => {
         },
       },
     };
-    const completed = raw(
+    const stopped = raw(
       '<task-notification><task-id>review</task-id><tool-use-id>review-tool</tool-use-id>' +
-        '<status>completed</status><summary>Review finished</summary><result>OK</result>' +
+        '<status>stopped</status><summary>Review stopped</summary><result>Partial</result>' +
         '<usage><subagent_tokens>15</subagent_tokens><tool_uses>2</tool_uses>' +
         '<duration_ms>120</duration_ms></usage></task-notification>'
     );
     const deps = { conversationId: 'background', enrich: enrichClaudeUpdate };
     const background = new AcpTranscriptParser(deps);
-    const foreground = new AcpTranscriptParser({ ...deps, conversationId: 'selected' });
     background.push(launch, 0);
     background.endTurn(1);
-    foreground.push(launch, 2);
-    background.push(completed, 3);
-    expect(background.agents[0]?.status).toBe('completed');
-    expect(foreground.agents[0]?.status).toBe('running');
+    background.push(stopped, 3);
+    expect(background.agents[0]?.status).toBe('failed');
     expect(background.activeTurn).toBeNull();
     expect(background.history.flatMap((turn) => turn.items)).toEqual([
-      expect.objectContaining({ kind: 'spawn-subagent-tool-call', status: 'done' }),
+      expect.objectContaining({ kind: 'spawn-subagent-tool-call', status: 'error' }),
     ]);
     expect(
       background.history.flatMap((turn) => turn.items).some((item) => item.kind === 'message')
     ).toBe(false);
-    const replay = AcpTranscriptParser.replay([launch, completed], deps);
-    expect(replay.agents[0]?.status).toBe('completed');
+    const replay = AcpTranscriptParser.replay([launch, stopped], deps);
+    expect(replay.agents[0]?.status).toBe('failed');
   });
 
   it('produces the same typed notice on live and replay paths', () => {

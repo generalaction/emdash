@@ -235,8 +235,8 @@ function isLocalCommandChunk(text: string): boolean {
 }
 
 export function parseTaskNotification(text: string): TaskNotification | null {
-  const fields = parseTaskFields(text);
-  return fields ? taskUpdate(fields) : null;
+  const parsed = scanTaskFields(text);
+  return parsed ? taskUpdate(parsed.fields) : null;
 }
 
 type TaskFields = Partial<
@@ -259,35 +259,54 @@ type ScannedTaskFields = {
   hasUnknown: boolean;
 };
 
-/** Only consume a complete, standalone envelope made of top-level XML elements. */
-function parseTaskFields(text: string): TaskFields | null {
-  const parsed = scanTaskFields(text);
-  return parsed && !parsed.hasUnknown ? parsed.fields : null;
-}
+const TASK_NOTIFICATION_TAG = 'task-notification';
+const MAX_TASK_ELEMENT_DEPTH = 1024;
 
+/** Scan one standalone envelope without interpreting leaf text as XML. */
 function scanTaskFields(text: string): ScannedTaskFields | null {
-  const envelope = /^<task-notification>([\s\S]*)<\/task-notification>$/.exec(text.trim());
-  if (!envelope) return null;
-  const body = envelope[1];
+  if (typeof text !== 'string') return null;
+  const input = text.trim();
+  const opening = parseTag(input, 0);
+  if (
+    !opening ||
+    opening.kind !== 'open' ||
+    opening.name !== TASK_NOTIFICATION_TAG ||
+    input.slice(0, opening.end) !== `<${TASK_NOTIFICATION_TAG}>`
+  ) {
+    return null;
+  }
+
   const fields: TaskFields = {};
   let hasUnknown = false;
-  let end = 0;
-  while (end < body.length) {
-    const gap = /^\s*/.exec(body.slice(end))?.[0] ?? '';
-    end += gap.length;
-    if (end === body.length) break;
-    const element = parseElement(body, end);
-    if (!element) return null;
+  let cursor = opening.end;
+  while (cursor < input.length) {
+    cursor = skipWhitespace(input, cursor);
+    if (cursor >= input.length) return null;
+
+    const closing = parseClosingTag(input, cursor);
+    if (closing?.name === TASK_NOTIFICATION_TAG) {
+      if (input.slice(closing.end).trim()) return null;
+      if (
+        !fields['task-id'] ||
+        (!fields.summary && !fields.event && !fields.note && !fields.result && !fields.status)
+      ) {
+        return null;
+      }
+      return { fields, hasUnknown };
+    }
+
+    const element = parseElement(input, cursor);
+    if (!element || element.name === TASK_NOTIFICATION_TAG) return null;
     const key = element.name as keyof TaskFields;
-    if (Object.hasOwn(fields, key)) return null;
-    if (isTaskField(key)) fields[key] = element.content.trim();
-    else hasUnknown = true;
-    end = element.end;
+    if (isTaskField(key)) {
+      if (Object.hasOwn(fields, key)) return null;
+      fields[key] = element.content.trim();
+    } else {
+      hasUnknown = true;
+    }
+    cursor = element.end;
   }
-  if (!fields['task-id']) return null;
-  if (!fields.summary && !fields.event && !fields.note && !fields.result && !fields.status)
-    return null;
-  return { fields, hasUnknown };
+  return null;
 }
 
 type ParsedElement = { name: string; content: string; end: number };
@@ -295,31 +314,83 @@ type ParsedElement = { name: string; content: string; end: number };
 function parseElement(text: string, start: number): ParsedElement | null {
   const opening = parseTag(text, start);
   if (!opening || opening.kind !== 'open') return null;
+  if (opening.name === TASK_NOTIFICATION_TAG) return null;
+  if (isLeafTaskField(opening.name)) return parseLeafElement(text, opening);
+  return parseStructuredElement(text, opening);
+}
+
+function parseLeafElement(
+  text: string,
+  opening: Extract<ParsedTag, { kind: 'open' }>
+): ParsedElement | null {
   if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
 
+  let depth = 1;
+  let cursor = opening.end;
+  while (cursor < text.length) {
+    const nextTag = text.indexOf('<', cursor);
+    if (nextTag < 0) return null;
+    const directClose = parseClosingTag(text, nextTag);
+    if (directClose?.name === TASK_NOTIFICATION_TAG) return null;
+    if (directClose?.name === opening.name) {
+      depth--;
+      if (depth === 0) {
+        return {
+          name: opening.name,
+          content: text.slice(opening.end, nextTag),
+          end: directClose.end,
+        };
+      }
+      cursor = directClose.end;
+      continue;
+    }
+
+    const tag = parseTag(text, nextTag);
+    if (!tag) {
+      cursor = nextTag + 1;
+      continue;
+    }
+
+    if (tag.name === TASK_NOTIFICATION_TAG) return null;
+    if (tag.kind === 'open' && tag.name === opening.name && !tag.selfClosing) {
+      depth++;
+      if (depth > MAX_TASK_ELEMENT_DEPTH) return null;
+    }
+    cursor = tag.end;
+  }
+  return null;
+}
+
+function parseStructuredElement(
+  text: string,
+  opening: Extract<ParsedTag, { kind: 'open' }>
+): ParsedElement | null {
+  if (opening.selfClosing) return { name: opening.name, content: '', end: opening.end };
+
+  const stack: string[] = [opening.name];
   let cursor = opening.end;
   while (cursor < text.length) {
     const nextTag = text.indexOf('<', cursor);
     if (nextTag < 0) return null;
     const tag = parseTag(text, nextTag);
     if (!tag) return null;
-    if (tag.kind === 'close') {
-      if (tag.name === opening.name) {
-        return { name: opening.name, content: text.slice(opening.end, nextTag), end: tag.end };
+    if (tag.name === TASK_NOTIFICATION_TAG) return null;
+
+    if (tag.kind === 'open') {
+      if (!tag.selfClosing) {
+        stack.push(tag.name);
+        if (stack.length > MAX_TASK_ELEMENT_DEPTH) return null;
       }
-      if (isTaskField(opening.name)) {
-        cursor = tag.end;
-        continue;
-      }
-      return null;
-    }
-    if (tag.name !== opening.name && isTaskField(opening.name)) {
       cursor = tag.end;
       continue;
     }
-    const child = parseElement(text, nextTag);
-    if (!child) return null;
-    cursor = child.end;
+
+    if (stack.at(-1) !== tag.name) return null;
+    stack.pop();
+    if (stack.length === 0) {
+      return { name: opening.name, content: text.slice(opening.end, nextTag), end: tag.end };
+    }
+    cursor = tag.end;
   }
   return null;
 }
@@ -330,44 +401,70 @@ type ParsedTag =
 
 function parseTag(text: string, start: number): ParsedTag | null {
   if (text[start] !== '<') return null;
+  if (text[start + 1] === '/') return parseClosingTag(text, start);
+  if (!isNameStart(text[start + 1])) return null;
+
+  let nameEnd = start + 2;
+  while (nameEnd < text.length && isNameCharacter(text[nameEnd])) nameEnd++;
+
   let quote: string | undefined;
-  let end = start + 1;
+  let end = nameEnd;
   for (; end < text.length; end++) {
     const character = text[end];
     if (quote) {
       if (character === quote) quote = undefined;
     } else if (character === '"' || character === "'") {
       quote = character;
+    } else if (character === '<') {
+      return null;
     } else if (character === '>') {
       break;
     }
   }
   if (end >= text.length || quote) return null;
-  const source = text.slice(start, end + 1);
-  const closing = /^<\/([A-Za-z_:][\w:.-]*)\s*>$/.exec(source);
-  if (closing) return { kind: 'close', name: closing[1], end: end + 1 };
-  const opening = /^<([A-Za-z_:][\w:.-]*)([\s\S]*?)>$/u.exec(source);
-  if (!opening || !validAttributes(opening[2])) return null;
+  if (!validAttributes(text.slice(nameEnd, end))) return null;
+
+  let close = end - 1;
+  while (close >= nameEnd && isWhitespace(text[close])) close--;
   return {
     kind: 'open',
-    name: opening[1],
-    selfClosing: /\/\s*>$/.test(source),
+    name: text.slice(start + 1, nameEnd),
+    selfClosing: text[close] === '/',
     end: end + 1,
   };
+}
+
+function parseClosingTag(
+  text: string,
+  start: number
+): Extract<ParsedTag, { kind: 'close' }> | null {
+  if (text[start] !== '<' || text[start + 1] !== '/') return null;
+  let nameEnd = start + 2;
+  if (!isNameStart(text[nameEnd])) return null;
+  nameEnd++;
+  while (nameEnd < text.length && isNameCharacter(text[nameEnd])) nameEnd++;
+  const end = skipWhitespace(text, nameEnd);
+  if (text[end] !== '>') return null;
+  return { kind: 'close', name: text.slice(start + 2, nameEnd), end: end + 1 };
 }
 
 function validAttributes(source: string): boolean {
   let cursor = 0;
   while (cursor < source.length) {
-    while (/\s/.test(source[cursor] ?? '')) cursor++;
-    if (cursor === source.length || source[cursor] === '/') return cursor === source.length - 1;
-    const name = /^[A-Za-z_:][\w:.-]*/u.exec(source.slice(cursor));
-    if (!name) return false;
-    cursor += name[0].length;
-    while (/\s/.test(source[cursor] ?? '')) cursor++;
+    cursor = skipWhitespace(source, cursor);
+    if (cursor === source.length) return true;
+    if (source[cursor] === '/') {
+      cursor = skipWhitespace(source, cursor + 1);
+      return cursor === source.length;
+    }
+
+    if (!isNameStart(source[cursor])) return false;
+    cursor++;
+    while (cursor < source.length && isNameCharacter(source[cursor])) cursor++;
+    cursor = skipWhitespace(source, cursor);
     if (source[cursor] !== '=') return false;
     cursor++;
-    while (/\s/.test(source[cursor] ?? '')) cursor++;
+    cursor = skipWhitespace(source, cursor);
     const quote = source[cursor];
     if (quote !== '"' && quote !== "'") return false;
     cursor = source.indexOf(quote, cursor + 1);
@@ -375,6 +472,35 @@ function validAttributes(source: string): boolean {
     cursor++;
   }
   return true;
+}
+
+function skipWhitespace(text: string, start: number): number {
+  let cursor = start;
+  while (cursor < text.length && isWhitespace(text[cursor])) cursor++;
+  return cursor;
+}
+
+function isWhitespace(character: string | undefined): boolean {
+  return character !== undefined && /\s/u.test(character);
+}
+
+function isNameStart(character: string | undefined): boolean {
+  return (
+    character !== undefined &&
+    ((character >= 'A' && character <= 'Z') ||
+      (character >= 'a' && character <= 'z') ||
+      character === '_' ||
+      character === ':')
+  );
+}
+
+function isNameCharacter(character: string | undefined): boolean {
+  return (
+    isNameStart(character) ||
+    (character !== undefined && character >= '0' && character <= '9') ||
+    character === '-' ||
+    character === '.'
+  );
 }
 
 function isTaskField(key: string): key is keyof TaskFields {
@@ -389,6 +515,10 @@ function isTaskField(key: string): key is keyof TaskFields {
     key === 'output-file' ||
     key === 'usage'
   );
+}
+
+function isLeafTaskField(key: string): key is Exclude<keyof TaskFields, 'usage'> {
+  return key !== 'usage' && isTaskField(key);
 }
 
 function taskUpdate(fields: TaskFields): TaskNotification | null {
