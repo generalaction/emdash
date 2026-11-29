@@ -78,6 +78,39 @@ export const liveLogSnapshotDataSchema = z.object({
 
 export type LiveLogSnapshotData = z.infer<typeof liveLogSnapshotDataSchema>;
 
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/**
+ * Keeps only the last `maxBytes` of a live log snapshot, starting at a line boundary where there
+ * is one, and marks it truncated. `baseOffset` moves with the cut, so a follower that already has
+ * the bytes up to an offset inside the kept tail appends only what it is missing, and any other
+ * follower resets to the tail. Used for the resync after `serve()` dropped a log's queued output,
+ * where the dropped part is lost anyway and a full retained tail would cost the link again.
+ */
+export function trimLiveLogSnapshot<T>(
+  snapshot: LiveSnapshot<T>,
+  maxBytes: number
+): LiveSnapshot<T> {
+  const parsed = liveLogSnapshotDataSchema.safeParse(snapshot.data);
+  if (!parsed.success) return snapshot;
+  const bytes = textEncoder.encode(parsed.data.text);
+  if (bytes.byteLength <= maxBytes) return snapshot;
+  let cut = bytes.byteLength - maxBytes;
+  const newline = bytes.indexOf(0x0a, cut);
+  if (newline >= 0 && newline < bytes.byteLength - 1) cut = newline + 1;
+  while (cut < bytes.byteLength && (bytes[cut]! & 0xc0) === 0x80) cut += 1;
+  return {
+    ...snapshot,
+    data: {
+      ...parsed.data,
+      baseOffset: parsed.data.baseOffset + cut,
+      text: textDecoder.decode(bytes.subarray(cut)),
+      truncated: true,
+    } as T,
+  };
+}
+
 export const eventStreamSnapshotDataSchema = z.object({});
 
 export type EventStreamSnapshotData = z.infer<typeof eventStreamSnapshotDataSchema>;

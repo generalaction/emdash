@@ -45,8 +45,11 @@ export type OutboundScheduler = {
    * that replaces dropped ones; it is called at drop time, so it sees the current attachment.
    */
   sendDroppable(lane: string, message: WireMessage, gap: () => WireMessage): void;
-  /** The client is fetching this lane's snapshot: updates from now on are needed again. */
-  resume(lane: string): void;
+  /**
+   * The client is fetching this lane's snapshot: updates from now on are needed again. True when
+   * the lane dropped output since its last snapshot, i.e. this snapshot is that drop's resync.
+   */
+  resume(lane: string): boolean;
   /** Discards a lane's queued droppable frames and any suppression (the topic was detached). */
   discard(lane: string): void;
   /** Bytes currently queued across all lanes. */
@@ -76,6 +79,8 @@ type Lane = {
   active: boolean;
   gap: (() => WireMessage) | undefined;
   suppressUntil: number | undefined;
+  /** Output was dropped and no snapshot of this lane has been requested since. */
+  awaitingResync: boolean;
 };
 
 export function createOutboundScheduler(
@@ -119,6 +124,7 @@ export function createOutboundScheduler(
         active: false,
         gap: undefined,
         suppressUntil: undefined,
+        awaitingResync: false,
       };
       lanes.set(key, lane);
     }
@@ -127,6 +133,7 @@ export function createOutboundScheduler(
 
   function forgetIfIdle(lane: Lane): void {
     if (lane.active || lane.frames.length > lane.head || lane.suppressUntil !== undefined) return;
+    if (lane.awaitingResync) return;
     lanes.delete(lane.key);
   }
 
@@ -193,6 +200,7 @@ export function createOutboundScheduler(
     const oldest = oldestDroppableAt(lane) ?? now;
     const removed = removeDroppable(lane);
     lane.suppressUntil = now + suppressMs;
+    lane.awaitingResync = true;
     const gap = lane.gap?.();
     if (gap) enqueue(lane, outbound.encode(gap), false, now);
     options.onDrop?.({
@@ -296,15 +304,19 @@ export function createOutboundScheduler(
     },
     resume(key) {
       const lane = lanes.get(key);
-      if (!lane) return;
+      if (!lane) return false;
+      const resync = lane.awaitingResync;
       lane.suppressUntil = undefined;
+      lane.awaitingResync = false;
       forgetIfIdle(lane);
+      return resync;
     },
     discard(key) {
       const lane = lanes.get(key);
       if (!lane) return;
       removeDroppable(lane);
       lane.suppressUntil = undefined;
+      lane.awaitingResync = false;
       lane.gap = undefined;
       if (lane.head >= lane.frames.length && lane.active) {
         lane.active = false;

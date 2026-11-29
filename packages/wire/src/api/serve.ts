@@ -8,6 +8,7 @@ import {
   type BlobProducer,
 } from './blob-channel';
 import { isDownloadFileOpenResult } from './blob-channel';
+import { trimLiveLogSnapshot } from './channel';
 import type { Controller } from './controller';
 import type { WireInstrumentation } from './instrumentation';
 import {
@@ -22,10 +23,17 @@ export type ServeOptions = {
   instrumentation?: WireInstrumentation;
   logger?: Logger;
   /** Limits for the outbound queue used over transports with backpressure (`outbound`). */
-  outbound?: Omit<OutboundSchedulerOptions, 'onDrop'>;
+  outbound?: Omit<OutboundSchedulerOptions, 'onDrop'> & { resyncLogTailBytes?: number };
 };
 
 const CONTROL_LANE = 'control';
+
+/**
+ * The resync after a dropped log backlog gets this much of the log's retained tail. Enough to
+ * repaint a full screen many times over, but a fraction of the 1 MiB a full snapshot carries, so
+ * resyncs do not become the new backlog on a slow link.
+ */
+export const RESYNC_LOG_TAIL_BYTES = 256 * 1024;
 
 function topicLane(topic: string): string {
   return `topic:${topic}`;
@@ -275,8 +283,15 @@ export function serve(
           try {
             const source = await lease.ready();
             // The client is fetching the snapshot: from here on its updates are needed again.
-            scheduler?.resume(topicLane(topic));
-            const snapshot = await source.snapshot();
+            const afterDrop = scheduler?.resume(topicLane(topic)) ?? false;
+            const full = await source.snapshot();
+            const snapshot =
+              afterDrop && controller.liveTopicKind?.(topic) === 'liveLog'
+                ? trimLiveLogSnapshot(
+                    full,
+                    options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
+                  )
+                : full;
             instrumentation?.snapshot?.({
               requestId: id,
               topic,

@@ -97,6 +97,7 @@ type HarnessOptions = {
   maxBytes?: number;
   quantumBytes?: number;
   suppressMs?: number;
+  resyncLogTailBytes?: number;
 };
 
 function harness(options: HarnessOptions) {
@@ -156,6 +157,7 @@ function harness(options: HarnessOptions) {
       maxBytes: options.maxBytes ?? 8_192,
       quantumBytes: options.quantumBytes ?? 512,
       suppressMs: options.suppressMs ?? 1_000,
+      resyncLogTailBytes: options.resyncLogTailBytes,
     },
   });
   const connection = connect(streamTransport(serverToClient.clientInput as never, clientOutput), {
@@ -266,6 +268,29 @@ describe('serve over a stream with backpressure', () => {
     expect(h.viewers[0]!.text()).toBe(busy.snapshot().data.text);
     expect(h.viewers[0]!.text()).toContain('line 49');
     expect(h.viewers[0]!.text().endsWith('after the bound\n')).toBe(true);
+    h.close();
+  });
+
+  it('resyncs a dropped log with a bounded tail, at a line start, and keeps the screen current', async () => {
+    const h = harness({ sessions: 1, maxAgeMs: 300, resyncLogTailBytes: 2_000 });
+    await h.settle();
+    const log = h.sources.get('log:0')!;
+    for (let index = 0; index < 200; index += 1) log.append(`row ${index} ${'w'.repeat(60)}\n`);
+    h.advance(400);
+    log.append('final prompt> ');
+    expect(h.drops).toHaveLength(1);
+    await h.settle();
+    const text = h.viewers[0]!.text();
+    const full = log.snapshot().data.text;
+    // The viewer missed more than the tail: it reset to the tail and caught up from there.
+    expect(text.length).toBeLessThan(full.length);
+    expect(full.endsWith(text)).toBe(true);
+    expect(text.startsWith('row ')).toBe(true);
+    expect(text.endsWith('final prompt> ')).toBe(true);
+    const snapshots = h.link.frames.filter(
+      (frame) => frame.message.kind === 'result' && frame.bytes > 1_000
+    );
+    expect(Math.max(...snapshots.map((frame) => frame.bytes))).toBeLessThan(2_000 + 512);
     h.close();
   });
 
