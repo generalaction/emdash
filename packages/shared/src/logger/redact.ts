@@ -709,39 +709,107 @@ function isIpv6Text(text: string): boolean {
   return halves.length === 2 ? count <= 7 : count === 8;
 }
 
+const BACKSLASH = 92;
+
 /**
- * The IPv6 address written in the maximal address-character run [runStart, runEnd), with any zone
- * and enclosing brackets, or null. The run is judged as a whole, so a time (`12:30:45`), a MAC
- * address, `a::b::c` or the `::` of `std::vector` and `::before` is not an address, and nothing
- * shorter inside an invalid run is masked. One trailing sentence `.` or `:` is not part of it.
+ * Whether an address may start at `index`: the previous character is not a word character, or is
+ * the letter of an escape (`\n`, `\t`, `\r`) in JSON-serialized text, which starts a line.
+ */
+function startsAfterBoundary(value: string, index: number): boolean {
+  if (index === 0 || !isWordCode(value.charCodeAt(index - 1))) return true;
+  const letter = value[index - 1];
+  return (
+    index >= 2 &&
+    value.charCodeAt(index - 2) === BACKSLASH &&
+    (letter === 'n' || letter === 't' || letter === 'r')
+  );
+}
+
+/** Whether the text after `index` closes `quote`, allowing escaping backslashes before it. */
+function closesQuote(value: string, index: number, quote: string): boolean {
+  let at = index;
+  while (value.charCodeAt(at) === BACKSLASH) at++;
+  return value[at] === quote;
+}
+
+/**
+ * The IPv6 address in the maximal address-character run [runStart, runEnd), with any zone and
+ * enclosing brackets, or null.
+ *
+ * A run of hex groups and colons is ambiguous about where an address starts and ends
+ * (`host:2001:db8::1`, Node's unbracketed `2001:db8::1:22`). The rule: the address must end the run,
+ * optionally followed by a lone `:` or a `:port` of 1 to 5 digits, and must start the run or start
+ * right after a single `:` separator inside it (a `key:` before it). Among every such reading that
+ * is a valid address, the union is masked, so when readings disagree more is masked, never less: a
+ * port or a hex key fragment may be masked, no part of an address is left. An address that does
+ * not end its run, a run with two `::` (`a::b::c`), a time or a MAC address has no valid reading
+ * and is left whole. Each run is judged once and only its last 45 + 6 characters are parsed.
  */
 function ipv6InRun(value: string, runStart: number, runEnd: number): TokenMatch | null {
-  if (runStart > 0 && isWordCode(value.charCodeAt(runStart - 1))) return null;
-  let start = runStart;
-  let end = runEnd;
-  while (start < end && value.charCodeAt(start) === DOT) start++;
-  while (end > start && value.charCodeAt(end - 1) === DOT) end--;
-  if (
-    end - start > 2 &&
-    value.charCodeAt(end - 1) === COLON &&
-    value.charCodeAt(end - 2) !== COLON
+  let first = runStart;
+  let last = runEnd;
+  while (first < last && value.charCodeAt(first) === DOT) first++;
+  while (last > first && value.charCodeAt(last - 1) === DOT) last--;
+  if (last - first < 2) return null;
+  // Where the address may end: the run's end, before a lone trailing `:`, or before `:port`.
+  const ends = [last];
+  if (value.charCodeAt(last - 1) === COLON) ends.push(last - 1);
+  let portStart = last;
+  while (
+    portStart > first &&
+    last - portStart < 5 &&
+    isDigitCode(value.charCodeAt(portStart - 1))
   ) {
-    end--;
+    portStart--;
   }
-  if (end - start < 2 || end - start > IPV6_MAX_LENGTH) return null;
-  const text = value.slice(start, end);
-  if (!isIpv6Text(text)) return null;
+  if (portStart < last && portStart - 1 > first && value.charCodeAt(portStart - 1) === COLON) {
+    ends.push(portStart - 1);
+  }
+  const escapedHexLetter =
+    first > 0 &&
+    value.charCodeAt(first - 1) === BACKSLASH &&
+    (value[first] === 'b' || value[first] === 'f');
+  const mayStart = (index: number): boolean =>
+    (index === first && startsAfterBoundary(value, first)) ||
+    (index === first + 1 && escapedHexLetter) ||
+    (index > first &&
+      value.charCodeAt(index - 1) === COLON &&
+      !(index - 2 >= first && value.charCodeAt(index - 2) === COLON));
+  let start = -1;
+  let end = -1;
+  for (const candidateEnd of ends) {
+    for (
+      let index = Math.max(first, candidateEnd - IPV6_MAX_LENGTH);
+      index < candidateEnd - 1;
+      index++
+    ) {
+      if (!mayStart(index) || !isIpv6Text(value.slice(index, candidateEnd))) continue;
+      start = start < 0 ? index : Math.min(start, index);
+      end = Math.max(end, candidateEnd);
+      break;
+    }
+  }
+  if (start < 0) return null;
   let matchEnd = end;
   if (end === runEnd && value.charCodeAt(end) === 37 /* % */) {
-    const zoneEnd = runEndOf(value, end + 1, isZoneCode);
+    let zoneEnd = runEndOf(value, end + 1, isZoneCode);
+    // A full stop after the zone ends the sentence.
+    while (zoneEnd > end + 1 && value.charCodeAt(zoneEnd - 1) === DOT) zoneEnd--;
     if (zoneEnd > end + 1) matchEnd = zoneEnd;
   }
-  if (matchEnd < value.length && isWordCode(value.charCodeAt(matchEnd))) return null;
+  const followingIndex = matchEnd > end ? matchEnd : last < runEnd ? last : runEnd;
+  if (followingIndex < value.length && isWordCode(value.charCodeAt(followingIndex))) {
+    // A letter right after the run (`::before`, `2001:db8::1x`) makes it a word, not an address.
+    if (matchEnd === end && last === runEnd) return null;
+  }
   const before = start > 0 ? value[start - 1] : '';
-  const after = value[matchEnd] ?? '';
-  const bracketed = before === '[' && after === ']';
+  const bracketed = before === '[' && value[matchEnd] === ']';
   // A lone `::` is code (`x :: Int`) unless it stands as a value: bracketed or quoted.
-  if (text === '::' && !bracketed && !((before === '"' || before === "'") && after === before)) {
+  if (
+    value.slice(start, end) === '::' &&
+    !bracketed &&
+    !((before === '"' || before === "'") && closesQuote(value, matchEnd, before))
+  ) {
     return null;
   }
   return bracketed
@@ -755,7 +823,7 @@ function ipv4InRun(value: string, runStart: number, runEnd: number): TokenMatch 
   let end = runEnd;
   while (start < end && value.charCodeAt(start) === DOT) start++;
   while (end > start && value.charCodeAt(end - 1) === DOT) end--;
-  if (start > 0 && isWordCode(value.charCodeAt(start - 1))) return null;
+  if (!startsAfterBoundary(value, start)) return null;
   if (end < value.length && isWordCode(value.charCodeAt(end))) return null;
   if (end - start > IPV4_MAX_LENGTH || !isDottedQuad(value.slice(start, end))) return null;
   return { start, end, resume: runEnd };

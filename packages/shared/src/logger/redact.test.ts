@@ -500,6 +500,54 @@ describe('IP and MAC addresses', () => {
       'connect to h port 22 failed: IPv4 [REDACTED_IP] connection refused (ECONNREFUSED); IPv6 [REDACTED_IP] network unreachable (ENETUNREACH)',
     ],
     ['MAC address, as a MAC', 'ether aa:bb:cc:dd:ee:ff up', 'ether [REDACTED_MAC] up'],
+    // Unbracketed ports, as Node's net.connect errors print them.
+    [
+      'full form with a port',
+      'connect ECONNREFUSED 2001:0db8:0000:0000:0000:0000:0000:0001:22',
+      // `0db8:…:0001:22` after a `2001:` key is also a full address: ambiguous, so all is masked.
+      'connect ECONNREFUSED [REDACTED_IP]',
+    ],
+    ['two-digit groups with a port', '1:22:33:44:55:66:77:88:22', '[REDACTED_IP]'],
+    ['IPv4-mapped with a port', '::ffff:192.0.2.1:22', '[REDACTED_IP]:22'],
+    ['IPv4-embedded with a port', '64:ff9b::192.0.2.1:22', '[REDACTED_IP]:22'],
+    ['full form with an IPv4 tail and a port', '0:0:0:0:0:ffff:192.0.2.1:22', '[REDACTED_IP]:22'],
+    ['loopback with a port (ambiguous, masked whole)', '::1:22', '[REDACTED_IP]'],
+    ['Node wildcard listen form', 'listen :::3000', 'listen [REDACTED_IP]'],
+    // A key before the address, without a space.
+    ['full form after key:', 'host:2001:0db8:0000:0000:0000:0000:0000:0001', 'host:[REDACTED_IP]'],
+    ['compressed after key:', 'host:2001:db8::1', 'host:[REDACTED_IP]'],
+    ['zone after key:', 'host:fe80::1%eth0', 'host:[REDACTED_IP]'],
+    ['IPv4-embedded after key:', 'host:64:ff9b::192.0.2.1', 'host:[REDACTED_IP]'],
+    ['after a hex key fragment', 'id:2001:db8::1', 'id:[REDACTED_IP]'],
+    // Line starts inside JSON-serialized text.
+    [
+      'after a serialized line break',
+      JSON.stringify({ msg: 'failed:\n2001:db8::1' }),
+      '{"msg":"failed:\\n[REDACTED_IP]"}',
+    ],
+    [
+      'after a serialized tab',
+      JSON.stringify({ msg: 'failed:\t::ffff:192.0.2.1' }),
+      '{"msg":"failed:\\t[REDACTED_IP]"}',
+    ],
+    [
+      'IPv4 after a serialized carriage return',
+      JSON.stringify({ msg: 'failed:\r192.0.2.1' }),
+      '{"msg":"failed:\\r[REDACTED_IP]"}',
+    ],
+    [
+      'doubly serialized quoted unspecified address',
+      JSON.stringify({ msg: '{"host":"::"}' }),
+      '{"msg":"{\\"host\\":\\"[REDACTED_IP]\\"}"}',
+    ],
+    [
+      'trailing compression before a colon',
+      'host fe80::: unreachable',
+      'host [REDACTED_IP] unreachable',
+    ],
+    ['zone ending a sentence', 'from fe80::1%eth0.', 'from [REDACTED_IP].'],
+    ['IPv6 after a full stop', 'Error.2001:db8::1', 'Error.[REDACTED_IP]'],
+    ['IPv4 after a full stop', 'Error.192.0.2.1', 'Error.[REDACTED_IP]'],
   ])('masks %s whole', (_form, input, expected) => {
     expect(redactPii(input)).toBe(expected);
     expect(redactAll(input)).toBe(expected);
@@ -515,7 +563,11 @@ describe('IP and MAC addresses', () => {
     ['a hex-only Rust path chain', 'fe::ab::cd'],
     ['a CSS pseudo-element', 'a::before { content: "" }'],
     ['a bare double colon in code', 'x :: Int'],
-    ['Node’s IPv6 wildcard listen form', 'listen :::3000'],
+    ['a time with milliseconds after a colon', 'at 12:30:45:123'],
+    ['colon-separated words', 'a:b:c'],
+    ['a scope string', 'scope:read:user'],
+    ['colon-separated numbers', '1:2:3'],
+    ['hex words joined by single colons', 'add:bad:cafe'],
     ['a hex colour', 'color: #ff00aa;'],
     ['a version string', 'v1.2.14 and 24.22.3'],
     ['a four-part version with a large part', '10.0.19041.1'],
@@ -940,6 +992,12 @@ describe('redaction time on adversarial input', () => {
     ['repeated zones', 'fe80::1%a'],
     ['repeated bracketed addresses', '[::1]:'],
     ['repeated valid addresses', '2001:db8::1 '],
+    ['hex groups and colons ending in a port', 'a:', '', '1:22'],
+    ['four-digit groups ending in a port', 'abcd:', '', '1:22'],
+    ['repeated addresses with ports', '1:2:3:4:5:6:7:8:22 '],
+    ['repeated keys before addresses', 'host:2001:db8::1 '],
+    ['repeated serialized line breaks before addresses', '\\n2001:db8::1'],
+    ['digits and colons ending in a port', '1:', '', ':22'],
   ])(
     'scans %s in linear time',
     (_shape, unit, head = '', tail = '') => {
