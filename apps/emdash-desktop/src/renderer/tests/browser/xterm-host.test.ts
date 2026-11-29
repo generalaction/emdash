@@ -1,9 +1,8 @@
 import { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-async function getPtyModule() {
-  return import('@core/features/terminals/api/browser/pty/pty');
-}
+// Imported statically so loading the terminal module graph happens while the file is
+// collected, not inside a test where it counts against the per-test timeout.
+import { disposeAllPtys, FrontendPty } from '@core/features/terminals/api/browser/pty/pty';
 
 function noopConnector() {
   return {
@@ -28,7 +27,6 @@ describe('FrontendPty xterm host', () => {
   });
 
   afterEach(async () => {
-    const { disposeAllPtys } = await getPtyModule();
     disposeAllPtys();
     document.querySelector('[data-terminal-host="true"]')?.remove();
     vi.restoreAllMocks();
@@ -44,7 +42,6 @@ describe('FrontendPty xterm host', () => {
       return originalOpen.call(this, parent);
     });
 
-    const { FrontendPty } = await getPtyModule();
     const frontendPty = new FrontendPty(
       'test-session',
       undefined,
@@ -87,7 +84,6 @@ describe('FrontendPty xterm host', () => {
       return originalOpen.call(this, parent);
     });
 
-    const { FrontendPty } = await getPtyModule();
     const frontendPty = new FrontendPty(
       'test-session',
       undefined,
