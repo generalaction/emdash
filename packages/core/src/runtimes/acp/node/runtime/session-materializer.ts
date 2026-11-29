@@ -32,6 +32,8 @@ export interface SessionMaterializerCallbacks {
   isCurrent(entry: ConversationHandle, epoch: number): boolean;
   onRecordCreated(record: SessionRecord, scope: Scope): void;
   onRecordChanged(record: SessionRecord): void;
+  /** The transcript of subagent `sessionId` of the record's conversation changed. */
+  onSubagentChanged(record: SessionRecord, sessionId: string): void;
   onRecordClosed(record: SessionRecord): void;
   discardRecord(record: SessionRecord): Promise<void>;
   registerRoute(processOwner: string, acpSessionId: string, conversationId: string): void;
@@ -273,6 +275,9 @@ export class SessionMaterializer {
       },
       onTranscriptChanged: () => {
         if (recordRef.current) this.callbacks.onRecordChanged(recordRef.current);
+      },
+      onSubagentTranscriptChanged: (sessionId) => {
+        if (recordRef.current) this.callbacks.onSubagentChanged(recordRef.current, sessionId);
       },
       onClosed: () => {
         if (recordRef.current) this.callbacks.onRecordClosed(recordRef.current);

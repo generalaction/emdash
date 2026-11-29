@@ -247,6 +247,7 @@ function materializerHarness(
     isCurrent: () => current.value,
     onRecordCreated: (record, recordScope) => ownRecord(record, recordScope),
     onRecordChanged: () => {},
+    onSubagentChanged: () => {},
     onRecordClosed: () => {},
     discardRecord: async (record) => {
       discarded.push(record);

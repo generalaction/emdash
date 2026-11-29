@@ -44,9 +44,12 @@ import {
   closedSessionState,
   createAcpSessionLiveHost,
   createAcpSessionsLiveHost,
+  createAcpSubagentLiveHost,
+  subagentModelKey,
   suspendedSessionState,
   type AcpSessionLiveHost,
   type AcpSessionsLiveHost,
+  type AcpSubagentLiveHost,
   type SessionLiveModels,
   type RetainedPresentation,
   type SessionsListModel,
@@ -103,6 +106,9 @@ type SuspendedIntentEntry = {
 export class SessionManager {
   readonly sessionHost: AcpSessionLiveHost = createAcpSessionLiveHost();
   readonly sessionsHost: AcpSessionsLiveHost = createAcpSessionsLiveHost();
+  readonly subagentHost: AcpSubagentLiveHost = createAcpSubagentLiveHost(
+    (conversationId, sessionId) => this.subagentState(conversationId, sessionId)
+  );
   readonly sessionsList: SessionsListModel = this.sessionsHost.model;
   readonly router: SessionRouter;
   private readonly retained = new Map<string, ConversationHandle>();
@@ -146,6 +152,8 @@ export class SessionManager {
         scope.add(() => this.teardownRecord(record));
       },
       onRecordChanged: (record) => record.conversation.syncRecord(record),
+      onSubagentChanged: (record, sessionId) =>
+        this.publishSubagent(record.input.conversationId, sessionId),
       onRecordClosed: (record) => {
         if (!record.conversation.isCurrentRecord(record)) return;
         void this.stop(record.input.conversationId, 'process-exited');
@@ -605,10 +613,20 @@ export class SessionManager {
     return record ? ok(record.cell.exportRawLog()) : acpErr.conversationNotFound(conversationId);
   }
 
-  getHistory(conversationId: string, before?: number, limit = 50): HistoryPage {
+  getHistory(
+    conversationId: string,
+    before?: number,
+    limit = 50,
+    subagentSessionId?: string
+  ): HistoryPage {
     const record = this.readyRecord(conversationId);
     if (!record || record.cell.sessionState.transcript === null) return { kind: 'unavailable' };
-    const turns = record.cell.transcript.history;
+    const transcript =
+      subagentSessionId === undefined
+        ? record.cell.transcript
+        : record.cell.subagents.get(subagentSessionId);
+    if (!transcript) return { kind: 'unavailable' };
+    const turns = transcript.history;
     const filtered = before === undefined ? turns : turns.filter((turn) => turn.seq < before);
     const page = [...filtered].sort((a, b) => b.seq - a.seq).slice(0, limit);
     const nextCursor = page.length === limit ? page.at(-1)!.seq : null;
@@ -616,7 +634,7 @@ export class SessionManager {
       kind: 'available',
       turns: page.reverse(),
       nextCursor,
-      position: record.cell.transcript.position,
+      position: transcript.position,
       coverage: { fromSeq: nextCursor, beforeSeq: before ?? null },
     };
   }
@@ -751,7 +769,11 @@ export class SessionManager {
     for (const entry of entries) this.removeHandle(entry);
     this.suspendedIntents.clear();
     await this.lifecycle.drainIntents();
-    await Promise.all([this.sessionHost.dispose(), this.sessionsHost.dispose()]);
+    await Promise.all([
+      this.sessionHost.dispose(),
+      this.sessionsHost.dispose(),
+      this.subagentHost.dispose(),
+    ]);
   }
 
   async reconcile(): Promise<void> {
@@ -976,6 +998,31 @@ export class SessionManager {
         error: String(error),
       });
     }
+  }
+
+  /**
+   * A subagent as a read-only session: its transcript position and whether its run is open.
+   * Undefined while the conversation is not active, replaying, or has no such subagent.
+   */
+  private subagentState(conversationId: string, sessionId: string): SessionState | undefined {
+    const record = this.readyRecord(conversationId);
+    if (!record || record.cell.sessionState.transcript === null) return undefined;
+    const transcript = record.cell.subagents.get(sessionId);
+    if (!transcript) return undefined;
+    const working = transcript.activeTurn !== null;
+    return {
+      ...closedSessionState,
+      lifecycle: 'ready',
+      activeTurnId: transcript.activeTurn?.id ?? null,
+      transcript: transcript.snapshot,
+      agentTurnActive: working,
+      isGenerating: working,
+    };
+  }
+
+  private publishSubagent(conversationId: string, sessionId: string): void {
+    const model = this.subagentHost.models.peekMember(subagentModelKey(conversationId, sessionId));
+    model?.state.set(this.subagentState(conversationId, sessionId));
   }
 
   private readyRecord(conversationId: string): SessionRecord | undefined {

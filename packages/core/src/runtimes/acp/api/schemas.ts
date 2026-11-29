@@ -64,6 +64,8 @@ export const exportRawAcpLogCommandSchema = exportAcpTranscriptCommandSchema;
 
 export const historyPageInputSchema = z.object({
   conversationId: z.string(),
+  /** Page a subagent's transcript (its ACP child session id) instead of the conversation's. */
+  subagentSessionId: z.string().optional(),
   before: z.number().int().optional(),
   limit: z.number().int(),
 });

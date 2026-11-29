@@ -100,6 +100,47 @@ export type AcpSessionLiveHost = LeasedLiveModelProvider<typeof acpApiContract.s
 export type AcpSessionsLiveHost = LeasedLiveModelProvider<typeof acpApiContract.sessions> & {
   model: SessionsListModel;
 };
+export type SubagentLiveModel = { state: Cell<SessionState | undefined> };
+export type AcpSubagentLiveHost = LeasedLiveModelProvider<typeof acpApiContract.subagent> & {
+  models: Family<string, SubagentLiveModel>;
+};
+
+export function subagentModelKey(conversationId: string, sessionId: string): string {
+  return JSON.stringify([conversationId, sessionId]);
+}
+
+/**
+ * Subagent models are created when observed, seeded from `read`; the runtime then updates
+ * the models that exist (`models.peekMember`) as the subagent's transcript changes.
+ */
+export function createAcpSubagentLiveHost(
+  read: (conversationId: string, sessionId: string) => SessionState | undefined
+): AcpSubagentLiveHost {
+  const models = family<string, SubagentLiveModel>(
+    (key) => {
+      const [conversationId, sessionId] = JSON.parse(key) as [string, string];
+      return {
+        state: cell<SessionState | undefined>(read(conversationId, sessionId), {
+          name: 'acp-subagent-state',
+        }),
+      };
+    },
+    { key: (key) => key, name: 'acp-subagent-projections' }
+  );
+  const provider = expose(
+    acpApiContract.subagent,
+    { state: (key) => models(subagentModelKey(key.conversationId, key.sessionId)).state },
+    { publish: 'diff' }
+  );
+  return {
+    ...provider,
+    models,
+    async dispose() {
+      await provider.dispose();
+      await models.dispose();
+    },
+  };
+}
 
 export function createAcpSessionLiveHost(): AcpSessionLiveHost {
   const models = family<string, SessionLiveModels>(() => createProjection(), {

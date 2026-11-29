@@ -104,10 +104,16 @@ export function createAcpProcedures(runtime: AcpRuntime) {
     },
     loadHistory(input: {
       conversationId: string;
+      subagentSessionId?: string;
       before?: number;
       limit: number;
     }): Promise<Result<HistoryPage, AcpLoadHistoryError>> {
-      return runtime.loadHistory(input.conversationId, input.before, input.limit);
+      return runtime.loadHistory(
+        input.conversationId,
+        input.before,
+        input.limit,
+        input.subagentSessionId
+      );
     },
   };
 }

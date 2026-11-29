@@ -47,6 +47,7 @@ const startSessionResultSchema = z.object({
   sessionId: z.string(),
 });
 const sessionKeySchema = z.object({ conversationId: z.string() });
+const subagentKeySchema = z.object({ conversationId: z.string(), sessionId: z.string() });
 const terminalOutputKeySchema = z.object({ terminalId: z.string() });
 
 export const acpApiContract = defineContract({
@@ -131,6 +132,17 @@ export const acpApiContract = defineContract({
       agents: liveState({ data: z.array(agentStateSchema) }),
       terminals: liveState({ data: z.array(terminalStateSchema) }),
       mcpServers: liveState({ data: z.array(sessionMcpServerSchema) }),
+    },
+  }),
+  /**
+   * A subagent (ACP child session `sessionId`) of a conversation, as a read-only session:
+   * its live transcript position and whether it is working. Its committed turns come from
+   * `loadHistory` with `subagentSessionId`.
+   */
+  subagent: liveModel({
+    key: subagentKeySchema,
+    states: {
+      state: liveState({ data: sessionStateSchema }),
     },
   }),
   terminalOutput: liveLog({ key: terminalOutputKeySchema }),
