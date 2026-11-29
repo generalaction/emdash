@@ -77,7 +77,7 @@ function usePullRequestsSectionModel() {
   const showBranchCommits = shouldShowBranchCommits(
     branchCommitRange,
     branchCommitCount,
-    branchCommits.isError
+    branchCommits.isPending || branchCommits.isError
   );
 
   return {
