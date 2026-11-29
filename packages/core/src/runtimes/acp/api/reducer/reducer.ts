@@ -328,7 +328,8 @@ function patchSubagent(
       else clear('outcome');
       if (item.state !== 'idle' || next.endedAt === undefined) set('endedAt', at);
     } else if (state === 'running' || state === 'requires_action') {
-      // A later run of a reusable child.
+      // A later run of a reusable child: its time counts from this run, not the first one.
+      if (next.endedAt !== undefined) set('startedAt', at);
       clear('outcome');
       clear('endedAt');
     }

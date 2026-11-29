@@ -23,7 +23,7 @@ export const transcriptSubagentSchema = z.object({
   description: z.string().optional(),
   state: subagentRunStateSchema,
   outcome: subagentOutcomeSchema.optional(),
-  /** Epoch ms of the announcement. */
+  /** Epoch ms of the announcement, or of the start of the latest run after an earlier one ended. */
   startedAt: z.number(),
   /** Epoch ms when the latest run went idle. Absent while running. */
   endedAt: z.number().optional(),

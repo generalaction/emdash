@@ -875,6 +875,11 @@ export class SessionManager {
             providerSessionId: record.cell.acpSessionId,
             resumeOutcome: record.resumeOutcome,
           });
+          // A load replays subagents before the conversation is active, when they read as
+          // missing; views opened by then get their state now.
+          for (const sessionId of record.cell.subagents.sessionIds()) {
+            this.publishSubagent(input.conversationId, sessionId);
+          }
         },
         activationDrainTimeoutMs:
           this.deps.lifecycle?.activationDrainTimeoutMs ?? DEFAULT_ACTIVATION_DRAIN_TIMEOUT_MS,

@@ -657,6 +657,69 @@ describe('subagent transcripts through real runtime and Wire', () => {
     await subagents.dispose();
   });
 
+  it('sends a subagent view opened before a restore its replayed state', async () => {
+    h = await createHarness();
+    const subagents = remote(acpApiContract.subagent, h.client.subagent);
+    await h.runtime.stopSession(h.conversationId);
+    // A view restored with the app subscribes before its conversation is running again.
+    const model = subagents({ conversationId: h.conversationId, sessionId: 'child-1' });
+    await model.states.state.refresh();
+    await model.states.info.refresh();
+    expect(snapshot(model.states.state).value).toBeUndefined();
+
+    h.provider.agent.loadSession.mockImplementationOnce(async () => {
+      const replay = (sessionId: string, update: Record<string, unknown>) =>
+        h.provider.client().sessionUpdate({ sessionId, update: update as SessionUpdate });
+      await replay('session-1', {
+        sessionUpdate: 'user_message_chunk',
+        content: { type: 'text', text: 'delegate' },
+      });
+      await replay('session-1', {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-1',
+        title: 'Explore',
+        state: { state: 'running' },
+      });
+      await replay('child-1', {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Found it' },
+      });
+      await replay('session-1', {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-1',
+        state: { state: 'idle', stopReason: 'end_turn' },
+      });
+      return {};
+    });
+    expect(
+      (
+        await h.client.startSession({
+          ...makeStartInput({ conversationId: h.conversationId }),
+          mode: 'resume',
+        })
+      ).success
+    ).toBe(true);
+
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({ lifecycle: 'ready' })
+    );
+    expect(snapshot(model.states.info).value).toMatchObject({
+      sessionId: 'child-1',
+      title: 'Explore',
+    });
+    expect(
+      await h.client.loadHistory({
+        conversationId: h.conversationId,
+        subagentSessionId: 'child-1',
+        limit: 100,
+      })
+    ).toMatchObject({
+      success: true,
+      data: { kind: 'available', turns: [{ items: [{ text: 'Found it' }] }] },
+    });
+    await subagents.dispose();
+  });
+
   it('stops showing a subagent as working once its conversation stops', async () => {
     h = await createHarness();
     const subagents = remote(acpApiContract.subagent, h.client.subagent);

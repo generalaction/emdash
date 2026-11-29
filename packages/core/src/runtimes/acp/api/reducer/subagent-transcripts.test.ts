@@ -91,8 +91,10 @@ describe('the subagent row in the parent transcript', () => {
       endedAt: 5,
     });
 
-    parser.pushEvent(announce('child', { state: 'running' }), 6);
-    expect(row()).toMatchObject({ state: 'running' });
+    // A later run counts its time from its own start, and later running updates keep it.
+    parser.pushEvent(announce('child', { state: 'running' }), 60);
+    parser.pushEvent(announce('child', { state: 'running' }), 61);
+    expect(row()).toMatchObject({ state: 'running', startedAt: 60 });
     expect(row()).not.toHaveProperty('outcome');
     expect(row()).not.toHaveProperty('endedAt');
     expect(
