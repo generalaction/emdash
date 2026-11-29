@@ -1,6 +1,6 @@
 import type { LiveLogSource } from '@emdash/wire/live';
 import { PtySession, type PtySessionOptions } from './pty-session';
-import type { PtySpawnSpec, PtySpawner } from './types';
+import type { PtyProcess, PtySpawnSpec, PtySpawner } from './types';
 
 export interface PtyRegistryOptions {
   onSessionChanged?: (key: string, session: PtySession | null) => void;
@@ -8,6 +8,9 @@ export interface PtyRegistryOptions {
 
 export class PtyRegistry {
   private readonly sessions = new Map<string, PtySession>();
+  /** Key -> claim of the newest create still spawning for it. */
+  private readonly claims = new Map<string, number>();
+  private lastClaim = 0;
 
   constructor(
     private readonly spawner: PtySpawner,
@@ -20,14 +23,33 @@ export class PtyRegistry {
     options: PtySessionOptions & { replaceExisting?: boolean } = {}
   ): Promise<PtySession> {
     if (options.replaceExisting ?? true) {
+      // Disposes the registered session and cancels any create still spawning for the key.
       this.dispose(key);
-    } else if (this.sessions.has(key)) {
+    } else if (this.sessions.has(key) || this.claims.has(key)) {
       throw new Error(`PTY session '${key}' already exists`);
     }
 
-    const proc = await this.spawner.spawn(spec);
+    // The newest claim for a key wins, whatever order the spawns resolve in.
+    const claim = ++this.lastClaim;
+    this.claims.set(key, claim);
+    let proc: PtyProcess;
+    try {
+      proc = await this.spawner.spawn(spec);
+    } catch (error) {
+      if (this.claims.get(key) === claim) this.claims.delete(key);
+      throw error;
+    }
+    if (this.claims.get(key) !== claim) {
+      // Superseded by a newer create, or disposed while spawning: the process never
+      // becomes a session and never touches the key's entry.
+      proc.kill();
+      throw new Error(`PTY session '${key}' was replaced or disposed while it was starting`);
+    }
+    this.claims.delete(key);
     options.onProcess?.(proc);
-    const session = new PtySession(key, spec, proc, {
+    // Only the winning claim registers, and nothing is unregistered without being disposed
+    // (a disposed session drops its process's events), so callbacks need no identity check.
+    const session: PtySession = new PtySession(key, spec, proc, {
       ...options,
       onExit: (info) => {
         options.onExit?.(info);
@@ -38,9 +60,6 @@ export class PtyRegistry {
         this.options.onSessionChanged?.(key, session);
       },
     });
-    // An overlapping create() for the same key may have registered while this one awaited
-    // the spawn; dispose it rather than orphan a live process behind this session.
-    if (options.replaceExisting ?? true) this.dispose(key);
     this.sessions.set(key, session);
     this.options.onSessionChanged?.(key, session);
     return session;
@@ -75,7 +94,9 @@ export class PtyRegistry {
     return true;
   }
 
+  /** Disposes `key`'s session and cancels a create for it that is still spawning. */
   dispose(key: string): boolean {
+    this.claims.delete(key);
     const session = this.sessions.get(key);
     if (!session) return false;
     session.dispose();
@@ -85,6 +106,7 @@ export class PtyRegistry {
   }
 
   killAll(): void {
+    this.claims.clear();
     for (const key of [...this.sessions.keys()]) {
       this.dispose(key);
     }

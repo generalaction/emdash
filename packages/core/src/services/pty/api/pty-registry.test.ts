@@ -1,5 +1,6 @@
+import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { FakePtySpawner } from '#services/pty/testing';
+import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
 import { PtyRegistry } from './pty-registry';
 import type { PtySpawnSpec } from './types';
 
@@ -86,25 +87,100 @@ describe('PtyRegistry', () => {
     expect(onSessionChanged).not.toHaveBeenCalled();
   });
 
-  it('disposes a session overwritten by an overlapping create for the same key', async () => {
+  it('kills the process of a create superseded by an overlapping create for the same key', async () => {
     const spawner = new FakePtySpawner({ exitOnKill: false });
     const onSessionChanged = vi.fn();
     const registry = new PtyRegistry(spawner, { onSessionChanged });
     const onExit = vi.fn();
 
-    const [first, second] = await Promise.all([
-      registry.create('auth:claude', spec, { onExit }),
-      registry.create('auth:claude', spec),
-    ]);
+    const first = registry.create('auth:claude', spec, { onExit });
+    const second = await registry.create('auth:claude', spec);
+    await expect(first).rejects.toThrow(/replaced or disposed while it was starting/);
     onSessionChanged.mockClear();
 
     expect(spawner.processes[0]!.killCount).toBe(1);
     spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });
 
     expect(registry.get('auth:claude')).toBe(second);
-    expect(first.exitStatus).toBeNull();
+    expect(spawner.processes[1]!.killCount).toBe(0);
     expect(onExit).not.toHaveBeenCalled();
     expect(onSessionChanged).not.toHaveBeenCalled();
+  });
+
+  it('keeps the newest create registered when an older one resolves last', async () => {
+    const releaseOlder = deferred<void>();
+    const older = new FakePtyProcess(101, { exitOnKill: false });
+    const newer = new FakePtyProcess(102, { exitOnKill: false });
+    let calls = 0;
+    const registry = new PtyRegistry({
+      spawn: async () => {
+        calls += 1;
+        if (calls === 1) {
+          await releaseOlder.promise;
+          return older;
+        }
+        return newer;
+      },
+    });
+    const onOlderExit = vi.fn();
+
+    const createOlder = registry.create('session-1', spec, { onExit: onOlderExit });
+    const newerSession = await registry.create('session-1', spec);
+    releaseOlder.resolve();
+    await expect(createOlder).rejects.toThrow(/replaced or disposed/);
+    older.emitExit({ exitCode: 1, signal: null });
+
+    expect(registry.get('session-1')).toBe(newerSession);
+    expect(newer.killCount).toBe(0);
+    expect(older.killCount).toBe(1);
+    expect(onOlderExit).not.toHaveBeenCalled();
+  });
+
+  it('does not register a create disposed while it was spawning', async () => {
+    const release = deferred<void>();
+    const proc = new FakePtyProcess(101, { exitOnKill: false });
+    const onSessionChanged = vi.fn();
+    const registry = new PtyRegistry(
+      {
+        spawn: async () => {
+          await release.promise;
+          return proc;
+        },
+      },
+      { onSessionChanged }
+    );
+    const onProcess = vi.fn();
+
+    const create = registry.create('session-1', spec, { onProcess });
+    registry.dispose('session-1');
+    release.resolve();
+    await expect(create).rejects.toThrow(/replaced or disposed/);
+
+    expect(registry.get('session-1')).toBeUndefined();
+    expect(proc.killCount).toBe(1);
+    expect(onProcess).not.toHaveBeenCalled();
+    expect(onSessionChanged).not.toHaveBeenCalled();
+  });
+
+  it('refuses an overlapping create without replace while the first is still spawning', async () => {
+    const release = deferred<void>();
+    const spawner = new FakePtySpawner();
+    const registry = new PtyRegistry({
+      spawn: async (s) => {
+        await release.promise;
+        return spawner.spawn(s);
+      },
+    });
+
+    const first = registry.create('login', spec, { replaceExisting: false });
+    await expect(registry.create('login', spec, { replaceExisting: false })).rejects.toThrow(
+      /already exists/
+    );
+    release.resolve();
+    const session = await first;
+
+    expect(registry.get('login')).toBe(session);
+    expect(spawner.processes).toHaveLength(1);
   });
 
   it('does not report an exit emitted synchronously while disposing', async () => {
