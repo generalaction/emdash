@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from 'vitest';
-import { previewSourceUrl } from './preview-source-url';
+import { pointAtPreviewSource, previewSourceUrl } from './preview-source-url';
 
 type Values = Record<string, unknown>;
 
@@ -78,5 +78,32 @@ describe('previewSourceUrl', () => {
       'data:text/javascript;charset=utf-8;base64,'
     );
     expect(previewSourceUrl('text/css', 'a{}')).toMatch(/^data:text\/css;charset=utf-8;base64,/);
+  });
+
+  it('drops integrity from a rewritten stylesheet whose bytes changed', () => {
+    const doc = new DOMParser().parseFromString(
+      '<link rel="stylesheet" href="a.css" integrity="sha256-original" crossorigin="anonymous">',
+      'text/html'
+    );
+    const link = doc.querySelector('link')!;
+    pointAtPreviewSource(link, 'stylesheet', 'a { background: url(data:image/png;base64,AAAA) }');
+
+    expect(link.hasAttribute('integrity')).toBe(false);
+    expect(link.getAttribute('href')).toMatch(/^data:text\/css;/);
+    expect(link.getAttribute('crossorigin')).toBe('anonymous');
+  });
+
+  it('drops integrity from a script and keeps its other attributes', () => {
+    const doc = new DOMParser().parseFromString(
+      '<script src="a.js" integrity="sha256-original" type="module" defer></script>',
+      'text/html'
+    );
+    const script = doc.querySelector('script')!;
+    pointAtPreviewSource(script, 'script', 'window.x = 1;');
+
+    expect(script.hasAttribute('integrity')).toBe(false);
+    expect(script.getAttribute('type')).toBe('module');
+    expect(script.hasAttribute('defer')).toBe(true);
+    expect(script.getAttribute('src')).toMatch(/^data:text\/javascript;/);
   });
 });

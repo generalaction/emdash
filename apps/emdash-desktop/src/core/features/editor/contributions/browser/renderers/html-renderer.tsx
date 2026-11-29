@@ -9,7 +9,7 @@ import { readImageFile } from '@core/features/files/api/browser/file-content';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import { previewSourceUrl } from './preview-source-url';
+import { pointAtPreviewSource } from './preview-source-url';
 
 interface HtmlRendererProps {
   tab: FileTabResource;
@@ -192,7 +192,7 @@ async function processHtmlForPreview(
       const css = await fetchText(resolved);
       if (css == null) return;
       const inlined = await inlineCssUrls(css, resolved, workspacePath, fetchImage);
-      el.setAttribute('href', previewSourceUrl('text/css', inlined));
+      pointAtPreviewSource(el, 'stylesheet', inlined);
     }),
     // <script src="..."> → data: URL script (keeps type, async, defer and other attributes)
     ...scriptEls.map(async (el) => {
@@ -206,7 +206,7 @@ async function processHtmlForPreview(
       if (!resolved) return;
       const js = await fetchText(resolved);
       if (js == null) return;
-      el.setAttribute('src', previewSourceUrl('text/javascript', js));
+      pointAtPreviewSource(el, 'script', js);
     }),
     // <img src="...">, <picture><source src="..."> → data URL.
     ...mediaEls.map(async (el) => {

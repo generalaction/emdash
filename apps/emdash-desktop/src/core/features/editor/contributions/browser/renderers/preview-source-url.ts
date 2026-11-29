@@ -18,3 +18,19 @@ function utf8ToBase64(text: string): string {
   }
   return btoa(binary);
 }
+
+/**
+ * Point a referenced `<script src>` or `<link rel="stylesheet" href>` at a data: URL of its
+ * (possibly rewritten) source. `integrity` is removed: the hash covers the file as served, but the
+ * preview may change the bytes (stylesheet image URLs are inlined, and text is decoded and
+ * re-encoded), and the inline elements the preview used before ignored it as well.
+ */
+export function pointAtPreviewSource(
+  element: Element,
+  kind: 'script' | 'stylesheet',
+  source: string
+): void {
+  if (kind === 'script') element.setAttribute('src', previewSourceUrl('text/javascript', source));
+  else element.setAttribute('href', previewSourceUrl('text/css', source));
+  element.removeAttribute('integrity');
+}
