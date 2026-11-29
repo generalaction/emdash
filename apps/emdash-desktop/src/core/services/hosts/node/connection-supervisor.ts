@@ -5,9 +5,9 @@ import {
 } from '@emdash/core/primitives/runtime-resolution/api';
 import type { Scope } from '@emdash/shared/concurrency';
 import {
+  monotonicClock,
   retrySchedule,
   runWithTimeout,
-  systemClock,
   waitWithSignal,
   type Clock,
   type TimerHandle,
@@ -64,7 +64,13 @@ export type HostConnectionSupervisorOptions = {
     open(target: WorkspaceServerTarget, signal: AbortSignal): Promise<WireTransport>;
     cancel(): void;
   };
+  /**
+   * Measures every liveness duration, deadline and scheduling gap. Defaults to a monotonic clock so
+   * wall-clock corrections cannot stretch or shrink a budget; its values are not timestamps.
+   */
   clock?: Clock;
+  /** Wall time, used only for timestamps that leave the supervisor (`nextAttemptAt`, logs). */
+  wallClock?: () => number;
   random?: () => number;
   retrySchedule?: RetrySchedule;
   /** Cadence of health samples while the channel is answering. */
@@ -113,6 +119,7 @@ export class HostConnectionSupervisor {
   readonly attachment: WorkspaceServerConnection;
   private readonly scope: Scope;
   private readonly clock: Clock;
+  private readonly wallNow: () => number;
   private operations: Scope;
   private readonly runtimeConnection: HostRuntimeConnection;
   private readonly waiters = new Set<Waiter>();
@@ -127,6 +134,7 @@ export class HostConnectionSupervisor {
   private epoch = 0;
   private active: Scope | undefined;
   private timer: TimerHandle | undefined;
+  /** Wall time of the last successful validation; logged only. */
   private lastValidatedAt = 0;
   /** A health sample went unanswered within budget; sample again without waiting an interval. */
   private suspect = false;
@@ -147,7 +155,8 @@ export class HostConnectionSupervisor {
   constructor(private readonly options: HostConnectionSupervisorOptions) {
     this.scope = options.scope.child('host-connection');
     this.operations = this.scope.child('server-operations');
-    this.clock = options.clock ?? systemClock;
+    this.clock = options.clock ?? monotonicClock;
+    this.wallNow = options.wallClock ?? (() => Date.now());
     this.retrySchedule =
       options.retrySchedule ??
       retrySchedule({
@@ -398,7 +407,7 @@ export class HostConnectionSupervisor {
     const ssh = await this.probeSsh(attemptScope.signal);
     if (!this.isCurrent(attemptScope, epoch)) return;
     if (ssh.healthy) {
-      this.lastValidatedAt = this.clock.now();
+      this.lastValidatedAt = this.wallNow();
       this.publish(
         this.runtimeBlock
           ? { kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock }
@@ -461,7 +470,7 @@ export class HostConnectionSupervisor {
           });
           this.suspectSince = undefined;
         }
-        this.lastValidatedAt = this.clock.now();
+        this.lastValidatedAt = this.wallNow();
         this.suspect = false;
         this.freshEvidenceRequired = false;
         if (peek(this.state).kind !== 'ready')
@@ -813,7 +822,7 @@ export class HostConnectionSupervisor {
         progress('connecting');
         await waitWithSignal(this.options.ssh.establish(signal), signal);
         if (!this.isCurrent(attemptScope, epoch)) return;
-        this.lastValidatedAt = this.clock.now();
+        this.lastValidatedAt = this.wallNow();
         this.resolveWaiters();
         if (this.runtimeBlock) {
           this.publish({ kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock });
@@ -842,7 +851,7 @@ export class HostConnectionSupervisor {
         const installedGeneration = this.runtimeConnection.generation;
         try {
           this.generation = this.options.nextGeneration?.() ?? this.generation + 1;
-          this.lastValidatedAt = this.clock.now();
+          this.lastValidatedAt = this.wallNow();
           // The new channel's own evidence starts now.
           this.suspect = false;
           this.freshEvidenceRequired = false;
@@ -922,7 +931,7 @@ export class HostConnectionSupervisor {
           phase,
           attempt,
           issue,
-          nextAttemptAt: this.clock.now() + delay,
+          nextAttemptAt: this.wallNow() + delay,
         });
         try {
           await this.clock.sleep(delay, { signal, unref: true });

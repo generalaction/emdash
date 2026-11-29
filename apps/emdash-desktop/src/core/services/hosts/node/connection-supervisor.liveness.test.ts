@@ -102,6 +102,46 @@ describe('Host connection liveness budgets', () => {
     expect(reset).not.toHaveBeenCalled();
   });
 
+  describe('with the wall clock stepped backwards', () => {
+    // The supervisor's default clock is monotonic. Fake timers advance it (`performance.now()`);
+    // `setSystemTime` moves only the wall clock, as an NTP or manual correction would.
+    const stepWallClockBack = () => vi.setSystemTime(Date.now() - 3_600_000);
+
+    it('still re-initializes a server that streams but answers nothing at the budget', async () => {
+      const model = await attachObservation();
+      try {
+        await vi.advanceTimersByTimeAsync(1_000);
+        const release = peer.stallHealth();
+        let detachedAt: number | undefined;
+        const startedAt = performance.now();
+        await streamUpdates(80, (second) => {
+          stepWallClockBack();
+          if (detachedAt === undefined && peer.channels[0]?.closed) detachedAt = 1 + second;
+        });
+        release();
+
+        // 80 s of monotonic time passed while the wall clock went back 80 hours.
+        expect(performance.now() - startedAt).toBe(80_000);
+        expect(detachedAt).toBeGreaterThanOrEqual(75);
+        expect(detachedAt).toBeLessThanOrEqual(76);
+        expect(reset).not.toHaveBeenCalled();
+      } finally {
+        await model.dispose();
+      }
+    });
+
+    it('still detaches a silent channel at the silence budget', async () => {
+      peer.current.dropRequests = true;
+      for (let second = 1; second <= 44; second += 1) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        stepWallClockBack();
+      }
+      expect(peer.channels[0]?.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(peer.channels[0]?.closed).toBe(true);
+    });
+  });
+
   it.each([
     { sshAlive: true, resets: 0 },
     { sshAlive: false, resets: 1 },

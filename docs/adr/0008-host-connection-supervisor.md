@@ -169,6 +169,12 @@ with a compact connection footer below the workspace instead of a banner above i
 Detect long scheduling gaps
 as additional uncertainty; do not rely on paused timers replaying missed health intervals.
 Use elapsed time for deadlines, and explicit resume/gap handling for evidence freshness.
+Every liveness duration, deadline and gap check uses the supervisor's clock, which is monotonic in
+production (`performance.now()`), so stepping the system clock cannot stretch or shrink a budget.
+Wall time is used only for timestamps that leave the supervisor (`nextAttemptAt`, logs). A monotonic
+clock does not advance during sleep on Linux and macOS, so there sleep is detected only through the
+suspend/resume hints, not as a scheduling gap; where it does advance during sleep, a timer firing
+late is detected as a gap.
 
 On failed Wire validation, detach the failed transport and attempt bounded channel replacement
 and initialization. When channel establishment stalls, use bounded independent SSH validation

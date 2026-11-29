@@ -168,17 +168,30 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
     });
 
     it('does not hide a focus check after a scheduling gap expires health evidence', async () => {
-      // Move wall time without running timers, as when the event loop was suspended.
-      vi.setSystemTime(Date.now() + 20_001);
+      // Move the monotonic clock without running timers, as when the event loop was paused.
+      const paused = performance.now() + 20_001;
+      const now = vi.spyOn(performance, 'now').mockReturnValue(paused);
       const release = peer.stallHealth();
       try {
         host.revalidate('focus');
         expect(host.state).toMatchObject({ kind: 'preparing', phase: 'checking' });
       } finally {
         release();
+        now.mockRestore();
       }
       await vi.advanceTimersByTimeAsync(0);
       expect(host.state.kind).toBe('ready');
+    });
+
+    it('does not mistake a wall-clock step for a scheduling gap', async () => {
+      // Only the wall clock moves (a time correction); the event loop kept running.
+      vi.setSystemTime(Date.now() + 20_001);
+      host.revalidate('focus');
+      expect(host.state.kind).toBe('ready');
+      vi.setSystemTime(Date.now() - 3_600_000);
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(host.state.kind).toBe('ready');
+      expect(peer.opens).toBe(1);
     });
 
     for (const cause of ['online', 'focus'] as const) {
