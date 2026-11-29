@@ -7,9 +7,12 @@ import { connectDirectTcp } from './direct-tcp';
 /**
  * Real kernel sockets. A listener's handshake cannot be slowed by delaying `accept()`; the kernel
  * completes it first. Instead the listener runs in a stopped child process with a full accept
- * queue, so Linux drops the client's SYN and the handshake only completes on the SYN retransmit
- * about a second later, after the child is resumed: a slow but working path. 127.0.0.2 on the
- * same port has no listener, so it refuses at once, like an IPv6 address with no route.
+ * queue, so Linux drops the client's SYN and the handshake can only complete on a SYN retransmit
+ * (initial RTO 1 s) after the child is resumed: a slow but working path. 127.0.0.2 on the same
+ * port has no listener, so it refuses at once, like an IPv6 address with no route.
+ *
+ * Assertions are about order and outcome, not wall-clock windows, so they hold on slow CI
+ * runners; the fake-timer tests in direct-tcp.test.ts pin the exact timing.
  */
 describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets', () => {
   const cleanups: Array<() => void> = [];
@@ -17,7 +20,7 @@ describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets
     for (const cleanup of cleanups.splice(0)) cleanup();
   });
 
-  async function slowListener(): Promise<{ port: number; resumeAfter(ms: number): void }> {
+  async function slowListener(): Promise<{ port: number; resume(): void }> {
     const child: ChildProcess = spawn(
       process.execPath,
       [
@@ -33,101 +36,137 @@ describe.runIf(process.platform === 'linux')('connectDirectTcp over real sockets
       child.stdout!.once('data', (chunk: Buffer) => resolve(Number(chunk.toString().trim())));
     });
     child.kill('SIGSTOP');
-    // Fill the accept queue (backlog 1 holds two) until a connect no longer completes.
-    for (let filled = 0; filled < 8; filled++) {
+    // Fill the accept queue (backlog 1 holds two) until a connect no longer completes. A
+    // completing connect is handled in the kernel, so the generous wait only matters when full.
+    let full = false;
+    for (let filled = 0; filled < 8 && !full; filled++) {
       const filler = net.connect({ host: '127.0.0.1', port });
       filler.on('error', () => {});
       cleanups.push(() => filler.destroy());
-      const connected = await new Promise<boolean>((resolve) => {
-        filler.once('connect', () => resolve(true));
-        setTimeout(() => resolve(false), 200);
-      });
-      if (!connected) break;
+      full = !(await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 2_000);
+        filler.once('connect', () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      }));
     }
+    expect(full).toBe(true);
+    return { port, resume: () => child.kill('SIGCONT') };
+  }
+
+  const lookupOf =
+    (...addresses: string[]) =>
+    (
+      _host: string,
+      _options: unknown,
+      callback: (error: NodeJS.ErrnoException | null, results: LookupAddress[]) => void
+    ) =>
+      callback(
+        null,
+        addresses.map((address) => ({ address, family: 4 }))
+      );
+
+  /** Records every attempt socket and the connector's debug lines, in order. */
+  function recorder() {
+    const sockets: net.Socket[] = [];
+    const events: string[] = [];
     return {
-      port,
-      resumeAfter(ms) {
-        const timer = setTimeout(() => child.kill('SIGCONT'), ms);
-        cleanups.push(() => clearTimeout(timer));
+      sockets,
+      events,
+      debug: (line: string) => events.push(line),
+      createConnection: (options: net.TcpNetConnectOpts) => {
+        const socket = net.createConnection(options);
+        sockets.push(socket);
+        cleanups.push(() => socket.destroy());
+        return socket;
       },
     };
   }
-
-  const twoAddresses = (
-    _host: string,
-    _options: unknown,
-    callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void
-  ) =>
-    callback(null, [
-      { address: '127.0.0.1', family: 4 },
-      { address: '127.0.0.2', family: 4 },
-    ]);
 
   it('reproduces the failure with Node defaults', async () => {
     // Control for the test below; skipped if this Node does not auto-select by default.
     if (!net.getDefaultAutoSelectFamily()) return;
     const listener = await slowListener();
-    listener.resumeAfter(300);
-    const started = Date.now();
     const error = await new Promise<Error & { errors?: Error[] }>((resolve, reject) => {
       const socket = net.connect({
         host: 'slow.example.test',
         port: listener.port,
-        lookup: twoAddresses as unknown as net.LookupFunction,
+        lookup: lookupOf('127.0.0.1', '127.0.0.2') as unknown as net.LookupFunction,
       });
       cleanups.push(() => socket.destroy());
       socket.once('connect', () => reject(new Error('unexpectedly connected')));
       socket.once('error', resolve);
     });
+    listener.resume();
+    // Node gave up on the slow address after its attempt timeout, then the other one refused.
     expect(error.name).toBe('AggregateError');
     expect(error.message).toBe('');
     expect(error.errors?.map((inner) => (inner as NodeJS.ErrnoException).code)).toEqual([
       'ETIMEDOUT',
       'ECONNREFUSED',
     ]);
-    expect(Date.now() - started).toBeLessThan(800);
-  });
+  }, 30_000);
 
   it('connects to a slow address while a later address refuses', async () => {
     const listener = await slowListener();
-    listener.resumeAfter(300);
-    const started = Date.now();
+    const record = recorder();
     const connection = connectDirectTcp({
       host: 'slow.example.test',
       port: listener.port,
-      lookup: twoAddresses,
+      lookup: lookupOf('127.0.0.1', '127.0.0.2'),
+      debug: record.debug,
+      createConnection: record.createConnection,
     });
-    const socket = await connection.socket;
-    cleanups.push(() => socket.destroy());
-    expect(socket.remoteAddress).toBe('127.0.0.1');
-    // The handshake needed the SYN retransmit, far beyond Node's 250 ms per-attempt default.
-    expect(Date.now() - started).toBeGreaterThan(700);
-  }, 10_000);
+    // Resume only after the second address has failed, so the first attempt has to outlive it.
+    await new Promise<void>((resolve) => {
+      const poll = setInterval(() => {
+        if (record.events.some((line) => line.startsWith('Client: 127.0.0.2 failed'))) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 10);
+      cleanups.push(() => clearInterval(poll));
+    });
+    listener.resume();
 
-  it('falls back promptly when the first address never answers', async () => {
+    const socket = await connection.socket;
+    expect(socket).toBe(record.sockets[0]);
+    expect(socket.remoteAddress).toBe('127.0.0.1');
+    expect(record.events.filter((line) => !line.includes(' resolved to '))).toEqual([
+      `Client: Trying 127.0.0.1 on port ${listener.port} ...`,
+      `Client: Trying 127.0.0.2 on port ${listener.port} ...`,
+      'Client: 127.0.0.2 failed: connection refused (ECONNREFUSED)',
+      expect.stringMatching(/^Client: Connected to 127\.0\.0\.1 after \d+ ms$/),
+    ]);
+    expect(record.sockets[1]!.destroyed).toBe(true);
+  }, 30_000);
+
+  it('falls back to the next address while the first never answers, and drops the first', async () => {
     const listener = await slowListener();
     const fast = net.createServer((socket) => socket.destroy());
     await new Promise<void>((resolve) => fast.listen({ host: '127.0.0.2', port: 0 }, resolve));
     cleanups.push(() => fast.close());
     const fastPort = (fast.address() as net.AddressInfo).port;
-    // Same port on both addresses: the stopped listener's port is blackholed on 127.0.0.1, and
-    // 127.0.0.2 listens on another port, so give each attempt its own port through the factory.
-    const started = Date.now();
+    const record = recorder();
     const connection = connectDirectTcp({
       host: 'blackholed.example.test',
       port: listener.port,
-      lookup: twoAddresses,
+      lookup: lookupOf('127.0.0.1', '127.0.0.2'),
+      debug: record.debug,
+      // The stopped listener blackholes 127.0.0.1; 127.0.0.2 listens on its own port.
       createConnection: (options) =>
-        net.createConnection({
+        record.createConnection({
           ...options,
           port: options.host === '127.0.0.2' ? fastPort : options.port,
         }),
     });
+
     const socket = await connection.socket;
-    cleanups.push(() => socket.destroy());
+    expect(socket).toBe(record.sockets[1]);
     expect(socket.remoteAddress).toBe('127.0.0.2');
-    const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(240);
-    expect(elapsed).toBeLessThan(700);
-  });
+    // The first attempt was still pending, not failed, when the second won; then it was dropped.
+    expect(record.events.some((line) => line.startsWith('Client: 127.0.0.1 failed'))).toBe(false);
+    expect(record.sockets[0]!.destroyed).toBe(true);
+  }, 30_000);
 });
