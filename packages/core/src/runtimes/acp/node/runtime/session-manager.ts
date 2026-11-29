@@ -111,6 +111,8 @@ export class SessionManager {
   private readonly lifecycle: ConversationSessionLifecycle;
   private readonly listProjector: SessionsListProjector;
   private readonly materializer: SessionMaterializer;
+  /** Stops in progress per session record: the turn index current when Stop was pressed. */
+  private readonly stops = new WeakMap<SessionRecord, { turnIndex: number }>();
 
   constructor(
     private readonly deps: AcpRuntimeDeps & { logger: Logger },
@@ -430,15 +432,63 @@ export class SessionManager {
   async cancel(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
     if (!record) return ok();
-    const result = await record.cell.cancel();
-    if (!result.success) return result;
-    // Child sessions (subagents) survive a parent cancel; Stop stops them too.
-    const childSessionIds = this.router.activeChildSessionIds(
-      routeOwnerId(record.processKey, record.processGeneration),
-      conversationId
+    // Open the Stop window before cancelling the parent, so a child announced while the
+    // adapter handles the cancel is cancelled too (see `stopInProgress`).
+    this.stops.set(record, { turnIndex: record.cell.machine.nextTurnIndex });
+    try {
+      return await record.cell.cancel();
+    } finally {
+      // Child sessions (subagents) survive a parent cancel; Stop stops them too, whatever
+      // the parent cancel returned.
+      await this.cancelChildren(
+        record,
+        this.router.activeChildSessionIds(this.routeOwner(record), conversationId)
+      );
+    }
+  }
+
+  /** Sends one `session/cancel` per active child; a claim whose cancel failed is released. */
+  private async cancelChildren(record: SessionRecord, childSessionIds: string[]): Promise<void> {
+    const owner = this.routeOwner(record);
+    const conversationId = record.input.conversationId;
+    await Promise.all(
+      childSessionIds
+        .filter((id) => this.router.claimChildCancel(owner, conversationId, id))
+        .map(async (id) => {
+          if (!(await record.cell.cancelChildSession(id)))
+            this.router.releaseChildCancel(owner, id);
+        })
     );
-    await Promise.all(childSessionIds.map((id) => record.cell.cancelChildSession(id)));
-    return result;
+  }
+
+  /**
+   * A Stop is in progress from the moment it is pressed until a new prompt starts, or until
+   * the parent turn has ended and no other child is still active. A child announced in that
+   * window is cancelled at once; one announced after it (the next turn's agent) is not.
+   */
+  private stopInProgress(record: SessionRecord, announcedChildId: string): boolean {
+    const stop = this.stops.get(record);
+    if (!stop) return false;
+    const machine = record.cell.machine;
+    const open =
+      machine.nextTurnIndex === stop.turnIndex &&
+      (machine.isWorking ||
+        machine.agentTurnActive ||
+        this.router
+          .activeChildSessionIds(this.routeOwner(record), record.input.conversationId)
+          .some((id) => id !== announcedChildId));
+    if (!open) this.stops.delete(record);
+    return open;
+  }
+
+  private cancelChildAnnouncedDuringStop(record: SessionRecord, update: SessionUpdate): void {
+    if (update.sessionUpdate !== 'subagent_update' || !update.sessionId) return;
+    if (!this.stopInProgress(record, update.sessionId)) return;
+    void this.cancelChildren(record, [update.sessionId]);
+  }
+
+  private routeOwner(record: SessionRecord): string {
+    return routeOwnerId(record.processKey, record.processGeneration);
   }
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {
@@ -637,6 +687,7 @@ export class SessionManager {
     this.applyRawMeta(record.cell, params.update);
     record.cell.push(event);
     record.conversation.syncRecord(record);
+    this.cancelChildAnnouncedDuringStop(record, params.update);
   }
 
   private handlePermissionRequest(

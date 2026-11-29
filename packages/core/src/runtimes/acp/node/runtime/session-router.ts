@@ -7,6 +7,7 @@ import type {
 } from '@agentclientprotocol/sdk';
 import type { Logger } from '@emdash/shared/logger';
 import type { NormalizedEvent } from '#runtimes/acp/api';
+import { isToolEvent } from '#runtimes/acp/api/reducer/event-routing';
 import type { InboundRouter } from '#runtimes/acp/node/agent-ports/agent-client';
 import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source';
 
@@ -38,7 +39,14 @@ interface ChildSessionRoute {
   conversationId: string;
   /** False once the parent reported the child `idle`; a later `running` sets it again. */
   active: boolean;
+  /** A Stop sent this child `session/cancel` and it has not reported `idle` since. */
+  cancelRequested: boolean;
+  /** Tool calls this child reported and the router forwarded into the parent. */
+  readonly toolCallIds: Set<string>;
 }
+
+/** Tool calls a parent conversation reported itself; `agent` marks subagent calls. */
+type ParentToolCalls = Map<string, { agent: boolean }>;
 
 /**
  * Child-session updates that are folded into the parent conversation. They carry the
@@ -49,9 +57,13 @@ interface ChildSessionRoute {
  */
 const CHILD_UPDATE_KINDS: ReadonlySet<string> = new Set(['tool_call', 'tool_call_update']);
 
+const CANCELLED_PERMISSION: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } };
+
 export class SessionRouter implements InboundRouter {
   private readonly routes = new Map<string, Map<string, string>>();
   private readonly childRoutes = new Map<string, Map<string, ChildSessionRoute>>();
+  /** Per process owner, per conversation: the tool calls the parent session reported. */
+  private readonly parentToolCalls = new Map<string, Map<string, ParentToolCalls>>();
   private readonly loadingConversationByOwner = new Map<string, string>();
 
   constructor(
@@ -79,6 +91,7 @@ export class SessionRouter implements InboundRouter {
       return;
     }
     this.bindAnnouncedChild(processOwner, params, conversationId);
+    this.recordParentToolCall(processOwner, conversationId, event);
     this.target.onSessionUpdate(conversationId, connection, params, event);
   }
 
@@ -88,11 +101,21 @@ export class SessionRouter implements InboundRouter {
   ): Promise<RequestPermissionResponse> {
     const processOwner = routeOwnerId(connection.key, connection.generation);
     // A subagent's permission request names its child session; the parent conversation
-    // owns the permission UI, and the response goes back on this same request.
+    // owns the permission UI, and the response goes back on this same request. A child
+    // that ended, or that a Stop is cancelling, can no longer ask: the request is cancelled.
+    const child = this.childRoutes.get(processOwner)?.get(params.sessionId);
+    if (child && (!child.active || child.cancelRequested)) {
+      this.logger.warn('SessionManager: cancelled permission request from an inactive child', {
+        processOwner,
+        childSessionId: params.sessionId,
+        active: child.active,
+        cancelRequested: child.cancelRequested,
+      });
+      return Promise.resolve(CANCELLED_PERMISSION);
+    }
     const conversationId =
-      this.childRoutes.get(processOwner)?.get(params.sessionId)?.conversationId ??
-      this.resolveConversationForSession(processOwner, params.sessionId);
-    if (!conversationId) return Promise.resolve({ outcome: { outcome: 'cancelled' } });
+      child?.conversationId ?? this.resolveConversationForSession(processOwner, params.sessionId);
+    if (!conversationId) return Promise.resolve(CANCELLED_PERMISSION);
     return this.target.onPermissionRequest(conversationId, connection, params);
   }
 
@@ -111,6 +134,19 @@ export class SessionRouter implements InboundRouter {
   }
 
   register(processOwner: string, acpSessionId: string, conversationId: string): void {
+    // A root session id that a child already holds on this connection becomes the root:
+    // the agent now reports it as its own session. The child route goes, so child lookup
+    // cannot shadow the root route.
+    const shadowing = this.childRoutes.get(processOwner)?.get(acpSessionId);
+    if (shadowing) {
+      this.logger.warn('SessionManager: root session registered over a child session id', {
+        processOwner,
+        sessionId: acpSessionId,
+        childConversationId: shadowing.conversationId,
+        conversationId,
+      });
+      this.deleteChildRoute(processOwner, acpSessionId);
+    }
     let bySession = this.routes.get(processOwner);
     if (!bySession) {
       bySession = new Map();
@@ -121,6 +157,9 @@ export class SessionRouter implements InboundRouter {
 
   unregister(processOwner: string, conversationId: string): void {
     this.unregisterChildren(processOwner, conversationId);
+    const parentCalls = this.parentToolCalls.get(processOwner);
+    parentCalls?.delete(conversationId);
+    if (parentCalls?.size === 0) this.parentToolCalls.delete(processOwner);
     const bySession = this.routes.get(processOwner);
     if (!bySession) return;
     for (const [sessionId, mappedConversationId] of bySession) {
@@ -158,6 +197,25 @@ export class SessionRouter implements InboundRouter {
       .map(([childSessionId]) => childSessionId);
   }
 
+  /**
+   * Marks active child `childSessionId` as being cancelled by a Stop. Returns false when it
+   * is not an active child of `conversationId` or a cancel is already outstanding, so each
+   * child gets one `session/cancel` until it reports `idle` (or the cancel is released).
+   */
+  claimChildCancel(processOwner: string, conversationId: string, childSessionId: string): boolean {
+    const child = this.childRoutes.get(processOwner)?.get(childSessionId);
+    if (!child || child.conversationId !== conversationId) return false;
+    if (!child.active || child.cancelRequested) return false;
+    child.cancelRequested = true;
+    return true;
+  }
+
+  /** Releases a claim whose `session/cancel` failed, so a later Stop can retry it. */
+  releaseChildCancel(processOwner: string, childSessionId: string): void {
+    const child = this.childRoutes.get(processOwner)?.get(childSessionId);
+    if (child) child.cancelRequested = false;
+  }
+
   hasRoutesFor(conversationId: string): boolean {
     for (const bySession of this.routes.values()) {
       if ([...bySession.values()].includes(conversationId)) return true;
@@ -172,6 +230,7 @@ export class SessionRouter implements InboundRouter {
   invalidate(processOwner: string): void {
     this.routes.delete(processOwner);
     this.childRoutes.delete(processOwner);
+    this.parentToolCalls.delete(processOwner);
     this.loadingConversationByOwner.delete(processOwner);
   }
 
@@ -182,6 +241,18 @@ export class SessionRouter implements InboundRouter {
     event: NormalizedEvent
   ): void {
     if (!CHILD_UPDATE_KINDS.has(params.update.sessionUpdate)) return;
+    const processOwner = routeOwnerId(connection.key, connection.generation);
+    if (!this.isNestedChildEvent(processOwner, child, event)) {
+      if (event.kind === 'ignored') return;
+      this.logger.warn('SessionManager: dropped child session update not nested in the parent', {
+        processOwner,
+        childSessionId: params.sessionId,
+        kind: event.kind,
+        toolCallId: 'toolCallId' in event ? event.toolCallId : undefined,
+        parentToolCallId: 'parentToolCallId' in event ? event.parentToolCallId : undefined,
+      });
+      return;
+    }
     // Deliver under the parent's session id: the conversation must never adopt the
     // child's id as its own provider session.
     this.target.onSessionUpdate(
@@ -210,6 +281,7 @@ export class SessionRouter implements InboundRouter {
       existing.conversationId === conversationId
     ) {
       if (state) existing.active = state !== 'idle';
+      if (state === 'idle') existing.cancelRequested = false;
       return;
     }
     if (existing || this.isKnownSessionId(childSessionId)) {
@@ -233,6 +305,8 @@ export class SessionRouter implements InboundRouter {
       parentSessionId: params.sessionId,
       conversationId,
       active: state !== 'idle',
+      cancelRequested: false,
+      toolCallIds: new Set(),
     });
   }
 
@@ -244,6 +318,82 @@ export class SessionRouter implements InboundRouter {
       if (byChild.has(sessionId)) return true;
     }
     return false;
+  }
+
+  /**
+   * A child update reaches the parent only as a tool event provably nested in it: its
+   * parent is a subagent call the parent session reported, or a call this child already
+   * forwarded. Anything else (no or unknown parent, a call id the parent or another child
+   * owns, a nested subagent whose state the parent never sees) could open a parent turn
+   * or add a background agent the parent cannot settle.
+   */
+  private isNestedChildEvent(
+    processOwner: string,
+    child: ChildSessionRoute,
+    event: NormalizedEvent
+  ): boolean {
+    if (!isToolEvent(event) || event.kind === 'subagent') return false;
+    const parentCalls = this.parentToolCalls.get(processOwner)?.get(child.conversationId);
+    if (parentCalls?.has(event.toolCallId)) return false;
+    if (this.ownedByOtherChild(processOwner, child, event.toolCallId)) return false;
+    if (child.toolCallIds.has(event.toolCallId)) {
+      return (
+        event.parentToolCallId === null ||
+        this.isChildParent(child, parentCalls, event.parentToolCallId)
+      );
+    }
+    if (event.parentToolCallId === null) return false;
+    if (!this.isChildParent(child, parentCalls, event.parentToolCallId)) return false;
+    child.toolCallIds.add(event.toolCallId);
+    return true;
+  }
+
+  private isChildParent(
+    child: ChildSessionRoute,
+    parentCalls: ParentToolCalls | undefined,
+    parentToolCallId: string
+  ): boolean {
+    return (
+      parentCalls?.get(parentToolCallId)?.agent === true || child.toolCallIds.has(parentToolCallId)
+    );
+  }
+
+  private ownedByOtherChild(
+    processOwner: string,
+    child: ChildSessionRoute,
+    toolCallId: string
+  ): boolean {
+    for (const other of this.childRoutes.get(processOwner)?.values() ?? []) {
+      if (other !== child && other.toolCallIds.has(toolCallId)) return true;
+    }
+    return false;
+  }
+
+  private recordParentToolCall(
+    processOwner: string,
+    conversationId: string,
+    event: NormalizedEvent
+  ): void {
+    if (!isToolEvent(event)) return;
+    let byConversation = this.parentToolCalls.get(processOwner);
+    if (!byConversation) {
+      byConversation = new Map();
+      this.parentToolCalls.set(processOwner, byConversation);
+    }
+    let calls = byConversation.get(conversationId);
+    if (!calls) {
+      calls = new Map();
+      byConversation.set(conversationId, calls);
+    }
+    const agent = event.kind === 'subagent' || calls.get(event.toolCallId)?.agent === true;
+    calls.set(event.toolCallId, { agent });
+  }
+
+  private deleteChildRoute(processOwner: string, childSessionId: string): void {
+    const byChild = this.childRoutes.get(processOwner);
+    if (!byChild) return;
+    byChild.delete(childSessionId);
+    if (byChild.size === 0) this.childRoutes.delete(processOwner);
   }
 
   private unregisterChildren(processOwner: string, conversationId: string): void {

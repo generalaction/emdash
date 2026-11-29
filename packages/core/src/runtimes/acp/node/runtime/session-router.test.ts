@@ -76,6 +76,7 @@ describe('SessionRouter', () => {
       const router = new SessionRouter(target, noopLogger);
       const connection = context(1);
       router.register(owner, 'parent', 'conversation-a');
+      router.onSessionUpdate(connection, notification('parent', 'tool_call'), agentCall('agent'));
       router.onSessionUpdate(connection, announcement('parent', 'child'), event('announce'));
       target.onSessionUpdate.mockClear();
       return { target, router, connection };
@@ -84,11 +85,11 @@ describe('SessionRouter', () => {
     it('routes the child tool calls into the parent conversation under the parent session id', () => {
       const { target, router, connection } = announced();
 
-      router.onSessionUpdate(connection, notification('child', 'tool_call'), event('child-call'));
+      router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', 'agent'));
       router.onSessionUpdate(
         connection,
         notification('child', 'tool_call_update'),
-        event('child-update')
+        toolUpdate('c1', 'agent')
       );
 
       expect(target.onSessionUpdate).toHaveBeenCalledTimes(2);
@@ -158,7 +159,7 @@ describe('SessionRouter', () => {
 
       router.onSessionUpdate(connection, announcement('second-parent', 'child'), event('again'));
       target.onSessionUpdate.mockClear();
-      router.onSessionUpdate(connection, notification('child', 'tool_call'), event('call'));
+      router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', 'agent'));
 
       expect(target.onSessionUpdate).toHaveBeenCalledOnce();
       expect(target.onSessionUpdate.mock.calls[0][0]).toBe('conversation-a');
@@ -205,7 +206,11 @@ describe('SessionRouter', () => {
 
       expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
       target.onSessionUpdate.mockClear();
-      router.onSessionUpdate(connection, notification('child', 'tool_call_update'), event('late'));
+      router.onSessionUpdate(
+        connection,
+        notification('child', 'tool_call_update'),
+        toolUpdate('c1', 'agent')
+      );
       expect(target.onSessionUpdate).toHaveBeenCalledOnce();
 
       router.onSessionUpdate(connection, announcement('parent', 'child'), event('resumed'));
@@ -253,6 +258,186 @@ describe('SessionRouter', () => {
       );
 
       expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual(['child']);
+    });
+
+    describe('child tool events must nest under the parent', () => {
+      function dropsChild(childEvent: NormalizedEvent, setup?: (r: SessionRouter) => void) {
+        const warn = vi.fn();
+        const target = targetSpy();
+        const router = new SessionRouter(target, { ...noopLogger, warn });
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+        router.onSessionUpdate(connection, notification('parent', 'tool_call'), agentCall('agent'));
+        router.onSessionUpdate(connection, notification('parent', 'tool_call'), tool('bash', null));
+        router.onSessionUpdate(connection, announcement('parent', 'child'), event('announce'));
+        setup?.(router);
+        target.onSessionUpdate.mockClear();
+
+        router.onSessionUpdate(connection, notification('child', 'tool_call'), childEvent);
+
+        expect(target.onSessionUpdate).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(
+          'SessionManager: dropped child session update not nested in the parent',
+          expect.objectContaining({ childSessionId: 'child', kind: childEvent.kind })
+        );
+      }
+
+      it('drops a child tool start without a parent', () => dropsChild(tool('c1', null)));
+      it('drops a child tool start under an unknown parent', () =>
+        dropsChild(tool('c1', 'not-a-parent-call')));
+      it('drops a child tool start under a parent call that is not a subagent', () =>
+        dropsChild(tool('c1', 'bash')));
+      it('drops a child update for a call the parent owns', () =>
+        dropsChild(toolUpdate('bash', 'agent')));
+      it('drops a nested subagent the parent could not settle', () =>
+        dropsChild(agentCall('nested', 'agent')));
+      it('drops a call another child already owns', () =>
+        dropsChild(tool('shared', 'agent'), (router) => {
+          const connection = context(1);
+          router.onSessionUpdate(connection, announcement('parent', 'child-2'), event('a2'));
+          router.onSessionUpdate(
+            connection,
+            notification('child-2', 'tool_call'),
+            tool('shared', 'agent')
+          );
+        }));
+
+      it('forwards updates of a call it forwarded, and calls nested under it', () => {
+        const { target, router, connection } = announced();
+        router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', 'agent'));
+        router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c2', 'c1'));
+        router.onSessionUpdate(
+          connection,
+          notification('child', 'tool_call_update'),
+          toolUpdate('c1', null)
+        );
+
+        expect(target.onSessionUpdate).toHaveBeenCalledTimes(3);
+      });
+
+      it('drops a child event the provider normalized to nothing without a warning', () => {
+        const warn = vi.fn();
+        const target = targetSpy();
+        const router = new SessionRouter(target, { ...noopLogger, warn });
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+        router.onSessionUpdate(connection, announcement('parent', 'child'), event('announce'));
+        target.onSessionUpdate.mockClear();
+
+        router.onSessionUpdate(connection, notification('child', 'tool_call_update'), {
+          kind: 'ignored',
+        });
+
+        expect(target.onSessionUpdate).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
+
+    it('lets a root session registered over a child id own that id', () => {
+      const warn = vi.fn();
+      const target = targetSpy();
+      const router = new SessionRouter(target, { ...noopLogger, warn });
+      const connection = context(1);
+      router.register(owner, 'parent', 'conversation-a');
+      router.onSessionUpdate(connection, notification('parent', 'tool_call'), agentCall('agent'));
+      router.onSessionUpdate(connection, announcement('parent', 'x'), event('announce'));
+      target.onSessionUpdate.mockClear();
+
+      router.register(owner, 'x', 'conversation-b');
+      router.onSessionUpdate(connection, notification('x', 'tool_call'), tool('c1', 'agent'));
+
+      expect(warn).toHaveBeenCalledWith(
+        'SessionManager: root session registered over a child session id',
+        expect.objectContaining({ sessionId: 'x', conversationId: 'conversation-b' })
+      );
+      expect(target.onSessionUpdate).toHaveBeenCalledOnce();
+      expect(target.onSessionUpdate.mock.calls[0][0]).toBe('conversation-b');
+      expect(target.onSessionUpdate.mock.calls[0][2].sessionId).toBe('x');
+      expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+    });
+
+    describe('child permission requests', () => {
+      it('cancels a request from a child that reported idle', async () => {
+        const { target, router, connection } = announced();
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child', { state: 'idle', stopReason: 'end_turn' }),
+          event('ended')
+        );
+
+        await expect(router.onPermissionRequest(connection, permission('child'))).resolves.toEqual({
+          outcome: { outcome: 'cancelled' },
+        });
+        expect(target.onPermissionRequest).not.toHaveBeenCalled();
+      });
+
+      it('cancels a request from a child a Stop is cancelling', async () => {
+        const { target, router, connection } = announced();
+        expect(router.claimChildCancel(owner, 'conversation-a', 'child')).toBe(true);
+
+        await expect(router.onPermissionRequest(connection, permission('child'))).resolves.toEqual({
+          outcome: { outcome: 'cancelled' },
+        });
+        expect(target.onPermissionRequest).not.toHaveBeenCalled();
+      });
+
+      it('cancels a forged child id from another connection', async () => {
+        const { target, router } = announced();
+
+        await expect(router.onPermissionRequest(context(2), permission('child'))).resolves.toEqual({
+          outcome: { outcome: 'cancelled' },
+        });
+        expect(target.onPermissionRequest).not.toHaveBeenCalled();
+      });
+
+      it('routes a request again once an ended child runs again', async () => {
+        const { target, router, connection } = announced();
+        target.onPermissionRequest.mockResolvedValue({
+          outcome: { outcome: 'selected', optionId: 'allow' },
+        });
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child', { state: 'idle', stopReason: 'cancelled' }),
+          event('ended')
+        );
+        router.onSessionUpdate(connection, announcement('parent', 'child'), event('resumed'));
+
+        await router.onPermissionRequest(connection, permission('child'));
+
+        expect(target.onPermissionRequest).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe('child cancel claims', () => {
+      it('claims each active child once until it reports idle', () => {
+        const { router, connection } = announced();
+
+        expect(router.claimChildCancel(owner, 'conversation-a', 'child')).toBe(true);
+        expect(router.claimChildCancel(owner, 'conversation-a', 'child')).toBe(false);
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child', { state: 'idle', stopReason: 'cancelled' }),
+          event('ended')
+        );
+        expect(router.claimChildCancel(owner, 'conversation-a', 'child')).toBe(false);
+        router.onSessionUpdate(connection, announcement('parent', 'child'), event('resumed'));
+        expect(router.claimChildCancel(owner, 'conversation-a', 'child')).toBe(true);
+      });
+
+      it('lets a released claim be taken again', () => {
+        const { router } = announced();
+        router.claimChildCancel(owner, 'conversation-a', 'child');
+        router.releaseChildCancel(owner, 'child');
+
+        expect(router.claimChildCancel(owner, 'conversation-a', 'child')).toBe(true);
+      });
+
+      it('does not claim a child of another conversation or an unknown child', () => {
+        const { router } = announced();
+
+        expect(router.claimChildCancel(owner, 'conversation-b', 'child')).toBe(false);
+        expect(router.claimChildCancel(owner, 'conversation-a', 'missing')).toBe(false);
+      });
     });
 
     it('removes child routes when the process generation is invalidated', () => {
@@ -315,6 +500,27 @@ function notification(sessionId: string, sessionUpdate: string): SessionNotifica
     sessionId,
     update: { sessionUpdate } as SessionNotification['update'],
   };
+}
+
+function agentCall(toolCallId: string, parentToolCallId: string | null = null): NormalizedEvent {
+  return { kind: 'subagent', toolCallId, title: 'Agent', status: 'pending', parentToolCallId };
+}
+
+function tool(toolCallId: string, parentToolCallId: string | null): NormalizedEvent {
+  return {
+    kind: 'tool_call',
+    toolCallId,
+    title: 'Run',
+    toolKind: 'execute',
+    status: 'pending',
+    parentToolCallId,
+    diffs: [],
+    locations: [],
+  };
+}
+
+function toolUpdate(toolCallId: string, parentToolCallId: string | null): NormalizedEvent {
+  return { kind: 'tool_update', toolCallId, status: 'in_progress', parentToolCallId };
 }
 
 function event(id: string): NormalizedEvent {

@@ -249,20 +249,38 @@ child ACP session, announced by a `subagent_update` on its parent. `SessionRoute
 child id to the announcing connection generation and parent conversation, and removes it when
 that conversation is unregistered or the generation is invalidated. An announcement naming an
 id already registered on any connection is rejected and logged; a child is never rebound to
-another parent. Only the child's `tool_call` and `tool_call_update` updates are routed, under the
-parent's session id so the conversation never adopts the child's id; they nest under the
-spawning call through `parentToolCallId`. The child's messages, config, usage, commands, plans,
-`session_message`, and `subagent_update` updates are dropped, so nothing from a child can start,
-end, or cancel the parent turn or change its configuration. A child's permission request is
-routed to the parent conversation's permission UI and answered on the same request.
-`terminal/create` from a child session is not routed. Child sessions survive a parent
-`session/cancel` (the adapter keeps background subagents running for clients that can cancel
-them), so a user cancel (`SessionManager.cancel`) sends `session/cancel` for each child session
-bound to the conversation after cancelling the parent. The router records each child's last
-announced state; a child reported `idle` keeps its route but is not cancelled, and a later
-`running` makes it cancellable again. A child cancel that fails (for example, the adapter already
-dropped the child) is logged and does not stop the other children's cancels or fail the parent
-cancel. The parent's own settle of running agents as failed is unchanged.
+another parent. In the reverse case, a root session registered with an id a child holds on the
+same connection takes the id: the child route is removed and the change is logged, so child
+lookup cannot shadow the root.
+
+Only the child's `tool_call` and `tool_call_update` updates are routed, under the parent's
+session id so the conversation never adopts the child's id, and only when the normalized event is
+provably nested in the parent: a tool event (not a nested subagent) whose `parentToolCallId` is a
+subagent call the parent session reported, or a call this child already forwarded, and whose
+own id the parent or another child does not hold. Everything else is dropped and logged, so a
+child event without parent metadata cannot open a parent turn and a child's own Agent call
+cannot add a background agent the parent never sees settle. The router keeps the parent's tool
+call ids per conversation for this check, until the conversation is unregistered. Providers whose
+enrich hook sets no `parentToolCallId` therefore get no child rows. The child's messages, config,
+usage, commands, plans, `session_message`, and `subagent_update` updates are dropped, so nothing
+from a child can start, end, or cancel the parent turn or change its configuration.
+
+A child's permission request is routed to the parent conversation's permission UI and answered on
+the same request, while the child is active. A request from a child reported `idle`, or from one
+a Stop is cancelling, is answered `cancelled`; a forged child id from another connection finds no
+route and is cancelled too. `terminal/create` from a child session is not routed.
+
+Child sessions survive a parent `session/cancel` (the adapter keeps background subagents running
+for clients that can cancel them), so a user cancel (`SessionManager.cancel`) also sends
+`session/cancel` to each active child, whatever the parent cancel returned. The router records
+each child's last announced state and whether a Stop already cancelled it: each child gets one
+cancel until it reports `idle`; a failed child cancel is logged and released so a later Stop can
+retry it, and does not affect the other children. A Stop stays in progress from the moment it is
+pressed (before the parent cancel is sent) until a new prompt starts, or until the parent turn has
+ended and no other child is active; a child announced in that window is cancelled at once, and the
+next turn's agents are not. The parent's own settle of running agents as failed is unchanged; it
+also settles a row a provider left running with an unobservable (`unknown`) state, on Stop and
+when the process closes.
 The required session `transcript` field contains the coherent active turn and history position;
 it is explicitly `null` before activation, during replay, and while suspended. There is no separate
 active-turn stream or session-level history-revision notification. Available history pages always

@@ -334,16 +334,19 @@ export class SessionCell {
    * Cancel one child (subagent) session of this conversation. Providers that report
    * subagents as child sessions keep them running across a parent cancel; the parent's
    * Stop cancels each child explicitly. Does not touch this session's turn state.
+   * Returns false (and logs) when the cancel could not be sent.
    */
-  async cancelChildSession(childSessionId: string): Promise<void> {
+  async cancelChildSession(childSessionId: string): Promise<boolean> {
     try {
       await this.deps.agent.cancel({ sessionId: childSessionId });
+      return true;
     } catch (error) {
       this.deps.logger.warn('SessionCell: failed to cancel child session', {
         conversationId: this.conversationId,
         childSessionId,
         error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
   }
 
