@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireResyncFailedEvent } from '../api/instrumentation';
+import { WireError } from '../api/protocol';
 import { resyncMarkStale, resyncRetry } from './follower';
 import { LiveJobClient } from './job';
 import { liveJobStateSchema } from './protocol';
@@ -190,6 +191,224 @@ describe('follower resync failure policy', () => {
     await expect(refresh).resolves.toBeUndefined();
     expect(client.getSnapshot()).toEqual({ count: 2 });
     expect(client.stale).toBe(false);
+  });
+
+  it('converges in one reseed when same-generation updates keep arriving mid-reseed', async () => {
+    // A busy host (many agent sessions) streams updates continuously. Updates that land while
+    // the snapshot refetch is in flight must not force another refetch: the ones the snapshot
+    // already covers are dropped and the newer ones are applied on top. Otherwise every refetch
+    // window catches an update, the loop never settles, and refresh() never resolves.
+    const clock = createManualClock();
+    let refetches = 0;
+    let release: (snapshot: LiveSnapshot<State>) => void = () => {};
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      () => {
+        refetches += 1;
+        return new Promise<LiveSnapshot<State>>((resolve) => {
+          release = resolve;
+        });
+      },
+      () => {},
+      { clock, onResyncFailed: resyncRetry() }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+
+    // Reconnect after missed updates: a sequence gap starts the resync.
+    client.applyUpdate(updateOf(1, 5, 6));
+    await clock.advanceBy(0);
+    expect(refetches).toBe(1);
+
+    // While the refetch is in flight: one update the snapshot will include (9 -> 10)
+    // and one that is newer than it (10 -> 11).
+    client.applyUpdate(updateOf(1, 9, 10));
+    client.applyUpdate(updateOf(1, 10, 11));
+    release(snapshotOf(10, 1, 10));
+    await clock.advanceBy(0);
+
+    expect(refetches).toBe(1);
+    expect(client.stale).toBe(false);
+    expect(client.getSnapshot()).toEqual({ count: 11 });
+    expect(client.cursor).toEqual({ generation: 1, sequence: 11 });
+  });
+
+  it('reseeds again when an update held mid-reseed leaves a gap past the snapshot', async () => {
+    const clock = createManualClock();
+    const releases: Array<(snapshot: LiveSnapshot<State>) => void> = [];
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      () =>
+        new Promise<LiveSnapshot<State>>((resolve) => {
+          releases.push(resolve);
+        }),
+      () => {},
+      { clock, onResyncFailed: resyncRetry() }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+
+    client.applyUpdate(updateOf(1, 5, 6));
+    await clock.advanceBy(0);
+    // Held update 12 -> 13 cannot follow a snapshot at sequence 10: 10..12 are missing.
+    client.applyUpdate(updateOf(1, 12, 13));
+    releases[0](snapshotOf(10, 1, 10));
+    await clock.advanceBy(0);
+
+    expect(releases).toHaveLength(2);
+    expect(client.stale).toBe(true);
+    releases[1](snapshotOf(13, 1, 13));
+    await clock.advanceBy(0);
+    expect(client.stale).toBe(false);
+    expect(client.getSnapshot()).toEqual({ count: 13 });
+  });
+
+  it('drains an update applied re-entrantly from onApplied before refresh resolves', async () => {
+    const clock = createManualClock();
+    let release: (snapshot: LiveSnapshot<State>) => void = () => {};
+    let refetches = 0;
+    let reentered = false;
+    const client: LiveStateClient<State> = new LiveStateClient<State>(
+      stateSchema,
+      () => {
+        refetches += 1;
+        return new Promise<LiveSnapshot<State>>((resolve) => {
+          release = resolve;
+        });
+      },
+      () => {},
+      {
+        clock,
+        onResyncFailed: resyncRetry(),
+        onApplied: (update) => {
+          // A callback that synchronously feeds the next update while the held queue drains.
+          if (update.sequence === 11 && !reentered) {
+            reentered = true;
+            client.applyUpdate(updateOf(1, 11, 12));
+          }
+        },
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    const refreshed = client.refresh();
+    await clock.advanceBy(0);
+    client.applyUpdate(updateOf(1, 10, 11));
+    release(snapshotOf(10, 1, 10));
+    await refreshed;
+    await clock.advanceBy(0);
+
+    expect(reentered).toBe(true);
+    expect(refetches).toBe(1);
+    expect(client.cursor).toEqual({ generation: 1, sequence: 12 });
+    expect(client.getSnapshot()).toEqual({ count: 12 });
+    expect(client.stale).toBe(false);
+  });
+
+  it.each([
+    { held: 1_000, refetches: 1 },
+    { held: 1_001, refetches: 2 },
+  ])(
+    'holds up to 1,000 updates mid-reseed and refetches once more past that ($held held)',
+    async ({ held, refetches: expectedRefetches }) => {
+      const clock = createManualClock();
+      const releases: Array<(snapshot: LiveSnapshot<State>) => void> = [];
+      const client = new LiveStateClient<State>(
+        stateSchema,
+        () =>
+          new Promise<LiveSnapshot<State>>((resolve) => {
+            releases.push(resolve);
+          }),
+        () => {},
+        { clock, onResyncFailed: resyncRetry() }
+      );
+      client.seed(snapshotOf(0, 1, 0));
+      const refreshed = client.refresh();
+      await clock.advanceBy(0);
+      for (let sequence = 10; sequence < 10 + held; sequence += 1) {
+        client.applyUpdate(updateOf(1, sequence, sequence + 1));
+      }
+      const last = 10 + held;
+      releases[0](snapshotOf(10, 1, 10));
+      await clock.advanceBy(0);
+      if (expectedRefetches > 1) {
+        // The overflowing update was dropped with the queue; only a newer snapshot recovers.
+        expect(client.stale).toBe(true);
+        releases[1](snapshotOf(last, 1, last));
+      }
+      await refreshed;
+      await clock.advanceBy(0);
+
+      expect(releases).toHaveLength(expectedRefetches);
+      expect(client.cursor).toEqual({ generation: 1, sequence: last });
+      expect(client.getSnapshot()).toEqual({ count: last });
+      expect(client.stale).toBe(false);
+    }
+  );
+
+  it('retries quietly on its schedule while disconnected, and at once on reattach', async () => {
+    const clock = createManualClock();
+    const logger = { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() };
+    let refetches = 0;
+    let connected = false;
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        if (!connected) throw new WireError('DISCONNECTED', 'Wire transport disconnected');
+        return snapshotOf(5, 1, 3);
+      },
+      () => {},
+      {
+        clock,
+        logger: logger as never,
+        onResyncFailed: resyncRetry({
+          schedule: retrySchedule({ delaysMs: [1_000, 30_000], repeatLast: true }),
+        }),
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    const refreshed = client.refresh();
+    let settled = false;
+    void refreshed.then(() => {
+      settled = true;
+    });
+    // The retry wait is the loop's own waker; nothing is parked.
+    for (let step = 0; step < 3; step += 1) await clock.advanceBy(1_000);
+    expect(refetches).toBe(2);
+    expect(client.stale).toBe(true);
+    expect(settled).toBe(false);
+    // An expected disconnect is logged once at debug, never as a failure.
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.debug).toHaveBeenCalledTimes(1);
+
+    // Now waiting out 30 s: the replica's onReattach hook ends the wait at once.
+    connected = true;
+    client.invalidate();
+    await refreshed;
+    expect(refetches).toBe(3);
+    expect(client.getSnapshot()).toEqual({ count: 5 });
+  });
+
+  it('keeps retrying on its schedule for failures other than a disconnect', async () => {
+    const clock = createManualClock();
+    let refetches = 0;
+    const client = new LiveStateClient<State>(
+      stateSchema,
+      async () => {
+        refetches += 1;
+        throw new WireError('TIMEOUT', 'Wire snapshot timed out');
+      },
+      () => {},
+      {
+        clock,
+        onResyncFailed: resyncRetry({
+          schedule: retrySchedule({ delaysMs: [100], repeatLast: true }),
+        }),
+      }
+    );
+    client.seed(snapshotOf(0, 1, 0));
+    client.invalidate();
+    for (let step = 0; step < 3; step += 1) await clock.advanceBy(100);
+    expect(refetches).toBeGreaterThanOrEqual(3);
+    client.dispose();
   });
 
   it('rejects pending refresh and waiters on dispose, including wait-forever waiters', async () => {

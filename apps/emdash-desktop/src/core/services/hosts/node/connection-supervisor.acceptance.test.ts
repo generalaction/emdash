@@ -1,5 +1,6 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
-import { remote, snapshot } from '@emdash/wire/state';
+import { createScope } from '@emdash/shared/concurrency';
+import { observe, remote, snapshot } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostReadyResult } from '../api/availability';
 import {
@@ -98,11 +99,14 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       await expect(attachment.client.health(undefined)).resolves.toMatchObject({ status: 'ok' });
     });
 
-    it('demotes a silent blackhole within the validation budget without a close event', async () => {
+    it('demotes a silent blackhole within the silence budget without a close event', async () => {
       peer.current.dropRequests = true;
       peer.setOffline(true);
 
-      await vi.advanceTimersByTimeAsync(20_001);
+      // The next health sample is sent at 15 s; its silence reaches the 30 s budget at 45 s.
+      await vi.advanceTimersByTimeAsync(44_000);
+      expect(host.state.kind).toBe('ready');
+      await vi.advanceTimersByTimeAsync(1_001);
 
       expect(host.state.kind).not.toBe('ready');
     });
@@ -134,45 +138,60 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       }
     );
 
-    it('demotes a quiet focus check when its health deadline expires', async () => {
+    it('demotes a quiet focus check after the silence budget, not one missed deadline', async () => {
       peer.current.dropReplies = true;
       peer.setOffline(true);
       host.revalidate('focus');
 
-      await vi.advanceTimersByTimeAsync(4_999);
+      // One missed five-second deadline is a sample, not a verdict (#3452).
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(host.state.kind).toBe('ready');
       await vi.advanceTimersByTimeAsync(2);
       expect(host.state.kind).not.toBe('ready');
     });
 
-    it('demotes immediately when a request times out during a quiet check', async () => {
+    it('brings a sample forward on a request timeout without demoting availability', async () => {
+      const ready = host.state;
       const release = peer.stallHealth();
       try {
         host.revalidate('focus');
         await vi.advanceTimersByTimeAsync(250);
-        expect(host.state.kind).toBe('ready');
+        expect(host.state).toBe(ready);
 
         host.supervisor.revalidate('rpc-timeout');
+        expect(host.state).toBe(ready);
+      } finally {
+        release();
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.state).toBe(ready);
+    });
+
+    it('does not hide a focus check after a scheduling gap expires health evidence', async () => {
+      // Move the monotonic clock without running timers, as when the event loop was paused.
+      const paused = performance.now() + 20_001;
+      const now = vi.spyOn(performance, 'now').mockReturnValue(paused);
+      const release = peer.stallHealth();
+      try {
+        host.revalidate('focus');
         expect(host.state).toMatchObject({ kind: 'preparing', phase: 'checking' });
       } finally {
         release();
+        now.mockRestore();
       }
       await vi.advanceTimersByTimeAsync(0);
       expect(host.state.kind).toBe('ready');
     });
 
-    it('does not hide a focus check after a scheduling gap expires health evidence', async () => {
-      // Move wall time without running timers, as when the event loop was suspended.
+    it('does not mistake a wall-clock step for a scheduling gap', async () => {
+      // Only the wall clock moves (a time correction); the event loop kept running.
       vi.setSystemTime(Date.now() + 20_001);
-      const release = peer.stallHealth();
-      try {
-        host.revalidate('focus');
-        expect(host.state).toMatchObject({ kind: 'preparing', phase: 'checking' });
-      } finally {
-        release();
-      }
-      await vi.advanceTimersByTimeAsync(0);
+      host.revalidate('focus');
       expect(host.state.kind).toBe('ready');
+      vi.setSystemTime(Date.now() - 3_600_000);
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(host.state.kind).toBe('ready');
+      expect(peer.opens).toBe(1);
     });
 
     for (const cause of ['online', 'focus'] as const) {
@@ -181,7 +200,7 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
         peer.setOffline(true);
 
         host.revalidate(cause);
-        await vi.advanceTimersByTimeAsync(5_001);
+        await vi.advanceTimersByTimeAsync(30_001);
 
         expect(host.state.kind).not.toBe('ready');
       });
@@ -290,6 +309,34 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
         });
         expect(snapshot(value).value).toBe(7);
       } finally {
+        await model.dispose();
+      }
+    });
+
+    it('resyncs a follower that failed while disconnected once its topic reattaches', async () => {
+      const attachment = await host.getAttachment();
+      const model = remote(peerContract.observation, resourceClient(attachment).observation);
+      const value = model(undefined).states.value;
+      const observer = createScope({ label: 'follower-observer' });
+      observe(value, () => {}, { scope: observer });
+      try {
+        await value.refresh();
+        peer.setOffline(true);
+        peer.current.disconnect();
+        await vi.advanceTimersByTimeAsync(0);
+        peer.observation.set(9);
+        // Refetch while disconnected: no timed retries, the waiter stays pending.
+        const refreshed = observePromise(value.refresh());
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(refreshed.outcome).toBe('pending');
+
+        peer.setOffline(false);
+        host.retry();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(refreshed.outcome).toBe('fulfilled');
+        expect(snapshot(value).value).toBe(9);
+      } finally {
+        await observer.dispose();
         await model.dispose();
       }
     });

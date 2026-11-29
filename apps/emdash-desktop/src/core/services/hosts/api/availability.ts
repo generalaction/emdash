@@ -24,6 +24,11 @@ export const hostAvailabilityStateSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('ready'),
     generation: z.number().int().positive(),
+    /**
+     * Display only: no inbound data for a while with a request outstanding. Live actions stay
+     * enabled; nothing is detached, retried, held or rejected because of this flag.
+     */
+    slow: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal('suspended'),

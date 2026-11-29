@@ -5,9 +5,9 @@ import {
 } from '@emdash/core/primitives/runtime-resolution/api';
 import type { Scope } from '@emdash/shared/concurrency';
 import {
+  monotonicClock,
   retrySchedule,
   runWithTimeout,
-  systemClock,
   waitWithSignal,
   type Clock,
   type TimerHandle,
@@ -19,6 +19,11 @@ import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-c
 import type { HostAvailabilityState, HostPreparingPhase } from '../api/availability';
 import type { WorkspaceServerTarget } from '../api/targets';
 import { HostRuntimeConnection } from './host-runtime-connection';
+import {
+  DEFAULT_LIVENESS_BUDGETS,
+  type LivenessBudgets,
+  type LivenessVerdict,
+} from './liveness-evidence';
 import type { HostServerOperationOwner } from './remote-host-workspace-server';
 import { translateHostPreparationError } from './runtime-resolution';
 import type { WorkspaceServerConnection } from './workspace-server/connect/wire-connection-manager';
@@ -35,7 +40,7 @@ export type HostConnectionState =
       nextAttemptAt?: number;
     }
   | { kind: 'checking'; generation: number }
-  | { kind: 'ready'; generation: number }
+  | { kind: 'ready'; generation: number; slow?: true }
   | { kind: 'blocked'; layer: 'ssh' | 'runtime'; issue: RuntimeResolveError };
 
 export type HostConnectionSupervisorOptions = {
@@ -59,20 +64,59 @@ export type HostConnectionSupervisorOptions = {
     open(target: WorkspaceServerTarget, signal: AbortSignal): Promise<WireTransport>;
     cancel(): void;
   };
+  /**
+   * Measures every liveness duration, deadline and scheduling gap. Defaults to a monotonic clock so
+   * wall-clock corrections cannot stretch or shrink a budget; its values are not timestamps.
+   */
   clock?: Clock;
+  /** Wall time, used only for timestamps that leave the supervisor (`nextAttemptAt`, logs). */
+  wallClock?: () => number;
   random?: () => number;
   retrySchedule?: RetrySchedule;
+  /** Cadence of health samples while the channel is answering. */
   healthIntervalMs?: number;
+  /** Deadline of one health sample. A missed deadline is not by itself a failure. */
   healthTimeoutMs?: number;
+  /** Detach when no byte arrives for this long while a request awaits an answer. */
+  silenceBudgetMs?: number;
+  /** Re-initialize Wire when no request is answered for this long, even while bytes arrive. */
+  unansweredBudgetMs?: number;
+  /** Display only: flag a ready Host as slow after this much silence with a request outstanding. */
+  slowAfterMs?: number;
+  /**
+   * Longest retry delay while the link is demonstrably alive (SSH answered after the attempt
+   * failed), as when only the workspace server is unresponsive. Defaults to 10 s.
+   */
+  liveLinkRetryCapMs?: number;
+  /**
+   * Longest retry delay during the first `earlyOutageWindowMs` of an outage (defaults: 10 s for
+   * 2 min). Most outages are short and the user is waiting; after the window the schedule grows
+   * as usual so a long outage is not hammered.
+   */
+  earlyOutageRetryCapMs?: number;
+  earlyOutageWindowMs?: number;
   openTimeoutMs?: number;
   initializeTimeoutMs?: number;
   preparationTimeoutMs?: number;
   client?: { id: string; appVersion: string };
   onReady?(attachment: WorkspaceServerConnection): void;
   log?(state: HostConnectionState, detail: Record<string, unknown>): void;
+  /** Connection events: transitions at info, per-sample detail at debug (rate-limited). */
+  logger?: {
+    warn?(message: string, fields?: Record<string, unknown>): void;
+    info?(message: string, fields?: Record<string, unknown>): void;
+    debug?(message: string, fields?: Record<string, unknown>): void;
+  };
 };
 
+/** A capped retry delay is drawn uniformly from [cap * (1 - this), cap]. */
+const CAPPED_RETRY_JITTER = 0.2;
+
+/** Per-sample debug lines are rate-limited to one per this interval unless the verdict changes. */
+const SAMPLE_LOG_INTERVAL_MS = 5_000;
+
 type Waiter = { kind: 'ssh' | 'runtime'; resolve(): void; reject(error: unknown): void };
+type SshProbeResult = { healthy: boolean; elapsedMs: number };
 
 /** One lifecycle owner; physical adapters never schedule another recovery loop. */
 export class HostConnectionSupervisor {
@@ -85,6 +129,7 @@ export class HostConnectionSupervisor {
   readonly attachment: WorkspaceServerConnection;
   private readonly scope: Scope;
   private readonly clock: Clock;
+  private readonly wallNow: () => number;
   private operations: Scope;
   private readonly runtimeConnection: HostRuntimeConnection;
   private readonly waiters = new Set<Waiter>();
@@ -99,16 +144,31 @@ export class HostConnectionSupervisor {
   private epoch = 0;
   private active: Scope | undefined;
   private timer: TimerHandle | undefined;
+  /** Wall time of the last successful validation; logged only. */
   private lastValidatedAt = 0;
+  /** A health sample went unanswered within budget; sample again without waiting an interval. */
+  private suspect = false;
+  /** After resume or a scheduling gap, an unanswered sample with no bytes since is conclusive. */
+  private freshEvidenceRequired = false;
+  private timerDueAt: number | undefined;
+  private slowTimer: TimerHandle | undefined;
+  /** When the channel was first found suspect in the current doubt episode. */
+  private suspectSince: number | undefined;
+  /** The current outage, from detach or loss until the next ready. */
+  private episode: { startedAt: number; reason: string; inputRejected: number } | undefined;
+  private lastSampleLog = { at: -Infinity, kind: '' };
   private lastFocusAt = -Infinity;
   private lastOnlineAt = -Infinity;
   private systemSuspended = false;
+  /** Monotonic time of the last `suspendSystem()`, until the matching `resume()`. */
+  private suspendedAt: number | undefined;
   private resettingSsh = false;
 
   constructor(private readonly options: HostConnectionSupervisorOptions) {
     this.scope = options.scope.child('host-connection');
     this.operations = this.scope.child('server-operations');
-    this.clock = options.clock ?? systemClock;
+    this.clock = options.clock ?? monotonicClock;
+    this.wallNow = options.wallClock ?? (() => Date.now());
     this.retrySchedule =
       options.retrySchedule ??
       retrySchedule({
@@ -125,6 +185,17 @@ export class HostConnectionSupervisor {
       healthTimeoutMs: options.healthTimeoutMs ?? 5_000,
       client: options.client,
       onRequestTimeout: () => this.revalidate('rpc-timeout'),
+      // Data arrived: a slow indication clears at once, without waiting for the next sample.
+      onInbound: () => {
+        if (!this.slow) return;
+        this.setSlow(false);
+        // Requests may still be outstanding: notice the next silent stretch too.
+        this.watchForSlow();
+      },
+      onInputRejected: () => {
+        if (this.episode) this.episode.inputRejected += 1;
+      },
+      onStreakStarted: () => this.watchForSlow(),
       onDisconnect: () => {
         if (
           this.scope.disposed ||
@@ -133,6 +204,7 @@ export class HostConnectionSupervisor {
           !this.runtimeWanted
         )
           return;
+        this.beginEpisode('transport-closed');
         void this.timer?.dispose();
         this.timer = undefined;
         this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
@@ -161,6 +233,7 @@ export class HostConnectionSupervisor {
       'abort',
       () => {
         this.cancel();
+        void this.slowTimer?.dispose();
         this.options.runtime.cancel();
         this.resetSsh();
         void this.runtimeConnection.dispose();
@@ -268,6 +341,11 @@ export class HostConnectionSupervisor {
   revalidate(cause: SupervisorWakeCause): void {
     if (this.scope.disposed || this.systemSuspended || this.options.intent.enabled() !== true)
       return;
+    // A health timer far past due means the event loop was paused (sleep): treat as resume.
+    if (cause !== 'resume' && this.schedulingGapDetected()) {
+      this.resume();
+      return;
+    }
     const state = peek(this.state);
     this.lastCause = cause;
     if (this.sshBlocked && cause !== 'retry') return;
@@ -283,15 +361,14 @@ export class HostConnectionSupervisor {
       this.runtimePolicy = { kind: 'active' };
       this.publish({ kind: 'idle' });
     }
-    // Routine hints do not revoke recent health evidence. Keep the same ready
-    // snapshot and allow live input until the probe establishes a failure.
+    // Routine hints and request timeouts only bring a health sample forward. The verdict comes
+    // from the channel's liveness budgets, so a ready snapshot stays ready (and keeps accepting
+    // live input) until the evidence establishes a failure.
     const keepReady =
       state.kind === 'ready' &&
       this.runtimeConnection.connected &&
-      this.hasFreshHealth() &&
-      (cause === 'focus' || cause === 'online' || cause === 'timer');
+      (cause === 'focus' || cause === 'online' || cause === 'timer' || cause === 'rpc-timeout');
     if (this.active) {
-      // A timeout or expired evidence must still demote an in-flight quiet probe.
       if (state.kind === 'ready' && !keepReady && !this.runtimeBlock)
         this.publish({ kind: 'checking', generation: this.generation });
       if (
@@ -304,6 +381,7 @@ export class HostConnectionSupervisor {
     }
     void this.timer?.dispose();
     this.timer = undefined;
+    this.timerDueAt = undefined;
     if (
       !this.runtimeConnection.connected &&
       ((this.runtimeWanted && !this.runtimeBlock) || !this.options.ssh.connected())
@@ -318,50 +396,302 @@ export class HostConnectionSupervisor {
       this.publish({ kind: 'checking', generation: this.generation });
     const epoch = this.epoch;
     void attemptScope
-      .run('validate', async () => {
-        // Validate SSH alongside the retained Wire channel. A sleeping laptop can leave
-        // both objects apparently connected; serial deadlines needlessly delay recovery.
-        const sshHealthy = wireProbe
-          ? runWithTimeout((signal) => this.options.ssh.probe(signal), {
-              signal: attemptScope.signal,
-              clock: this.clock,
-              timeoutMs: this.options.healthTimeoutMs ?? 5_000,
-            }).then(
-              () => true,
-              () => false
-            )
-          : undefined;
-        const validation = wireProbe
-          ? this.runtimeConnection.probe(attemptScope.signal)
-          : runWithTimeout((signal) => this.options.ssh.probe(signal), {
-              signal: attemptScope.signal,
-              clock: this.clock,
-              timeoutMs: this.options.healthTimeoutMs ?? 5_000,
-            });
-        await validation.then(
-          () => {
-            if (!this.isCurrent(attemptScope, epoch)) return;
-            this.lastValidatedAt = this.clock.now();
-            if (!wireProbe || peek(this.state).kind !== 'ready')
-              this.publish(
-                wireProbe
-                  ? { kind: 'ready', generation: this.generation }
-                  : this.runtimeBlock
-                    ? { kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock }
-                    : { kind: 'idle' }
-              );
-            this.resolveWaiters();
-          },
-          async () => {
-            const resetPhysical = !wireProbe || (await sshHealthy) === false;
-            if (!this.isCurrent(attemptScope, epoch)) return;
-            this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
-            this.runtimeConnection.detach();
-            if (resetPhysical) this.resetSsh();
-          }
-        );
-      })
+      .run('validate', () =>
+        wireProbe
+          ? this.validateWire(attemptScope, epoch)
+          : this.validateSshOnly(attemptScope, epoch)
+      )
       .exit.then(() => this.finishAttempt(attemptScope, epoch));
+  }
+
+  private probeSsh(signal: AbortSignal): Promise<SshProbeResult> {
+    const startedAt = this.clock.now();
+    const elapsed = () => this.clock.now() - startedAt;
+    return runWithTimeout((inner) => this.options.ssh.probe(inner), {
+      signal,
+      clock: this.clock,
+      timeoutMs: this.options.healthTimeoutMs ?? 5_000,
+    }).then(
+      () => ({ healthy: true, elapsedMs: elapsed() }),
+      () => ({ healthy: false, elapsedMs: elapsed() })
+    );
+  }
+
+  /** SSH-only intent: the retained SSH connection is the only evidence. */
+  private async validateSshOnly(attemptScope: Scope, epoch: number): Promise<void> {
+    const ssh = await this.probeSsh(attemptScope.signal);
+    if (!this.isCurrent(attemptScope, epoch)) return;
+    if (ssh.healthy) {
+      this.lastValidatedAt = this.wallNow();
+      this.publish(
+        this.runtimeBlock
+          ? { kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock }
+          : { kind: 'idle' }
+      );
+      this.resolveWaiters();
+      return;
+    }
+    this.replaceWire({ reason: 'ssh-probe-failed', resetSsh: true, ssh });
+  }
+
+  /**
+   * Samples the retained Wire channel and applies the liveness policy. One unanswered sample is
+   * not a failure: the channel is detached only when it has been silent for the silence budget
+   * (SSH is then replaced too if its own probe fails), or when bytes keep arriving but nothing has
+   * been answered for the unanswered budget (Wire is re-initialized; SSH is demonstrably alive and
+   * the daemon is never restarted here). After resume or a scheduling gap, an unanswered sample
+   * with no bytes since is conclusive, because pre-sleep evidence no longer counts.
+   */
+  private async validateWire(attemptScope: Scope, epoch: number): Promise<void> {
+    const signal = attemptScope.signal;
+    const strict = this.freshEvidenceRequired;
+    // Validate SSH alongside the Wire sample once the channel is in doubt, so a dead SSH
+    // connection does not consume another deadline before replacement.
+    const concurrentSsh = strict || this.suspect ? this.probeSsh(signal) : undefined;
+    const sshHealthy = () => concurrentSsh ?? this.probeSsh(signal);
+    let sample: 'answered' | 'unanswered';
+    try {
+      sample = await this.runtimeConnection.probe(signal, this.sampleDeadlineMs());
+    } catch (error) {
+      // Detached, superseded or cancelled: this transport cannot serve the attachment.
+      const ssh = await sshHealthy();
+      if (!this.isCurrent(attemptScope, epoch)) return;
+      this.replaceWire({
+        reason: 'health-request-failed',
+        resetSsh: !ssh.healthy,
+        ssh,
+        error: String(error),
+      });
+      return;
+    }
+    if (!this.isCurrent(attemptScope, epoch)) return;
+    const sampledGeneration = this.runtimeConnection.generation;
+    const assess = (): LivenessVerdict => {
+      const current = this.runtimeConnection.liveness(this.budgets) ?? {
+        kind: 'silent',
+        silentForMs: 0,
+        unansweredForMs: 0,
+      };
+      return strict && current.kind === 'pending' && !this.runtimeConnection.heardSinceUncertain
+        ? { ...current, kind: 'silent' }
+        : current;
+    };
+    let verdict: LivenessVerdict = sample === 'answered' ? { kind: 'idle' } : assess();
+    this.logSample(sample, verdict);
+    for (;;) {
+      switch (verdict.kind) {
+        case 'idle':
+          // Answered, or nothing is outstanding any more.
+          if (this.suspectSince !== undefined) {
+            this.info('Host connection answering again', {
+              suspectForMs: this.clock.now() - this.suspectSince,
+            });
+            this.suspectSince = undefined;
+          }
+          this.lastValidatedAt = this.wallNow();
+          this.suspect = false;
+          this.freshEvidenceRequired = false;
+          if (peek(this.state).kind !== 'ready')
+            this.publish({ kind: 'ready', generation: this.generation });
+          this.resolveWaiters();
+          return;
+        case 'pending':
+          if (verdict.silentForMs >= this.slowAfterMs) this.setSlow(true, verdict.silentForMs);
+          if (this.suspectSince === undefined) {
+            this.suspectSince = this.clock.now();
+            this.info('Host connection suspect', {
+              silentForMs: verdict.silentForMs,
+              unansweredForMs: verdict.unansweredForMs,
+              cause: this.lastCause,
+            });
+          }
+          this.suspect = true;
+          return;
+        case 'unanswered':
+          this.replaceWire({
+            reason: 'unanswered',
+            resetSsh: false,
+            silentForMs: verdict.silentForMs,
+            unansweredForMs: verdict.unansweredForMs,
+          });
+          return;
+        case 'silent': {
+          const ssh = await sshHealthy();
+          if (!this.isCurrent(attemptScope, epoch)) return;
+          // The channel was replaced or lost while SSH was probed; that path owns recovery.
+          if (this.runtimeConnection.generation !== sampledGeneration) return;
+          // Bytes or an answer may have arrived during the SSH probe: decide on current evidence.
+          const now = assess();
+          if (now.kind !== 'silent') {
+            this.logSample('after-ssh-probe', now);
+            verdict = now;
+            continue;
+          }
+          this.replaceWire({
+            reason: strict ? 'silent-after-resume' : 'silence',
+            resetSsh: !ssh.healthy,
+            ssh,
+            silentForMs: now.silentForMs,
+            unansweredForMs: now.unansweredForMs,
+          });
+          return;
+        }
+      }
+    }
+  }
+
+  /** Detaches the Wire channel for replacement; `resetSsh` also replaces the SSH connection. */
+  private replaceWire(
+    detail: { reason: string; resetSsh: boolean; ssh?: SshProbeResult } & Record<string, unknown>
+  ): void {
+    const { reason, resetSsh, ssh, ...evidence } = detail;
+    this.info('Host connection detached', { reason, resetSsh, ...evidence });
+    this.beginEpisode(reason, {
+      resetSsh,
+      silentForMs: typeof evidence.silentForMs === 'number' ? evidence.silentForMs : undefined,
+    });
+    this.suspect = false;
+    this.suspectSince = undefined;
+    this.publish({ kind: 'recovering', phase: 'handshaking', attempt: 1 });
+    this.runtimeConnection.detach();
+    if (resetSsh) {
+      this.info('Host SSH connection reset', {
+        reason,
+        sshProbe: ssh ? (ssh.healthy ? 'ok' : 'failed') : 'not-run',
+        sshProbeElapsedMs: ssh?.elapsedMs,
+      });
+      this.resetSsh();
+    }
+  }
+
+  /**
+   * Starts an outage episode and writes its first of two warn-level lines (the default log level
+   * shows warnings only). Later losses in the same episode add nothing.
+   */
+  private beginEpisode(reason: string, detail: { resetSsh?: boolean; silentForMs?: number } = {}) {
+    if (this.episode) return;
+    const now = this.clock.now();
+    this.episode = { startedAt: now, reason, inputRejected: 0 };
+    const lastAnsweredAt = this.runtimeConnection.lastAnsweredAt;
+    this.options.logger?.warn?.('Host connection lost', {
+      host: this.options.host,
+      reason,
+      silenceSeconds: detail.silentForMs !== undefined ? seconds(detail.silentForMs) : undefined,
+      secondsSinceLastAnswer:
+        lastAnsweredAt !== undefined ? seconds(now - lastAnsweredAt) : undefined,
+      sshReset: detail.resetSsh ?? false,
+    });
+  }
+
+  private info(message: string, fields: Record<string, unknown> = {}): void {
+    this.options.logger?.info?.(message, { host: this.options.host, ...fields });
+  }
+
+  /** One debug line per sample, rate-limited unless the verdict kind changes. */
+  private logSample(sample: string, verdict: LivenessVerdict): void {
+    const now = this.clock.now();
+    if (
+      verdict.kind === this.lastSampleLog.kind &&
+      now - this.lastSampleLog.at < SAMPLE_LOG_INTERVAL_MS
+    )
+      return;
+    this.lastSampleLog = { at: now, kind: verdict.kind };
+    this.options.logger?.debug?.('Host health sample', {
+      host: this.options.host,
+      sample,
+      verdict: verdict.kind,
+      ...(verdict.kind === 'idle'
+        ? {}
+        : { silentForMs: verdict.silentForMs, unansweredForMs: verdict.unansweredForMs }),
+    });
+  }
+
+  private get budgets(): LivenessBudgets {
+    return {
+      silenceBudgetMs: this.options.silenceBudgetMs ?? DEFAULT_LIVENESS_BUDGETS.silenceBudgetMs,
+      unansweredBudgetMs:
+        this.options.unansweredBudgetMs ?? DEFAULT_LIVENESS_BUDGETS.unansweredBudgetMs,
+    };
+  }
+
+  /**
+   * A sample normally waits the health deadline. While requests are already unanswered it ends
+   * when the nearer budget would run out, so the verdict lands on the budget, not up to one
+   * deadline later.
+   */
+  private sampleDeadlineMs(): number {
+    const deadline = this.options.healthTimeoutMs ?? 5_000;
+    const verdict = this.runtimeConnection.liveness(this.budgets);
+    if (verdict === undefined || verdict.kind === 'idle') return deadline;
+    // A budget is already spent: conclude now instead of waiting a full deadline.
+    if (verdict.kind !== 'pending') return 1;
+    const untilSlow = this.slow ? Infinity : this.slowAfterMs - verdict.silentForMs;
+    const remaining = Math.min(
+      this.budgets.silenceBudgetMs - verdict.silentForMs,
+      this.budgets.unansweredBudgetMs - verdict.unansweredForMs,
+      untilSlow > 0 ? untilSlow : Infinity
+    );
+    // Rounded up: timers take whole milliseconds, and one that fired a fraction early would
+    // find the budget not quite spent.
+    return Math.max(1, Math.min(deadline, Math.ceil(remaining)));
+  }
+
+  /**
+   * Display only: health samples run every 15 s while a channel answers, too sparse to notice
+   * ~9 s of silence. While a request is unanswered, check the evidence when the slow threshold
+   * would be reached (re-armed from the latest inbound byte) and flag the ready state as slow.
+   * It starts no probe and changes no recovery decision.
+   */
+  private watchForSlow(): void {
+    if (this.slowTimer?.active || this.scope.disposed) return;
+    const verdict = this.runtimeConnection.liveness(this.budgets);
+    if (verdict === undefined || verdict.kind === 'idle') return;
+    const remaining = this.slowAfterMs - verdict.silentForMs;
+    if (remaining <= 0) {
+      if (verdict.kind === 'pending') this.setSlow(true, verdict.silentForMs);
+      return;
+    }
+    this.slowTimer = this.clock.schedule(
+      Math.ceil(remaining),
+      () => {
+        this.slowTimer = undefined;
+        this.watchForSlow();
+      },
+      { unref: true }
+    );
+  }
+
+  private get slowAfterMs(): number {
+    return this.options.slowAfterMs ?? 9_000;
+  }
+
+  private get slow(): boolean {
+    const state = peek(this.state);
+    return state.kind === 'ready' && state.slow === true;
+  }
+
+  /**
+   * Display only: marks or clears the ready state as slow. It changes nothing about recovery,
+   * input, or the evidence; it only lets the UI say the connection is waiting for data.
+   */
+  private setSlow(slow: boolean, silentForMs?: number): void {
+    const state = peek(this.state);
+    if (state.kind !== 'ready' || (state.slow === true) === slow) return;
+    if (slow) this.info('Host connection slow', { silentForMs });
+    else this.info('Host connection no longer slow');
+    this.publish(
+      slow
+        ? { kind: 'ready', generation: state.generation, slow: true }
+        : { kind: 'ready', generation: state.generation }
+    );
+  }
+
+  private schedulingGapDetected(): boolean {
+    return (
+      this.timer?.active === true &&
+      this.timerDueAt !== undefined &&
+      this.clock.now() - this.timerDueAt > (this.options.healthTimeoutMs ?? 5_000)
+    );
   }
 
   sshDisconnected(): void {
@@ -372,6 +702,7 @@ export class HostConnectionSupervisor {
       this.sshBlocked
     )
       return;
+    this.beginEpisode('ssh-closed');
     this.runtimeConnection.detach();
     this.publish({ kind: 'recovering', phase: 'connecting', attempt: 1 });
     if (!this.active) this.start();
@@ -380,6 +711,7 @@ export class HostConnectionSupervisor {
   suspendSystem(): void {
     if (this.scope.disposed) return;
     this.systemSuspended = true;
+    this.suspendedAt ??= this.clock.now();
     const pending = this.active !== undefined;
     this.cancel();
     if (pending && !this.runtimeConnection.connected) this.resetSsh();
@@ -390,10 +722,21 @@ export class HostConnectionSupervisor {
   resume(): void {
     if (this.scope.disposed) return;
     this.systemSuspended = false;
+    // Only a known suspend is taken off the unanswered streak, and only when the clock counted
+    // it (a monotonic clock does not advance during sleep on Linux and macOS). A resume without
+    // a suspend (a scheduling gap) discounts nothing.
+    const suspendedMs = this.suspendedAt === undefined ? 0 : this.clock.now() - this.suspendedAt;
+    this.suspendedAt = undefined;
     // Resume may arrive without suspend (or after the event loop was paused).
     this.cancel();
-    if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected)
+    if (this.runtimeWanted && !this.runtimeBlock && !this.runtimeConnection.connected) {
+      this.info('Host SSH connection reset', { reason: 'resume-without-channel' });
+      this.beginEpisode('resume-without-channel', { resetSsh: true });
       this.resetSsh();
+    }
+    // Evidence gathered before sleep no longer counts; the next sample must earn fresh evidence.
+    this.freshEvidenceRequired = true;
+    this.runtimeConnection.markEvidenceUncertain(suspendedMs);
     this.revalidate('resume');
   }
 
@@ -505,6 +848,8 @@ export class HostConnectionSupervisor {
 
   private async recover(attemptScope: Scope, epoch: number): Promise<void> {
     const signal = attemptScope.signal;
+    // An outage is measured from its episode (detach or loss), or from this run when none began.
+    const startedAt = this.episode?.startedAt ?? this.clock.now();
     let attempt = 0;
     while (this.isCurrent(attemptScope, epoch)) {
       attempt += 1;
@@ -517,7 +862,7 @@ export class HostConnectionSupervisor {
         progress('connecting');
         await waitWithSignal(this.options.ssh.establish(signal), signal);
         if (!this.isCurrent(attemptScope, epoch)) return;
-        this.lastValidatedAt = this.clock.now();
+        this.lastValidatedAt = this.wallNow();
         this.resolveWaiters();
         if (this.runtimeBlock) {
           this.publish({ kind: 'blocked', layer: 'runtime', issue: this.runtimeBlock });
@@ -546,8 +891,28 @@ export class HostConnectionSupervisor {
         const installedGeneration = this.runtimeConnection.generation;
         try {
           this.generation = this.options.nextGeneration?.() ?? this.generation + 1;
-          this.lastValidatedAt = this.clock.now();
+          this.lastValidatedAt = this.wallNow();
+          // The new channel's own evidence starts now.
+          this.suspect = false;
+          this.freshEvidenceRequired = false;
           this.publish({ kind: 'ready', generation: this.generation });
+          const episode = this.episode;
+          this.episode = undefined;
+          if (episode)
+            this.options.logger?.warn?.('Host connection restored', {
+              host: this.options.host,
+              reason: episode.reason,
+              episodeSeconds: seconds(this.clock.now() - episode.startedAt),
+              attempts: attempt,
+              inputCallsRejected: episode.inputRejected,
+            });
+          this.info('Host connection ready', {
+            generation: this.generation,
+            attempts: attempt,
+            ...(episode
+              ? { reason: episode.reason, episodeMs: this.clock.now() - episode.startedAt }
+              : {}),
+          });
           this.options.onReady?.(this.attachment);
           this.resolveWaiters();
           return;
@@ -568,6 +933,9 @@ export class HostConnectionSupervisor {
           this.rejectWaiters(issue);
           return;
         }
+        // The SSH probe answering is evidence that the link still carries data and only the
+        // workspace server is slow to answer (e.g. after a wedge): retry it sooner.
+        let linkAlive = false;
         if (phase !== 'connecting' && this.options.ssh.connected()) {
           try {
             await runWithTimeout((inner) => this.options.ssh.probe(inner), {
@@ -575,13 +943,31 @@ export class HostConnectionSupervisor {
               clock: this.clock,
               timeoutMs: this.options.healthTimeoutMs ?? 5_000,
             });
+            linkAlive = true;
           } catch {
             if (!this.isCurrent(attemptScope, epoch)) return;
+            this.info('Host SSH connection reset', {
+              reason: 'channel-establishment-failed',
+              phase,
+              attempt,
+            });
             this.resetSsh();
           }
         }
         if (!this.isCurrent(attemptScope, epoch)) return;
-        const delay = this.retrySchedule.delayFor(attempt - 1);
+        const scheduled = this.retrySchedule.delayFor(attempt - 1);
+        const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
+        const early = outageMs < (this.options.earlyOutageWindowMs ?? 120_000);
+        const cap = Math.min(
+          linkAlive ? (this.options.liveLinkRetryCapMs ?? 10_000) : Infinity,
+          early ? (this.options.earlyOutageRetryCapMs ?? 10_000) : Infinity
+        );
+        // A capped delay keeps its own jitter below the cap, so Hosts that lose access together
+        // do not all retry in lockstep at exactly the cap.
+        const delay =
+          scheduled === undefined || scheduled <= cap
+            ? scheduled
+            : Math.floor(cap * (1 - CAPPED_RETRY_JITTER * (this.options.random ?? Math.random)()));
         if (delay === undefined) {
           this.runtimePolicy = { kind: 'paused', reason: 'failed', issue };
           this.publish({ kind: 'paused', reason: 'failed', issue });
@@ -593,7 +979,7 @@ export class HostConnectionSupervisor {
           phase,
           attempt,
           issue,
-          nextAttemptAt: this.clock.now() + delay,
+          nextAttemptAt: this.wallNow() + delay,
         });
         try {
           await this.clock.sleep(delay, { signal, unref: true });
@@ -604,13 +990,6 @@ export class HostConnectionSupervisor {
     }
   }
 
-  private hasFreshHealth(): boolean {
-    return (
-      this.clock.now() - this.lastValidatedAt <=
-      (this.options.healthIntervalMs ?? 15_000) + (this.options.healthTimeoutMs ?? 5_000)
-    );
-  }
-
   private scheduleHealth(): void {
     if (
       this.timer?.active ||
@@ -619,12 +998,18 @@ export class HostConnectionSupervisor {
       this.scope.disposed
     )
       return;
-    const interval = this.options.healthIntervalMs ?? 15_000;
+    // While a sample is unanswered within budget, sample again at once: the budgets, not the
+    // interval, decide how long the channel may stay in doubt.
+    const delay = this.suspect ? 0 : (this.options.healthIntervalMs ?? 15_000);
+    const dueAt = this.clock.now() + delay;
+    this.timerDueAt = dueAt;
     this.timer = this.clock.schedule(
-      interval,
+      delay,
       () => {
         this.timer = undefined;
-        if (!this.hasFreshHealth()) {
+        this.timerDueAt = undefined;
+        // Firing far past due means the event loop was paused (sleep): treat as resume.
+        if (this.clock.now() - dueAt > (this.options.healthTimeoutMs ?? 5_000)) {
           this.resume();
         } else this.revalidate('timer');
       },
@@ -695,6 +1080,7 @@ export class HostConnectionSupervisor {
     if (active) this.options.runtime.cancel();
     void this.timer?.dispose();
     this.timer = undefined;
+    this.timerDueAt = undefined;
   }
   private isCurrent(attemptScope: Scope, epoch: number): boolean {
     return (
@@ -724,6 +1110,10 @@ export class HostConnectionSupervisor {
       lastValidatedAt: this.lastValidatedAt,
     });
   }
+}
+
+function seconds(ms: number): number {
+  return Math.round(ms / 100) / 10;
 }
 
 function isBlocked(error: unknown, issue: RuntimeResolveError): boolean {
@@ -758,7 +1148,9 @@ function projectAvailability(state: HostConnectionState): HostAvailabilityState 
           : { kind: 'unavailable', recovery: 'manual', issue: state.issue };
       break;
     case 'ready':
-      availability = { kind: 'ready', generation: state.generation };
+      availability = state.slow
+        ? { kind: 'ready', generation: state.generation, slow: true }
+        : { kind: 'ready', generation: state.generation };
       break;
     case 'stopped':
       availability = { kind: 'suspended', reason: 'user-disconnected' };

@@ -1,7 +1,16 @@
 import type { Unsubscribe } from '@emdash/shared';
-import { WireError, type WireMessage, type WireTransport } from '../protocol';
+import {
+  WireError,
+  type ChannelSwitchingTransport,
+  type WireMessage,
+  type WireTransport,
+} from '../protocol';
 
-export type ReplaceableTransport = WireTransport & {
+/**
+ * Switches between installed physical channels. It does not forward `onActivity`: observe the
+ * physical channel before installing it (see `WireTransport.onActivity`).
+ */
+export type ReplaceableTransport = ChannelSwitchingTransport & {
   readonly connected: boolean;
   readonly generation: number;
   readonly current: WireTransport | undefined;

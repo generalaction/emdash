@@ -106,7 +106,8 @@ describe('Host supervisor lifecycle policy', () => {
     await driver.supervisor.awaitUsable();
     await driver.supervisor.ensureSsh();
     const release = peer.stallInitialize();
-    await vi.advanceTimersByTimeAsync(10_001);
+    // The 15 s sample goes unanswered; its silence reaches the 30 s budget at 45 s.
+    await vi.advanceTimersByTimeAsync(35_001);
     expect(driver.state.kind).not.toBe('ready');
     release();
   });

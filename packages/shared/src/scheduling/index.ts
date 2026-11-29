@@ -7,6 +7,7 @@ export {
   type AbortableWaitSettle,
 } from './abortable-wait';
 export {
+  monotonicClock,
   systemClock,
   waitWithSignal,
   type Clock,

@@ -37,6 +37,7 @@ export type CreateHostServiceOptions = {
   client?: { id: string; appVersion: string };
   logger?: {
     debug?(message: string, metadata?: Record<string, unknown>): void;
+    info?(message: string, metadata?: Record<string, unknown>): void;
     warn(message: string, metadata?: Record<string, unknown>): void;
   };
 };
@@ -147,6 +148,7 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
     client: options.client,
     log: (value, detail) =>
       options.logger?.debug?.('Host connection supervisor', { ...detail, ...value }),
+    logger: options.logger,
     onReady: (attachment) => {
       if (scope.disposed) return;
       const handshake = attachment.currentHandshake();

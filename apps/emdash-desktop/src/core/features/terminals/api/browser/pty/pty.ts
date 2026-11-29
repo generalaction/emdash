@@ -59,6 +59,8 @@ export type FrontendPtyConnector = {
   connect(terminal: Terminal): Promise<() => void> | (() => void);
   sendInput?(data: string): void;
   resize?(cols: number, rows: number): void;
+  /** Input the view discarded before sending it (e.g. keys typed into a read-only pane). */
+  dropped?(data: string): void;
 };
 
 export function readXtermCssVars(): ITerminalOptions['theme'] {
@@ -344,6 +346,11 @@ export class FrontendPty {
 
   sendInput(data: string): void {
     this.connector.sendInput?.(data);
+  }
+
+  /** Records input the view discarded without sending, so it counts as lost. */
+  reportDroppedInput(data: string): void {
+    this.connector.dropped?.(data);
   }
 
   resizeBackend(cols: number, rows: number): void {
