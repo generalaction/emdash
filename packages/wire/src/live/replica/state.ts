@@ -117,9 +117,13 @@ export class ReplicaState<T> implements LiveSource {
     return this.changeEmitter.subscribe(({ value, meta }) => cb(value, meta));
   }
 
-  waitForCursor(target: LiveCursor, timeoutMs = 15_000): Promise<void> {
+  waitForCursor(
+    target: LiveCursor,
+    timeoutMs = 15_000,
+    options?: { signal?: AbortSignal }
+  ): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('ReplicaState disposed'));
-    return this.client.waitForCursor(target, timeoutMs);
+    return this.client.waitForCursor(target, timeoutMs, options);
   }
 
   waitForLocalCursor(target: LiveCursor, timeoutMs = 15_000): Promise<void> {
@@ -127,9 +131,13 @@ export class ReplicaState<T> implements LiveSource {
     return this.localWaiters.waitForCursor(target, timeoutMs);
   }
 
-  waitForMutation(mutationId: string, timeoutMs = 15_000): Promise<void> {
+  waitForMutation(
+    mutationId: string,
+    timeoutMs = 15_000,
+    options?: { signal?: AbortSignal }
+  ): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('ReplicaState disposed'));
-    return this.client.waitForMutation(mutationId, timeoutMs);
+    return this.client.waitForMutation(mutationId, timeoutMs, options);
   }
 
   localCursorFor(upstream: LiveCursor): LiveCursor {

@@ -167,6 +167,19 @@ describe('LiveStateSource and LiveStateClient', () => {
     await expect(wait).resolves.toBeUndefined();
   });
 
+  it('resolves immediately when a mutation update arrived before waitForMutation', async () => {
+    const { server, client } = setup();
+
+    server.produce(
+      (draft) => {
+        draft.count = 1;
+      },
+      { mutationIds: ['m-early'] }
+    );
+
+    await expect(client.waitForMutation('m-early', 10)).resolves.toBeUndefined();
+  });
+
   it('times out cursor waiters', async () => {
     vi.useFakeTimers();
     try {

@@ -91,18 +91,26 @@ export class LiveStateClient<T> {
   }
 
   /** Resolves when local state provably includes the given cursor. */
-  waitForCursor(target: LiveCursor, timeoutMs = 15_000): Promise<void> {
+  waitForCursor(
+    target: LiveCursor,
+    timeoutMs = 15_000,
+    options?: { signal?: AbortSignal }
+  ): Promise<void> {
     if (this.disposed) return Promise.reject(this.disposedError());
-    return this.waiters.waitForCursor(target, timeoutMs);
+    return this.waiters.waitForCursor(target, timeoutMs, options);
   }
 
   /**
    * Resolves when an update tagged with this mutation ID is applied.
    * Any seed/resync also resolves because a fresh snapshot is authoritative.
    */
-  waitForMutation(mutationId: string, timeoutMs = 15_000): Promise<void> {
+  waitForMutation(
+    mutationId: string,
+    timeoutMs = 15_000,
+    options?: { signal?: AbortSignal }
+  ): Promise<void> {
     if (this.disposed) return Promise.reject(this.disposedError());
-    return this.waiters.waitForMutation(mutationId, timeoutMs);
+    return this.waiters.waitForMutation(mutationId, timeoutMs, options);
   }
 
   /** Rejects all pending waiters with a disposed error and stops resyncing. */

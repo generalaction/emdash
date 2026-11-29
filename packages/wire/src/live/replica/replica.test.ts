@@ -202,4 +202,50 @@ describe('createLiveModelReplicaCache', () => {
 
     await replica.dispose();
   });
+
+  it('settles forwarded mutations without cursor-timeout when cursor numbering diverges after refresh', async () => {
+    const key = { id: 'forwarded-after-refresh' };
+    const clock = createManualClock();
+    const cursorTranslationTimeout = vi.fn();
+    const { state, provider } = counterSource({ count: 0 });
+    const upstream = createTestWire(api, { counter: provider }).client;
+
+    // Main-process hop: replica-backed state source + direct upstream mutation forward
+    // returning worker cursors whose numbering differs from the refreshed hop source.
+    const mainHopReplica = createLiveModelReplicaCache(api.counter, upstream.counter, { clock });
+    const mainHopProvider: LiveModelProvider<typeof api.counter> = {
+      kind: 'liveModelProvider',
+      contract: api.counter,
+      resolveState: (k, stateName) => mainHopReplica.resolveState(k, stateName),
+      runMutation: (name, envelope) => upstream.counter.mutate(name, envelope),
+    };
+    const mainHopWire = createTestWire(api, { counter: mainHopProvider }).client;
+
+    const renderer = createLiveModelReplicaCache(api.counter, mainHopWire.counter, {
+      clock,
+      instrumentation: { cursorTranslationTimeout },
+    });
+    const lease = renderer.acquire(key);
+    const counter = await lease.ready();
+
+    // Refresh updates local generation numbering at the hop, diverging from upstream worker cursors.
+    const hopLease = mainHopReplica.acquire(key);
+    const hopInstance = await hopLease.ready();
+    await hopInstance.states.state.refresh();
+    await hopLease.release();
+
+    const first = await counter.mutations.bump({}, { mutationId: 'm-forwarded-1' });
+    await first.settled;
+    expect(first.result.success).toBe(true);
+    if (first.result.success) {
+      expect(Object.hasOwn(first.result.data, 'settled')).toBe(false);
+    }
+    expect(counter.states.state.current()).toEqual({ count: 1 });
+    expect(snapshot(state).value).toEqual({ count: 1 });
+    expect(cursorTranslationTimeout).not.toHaveBeenCalled();
+
+    await lease.release();
+    await renderer.dispose();
+    await mainHopReplica.dispose();
+  });
 });

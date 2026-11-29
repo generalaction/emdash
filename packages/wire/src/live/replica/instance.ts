@@ -160,7 +160,7 @@ export async function translateCursors(
       continue;
     }
     try {
-      await state.waitForCursor(entry.cursor);
+      await waitForStateEntry(state, entry, options.mutationId);
     } catch (error) {
       settled = false;
       options.instrumentation?.cursorTranslationTimeout?.({
@@ -175,6 +175,26 @@ export async function translateCursors(
     });
   }
   return { cursors: translated, settled };
+}
+
+async function waitForStateEntry(
+  state: ReplicaState<unknown>,
+  entry: LiveCursorEntry,
+  mutationId: string | undefined
+): Promise<void> {
+  if (!mutationId) {
+    await state.waitForCursor(entry.cursor);
+    return;
+  }
+  const ac = new AbortController();
+  try {
+    await Promise.any([
+      state.waitForMutation(mutationId, undefined, { signal: ac.signal }),
+      state.waitForCursor(entry.cursor, undefined, { signal: ac.signal }),
+    ]);
+  } finally {
+    ac.abort();
+  }
 }
 
 async function settleCursors(

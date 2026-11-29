@@ -15,9 +15,12 @@ type MutationWaiter = {
   timer: TimerHandle | undefined;
 };
 
+const MAX_APPLIED_MUTATION_IDS = 1024;
+
 export class LiveStateWaiters {
   private cursorWaiters: CursorWaiter[] = [];
   private mutationWaiters: MutationWaiter[] = [];
+  private appliedMutationIds = new Set<string>();
   private readonly clock: Clock;
 
   constructor(
@@ -27,53 +30,102 @@ export class LiveStateWaiters {
     this.clock = options.clock ?? systemClock;
   }
 
-  waitForCursor(target: LiveCursor, timeoutMs = 15_000): Promise<void> {
+  waitForCursor(
+    target: LiveCursor,
+    timeoutMs = 15_000,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<void> {
     if (this.cursorSatisfies(target)) return Promise.resolve();
+    if (options.signal?.aborted) {
+      return Promise.reject(new Error(`Aborted waiting for live cursor ${formatCursor(target)}`));
+    }
     return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        waiter.timer?.dispose();
+        waiter.timer = undefined;
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        this.cursorWaiters = this.cursorWaiters.filter((candidate) => candidate !== waiter);
+        cleanup();
+        reject(new Error(`Aborted waiting for live cursor ${formatCursor(target)}`));
+      };
       const waiter: CursorWaiter = {
         target,
-        resolve,
-        reject,
+        resolve: () => {
+          cleanup();
+          resolve();
+        },
+        reject: (error) => {
+          cleanup();
+          reject(error);
+        },
         timer:
           timeoutMs > 0
             ? this.clock.schedule(
                 timeoutMs,
                 () => {
-                  waiter.timer = undefined;
                   this.cursorWaiters = this.cursorWaiters.filter(
                     (candidate) => candidate !== waiter
                   );
+                  cleanup();
                   reject(new Error(`Timed out waiting for live cursor ${formatCursor(target)}`));
                 },
                 { unref: true }
               )
             : undefined,
       };
+      options.signal?.addEventListener('abort', onAbort, { once: true });
       this.cursorWaiters.push(waiter);
     });
   }
 
-  waitForMutation(mutationId: string, timeoutMs = 15_000): Promise<void> {
+  waitForMutation(
+    mutationId: string,
+    timeoutMs = 15_000,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<void> {
+    if (this.appliedMutationIds.has(mutationId)) return Promise.resolve();
+    if (options.signal?.aborted) {
+      return Promise.reject(new Error(`Aborted waiting for live mutation ${mutationId}`));
+    }
     return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        waiter.timer?.dispose();
+        waiter.timer = undefined;
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        this.mutationWaiters = this.mutationWaiters.filter((candidate) => candidate !== waiter);
+        cleanup();
+        reject(new Error(`Aborted waiting for live mutation ${mutationId}`));
+      };
       const waiter: MutationWaiter = {
         mutationId,
-        resolve,
-        reject,
+        resolve: () => {
+          cleanup();
+          resolve();
+        },
+        reject: (error) => {
+          cleanup();
+          reject(error);
+        },
         timer:
           timeoutMs > 0
             ? this.clock.schedule(
                 timeoutMs,
                 () => {
-                  waiter.timer = undefined;
                   this.mutationWaiters = this.mutationWaiters.filter(
                     (candidate) => candidate !== waiter
                   );
+                  cleanup();
                   reject(new Error(`Timed out waiting for live mutation ${mutationId}`));
                 },
                 { unref: true }
               )
             : undefined,
       };
+      options.signal?.addEventListener('abort', onAbort, { once: true });
       this.mutationWaiters.push(waiter);
     });
   }
@@ -85,20 +137,31 @@ export class LiveStateWaiters {
       (waiter) => !this.cursorSatisfies(waiter.target)
     );
     for (const waiter of ready) {
-      waiter.timer?.dispose();
       waiter.resolve();
     }
   }
 
   flushMutationWaiters(mutationIds: string[]): void {
     if (mutationIds.length === 0) return;
+    this.recordAppliedMutations(mutationIds);
     const ids = new Set(mutationIds);
     const ready = this.mutationWaiters.filter((waiter) => ids.has(waiter.mutationId));
     if (ready.length === 0) return;
     this.mutationWaiters = this.mutationWaiters.filter((waiter) => !ids.has(waiter.mutationId));
     for (const waiter of ready) {
-      waiter.timer?.dispose();
       waiter.resolve();
+    }
+  }
+
+  private recordAppliedMutations(mutationIds: string[]): void {
+    for (const id of mutationIds) {
+      this.appliedMutationIds.delete(id);
+      this.appliedMutationIds.add(id);
+    }
+    while (this.appliedMutationIds.size > MAX_APPLIED_MUTATION_IDS) {
+      const oldest = this.appliedMutationIds.values().next().value;
+      if (oldest === undefined) break;
+      this.appliedMutationIds.delete(oldest);
     }
   }
 
