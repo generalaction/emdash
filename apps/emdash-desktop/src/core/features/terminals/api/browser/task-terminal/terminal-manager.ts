@@ -45,6 +45,11 @@ export class TerminalManagerStore implements Disposable {
   runtimeKeys = observable.map<string, TerminalRuntimeKey>({}, { deep: false });
   /** Terminals the Host is still creating, so their sessions attach after the creation. */
   private readonly creating = new Map<string, Promise<unknown>>();
+  /**
+   * Created here but not yet seen in a list: a list read before the Host recorded them may arrive
+   * during or after the creation and must not evict them.
+   */
+  private readonly unlisted = new Set<string>();
   private readonly _disposeReaction: () => void;
   private readonly _disposeHostReaction: () => void;
 
@@ -79,6 +84,7 @@ export class TerminalManagerStore implements Disposable {
         if (!data) return;
         runInAction(() => {
           const incomingIds = new Set(data.map((t) => t.id));
+          for (const id of incomingIds) this.unlisted.delete(id);
 
           // Add new entries (no connect()).
           for (const terminal of data) {
@@ -90,10 +96,10 @@ export class TerminalManagerStore implements Disposable {
             }
           }
 
-          // Remove stale entries. A terminal still being created may be missing from a list read
-          // before the Host recorded it; it stays (a failed creation removes it).
+          // Remove stale entries, except terminals created here that no list has included yet
+          // (a failed creation removes them itself).
           const staleIds = Array.from(this.terminals.keys()).filter(
-            (id) => !incomingIds.has(id) && !this.creating.has(id)
+            (id) => !incomingIds.has(id) && !this.unlisted.has(id)
           );
           for (const id of staleIds) {
             this.sessions.get(id)?.destroy();
@@ -109,7 +115,12 @@ export class TerminalManagerStore implements Disposable {
     this._disposeHostReaction = reaction(
       () => this.hostAccess?.state,
       (state) => {
-        if (state?.kind !== 'ready') return;
+        if (state?.kind !== 'ready') {
+          // Keys typed while the Host is unavailable never reach a session: held input must not be
+          // joined to what is typed after it returns, whatever the generation does.
+          for (const session of this.sessions.values()) session.interruptHeldInput();
+          return;
+        }
         this.list.invalidate();
         const changed = lastHostGeneration !== state.hostGeneration;
         lastHostGeneration = state.hostGeneration;
@@ -169,9 +180,11 @@ export class TerminalManagerStore implements Disposable {
       return terminal;
     })();
     this.creating.set(params.id, created);
+    this.unlisted.add(params.id);
     try {
       return await created;
     } catch (err) {
+      this.unlisted.delete(params.id);
       runInAction(() => {
         this.sessions.get(params.id)?.destroy();
         this.sessions.delete(params.id);
@@ -207,6 +220,7 @@ export class TerminalManagerStore implements Disposable {
 
     // Keys typed into it while it was starting are never sent to a terminal being closed.
     session?.discardHeldInput();
+    this.unlisted.delete(terminalId);
     runInAction(() => {
       this.terminals.delete(terminalId);
       this.sessions.delete(terminalId);

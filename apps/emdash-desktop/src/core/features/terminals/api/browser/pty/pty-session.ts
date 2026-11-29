@@ -139,11 +139,19 @@ export class PtySession {
   /** Request fresh reconciliation, including when an older attachment is still in flight. */
   async refreshAttachment(): Promise<void> {
     if (!this.connectionRequested || !this.canConnect()) return;
-    // A new Host generation while holding: keys typed during the outage went nowhere, so what is
-    // held could be spliced with what follows.
-    if (this.holdsInput() && this.held.length > 0) this.interrupt();
+    // A new Host generation while holding: keys typed during the outage went nowhere.
+    this.interruptHeldInput();
     this.version++;
     return this.reconcile();
+  }
+
+  /**
+   * The Host became unavailable (or came back on a new generation) while input may be held. Keys
+   * typed meanwhile never reach the session, so what is held could be joined to what follows:
+   * discard it and refuse the rest until ready, with the one warning.
+   */
+  interruptHeldInput(): void {
+    if (this.holdsInput() && this.held.length > 0) this.interrupt();
   }
 
   /** Drops held type-ahead unsent (the terminal is being closed). */
