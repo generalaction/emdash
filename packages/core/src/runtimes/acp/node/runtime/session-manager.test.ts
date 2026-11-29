@@ -152,6 +152,83 @@ describe('AcpRuntime session manager', () => {
     );
     expect(missingCatalogResult).toMatchObject({ success: true, data: { sessionId: 'session-2' } });
   });
+  describe('new session defaults', () => {
+    const modeOption = (currentValue: string) => ({
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode' as const,
+      type: 'select' as const,
+      currentValue,
+      options: [
+        { value: 'default', name: 'Manual' },
+        { value: 'acceptEdits', name: 'Accept edits' },
+        { value: 'auto', name: 'Auto' },
+      ],
+    });
+    function harness(startMode: string) {
+      const withDefaults = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 0 } });
+      const behavior = withDefaults.deps.agentHost.resolveAcp('claude')?.behavior;
+      if (!behavior) throw new Error('Missing ACP behavior');
+      behavior.newSessionDefaults = [{ id: 'mode', from: 'auto', to: 'default' }];
+      withDefaults.agent.newSession.mockResolvedValue({
+        sessionId: 'session-1',
+        configOptions: [modeOption(startMode)],
+      });
+      withDefaults.agent.loadSession.mockResolvedValue({ configOptions: [modeOption(startMode)] });
+      withDefaults.agent.setSessionConfigOption.mockImplementation(async ({ value }) => ({
+        configOptions: [modeOption(String(value))],
+      }));
+      return withDefaults;
+    }
+
+    it('switches a new session that starts in the agent default to the plugin default', async () => {
+      const h = harness('auto');
+      const rt = new AcpRuntime(h.deps);
+      try {
+        expect(await rt.startSession(makeStartInput(), 'fresh')).toMatchObject({ success: true });
+        expect(h.agent.setSessionConfigOption).toHaveBeenCalledWith({
+          sessionId: 'session-1',
+          configId: 'mode',
+          value: 'default',
+        });
+      } finally {
+        await rt.dispose();
+      }
+    });
+
+    it.each([
+      ['a mode the user configured in the agent', 'acceptEdits', {}],
+      ['a mode chosen for the conversation', 'auto', { mode: 'auto' }],
+    ])('keeps %s', async (_label, startMode, options) => {
+      const h = harness(startMode);
+      const rt = new AcpRuntime(h.deps);
+      try {
+        await rt.startSession(makeStartInput({ options }), 'fresh');
+        expect(h.agent.setSessionConfigOption).not.toHaveBeenCalledWith(
+          expect.objectContaining({ configId: 'mode', value: 'default' })
+        );
+      } finally {
+        await rt.dispose();
+      }
+    });
+
+    it('keeps the mode of a resumed session', async () => {
+      const h = harness('auto');
+      const rt = new AcpRuntime(h.deps);
+      const input = makeStartInput({ conversationId: 'resumed-mode' });
+      try {
+        await rt.startSession(input, 'fresh');
+        await rt.stopSession(input.conversationId);
+        h.agent.setSessionConfigOption.mockClear();
+        await startAndLoadHistory(rt, input.conversationId);
+        expect(h.agent.loadSession).toHaveBeenCalledOnce();
+        expect(h.agent.setSessionConfigOption).not.toHaveBeenCalled();
+      } finally {
+        await rt.dispose();
+      }
+    });
+  });
+
   it.each(['opus[1m]', 'claude-fable-5-1[1m]', 'gpt-6-sol', 'gpt-6-luna'])(
     'applies initial model %s before the first prompt and restores it on resume',
     async (model) => {
