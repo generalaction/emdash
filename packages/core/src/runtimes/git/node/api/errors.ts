@@ -2,6 +2,7 @@ import { gitErr, type GitCommandError } from '#runtimes/git/api';
 import { GitResolutionException } from '#runtimes/git/node/allocation/allocation-graph';
 import {
   GitLogParseError,
+  GitRemoteUrlValidationError,
   GitRevisionValidationError,
   InvalidCheckoutPathError,
 } from '#runtimes/git/node/checkout/errors';
@@ -20,6 +21,9 @@ export function expectedGitCommandError(error: unknown): GitCommandError | undef
     return gitErr.commandFailed(error.message).error;
   }
   if (error instanceof GitRevisionValidationError) {
+    return gitErr.commandFailed(error.message).error;
+  }
+  if (error instanceof GitRemoteUrlValidationError) {
     return gitErr.commandFailed(error.message).error;
   }
   if (error instanceof ExecError) return commandFailed(error).error;

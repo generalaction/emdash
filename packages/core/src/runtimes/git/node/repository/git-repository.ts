@@ -10,7 +10,7 @@ import {
 } from '#runtimes/git/api';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { toHostAbsolutePath } from '#runtimes/git/node/allocation/paths';
-import { assertSafeRevision } from '#runtimes/git/node/checkout/errors';
+import { assertSafeGitRemoteUrl, assertSafeRevision } from '#runtimes/git/node/checkout/errors';
 import { commandFailed, gitFailure } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
 import {
@@ -68,7 +68,7 @@ export class GitRepository {
 
   async addRemote(name: string, url: string): Promise<Result<void, GitCommandError>> {
     assertSafeRevision(name);
-    assertSafeRevision(url);
+    assertSafeGitRemoteUrl(url);
     return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url]));
   }
 
@@ -149,6 +149,7 @@ export class GitRepository {
     options: FetchPrForReviewOptions,
     context: GitOperationContext = {}
   ): Promise<Result<void, FetchPrForReviewError>> {
+    assertSafeGitRemoteUrl(options.headRepositoryUrl);
     try {
       assertSafeRevision(options.configuredRemote);
       if (options.isFork && options.sourceRef === undefined) {
@@ -159,11 +160,11 @@ export class GitRepository {
           .map((line) => line.trim())
           .filter(Boolean);
         if (names.includes(forkRemote)) {
-          await this.exec.exec(['remote', 'set-url', forkRemote, options.headRepositoryUrl], {
+          await this.exec.exec(['remote', 'set-url', '--', forkRemote, options.headRepositoryUrl], {
             signal: context.signal,
           });
         } else {
-          await this.exec.exec(['remote', 'add', forkRemote, options.headRepositoryUrl], {
+          await this.exec.exec(['remote', 'add', '--', forkRemote, options.headRepositoryUrl], {
             signal: context.signal,
           });
         }

@@ -89,6 +89,7 @@ function createFailingExec(error: unknown): BoundExec {
 
 describe('GitRuntime', () => {
   it('maps malformed log output to a git_error result', async () => {
+    const checkoutRoot = path.join(tmpdir(), 'emdash-checkout');
     const checkoutRuntime = new GitCheckoutRuntime({
       useCheckout: async (_selector: unknown, run: (checkout: unknown) => Promise<unknown>) =>
         run({
@@ -101,7 +102,7 @@ describe('GitRuntime', () => {
         }),
     } as unknown as GitAllocationGraph);
 
-    await expect(checkoutRuntime.getLog(checkoutSelector('/repo'))).resolves.toEqual({
+    await expect(checkoutRuntime.getLog(checkoutSelector(checkoutRoot))).resolves.toEqual({
       success: false,
       error: {
         type: 'git_error',
@@ -109,7 +110,7 @@ describe('GitRuntime', () => {
       },
     });
     await expect(
-      checkoutRuntime.getCommitFiles({ ...checkoutSelector('/repo'), hash: '--unsafe' })
+      checkoutRuntime.getCommitFiles({ ...checkoutSelector(checkoutRoot), hash: '--unsafe' })
     ).resolves.toEqual({
       success: false,
       error: {
@@ -397,6 +398,24 @@ describe('GitRuntime', () => {
           kind: 'repository',
           rootPath: hostPath(await realpath(target)),
           baseRef: 'origin/main',
+        },
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('rejects an option-like clone URL before invoking Git', async () => {
+    const runtime = new GitRuntime();
+    const target = path.join(tmpdir(), 'emdash-option-like-clone');
+    try {
+      await expect(
+        runtime.provisioning.cloneRepository('-unsafe', hostPath(target))
+      ).resolves.toEqual({
+        success: false,
+        error: {
+          type: 'git_error',
+          message: "Invalid git remote URL: unsafe URL '-unsafe'",
         },
       });
     } finally {

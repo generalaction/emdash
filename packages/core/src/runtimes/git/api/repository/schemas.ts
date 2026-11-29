@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { safeGitRevisionSchema } from '#runtimes/git/api/checkout/schemas';
-import { gitOperationCredentialsSchema } from '#runtimes/git/api/schemas';
+import { gitOperationCredentialsSchema, safeGitRemoteUrlSchema } from '#runtimes/git/api/schemas';
 import { repositorySelectorSchema } from '#runtimes/git/api/selectors';
 
 /**
@@ -14,7 +14,7 @@ export const fetchPrForReviewOptionsSchema = z.object({
   /** Request head ref fetched from configuredRemote, including for fork requests. */
   sourceRef: z.string().optional(),
   headRefName: z.string(),
-  headRepositoryUrl: z.string(),
+  headRepositoryUrl: safeGitRemoteUrlSchema,
   localBranch: z.string(),
   isFork: z.boolean(),
   /**

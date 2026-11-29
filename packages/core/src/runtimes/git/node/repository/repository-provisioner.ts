@@ -22,6 +22,7 @@ import {
   type TrustRepositoryResult,
 } from '#runtimes/git/api';
 import { toHostAbsolutePath, toNativeAbsolutePath } from '#runtimes/git/node/allocation/paths';
+import { assertSafeGitRemoteUrl } from '#runtimes/git/node/checkout/errors';
 import { gitFailure } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
 import { execGitWithProgress } from '#runtimes/git/node/exec/transfer-progress';
@@ -179,11 +180,12 @@ export class GitRepositoryProvisioner {
   ): Promise<Result<GitRepositoryInfo, CloneRepositoryError>> {
     let nativeTargetPath: string;
     try {
+      assertSafeGitRemoteUrl(repositoryUrl);
       nativeTargetPath = toNativeAbsolutePath(targetPath);
       await mkdir(path.dirname(nativeTargetPath), { recursive: true });
       await execGitWithProgress(
         this.exec.withCwd(path.dirname(nativeTargetPath)),
-        ['clone', '--progress', repositoryUrl, nativeTargetPath],
+        ['clone', '--progress', '--', repositoryUrl, nativeTargetPath],
         context
       );
     } catch (error) {

@@ -34,9 +34,23 @@ export class GitRevisionValidationError extends Error {
   }
 }
 
+export class GitRemoteUrlValidationError extends Error {
+  override readonly name = 'GitRemoteUrlValidationError';
+
+  constructor(readonly url: string) {
+    super(`Invalid git remote URL: unsafe URL '${url}'`);
+  }
+}
+
 export function assertSafeRevision(value: string): void {
   if (value.length === 0 || value.startsWith('-')) {
     throw new GitRevisionValidationError(value);
+  }
+}
+
+export function assertSafeGitRemoteUrl(value: string): void {
+  if (value.length === 0 || value.startsWith('-')) {
+    throw new GitRemoteUrlValidationError(value);
   }
 }
 

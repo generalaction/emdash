@@ -95,14 +95,16 @@ export const safeGitRevisionSchema = z
   .string()
   .min(1)
   .refine((value) => !value.startsWith('-'), 'Git revisions must not start with a dash');
-const safeGitBranchRefSchema = gitBranchRefSchema.refine((branch) => {
-  const ref = branch.type === 'remote' ? `${branch.remote.name}/${branch.branch}` : branch.branch;
-  return (
-    branch.branch.length > 0 &&
-    (branch.type !== 'remote' ? true : branch.remote.name.length > 0) &&
-    !ref.startsWith('-')
-  );
-}, 'Git revisions must not start with a dash');
+const safeGitBranchRefSchema = gitBranchRefSchema
+  .refine((branch) => branch.branch.length > 0, 'Git branch names must not be empty')
+  .refine(
+    (branch) => branch.type !== 'remote' || branch.remote.name.length > 0,
+    'Git remote names must not be empty'
+  )
+  .refine((branch) => {
+    const ref = branch.type === 'remote' ? `${branch.remote.name}/${branch.branch}` : branch.branch;
+    return !ref.startsWith('-');
+  }, 'Git revisions must not start with a dash');
 
 export const gitObjectRefSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('branch'), branch: safeGitBranchRefSchema }),

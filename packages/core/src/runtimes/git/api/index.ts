@@ -58,6 +58,7 @@ export type {
 } from '#runtimes/git/api/schemas';
 export {
   gitOperationCredentialsSchema,
+  safeGitRemoteUrlSchema,
   trustRepositoryResultSchema,
 } from '#runtimes/git/api/schemas';
 export type {

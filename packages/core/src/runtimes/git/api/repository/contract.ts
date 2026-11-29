@@ -17,6 +17,7 @@ import { gitRefsStateSchema } from '#runtimes/git/api/repository/states/refs';
 import { gitRemotesStateSchema } from '#runtimes/git/api/repository/states/remotes';
 import { gitWorktreesStateSchema } from '#runtimes/git/api/repository/states/worktrees';
 import { transferProgressSchema } from '#runtimes/git/api/schemas';
+import { safeGitRemoteUrlSchema } from '#runtimes/git/api/schemas';
 import { repositorySelectorSchema } from '#runtimes/git/api/selectors';
 import { fetchJobInputSchema, fetchPrForReviewJobInputSchema } from './schemas';
 
@@ -29,7 +30,7 @@ export const gitRepositoryContract = defineContract({
     },
     mutations: {
       addRemote: mutation({
-        input: z.object({ name: safeGitRevisionSchema, url: safeGitRevisionSchema }),
+        input: z.object({ name: safeGitRevisionSchema, url: safeGitRemoteUrlSchema }),
         data: z.void(),
         error: gitCommandErrorSchema,
       }),
