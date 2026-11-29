@@ -1,6 +1,49 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Codex ACP fixture parsing > agents 1`] = `[]`;
+exports[`Codex ACP fixture parsing > agents 1`] = `
+[
+  {
+    "agentId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a",
+    "background": true,
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Inspect reducer",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a",
+  },
+  {
+    "agentId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f",
+    "background": true,
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Parser",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f",
+  },
+  {
+    "agentId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1",
+    "background": true,
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Fold",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1",
+  },
+  {
+    "agentId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567",
+    "background": true,
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Stop reason",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567",
+  },
+]
+`;
 
 exports[`Codex ACP fixture parsing > config 1`] = `
 {
@@ -1076,10 +1119,21 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
           "text": "I’ll delegate the read and search to a foreground subagent and wait for its findings.",
         },
         {
+          "endedAt": 1577836800000,
+          "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:11:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 2,
+          "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a",
+          "startedAt": 1577836800000,
+          "state": "unknown",
+          "title": "Inspect reducer",
+        },
+        {
           "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:11:tool:call_f99ae1468f2a4999be5cc2b66264eb68",
           "kind": "unknown-tool-call",
           "name": "wait",
-          "seq": 2,
+          "seq": 3,
           "status": "done",
           "title": "wait",
           "toolCallId": "call_f99ae1468f2a4999be5cc2b66264eb68",
@@ -1089,7 +1143,7 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
           "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:11:message:assistant:provider:"msg_06cd5a639f56b7b5016b0c6b27cc7c87d29778c075d0168535"",
           "kind": "message",
           "role": "assistant",
-          "seq": 3,
+          "seq": 4,
           "text": "The foreground subagent read \`packages/core/src/acp/reducer/decode.ts\` in full at commit \`aa73026cd\` and searched that revision’s \`packages/core/src/acp/reducer/\` directory for \`NormalizedEvent\`. The search found five matching files.
 
 | File | Match |
@@ -1122,12 +1176,34 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
           "text": "I’ll send one file to each subagent and wait for both summaries.",
         },
         {
+          "endedAt": 1577836800000,
+          "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 2,
+          "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f",
+          "startedAt": 1577836800000,
+          "state": "unknown",
+          "title": "Parser",
+        },
+        {
+          "endedAt": 1577836800000,
+          "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 3,
+          "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1",
+          "startedAt": 1577836800000,
+          "state": "unknown",
+          "title": "Fold",
+        },
+        {
           "children": [
             {
               "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12:tool:call_ca055eda99be4839a1f9775c7b562eb1",
               "kind": "unknown-tool-call",
               "name": "wait",
-              "seq": 2,
+              "seq": 4,
               "status": "done",
               "title": "wait",
               "toolCallId": "call_ca055eda99be4839a1f9775c7b562eb1",
@@ -1137,7 +1213,7 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
               "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12:tool:call_a749f238b6a74dab95d554fa0980ab21",
               "kind": "unknown-tool-call",
               "name": "wait",
-              "seq": 3,
+              "seq": 5,
               "status": "done",
               "title": "wait",
               "toolCallId": "call_a749f238b6a74dab95d554fa0980ab21",
@@ -1148,14 +1224,14 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
           "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12:tool:call_ca055eda99be4839a1f9775c7b562eb1:group",
           "kind": "tool-group",
           "label": "Used 2 tools",
-          "seq": 2,
+          "seq": 4,
           "status": "done",
         },
         {
           "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12:message:assistant:provider:"msg_06cd5a639f56b7b5016b0c6b3745d487d287edf855f33b51c8"",
           "kind": "message",
           "role": "assistant",
-          "seq": 4,
+          "seq": 6,
           "text": "- \`parser.ts\` (at \`aa73026cd\`) feeds live and replayed ACP updates through the reducer, tracks turns and session metadata, and closes the final active turn when replay ends.
 - \`item-fold.ts\` (same revision) merges normalized events into a turn’s transcript items, appending text and updating tools, diffs, and plans. It finalizes streaming items when the turn is committed.",
         },
@@ -1181,10 +1257,21 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
           "text": "I’ll start the background search and read the session ID from \`pwd\`.",
         },
         {
+          "endedAt": 1577836800000,
+          "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:13:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 2,
+          "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567",
+          "startedAt": 1577836800000,
+          "state": "unknown",
+          "title": "Stop reason",
+        },
+        {
           "command": "pwd",
           "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:13:tool:exec-032d7029-9aba-4ab1-864d-d7c96d0fcff2",
           "kind": "execute-tool-call",
-          "seq": 2,
+          "seq": 3,
           "status": "done",
           "title": "pwd",
           "toolCallId": "exec-032d7029-9aba-4ab1-864d-d7c96d0fcff2",
@@ -1193,7 +1280,7 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
           "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:13:message:assistant:provider:"msg_06cd5a639f56b7b5016b0c6b40cb1887d2a091f83ebb37c010"",
           "kind": "message",
           "role": "assistant",
-          "seq": 3,
+          "seq": 4,
           "text": "Session ID \`1795975880389\`. The background task is running.",
         },
       ],

@@ -1,4 +1,5 @@
 export * from './messages';
+export * from './subagents';
 export * from './thinking';
 export * from './tool-calls';
 export * from './tool-groups';

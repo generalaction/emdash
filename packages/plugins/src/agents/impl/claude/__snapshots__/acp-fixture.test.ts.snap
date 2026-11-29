@@ -3,14 +3,43 @@
 exports[`Claude ACP fixture parsing > agents 1`] = `
 [
   {
-    "agentId": "ad0a1acabfb4a0dc1",
+    "agentId": "acabcb7641d82aca4",
     "background": true,
-    "launchTurnId": "677167db-64b7-4193-8470-302e96b223a6:turn:10",
-    "name": "Agent",
-    "outputFile": "/private/tmp/claude-501/-private-tmp-emdash-acp-fixture-1783037827823/677167db-64b7-4193-8470-302e96b223a6/tasks/ad0a1acabfb4a0dc1.output",
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Read decode.ts and search NormalizedEvent",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "acabcb7641d82aca4",
+  },
+  {
+    "agentId": "a82d85b9bef5d45c7",
+    "background": true,
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Summarize parser.ts",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "a82d85b9bef5d45c7",
+  },
+  {
+    "agentId": "ac335951bc4897b4d",
+    "background": true,
+    "completedAt": 1577836800000,
+    "launchTurnId": null,
+    "name": "Summarize item-fold.ts",
+    "startedAt": 1577836800000,
+    "status": "completed",
+    "toolCallId": "ac335951bc4897b4d",
+  },
+  {
+    "agentId": "a8ffd3ab582dde8ab",
+    "background": true,
+    "launchTurnId": null,
+    "name": "Find stopReason usages",
     "startedAt": 1577836800000,
     "status": "running",
-    "toolCallId": "toolu_01N3Y7C4y7eLVpC11EJGC4oA",
+    "toolCallId": "a8ffd3ab582dde8ab",
   },
 ]
 `;
@@ -19,8 +48,128 @@ exports[`Claude ACP fixture parsing > config 1`] = `
 {
   "availableCommands": [
     {
-      "description": "Build, review, refactor, or architect ASP.NET Core web applications using current official guidance for .NET web development. Use when working on Blazor Web Apps, Razor Pages, MVC, Minimal APIs, controller-based Web APIs, SignalR, gRPC, middleware, dependency injection, configuration, authentication, authorization, testing, performance, deployment, or ASP.NET Core upgrades. (user)",
-      "name": "aspnet-core",
+      "description": "Monitor a pull request through review and CI. Use when the user asks to monitor, watch, or babysit a PR. (user)",
+      "name": "babysit-pr",
+      "source": "provider-command",
+    },
+    {
+      "description": "Ultra-compressed communication mode. Cuts token usage ~75% by dropping filler, articles, and pleasantries while keeping full technical accuracy. Use when user says "caveman mode", "talk like caveman", "use caveman", "less tokens", "be brief", or invokes /caveman. (user)",
+      "name": "caveman",
+      "source": "provider-command",
+    },
+    {
+      "description": "Trigger this if the user says 'council'. (user)",
+      "name": "council",
+      "source": "provider-command",
+    },
+    {
+      "description": "Disciplined diagnosis loop for hard bugs and performance regressions. Reproduce → minimise → hypothesise → instrument → fix → regression-test. Use when user says "diagnose this" / "debug this", reports a bug, says something is broken/throwing/failing, or describes a performance regression. (user)",
+      "name": "diagnose",
+      "source": "provider-command",
+    },
+    {
+      "description": "File a concise pull request. Use when the user asks to file, open, or create a PR. (user)",
+      "name": "file-pr",
+      "source": "provider-command",
+    },
+    {
+      "description": "Helps users discover and install agent skills when they ask questions like "how do I do X", "find a skill for X", "is there a skill that can...", or express interest in extending capabilities. This skill should be used when the user is looking for functionality that might exist as an installable skill. (user)",
+      "name": "find-skills",
+      "source": "provider-command",
+    },
+    {
+      "description": "Trigger this if the user says 'full send'. (user)",
+      "name": "full-send",
+      "source": "provider-command",
+    },
+    {
+      "description": "Trigger this if the user says 'full stop', even as a closing "Full stop." that reads like emphasis. (user)",
+      "name": "full-stop",
+      "source": "provider-command",
+    },
+    {
+      "description": "Interview the user relentlessly about a plan or design until reaching shared understanding, resolving each branch of the decision tree. Use when user wants to stress-test a plan, get grilled on their design, or mentions "grill me". (user)",
+      "name": "grill-me",
+      "source": "provider-command",
+    },
+    {
+      "description": "Grilling session that challenges your plan against the existing domain model, sharpens terminology, and updates documentation (CONTEXT.md, ADRs) inline as decisions crystallise. Use when user wants to stress-test a plan against their project's language and documented decisions. (user)",
+      "name": "grill-with-docs",
+      "source": "provider-command",
+    },
+    {
+      "description": "Find deepening opportunities in a codebase, informed by the domain language in CONTEXT.md and the decisions in docs/adr/. Use when the user wants to improve architecture, find refactoring opportunities, consolidate tightly-coupled modules, or make a codebase more testable and AI-navigable. (user)",
+      "name": "improve-codebase-architecture",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use whenever leaving comments on GitHub. (user)",
+      "name": "leaving-pr-comments",
+      "source": "provider-command",
+    },
+    {
+      "description": "For getting old prs up to date. Use when asked to rebase a pr or "modernize". (user)",
+      "name": "modernize",
+      "source": "provider-command",
+    },
+    {
+      "description": "Build a throwaway prototype to flush out a design before committing to it. Routes between two branches — a runnable terminal app for state/business-logic questions, or several radically different UI variations toggleable from one route. Use when the user wants to prototype, sanity-check a data model or state machine, mock up a UI, explore design options, or says "prototype this", "let me play with it", "try a few designs". (user)",
+      "name": "prototype",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use when the user says "sol loop". (user)",
+      "name": "sol-loop",
+      "source": "provider-command",
+    },
+    {
+      "description": "use it everytime when working on a software project (user)",
+      "name": "soul-and-virtues",
+      "source": "provider-command",
+    },
+    {
+      "description": "Take over existing work. Use when the user asks to take over a PR, branch, or agent thread, or requests a takeover. (user)",
+      "name": "takeover",
+      "source": "provider-command",
+    },
+    {
+      "description": "Test-driven development with red-green-refactor loop. Use when user wants to build features or fix bugs using TDD, mentions "red-green-refactor", wants integration tests, or asks for test-first development. (user)",
+      "name": "tdd",
+      "source": "provider-command",
+    },
+    {
+      "description": "Break a plan, spec, or PRD into independently-grabbable issues on the project issue tracker using tracer-bullet vertical slices. Use when user wants to convert a plan into issues, create implementation tickets, or break down work into issues. (user)",
+      "name": "to-issues",
+      "source": "provider-command",
+    },
+    {
+      "description": "Turn the current conversation context into a PRD and publish it to the project issue tracker. Use when user wants to create a PRD from the current context. (user)",
+      "name": "to-prd",
+      "source": "provider-command",
+    },
+    {
+      "description": "Triage issues through a state machine driven by triage roles. Use when user wants to create an issue, triage issues, review incoming bugs or feature requests, prepare issues for an AFK agent, or manage issue workflow. (user)",
+      "name": "triage",
+      "source": "provider-command",
+    },
+    {
+      "description": "Create new agent skills with proper structure, progressive disclosure, and bundled resources. Use when user wants to create, write, or build a new skill. (user)",
+      "name": "write-a-skill",
+      "source": "provider-command",
+    },
+    {
+      "description": "Tell the agent to zoom out and give broader context or a higher-level perspective. Use when you're unfamiliar with a section of code or need to understand how it fits into the bigger picture. (user)",
+      "name": "zoom-out",
+      "source": "provider-command",
+    },
+    {
+      "description": "Create a git commit for all staged and unstaged changes. (user)",
+      "name": "commit",
+      "source": "provider-command",
+    },
+    {
+      "description": "generate a PR description for the current branch. do NOT create an actual PR. just output the tit... (user)",
+      "name": "pr-description",
       "source": "provider-command",
     },
     {
@@ -29,14 +178,502 @@ exports[`Claude ACP fixture parsing > config 1`] = `
       "source": "provider-command",
     },
     {
-      "description": "Push a React design system to claude.ai/design. This runs a converter that bundles the real component code (from Storybook or a bare package) and uploads it. Use when the user runs /design-sync or says "sync my design system to Claude Design".",
+      "description": "(superpowers) Deprecated - use the superpowers:brainstorming skill instead",
+      "name": "superpowers:brainstorm",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Deprecated - use the superpowers:executing-plans skill instead",
+      "name": "superpowers:execute-plan",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Deprecated - use the superpowers:writing-plans skill instead",
+      "name": "superpowers:write-plan",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) You MUST use this before any creative work - creating features, building components, adding functionality, or modifying behavior. Explores user intent, requirements and design before implementation.",
+      "name": "superpowers:brainstorming",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when facing 2+ independent tasks that can be worked on without shared state or sequential dependencies",
+      "name": "superpowers:dispatching-parallel-agents",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when you have a written implementation plan to execute in a separate session with review checkpoints",
+      "name": "superpowers:executing-plans",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when implementation is complete, all tests pass, and you need to decide how to integrate the work - guides completion of development work by presenting structured options for merge, PR, or cleanup",
+      "name": "superpowers:finishing-a-development-branch",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when receiving code review feedback, before implementing suggestions, especially if feedback seems unclear or technically questionable - requires technical rigor and verification, not performative agreement or blind implementation",
+      "name": "superpowers:receiving-code-review",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when completing tasks, implementing major features, or before merging to verify work meets requirements",
+      "name": "superpowers:requesting-code-review",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when executing implementation plans with independent tasks in the current session",
+      "name": "superpowers:subagent-driven-development",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes",
+      "name": "superpowers:systematic-debugging",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when implementing any feature or bugfix, before writing implementation code",
+      "name": "superpowers:test-driven-development",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when starting feature work that needs isolation from current workspace or before executing implementation plans - creates isolated git worktrees with smart directory selection and safety verification",
+      "name": "superpowers:using-git-worktrees",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when starting any conversation - establishes how to find and use skills, requiring Skill tool invocation before ANY response including clarifying questions",
+      "name": "superpowers:using-superpowers",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when about to claim work is complete, fixed, or passing, before committing or creating PRs - requires running verification commands and confirming output before making any success claims; evidence before assertions always",
+      "name": "superpowers:verification-before-completion",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when you have a spec or requirements for a multi-step task, before touching code",
+      "name": "superpowers:writing-plans",
+      "source": "provider-command",
+    },
+    {
+      "description": "(superpowers) Use when creating new skills, editing existing skills, or verifying skills work before deployment",
+      "name": "superpowers:writing-skills",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Add or edit 3D transforms — depth, perspective, z-axis rotation, tilt, isometric, and parallax looks that flat 2D rotation cannot express. Use whenever a request reaches into the third dimension — "make it 3D", "add depth/perspective", "tilt/rotate it back", "z-plane", "isometric", "flip it like a card", "parallax", "vanishing point", "receding into the distance", "make it pop out".",
+      "name": "figma:figma-3d-transforms",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Creates and maintains Figma Code Connect template files that map Figma components to code snippets. Use when the user mentions Code Connect, Figma component mapping, design-to-code translation, or asks to create/update .figma.ts or .figma.js files.",
+      "name": "figma:figma-code-connect",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Import or upload local HTML or project files into Figma, choose editable Design frames, runnable Code Layers or standalone Code (also known as Make), and repair imported previews. Use only when the user explicitly names editable Design layers, a runnable Code Layer, or a standalone Code/Make file, or supplies a Figma file key/link as the import destination. Generic code or code-component requests need output clarification before using this workflow.",
+      "name": "figma:figma-code-workflows",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Always use this skill when the user wants to create a new Figma Design, FigJam, or Slides file. You MUST invoke this skill BEFORE every \`create_new_file\` tool call.",
+      "name": "figma:figma-create-new-file",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) **MANDATORY prerequisite** — you MUST invoke this skill BEFORE calling the \`get_design_context\` Figma MCP tool. You MUST trigger this skill whenever the user wants to implement, build, port, or code up a Figma design as code. Example prompts (not exhaustive) are 'implement this Figma design', 'build this screen from Figma', 'turn this Figma into code', 'design to code'. This skill provides critical instructions and steps to the agent on how to correctly implement Figma designs in code and must NOT be skipped.",
+      "name": "figma:figma-design-to-code",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Use this skill alongside figma-use when the task involves translating an application page, view, or multi-section layout into Figma. Triggers: 'write to Figma', 'create in Figma from code', 'push page to Figma', 'take this app/page and build it in Figma', 'create a screen', 'build a landing page in Figma', 'update the Figma screen to match code', 'convert this modal/dialog/drawer/panel to Figma'. This is the preferred workflow skill whenever the user wants to build or update a full page, modal, dialog, drawer, sidebar, panel, form, dashboard, list, table, card, header, message preview, or other composed product UI in Figma from code or a description—even when the user calls that composed UI a component. Discovers design system components, variables, and styles from Code Connect files, existing screens, and library search, then imports them and assembles views incrementally section-by-section using design system tokens instead of hardcoded values.",
+      "name": "figma:figma-generate-design",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) MANDATORY prerequisite — load this skill BEFORE every \`generate_diagram\` tool call. NEVER call \`generate_diagram\` directly without loading this skill first. Trigger whenever the user asks to create, generate, draw, render, sketch, or build a diagram — flowchart, architecture diagram, sequence diagram, ERD or entity-relationship diagram, state diagram or state machine, gantt chart, or timeline. Also trigger when the user mentions Mermaid syntax or wants a system architecture, decision tree, dependency graph, API call flow, auth handshake, schema, or pipeline visualized in FigJam. Routes to type-specific guidance, sets universal Mermaid constraints, and tells you when to use a different diagram type or skip the tool entirely (mindmaps, pie charts, class diagrams, etc.).",
+      "name": "figma:figma-generate-diagram",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Build or update a professional-grade design system in Figma from a codebase. Use when the user wants to create variables/tokens, build component libraries, create individual components with proper variant sets and variable bindings, set up theming (light/dark modes), document foundations, or reconcile gaps between code and Figma. Also use when the user asks to create or generate any component in Figma — even a single one — since components require proper variable foundations, variant states, and design token bindings to be production-quality. This skill teaches WHAT to build and in WHAT ORDER — it complements the \`figma-use\` skill which teaches HOW to call the Plugin API. Both skills should be loaded together.",
+      "name": "figma:figma-generate-library",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) **MANDATORY prerequisite** — load this skill before calling \`create_generative_plugin\` or \`update_generative_plugin\`. Use when the user asks to create, author, change, fix, or extend a reusable generative Figma plugin.",
+      "name": "figma:figma-generative-plugins",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Translates Figma motion and animations into production-ready application code. Use when implementing animation/motion from a Figma design — user mentions "implement this motion", "add animation from Figma", "animate this component", provides a Figma URL whose node is animated, or when \`get_design_context\` returns motion data or instructs you to call \`get_motion_context\`.",
+      "name": "figma:figma-implement-motion",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) **MANDATORY prerequisite** — load this skill before calling \`create_shader\` or \`update_shader\`. Use when the user asks to create, author, change, fix, or iterate on a shader effect, shader fill, custom effect, custom fill, or procedural shader in Figma.",
+      "name": "figma:figma-shaders",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) This skill is required to create, read, edit, review, or comment on Figma specs. You must read it when working on a PRD, brief, RFC or any kind of document in either a standalone Figma spec or a Figma spec embedded in a Figma Design or Figjam file.",
+      "name": "figma:figma-spec",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) SwiftUI ↔ Figma translation. Use whenever the user mentions Swift, SwiftUI, iOS, iPhone, or iPad — in EITHER direction — translating a Figma design into SwiftUI (design → code), or pushing SwiftUI views / screens / tokens back into a Figma file (code → design). Triggers on phrases like 'implement this Figma design in SwiftUI', 'build this screen in Swift', 'push this SwiftUI view to Figma', 'mirror my Swift code in a Figma file', or whenever a Figma URL appears alongside \`.swift\` files / an \`.xcodeproj\`. Routes to a direction-specific reference doc; loads alongside \`figma-use\` for the code → design path.",
+      "name": "figma:figma-swiftui",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) **MANDATORY prerequisite** — you MUST invoke this skill BEFORE every \`use_figma\` tool call. NEVER call \`use_figma\` directly without loading this skill first. Skipping it causes common, hard-to-debug failures. Trigger whenever the user wants to perform a write action or a unique read action that requires JavaScript execution in the Figma file context — e.g. create/edit/delete nodes, set up variables or tokens, build components and variants, modify auto-layout or fills, bind variables to properties, or inspect file structure programmatically.",
+      "name": "figma:figma-use",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) This skill helps agents use Figma's use_figma MCP tool in the FigJam context. Can be used alongside figma-use which has foundational context for using the use_figma tool.",
+      "name": "figma:figma-use-figjam",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) Motion / animation context for the \`use_figma\` MCP tool — animating Figma nodes via manual keyframes, animation styles, easing, and timeline duration. Load alongside figma-use whenever a task involves adding, editing, or inspecting animation on a node. Also covers working with custom animation styles.",
+      "name": "figma:figma-use-motion",
+      "source": "provider-command",
+    },
+    {
+      "description": "(figma) This skill helps agents use Figma's use_figma MCP tool in the Slides context. Can be used alongside figma-use which has foundational context for using the use_figma tool.",
+      "name": "figma:figma-use-slides",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Sketch types, signatures, and module structure before code, then stay in the loop while implementation fills in. Use for /architect, 'architect this', 'design this', or non-trivial work where jumping to code would lock in the wrong shape.",
+      "name": "pstack:architect",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Spawn N parallel candidates at the same task, pick a base, graft the strongest parts of the losers into it. Use for /arena, 'arena this', 'throw it in the arena', or when one attempt at a non-trivial artifact would lock in the wrong shape.",
+      "name": "pstack:arena",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Use for "automate me", "create/update/refresh my -mode skill", "turn/capture my preferences or working style into a skill", or wanting agents to follow how the user works. Drafts or revises a personal -mode skill via create-skill + unslop, optionally pulling fresh evidence from recent transcripts.",
+      "name": "pstack:automate-me",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Vet a perf measurement (limiter, tuning, limits, errors, repeatability, relevance, and whether the work happened) before you report or act on it. Use when you run a benchmark or report a speedup or regression you measured.",
+      "name": "pstack:benchmark-checklist",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Find what a change could break somewhere else before it ships, beyond the diff, and prove the one fact it's safe because of by running real code instead of writing it up. Use for 'blast radius of X', 'what could this break', or reviewing a small diff you don't trust.",
+      "name": "pstack:blast-radius",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Restate the last message in plain human language, with no jargon.",
+      "name": "pstack:bro",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Find the mistakes agents keep repeating in this repo and make each one impossible. Try architecture first, then types, then a lint whose error names the fix, then a test, and write docs last. Prove each check fails on a real past mistake. Repeat this each time the operator corrects you. Use for /correct.",
+      "name": "pstack:correct",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Generate a project-local skill that formally verifies the code where a bug costs the most and tests reach the least, in any language, with whichever verification tool fits. Use for /create-formal-verification-skill, "model-check this race", "prove this invariant", or when concurrency, retries, state machines, parsers, or unsafe code need more than tests.",
+      "name": "pstack:create-formal-verification-skill",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Generate a project-local verification skill that drives your app the way a user does — any language, framework, or platform. Use for /create-verification-skill, "make a control skill for this repo", or when a project has no scripted way to prove UI/CLI/service behavior.",
+      "name": "pstack:create-verification-skill",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Design an auditable playbook when no narrower one fits: a large migration, an ambitious multi-part change, or work a human reviews after stepping away. Scales rigor to the task, runs a hypothesis loop, and logs decisions. Use for /figure-it-out or 'figure it out'.",
+      "name": "pstack:figure-it-out",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Use for "how does X work", code walkthroughs before changing something, and placement / ownership / layering questions ("where should this live", "which package owns this", "is this the right layer"). Explains subsystem architecture, runtime flow, onboarding mental models. Use why for motivation.",
+      "name": "pstack:how",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Restate in your own words what you think the user's goals are and what problem they're trying to solve. Use for /in-your-own-words.",
+      "name": "pstack:in-your-own-words",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Use for "interrogate", "adversarial review", "multi-model review", "challenge this", "stress test this code", "find blind spots", or "tear this apart". Adversaries try to break a change or design, and only findings proven by a run survive.",
+      "name": "pstack:interrogate",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Catch the user up on what changed in this chat since their last message, in plain words and small visuals. List every item waiting on them with what they need to decide it from the reply alone. Use for /ketchup.",
+      "name": "pstack:ketchup",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Catch the user up like /ketchup, with a short subtitled video of slides for what happened and the waiting calls as text under it. Use for /ketchup-video.",
+      "name": "pstack:ketchup-video",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Bring a project's formal verification back in line with the code after the code changes: find the commits that touched verified code, update the model, harness, or properties to describe the code as it is now, rerun, and say whether each failure is drift in the verification or a bug in the code. Use for /maintain-formal-verification-skill, "is the model still true to the code", or after merges and refactors that touched verified code without rechecking it.",
+      "name": "pstack:maintain-formal-verification-skill",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Periodic pass that keeps a project's verification skill and feature map honest: parallel source readers per feature, one live session driving every feature, at most one PR of proven corrections. Use for /maintain-verification-skill or "audit the verify skill".",
+      "name": "pstack:maintain-verification-skill",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Use when building a custom UI (page, dashboard, buttons) that should wake a Grok Bot over a webhook, when the user must provide a webhook sender key, or when exposing that UI on Tailscale.",
+      "name": "pstack:make-bot-ui",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Spawn Comment Sicko, fix accepted findings, and offer encodings for claimed constraints.",
+      "name": "pstack:no-comments",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Guides users through pstack setup, /poteto-mode, and picking the skill, playbook, or principle for a task. Type /poteto-help with a question.",
+      "name": "pstack:poteto-help",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) poteto's agent style for concise, detailed responses, deliberate subagents, unslopped prose, simple code, and verified work. Use for poteto, /poteto-mode, or requests to work in this style.",
+      "name": "pstack:poteto-mode",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it.",
+      "name": "pstack:principle-attack-the-premise",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when wiring validation, error handling, or framework adapters. Concentrate guards at system boundaries (CLI, config, network, external APIs); trust internal types and keep business logic in pure functions.",
+      "name": "pstack:principle-boundary-discipline",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply to any non-trivial work, not just bulk work: edits, migrations, analyses, checks. Build the tool that does it or proves it (codemod, script, generator, or a skill your subagents follow) instead of working by hand. The tool is the artifact a reviewer can rerun.",
+      "name": "pstack:principle-build-the-lever",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when you catch yourself writing the same instruction a second time, or notice a recurring correction. Encode the rule as a lint, metadata flag, runtime check, or script instead of more text.",
+      "name": "pstack:principle-encode-lessons-in-structure",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when facing a novel UI interaction or architectural decision with no precedent in the codebase. Build 2-3 competing prototypes and compare side by side before committing.",
+      "name": "pstack:principle-exhaust-the-design-space",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when product, UX, or feature-scope tradeoffs come up. Choose user delight over implementation convenience; ship fewer polished features over more rough ones.",
+      "name": "pstack:principle-experience-first",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply before you measure, and before you trust, report, or act on a number you measured: a speedup, a regression, a throughput, a latency, or an eval result. Find what limits it, and rule out that it measured something other than the work you think.",
+      "name": "pstack:principle-explain-the-number",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate.",
+      "name": "pstack:principle-fix-root-causes",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply before writing logic: choosing core types and data structures, sequencing scaffold-vs-feature work, asking what concurrent actors share. Get the data structures right so downstream code becomes obvious.",
+      "name": "pstack:principle-foundational-thinking",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when context is filling up: large outputs, long files, repeated reads, fan-out planning. Route bulk to subagents; keep summaries in the main thread, not raw payloads.",
+      "name": "pstack:principle-guard-the-context-window",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when refactoring, evaluating diff size, or tempted to add abstractions, layers, or signal threading. Bias toward deletion and the smallest change that solves the problem.",
+      "name": "pstack:principle-laziness-protocol",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when designing commands, lifecycle steps, or processing loops that run amid crashes, restarts, and retries. Converge to the same end state regardless of partial prior runs.",
+      "name": "pstack:principle-make-operations-idempotent",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when introducing a new internal API while old callers still exist. Migrate callers and delete the old API in the same wave instead of preserving compatibility layers.",
+      "name": "pstack:principle-migrate-callers-then-delete-legacy-apis",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when reviewing or shaping code that's hard to trace. Count layers between question and answer, and hidden state in the reader's head; collapse one-caller wrappers and shrink mutable scope.",
+      "name": "pstack:principle-minimize-reader-load",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files.",
+      "name": "pstack:principle-model-the-domain",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when tempted to ask 'should I do X?' on reversible work.",
+      "name": "pstack:principle-never-block-on-the-human",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply during planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture; don't preserve smooth intermediate states with throwaway compatibility code.",
+      "name": "pstack:principle-outcome-oriented-execution",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply after completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'",
+      "name": "pstack:principle-prove-it-works",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when integrating a new requirement into an existing design.",
+      "name": "pstack:principle-redesign-from-first-principles",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when concurrent actors might write to the same file, branch, key, or state object. Eliminate the sharing first; serialize structurally only when one shared writer is a real invariant.",
+      "name": "pstack:principle-separate-before-serializing-shared-state",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply to multi-step work (sweeps, migrations, runs of similar edits) and to how you stack commits and PRs. Break work into small units that each end in a verifiable state, check each before the next, and order delivery so the sequence proves itself to a reviewer.",
+      "name": "pstack:principle-sequence-verifiable-units",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when sequencing an addition, refactor, or rewrite. Remove dead code, redundant validators, and stub references first, then build on the simpler base.",
+      "name": "pstack:principle-subtract-before-you-add",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when you write, change, or keep a test. Assert what the code's users can observe, so that the test fails when that behavior breaks and keeps passing when only the internals change.",
+      "name": "pstack:principle-test-behavior-not-implementation",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Apply when designing types, reviewing a function signature, or writing code in any statically-typed language. Make illegal states unrepresentable, brand semantic primitives, parse external data at boundaries, exhaust variants, derive from authoritative schemas.",
+      "name": "pstack:principle-type-system-discipline",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Reconstruct your recent working context from your own chat history, live state, and the shared record (user reports, prior fixes, incidents), then hand back a tight current-state brief. Use for 'recall my work on X', 'catch me up', 'what have I been working on', 'where did I leave off', before starting or resuming work.",
+      "name": "pstack:recall",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Spawn three parallel review subagents over the active transcript, surface learnings, and route each to a concrete edit on an existing skill. Use when the user says reflect.",
+      "name": "pstack:reflect",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Configure which models pstack uses per role and at what reasoning budget. Detects your available models and writes an always-applied rule that overrides the skill defaults. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.",
+      "name": "pstack:setup-pstack",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Make a task deeper, not bigger, then rewrite the prompt. Use for /sharpen.",
+      "name": "pstack:sharpen",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Keep a reviewable decision trail for long-running or unattended work: a TSV log with one row per decision (what, why, evidence, result). Local by default; commit it when a reviewer needs the trail to trust the result. Use for /show-me-your-work, autonomous or multi-phase runs, or work a human reviews after stepping away.",
+      "name": "pstack:show-me-your-work",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Check a TLA+ model of a system that moves between states, such as a product flow, a protocol, or a service, and draw it as a Mermaid statechart. The report gives the shortest path to each state that breaks a rule. Use for /statechart, or to show a bug as a path through states.",
+      "name": "pstack:statechart",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Fan out N parallel workers, drain them, and return one report. Use for /swarm, 'swarm this', or parallel coverage, races, gauntlets, and exploration.",
+      "name": "pstack:swarm",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Use only when the user explicitly asks for TDD, a failing test, or a regression test, OR when the bug has an obvious cheap local test target. Skip when the test path is unclear, expensive, integration-heavy, or not requested.",
+      "name": "pstack:tdd",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Explain a body of work plainly so a person actually understands it. Runs the \`how\` and \`why\` skills and weaves what they find into one clear explanation. Use for 'teach me this', 'help me really understand X', 'explain this change or subsystem to me'.",
+      "name": "pstack:teach",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Layered technical-writing standard: Diátaxis structure, Google developer style sentences, STE instruction rules, Global English syntax. Use for /technical-writing or when writing or reviewing docs, RFCs, readmes, PR descriptions, or commit messages.",
+      "name": "pstack:technical-writing",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) TypeScript best practices. Use when reading or editing any .ts or .tsx file.",
+      "name": "pstack:typescript-best-practices",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Cut AI tells from any writing.",
+      "name": "pstack:unslop",
+      "source": "provider-command",
+    },
+    {
+      "description": "(pstack) Use for 'why does X work this way', 'why we picked Y', design rationale, regressions, postmortems, or data-backed thresholds. Discovers available MCPs and queries each evidence category (source control, issue tracker, long-form docs, real-time chat, infrastructure observability, error tracking, product analytics warehouse) in parallel, then returns a cited read on decisions and tradeoffs. Use how for runtime behavior.",
+      "name": "pstack:why",
+      "source": "provider-command",
+    },
+    {
+      "description": "Make a new Design artifact from a brief",
+      "inputHint": "[what to design]",
+      "name": "design",
+      "source": "provider-command",
+    },
+    {
+      "description": "Make a new Slides deck artifact from a brief",
+      "inputHint": "[what the deck is about]",
+      "name": "slides",
+      "source": "provider-command",
+    },
+    {
+      "description": "Sync a React design system to Claude Design. Bundles the real component code (from Storybook or a bare package) and uploads it. Use when the user runs /design-sync or says "sync my design system to Claude Design."",
       "inputHint": "[<project hint, e.g. "Acme DS">]",
       "name": "design-sync",
       "source": "provider-command",
     },
     {
-      "description": "Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code in any library (matplotlib, plotly, d3, Recharts, …), an image/PNG you will render and upload, or a chart shared into Slack. Read it BEFORE writing the first line of chart code, choosing chart colors, building a stat tile / meter / KPI row, or laying out a dashboard. Produces visualizations that read as one system — elegant, accessible, consistent in light and dark — using a brand-neutral placeholder palette you swap for your own. Teaches a design-system-agnostic method: a form heuristic, a color formula with a runnable validator, mark specs, and interaction rules. A validated default palette is documented in \`references/palette.md\` — swap that file's values for your brand's. Triggers on: "chart", "graph", "plot", "data viz", "visualization", "dashboard", "analytics", "visualize data", "categorical colors", "sequential / diverging palette", "stat tile", "sparkline", "heatmap", "legend", "axis", "tooltip", "chart colors", "color by series".",
+      "description": "Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code in any library (matplotlib, plotly, d3, Recharts, …), an image/PNG you will render and upload, or a chart shared into Slack. Read it BEFORE writing the first line of chart code, choosing chart colors, building a stat tile / meter / KPI row, or laying out a dashboard. When the destination is a first-party document connector (host-designated, never self-described) that renders live charts, hand it the rows (inline, or as an uploaded data file the chart cites) rather than a rendered PNG/SVG — a picture of a chart loses hover, data inspection and per-value comments. Produces visualizations that read as one system — elegant, accessible, consistent in light and dark — using a brand-neutral placeholder palette you swap for your own. Teaches a design-system-agnostic method: a form heuristic, a color formula with a runnable validator, mark specs, and interaction rules. A validated default palette is documented in \`references/palette.md\` — swap that file's values for your brand's. Triggers on: "chart", "graph", "plot", "data viz", "visualization", "dashboard", "analytics", "visualize data", "categorical colors", "sequential / diverging palette", "stat tile", "sparkline", "heatmap", "legend", "axis", "tooltip", "chart colors", "color by series".",
       "name": "dataviz",
+      "source": "provider-command",
+    },
+    {
+      "description": "Diagramming know-how for Artifacts - when a picture earns its place, how to draw one that shows the real mechanism, and the inline-SVG mechanics that keep it legible in both themes.",
+      "name": "artifact-diagramming",
+      "source": "provider-command",
+    },
+    {
+      "description": "Make a new Whiteboard artifact from a brief",
+      "inputHint": "[what the whiteboard is for]",
+      "name": "whiteboard",
+      "source": "provider-command",
+    },
+    {
+      "description": "Runtime capabilities a published Artifact page can be granted — behavior static HTML cannot provide on its own, such as the page reading live or connected data, remembering what people do on it (a poll, a sign-up sheet, a checklist, a document edited in place — it saves new versions of itself), keeping state shared across viewers, knowing who is viewing, asking Claude a question of its own, storing files people add, handing the viewer a file to save, or using the viewer's camera, microphone, location, screen or device motion. Serves this user's live capability roster and the typed call definitions. Load it whenever any such runtime behavior would make an artifact more useful, before writing the page.",
+      "name": "artifact-capabilities",
       "source": "provider-command",
     },
     {
@@ -45,7 +682,7 @@ exports[`Claude ACP fixture parsing > config 1`] = `
       "source": "provider-command",
     },
     {
-      "description": "Verify that a code change actually does what it's supposed to by exercising it end-to-end and observing behavior — drive the affected flow, not just tests or typecheck. Run before committing nontrivial changes. Don't invoke it on a diff that only touches tests, docs, or other code with no runtime surface to drive (a change to product source always has one) — there's nothing to observe.",
+      "description": "Verify that a code change actually does what it's supposed to by exercising it end-to-end and observing behavior — drive the affected flow, not just tests or typecheck. Run before committing nontrivial changes; bootstraps this repo's project verify skill if none exists yet. Don't invoke it on a diff that only touches tests, docs, or other code with no runtime surface to drive (a change to product source always has one) — there's nothing to observe.",
       "name": "verify",
       "source": "provider-command",
     },
@@ -56,8 +693,8 @@ exports[`Claude ACP fixture parsing > config 1`] = `
       "source": "provider-command",
     },
     {
-      "description": "Review the current diff for correctness bugs and reuse/simplification/efficiency cleanups at the given effort level (low/medium: fewer, high-confidence findings; high→max: broader coverage, may include uncertain findings). Pass --comment to post findings as inline PR comments, or --fix to apply the findings to the working tree after the review.",
-      "inputHint": "[low|medium|high|xhigh|max] [--fix] [--comment] [<target>]",
+      "description": "Review the current diff, or a PR number/branch/path target, for correctness bugs (plus broken CLAUDE.md rules and cleanups where the model's recipe covers them; see /simplify) at the effort level given first, before any target (low|medium|high|xhigh|max: from few high-confidence findings to many, some uncertain; ultra: deep multi-agent review in the cloud); with no level given, it reuses the level you typed last. Pass --comment to post findings as inline PR comments, or --fix to apply them to the working tree after the review. Pass --max-findings <n> to report up to n findings, or --max-findings all for every finding. The choice stays until you pass --max-findings default. For ultra on a GitHub.com PR target, --post asks to post the finished review’s findings to the PR as a single comment from the user’s GitHub account (not a review; the launch dialog still confirms in interactive sessions, while non-interactive mode posts on the flag alone) and --no-post hides that option.",
+      "inputHint": "[low|medium|high|xhigh|max|ultra] [--fix] [--comment] [<pr#>|<branch>|<path>] [--max-findings <n>|all]",
       "name": "code-review",
       "source": "provider-command",
     },
@@ -79,16 +716,32 @@ exports[`Claude ACP fixture parsing > config 1`] = `
       "source": "provider-command",
     },
     {
+      "description": "Use BEFORE creating, changing, cleaning up or explaining a Claude Approvals policy file (.claude/approvals.yml) or custom classifier (.claude/classifiers/), or answering a question about its check, cost or speed. Edits that look harmless can let changes merge unreviewed. Also before or after anybody uninstalls or suspends the Claude GitHub App. Not for CODEOWNERS, branch protection, GitHub Actions or Claude Code's own permission settings.",
+      "inputHint": "[what to change or explain]",
+      "name": "claude-approvals",
+      "source": "provider-command",
+    },
+    {
       "description": "Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo). Omit the interval to let the model self-pace.",
       "inputHint": "[interval] [prompt]",
       "name": "loop",
       "source": "provider-command",
     },
     {
+      "description": "Create, update, list, or run cloud scheduled tasks (formerly "routines"): each starts a cloud agent on a cron schedule or once at a set time.",
+      "name": "schedule",
+      "source": "provider-command",
+    },
+    {
       "description": "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration.
-TRIGGER — read BEFORE opening the target file; don't skip because it "looks like a one-liner" — whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, \`anthropic\`, \`@anthropic-ai\`, \`claude-*\`, \`us.anthropic.*\`, \`[1m]\`); the user asks about an LLM (pricing/model choice/limits/caching) — never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).
-SKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR \`grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'\` over the project hits (run this grep FIRST if no provider named — don't Read the file).",
+TRIGGER — read FIRST, before you answer, run a command or open a file (already started? read it now); don't skip because it "looks like a one-liner" — whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, \`anthropic\`, \`@anthropic-ai\`, \`claude-*\`, \`us.anthropic.*\`, \`[1m]\`); the user asks about an LLM (pricing/model choice/limits/caching) — never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).
+SKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR \`grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'\` over the project hits (run this grep FIRST if no provider named — don't Read the file; if nothing hits, load this skill).",
       "name": "claude-api",
+      "source": "provider-command",
+    },
+    {
+      "description": "Reference for writing a Workflow tool script (script API and gotchas, resume, quality patterns, worked examples). Load before authoring a script for a workflow the user already opted into; it does not itself authorize running one.",
+      "name": "workflow-authoring",
       "source": "provider-command",
     },
     {
@@ -97,13 +750,36 @@ SKIP only when another provider is being worked on (overrides all triggers): Ope
       "source": "provider-command",
     },
     {
-      "description": "Author or improve the run-<unit> skill — a per-project skill that tells agents how to build, launch, and drive this project's app. Use when the user asks to set up the project, get it running, write run instructions, or verify build/run steps work from a clean environment.",
+      "description": "Author or improve the run-<unit> skill - a per-project skill that tells agents how to build, launch, and drive this project's app. Use when the user asks to set up the project, get it running, write run instructions, or verify build/run steps work from a clean environment.",
       "name": "run-skill-generator",
+      "source": "provider-command",
+    },
+    {
+      "description": "Make a mod: a change to Claude's own interface or behaviour, such as a theme, a panel or pane that stays beside the chat and updates, a band, status line, toast, slash command, or hook on tool calls. Use to make, change or debug a mod or its hooks module.",
+      "name": "plugin-authoring",
+      "source": "provider-command",
+    },
+    {
+      "description": "Let Claude consult a stronger model at key moments",
+      "inputHint": "[fable|opus|sonnet|off]",
+      "name": "advisor",
       "source": "provider-command",
     },
     {
       "description": "(removed) Ask Claude to create/manage subagents, or edit .claude/agents/",
       "name": "agents",
+      "source": "provider-command",
+    },
+    {
+      "description": "Teach auto mode about your environment, plus optional rule tweaks",
+      "inputHint": "[--request-id <uuid>] (--wizard posture=… scope=… depth=… --propose | --expect-sha256 <64-hex> --apply-file <path>)",
+      "name": "auto-mode-setup",
+      "source": "provider-command",
+    },
+    {
+      "description": "Set how full the context gets before auto-summarizing",
+      "inputHint": "[auto|<tokens>]",
+      "name": "autocompact",
       "source": "provider-command",
     },
     {
@@ -119,12 +795,30 @@ SKIP only when another provider is being worked on (overrides all triggers): Ope
       "source": "provider-command",
     },
     {
+      "description": "List output styles or switch to one",
+      "inputHint": "[style]",
+      "name": "output-style",
+      "source": "provider-command",
+    },
+    {
       "description": "Show current context usage",
       "name": "context",
       "source": "provider-command",
     },
     {
-      "description": "Dump the JS heap to ~/Desktop",
+      "description": "Set the model's effort level",
+      "inputHint": "<low|medium|high|xhigh|max|auto|ultracode [on|off]>",
+      "name": "effort",
+      "source": "provider-command",
+    },
+    {
+      "description": "Toggle fast mode (Opus 5.5)",
+      "inputHint": "[on|off]",
+      "name": "fast",
+      "source": "provider-command",
+    },
+    {
+      "description": "Dump the JS heap to the Desktop; on Linux with no Desktop folder, the home directory",
       "name": "heapdump",
       "source": "provider-command",
     },
@@ -134,19 +828,55 @@ SKIP only when another provider is being worked on (overrides all triggers): Ope
       "source": "provider-command",
     },
     {
+      "description": "Import config from another AI coding agent",
+      "name": "import",
+      "source": "provider-command",
+    },
+    {
+      "description": "Set the AI model for Claude Code",
+      "inputHint": "<model>",
+      "name": "model",
+      "source": "provider-command",
+    },
+    {
+      "description": "Run the workflow script delivered in this session environment (server-launched sessions only)",
+      "name": "__remote-workflow",
+      "source": "provider-command",
+    },
+    {
+      "description": "Execute a server-launched workflow handoff (workflow_launch event sessions only)",
+      "name": "workflow-launch-exec",
+      "source": "provider-command",
+    },
+    {
       "description": "Pick up skills added or changed on disk during this session",
       "name": "reload-skills",
       "source": "provider-command",
     },
     {
-      "description": "Review a GitHub pull request; for your working diff use /code-review",
-      "inputHint": "[pr number]",
-      "name": "review",
+      "description": "Rename the current conversation",
+      "inputHint": "[name]",
+      "name": "rename",
+      "source": "provider-command",
+    },
+    {
+      "description": "Start a cloud agent that finds and verifies bugs in your branch (~5-15 min, $5-$25 USD) · Runs in a cloud session. See https://code.claude.com/docs/en/claude-code-on-the-web",
+      "name": "ultrareview",
       "source": "provider-command",
     },
     {
       "description": "Complete a security review of the pending changes on the current branch",
       "name": "security-review",
+      "source": "provider-command",
+    },
+    {
+      "description": "Configure usage credits or request them from your admin when you hit a limit",
+      "name": "usage-credits",
+      "source": "provider-command",
+    },
+    {
+      "description": "Renamed to /usage-credits",
+      "name": "extra-usage",
       "source": "provider-command",
     },
     {
@@ -165,14 +895,28 @@ SKIP only when another provider is being worked on (overrides all triggers): Ope
       "source": "provider-command",
     },
     {
+      "description": "Show which loaded skills are unused and costing context",
+      "name": "skill-doctor",
+      "source": "provider-command",
+    },
+    {
       "description": "Set a goal — keep working until the condition is met",
       "name": "goal",
       "source": "provider-command",
     },
     {
-      "description": "Grant or revoke Claude agent access to your Design projects",
-      "inputHint": "consent | revoke",
-      "name": "design",
+      "description": "Grant Claude agent access to your Design projects",
+      "name": "design-consent",
+      "source": "provider-command",
+    },
+    {
+      "description": "Revoke Claude agent access to your Design projects",
+      "name": "design-revoke",
+      "source": "provider-command",
+    },
+    {
+      "description": "List subagents, teammates, and other Claude sessions you can message",
+      "name": "list-agents",
       "source": "provider-command",
     },
     {
@@ -180,433 +924,853 @@ SKIP only when another provider is being worked on (overrides all triggers): Ope
       "name": "team-onboarding",
       "source": "provider-command",
     },
+    {
+      "description": "Read this skill before the first step that uses the built-in browser, the browser pane inside the Claude desktop app (also called the in-app browser, the browser pane, Claude's browser, or "your own browser"), whose tools are named mcp__Claude_Browser__* when the session runs in the desktop app and mcp__remote-devices__Claude_Browser__* when a cloud session is linked to the person's computer; before those tools are turned on there may be a single enable__mcp__remote-devices__Claude_Browser tool instead. It covers the pane's persistent sign-ins, tabs and preview_start, reading pages as text, site approvals, what the pane cannot open, and what to do when it cannot be reached. It is not for Claude in Chrome (mcp__claude-in-chrome__* tools), which has its own skill, and it does not decide which browser to use. (claude.ai sync)",
+      "name": "built-in-browser",
+      "source": "provider-command",
+    },
+    {
+      "description": "Read this skill before the first step that uses Claude in Chrome, the browser extension whose tools are named mcp__claude-in-chrome__* (also called Chrome, the browser extension, or the external browser) and which acts in the person's real Chrome with their own sign-ins; before those tools are turned on there may be a single enable__mcp__claude-in-chrome tool instead. It covers loading the tools in one ToolSearch call, checking the person's open tabs and working in a new tab, site permissions, GIF recordings, console logs, dialogs to avoid, and when to stop and ask. It is not for the built-in browser (mcp__Claude_Browser__* or mcp__remote-devices__Claude_Browser__* tools), which has its own skill, and it does not decide which browser to use. (claude.ai sync)",
+      "name": "chrome-browser",
+      "source": "provider-command",
+    },
+    {
+      "description": "Read this skill before the first step of any request to do something in an app on the person's own computer (Notes, Finder, System Settings, any desktop app), to look at their screen, or for "computer use". Computer use (desktop control) lets Claude take screenshots of the person's desktop and control it with clicks, typing and scrolling through the Claude desktop app; its tools are named mcp__computer-use__* when the session runs in the desktop app and mcp__remote-devices__computer_* when a cloud session is linked to the person's computer; before computer use is turned on for a conversation there may be no such tools, only an enable__mcp__remote-devices__computer tool, which turns it on. It covers turning it on, picking the right tool, the access flow, and the safety rules for tiered apps, links and financial actions. It is not for websites, which go through Claude in Chrome or the built-in browser and their own skills. (claude.ai sync)",
+      "name": "anthropic-skills:computer-use",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use this skill when the user's prompt requires (1) researching a topic across multiple sources, comparing options or alternatives, analyzing trends or history, understanding markets or industries, or reviewing literature or studies and (2) synthesizing that research into a comprehensive, narrative report. If you're planning to search the web or internal knowledge bases, consider using this skill. This skill coordinates research subagents, so use it only when you have a tool for spawning subagents (the Agent or Task tool); otherwise, research the question directly. (claude.ai sync)",
+      "name": "anthropic-skills:deep-research",
+      "source": "provider-command",
+    },
+    {
+      "description": "docs (editable docs people share and comment on; the default for any document, named as a doc or not: a document, report, proposal, resume, cover letter, letter, contract, policy, form, template, worksheet, essay, handbook, guide, how-to, cheat sheet, SOP or other writing to keep, share, collaborate on, send, submit, print or sign; a doc exports to Word, PDF, Markdown or Google Docs, so needing a file to send, attach, upload, submit or print is no reason to pick Word, and a file nobody asked for is a doc, not Word; a plan, comparison, summary or notes asked in chat stays in chat; a pasted claude.ai artifact link may be a doc: check with docs tools first; Word or another file format named, tracked changes wanted, or a .docx to change or use as a template → that format's skill): making one → if no docs-connector instructions are in context, call its \`guide\` (topic.instructions) first; then create the doc (headings only, no body) before any search, file read or plan, even with files attached. (claude.ai sync)",
+      "name": "docs",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx) or Word templates (.dotx). Triggers include: any mention of Microsoft Word Documents, such as 'Word doc', 'word document', '.docx', '.dotx', 'microsoft doc'. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a deliverable as a Word or .docx file (to download, email or print), use this skill. However, if they ask for a document, page, report, memo, or notes WITHOUT naming a file format and the session offers Claude's own dedicated document or page skill or connector, use that instead, even if they will email or print it. Do NOT use for PDFs, spreadsheets, Google Docs, or coding unrelated to document generation. (claude.ai sync)",
+      "name": "docx",
+      "source": "provider-command",
+    },
+    {
+      "description": "Read this before the first Google Drive, Docs, Sheets or Slides connector call whenever the task creates or changes a Google file. Use this skill whenever the user wants to create or change a Google Doc, Sheet or Slides file in their Google Drive. Triggers include: a request that names Google Docs, Sheets, Slides or Drive and asks to make, edit, format, copy, rename, move or trash a file; a docs.google.com link with a request to change that file, even a one-line fix or suggested edits; and any follow-up change to a Google file from earlier in the chat, even "change it" or "add a tab". Includes helper scripts for document positions, cell ranges and slide layout. However, if the user asks for a doc, deck or spreadsheet without naming Google, or gives a Google file only as source material for something new, use Claude's own output type instead. Do NOT use for read-only questions about a Google file, or for Word, Excel, PowerPoint or PDF files. (claude.ai sync)",
+      "name": "google-workspace",
+      "source": "provider-command",
+    },
+    {
+      "description": "Import a memory export from another AI assistant into Claude's memory — conversationally, additively, and with the content treated as data. (claude.ai sync)",
+      "name": "import-memory",
+      "source": "provider-command",
+    },
+    {
+      "description": "Render the user's morning brief as a styled HTML artifact, or set it up as a recurring weekday task. Use only when the user explicitly asks to run, see, or set up their morning brief, or if they invoke /morning by name. A question about their day, schedule, or calendar is not by itself a request for the brief; answer it directly instead. (claude.ai sync)",
+      "name": "morning",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill. (claude.ai sync)",
+      "name": "pdf",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations as PowerPoint (.pptx) files; reading, parsing, or extracting text from any .pptx or .potx file (even if the extracted content will be used elsewhere, like in an email, summary, or creating a different type of slide deck); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates (.potx), layouts, speaker notes, or comments. Trigger whenever the user asks for a PowerPoint or .pptx file, or references a .pptx or .potx filename, regardless of what they plan to do with the content afterward. However, when the user asks for a deck, slides, a slide deck, or a presentation without naming a file format, default to using a dedicated slide-deck artifact type or a separate slides skill if this session offers one; otherwise, use this skill. (claude.ai sync)",
+      "name": "pptx",
+      "source": "provider-command",
+    },
+    {
+      "description": "Create new skills, modify and improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark skill performance with variance analysis, or optimize a skill's description for better triggering accuracy. (claude.ai sync)",
+      "name": "skill-creator",
+      "source": "provider-command",
+    },
+    {
+      "description": "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like "the xlsx in my downloads") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved. (claude.ai sync)",
+      "name": "xlsx",
+      "source": "provider-command",
+    },
+    {
+      "description": "Show the MCP servers and their status, or reconnect, enable, or disable a server",
+      "inputHint": "[reconnect|enable|disable [<server>|all]]",
+      "name": "mcp",
+      "source": "provider-command",
+    },
+    {
+      "description": "Continue this session from claude.ai/code or the Claude mobile app; \`off\` disconnects",
+      "inputHint": "[session name | off]",
+      "name": "remote-control",
+      "source": "provider-command",
+    },
+    {
+      "description": "Manage Claude Code plugins and marketplaces",
+      "inputHint": "[install|uninstall|enable|disable|update|list|marketplace …] …",
+      "name": "plugin",
+      "source": "provider-command",
+    },
   ],
-  "efforts": {
-    "available": [
-      {
-        "id": "default",
-        "name": "Default",
-      },
-      {
-        "id": "low",
-        "name": "Low",
-      },
-      {
-        "id": "medium",
-        "name": "Medium",
-      },
-      {
-        "id": "high",
-        "name": "High",
-      },
-      {
-        "id": "xhigh",
-        "name": "Xhigh",
-      },
-      {
-        "id": "max",
-        "name": "Max",
-      },
-    ],
-    "configId": "effort",
-    "selected": "default",
-  },
-  "modeOptions": {
-    "available": [
-      {
-        "description": "Use a model classifier to approve/deny permission prompts",
-        "id": "auto",
-        "name": "Auto",
-      },
-      {
-        "description": "Standard behavior, prompts for dangerous operations",
-        "id": "default",
-        "name": "Default",
-      },
-      {
-        "description": "Auto-accept file edit operations",
-        "id": "acceptEdits",
-        "name": "Accept Edits",
-      },
-      {
-        "description": "Planning mode, no actual tool execution",
-        "id": "plan",
-        "name": "Plan Mode",
-      },
-      {
-        "description": "Don't prompt for permissions, deny if not pre-approved",
-        "id": "dontAsk",
-        "name": "Don't Ask",
-      },
-      {
-        "description": "Bypass all permission checks",
-        "id": "bypassPermissions",
-        "name": "Bypass Permissions",
-      },
-    ],
-    "configId": "mode",
-    "selected": "acceptEdits",
-  },
-  "modelOptions": {
-    "available": [
-      {
-        "description": "Use the default model (currently Opus 4.8 (1M context)) · $5/$25 per Mtok",
-        "id": "default",
-        "name": "Default (recommended)",
-      },
-      {
-        "description": "Opus 4.8 with 1M context · Best for everyday, complex tasks · $5/$25 per Mtok",
-        "id": "opus[1m]",
-        "name": "Opus",
-      },
-      {
-        "description": "Fable 5 · Most capable for your hardest and longest-running tasks · $10/$50 per Mtok",
-        "id": "claude-fable-5[1m]",
-        "name": "Fable",
-      },
-      {
-        "description": "Sonnet 5 · Efficient for routine tasks · $2/$10 per Mtok · promo through Aug 31",
-        "id": "sonnet",
-        "name": "Sonnet",
-      },
-      {
-        "description": "Haiku 4.5 · Fastest for quick answers · $1/$5 per Mtok",
-        "id": "haiku",
-        "name": "Haiku",
-      },
-    ],
-    "configId": "model",
-    "selected": "default",
-  },
+  "options": [
+    {
+      "category": "model",
+      "currentValue": "default",
+      "description": "AI model to use",
+      "id": "model",
+      "name": "Model",
+      "options": [
+        {
+          "description": "Opus 5.5",
+          "name": "Default (recommended)",
+          "value": "default",
+        },
+        {
+          "description": "For complex work and everyday tasks",
+          "name": "Opus 5.5",
+          "value": "opus",
+        },
+        {
+          "description": "For your toughest challenges",
+          "name": "Fable 5.2",
+          "value": "fable",
+        },
+        {
+          "description": "Most efficient for simpler tasks",
+          "name": "Sonnet 5.5",
+          "value": "sonnet",
+        },
+        {
+          "description": "Fastest for quick answers",
+          "name": "Haiku 5.5",
+          "value": "haiku",
+        },
+        {
+          "description": "Most capable for your hardest and longest-running tasks",
+          "name": "Fable 5.1",
+          "value": "claude-fable-5-1",
+        },
+        {
+          "description": "Fastest for quick answers",
+          "name": "Haiku 4.5",
+          "value": "claude-haiku-4-5-20251001",
+        },
+        {
+          "description": "Efficient for routine tasks",
+          "name": "Sonnet 5",
+          "value": "claude-sonnet-5",
+        },
+        {
+          "description": "Best for everyday, complex tasks",
+          "name": "Opus 5",
+          "value": "claude-opus-5",
+        },
+        {
+          "description": "Most capable for your hardest and longest-running tasks",
+          "name": "Fable 5",
+          "value": "claude-fable-5",
+        },
+        {
+          "description": "Best for everyday, complex tasks",
+          "name": "Opus 4.8",
+          "value": "claude-opus-4-8",
+        },
+        {
+          "description": "Best for everyday, complex tasks",
+          "name": "Opus 4.7",
+          "value": "claude-opus-4-7",
+        },
+        {
+          "description": "Best for everyday, complex tasks",
+          "name": "Opus 4.6",
+          "value": "claude-opus-4-6",
+        },
+        {
+          "description": "Efficient for routine tasks",
+          "name": "Sonnet 4.6",
+          "value": "claude-sonnet-4-6",
+        },
+      ],
+      "type": "select",
+    },
+    {
+      "category": "thought_level",
+      "currentValue": "default",
+      "description": "Available effort levels for this model",
+      "id": "effort",
+      "name": "Effort",
+      "options": [
+        {
+          "name": "Default",
+          "value": "default",
+        },
+        {
+          "name": "Low",
+          "value": "low",
+        },
+        {
+          "name": "Medium",
+          "value": "medium",
+        },
+        {
+          "name": "High",
+          "value": "high",
+        },
+        {
+          "name": "Xhigh",
+          "value": "xhigh",
+        },
+        {
+          "name": "Max",
+          "value": "max",
+        },
+      ],
+      "type": "select",
+    },
+    {
+      "category": "speed",
+      "currentValue": false,
+      "description": "Faster responses on supported models",
+      "id": "fast",
+      "name": "Fast mode",
+      "type": "boolean",
+    },
+    {
+      "category": "model_config",
+      "currentValue": false,
+      "description": "Dynamic workflows on every task, at any effort level",
+      "id": "ultracode",
+      "name": "Ultracode",
+      "type": "boolean",
+    },
+    {
+      "category": "mode",
+      "currentValue": "acceptEdits",
+      "description": "Session permission mode",
+      "id": "mode",
+      "name": "Mode",
+      "options": [
+        {
+          "description": "Always ask before making changes",
+          "name": "Manual",
+          "value": "default",
+        },
+        {
+          "description": "Automatically accept all file edits",
+          "name": "Accept edits",
+          "value": "acceptEdits",
+        },
+        {
+          "description": "Create a plan before making changes",
+          "name": "Plan",
+          "value": "plan",
+        },
+        {
+          "description": "Claude handles permission decisions",
+          "name": "Auto",
+          "value": "auto",
+        },
+        {
+          "description": "Accepts all permissions",
+          "name": "Bypass permissions",
+          "value": "bypassPermissions",
+        },
+      ],
+      "type": "select",
+    },
+    {
+      "currentValue": "default",
+      "description": "Main-thread agent persona",
+      "id": "agent",
+      "name": "Agent",
+      "options": [
+        {
+          "description": "Standard Claude Code agent",
+          "name": "Default",
+          "value": "default",
+        },
+        {
+          "description": "A deranged comment-hater that savors deletion and condemns workaround code.",
+          "name": "pstack:comment-sicko",
+          "value": "pstack:comment-sicko",
+        },
+        {
+          "description": "Delegate subagent for code-writing and helper tasks spawned during a \`/poteto-mode\` run. Use for delegates, not as the runner for \`/poteto-mode\` itself. Spawn a fresh \`poteto-agent\` for each new task, and resume one only in the strict cases that poteto-mode's Subagents section names. Reads the \`poteto-mode\` skill's \`SKILL.md\` in full before any work, including its inline Principles index. Substituting \`generalPurpose\` skips that read and drifts.",
+          "name": "pstack:poteto-agent",
+          "value": "pstack:poteto-agent",
+        },
+        {
+          "description": "Use this agent when a major project step has been completed and needs to be reviewed against the original plan and coding standards. Examples: <example>Context: The user is creating a code-review agent that should be called after a logical chunk of code is written. user: "I've finished implementing the user authentication system as outlined in step 3 of our plan" assistant: "Great work! Now let me use the code-reviewer agent to review the implementation against our plan and coding standards" <commentary>Since a major project step has been completed, use the code-reviewer agent to validate the work against the plan and identify any issues.</commentary></example> <example>Context: User has completed a significant feature implementation. user: "The API endpoints for the task management system are now complete - that covers step 2 from our architecture document" assistant: "Excellent! Let me have the code-reviewer agent examine this implementation to ensure it aligns with our plan and follows best practices" <commentary>A numbered step from the planning document has been completed, so the code-reviewer agent should review the work.</commentary></example>",
+          "name": "superpowers:code-reviewer",
+          "value": "superpowers:code-reviewer",
+        },
+      ],
+      "type": "select",
+    },
+  ],
 }
 `;
 
 exports[`Claude ACP fixture parsing > plan 1`] = `null`;
 
-exports[`Claude ACP fixture parsing > title 1`] = `"Understand what emdash is"`;
+exports[`Claude ACP fixture parsing > title 1`] = `"Emdash meaning"`;
 
 exports[`Claude ACP fixture parsing > transcript 1`] = `
 {
   "active": null,
   "committed": [
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:0",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:0",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:0:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:0:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "In one sentence, without reading any files, what is emdash?",
         },
         {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:0:thinking:msg_015EBAhvJCPri7c5ENz1uFXR",
-          "kind": "thinking",
-          "segmentId": "msg_015EBAhvJCPri7c5ENz1uFXR",
-          "seq": 1,
-          "startedAt": 1577836800000,
-          "status": "done",
-          "text": "The user is asking me to describe emdash in one sentence without reading any files. However, I have already been provided with context in the CLAUDE.md and AGENTS.md files that were included in the system reminder.
-
-From the project instructions provided:
-"Emdash is a local-first, cross-platform Electron app for running multiple AI coding agents in parallel. Each task is isolated in its own Git worktree and can run locally or over SSH, while the desktop app coordinates provider CLIs, ACP chat sessions, terminal sessions, issue and PR integrations, diff review, and release packaging."
-
-The user said "without reading any files" but I've been given this context in the system reminder already, so I can use it. They're asking for a concise one-sentence summary.
-
-Let me provide a clean, concise one-liner based on what I've been given.",
-        },
-        {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:0:message:msg_015EBAhvJCPri7c5ENz1uFXR",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:0:message:assistant:provider:"msg_011ChXh3KYrqmkPvWPi43zLN"",
           "kind": "message",
           "role": "assistant",
-          "seq": 2,
-          "text": "Emdash is a local-first, cross-platform Electron app that runs multiple AI coding agents in parallel, each isolated in its own Git worktree, coordinating with provider CLIs, chat sessions, terminals, and GitHub/GitLab integrations.",
+          "seq": 1,
+          "text": "Emdash is a local-first desktop app that runs several AI coding agents side by side, giving each task its own Git worktree, either on your machine or over SSH.",
         },
       ],
       "seq": 0,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:1",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:1",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:1:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:1:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Think about how to explore this repo, then read \`AGENTS.md\` and give me the Repository Structure section as exactly 3 bullet points.",
         },
         {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:1:thinking:msg_012AxTxxN5TVLYEiq98L8AHU",
-          "kind": "thinking",
-          "segmentId": "msg_012AxTxxN5TVLYEiq98L8AHU",
+          "command": "sed -n '/^## Repository Structure/,/^## Build/p' AGENTS.md",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:1:tool:toolu_01KN9JJ1xLfYgb1fTyHcjHbS",
+          "inputSummary": "Print the Repository Structure section of AGENTS.md",
+          "kind": "execute-tool-call",
+          "outputText": "## Repository Structure
+
+This is a pnpm workspace monorepo. The Electron app lives in
+\`apps/emdash-desktop/\` as \`@emdash/emdash-desktop\`; shared packages live under
+\`packages/\`. Unless a path is prefixed with \`packages/\` or another app, app paths
+such as \`src/...\`, \`drizzle/\`, \`scripts/\`, and \`build/\` are relative to
+\`apps/emdash-desktop/\`.
+
+Repo root:
+
+- \`.claude/\` - Local Claude agent settings for this checkout.
+- \`.github/\` - GitHub issue templates, reusable actions, CI, and release workflows.
+- \`agents/\` - Agent-facing architecture, workflow, convention, integration, and risk docs.
+- \`apps/emdash-desktop/\` - The Electron desktop app.
+- \`apps/workspace-server/\` - Remote workspace server and its Docker-based dev stack.
+- \`packages/chat-ui/\` - Shared transcript and ACP chat renderer with Storybook coverage.
+- \`packages/core/\` - Transport-agnostic runtime primitives, including ACP session logic.
+- \`packages/plugins/\` - Agent provider plugin definitions, hooks, and ACP adapters.
+- \`packages/shared/\` - Shared primitives such as result types, logging, and markdown helpers.
+- \`packages/theme/\` - Theme token codegen that emits the generated theme CSS.
+- \`packages/ui/\` - Shared React UI components, theme tokens, recipes, and primitives.
+- \`packages/wire/\` - Typed wire protocol contracts shared by app and workspace server.
+- \`pnpm-workspace.yaml\` - Workspace package globs for \`apps/*\` and \`packages/**\`.
+- Root config files - \`package.json\`, \`nx.json\`, \`.nvmrc\`, \`.oxfmtrc.json\`,
+  \`.oxlintrc.json\`, and lockfile/configuration owned at the workspace root.
+
+Inside \`apps/emdash-desktop/\`:
+
+- \`build/\` - Electron packaging assets; avoid edits unless working on packaging/signing.
+- \`drizzle/\` - Generated Drizzle SQL migrations and metadata.
+- \`scripts/\` - Release, verification, and build support scripts.
+- \`src/main/\` - Electron main process: bootstrap, Wire gateway, DB, and host services.
+- \`src/entry/\` - Electron entry points: \`main.ts\` (main process) and \`preload.ts\`, the typed
+  preload bridge exposed to the renderer.
+- \`src/renderer/\` - React composition shell, shared browser infrastructure, and tests.
+- \`src/core/\` - Vertical slices with portable APIs, Node implementations, browser UI, and manifests.
+- \`src/types/\` - Ambient and cross-cutting TypeScript declarations.
+- \`tooling/\` - App-level development and test infrastructure not bundled into production.
+
+## Build & Development Commands",
           "seq": 1,
-          "startedAt": 1577836800000,
           "status": "done",
-          "text": "The user is asking me to:
-1. Think about how to explore this repo
-2. Read AGENTS.md
-3. Give them the Repository Structure section as exactly 3 bullet points
-
-Let me read the AGENTS.md file first to get the Repository Structure section.",
+          "title": "sed -n '/^## Repository Structure/,/^## Build/p' AGENTS.md",
+          "toolCallId": "toolu_01KN9JJ1xLfYgb1fTyHcjHbS",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:1:tool:toolu_019KBHfhSqsvBKYbM3VbKBJB",
-          "kind": "read-tool-call",
-          "path": "/private/tmp/emdash-acp-fixture-1783037827823/AGENTS.md",
-          "seq": 2,
-          "status": "done",
-          "title": "Read /private/tmp/emdash-acp-fixture-1783037827823/AGENTS.md (1 - 50)",
-          "toolCallId": "toolu_019KBHfhSqsvBKYbM3VbKBJB",
-        },
-        {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:1:thinking:msg_013RkzbccDS8Mkj5a8TsX32D",
-          "kind": "thinking",
-          "segmentId": "msg_013RkzbccDS8Mkj5a8TsX32D",
-          "seq": 3,
-          "startedAt": 1577836800000,
-          "status": "done",
-          "text": "Good, I've read the Repository Structure section. Now I need to distill it into exactly 3 bullet points. Let me look at the key points:
-
-1. It's a pnpm workspace monorepo with the Electron app in \`apps/emdash-desktop/\` and shared packages under \`packages/\`
-2. The repo root contains configuration, GitHub workflows, agent docs, and the workspace definition
-3. Inside the app are the main process, renderer, shared types/IPC, database migrations, and tooling
-
-Let me make 3 concise bullet points that capture the essential structure:",
-        },
-        {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:1:message:msg_013RkzbccDS8Mkj5a8TsX32D",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:1:message:assistant:provider:"msg_011ChXh3swWn2VbFgVvrRzwS"",
           "kind": "message",
           "role": "assistant",
-          "seq": 4,
-          "text": "**Repository Structure (3 bullet points):**
+          "seq": 2,
+          "text": "To explore this repo, start with \`AGENTS.md\` for the overall map, then open only the \`agents/\` page for the area you're working on. Here is the Repository Structure section in 3 bullets:
 
-- **pnpm workspace monorepo** with Electron app in \`apps/emdash-desktop/\` and shared packages (\`chat-ui\`, \`core\`, \`plugins\`, \`shared\`, \`ui\`) under \`packages/\`
-- **Repo root** contains \`.claude/\`, \`.github/\` (workflows), \`agents/\` (architecture docs), and workspace configuration (\`pnpm-workspace.yaml\`, \`package.json\`, \`nx.json\`)
-- **App internals** (\`apps/emdash-desktop/\`) include main process (\`src/main/\`), vertical slices (\`src/core/\`), the React composition shell (\`src/renderer/\`), preload bridge, and database migrations (\`drizzle/\`)",
+- **Repo root:** a pnpm monorepo with two apps, \`apps/emdash-desktop/\` (the Electron app) and \`apps/workspace-server/\` (the remote server). It also holds the agent docs in \`agents/\`, CI in \`.github/\`, and the root config files (\`package.json\`, \`nx.json\`, the lint and format configs, and \`pnpm-workspace.yaml\`).
+- **Shared packages (\`packages/\`):** \`core\` holds the runtime and ACP session logic, \`plugins\` the agent providers, \`chat-ui\` the chat renderer, \`ui\` and \`theme\` the components and styling, \`shared\` the common helpers, and \`wire\` the typed protocol shared by the app and the server.
+- **Inside the desktop app:** \`src/main/\` is the main process, \`src/entry/\` the entry points and preload bridge, \`src/renderer/\` the React shell, and \`src/core/\` the feature slices. Around those sit \`src/types/\`, the \`drizzle/\` migrations, the \`scripts/\` and \`tooling/\` folders, and \`build/\` for packaging assets, which you shouldn't edit unless you're doing packaging work.",
         },
       ],
       "seq": 1,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:2",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:2:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Search the codebase for the definition of \`toAgentUpdate\` — give the file path and line number.",
         },
         {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:2:thinking:msg_01QWVzBTPgQSUaGRyaoxJ3Pb",
-          "kind": "thinking",
-          "segmentId": "msg_01QWVzBTPgQSUaGRyaoxJ3Pb",
+          "children": [
+            {
+              "command": "grep -rnE "(function|const|let)\\s+toAgentUpdate\\b|toAgentUpdate\\s*[=(:]" --include=*.ts --include=*.tsx . 2>/dev/null | grep -v node_modules | head -20",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2:tool:toolu_01GUZdeGkMFJFyJ9hoe2Axtv",
+              "inputSummary": "Search for the toAgentUpdate definition",
+              "kind": "execute-tool-call",
+              "outputText": "(eval):1: no matches found: --include=*.ts",
+              "seq": 1,
+              "status": "done",
+              "title": "grep -rnE "(function|const|let)\\s+toAgentUpdate\\b|toAgentUpdate\\s*[=(:]" --include=*.ts --include=*.tsx . 2>/dev/null | grep -v node_modules | head -20",
+              "toolCallId": "toolu_01GUZdeGkMFJFyJ9hoe2Axtv",
+            },
+            {
+              "command": "grep -rn "toAgentUpdate" --include='*.ts' --include='*.tsx' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=out . | head -30",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2:tool:toolu_01RTeh2MhJLsped1FM9D3V4S",
+              "inputSummary": "Search for all toAgentUpdate references",
+              "kind": "execute-tool-call",
+              "outputText": "packages/core/src/runtimes/acp/api/reducer/decode.ts:6: * legacy toAgentUpdate in agent-update.ts — it is stateless, pure, and
+packages/plugins/tooling/fixtures/acp/scenario.ts:137:    text: 'Search the codebase for the definition of \`toAgentUpdate\` — give the file path and line number.',
+apps/emdash-desktop/src/core/features/agents/node/agent-error-mapping.ts:5:export function toAgentUpdateError(
+apps/emdash-desktop/src/core/features/agents/node/controller.ts:20:import { toAgentUpdateError } from './agent-error-mapping';
+apps/emdash-desktop/src/core/features/agents/node/controller.ts:113:      return { success: false as const, error: toAgentUpdateError(result.error, id) };",
+              "seq": 2,
+              "status": "done",
+              "title": "grep -rn "toAgentUpdate" --include='*.ts' --include='*.tsx' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=out . | head -30",
+              "toolCallId": "toolu_01RTeh2MhJLsped1FM9D3V4S",
+            },
+            {
+              "command": "find . -name 'agent-update*' -not -path '*/node_modules/*'; sed -n '1,15p' packages/core/src/runtimes/acp/api/reducer/decode.ts",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2:tool:toolu_01Crh3GPzKsEJkJaE2JBiiVw",
+              "inputSummary": "Look for agent-update.ts and read the decode.ts header",
+              "kind": "execute-tool-call",
+              "outputText": "/**
+ * Baseline ACP SessionUpdate decoder.
+ *
+ * Converts raw ACP SDK SessionUpdate notifications into the parser's internal
+ * NormalizedEvent vocabulary. This is the parser-owned equivalent of the
+ * legacy toAgentUpdate in agent-update.ts — it is stateless, pure, and
+ * handles all ACP-specific decoding:
+ *
+ *   - Extracts text from content blocks for message and thinking variants.
+ *   - Extracts diff blocks from ToolCallContent arrays.
+ *   - Passes status and kind through unchanged (no UI-level remapping here).
+ *   - Preserves missing message ids for the stateful reducer to segment.
+ *   - Sets parentToolCallId to null (providers enrich via EnrichHook).
+ *   - Returns { kind: 'ignored' } for variants not yet rendered.
+ */",
+              "seq": 3,
+              "status": "done",
+              "title": "find . -name 'agent-update*' -not -path '*/node_modules/*'; sed -n '1,15p' packages/core/src/runtimes/acp/api/reducer/decode.ts",
+              "toolCallId": "toolu_01Crh3GPzKsEJkJaE2JBiiVw",
+            },
+          ],
+          "groupKind": "tool-run",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2:tool:toolu_01GUZdeGkMFJFyJ9hoe2Axtv:group",
+          "kind": "tool-group",
+          "label": "Ran 3 commands",
           "seq": 1,
-          "startedAt": 1577836800000,
           "status": "done",
-          "text": "The user wants me to search for \`toAgentUpdate\` in the codebase. I should use the Bash tool to grep for this function/variable definition.
-
-Let me search for it using grep.",
         },
         {
-          "command": "grep -rn "toAgentUpdate" /private/tmp/emdash-acp-fixture-1783037827823 --include="*.ts" --include="*.tsx" | head -20",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:2:tool:toolu_015T1fvNzvcrkCDuAoEEMf1p",
-          "kind": "execute-tool-call",
-          "outputText": "/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/agents/plugins/capabilities/acp.ts:85:   * \`toAgentUpdate\` conversion. Receives the already-decoded \`AgentUpdate\`
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/agents/plugins/capabilities/acp.ts:90:   * Omit for standard-ACP passthrough — \`toAgentUpdate\` handles baseline decoding.
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-session-runtime.test.ts:902:  it('baseline toAgentUpdate runs even without a provider enrich', async () => {
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-agent-connection.ts:7:import { toAgentUpdate } from './agent-update';
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-agent-connection.ts:79:    const base = toAgentUpdate(raw);
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.ts:5: * process by \`toAgentUpdate\` before being stored in \`AcpTurn.updates\` or emitted
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.ts:122:export function toAgentUpdate(update: SessionUpdate): AgentUpdate {
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/index.ts:45:export { toAgentUpdate } from './agent-update';
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-session-runtime.ts:58:   * Composed of the baseline \`toAgentUpdate\` plus the optional provider \`enrich\` hook.
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:3:import { toAgentUpdate } from './agent-update';
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:30:describe('toAgentUpdate', () => {
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:34:    const result = toAgentUpdate(agentText('hello', 'msg-1'));
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:44:    const result = toAgentUpdate(userText('world', 'msg-2'));
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:54:    const result = toAgentUpdate(agentText('hi'));
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:63:    expect(toAgentUpdate(update)).toStrictEqual({ kind: 'ignored' });
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:71:    expect(toAgentUpdate(update)).toStrictEqual({ kind: 'ignored' });
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:77:    const result = toAgentUpdate(agentThought('pondering'));
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:90:    expect(toAgentUpdate(update)).toStrictEqual({ kind: 'ignored' });
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:103:    expect(toAgentUpdate(update)).toStrictEqual({
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.test.ts:122:    const result = toAgentUpdate(update);",
-          "seq": 2,
-          "status": "done",
-          "title": "grep -rn "toAgentUpdate" /private/tmp/emdash-acp-fixture-1783037827823 --include="*.ts" --include="*.tsx" | head -20",
-          "toolCallId": "toolu_015T1fvNzvcrkCDuAoEEMf1p",
-        },
-        {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:2:thinking:msg_012c1bsBg7MqfceSREeLeMX3",
-          "kind": "thinking",
-          "segmentId": "msg_012c1bsBg7MqfceSREeLeMX3",
-          "seq": 3,
-          "startedAt": 1577836800000,
-          "status": "done",
-          "text": "I found it! The definition is at:
-\`packages/core/src/acp/agent-update.ts:122\`
-
-The grep output shows \`export function toAgentUpdate(update: SessionUpdate): AgentUpdate {\` at line 122 in that file.",
-        },
-        {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:2:message:msg_012c1bsBg7MqfceSREeLeMX3",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:2:message:assistant:provider:"msg_011ChXh4z2f898G8CxRaJZfA"",
           "kind": "message",
           "role": "assistant",
           "seq": 4,
-          "text": "**\`packages/core/src/acp/agent-update.ts:122\`**",
+          "text": "\`toAgentUpdate\` isn't defined anywhere in this codebase, so there's no file and line to give.
+
+The only mention is a comment at \`packages/core/src/runtimes/acp/api/reducer/decode.ts:6\`. It says the decoder in that file replaces "the legacy toAgentUpdate in agent-update.ts". That file no longer exists in the repo, so the old function seems to have been removed.
+
+- **What replaced it:** the decoder in \`packages/core/src/runtimes/acp/api/reducer/decode.ts\`. It turns raw ACP session updates into the reducer's internal events.
+- **A similar name that does exist:** \`toAgentUpdateError\`, defined at \`apps/emdash-desktop/src/core/features/agents/node/agent-error-mapping.ts:5\`. It's a different function that maps errors from agent updates.",
         },
       ],
       "seq": 2,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Read \`packages/core/src/acp/agent-update.ts\` and \`packages/core/src/acp/session-machine.ts\`, then explain in two sentences how they relate.",
         },
         {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:thinking:msg_01F2sC2qPhcPEqK9WG34rFTt",
-          "kind": "thinking",
-          "segmentId": "msg_01F2sC2qPhcPEqK9WG34rFTt",
-          "seq": 1,
-          "startedAt": 1577836800000,
-          "status": "done",
-          "text": "The user wants me to read two files and explain how they relate in two sentences. Let me read both files.",
-        },
-        {
           "children": [
             {
-              "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:tool:toolu_01EQQ7MeGGtaLE3iWWQR49hK",
-              "kind": "read-tool-call",
-              "path": "/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.ts",
-              "seq": 2,
+              "command": "ls packages/core/src/acp/ 2>&1; find packages/core/src -name 'session-machine*' -o -name 'agent-update*' | grep -v node_modules",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3:tool:toolu_019iMMVTqN1k1n89bHznuLPt",
+              "inputSummary": "Check whether the two requested files exist",
+              "kind": "execute-tool-call",
+              "outputText": "ls: packages/core/src/acp/: No such file or directory",
+              "seq": 1,
               "status": "done",
-              "title": "Read /private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/agent-update.ts",
-              "toolCallId": "toolu_01EQQ7MeGGtaLE3iWWQR49hK",
+              "title": "ls packages/core/src/acp/ 2>&1; find packages/core/src -name 'session-machine*' -o -name 'agent-update*' | grep -v node_modules",
+              "toolCallId": "toolu_019iMMVTqN1k1n89bHznuLPt",
             },
             {
-              "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:tool:toolu_01FKwN7A4ztxfhDKm2qSFUyg",
-              "kind": "read-tool-call",
-              "path": "/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/session-machine.ts",
+              "command": "find packages/core/src/runtimes/acp -maxdepth 3 -not -name '*.test.ts' | head -60; grep -rlniE "state machine|session.?machine" packages/core/src/runtimes/acp --include='*.ts' | head",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3:tool:toolu_01Li76t7VmgBfTXjotCbd4ve",
+              "inputSummary": "List the ACP runtime folder and find state machine files",
+              "kind": "execute-tool-call",
+              "outputText": "packages/core/src/runtimes/acp
+packages/core/src/runtimes/acp/api
+packages/core/src/runtimes/acp/node
+packages/core/src/runtimes/acp/api/contract.ts
+packages/core/src/runtimes/acp/api/errors.ts
+packages/core/src/runtimes/acp/api/schemas.ts
+packages/core/src/runtimes/acp/api/reducer
+packages/core/src/runtimes/acp/api/result.ts
+packages/core/src/runtimes/acp/api/models
+packages/core/src/runtimes/acp/api/client.ts
+packages/core/src/runtimes/acp/api/transport.ts
+packages/core/src/runtimes/acp/api/index.ts
+packages/core/src/runtimes/acp/api/worker.ts
+packages/core/src/runtimes/acp/node/worker-spec.ts
+packages/core/src/runtimes/acp/node/component.ts
+packages/core/src/runtimes/acp/node/connection
+packages/core/src/runtimes/acp/node/runtime
+packages/core/src/runtimes/acp/node/state
+packages/core/src/runtimes/acp/node/acp-test-support.ts
+packages/core/src/runtimes/acp/node/machine
+packages/core/src/runtimes/acp/node/api
+packages/core/src/runtimes/acp/node/index.ts
+packages/core/src/runtimes/acp/node/node
+packages/core/src/runtimes/acp/node/agent-ports
+packages/core/src/runtimes/acp/node/session
+packages/core/src/runtimes/acp/api/reducer/decode.ts
+packages/core/src/runtimes/acp/api/reducer/ids.ts
+packages/core/src/runtimes/acp/api/reducer/event-routing.ts
+packages/core/src/runtimes/acp/api/reducer/tool-runs.ts
+packages/core/src/runtimes/acp/api/reducer/item-fold.ts
+packages/core/src/runtimes/acp/api/reducer/parser.ts
+packages/core/src/runtimes/acp/api/reducer/normalized-event.ts
+packages/core/src/runtimes/acp/api/reducer/reducer.ts
+packages/core/src/runtimes/acp/api/reducer/content-stream.ts
+packages/core/src/runtimes/acp/api/reducer/index.ts
+packages/core/src/runtimes/acp/api/models/prompt.ts
+packages/core/src/runtimes/acp/api/models/permissions.ts
+packages/core/src/runtimes/acp/api/models/attachments.ts
+packages/core/src/runtimes/acp/api/models/agents.ts
+packages/core/src/runtimes/acp/api/models/session.ts
+packages/core/src/runtimes/acp/api/models/transcript.ts
+packages/core/src/runtimes/acp/api/models/index.ts
+packages/core/src/runtimes/acp/api/models/config.ts
+packages/core/src/runtimes/acp/api/models/turns
+packages/core/src/runtimes/acp/api/models/stop-reason.ts
+packages/core/src/runtimes/acp/api/models/terminals.ts
+packages/core/src/runtimes/acp/api/models/plan.ts
+packages/core/src/runtimes/acp/node/connection/source.ts
+packages/core/src/runtimes/acp/node/connection/acp-agent-connection.ts
+packages/core/src/runtimes/acp/node/runtime/session-router.ts
+packages/core/src/runtimes/acp/node/runtime/test
+packages/core/src/runtimes/acp/node/runtime/conversation-handle.ts
+packages/core/src/runtimes/acp/node/runtime/conversation-types.ts
+packages/core/src/runtimes/acp/node/runtime/runtime.ts
+packages/core/src/runtimes/acp/node/runtime/types.ts
+packages/core/src/runtimes/acp/node/runtime/session-materializer.ts
+packages/core/src/runtimes/acp/node/runtime/mcp-servers.ts
+packages/core/src/runtimes/acp/node/runtime/session-manager.ts
+packages/core/src/runtimes/acp/node/runtime/sessions-list-projector.ts
+packages/core/src/runtimes/acp/node/runtime/session-intent-schemas.ts
+packages/core/src/runtimes/acp/api/reducer/parser.ts
+packages/core/src/runtimes/acp/api/models/session.ts
+packages/core/src/runtimes/acp/node/index.ts
+packages/core/src/runtimes/acp/node/machine/machine.ts
+packages/core/src/runtimes/acp/node/machine/machine.test.ts
+packages/core/src/runtimes/acp/node/session/cell.ts",
+              "seq": 2,
+              "status": "done",
+              "title": "find packages/core/src/runtimes/acp -maxdepth 3 -not -name '*.test.ts' | head -60; grep -rlniE "state machine|session.?machine" packages/core/src/runtimes/acp --include='*.ts' | head",
+              "toolCallId": "toolu_01Li76t7VmgBfTXjotCbd4ve",
+            },
+            {
+              "command": "sed -n '1,30p' packages/core/src/runtimes/acp/node/machine/machine.ts; grep -rn "decode\\|reducer" packages/core/src/runtimes/acp/node/machine/machine.ts | head",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3:tool:toolu_01GefXjUhq2eVq3FjkBwSMKn",
+              "inputSummary": "Read the session machine header and check if it uses the decoder",
+              "kind": "execute-tool-call",
+              "outputText": "import type { Result, Unsubscribe } from '@emdash/shared';
+import { ok } from '@emdash/shared';
+import type {
+  AcpPermissionRequest,
+  AcpRuntimeError,
+  PromptInput,
+  QueuedPrompt,
+  SessionLifecycle,
+  SessionState,
+  StopReason,
+} from '#runtimes/acp/api';
+import { acpErr, makeTurnId } from '#runtimes/acp/api';
+import { createMachine, type Machine, type MachineBatch } from './primitive';
+
+export type SessionPhase =
+  | { kind: 'starting' }
+  | { kind: 'replaying'; turn: ControlTurn }
+  | { kind: 'ready' }
+  | { kind: 'working'; turn: ControlTurn }
+  | { kind: 'cancelling'; turn: ControlTurn }
+  | { kind: 'closed'; exitCode: number | null };
+
+export interface ControlTurn {
+  id: string;
+}
+
+export interface SessionMachineContext {
+  configOptionIds?: readonly string[];
+}",
               "seq": 3,
               "status": "done",
-              "title": "Read /private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/session-machine.ts",
-              "toolCallId": "toolu_01FKwN7A4ztxfhDKm2qSFUyg",
+              "title": "sed -n '1,30p' packages/core/src/runtimes/acp/node/machine/machine.ts; grep -rn "decode\\|reducer" packages/core/src/runtimes/acp/node/machine/machine.ts | head",
+              "toolCallId": "toolu_01GefXjUhq2eVq3FjkBwSMKn",
             },
           ],
-          "groupKind": "read-batch",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:tool:toolu_01EQQ7MeGGtaLE3iWWQR49hK:group",
+          "groupKind": "tool-run",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3:tool:toolu_019iMMVTqN1k1n89bHznuLPt:group",
           "kind": "tool-group",
-          "label": "2 file reads",
-          "seq": 2,
+          "label": "Ran 3 commands",
+          "seq": 1,
           "status": "done",
         },
         {
-          "durationMs": 0,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:thinking:msg_01UYwkDSUTu8dSqSiGTm6qQX",
-          "kind": "thinking",
-          "segmentId": "msg_01UYwkDSUTu8dSqSiGTm6qQX",
-          "seq": 4,
-          "startedAt": 1577836800000,
-          "status": "done",
-          "text": "Now I need to understand how these two files relate. Let me analyze:
-
-1. **agent-update.ts**: Defines the \`AgentUpdate\` type (a discriminated union with kinds like 'message', 'thinking', 'tool_call', 'tool_update', 'plan', 'ignored') and the \`toAgentUpdate()\` function that converts raw ACP SessionUpdate objects into the provider-neutral AgentUpdate vocabulary.
-
-2. **session-machine.ts**: Implements a pure ACP session state machine with pure functions \`decide()\` and \`evolve()\`, plus a stateful \`SessionMachine\` class. The state machine processes Commands (user intents) and DomainEvents (facts from the agent). Looking at the \`DomainEvent\` type, I see there's an \`Updated\` event that carries an \`AgentUpdate\`: \`{ type: 'Updated'; update: AgentUpdate }\`.
-
-So the relationship is:
-- \`agent-update.ts\` defines \`AgentUpdate\` and the conversion function to get there from raw ACP updates
-- \`session-machine.ts\` uses \`AgentUpdate\` in its DomainEvent type, specifically the \`Updated\` event that feeds updates through the state machine's \`evolve()\` function
-
-The connection is that the raw ACP \`SessionUpdate\` is converted to \`AgentUpdate\` by \`toAgentUpdate()\`, then that \`AgentUpdate\` is wrapped in a DomainEvent and fed into the session machine's state machine logic.
-
-Let me write this in two sentences.",
-        },
-        {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:3:message:msg_01UYwkDSUTu8dSqSiGTm6qQX",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:3:message:assistant:provider:"msg_011ChXh68wiVGTykosZCv97Z"",
           "kind": "message",
           "role": "assistant",
-          "seq": 5,
-          "text": "\`agent-update.ts\` defines the \`AgentUpdate\` type and exports the \`toAgentUpdate()\` function that converts raw ACP protocol messages into a provider-neutral vocabulary. \`session-machine.ts\` uses \`AgentUpdate\` in its \`Updated\` domain event to feed those converted updates through the pure state machine's \`evolve()\` function, which folds them into the session state and produces effects for the runtime to perform.",
+          "seq": 4,
+          "text": "I couldn't read either file because neither exists: there's no \`packages/core/src/acp/\` folder at all. The ACP code now lives under \`packages/core/src/runtimes/acp/\`.
+
+These look like the closest current versions, though I only checked the top of each file:
+
+- **Instead of \`agent-update.ts\`:** \`packages/core/src/runtimes/acp/api/reducer/decode.ts\`. Its header comment says it replaces the old \`toAgentUpdate\` from \`agent-update.ts\`.
+- **Instead of \`session-machine.ts\`:** \`packages/core/src/runtimes/acp/node/machine/machine.ts\`, which defines the session phases and \`SessionMachineContext\`.
+
+In two sentences: \`decode.ts\` turns raw ACP update messages into the reducer's internal events, which become the chat transcript. \`machine.ts\` separately tracks what state the session is in (starting, replaying, ready, working, cancelling or closed) and doesn't import the decoder, so one handles the content and the other handles the lifecycle.",
         },
       ],
       "seq": 3,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:4",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:4:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
-          "text": "Make a checklist / todo plan for adding an optional \`foo: string\` field to AgentUpdate. Do NOT edit any files.",
+          "text": "Use your todo/task-tracking tool (TodoWrite or update_plan — do not just write a markdown list) to create exactly 4 items for auditing the ACP reducer module. Then actually complete items 1 and 2 using read-only work only: read \`packages/core/src/acp/reducer/reducer.ts\` for item 1 and search for \`NormalizedEvent\` in \`packages/core/src/acp/reducer\` for item 2. Before starting each item, mark it in_progress; after finishing each item, mark it completed. Leave items 3 and 4 pending and summarize what you did.",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:4:message:msg_018nsD7aD5n5mNmXQdSVJwDy",
+          "children": [
+            {
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4:tool:toolu_01GYdeatb6r6W3u3xcowR6Z8",
+              "kind": "unknown-tool-call",
+              "name": "ToolSearch",
+              "seq": 1,
+              "status": "done",
+              "title": "ToolSearch",
+              "toolCallId": "toolu_01GYdeatb6r6W3u3xcowR6Z8",
+              "toolKind": "other",
+            },
+            {
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4:tool:toolu_01PhsYVAA6hrgdRHwDwtDesr",
+              "kind": "unknown-tool-call",
+              "name": "ToolSearch",
+              "seq": 2,
+              "status": "done",
+              "title": "ToolSearch",
+              "toolCallId": "toolu_01PhsYVAA6hrgdRHwDwtDesr",
+              "toolKind": "other",
+            },
+            {
+              "command": "cd packages/core/src/runtimes/acp/api/reducer && wc -l reducer.ts && sed -n '1,60p' reducer.ts && echo ---- && grep -rn "NormalizedEvent" . | grep -v test | head -30",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4:tool:toolu_012cB1N9YegGL6PthVFXsjg9",
+              "inputSummary": "Read the reducer and search for NormalizedEvent in the real reducer folder",
+              "kind": "execute-tool-call",
+              "outputText": "     530 reducer.ts
+import type { SessionUpdate } from '@agentclientprotocol/sdk';
+/**
+ * Pure parser state reducer.
+ *
+ * State is now composite — it holds the transcript slice (committed turns +
+ * active turn) and the session slices (config, usage, title) side by side.
+ * A single reduce() call routes each NormalizedEvent to the appropriate slice:
+ *
+ *   content and new foreground calls → turn/segment boundaries + item fold.
+ *   async tool/plan updates → their owner, without foreground side effects.
+ *
+ *   session kinds (config / commands / usage / title)
+ *     → slice update, no turn boundary side-effect.
+ *
+ *   ignored → no-op on all slices.
+ *
+ *   turn_end / replay_end → finalize + commit the active transcript turn.
+ *
+ * Turn boundary rules (transcript only):
+ *   OPEN (implicit):  a new user message (new item id) → close active + open.
+ *   OPEN (lazy):      agent content with no active turn → open.
+ *   CLOSE (explicit): 'turn_end' / 'replay_end' input → closeActive.
+ *   CLOSE (implicit): next new user message while a turn is active → closeActive + open.
+ */
+import type { AgentState, AgentStatus } from '../models/agents';
+import { providerConfigOptionSchema } from '../models/config';
+import type { SessionCommand, SessionConfigState, SessionUsage } from '../models/config';
+import { initialSessionConfigState } from '../models/config';
+import { SESSION_PLAN_ID, type PlanState } from '../models/plan';
+import type {
+  TranscriptItem,
+  ToolNode,
+  TranscriptTurnInitiator,
+  TranscriptTurnOutcome,
+  TranscriptTurn,
+} from '../models/turns';
+import {
+  closeContent,
+  initialSegment,
+  materializeContent,
+  type SegmentState,
+} from './content-stream';
+import { decodeSessionUpdate } from './decode';
+import { routeEvent, type ToolEvent, type ToolOwner } from './event-routing';
+import { makeMessageId, makeTurnId } from './ids';
+import { foldItem, finalizeItems, type FoldEvent } from './item-fold';
+import type { EnrichHook, NormalizedEvent } from './normalized-event';
+
+// The invariant check below reads NODE_ENV, which bundlers statically replace
+// in browser builds; the structural declaration keeps this isomorphic reducer
+// free of node ambient types.
+declare const process: { env: { NODE_ENV?: string } };
+
+export interface TranscriptSlice {
+  committed: TranscriptTurn[];
+  active: TranscriptTurn | null;
+}
+
+export interface ParserState {
+  transcript: TranscriptSlice;
+----
+decode.ts:5: * NormalizedEvent vocabulary. This is the parser-owned equivalent of the
+decode.ts:21:  NormalizedEvent,
+decode.ts:118: * Decode a raw ACP SessionUpdate into a NormalizedEvent.
+decode.ts:121:export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
+event-routing.ts:1:import type { NormalizedEvent } from './normalized-event';
+event-routing.ts:3:export type ToolEvent = Extract<NormalizedEvent, { parentToolCallId: string | null }>;
+event-routing.ts:18:export function isToolEvent(event: NormalizedEvent): event is ToolEvent {
+event-routing.ts:32:  event: NormalizedEvent,
+normalized-event.ts:4:  NormalizedEvent,
+parser.ts:41:import type { EnrichHook, NormalizedEvent } from './normalized-event';
+parser.ts:80:  pushEvent(event: NormalizedEvent, at = Date.now()): void {
+parser.ts:85:  advancesForeground(event: NormalizedEvent): boolean {
+item-fold.ts:2: * Item-level fold: NormalizedEvent -> TranscriptItem[].
+item-fold.ts:4: * foldItem applies one NormalizedEvent to an existing item list and returns
+item-fold.ts:32:  NormalizedEvent,
+item-fold.ts:39:  | Exclude<NormalizedEvent, { kind: 'message' | 'thinking' }>
+item-fold.ts:40:  | (Extract<NormalizedEvent, { kind: 'message' | 'thinking' }> & { itemId: string });
+item-fold.ts:309:  event: Extract<NormalizedEvent, { kind: 'subagent' | 'search' | 'mcp_tool' | 'web_fetch' }>,
+item-fold.ts:497:function planStatus(entries: Extract<NormalizedEvent, { kind: 'plan' }>['entries']): ToolStatus {
+item-fold.ts:504:  event: Extract<NormalizedEvent, { kind: 'plan' }>
+item-fold.ts:581: * Apply one NormalizedEvent to a turn's item list, returning an updated list.
+item-fold.ts:767:    // but the extended NormalizedEvent union requires a total switch.
+content-stream.ts:4:import type { NormalizedEvent } from './normalized-event';
+content-stream.ts:6:type ContentEvent = Extract<NormalizedEvent, { kind: 'message' | 'thinking' }>;
+index.ts:37:  NormalizedEvent,
+reducer.ts:7: * A single reduce() call routes each NormalizedEvent to the appropriate slice:
+reducer.ts:47:import type { EnrichHook, NormalizedEvent } from './normalized-event';
+reducer.ts:75:  | { kind: 'event'; event: NormalizedEvent; at: number }
+reducer.ts:144:  event: Extract<NormalizedEvent, { kind: 'message' }>,
+reducer.ts:159:  event: NormalizedEvent,",
+              "seq": 3,
+              "status": "done",
+              "title": "cd packages/core/src/runtimes/acp/api/reducer && wc -l reducer.ts && sed -n '1,60p' reducer.ts && echo ---- && grep -rn "NormalizedEvent" . | grep -v test | head -30",
+              "toolCallId": "toolu_012cB1N9YegGL6PthVFXsjg9",
+            },
+          ],
+          "groupKind": "tool-run",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4:tool:toolu_01GYdeatb6r6W3u3xcowR6Z8:group",
+          "kind": "tool-group",
+          "label": "Ran a command, used 2 tools",
+          "seq": 1,
+          "status": "done",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:4:message:assistant:provider:"msg_011ChXh7cCaSQzhNMyC2V4Ag"",
           "kind": "message",
           "role": "assistant",
-          "seq": 1,
-          "text": "Here's a checklist for adding an optional \`foo: string\` field to \`AgentUpdate\`. No files edited.
+          "seq": 4,
+          "text": "I couldn't create the 4 tracked items, because there's no TodoWrite, update_plan or other task tool in this session. I searched for one twice, including asking for those names directly, and both searches came back empty. As you asked, I didn't fake it with a markdown list, so nothing was marked in_progress or completed.
 
-## Plan: add optional \`foo?: string\` to \`AgentUpdate\`
+Both paths you gave also don't exist: there's no \`packages/core/src/acp/\` folder. The reducer actually lives in \`packages/core/src/runtimes/acp/api/reducer/\`, so I did both read-only steps there instead.
 
-**1. Decide scope of the field**
-- [ ] Confirm which variants get \`foo\` — a single variant (e.g. \`message\`), a subset, or all of the union in \`packages/core/src/acp/agent-update.ts:43\`. Optional fields on a discriminated union must be added per-variant, not once, so this decision drives the rest.
+**Item 1, reading \`reducer.ts\`:** it's a 530-line pure reducer. I read the top 60 lines.
+- Its state holds the transcript (finished turns plus the current one) and the session info (config, commands, usage, title).
+- Each \`reduce()\` call sends one event to the right part of that state.
+- A turn starts when a new user message arrives, or when the agent sends content and no turn is open. It ends on \`turn_end\` or \`replay_end\`, or when the next user message arrives.
+- It uses \`decodeSessionUpdate\` from \`decode.ts\`, \`routeEvent\` from \`event-routing.ts\` and \`foldItem\` from \`item-fold.ts\`.
 
-**2. Amend the type**
-- [ ] Add \`foo?: string;\` to the chosen variant(s) in the \`AgentUpdate\` union (\`agent-update.ts:43-93\`).
-- [ ] Update the doc comment above the union / relevant variant to explain what \`foo\` means and when it's populated.
+**Item 2, searching for \`NormalizedEvent\`:** the type comes from \`normalized-event.ts\` and is the format every step of the reducer shares.
+- \`decode.ts:121\` creates it: \`decodeSessionUpdate\` turns a raw ACP update into one.
+- \`event-routing.ts\` sorts out which events belong to tool calls.
+- \`content-stream.ts\` handles the message and thinking events.
+- \`item-fold.ts\` applies each event to a turn's item list.
+- \`reducer.ts\` (lines 75, 144 and 159) and \`parser.ts\` (lines 80 and 85) consume it, and \`index.ts\` exports it.
 
-**3. Populate it in \`toAgentUpdate\`**
-- [ ] In \`toAgentUpdate\` (\`agent-update.ts:122\`), set \`foo\` in the matching \`case\` block(s) — decoding it from the ACP \`SessionUpdate\` if it comes from the protocol, or leaving it unset if it's only populated later by provider \`enrich\`.
-- [ ] If \`foo\` originates from vendor \`_meta\` (like \`parentToolCallId\`), leave it \`undefined\` in the baseline and note that \`IAcpBehavior.enrich\` promotes it.
-
-**4. Provider enrichment (if applicable)**
-- [ ] Check \`packages/core/src/agents/plugins/capabilities/acp.ts\` (the \`enrich\` hook, ~line 85) and any provider \`enrich\` implementations under \`packages/plugins/\` to populate \`foo\` if it's vendor-specific.
-
-**5. Downstream consumers**
-- [ ] \`packages/core/src/acp/session-machine.ts\` — \`foo\` flows through \`Updated\` events and \`update\` Effects unchanged (no code change needed, but verify no exhaustive destructuring drops it).
-- [ ] Trace \`AgentUpdate\` consumers: \`src/core/features/conversations/browser/acp/\` (maps updates into \`@emdash/chat-ui\`) and \`packages/chat-ui/\` renderer — decide whether \`foo\` needs rendering or just passthrough.
-- [ ] Check \`SessionSnapshot\` / IPC serialization path (\`state.ts\`) — an optional string serializes fine, but confirm no schema/validation rejects unknown fields.
-
-**6. Tests**
-- [ ] Update/add cases in \`packages/core/src/acp/agent-update.test.ts\` covering \`foo\` set and unset.
-- [ ] Check \`acp-session-runtime.test.ts\` and any chat-ui snapshot tests for fixtures that assert on full \`AgentUpdate\` shape.
-
-**7. Verify**
-- [ ] \`pnpm run typecheck\` (catches every exhaustive switch/spread that needs updating).
-- [ ] \`pnpm run test\` (or focused \`@emdash/core\` + \`chat-ui\` targets).
-- [ ] \`pnpm run lint\` / \`pnpm run format\`.
-
-The two load-bearing spots are the union definition and \`toAgentUpdate\` (both in \`agent-update.ts\`); everything else is passthrough plus deciding whether the renderer should surface \`foo\`.",
+Items 3 and 4 were never defined since no tracker exists, and I made no changes. If a task tool gets enabled, I can set up the 4 items properly.",
         },
       ],
       "seq": 4,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:5",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:5",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:5:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:5:message:user:generated:0",
+          "kind": "message",
+          "role": "user",
+          "seq": 0,
+          "text": "Update the existing todo/plan using the todo/task-tracking tool again: add a fifth item named "summarize parser fixture gaps", remove item 4 entirely, then mark every remaining item completed. Do not edit files.",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:5:tool:toolu_014Qxn7Xqhu5p876FKoRrsmf",
+          "kind": "unknown-tool-call",
+          "name": "ToolSearch",
+          "seq": 1,
+          "status": "done",
+          "title": "ToolSearch",
+          "toolCallId": "toolu_014Qxn7Xqhu5p876FKoRrsmf",
+          "toolKind": "other",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:5:message:assistant:provider:"msg_011ChXh8XJvsfYopqtWbHB5b"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 2,
+          "text": "I couldn't make that update, because there's still no task-tracking tool in this session (I searched again and found nothing). That also means no todo list was ever created, so there's no item 4 to remove and nothing to mark completed.
+
+No files were edited. If you enable a task tool, I can set up the list in its final form: items 1 to 3 plus "summarize parser fixture gaps", all marked completed. Items 3 and the new one would be marked done without any work behind them, though, since I've only actually done items 1 and 2.",
+        },
+      ],
+      "seq": 5,
+    },
+    {
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:6",
+      "initiator": "user",
+      "items": [
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:6:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
@@ -614,513 +1778,561 @@ The two load-bearing spots are the union definition and \`toAgentUpdate\` (both 
         },
         {
           "command": "git rev-parse --abbrev-ref HEAD",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:5:tool:toolu_01JaFQWcogSDXZDV2gdCtAPX",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:6:tool:toolu_01FhEg8wNjofeTkzup8x6Vke",
+          "inputSummary": "Show the current branch name",
           "kind": "execute-tool-call",
           "outputText": "HEAD",
           "seq": 1,
           "status": "done",
           "title": "git rev-parse --abbrev-ref HEAD",
-          "toolCallId": "toolu_01JaFQWcogSDXZDV2gdCtAPX",
+          "toolCallId": "toolu_01FhEg8wNjofeTkzup8x6Vke",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:5:message:msg_01BFNx7jqLF9UinzgZwgsXex",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:6:message:assistant:provider:"msg_011ChXh97vmfZiheHABT5qTf"",
           "kind": "message",
           "role": "assistant",
           "seq": 2,
-          "text": "The output is \`HEAD\`, which means you're in a **detached HEAD state** — not on any branch. This matches the git status from the start of the session (which showed \`Current branch: HEAD\`). You're checked out directly to a commit rather than a named branch.",
+          "text": "The command printed \`HEAD\`, so you're not on a named branch. The checkout is in "detached HEAD" mode, sitting directly on a commit (most likely \`49540a61c\`, the latest commit when this session started). If you make commits here, create a branch first so they don't get lost.",
         },
       ],
-      "seq": 5,
+      "seq": 6,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:6",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:7",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:6:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:7:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Run \`ls packages\` and list the workspace package names.",
         },
         {
-          "command": "ls packages",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:6:tool:toolu_01LD1XT6tVwgeJpJJpmz44o7",
-          "kind": "execute-tool-call",
-          "outputText": "chat-ui
+          "children": [
+            {
+              "command": "ls /private/tmp/emdash-acp-fixture-1795976832827/packages",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:7:tool:toolu_018aahjv8jD8UpUGCvzfgePp",
+              "inputSummary": "List the folders in packages",
+              "kind": "execute-tool-call",
+              "outputText": "chat-ui
 core
 plugins
 shared
-ui",
+theme
+ui
+wire",
+              "seq": 1,
+              "status": "done",
+              "title": "ls /private/tmp/emdash-acp-fixture-1795976832827/packages",
+              "toolCallId": "toolu_018aahjv8jD8UpUGCvzfgePp",
+            },
+            {
+              "command": "cd /private/tmp/emdash-acp-fixture-1795976832827 && for d in packages/*/; do printf '%s ' "$d"; grep -m1 '"name"' "$d/package.json"; done",
+              "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:7:tool:toolu_01Hys9Xx2nj9KfXai6VuyRS9",
+              "inputSummary": "Read each package's name from its package.json",
+              "kind": "execute-tool-call",
+              "outputText": "packages/chat-ui/   "name": "@emdash/chat-ui",
+packages/core/   "name": "@emdash/core",
+packages/plugins/   "name": "@emdash/plugins",
+packages/shared/   "name": "@emdash/shared",
+packages/theme/   "name": "@emdash/theme",
+packages/ui/   "name": "@emdash/ui",
+packages/wire/   "name": "@emdash/wire",",
+              "seq": 2,
+              "status": "done",
+              "title": "cd /private/tmp/emdash-acp-fixture-1795976832827 && for d in packages/*/; do printf '%s ' "$d"; grep -m1 '"name"' "$d/package.json"; done",
+              "toolCallId": "toolu_01Hys9Xx2nj9KfXai6VuyRS9",
+            },
+          ],
+          "groupKind": "tool-run",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:7:tool:toolu_018aahjv8jD8UpUGCvzfgePp:group",
+          "kind": "tool-group",
+          "label": "Ran 2 commands",
           "seq": 1,
           "status": "done",
-          "title": "ls packages",
-          "toolCallId": "toolu_01LD1XT6tVwgeJpJJpmz44o7",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:6:message:msg_01CHjCVcRmD2eKqPWJQKWVpp",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:7:message:assistant:provider:"msg_011ChXh9vvGE8w5MYQGURiou"",
           "kind": "message",
           "role": "assistant",
-          "seq": 2,
-          "text": "The workspace packages are:
+          "seq": 3,
+          "text": "\`packages/\` has 7 workspace packages. Each package name is the folder name with an \`@emdash/\` prefix:
 
-- **chat-ui**
-- **core**
-- **plugins**
-- **shared**
-- **ui**",
+| Folder | Package name |
+|---|---|
+| \`chat-ui\` | \`@emdash/chat-ui\` |
+| \`core\` | \`@emdash/core\` |
+| \`plugins\` | \`@emdash/plugins\` |
+| \`shared\` | \`@emdash/shared\` |
+| \`theme\` | \`@emdash/theme\` |
+| \`ui\` | \`@emdash/ui\` |
+| \`wire\` | \`@emdash/wire\` |",
         },
       ],
-      "seq": 6,
+      "seq": 7,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:7",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:8",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:7:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:8:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Create the file \`.acp-fixture-scratch/NOTES.md\` containing exactly this line: \`# ACP fixture notes\`",
         },
         {
-          "content": "# ACP fixture notes
-",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:7:tool:toolu_01JeGgFpDENi9UKyGyURTM6X:/private/tmp/emdash-acp-fixture-1783037827823/.acp-fixture-scratch/NOTES.md",
-          "kind": "create-file-tool-call",
-          "path": "/private/tmp/emdash-acp-fixture-1783037827823/.acp-fixture-scratch/NOTES.md",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:8:tool:toolu_0131JFssbEQ55k2D4fQsPHqr",
+          "kind": "unknown-tool-call",
+          "locations": [
+            {
+              "path": "/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+            },
+          ],
+          "name": "Write /private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
           "seq": 1,
           "status": "done",
-          "title": "Write /private/tmp/emdash-acp-fixture-1783037827823/.acp-fixture-scratch/NOTES.md",
-          "toolCallId": "toolu_01JeGgFpDENi9UKyGyURTM6X",
+          "title": "Write /private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+          "toolCallId": "toolu_0131JFssbEQ55k2D4fQsPHqr",
+          "toolKind": null,
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:7:message:msg_01KT8Pkbv15P91bwomPmcPnt",
+          "content": "# ACP fixture notes
+",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:8:tool:toolu_0131JFssbEQ55k2D4fQsPHqr:/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+          "kind": "create-file-tool-call",
+          "path": "/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+          "seq": 2,
+          "status": "done",
+          "title": "Edit file",
+          "toolCallId": "toolu_0131JFssbEQ55k2D4fQsPHqr",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:8:message:assistant:provider:"msg_011ChXhAQyERWK6DaJTztKMF"",
           "kind": "message",
           "role": "assistant",
-          "seq": 2,
-          "text": "Created \`.acp-fixture-scratch/NOTES.md\` with the single line \`# ACP fixture notes\`.",
+          "seq": 3,
+          "text": "I created \`.acp-fixture-scratch/NOTES.md\` with the single line \`# ACP fixture notes\`. The file isn't committed and the folder isn't gitignored, so git will list it as untracked.",
         },
       ],
-      "seq": 7,
+      "seq": 8,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:8",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:9",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:8:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:9:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Append the line \`generated by fixture script\` to \`.acp-fixture-scratch/NOTES.md\`.",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:8:tool:toolu_01SdTsjTARBJXjkPGAa31kzt:/private/tmp/emdash-acp-fixture-1783037827823/.acp-fixture-scratch/NOTES.md",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:9:tool:toolu_01DfTaAnMvi96hDrVHgp1QNm",
+          "kind": "unknown-tool-call",
+          "locations": [
+            {
+              "path": "/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+            },
+          ],
+          "name": "Edit /private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+          "seq": 1,
+          "status": "done",
+          "title": "Edit /private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+          "toolCallId": "toolu_01DfTaAnMvi96hDrVHgp1QNm",
+          "toolKind": null,
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:9:tool:toolu_01DfTaAnMvi96hDrVHgp1QNm:/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
           "kind": "modify-file-tool-call",
           "newText": "# ACP fixture notes
 generated by fixture script",
           "oldText": "# ACP fixture notes",
-          "path": "/private/tmp/emdash-acp-fixture-1783037827823/.acp-fixture-scratch/NOTES.md",
-          "seq": 1,
+          "path": "/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch/NOTES.md",
+          "seq": 2,
           "status": "done",
           "title": "Edit file",
-          "toolCallId": "toolu_01SdTsjTARBJXjkPGAa31kzt",
+          "toolCallId": "toolu_01DfTaAnMvi96hDrVHgp1QNm",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:8:message:msg_01NDQLy3F4NYu6zVMdebDqfF",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:9:message:assistant:provider:"msg_011ChXhAqqxZFc5G2uvkrjbb"",
           "kind": "message",
           "role": "assistant",
-          "seq": 2,
-          "text": "Appended. The file now contains:
-
-\`\`\`
-# ACP fixture notes
-generated by fixture script
-\`\`\`",
+          "seq": 3,
+          "text": "I added \`generated by fixture script\` as the second line of \`.acp-fixture-scratch/NOTES.md\`, right below the heading.",
         },
       ],
-      "seq": 8,
+      "seq": 9,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:9",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:10",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:9:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:10:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Rename \`.acp-fixture-scratch/NOTES.md\` to \`.acp-fixture-scratch/NOTES2.md\`, then delete \`.acp-fixture-scratch/NOTES2.md\`.",
         },
         {
-          "command": "mv .acp-fixture-scratch/NOTES.md .acp-fixture-scratch/NOTES2.md && rm .acp-fixture-scratch/NOTES2.md && ls -la .acp-fixture-scratch",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:9:tool:toolu_01LB5oK2J3sbz7XV51uMA5Ub",
+          "command": "cd /private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch && mv NOTES.md NOTES2.md && ls && rm NOTES2.md && ls -A",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:10:tool:toolu_018d2zKFrsRsmApsS3LkZSnd",
+          "inputSummary": "Rename the notes file, then delete it",
           "kind": "execute-tool-call",
-          "outputText": "total 0
-drwxr-xr-x@  2 davidkonopka  wheel   64 Jul  2 17:18 .
-drwxr-xr-x@ 29 davidkonopka  wheel  928 Jul  2 17:18 ..",
+          "outputText": "NOTES2.md
+remove NOTES2.md? NOTES2.md",
           "seq": 1,
           "status": "done",
-          "title": "mv .acp-fixture-scratch/NOTES.md .acp-fixture-scratch/NOTES2.md && rm .acp-fixture-scratch/NOTES2.md && ls -la .acp-fixture-scratch",
-          "toolCallId": "toolu_01LB5oK2J3sbz7XV51uMA5Ub",
+          "title": "cd /private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch && mv NOTES.md NOTES2.md && ls && rm NOTES2.md && ls -A",
+          "toolCallId": "toolu_018d2zKFrsRsmApsS3LkZSnd",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:9:message:msg_018hXa3UZ3ByPyhvXFH2NwxN",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:10:message:assistant:provider:"msg_011ChXhBMo1w54wV6EWcaDeJ"",
           "kind": "message",
           "role": "assistant",
           "seq": 2,
-          "text": "Done. Renamed \`NOTES.md\` → \`NOTES2.md\`, then deleted \`NOTES2.md\`. The \`.acp-fixture-scratch/\` directory is now empty.",
-        },
-      ],
-      "seq": 9,
-    },
-    {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:10",
-      "initiator": "user",
-      "items": [
-        {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:10:message:auto:user:0",
-          "kind": "message",
-          "role": "user",
-          "seq": 0,
-          "text": "Use a subagent (Task tool) to find all files under \`packages/core/src/acp\` that contain the string \`stopReason\`, then summarize what each file does.",
+          "text": "The rename worked, but the delete didn't go through: \`rm\` is set up to ask for confirmation, and with no answer it left the file in place. I'll delete it again without the prompt.",
         },
         {
-          "agentId": "ad0a1acabfb4a0dc1",
-          "background": true,
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:10:tool:toolu_01N3Y7C4y7eLVpC11EJGC4oA",
-          "kind": "spawn-subagent-tool-call",
-          "name": "Agent",
-          "seq": 1,
+          "command": "command rm -f NOTES2.md && ls -A",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:10:tool:toolu_016NChFYZA19PcddFLP1oVEM",
+          "inputSummary": "Delete the renamed notes file without the confirmation prompt",
+          "kind": "execute-tool-call",
+          "outputText": "(Bash completed with no output)",
+          "seq": 3,
           "status": "done",
-          "title": "Agent",
-          "toolCallId": "toolu_01N3Y7C4y7eLVpC11EJGC4oA",
+          "title": "command rm -f NOTES2.md && ls -A",
+          "toolCallId": "toolu_016NChFYZA19PcddFLP1oVEM",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:10:message:msg_01BpSD8mA4TtQqxp3dJsUKLV",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:10:message:assistant:provider:"msg_011ChXhBgNTyEZPcratE6Yyw"",
           "kind": "message",
           "role": "assistant",
-          "seq": 2,
-          "text": "The search subagent is running in the background. I'll relay its findings once it completes.",
+          "seq": 4,
+          "text": "Both steps are done:
+
+1. I renamed \`NOTES.md\` to \`NOTES2.md\`.
+2. I deleted \`NOTES2.md\`. The first \`rm\` stopped at a confirmation prompt and left the file in place, so I ran it again without the prompt, and the file is now gone.
+
+The \`.acp-fixture-scratch/\` folder is still there, but it's empty. Git ignores empty folders, so it won't show up as a change.",
         },
       ],
       "seq": 10,
     },
     {
-      "id": "677167db-64b7-4193-8470-302e96b223a6:turn:11",
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:11",
       "initiator": "user",
       "items": [
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:11:message:auto:user:0",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:11:message:user:generated:0",
+          "kind": "message",
+          "role": "user",
+          "seq": 0,
+          "text": "Launch a foreground subagent (Task tool) to read \`packages/core/src/acp/reducer/decode.ts\` and search \`packages/core/src/acp/reducer\` for \`NormalizedEvent\`, then summarize the files it looked at. The subagent should perform the read and search itself.",
+        },
+        {
+          "description": "Explore",
+          "endedAt": 1577836800000,
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:11:subagent:acabcb7641d82aca4",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 1,
+          "sessionId": "acabcb7641d82aca4",
+          "startedAt": 1577836800000,
+          "state": "idle",
+          "title": "Read decode.ts and search NormalizedEvent",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:11:message:assistant:provider:"msg_011ChXhER4o1kVw33mpEUa5B"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 2,
+          "text": "I ran a foreground subagent, and it did the read and the search itself. Both of your paths were missing again (\`packages/core/src/acp/\` doesn't exist), so it used the real folder, \`packages/core/src/runtimes/acp/api/reducer/\`. Its findings match what I saw earlier.
+
+**What \`decode.ts\` does**
+- It exports one pure function, \`decodeSessionUpdate\` (line 121). It takes a raw ACP update and returns a \`NormalizedEvent\`.
+- It handles these update kinds: user, agent and thinking messages, tool calls and tool call updates, plans, config, commands, usage, and session titles.
+- Any other kind, plus empty or non-text messages, returns \`{ kind: 'ignored' }\`.
+- Its only caller is \`reducer.ts\`, at lines 357 and 360.
+
+**Files that use \`NormalizedEvent\`** (tests left out)
+- \`normalized-event.ts\` doesn't define the type; it re-exports it. The real definition is outside the reducer folder, in \`packages/core/src/primitives/acp-transcript/api/normalized-event.ts:38\`.
+- \`index.ts\` re-exports it as part of the folder's public API.
+- \`decode.ts\` produces it.
+- \`reducer.ts\`, \`item-fold.ts\`, \`parser.ts\`, \`content-stream.ts\` and \`event-routing.ts\` consume it.
+
+**Files the subagent looked at**
+- It read \`decode.ts\` in full, and the top lines of \`normalized-event.ts\` and \`index.ts\`.
+- It searched all the non-test files in the reducer folder, and found the real definition file with a wider search but didn't open it.
+
+Nothing was edited.",
+        },
+      ],
+      "seq": 11,
+    },
+    {
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:12",
+      "initiator": "user",
+      "items": [
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:12:message:user:generated:0",
+          "kind": "message",
+          "role": "user",
+          "seq": 0,
+          "text": "Launch two subagents in parallel. The first should summarize \`packages/core/src/acp/reducer/parser.ts\`; the second should summarize \`packages/core/src/acp/reducer/item-fold.ts\`. Wait for both and then combine their answers in two short bullets.",
+        },
+        {
+          "description": "Explore",
+          "endedAt": 1577836800000,
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:12:subagent:a82d85b9bef5d45c7",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 1,
+          "sessionId": "a82d85b9bef5d45c7",
+          "startedAt": 1577836800000,
+          "state": "idle",
+          "title": "Summarize parser.ts",
+        },
+        {
+          "description": "Explore",
+          "endedAt": 1577836800000,
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:12:subagent:ac335951bc4897b4d",
+          "kind": "subagent-session",
+          "outcome": "completed",
+          "seq": 2,
+          "sessionId": "ac335951bc4897b4d",
+          "startedAt": 1577836800000,
+          "state": "idle",
+          "title": "Summarize item-fold.ts",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:12:message:assistant:provider:"msg_011ChXhFPmT462S4X336MR8c"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 3,
+          "text": "Both subagents are running in parallel, one on \`parser.ts\` and one on \`item-fold.ts\`. They'll fall back to the real \`runtimes/acp/api/reducer/\` paths, since the \`acp/reducer\` paths you gave don't exist. I'll combine their answers into two bullets once both finish.",
+        },
+      ],
+      "seq": 12,
+    },
+    {
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:13",
+      "initiator": "user",
+      "items": [
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:13:message:user:generated:0",
+          "kind": "message",
+          "role": "user",
+          "seq": 0,
+          "text": "Launch a background subagent to search the repo for every usage of \`stopReason\` and write a short summary. Do not wait for it; answer immediately with the session id from \`pwd\` and say that the background task is running.",
+        },
+        {
+          "command": "pwd",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:13:tool:toolu_01WP3fpW3mYLNrj7PKtfb4jT",
+          "inputSummary": "Print the current working directory",
+          "kind": "execute-tool-call",
+          "outputText": "/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch",
+          "seq": 1,
+          "status": "done",
+          "title": "pwd",
+          "toolCallId": "toolu_01WP3fpW3mYLNrj7PKtfb4jT",
+        },
+        {
+          "description": "Explore",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:13:subagent:a8ffd3ab582dde8ab",
+          "kind": "subagent-session",
+          "seq": 2,
+          "sessionId": "a8ffd3ab582dde8ab",
+          "startedAt": 1577836800000,
+          "state": "running",
+          "title": "Find stopReason usages",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:13:message:assistant:provider:"msg_011ChXhG4CVFto4mNYCXXBH5"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 3,
+          "text": "The background subagent searching for \`stopReason\` is running.
+
+\`pwd\` printed \`/private/tmp/emdash-acp-fixture-1795976832827/.acp-fixture-scratch\`. That's a folder path, not a session id. The only id-like part is \`1795976832827\` in the folder name, which looks like a fixture id rather than a session id.
+
+The \`parser.ts\` and \`item-fold.ts\` subagents are still running too. When they finish, I'll send the two combined bullets, and the \`stopReason\` summary when that search completes.",
+        },
+      ],
+      "seq": 13,
+    },
+    {
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:14",
+      "initiator": "user",
+      "items": [
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:14:message:user:generated:0",
+          "kind": "message",
+          "role": "user",
+          "seq": 0,
+          "text": "Check whether the background subagent from the previous step has finished. If it has, summarize its result; otherwise report that it is still running.",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:14:message:assistant:provider:"msg_011ChXhGLBfiVHAzc5S2yzn3"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 1,
+          "text": "Both subagents have finished. Neither \`acp/reducer\` path existed, so each one read the file in \`packages/core/src/runtimes/acp/api/reducer/\` instead. Combined:
+
+- **\`parser.ts\`** wraps the pure \`reduce\` function in a class called \`AcpTranscriptParser\` (line 61) that keeps state. You feed it updates with \`push\` or \`pushEvent\`, steer it with the turn and replay controls, and read the transcript, config, usage, title, agents and plan back through getters.
+- **\`item-fold.ts\`** builds the transcript. \`foldItem\` (line 587) applies one event to a turn's list of items: messages, thinking, tool calls, file diffs, plans and so on. It then nests tool calls under the tool call that started them. \`finalizeItems\` (line 781) marks thinking and foreground tools as done when a turn ends.
+
+The background \`stopReason\` search is still running.",
+        },
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:14:message:assistant:provider:"msg_011ChXhGiRdgLbfoLXeQYGyR"",
+          "kind": "message",
+          "role": "assistant",
+          "seq": 2,
+          "text": "The \`stopReason\` subagent is still running. I haven't received a completion notice from it, so I don't have its summary yet.
+
+The notice that just came in was for the \`item-fold.ts\` subagent, and I already included its answer in the last two bullets. I'll summarize the \`stopReason\` results as soon as that search finishes.",
+        },
+      ],
+      "seq": 14,
+    },
+    {
+      "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:15",
+      "initiator": "user",
+      "items": [
+        {
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:15:message:user:generated:0",
           "kind": "message",
           "role": "user",
           "seq": 0,
           "text": "Explain the ACP session lifecycle in detail, using markdown headings for each phase and including a fenced code block showing an example sequence of events.",
         },
         {
-          "command": "grep -rl "stopReason" /private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:11:tool:toolu_01AY8xD2Y4FtSd1YEV7FdL91",
-          "kind": "execute-tool-call",
-          "outputText": "/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/state.ts
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-test-support.ts
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-session-runtime.test.ts
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/session-machine.test.ts
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/acp-session-runtime.ts
-/private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/session-machine.ts",
-          "parentToolCallId": "toolu_01N3Y7C4y7eLVpC11EJGC4oA",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:15:tool:toolu_01B2si3nKKw59ofcBzrY3Fz7",
+          "kind": "read-tool-call",
+          "locations": [
+            {
+              "line": 1,
+              "path": "/private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/node/machine/machine.ts",
+            },
+          ],
           "seq": 1,
           "status": "done",
-          "title": "grep -rl "stopReason" /private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp",
-          "toolCallId": "toolu_01AY8xD2Y4FtSd1YEV7FdL91",
+          "title": "Read /private/tmp/emdash-acp-fixture-1795976832827/packages/core/src/runtimes/acp/node/machine/machine.ts",
+          "toolCallId": "toolu_01B2si3nKKw59ofcBzrY3Fz7",
         },
         {
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:11:message:msg_013h49auSubLZw7pd5oKY1Wa",
+          "id": "36acaabf-8aec-45b6-b962-291ee2718ee3:turn:15:message:assistant:provider:"msg_011ChXhHC3oUQd5h6cvax1Fk"",
           "kind": "message",
           "role": "assistant",
           "seq": 2,
-          "text": "The ACP session lifecycle is a state machine defined in \`packages/core/src/acp/session-machine.ts\`. It's built on a strict separation: **Commands** are validated intents that may be rejected (via \`decide\`), while **DomainEvents** are facts that are always folded into state (via \`evolve\`). Both are pure functions with no I/O — they emit \`Effect\`s that the runtime interprets.
+          "text": "# How an ACP session moves through its lifecycle
 
-There are six phases: \`starting\`, \`replaying\`, \`ready\`, \`working\`, \`cancelling\`, and \`closed\`.
+The lifecycle lives in \`packages/core/src/runtimes/acp/node/machine/machine.ts\`. A session is always in one of six phases: \`starting\`, \`replaying\`, \`ready\`, \`working\`, \`cancelling\` or \`closed\`.
 
-## \`starting\`
+## How the machine works
 
-The initial phase for every session (\`initialMachineState\`). The session has been created but neither established nor replayed yet. Two mutually exclusive exits:
+Three kinds of message drive it:
 
-- **\`newSession\` path** → \`SessionReady\` event → \`ready\`. Used when starting fresh; the session becomes immediately usable.
-- **\`loadSession\` path** → \`ReplayStarted\` event → \`replaying\`. Used when a prior session is being restored and its transcript must be replayed first.
+- **Commands** are requests from the user, such as \`Prompt\`, \`Cancel\` or \`ResolvePermission\`. \`decide()\` (line 112) checks each command against the current state, then either rejects it with an error or turns it into events.
+- **Events** are facts that have happened, such as \`PromptStarted\`, \`TurnEnded\` or \`ProcessClosed\`. \`evolve()\` (line 176) applies each one and returns the new state plus a list of **effects**.
+- **Effects** are side jobs for the runtime to carry out. Examples are "publish the new state", "send this queued prompt", "show a permission request" and "mark subagents done".
 
-Both setup events may carry \`modes\` and \`configOptions\`; a \`meta\` effect is emitted alongside \`state\` only when that metadata is actually present (\`needsMetaEffect\`).
+If an event arrives in the wrong phase, for example \`PromptStarted\` while not \`ready\`, the state stays the same and the machine emits a \`warn\` effect instead of crashing.
 
-## \`replaying\`
+## Phase 1: Starting
 
-Reached only on the \`loadSession\` path. A synthetic replay turn (\`source: 'replay'\`) is opened via \`makeTurn\` to accumulate the historical updates streaming back from the agent.
+Every session begins here (\`initialMachineState\`, line 58). Two ways lead out:
 
-- \`SessionLoaded\` may arrive here to fold in session metadata (modes/config) without changing phase.
-- \`ReplayEnded\` commits the replay turn with its final status and transitions to \`ready\`.
+- **New session:** \`SessionReady\` moves straight to \`ready\`. If a prompt was queued in the meantime, it gets sent right away.
+- **Existing session:** \`ReplayStarted\` moves to \`replaying\` so the history can be loaded first.
 
-## \`ready\`
+## Phase 2: Replaying
 
-The idle, usable state — the only phase where a new prompt is accepted. \`isPromptReady\` returns \`true\` exclusively for \`ready\`, and \`canSubmit\` additionally requires no pending permission.
+The agent re-sends the old conversation so the transcript can be rebuilt. The replay counts as a turn, with turn index 0.
 
-- A \`Prompt\` command (valid only here) produces \`PromptStarted\` → \`working\`.
-- Metadata changes (\`MetaChanged\`) can update modes, config options, available commands, and usage figures without leaving \`ready\`.
+- \`SessionLoaded\` is accepted but changes nothing.
+- \`ReplayEnded\` moves to \`ready\`. It marks the replay turn's subagents as completed and sends the first queued prompt, if there is one.
+- A new prompt sent during replay is rejected with an invalid-state error. The exception is when the agent is already busy on its own, in which case the prompt is queued.
 
-## \`working\`
+## Phase 3: Ready
 
-An in-flight turn is active. \`PromptStarted\` opens a live turn (\`source: 'live'\`) whose first update is the synthesized user message, and emits an \`agentEvent\` with phase \`start\`.
+The session is idle and can take a prompt. This is the only phase where \`canSubmit\` is true.
 
-- **\`Updated\`** events append streamed agent updates to the active turn and emit \`update\` effects. Crucially, \`Updated\` never flips the lifecycle — it stays \`working\`.
-- **\`TurnEnded\`** commits the turn (status \`complete\`/\`cancelled\`/\`error\` derived from the outcome), records \`lastStopReason\`, and returns to \`ready\`, emitting an \`agentEvent\` of \`stop\` or \`error\`.
-- **\`Cancel\`** command → \`CancellationRequested\` → \`cancelling\`.
+- \`Prompt\` becomes \`PromptStarted\`, which moves to \`working\`. That creates a new turn (id built from the conversation id and the next turn index) and emits an \`agentEvent: start\`.
+- If the agent is still busy, the prompt goes into the queue instead. Busy here means it's still active after the turn (\`agentTurnActive\`) or has background subagents running (\`backgroundAgentCount > 0\`).
 
-## \`cancelling\`
+## Phase 4: Working
 
-The user requested cancellation but the agent hasn't acknowledged the turn's end yet. On entering, all pending permission requests are drained with \`cancelled: true\`. The phase resolves when \`TurnEnded\` arrives, transitioning back to \`ready\`.
+The agent is handling a turn.
 
-## \`closed\`
+- **New prompts** are queued, not sent. You can edit, remove or reorder queued prompts. A reorder has to list exactly the prompts already in the queue.
+- **Permissions:** \`PermissionRequested\` adds the request to \`pendingPermissions\` and tells the UI. \`ResolvePermission\` only works for a request id that's actually pending.
+- **Cancel:** this becomes \`CancellationRequested\`, which moves to \`cancelling\`. All pending permission requests are closed out as cancelled.
+- **Turn end:** \`TurnEnded\` goes back to \`ready\`.
+  - It saves \`lastStopReason\` and \`lastTurnErrored\`.
+  - It emits \`agentEvent: stop\` or \`error\`, and marks the turn's subagents completed.
+  - If the turn errored or was cancelled, it also marks every subagent as failed.
+  - It sends the next queued prompt, but only if no background subagents are still running.
 
-Terminal. Reached from \`ready\`, \`working\`, or \`cancelling\` when \`ProcessClosed\` fires (agent process exited / connection dropped). Any still-active turn is committed as \`status: 'error'\`, pending permissions are drained as cancelled, and \`closed\` + \`state\` effects are emitted with the exit code.
+## Phase 5: Cancelling
 
-## Permissions (orthogonal to phase)
+A cancel was requested and the machine is waiting for the agent to confirm.
 
-Permission handling spans phases rather than being one: \`PermissionRequested\` appends to \`pendingPermissions\`; \`PermissionResolved\` removes one; and both \`CancellationRequested\` and \`ProcessClosed\` drain all pending requests as cancelled.
+- Nothing new happens here. A second \`Cancel\` does nothing, and \`canCancel\` is false.
+- The phase ends when \`TurnEnded\` arrives, usually with the stop reason \`cancelled\`. That goes back to \`ready\` and marks all subagents as failed.
 
-## Example event sequence
+A cancel can also arrive while the session is \`ready\` but the agent is still busy in the background. In that case the phase stays \`ready\`: the machine clears the busy flag, closes pending permissions and marks all subagents as failed.
 
-A typical \`loadSession\` restore followed by one user turn:
+## Phase 6: Closed
+
+\`ProcessClosed\` can arrive from any phase when the agent process exits.
+
+- It closes all pending permissions as cancelled and marks all subagents as failed.
+- It emits a \`closed\` effect with the exit code.
+- Nothing leads out of \`closed\`. Any later prompt is rejected, because only \`ready\` accepts one.
+
+## Example sequence
+
+This example loads an existing session, runs a prompt with a queued follow-up and a permission check, cancels the second turn, and then shuts down:
 
 \`\`\`text
-Phase: starting
-  → E: ReplayStarted                     ⇒ phase: replaying   [effect: state]
-  → E: SessionLoaded {modes, config}     ⇒ phase: replaying   [effect: meta]
-  → E: Updated (historical agent_message) ⇒ phase: replaying  [effect: update]
-  → E: ReplayEnded {status: complete}    ⇒ phase: ready       [effects: turnCommitted, state]
+# phase: starting
+ReplayStarted                     -> replaying (turn 0)
+SessionLoaded                     -> no change
+ReplayEnded { complete }          -> ready            effects: state, settleAgents(turn, completed)
 
-Phase: ready
-  → C: Prompt {userUpdate}               ⇒ (decide ok) 
-  → E: PromptStarted {userUpdate}        ⇒ phase: working     [effects: state, update, agentEvent:start]
+Prompt "fix the failing test"     -> PromptStarted -> working (turn 1)
+                                                      effects: state, agentEvent(start)
+Prompt "also update the docs"     -> PromptQueued     queue: [docs]
+PermissionRequested req-1         -> pending: [req-1] effects: permissionRequest(req-1)
+ResolvePermission req-1           -> PermissionResolved -> pending: []
+TurnEnded { stopped: end_turn }   -> ready, lastStopReason = end_turn
+                                                      effects: agentEvent(stop),
+                                                               settleAgents(turn, completed),
+                                                               sendPrompt(docs)
 
-Phase: working
-  → E: Updated (agent_message_chunk)     ⇒ phase: working     [effect: update]
-  → E: PermissionRequested {req-1}       ⇒ phase: working     [effect: permissionRequest]
-  → C: ResolvePermission {req-1, allow}  ⇒ (decide ok)
-  → E: PermissionResolved {req-1}        ⇒ phase: working     [effect: permissionResolved]
-  → E: Updated (tool_call_update)        ⇒ phase: working     [effect: update]
-  → E: TurnEnded {stopped, end_turn}     ⇒ phase: ready       [effects: turnCommitted, state, agentEvent:stop]
+PromptStarted "also update docs"  -> working (turn 2)
+Cancel                            -> CancellationRequested -> cancelling
+TurnEnded { stopped: cancelled }  -> ready, lastStopReason = cancelled
+                                                      effects: agentEvent(stop),
+                                                               settleAgents(turn, completed),
+                                                               settleAgents(all, failed)
 
-Phase: ready
-  → E: ProcessClosed {exitCode: 0}       ⇒ phase: closed      [effects: state, closed]
+ProcessClosed { exitCode: 0 }     -> closed           effects: settleAgents(all, failed),
+                                                               state, closed(0)
 \`\`\`
 
-Note how \`decide\` gates the \`Prompt\`/\`ResolvePermission\` **commands** (rejecting out-of-phase intents with an \`AcpRuntimeError\` and no state change), while \`evolve\` unconditionally folds the **events**, and an out-of-place event would yield only a diagnostic \`warn\` effect rather than an error.
+The arrows show what \`decide()\` turns each command into, and the phase that \`evolve()\` lands in. One step is my inference: I'm assuming the \`sendPrompt\` effect leads the runtime to start turn 2. The machine itself only emits the effect, and I didn't check the runtime code that handles it.
 
-Separately — the background subagent finished its \`stopReason\` file search; want me to relay its summary?",
-        },
-        {
-          "command": "for f in state.ts acp-test-support.ts acp-session-runtime.test.ts session-machine.test.ts acp-session-runtime.ts session-machine.ts; do echo "===== $f ====="; head -30 /private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/$f; echo; done",
-          "id": "677167db-64b7-4193-8470-302e96b223a6:turn:11:tool:toolu_01HiEJYjpi7zXdZACwyuVM4Q",
-          "kind": "execute-tool-call",
-          "outputText": "===== state.ts =====
-/**
- * Shared turn model for ACP conversation history.
- *
- * AcpSessionRuntime is the single authority on turn state: it owns history
- * (committed turns) and the at-most-one active turn, committing turns via
- * prompt() stopReason.  The renderer queries this data on mount rather than
- * reconstructing it from a replay event stream.
- */
-import type {
-  AvailableCommand,
-  SessionConfigOption,
-  SessionModeState,
-  StopReason,
-} from '@agentclientprotocol/sdk';
-import type { AgentUpdate } from './agent-update';
-import type { AcpPermissionRequest } from './permissions';
-
-/**
- * Provider-neutral snapshot of ACP usage_update data.
- * Tracks context-window consumption and cumulative session cost.
- */
-export interface SessionUsage {
-  /** Total context window size in tokens. */
-  contextSize: number;
-  /** Tokens currently in context. */
-  contextUsed: number;
-  /** Cumulative session cost, if the agent reports it. */
-  cost: { amount: number; currency: string } | null;
-}
-
-
-===== acp-test-support.ts =====
-/**
- * Reusable test helpers for AcpSessionRuntime tests.
- *
- * Not a test file itself (no \`.test.\` suffix) — Vitest will not collect it.
- * Import from \`./acp-test-support\` in test files that need it.
- */
-
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import type { Client } from '@agentclientprotocol/sdk';
-import { noopLogger } from '@emdash/shared/logger';
-import { vi } from 'vitest';
-import type { AcpAgentApi, IAcpBehavior } from '../agents/plugins/capabilities/acp';
-import type { AcpRuntimeListener, AcpSessionRuntimeDeps, AcpStartInput } from './runtime';
-import type { AcpTurn, SessionSnapshot } from './state';
-import type {
-  AcpProcessHandle,
-  AcpProcessHost,
-  AcpFs,
-  AcpTerminalExit,
-  AcpTerminalProcess,
-} from './transport';
-
-/**
- * Creates a recording AcpRuntimeListener.
- * \`emitted(field)\` returns all objects emitted via that method.
- */
-export function createRecordingListener() {
-  const snapshots: { conversationId: string; snapshot: SessionSnapshot }[] = [];
-  const updates: { conversationId: string; turnId: string; seq: number }[] = [];
-
-===== acp-session-runtime.test.ts =====
-import type { PermissionOptionKind, SessionUpdate } from '@agentclientprotocol/sdk';
-import { describe, expect, it, vi } from 'vitest';
-import { AcpSessionRuntime } from './acp-session-runtime';
-import {
-  FakeAcpProcessHandle,
-  FakeAcpTerminalProcess,
-  makeAcpHarness,
-  makeStartInput,
-} from './acp-test-support';
-import type { AgentUpdate } from './agent-update';
-
-// ---------------------------------------------------------------------------
-// Pooling
-// ---------------------------------------------------------------------------
-
-describe('AcpSessionRuntime – pooling', () => {
-  it('two conversations in the same workspace share one child process', async () => {
-    const h = makeAcpHarness();
-    const rt = new AcpSessionRuntime(h.deps);
-
-    h.agent.newSession
-      .mockResolvedValueOnce({ sessionId: 'session-a' })
-      .mockResolvedValueOnce({ sessionId: 'session-b' });
-
-    await rt.start(makeStartInput({ conversationId: 'conv-a', workspaceId: 'ws-1' }));
-    await rt.start(makeStartInput({ conversationId: 'conv-b', workspaceId: 'ws-1' }));
-
-    expect(h.children).toHaveLength(1);
-    expect(h.agent.newSession).toHaveBeenCalledTimes(2);
-  });
-
-===== session-machine.test.ts =====
-import { isErr, isOk } from '@emdash/shared';
-import { describe, expect, it } from 'vitest';
-import type { AgentUpdate } from './agent-update';
-import type { AcpPermissionRequest } from './permissions';
-import type { SessionMachineState } from './session-machine';
-import {
-  decide,
-  evolve,
-  initialMachineState,
-  activeTurnFromPhase,
-  phaseToLifecycle,
-  SessionMachine,
-} from './session-machine';
-
-const CONV_ID = 'conv-test';
-
-function makeReady(): SessionMachineState {
-  const s0 = initialMachineState(CONV_ID);
-  const { state } = evolve(s0, { type: 'SessionReady' });
-  return state;
-}
-
-function makeWorking(): SessionMachineState {
-  const ready = makeReady();
-  const userUpdate: AgentUpdate = { kind: 'message', role: 'user', messageId: null, text: 'hello' };
-  const events = decide(ready, { type: 'Prompt', userUpdate });
-  if (!isOk(events)) throw new Error('decide Prompt failed');
-  let s = ready;
-  for (const ev of events.data) {
-    ({ state: s } = evolve(s, ev));
-
-===== acp-session-runtime.ts =====
-import type {
-  Client,
-  CreateTerminalRequest,
-  CreateTerminalResponse,
-  KillTerminalRequest,
-  KillTerminalResponse,
-  LoadSessionRequest,
-  NewSessionRequest,
-  ReadTextFileRequest,
-  ReadTextFileResponse,
-  ReleaseTerminalRequest,
-  ReleaseTerminalResponse,
-  RequestPermissionRequest,
-  RequestPermissionResponse,
-  SessionNotification,
-  SessionUpdate,
-  SetSessionConfigOptionRequest,
-  SetSessionModeRequest,
-  TerminalOutputRequest,
-  TerminalOutputResponse,
-  WaitForTerminalExitRequest,
-  WaitForTerminalExitResponse,
-  WriteTextFileRequest,
-  WriteTextFileResponse,
-} from '@agentclientprotocol/sdk';
-import type { Result } from '@emdash/shared';
-import { isErr, LifecycleMap, ok, toSerializedError } from '@emdash/shared';
-import type { AcpAgentApi, IAcpBehavior } from '../agents/plugins/capabilities/acp';
-import { createAcpAgentConnection } from './acp-agent-connection';
-import { AgentTerminalManager } from './agent-ports/terminal-manager';
-
-===== session-machine.ts =====
-/**
- * Pure ACP session state machine.
- *
- * Separates inputs into two distinct kinds:
- *
- * - Commands — intents from the public API that MAY be rejected by validation.
- *   They produce zero or more DomainEvents on success, or an AcpRuntimeError on
- *   failure. No state changes occur on rejection.
- *
- * - DomainEvents — facts from the agent process, ACP notifications, or our own
- *   orchestration that are ALWAYS folded into state. An out-of-place event
- *   yields only a diagnostic \`warn\` Effect, never an error.
- *
- * The two pure functions \`decide\` and \`evolve\` contain no I/O. The runtime
- * feeds commands through \`decide\` to get events, then feeds events through
- * \`evolve\` to get the next state and the list of Effects to perform.
- *
- * State machine transitions:
- *
- *   starting → replaying (E: ReplayStarted — only when loadSession capable)
- *   starting → ready     (E: SessionReady — newSession path)
- *   replaying → ready    (E: ReplayEnded)
- *   ready → working      (C: Prompt → E: PromptStarted)
- *   working → ready      (E: TurnEnded)
- *   working → cancelling (C: Cancel → E: CancellationRequested)
- *   cancelling → ready   (E: TurnEnded)
- *   {ready,working,cancelling} → closed (E: ProcessClosed)
- */
-
-import type {",
-          "parentToolCallId": "toolu_01N3Y7C4y7eLVpC11EJGC4oA",
-          "seq": 3,
-          "status": "done",
-          "title": "for f in state.ts acp-test-support.ts acp-session-runtime.test.ts session-machine.test.ts acp-session-runtime.ts session-machine.ts; do echo "===== $f ====="; head -30 /private/tmp/emdash-acp-fixture-1783037827823/packages/core/src/acp/$f; echo; done",
-          "toolCallId": "toolu_01HiEJYjpi7zXdZACwyuVM4Q",
+The background \`stopReason\` search is still running.",
         },
       ],
-      "seq": 11,
+      "seq": 15,
     },
   ],
 }
@@ -1129,9 +2341,9 @@ import type {",
 exports[`Claude ACP fixture parsing > usage 1`] = `
 {
   "contextSize": 1000000,
-  "contextUsed": 54442,
+  "contextUsed": 96615,
   "cost": {
-    "amount": 0.8453810499999999,
+    "amount": 2.110072,
     "currency": "USD",
   },
 }

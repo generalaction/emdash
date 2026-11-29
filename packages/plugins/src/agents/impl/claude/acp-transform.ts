@@ -14,17 +14,15 @@ import type { EnrichHook, NormalizedEvent } from '@emdash/core/runtimes/acp/api'
  * explicit known status and tool identity, or passive notifications otherwise.
  * Unrecognized content remains a message for the renderer's literal fallback.
  *
- * Live, the adapter reports a background agent's lifecycle as an ACP
- * `subagent_update` whose `sessionId` is the agent's task id (the same id the
- * async launch response carries as `agentId`). Only terminal states settle it.
+ * The adapter reports a subagent's lifecycle as an ACP `subagent_update` whose
+ * `sessionId` is the agent's task id (the same id an async launch response carries
+ * as `agentId`). The baseline decoder handles it as a subagent session.
  */
 export function enrichClaudeUpdate(
   update: NormalizedEvent,
   raw: SessionUpdate,
   context?: Parameters<EnrichHook>[2]
 ): NormalizedEvent {
-  if (raw.sessionUpdate === 'subagent_update') return subagentStateUpdate(raw);
-
   if (update.kind === 'message' && update.role === 'user') {
     if (update.promptId || update.attachments?.length) return update;
     const text = update.text.trim();
@@ -127,26 +125,6 @@ type TaskNotification = {
 
 function claudeMeta(raw: SessionUpdate): ClaudeMeta['claudeCode'] | undefined {
   return (raw._meta as ClaudeMeta | null | undefined)?.claudeCode;
-}
-
-/**
- * Settle a subagent from the adapter's ACP `subagent_update`:
- * `idle` with `end_turn` completed it; `idle` with any other or no stop reason
- * (a cancel, a failure, or a child the adapter found dead after a reload) failed it.
- * `running`, `requires_action`, and metadata-only updates leave the row as the
- * launch left it, so a replayed update can never move a settled agent back to running.
- */
-function subagentStateUpdate(
-  raw: Extract<SessionUpdate, { sessionUpdate: 'subagent_update' }>
-): NormalizedEvent {
-  const state = raw.state;
-  if (!raw.sessionId || state?.state !== 'idle') return { kind: 'ignored' };
-  const stopReason = (state as { stopReason?: unknown }).stopReason;
-  return {
-    kind: 'subagent_update',
-    agentId: raw.sessionId,
-    status: stopReason === 'end_turn' ? 'completed' : 'failed',
-  };
 }
 
 function claudeToolName(raw: SessionUpdate): string | null {

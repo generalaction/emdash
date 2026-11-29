@@ -54,7 +54,7 @@ function launch(toolCallId = TOOL, agentId = TASK): SessionUpdate[] {
 const ignored: NormalizedEvent = { kind: 'ignored' };
 const deps = { conversationId: 'live-settle', enrich: enrichClaudeUpdate };
 
-describe('Claude subagent_update mapping', () => {
+describe('Claude subagent_update through the baseline decoder', () => {
   it.each([
     [{ state: 'idle', stopReason: 'end_turn' }, 'completed'],
     [{ state: 'idle', stopReason: 'cancelled' }, 'failed'],
@@ -72,11 +72,10 @@ describe('Claude subagent_update mapping', () => {
     [{ state: 'idle', stopReason: 'end_turn', usage: { totalTokens: 10 } }, 'completed'],
     [{ state: 'idle' }, 'failed'],
   ] as const)('settles %j as %s', (state, status) => {
-    expect(enrichClaudeUpdate(ignored, subagentUpdate(state))).toEqual({
-      kind: 'subagent_update',
-      agentId: TASK,
-      status,
-    });
+    const parser = new AcpTranscriptParser(deps);
+    parser.push(subagentUpdate({ state: 'running' }), 0);
+    parser.push(subagentUpdate(state), 1);
+    expect(parser.agents).toEqual([expect.objectContaining({ agentId: TASK, status })]);
   });
 
   it.each([
@@ -84,22 +83,44 @@ describe('Claude subagent_update mapping', () => {
     [{ state: 'requires_action' }],
     [{ state: 'unknown' }],
     [{ state: 'paused' }],
-  ])('leaves the agent as it is for %j', (state) => {
-    expect(enrichClaudeUpdate(ignored, subagentUpdate(state))).toEqual({ kind: 'ignored' });
+  ])('keeps the agent running for %j', (state) => {
+    const parser = new AcpTranscriptParser(deps);
+    parser.push(subagentUpdate({ state: 'running' }), 0);
+    parser.push(subagentUpdate(state), 1);
+    expect(parser.agents).toEqual([expect.objectContaining({ agentId: TASK, status: 'running' })]);
   });
 
-  it('ignores a metadata-only announcement', () => {
-    const announce = subagentUpdate(undefined, {
-      title: 'general-purpose',
-      description: 'Run timed tail command',
-      capabilities: { cancel: {} },
-    });
-    expect(enrichClaudeUpdate(ignored, announce)).toEqual({ kind: 'ignored' });
+  it('is not rewritten by the Claude hook', () => {
+    const update = subagentUpdate({ state: 'idle', stopReason: 'end_turn' });
+    expect(enrichClaudeUpdate(ignored, update)).toBe(ignored);
+  });
+
+  it('announces the child with its title and description', () => {
+    const parser = new AcpTranscriptParser(deps);
+    parser.push(
+      subagentUpdate(undefined, {
+        title: 'general-purpose',
+        description: 'Run timed tail command',
+        capabilities: { cancel: {} },
+      }),
+      0
+    );
+    expect(parser.history.flatMap((turn) => turn.items)).toEqual([
+      expect.objectContaining({
+        kind: 'subagent-session',
+        sessionId: TASK,
+        title: 'general-purpose',
+        description: 'Run timed tail command',
+        state: 'running',
+      }),
+    ]);
   });
 
   it('ignores an update without a session id', () => {
-    const update = subagentUpdate({ state: 'idle', stopReason: 'end_turn' }, {}, '');
-    expect(enrichClaudeUpdate(ignored, update)).toEqual({ kind: 'ignored' });
+    const parser = new AcpTranscriptParser(deps);
+    parser.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }, {}, ''), 0);
+    expect(parser.agents).toEqual([]);
+    expect(parser.history).toEqual([]);
   });
 });
 
@@ -347,13 +368,14 @@ describe('Claude background agents settle live from subagent_update', () => {
     expect(parser.agents.map((agent) => agent.status)).toEqual(['completed', 'completed']);
   });
 
-  it('never moves a settled agent back to running and adds no rows on repeats', () => {
+  it('runs a reused child again and adds no rows on repeats', () => {
     const parser = new AcpTranscriptParser(deps);
     launch().forEach((update, i) => parser.push(update, i));
     parser.endTurn(2);
     parser.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }), 3);
 
     parser.push(subagentUpdate({ state: 'running' }), 4);
+    expect(parser.agents[0]?.status).toBe('running');
     parser.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }), 5);
 
     expect(parser.agents).toHaveLength(1);

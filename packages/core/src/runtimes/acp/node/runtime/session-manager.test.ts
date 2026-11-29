@@ -2617,6 +2617,15 @@ describe('provider-native option persistence', () => {
         sessionId: 'session-1',
         update: { sessionUpdate: 'tool_call_update', toolCallId: 'agent-1', status: 'completed' },
       });
+      // A running child keeps the parent generating; this one finished with the turn.
+      await client.sessionUpdate({
+        sessionId: 'session-1',
+        update: {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-1',
+          state: { state: 'idle', stopReason: 'end_turn' },
+        } as SessionUpdate,
+      });
       turn.resolve({ stopReason: 'end_turn' });
       await sent;
       const live = rt.sessionLiveModels(conversationId)!;
