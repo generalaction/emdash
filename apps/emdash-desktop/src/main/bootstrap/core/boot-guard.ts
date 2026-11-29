@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { app } from 'electron';
+import { writeFileAtomically } from '@main/lib/atomic-file';
 import { log } from '@main/lib/logger';
 import { getAppConfig, type AppConfig } from './config';
 
@@ -123,44 +124,15 @@ function registerQuitCleanup(): void {
 }
 
 function writeBootState(state: BootState): void {
-  const path = bootStatePath();
-  const temporaryPath = `${path}.${process.pid}.tmp`;
   try {
-    mkdirSync(app.getPath('userData'), { recursive: true });
-    writeFileSync(temporaryPath, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
-    replaceFile(temporaryPath, path);
+    writeFileAtomically(bootStatePath(), JSON.stringify(state));
   } catch (error) {
-    try {
-      rmSync(temporaryPath, { force: true });
-    } catch {
-      // Best effort only.
-    }
     log.warn('Failed to write boot failure marker', { error });
-  }
-}
-
-function replaceFile(temporaryPath: string, path: string): void {
-  try {
-    renameSync(temporaryPath, path);
-  } catch (error) {
-    if (!isReplaceConflict(error)) throw error;
-    // Windows does not consistently allow rename-over-existing. Preserve the
-    // atomic path on other platforms and use the smallest possible gap here.
-    rmSync(path, { force: true });
-    renameSync(temporaryPath, path);
   }
 }
 
 function bootStatePath(): string {
   return join(app.getPath('userData'), BOOT_STATE_FILENAME);
-}
-
-function isReplaceConflict(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    'code' in error &&
-    ['EEXIST', 'EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')
-  );
 }
 
 function isMissingFileError(error: unknown): boolean {
