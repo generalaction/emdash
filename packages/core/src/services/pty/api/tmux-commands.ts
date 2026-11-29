@@ -119,11 +119,40 @@ function chunkTmuxTransfer(transfer: string): Array<[string, string]> {
   return chunks;
 }
 
+/**
+ * Upper bound on one tmux control command. A hung tmux server must not wedge the session
+ * teardown that waits on it (a restart waits for the previous stop's kill): the command is
+ * killed through the exec context, and abandoned here even if the context does not honour it.
+ */
+export const TMUX_COMMAND_TIMEOUT_MS = 5_000;
+
+export class TmuxCommandTimeoutError extends Error {
+  constructor(readonly args: readonly string[]) {
+    super(`tmux ${args[0] ?? ''} did not complete within ${TMUX_COMMAND_TIMEOUT_MS}ms`);
+    this.name = 'TmuxCommandTimeoutError';
+  }
+}
+
+async function execTmuxBounded(ctx: IExecutionContext, args: string[]) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TmuxCommandTimeoutError(args)), TMUX_COMMAND_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      ctx.exec('tmux', args, { timeout: TMUX_COMMAND_TIMEOUT_MS }),
+      timedOut,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function listTmuxSessions(
   ctx: IExecutionContext
 ): Promise<TmuxSessionInventoryEntry[]> {
   try {
-    const result = await ctx.exec('tmux', ['list-sessions', '-F', TMUX_LIST_FORMAT]);
+    const result = await execTmuxBounded(ctx, ['list-sessions', '-F', TMUX_LIST_FORMAT]);
     return parseTmuxSessionInventory(result.stdout);
   } catch (error) {
     if (isExpectedTmuxListFailure(error)) return [];
@@ -137,7 +166,7 @@ export async function killTmuxSession(
   onError?: (error: unknown) => void
 ): Promise<void> {
   try {
-    await ctx.exec('tmux', ['kill-session', '-t', `=${sessionName}`]);
+    await execTmuxBounded(ctx, ['kill-session', '-t', `=${sessionName}`]);
   } catch (error) {
     onError?.(error);
   }

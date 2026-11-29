@@ -240,6 +240,25 @@ describe('createSessionLifecycle', () => {
       expect(sweepEntries).toBe(1);
     });
 
+    it('sweeps again after a sweep that finished synchronously', async () => {
+      const harness = makeHarness();
+      let calls = 0;
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        entries: () => [],
+        beforeSweep: () => {
+          calls += 1;
+          throw new Error('sync failure');
+        },
+      });
+
+      await lifecycle.sweepNow();
+      await lifecycle.sweepNow();
+
+      expect(calls).toBe(2);
+      lifecycle.dispose();
+    });
+
     it('isolates beforeSweep errors and keeps sweeping entries', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
@@ -443,6 +462,25 @@ describe('createSessionLifecycle', () => {
       await lifecycle.evict('s1', { cause: 'idle' });
 
       expect(steps).toEqual([]);
+    });
+
+    it('still evicts on request after an idle-cause evict aborted', async () => {
+      const clock = createManualClock(0);
+      const harness = makeHarness();
+      const steps: string[] = [];
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness, {
+          evictSteps: [{ name: 'record', run: (key) => void steps.push(key) }],
+        }),
+        clock,
+        idlePolicy: { kind: 'idle-after', outputMs: 1_000 },
+      });
+      harness.judgments.set('s1', { running: true, busy: true });
+
+      await lifecycle.evict('s1', { cause: 'idle' });
+      await lifecycle.evict('s1', { cause: 'user' });
+
+      expect(steps).toEqual(['s1']);
     });
 
     it('proceeds with an idle-cause evict when the session is still idle', async () => {

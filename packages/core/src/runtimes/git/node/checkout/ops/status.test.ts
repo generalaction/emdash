@@ -1,0 +1,87 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createBoundExec } from '#services/exec/api';
+import { computeStatusState } from './status';
+
+const execFileAsync = promisify(execFile);
+const UNUSUAL_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'] as const;
+
+const repos: string[] = [];
+afterEach(async () => {
+  delete (Object.prototype as Record<string, unknown>).index;
+  await Promise.all(repos.splice(0).map((repo) => rm(repo, { recursive: true, force: true })));
+});
+
+async function git(repo: string, args: string[]): Promise<void> {
+  await execFileAsync('git', args, { cwd: repo });
+}
+
+async function repoWithUnusualFiles(): Promise<string> {
+  const repo = await mkdtemp(path.join(tmpdir(), 'emdash-status-proto-'));
+  repos.push(repo);
+  await git(repo, ['init', '-b', 'main']);
+  await git(repo, ['config', 'user.email', 'test@example.com']);
+  await git(repo, ['config', 'user.name', 'Test User']);
+  for (const name of [...UNUSUAL_NAMES, 'normal.txt']) {
+    await writeFile(path.join(repo, name), `${name}\n`);
+  }
+  await git(repo, ['add', '.']);
+  await git(repo, ['commit', '-m', 'init']);
+  return repo;
+}
+
+describe('computeStatusState with file names that are Object.prototype members', () => {
+  it('reports every changed file as its own entry and leaves prototypes alone', async () => {
+    const repo = await repoWithUnusualFiles();
+    // Unstaged edits to two of them, staged edits to the other two, and untracked files in a
+    // directory with the same names.
+    await writeFile(path.join(repo, '__proto__'), 'changed\n');
+    await writeFile(path.join(repo, 'constructor'), 'changed\n');
+    await writeFile(path.join(repo, 'toString'), 'changed\n');
+    await writeFile(path.join(repo, 'hasOwnProperty'), 'changed\n');
+    await git(repo, ['add', 'toString', 'hasOwnProperty']);
+    await execFileAsync('mkdir', ['dir'], { cwd: repo });
+    await writeFile(path.join(repo, 'dir', '__proto__'), 'new\n');
+
+    const state = await computeStatusState(
+      createBoundExec({ file: 'git', cwd: repo }),
+      path.join(repo, '.git')
+    );
+
+    expect(state.kind).toBe('ok');
+    if (state.kind !== 'ok') return;
+    const entries = state.entries as Record<string, { index: string; worktree: string }>;
+    expect(Object.keys(entries).sort()).toEqual(
+      ['__proto__', 'constructor', 'dir/__proto__', 'hasOwnProperty', 'toString'].sort()
+    );
+    expect(Object.getOwnPropertyDescriptor(entries, '__proto__')?.value).toMatchObject({
+      path: '__proto__',
+      index: 'unmodified',
+      worktree: 'modified',
+    });
+    expect(Object.getOwnPropertyDescriptor(entries, 'constructor')?.value).toMatchObject({
+      worktree: 'modified',
+    });
+    expect(Object.getOwnPropertyDescriptor(entries, 'toString')?.value).toMatchObject({
+      index: 'modified',
+    });
+    expect(Object.getOwnPropertyDescriptor(entries, 'hasOwnProperty')?.value).toMatchObject({
+      index: 'modified',
+    });
+    expect(state.summary).toEqual({ staged: 2, unstaged: 2, conflicted: 0, untracked: 1 });
+    expect(({} as Record<string, unknown>).index).toBeUndefined();
+
+    // What the Wire transports deliver: structured clone and JSON keep every entry as own data.
+    for (const copy of [structuredClone(state), JSON.parse(JSON.stringify(state))]) {
+      expect(Object.keys(copy.entries).sort()).toEqual(Object.keys(entries).sort());
+      expect(Object.getPrototypeOf(copy.entries)).toBe(Object.prototype);
+      expect(Object.getOwnPropertyDescriptor(copy.entries, '__proto__')?.value.path).toBe(
+        '__proto__'
+      );
+    }
+  });
+});

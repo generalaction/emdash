@@ -48,7 +48,9 @@ export function buildStatusState(
   entries: FileStatus[],
   operation: CheckoutOperation
 ): CheckoutStatusState {
-  const record: Record<PortableRelativePath, FileGitStatus> = {};
+  // Keyed by file paths from the repository, which may be `__proto__`, `constructor` or
+  // `toString`. A null-prototype dictionary makes every assignment an own data property.
+  const record = Object.create(null) as Record<PortableRelativePath, FileGitStatus>;
   const summary = { staged: 0, unstaged: 0, conflicted: 0, untracked: 0 };
 
   for (const entry of entries) {

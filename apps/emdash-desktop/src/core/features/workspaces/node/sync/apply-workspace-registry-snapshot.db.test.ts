@@ -1,7 +1,11 @@
 import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import { openFixture } from '@tooling/utils/db';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createWorkspaceRegistry,
+  workspaceRegistryTable,
+} from '@core/features/workspaces/api/node/registry';
+import { appDbPokes } from '@core/services/app-db/node/pokes';
 import {
   applyWorkspaceRegistrySnapshot,
   WorkspaceIdentityConflictError,
@@ -61,6 +65,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     fixture.close();
   });
 
@@ -148,6 +153,63 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       untracked: 0,
       purgedTombstones: 0,
     });
+  });
+
+  it('replays an unchanged snapshot without writes or invalidations', async () => {
+    const input = {
+      db: fixture.db,
+      host: LOCAL_HOST,
+      records: { first: hostRecord({ id: 'first' }), second: hostRecord({ id: 'second' }) },
+    };
+    await applyWorkspaceRegistrySnapshot(input);
+    const before = fixture.sqlite.prepare('SELECT total_changes() AS count').get();
+    const poke = vi.spyOn(appDbPokes.workspaces, 'poke');
+
+    expect(await applyWorkspaceRegistrySnapshot(input)).toMatchObject({ refreshed: 0 });
+
+    expect(fixture.sqlite.prepare('SELECT total_changes() AS count').get()).toEqual(before);
+    expect(poke).not.toHaveBeenCalled();
+  });
+
+  it('updates one observation without rewriting or repeatedly selecting unrelated rows', async () => {
+    const records = Object.fromEntries(
+      Array.from({ length: 32 }, (_, index) => {
+        const record = hostRecord({ id: `workspace-${index}` });
+        return [record.id, record];
+      })
+    );
+    const input = { db: fixture.db, host: LOCAL_HOST, records };
+    await applyWorkspaceRegistrySnapshot(input);
+    const registry = createWorkspaceRegistry(fixture.db);
+    const unchanged = registry.getLive('workspace-1');
+    const before = fixture.sqlite.prepare('SELECT total_changes() AS count').get() as {
+      count: number;
+    };
+    const prepare = vi.spyOn(fixture.sqlite, 'prepare');
+
+    records['workspace-0'] = {
+      ...records['workspace-0'],
+      lastObservedAt: records['workspace-0'].lastObservedAt + 1,
+    };
+    expect(await applyWorkspaceRegistrySnapshot(input)).toMatchObject({ refreshed: 1 });
+
+    expect(prepare.mock.calls.filter(([sql]) => /^select /i.test(sql)).length).toBeLessThan(10);
+    const after = fixture.sqlite.prepare('SELECT total_changes() AS count').get() as {
+      count: number;
+    };
+    expect(after.count - before.count).toBe(1);
+    expect(registry.getLive('workspace-0')?.observedAt).toBe(records['workspace-0'].lastObservedAt);
+    expect(registry.getLive('workspace-1')).toEqual(unchanged);
+  });
+
+  it('does not rewrite a canonical path just because its Windows casing differs', async () => {
+    const record = hostRecord({ id: 'workspace', path: 'C:\\Repo' });
+    const input = { db: fixture.db, host: LOCAL_HOST, records: { workspace: record } };
+    await applyWorkspaceRegistrySnapshot(input);
+
+    record.path = 'c:\\REPO';
+    expect(await applyWorkspaceRegistrySnapshot(input)).toMatchObject({ refreshed: 0 });
+    expect(createWorkspaceRegistry(fixture.db).getLive('workspace')?.path).toBe('C:\\Repo');
   });
 
   it('treats a stored v1 observedGit payload as not yet observed and rewrites it as v2', async () => {
@@ -348,6 +410,159 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       observedAt: Date.parse('2026-01-07T00:00:00.000Z'),
     });
     expect(registry.getLive('wt-mirror')).toBeUndefined();
+
+    const missing = registry.getLive('wt-linked');
+    const poke = vi.spyOn(appDbPokes.workspaces, 'poke');
+    expect(
+      await applyWorkspaceRegistrySnapshot({ db: fixture.db, host: LOCAL_HOST, records: {} })
+    ).toMatchObject({ markedMissing: 0 });
+    expect(registry.getLive('wt-linked')).toEqual(missing);
+    expect(poke).not.toHaveBeenCalled();
+  });
+
+  it('stamps an already-missing annotated row that was never observed', async () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    registry.recordCreationIntent({
+      id: 'wt-linked',
+      type: 'local',
+      kind: 'worktree',
+      location: 'local',
+      path: '/worktrees/linked',
+      observedStatus: 'missing',
+      config: null,
+    });
+    seedTask('project-1', 'task-1', 'wt-linked');
+    expect(registry.getLive('wt-linked')?.observedAt).toBeNull();
+
+    expect(
+      await applyWorkspaceRegistrySnapshot({
+        db: fixture.db,
+        host: LOCAL_HOST,
+        records: {},
+        observedAt: Date.parse('2026-01-07T00:00:00.000Z'),
+      })
+    ).toMatchObject({ markedMissing: 1 });
+    expect(registry.getLive('wt-linked')).toMatchObject({
+      observedStatus: 'missing',
+      observedAt: Date.parse('2026-01-07T00:00:00.000Z'),
+    });
+  });
+
+  describe('change detection', () => {
+    const STAMP = Date.parse('2026-01-02T00:00:00.000Z');
+
+    async function applyOne(record: WorkspaceRecord) {
+      return applyWorkspaceRegistrySnapshot({
+        db: fixture.db,
+        host: LOCAL_HOST,
+        records: { [record.id]: record },
+      });
+    }
+
+    it('refreshes and invalidates a changed field under an unchanged observation time', async () => {
+      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }));
+      const poke = vi.spyOn(appDbPokes.workspaces, 'poke');
+      const base = hostRecord({ id: 'wt', lastObservedAt: STAMP });
+
+      expect(await applyOne({ ...base, git: { ...base.git!, dirty: false } })).toMatchObject({
+        refreshed: 1,
+      });
+      expect(createWorkspaceRegistry(fixture.db).getLive('wt')?.observedGit?.dirty).toBe(false);
+      expect(poke).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies an observation stamped earlier than the stored one (Host clock moved back)', async () => {
+      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }));
+      const base = hostRecord({ id: 'wt', lastObservedAt: STAMP - 60_000 });
+
+      expect(await applyOne({ ...base, git: { ...base.git!, branch: 'feature/y' } })).toMatchObject(
+        { refreshed: 1 }
+      );
+      expect(createWorkspaceRegistry(fixture.db).getLive('wt')).toMatchObject({
+        observedAt: STAMP - 60_000,
+        observedGit: { branch: 'feature/y' },
+      });
+    });
+
+    it('stamps a first observation whose other fields already match', async () => {
+      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }));
+      fixture.sqlite.prepare(`UPDATE workspaces SET observed_at = NULL WHERE id = 'wt'`).run();
+
+      expect(await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }))).toMatchObject({
+        refreshed: 1,
+      });
+      expect(createWorkspaceRegistry(fixture.db).getLive('wt')?.observedAt).toBe(STAMP);
+    });
+
+    it('clears an undecodable stored observation when the Host delivers none', async () => {
+      await applyOne(hostRecord({ id: 'wt', git: null }));
+      fixture.sqlite
+        .prepare(`UPDATE workspaces SET observed_git = '{"version":"1"' WHERE id = 'wt'`)
+        .run();
+      expect(createWorkspaceRegistry(fixture.db).getLive('wt')?.observedGit).toBeNull();
+
+      expect(await applyOne(hostRecord({ id: 'wt', git: null }))).toMatchObject({ refreshed: 1 });
+      expect(
+        fixture.sqlite.prepare(`SELECT observed_git AS raw FROM workspaces WHERE id = 'wt'`).get()
+      ).toEqual({ raw: null });
+      expect(await applyOne(hostRecord({ id: 'wt', git: null }))).toMatchObject({ refreshed: 0 });
+    });
+
+    it('canonicalizes a stored path spelling once, then replays without writes', async () => {
+      createWorkspaceRegistry(fixture.db).adopt({
+        id: 'wt',
+        type: 'local',
+        kind: 'worktree',
+        location: 'local',
+        path: '/worktrees/../worktrees/wt',
+      });
+
+      expect(await applyOne(hostRecord({ id: 'wt', path: '/worktrees/wt' }))).toMatchObject({
+        refreshed: 1,
+      });
+      expect(createWorkspaceRegistry(fixture.db).getLive('wt')?.path).toBe('/worktrees/wt');
+      expect(await applyOne(hostRecord({ id: 'wt', path: '/worktrees/wt' }))).toMatchObject({
+        refreshed: 0,
+      });
+    });
+
+    it('rejects canonicalizing onto a spelling another live row stores, with no partial write', async () => {
+      fixture.db
+        .insert(workspaceRegistryTable)
+        .values([
+          {
+            id: 'older',
+            type: 'local',
+            kind: 'repository',
+            location: 'local',
+            path: '/repo',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'newer',
+            type: 'local',
+            kind: 'repository',
+            location: 'local',
+            path: '/repo/../repo',
+            createdAt: '2026-01-02T00:00:00.000Z',
+          },
+        ])
+        .run();
+      const before = fixture.db.select().from(workspaceRegistryTable).all();
+      const poke = vi.spyOn(appDbPokes.workspaces, 'poke');
+
+      const error = await applyOne(
+        hostRecord({ id: 'newer', kind: 'repository', parentId: null, path: '/repo' })
+      ).then(
+        () => undefined,
+        (caught: Error) => caught
+      );
+
+      expect(error?.name).not.toBe('SqliteError');
+      expect(error?.message).toMatch(/collision|conflict/);
+      expect(fixture.db.select().from(workspaceRegistryTable).all()).toEqual(before);
+      expect(poke).not.toHaveBeenCalled();
+    });
   });
 
   it('purges a tombstoned row once the delivery confirms the record gone — annotation included', async () => {
