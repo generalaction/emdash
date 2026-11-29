@@ -8,6 +8,14 @@ import type {
   SshConnectionManagerEvent,
 } from '@core/primitives/ssh/api/node/ssh-connection-manager';
 import type { SshConnectResult } from '../connect/resolve-ssh-connect-config';
+import {
+  connectDirectTcp,
+  DirectTcpConnectError,
+  describeErrno,
+  type DirectTcpConnection,
+  type DirectTcpFamily,
+  type DirectTcpOptions,
+} from '../transport/direct-tcp';
 import { SshClientProxy } from './ssh-client-proxy';
 
 export class SshAuthError extends SshConnectionFailure {
@@ -31,6 +39,8 @@ export class SshConnectionError extends SshConnectionFailure {
 
 export interface SshConnectionManagerDeps {
   createClient?: () => Client;
+  /** Opens the TCP socket for connections without a proxy transport. */
+  connectDirectTcp?: (options: DirectTcpOptions) => DirectTcpConnection;
   publishEvent?: (event: SshConnectionEvent) => void;
   log?: {
     info(message: string, metadata?: Record<string, unknown>): void;
@@ -189,12 +199,15 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
     return new Promise<SshClientProxy>((resolveReady, reject) => {
       let ready = false;
       let settled = false;
+      let tcp: DirectTcpConnection | undefined;
       const current = () => this.isCurrent(id, entry, generation) && !signal.aborted;
       const finish = (error?: Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
+        tcp?.cancel();
+        tcp = undefined;
         if (error) reject(error);
         else resolveReady(entry.proxy);
       };
@@ -229,7 +242,9 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
           ? resolved.config.readyTimeout
           : 20_000;
       const timer = setTimeout(() => {
-        lose(new SshTimeoutError('SSH connection timed out'));
+        // While TCP is still connecting, say which addresses were tried and how each fared.
+        const detail = tcp ? `: ${tcp.describe()}` : '';
+        lose(new SshTimeoutError(`SSH connection timed out${detail}`));
         client.destroy();
       }, timeoutMs);
       timer.unref?.();
@@ -254,7 +269,7 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
           { type, connectionId: id }
         );
       });
-      client.on('error', (error: Error) => {
+      const fail = (error: Error) => {
         const failure = classifyError(error);
         const wasCurrent = current();
         lose(failure);
@@ -265,17 +280,57 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
             { type: 'error', connectionId: id, errorMessage: failure.message }
           );
         client.destroy();
-      });
+      };
+      client.on('error', fail);
       client.on('close', () => lose(new SshConnectionError('SSH connection closed before ready')));
-      try {
-        client.connect(resolved.config);
-        // ssh2 assigns its socket during connect; disable Nagle before handshake traffic.
-        // For proxy streams without setNoDelay, ssh2 safely leaves the transport unchanged.
-        client.setNoDelay(true);
-      } catch (error) {
-        lose(error instanceof Error ? error : new Error(String(error)));
-        client.destroy();
+      const start = (config: SshConnectResult['config']) => {
+        try {
+          client.connect(config);
+          // ssh2 assigns its socket during connect; disable Nagle before handshake traffic.
+          // For proxy streams without setNoDelay, ssh2 safely leaves the transport unchanged.
+          client.setNoDelay(true);
+        } catch (error) {
+          lose(error instanceof Error ? error : new Error(String(error)));
+          client.destroy();
+        }
+      };
+      const { config } = resolved;
+      if (config.sock) {
+        start(config);
+        return;
       }
+      // Direct connection: open the socket here rather than letting ssh2 call net.connect with
+      // the host name, whose default address selection aborts each address after 250 ms.
+      const connection = (this.deps.connectDirectTcp ?? connectDirectTcp)({
+        host: config.host ?? 'localhost',
+        port: config.port ?? 22,
+        family: addressFamilyOf(config),
+        localAddress: config.localAddress,
+        localPort: config.localPort,
+        debug: config.debug,
+      });
+      tcp = connection;
+      connection.socket
+        .then(
+          (sock) => {
+            if (settled || tcp !== connection) {
+              sock.destroy();
+              return;
+            }
+            tcp = undefined;
+            // ssh2 sees a connected net.Socket and starts the handshake on it directly.
+            sock.setMaxListeners(0);
+            start({ ...config, sock });
+          },
+          (error: unknown) => {
+            if (settled || tcp !== connection) return;
+            tcp = undefined;
+            fail(error instanceof Error ? error : new Error(String(error)));
+          }
+        )
+        .catch((error: unknown) => {
+          lose(error instanceof Error ? error : new Error(String(error)));
+        });
     });
   }
 
@@ -293,19 +348,51 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
   }
 }
 
+/** ssh2's own forceIPv4/forceIPv6 semantics: exactly one of them restricts the family. */
+function addressFamilyOf(config: SshConnectResult['config']): DirectTcpFamily {
+  if (config.forceIPv4 && !config.forceIPv6) return 4;
+  if (config.forceIPv6 && !config.forceIPv4) return 6;
+  return 0;
+}
+
 function classifyError(error: Error): SshConnectionFailure {
   if (error instanceof SshConnectionFailure) return error;
-  const message = error.message.toLowerCase();
+  // The message names the host, so keyword matching below could misread it (e.g. `auth.example`).
+  if (error instanceof DirectTcpConnectError) return new SshConnectionError(error.message);
+  const text = describeConnectError(error);
+  const message = text.toLowerCase();
   if (message.includes('host key') || message.includes('host fingerprint')) {
-    return new SshConnectionFailure('host-key', error.message, { cause: error });
+    return new SshConnectionFailure('host-key', text, { cause: error });
   }
   if (
     message.includes('authentication') ||
     message.includes('auth') ||
     message.includes('permission denied')
   )
-    return new SshAuthError(error.message);
+    return new SshAuthError(text);
   if (message.includes('timeout') || message.includes('timed out'))
-    return new SshTimeoutError(error.message);
-  return new SshConnectionError(error.message);
+    return new SshTimeoutError(text);
+  return new SshConnectionError(text);
+}
+
+/**
+ * Error text a user can act on. Node reports a failed multi-address connect as an
+ * AggregateError with an empty message; list each address's failure instead.
+ */
+export function describeConnectError(error: Error): string {
+  if (error.message) return error.message;
+  const errors = (error as { errors?: unknown }).errors;
+  if (Array.isArray(errors) && errors.length > 0) {
+    const parts = errors.map((inner: unknown) => {
+      if (!(inner instanceof Error)) return String(inner);
+      const errno = inner as NodeJS.ErrnoException & { address?: string; port?: number };
+      const target = errno.address
+        ? `${errno.address}${errno.port ? ` port ${errno.port}` : ''} `
+        : '';
+      return `${target}${describeErrno(errno)}`;
+    });
+    return `connect failed: ${parts.join('; ')}`;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return code ? `connect failed: ${describeErrno(error as NodeJS.ErrnoException)}` : error.name;
 }
