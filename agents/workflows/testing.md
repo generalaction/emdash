@@ -76,6 +76,48 @@ can use the Nx cache.
   browser provisioning is proven stable there.
 - The full suite (including `browser` projects) is still expected locally before merging.
 
+## Running The Browser Projects
+
+The app `browser` project and the chat-ui `browser` project run in Playwright's
+Chromium. The browser build must match the pinned `playwright-core`.
+
+1. Install the browser into the user cache (`~/.cache/ms-playwright`) from
+   `apps/emdash-desktop/`: `pnpm exec playwright install chromium`. `pnpm run doctor`
+   checks only that the binary exists, not that it starts.
+2. Install the system libraries Chromium links against. These are the same ones
+   Electron uses (glib, nss/nspr, atk/at-spi, dbus, cups, expat, xcb/X11 and its
+   extensions, xkbcommon, gbm, alsa, cairo, pango, udev). On Debian or Ubuntu run
+   `sudo pnpm exec playwright install-deps chromium`. On NixOS, put those libraries on
+   `NIX_LD_LIBRARY_PATH` (nix-ld) and set `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1`,
+   because Playwright's `ldd`-based host check cannot see nix-ld paths. No GPU or display
+   is needed: tests run headless and fall back to software rendering.
+3. Build the workspace packages once (`pnpm run build`, or any `nx` test target).
+   Direct `vitest` calls do not build them.
+
+Commands (run them from the package directory):
+
+```bash
+# apps/emdash-desktop: one file, then the whole project, about three files per process
+pnpm exec vitest run --project browser src/renderer/tests/browser/xterm-host.test.ts
+for k in $(seq 1 34); do pnpm exec vitest run --project browser --shard=$k/34; done
+# packages/chat-ui: whole project (about 10 s), or one file
+pnpm exec vitest run --project browser
+pnpm exec vitest run --project browser src/table.contract.test.tsx
+```
+
+Run the whole app project in shards. In one process, the run dies partway through with
+`route.fulfill: The object has been collected to prevent unbounded heap growth`. This is
+not caused by worker count, port, or memory: it fails with `--maxWorkers=1` too.
+Vitest keeps one Playwright page per worker for the whole run. Every `vi.mock` adds a
+context route, so every module request becomes a Playwright `Route` object that lives as
+long as the page. Routing also disables the HTTP cache, so each UI test file fetches
+about 2,000 modules, most of them pre-bundled dependency chunks. Playwright keeps at most
+10,000 of these objects per connection. Past that it disposes the oldest, and the run
+hits an unhandled rejection when one of those is still being fulfilled. About five
+UI-heavy files in one process are enough. Each shard is a separate process with its own
+browser connection, and three files stay well below the limit. Six shards were not
+enough: which files share a shard depends on a hash of their paths.
+
 ## Focused Validation
 
 - after IPC/RPC changes: rerun the affected Vitest file and confirm the controller is wired in `src/main/rpc.ts`
