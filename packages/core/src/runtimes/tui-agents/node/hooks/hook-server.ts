@@ -76,11 +76,18 @@ export class TuiHookServer {
         this.logger.info('TuiHookServer: started', { port: this.port });
         resolve({ port: this.port, token });
       });
-      server.once('error', (error) => {
+      // `on`, not `once`: a listening server can emit `error` again (e.g. accept EMFILE), and an
+      // `error` event with no listener throws.
+      server.on('error', (error) => {
         if (this.server !== server) return;
         this.logger.error('TuiHookServer: failed to start', { error: String(error) });
         this.server = null;
         this.port = 0;
+        // Clear synchronously so a start requested before `finally` runs gets a fresh server
+        // rather than this rejected promise.
+        this.token = '';
+        this.starting = null;
+        this.cancelStart = null;
         reject(error);
       });
     });
