@@ -6,6 +6,7 @@ import { acpChatTabProvider } from './acp-chat-tab-provider';
 import { acpSubagentTabProvider } from './acp-subagent-tab-provider';
 
 const layout = vi.hoisted(() => ({ groups: [] as Array<{ pane: unknown }> }));
+const chatBootstrap = vi.hoisted(() => vi.fn());
 vi.mock('@core/features/workbench/api/browser/task-composition-selectors', () => ({
   getTaskComposition: () => ({ paneLayout: layout }),
 }));
@@ -22,7 +23,9 @@ vi.mock('./acp-chat-store', () => ({
       readonly projectId: string,
       readonly taskId: string
     ) {}
-    bootstrap() {}
+    bootstrap() {
+      chatBootstrap(this.conversationId);
+    }
     dispose() {}
   },
 }));
@@ -49,6 +52,7 @@ vi.mock('@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item'
 afterEach(() => {
   releaseAcpChatResourceManager('task-1');
   layout.groups = [];
+  chatBootstrap.mockClear();
 });
 
 function paneWithChatAndSubagent() {
@@ -67,6 +71,19 @@ function paneWithChatAndSubagent() {
 }
 
 describe('subagent tabs in a real pane', () => {
+  it('start their conversation when shown without its chat tab, as after a restore', () => {
+    const context = { viewId: 'task-1', projectId: 'project-1', taskId: 'task-1' };
+    const pane = new PaneStore(createTabRegistry([acpSubagentTabProvider]), context, {
+      isViewActive: () => true,
+    });
+    try {
+      pane.open('acp-subagent', { conversationId: 'c1', sessionId: 'child-1' });
+      expect(chatBootstrap).toHaveBeenCalledWith('c1');
+    } finally {
+      pane.dispose();
+    }
+  });
+
   it('close when the user closes their chat', () => {
     const { pane, chatTabId } = paneWithChatAndSubagent();
     try {

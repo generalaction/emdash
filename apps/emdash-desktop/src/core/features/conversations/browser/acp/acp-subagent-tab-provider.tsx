@@ -16,6 +16,8 @@ import {
   GenericTabItem,
 } from '@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item';
 import { ConversationAgentIcon } from '../conversation-agent-icon';
+import { getAcpChatResourceManager } from './acp-chat-resource-manager';
+import type { AcpChatStore } from './acp-chat-store';
 import { AcpSubagentPanel } from './acp-subagent-panel';
 import { AcpSubagentStore } from './acp-subagent-store';
 import { ACP_SUBAGENT_TAB_KIND, type AcpSubagentOpenArgs } from './acp-subagent-tabs';
@@ -26,18 +28,26 @@ export interface AcpSubagentState {
   title?: string;
 }
 
-/** A read-only tab for one subagent; it owns its store. */
+/**
+ * A read-only tab for one subagent; it owns its store. The subagent only exists while its
+ * conversation runs, so the tab also holds the conversation's chat store and starts it, the
+ * way the chat's own tab does, for a tab restored or opened without its chat.
+ */
 export class AcpSubagentTabResource implements TabResource {
   constructor(
     readonly store: AcpSubagentStore,
-    readonly title: string | undefined
+    readonly title: string | undefined,
+    private readonly parent: AcpChatStore,
+    private readonly releaseParent: () => void
   ) {}
 
   dispose(): void {
     this.store.dispose();
+    this.releaseParent();
   }
 
   onActivate(): void {
+    this.parent.bootstrap();
     this.store.bootstrap();
   }
 }
@@ -116,13 +126,17 @@ export const acpSubagentTabProvider: TabProvider<
     ctx: TabViewContext
   ): AcpSubagentTabResource {
     const taskCtx = ctx as TaskTabContext;
+    const { conversationId, sessionId } = entry.state;
     const store = new AcpSubagentStore(
-      entry.state.conversationId,
-      entry.state.sessionId,
+      conversationId,
+      sessionId,
       taskCtx.projectId,
       taskCtx.taskId
     );
-    return new AcpSubagentTabResource(store, entry.state.title);
+    const chats = getAcpChatResourceManager(taskCtx.taskId, taskCtx.projectId);
+    return new AcpSubagentTabResource(store, entry.state.title, chats.acquire(conversationId), () =>
+      chats.release(conversationId)
+    );
   },
 
   dispose(_entry, resource): void {

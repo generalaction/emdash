@@ -154,6 +154,18 @@ describe('AcpSubagentStore', () => {
     expect(h.store.unavailable).toBe(false);
   });
 
+  it('offers Retry again when a retried history load fails', async () => {
+    h = harness();
+    h.store.bootstrap();
+    await vi.waitFor(() => expect(h!.store.loading).toBe(false));
+    h.loadHistory.mockRejectedValueOnce(new Error('host offline'));
+
+    h.store.retry();
+    expect(h.store.loading).toBe(true);
+    await vi.waitFor(() => expect(h!.store.loading).toBe(false));
+    expect(h.store.unavailable).toBe(true);
+  });
+
   it('follows the subagent config and row for the footer', async () => {
     h = harness();
     h.store.bootstrap();

@@ -36,6 +36,8 @@ export class AcpSubagentStore {
   private disposed = false;
   private refreshing: Promise<void> | null = null;
   private refreshAgain = false;
+  /** The live feeds, kept so a retry can reconnect any that failed to connect. */
+  private feeds: Array<{ refresh(): Promise<void> }> = [];
 
   constructor(
     readonly conversationId: string,
@@ -64,8 +66,22 @@ export class AcpSubagentStore {
   }
 
   retry(): void {
+    if (this.disposed) return;
     this.loading = true;
     this.unavailable = false;
+    if (!this.started || this.feeds.length === 0) {
+      // The first connection failed before the feeds existed: connect again.
+      this.started = false;
+      this.bootstrap();
+      return;
+    }
+    void Promise.all(this.feeds.map((feed) => feed.refresh())).catch((error) =>
+      log.warn('Failed to reconnect ACP subagent', {
+        conversationId: this.conversationId,
+        sessionId: this.sessionId,
+        error,
+      })
+    );
     void this.refresh();
   }
 
@@ -105,6 +121,7 @@ export class AcpSubagentStore {
         transcriptSubagentSchema.nullable(),
         this.scope
       );
+      this.feeds = [state, config, info];
       this.scope.add(config.onChange((next) => runInAction(() => (this.config = next))));
       this.scope.add(info.onChange((next) => runInAction(() => (this.info = next))));
       // The first state means the runtime knows this subagent; its history may exist now.
@@ -135,6 +152,19 @@ export class AcpSubagentStore {
           this.refreshAgain = false;
           await this.loadHistory();
         } while (this.refreshAgain && !this.disposed);
+      } catch (error) {
+        if (!this.disposed) {
+          log.warn('Failed to load ACP subagent history', {
+            conversationId: this.conversationId,
+            sessionId: this.sessionId,
+            error,
+          });
+          // Keep what is shown; offer Retry again.
+          runInAction(() => {
+            this.loading = false;
+            this.unavailable = true;
+          });
+        }
       } finally {
         this.refreshing = null;
       }
