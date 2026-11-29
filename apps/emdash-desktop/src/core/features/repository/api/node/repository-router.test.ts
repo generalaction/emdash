@@ -8,6 +8,15 @@ import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepositoryRouter } from './repository-router';
 
+const logWarn = vi.hoisted(() => vi.fn());
+
+vi.mock('@emdash/shared/logger', () => ({
+  log: {
+    warn: logWarn,
+    child: vi.fn(() => ({})),
+  },
+}));
+
 function plugin(
   integrationId: string,
   options: {
@@ -37,6 +46,10 @@ describe('RepositoryRouter', () => {
   beforeEach(() => {
     accounts.clear();
     listAccounts.mockClear();
+    logWarn.mockClear();
+    listAccounts.mockImplementation(
+      async (integrationId: string) => accounts.get(integrationId) ?? []
+    );
   });
 
   function router(plugins: RepositoryPluginProvider[], now = () => 0) {
@@ -134,6 +147,96 @@ describe('RepositoryRouter', () => {
     accounts.set('b', [{ host: 'GIT.example.com' }]);
     expect(await router([plugin('a'), plugin('b')]).route('https://git.example.com/x/y')).toEqual(
       err({ type: 'ambiguous_host', host: 'git.example.com', integrationIds: ['a', 'b'] })
+    );
+  });
+
+  it('fails closed when one integration cannot list its accounts', async () => {
+    accounts.set('forgejo', [{ host: 'git.example.com' }]);
+    listAccounts.mockImplementation(async (integrationId: string) => {
+      if (integrationId === 'gitlab') throw new Error('malformed stored connection');
+      return accounts.get(integrationId) ?? [];
+    });
+    expect(
+      await router([plugin('gitlab', { knownHosts: ['gitlab.com'] }), plugin('forgejo')]).route(
+        'https://git.example.com/team/repo'
+      )
+    ).toEqual(
+      err({
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      })
+    );
+    expect(logWarn).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls[0]).toEqual([
+      'RepositoryRouter: failed to list accounts',
+      { integrationId: 'gitlab', errorName: 'Error' },
+    ]);
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
+  });
+
+  it('handles a synchronous account-listing throw and does not probe the host', async () => {
+    const probe = vi.fn(async (_hostname: string): Promise<RepositoryHostProbeResult> => ok());
+    listAccounts.mockImplementation((integrationId: string) => {
+      if (integrationId === 'gitlab') throw new Error('malformed stored connection');
+      return Promise.resolve([]);
+    });
+    expect(
+      await router([plugin('gitlab'), plugin('github', { probe })]).route(
+        'https://git.example.com/team/repo'
+      )
+    ).toEqual(
+      err({
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      })
+    );
+    expect(probe).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls[0]).toEqual([
+      'RepositoryRouter: failed to list accounts',
+      { integrationId: 'gitlab', errorName: 'Error' },
+    ]);
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
+  });
+
+  it('does not route a failed provider custom host to a GitHub probe', async () => {
+    const probe = vi.fn(async (_hostname: string): Promise<RepositoryHostProbeResult> => ok());
+    listAccounts.mockImplementation(async (integrationId: string) => {
+      if (integrationId === 'gitlab') throw new Error('malformed stored connection');
+      return [];
+    });
+    expect(
+      await router([plugin('gitlab'), plugin('github', { probe })]).route(
+        'https://git.example.com/team/repo'
+      )
+    ).toEqual(
+      err({
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      })
+    );
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('does not resolve ambiguity when another provider account lookup fails', async () => {
+    accounts.set('github', [{ host: 'git.example.com' }]);
+    listAccounts.mockImplementation(async (integrationId: string) => {
+      if (integrationId === 'gitlab') throw new Error('malformed stored connection');
+      return accounts.get(integrationId) ?? [];
+    });
+    expect(
+      await router([plugin('gitlab'), plugin('github')]).route('https://git.example.com/team/repo')
+    ).toEqual(
+      err({
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+      })
     );
   });
 

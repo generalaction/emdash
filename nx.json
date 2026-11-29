@@ -5,6 +5,11 @@
       "{projectRoot}/**/*",
       "sharedGlobals"
     ],
+    "production": [
+      "default",
+      "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)",
+      "!{projectRoot}/**/__snapshots__/**/*"
+    ],
     "sharedGlobals": [
       "{workspaceRoot}/.oxlintrc.json",
       "{workspaceRoot}/.oxfmtrc.json",
@@ -19,7 +24,8 @@
         "^build"
       ],
       "inputs": [
-        "default"
+        "production",
+        "^production"
       ],
       "cache": true,
       "outputs": [
@@ -32,7 +38,8 @@
         "^build"
       ],
       "inputs": [
-        "default"
+        "default",
+        "^production"
       ],
       "cache": true
     },
@@ -42,6 +49,7 @@
       ],
       "inputs": [
         "default",
+        "^production",
         "{workspaceRoot}/tooling/vitest/**/*",
         {
           "env": "CI"
@@ -54,7 +62,8 @@
     },
     "lint": {
       "inputs": [
-        "default"
+        "default",
+        "^production"
       ],
       "cache": true
     },

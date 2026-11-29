@@ -16,6 +16,15 @@ describe('pull-request error boundaries', () => {
       operation: 'getPullRequestFiles',
       error: { type: 'unsupported_provider', host: 'example.com', reason: 'No PR plugin' },
     },
+    {
+      operation: 'refreshRepository',
+      error: {
+        type: 'account_lookup_failed',
+        host: 'git.example.com',
+        integrationIds: ['gitlab'],
+        reason: 'Could not list accounts for gitlab.',
+      },
+    },
     { operation: 'listPullRequests', error: { type: 'list_failed', message: 'Cache unavailable' } },
     {
       operation: 'getFilterOptions',
