@@ -30,7 +30,7 @@ export async function pullRequestRepositoryUrls(
   remoteUrls: string[],
   hasPullRequests: (integrationId: string) => boolean
 ): Promise<string[]> {
-  const routed = await Promise.allSettled(remoteUrls.map((url) => route(url)));
+  const routed = await Promise.allSettled(remoteUrls.map(async (url) => await route(url)));
   return [
     ...new Set(
       routed.flatMap((entry) => {

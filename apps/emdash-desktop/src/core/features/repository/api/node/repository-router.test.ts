@@ -8,6 +8,15 @@ import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepositoryRouter } from './repository-router';
 
+const logWarn = vi.hoisted(() => vi.fn());
+
+vi.mock('@emdash/shared/logger', () => ({
+  log: {
+    warn: logWarn,
+    child: vi.fn(() => ({})),
+  },
+}));
+
 function plugin(
   integrationId: string,
   options: {
@@ -37,6 +46,7 @@ describe('RepositoryRouter', () => {
   beforeEach(() => {
     accounts.clear();
     listAccounts.mockClear();
+    logWarn.mockClear();
     listAccounts.mockImplementation(
       async (integrationId: string) => accounts.get(integrationId) ?? []
     );
@@ -157,6 +167,13 @@ describe('RepositoryRouter', () => {
         integrationIds: ['gitlab'],
       })
     );
+    expect(logWarn).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls[0]).toEqual([
+      'RepositoryRouter: failed to list accounts',
+      { integrationId: 'gitlab', errorName: 'Error' },
+    ]);
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
   });
 
   it('handles a synchronous account-listing throw and does not probe the host', async () => {
@@ -177,6 +194,13 @@ describe('RepositoryRouter', () => {
       })
     );
     expect(probe).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls[0]).toEqual([
+      'RepositoryRouter: failed to list accounts',
+      { integrationId: 'gitlab', errorName: 'Error' },
+    ]);
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
+    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
   });
 
   it('does not route a failed provider custom host to a GitHub probe', async () => {
