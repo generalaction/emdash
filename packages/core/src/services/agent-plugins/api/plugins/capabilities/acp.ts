@@ -117,11 +117,12 @@ export interface IAcpBehavior {
   clientCapabilities?: AcpExtraClientCapabilities;
 
   /**
-   * For a brand-new session whose conversation has not chosen option `id`: when the agent
-   * starts it at `from`, switch it to `to` (for example from a permission mode that acts
-   * without asking to one that asks). Any other starting value, such as one the user
-   * configured in the agent's own settings, is kept, and so is the mode of a loaded or
-   * resumed session. Skipped when the agent does not offer `to`.
+   * When the agent starts option `id` at `from`, switch it to `to` (for example from a
+   * permission mode that acts without asking to one that asks): for a brand-new session whose
+   * conversation has not chosen the option, and for any session, new or loaded, whose saved
+   * choice the agent no longer offers. Any other starting value, such as one the user
+   * configured in the agent's own settings, is kept, and so is the mode of a loaded session
+   * without such a choice. Skipped when the agent does not offer `to`.
    */
   newSessionDefaults?: ReadonlyArray<{
     readonly id: string;

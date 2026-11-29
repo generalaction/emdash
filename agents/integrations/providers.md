@@ -67,7 +67,9 @@ Claude adapter 0.113 starts a session with no configured `permissions.defaultMod
 The Claude plugin's `newSessionDefaults` switches such a brand-new session to `default`
 (Manual); a mode picked in Emdash, or any mode other than `auto` set in Claude's settings, is
 kept. An explicit `permissions.defaultMode: "auto"` can't be told apart from the built-in
-default, so it also starts in Manual. It reports client MCP
+default, so it also starts in Manual. A saved mode the adapter no longer offers (0.113 dropped
+`dontAsk`) also falls back to Manual, for new and reopened chats, instead of staying in `auto`.
+It reports client MCP
 servers that failed to start or need authentication as a tagged agent message
 (`_meta.claudeCode.kind: 'mcpServerStatus'`), which the Claude transform turns into an MCP
 startup failure, like Codex's `mcp_startup.*` tool calls.

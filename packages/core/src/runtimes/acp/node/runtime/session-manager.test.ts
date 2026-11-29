@@ -212,6 +212,32 @@ describe('AcpRuntime session manager', () => {
       }
     });
 
+    it.each(['fresh', 'resumed'] as const)(
+      'switches a %s session whose saved mode the agent no longer offers to the plugin default',
+      async (start) => {
+        const h = harness('auto');
+        const rt = new AcpRuntime(h.deps);
+        // `dontAsk` was offered by older Claude adapters and is gone from this catalog. A
+        // saved session id is a conversation reopened after a restart.
+        const input = makeStartInput({
+          conversationId: `removed-mode-${start}`,
+          sessionId: start === 'resumed' ? 'session-1' : null,
+          options: { mode: 'dontAsk' },
+        });
+        try {
+          await rt.startSession(input, start === 'resumed' ? 'resume' : 'fresh');
+          expect(h.agent.loadSession).toHaveBeenCalledTimes(start === 'resumed' ? 1 : 0);
+          expect(h.agent.setSessionConfigOption).toHaveBeenCalledWith({
+            sessionId: 'session-1',
+            configId: 'mode',
+            value: 'default',
+          });
+        } finally {
+          await rt.dispose();
+        }
+      }
+    );
+
     it('keeps the mode of a resumed session', async () => {
       const h = harness('auto');
       const rt = new AcpRuntime(h.deps);

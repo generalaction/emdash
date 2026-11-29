@@ -137,7 +137,10 @@ export class SessionMaterializer {
           record.cell.applySessionLoaded({
             configOptions: response.configOptions,
           });
-          await this.applyDesiredConfiguration(record, entry);
+          await this.applyDesiredConfiguration(record, entry, {
+            defaults: binding.behavior.newSessionDefaults,
+            fresh: false,
+          });
           const history = record.cell.history();
           unstarted = wasUntouched && history.committed.length === 0 && !history.active;
           loaded = true;
@@ -205,7 +208,10 @@ export class SessionMaterializer {
         record.cell.applySessionMeta({
           configOptions: response.configOptions,
         });
-        await this.applyDesiredConfiguration(record, entry, binding.behavior.newSessionDefaults);
+        await this.applyDesiredConfiguration(record, entry, {
+          defaults: binding.behavior.newSessionDefaults,
+          fresh: true,
+        });
       }
 
       if (!this.callbacks.isCurrent(entry, epoch) || record.disposed) {
@@ -321,13 +327,20 @@ export class SessionMaterializer {
   async applyDesiredConfiguration(
     record: SessionRecord,
     entry: ConversationHandle,
-    newSessionDefaults: IAcpBehavior['newSessionDefaults'] = []
+    {
+      defaults = [],
+      fresh = false,
+    }: { defaults?: IAcpBehavior['newSessionDefaults']; fresh?: boolean } = {}
   ): Promise<void> {
-    // A new session's provider defaults, for options the conversation has not chosen.
-    for (const { id, from, to } of newSessionDefaults) {
-      if (entry.descriptor.options?.[id] !== undefined) continue;
+    // The plugin's safe defaults: for a new session whose conversation has not chosen the
+    // option, and for any session whose saved choice the agent no longer offers, so a removed
+    // value never leaves the session in the agent's own, possibly more permissive, default.
+    for (const { id, from, to } of defaults) {
       const option = record.cell.config.options?.find((o) => o.id === id);
       if (!option || option.currentValue !== from || !acceptsProviderValue(option, to)) continue;
+      const chosen = entry.descriptor.options?.[id];
+      const unsupported = chosen !== undefined && !acceptsProviderValue(option, chosen);
+      if (!unsupported && !(fresh && chosen === undefined)) continue;
       const applied = await record.cell.setOption(id, to);
       if (!applied.success)
         throw new Error(`Could not apply ${id}: ${JSON.stringify(applied.error)}`);
