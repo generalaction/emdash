@@ -83,6 +83,183 @@ describe('redactSecrets', () => {
   });
 });
 
+// Fake credentials only. Each value is the part that must not survive redaction.
+const CREDENTIAL_HEADERS: Array<[string, string, string]> = [
+  ['Basic', 'Authorization: Basic dXNlcjpzM2NyZXQ=', 'dXNlcjpzM2NyZXQ='],
+  ['lowercase basic', 'authorization: basic Zm9vOmJhcg==', 'Zm9vOmJhcg=='],
+  ['token', 'authorization: token abc123def', 'abc123def'],
+  ['Bearer', 'authorization: Bearer abc123', 'abc123'],
+  [
+    'Digest',
+    'Authorization: Digest username="alice", realm="r", nonce="n0nce", response="6629fae49393a05397450978507c4ef1"',
+    '6629fae49393a05397450978507c4ef1',
+  ],
+  ['Negotiate', 'Authorization: Negotiate YIIfakeKerberosTicket==', 'YIIfakeKerberosTicket'],
+  ['NTLM', 'Authorization: NTLM TlRMTVNTUAABAAAAB4IIog==', 'TlRMTVNTUAABAAAAB4IIog'],
+  [
+    'AWS4-HMAC-SHA256',
+    'Authorization: AWS4-HMAC-SHA256 Credential=AKIDFAKE/20261129/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=fe5f80f77d5fa3beca038a248ff027d0',
+    'fe5f80f77d5fa3beca038a248ff027d0',
+  ],
+  ['vendor scheme', 'Authorization: SharedKey fakeaccount:c2lnbmF0dXJl', 'c2lnbmF0dXJl'],
+  ['quoted value', 'Authorization: "Basic ZmFrZTpmYWtl"', 'ZmFrZTpmYWtl'],
+  ['Proxy-Authorization', 'Proxy-Authorization: basic Zm9vOmJhcg==', 'Zm9vOmJhcg=='],
+  [
+    'Proxy-Authorization Digest',
+    'Proxy-Authorization: Digest username="bob", response="0a4f113eab"',
+    '0a4f113eab',
+  ],
+  ['Cookie', 'Cookie: session=fakesession123; theme=dark', 'fakesession123'],
+  ['Set-Cookie', 'Set-Cookie: sid=fakesid456; Path=/; HttpOnly', 'fakesid456'],
+];
+
+/** The header line with its value replaced: `Name: [REDACTED]`. */
+function redactedHeader(header: string): string {
+  return `${header.slice(0, header.indexOf(':'))}: [REDACTED]`;
+}
+
+describe('credential headers', () => {
+  it.each(CREDENTIAL_HEADERS)('redacts the whole %s value', (_scheme, header, secret) => {
+    for (const redact of [redactSecrets, redactAll]) {
+      const redacted = redact(`> ${header}`);
+      expect(redacted).toBe(`> ${redactedHeader(header)}`);
+      expect(redacted).not.toContain(secret);
+    }
+  });
+
+  it.each(CREDENTIAL_HEADERS)(
+    'redacts the %s value in a serialized log line and keeps the next line',
+    (_scheme, header, secret) => {
+      const message = `remote: ${header}\nremote: next line stays`;
+      const expected = `remote: ${redactedHeader(header)}\nremote: next line stays`;
+      // Once serialized (the file transport's view), and once more (a renderer error object).
+      const line = JSON.stringify({
+        msg: message,
+        data: [{ message: JSON.stringify({ message }) }],
+      });
+
+      const redacted = redactAll(line);
+
+      expect(redacted).not.toContain(secret);
+      const parsed = JSON.parse(redacted) as { msg: string; data: Array<{ message: string }> };
+      expect(parsed.msg).toBe(expected);
+      expect(JSON.parse(parsed.data[0].message)).toEqual({ message: expected });
+    }
+  );
+
+  it('stops at a raw line break, including after a bare scheme word', () => {
+    expect(redactSecrets('authorization: basic\nThe next sentence survives')).toBe(
+      'authorization: [REDACTED]\nThe next sentence survives'
+    );
+    expect(redactSecrets('token:\nnext line')).toBe('token:\nnext line');
+    expect(redactSecrets('Authorization: Basic Zm9v\r\nHost: example.invalid')).toBe(
+      'Authorization: [REDACTED]\r\nHost: example.invalid'
+    );
+  });
+
+  it('stops at a serialized line break', () => {
+    expect(redactAll(String.raw`"remote: Authorization: Basic Zm9v\nremote: next"`)).toBe(
+      String.raw`"remote: Authorization: [REDACTED]\nremote: next"`
+    );
+    expect(redactAll(String.raw`authorization: basic\nThe next`)).toBe(
+      String.raw`authorization: [REDACTED]\nThe next`
+    );
+    expect(redactAll(String.raw`token: abc\\nremote: next`)).toBe(
+      String.raw`token: [REDACTED]\\nremote: next`
+    );
+  });
+
+  it('keeps the remote lines of a Git diagnostic that echoes credential headers', () => {
+    const stderr = [
+      'remote: Proxy error report. Received headers:',
+      'remote: Authorization: Basic ZmFrZXVzZXI6ZmFrZXBhc3N3b3Jk',
+      'remote: Authorization: Digest username="fake", response="ffffeeee"',
+      'remote: Proxy-Authorization: NTLM TlRMTVNTUAAfake',
+      'remote: Note: basic auth is disabled; use a token from your account page.',
+      "fatal: unable to access 'https://example.invalid/repo.git/': The requested URL returned error: 500",
+    ].join('\n');
+    const expected = [
+      'remote: Proxy error report. Received headers:',
+      'remote: Authorization: [REDACTED]',
+      'remote: Authorization: [REDACTED]',
+      'remote: Proxy-Authorization: [REDACTED]',
+      'remote: Note: basic auth is disabled; use a token from your account page.',
+      "fatal: unable to access 'https://example.invalid/repo.git/': The requested URL returned error: 500",
+    ].join('\n');
+
+    expect(redactSecrets(stderr)).toBe(expected);
+    expect(JSON.parse(redactAll(JSON.stringify({ msg: stderr })))).toEqual({ msg: expected });
+  });
+
+  it('ends a single-quoted header at its closing quote', () => {
+    expect(
+      redactAll('curl -H \'Authorization: Digest response="abc"\' https://api.example.invalid/x')
+    ).toBe("curl -H 'Authorization: [REDACTED]' https://api.example.invalid/x");
+  });
+
+  it('does not follow a folded (obs-fold) continuation line', () => {
+    // RFC 9112 forbids generating obs-fold; following indented lines would swallow stack
+    // frames and YAML. The continuation therefore stays, which is the documented limit.
+    expect(redactSecrets('Authorization: Digest username="a",\n  realm="r"')).toBe(
+      'Authorization: [REDACTED]\n  realm="r"'
+    );
+    expect(redactSecrets('Authorization: Bearer abc\n    at fetch (client.ts:1:1)')).toBe(
+      'Authorization: [REDACTED]\n    at fetch (client.ts:1:1)'
+    );
+  });
+
+  it('keeps ordinary sentences that use the words basic, token, and authorization', () => {
+    const prose = [
+      'Use basic auth or a token for access.',
+      'The authorization header is missing; token-based auth is the basic option.',
+      'remote: Our basic plan includes token-based auth and basic support.',
+      'Authorization failed for user',
+    ].join('\n');
+
+    expect(redactSecrets(prose)).toBe(prose);
+    expect(redactAll(JSON.stringify({ msg: prose }))).toBe(JSON.stringify({ msg: prose }));
+  });
+
+  it('redacts a key followed by a colon even in prose, which is acceptable', () => {
+    expect(redactSecrets('token: basic support is enabled')).toBe('token: [REDACTED] is enabled');
+    expect(redactSecrets('Missing authorization: sign in again')).toBe(
+      'Missing authorization: [REDACTED]'
+    );
+  });
+
+  it('is idempotent', () => {
+    for (const [, header] of CREDENTIAL_HEADERS) {
+      const once = redactAll(JSON.stringify({ msg: `${header}\nnext` }));
+      expect(redactAll(once)).toBe(once);
+    }
+  });
+});
+
+describe('JSON-quoted credentials', () => {
+  it.each([
+    ['authorization', 'Digest username=\\"alice\\", response=\\"6629fae4\\"'],
+    ['Authorization', 'NTLM TlRMTVNTUAABAAAA'],
+    ['proxy-authorization', 'Digest username=\\"bob\\", response=\\"0a4f113e\\"'],
+    ['Proxy-Authorization', 'Basic Zm9vOmJhcg=='],
+    ['cookie', 'session=fakesession123; theme=dark'],
+    ['set-cookie', 'sid=fakesid456; Path=/'],
+    ['x-api-key', 'fake-api-key-789'],
+    ['x-emdash-token', 'fake-emdash-token'],
+    ['private-token', 'fake-gitlab-token'],
+  ])('redacts the whole "%s" value, escaped quotes included', (key, rawValue) => {
+    const line = `{"headers":{"${key}":"${rawValue}","accept":"application/json"}}`;
+    const expected = `{"headers":{"${key}":"[REDACTED]","accept":"application/json"}}`;
+
+    expect(redactAll(line)).toBe(expected);
+    expect(redactAll(JSON.stringify({ msg: line }))).toBe(JSON.stringify({ msg: expected }));
+  });
+
+  it('keeps non-credential header values', () => {
+    const line = '{"headers":{"accept":"application/json","user-agent":"emdash"}}';
+    expect(redactAll(line)).toBe(line);
+  });
+});
+
 describe('redactPii', () => {
   it('redacts email addresses', () => {
     expect(redactPii('person@example.com')).toContain('[REDACTED_EMAIL]');

@@ -14,20 +14,76 @@ type RedactionReplacement = string | ((substring: string, ...args: string[]) => 
 const SECRET_KEY_NAMES =
   'authorization|api[_-]?key|token|password|passphrase|secret|access[_-]?token|refresh[_-]?token|client[_-]?secret';
 
+/** Quoted (JSON) keys also cover credential headers serialized from header objects. */
+const QUOTED_SECRET_KEY_NAMES = `${SECRET_KEY_NAMES}|proxy[_-]authorization|cookie|set[_-]cookie|x[_-]api[_-]key|x[_-]auth[_-]token|x[_-]emdash[_-]token|private[_-]token`;
+
+/** Headers whose whole value is a credential, whatever scheme or format it uses. */
+const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
+
+/**
+ * The value of a credential header, up to the end of its line. Redaction runs on raw text and on
+ * JSON-serialized log lines (where a line break is `\n`, or `\\n` one level deeper), so the value
+ * stops at a raw line break and at any backslash run followed by `n` or `r`. It also stops at the
+ * unescaped `"` that closes a JSON string; a quoted segment inside the value, such as Digest's
+ * `username="alice"` (or `\"alice\"` once serialized), is consumed whole when it closes at the same
+ * escape level it opened at. An opening quote followed by `,` `}` `]` `:` or the end of input is
+ * the end of a JSON string, not a segment, so a serialized line stays valid JSON.
+ *
+ * Folded (obs-fold) continuation lines are not followed: RFC 9112 forbids senders to generate
+ * them, and following indented lines would swallow ordinary text such as stack frames or YAML.
+ *
+ * Every token begins with a distinct character class, so matching stays linear.
+ */
+function credentialHeaderValue(stopChars = ''): string {
+  const quotedSegment = String.raw`(?<q>\\*)"(?![,}\]:]|$)(?:[^"\\\r\n${stopChars}]|\\+[^\\"nr\r\n${stopChars}])*\k<q>"`;
+  return String.raw`(?:[^\r\n\\"${stopChars}]+|\\+[^\\"nr\r\n${stopChars}]|${quotedSegment})+`;
+}
+
+/** A key/value value: one token, stopping at whitespace, delimiters, or a serialized line break. */
+const SECRET_VALUE = String.raw`(?:[^\s,"'}\\]|\\+[^\\\s,"'}nr])+`;
+
 const SECRET_PATTERNS: Array<[RegExp, RedactionReplacement]> = [
   // Any scheme://user:pass@ — covers postgres, mongodb, redis, mysql, amqp, https…
   // Runs first so a credential URL keeps its host instead of matching as `token:value`.
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
-  // JSON-quoted key/value: handles both "key":"value" and escaped \"key\":\"value\"
-  [
-    new RegExp(`(\\\\?")(${SECRET_KEY_NAMES})(\\\\?")(\\s*:\\s*)\\\\?"[^"\\\\]*\\\\?"`, 'gi'),
-    (_match, openQuote: string, keyName: string, closeQuote: string, separator: string) =>
-      `${openQuote}${keyName}${closeQuote}${separator}${openQuote}[REDACTED]${openQuote}`,
-  ],
-  // Unquoted: key=value, or an HTTP credential such as "Authorization: Basic <value>"
+  // JSON-quoted key/value: "key":"value", with escapes inside the value.
   [
     new RegExp(
-      `\\b(${SECRET_KEY_NAMES})(\\s*[:=]\\s*)(?:(?:basic|bearer|token)\\s+)?[^\\s,"'}]+`,
+      String.raw`"(${QUOTED_SECRET_KEY_NAMES})"([ \t]*:[ \t]*)"(?:[^"\\\r\n]|\\.)*"`,
+      'gi'
+    ),
+    '"$1"$2"[REDACTED]"',
+  ],
+  // The same, one serialization level deeper: \"key\":\"value\" inside a JSON string.
+  [
+    new RegExp(
+      String.raw`\\"(${QUOTED_SECRET_KEY_NAMES})\\"([ \t]*:[ \t]*)\\"(?:\\\\(?:\\.|[^"\\])|\\[^"\\]|[^"\\\r\n])*\\"`,
+      'gi'
+    ),
+    (_match, keyName: string, separator: string) => `\\"${keyName}\\"${separator}\\"[REDACTED]\\"`,
+  ],
+  // Credential headers: the whole value is redacted, whatever the scheme (Basic, Bearer, Digest,
+  // Negotiate, NTLM, AWS4-HMAC-SHA256, a quoted value…). Inside a single-quoted string, such as a
+  // logged `curl -H 'Authorization: …' url`, the value also ends at the closing quote.
+  [
+    new RegExp(
+      String.raw`(?<=')\b(${CREDENTIAL_HEADER_NAMES})([ \t]*:[ \t]*)${credentialHeaderValue("'")}`,
+      'gi'
+    ),
+    '$1$2[REDACTED]',
+  ],
+  [
+    new RegExp(
+      String.raw`(?<!')\b(${CREDENTIAL_HEADER_NAMES})([ \t]*:[ \t]*)${credentialHeaderValue()}`,
+      'gi'
+    ),
+    '$1$2[REDACTED]',
+  ],
+  // Unquoted key=value or key: value. An auth scheme word before the value is skipped so the
+  // credential itself is redacted; nothing here crosses a line break.
+  [
+    new RegExp(
+      String.raw`\b(${SECRET_KEY_NAMES})([ \t]*[:=][ \t]*)(?:(?:basic|bearer|token)[ \t]+)?${SECRET_VALUE}`,
       'gi'
     ),
     '$1$2[REDACTED]',
