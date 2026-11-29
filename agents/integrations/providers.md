@@ -47,26 +47,28 @@ markup. A stopped background shell currently follows the correlated mapping and 
 failed when its Bash tool-use id is present. Distinguishing a stopped shell from a cancelled
 agent requires reducer knowledge of which tool-use ids represent agents.
 
-Claude background agents settle from the ACP subagents protocol, not from those envelopes. The
-Claude plugin declares `clientCapabilities.subagents` through `IAcpBehavior.clientCapabilities`
-(no other provider adds capabilities; the shared handshake fields always win). With it, the
-bundled adapter (`@agentclientprotocol/claude-agent-acp` 0.93) reports each agent as a child
-session: a `subagent_update` on the parent whose `sessionId` is the agent's task id (the
-`agentId` of the async launch response). The Claude transform maps only terminal states: `idle`
-with `end_turn` completes the agent, `idle` with any other or no stop reason fails it (a
-`TaskStop`, a parent cancel, or a child the adapter finds dead after a reload). `running`,
-`requires_action`, and metadata-only updates are ignored, so replay never moves a settled agent
-back to running. The same updates arrive live and after `session/load`, including for
-conversations stored by older adapters. Adapter 0.93 strips stored task envelopes from replay and
-never sends them live, so the envelope parser above only serves other or older adapters. Without
-the capability the adapter sends no settle signal for background agents at all. Background
-shells get no live or replayed status from this path (their state is only published to AIR
-`asyncTasks` clients). The spawning `Agent` row keeps its task description: the adapter sends it
-once, so the transform remembers it per session and tool call id (the enrich hook's `scope`;
-at most 512 titles, oldest dropped, and a session's titles dropped through `forgetSession` when
-it is torn down) instead of relabelling the row "Agent". The core runtime ties each child to the
-Agent call that launched it from the parent's first `session_message` to the child (its
-`messageId` is that call's id); see "Child sessions" in `agents/architecture/acp-runtime.md`.
+Subagents come from the ACP subagents protocol, not from those envelopes. The shared ACP
+handshake declares `clientCapabilities.subagents: {}` for every provider (a provider cannot
+override it). An agent that exposes subagents then announces each one as a child session with a
+`subagent_update` on its parent and sends the child's messages, thinking and tool calls on the
+child's own session id; exposing them is optional, so agents that don't (Prime Agent, for one)
+keep reporting subagent results in the parent chat. The bundled adapters both do:
+`@agentclientprotocol/claude-agent-acp` 0.113 and `@agentclientprotocol/codex-acp` 2.12. Neither
+sends a launching `Agent` tool call in the parent any more; the parent shows one
+`subagent-session` row per announced child, and the child's chat opens in its own read-only tab.
+Claude also sends the task a child received and the report it returned as `session_message`s;
+Codex keeps the task text encrypted, so a Codex child's chat starts with its first reply. The
+baseline decoder handles `subagent_update` and `session_message` for every provider, and an
+`idle` state settles the child (`end_turn` completes it, any other or no stop reason fails it).
+Background shells get no live or replayed status from this path (their state is only published
+to AIR `asyncTasks` clients). See "Child sessions" in `agents/architecture/acp-runtime.md`.
+
+Claude adapter 0.113 starts a session with no configured `permissions.defaultMode` in `auto`.
+The Claude plugin's `newSessionDefaults` switches such a brand-new session to `default`
+(Manual); a mode set in Claude's settings or picked in Emdash is kept. It reports client MCP
+servers that failed to start or need authentication as a tagged agent message
+(`_meta.claudeCode.kind: 'mcpServerStatus'`), which the Claude transform turns into an MCP
+startup failure, like Codex's `mcp_startup.*` tool calls.
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
