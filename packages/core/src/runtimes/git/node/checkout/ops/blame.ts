@@ -1,5 +1,6 @@
 import { ok, type Result } from '@emdash/shared';
 import { type BlameHunk, type BlameResult, type GitCommandError } from '#runtimes/git/api';
+import { assertSafeRevision } from '#runtimes/git/node/checkout/errors';
 import { commandFailed } from '#runtimes/git/node/exec/errors';
 import type { BoundExec } from '#services/exec/api';
 
@@ -18,6 +19,7 @@ export async function blame(
   filePath: string,
   ref?: string
 ): Promise<Result<BlameResult, GitCommandError>> {
+  if (ref !== undefined) assertSafeRevision(ref);
   try {
     const { stdout } = await exec.exec([
       'blame',

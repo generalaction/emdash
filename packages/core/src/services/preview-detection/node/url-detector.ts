@@ -1,5 +1,6 @@
 import net from 'node:net';
 import { recordSpawn } from '@emdash/shared/perf';
+import { stripBelTerminatedOsc } from '@emdash/shared/util';
 import { normalizeTerminalHttpUrl } from '#services/preview-detection/api';
 
 /**
@@ -12,11 +13,12 @@ export const PROBE_FAST_INTERVAL_MS = 1_000;
 export const PROBE_STEADY_INTERVAL_MS = 15_000;
 const PROBE_TIMEOUT_MS = 500;
 const PROBE_FAILURES_TO_CLOSE = 2;
-const URL_PATTERN = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d{2,5})?(?:\/\S*)?/g;
+const URL_PATTERN =
+  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])(?::\d{2,5})?(?:\/\S*)?/gi;
 const MAX_BUFFER = 4096;
 
 export type PreviewServerProtocol = 'http:' | 'https:';
-export type DirectPreviewServerHost = 'localhost' | '127.0.0.1';
+export type DirectPreviewServerHost = 'localhost' | '127.0.0.1' | '::1';
 
 export type DetectedPreviewUrl = {
   protocol: PreviewServerProtocol;
@@ -106,12 +108,12 @@ export function wireTerminalUrlDetector({
   return stop;
 }
 
-function stripTerminalControls(value: string): string {
-  return value
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/\r/g, '')
-    .replace(/\x1b\][^\x07]*\x07/g, '')
-    .replace(/\x1b\][^\x1b]*\x1b\\/g, '');
+// stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
+// `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
+// before the OSC passes here, unlike in the scripts runtime; the order affects the result.
+export function stripTerminalControls(value: string): string {
+  const withoutCsi = value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '');
+  return stripBelTerminatedOsc(withoutCsi).replace(/\x1b\][^\x1b]*\x1b\\/g, '');
 }
 
 function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {
@@ -119,6 +121,7 @@ function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {
     const url = new URL(normalizeTerminalHttpUrl(raw));
     const protocol = url.protocol === 'https:' ? 'https:' : 'http:';
     const host = normalizeHost(url.hostname);
+    if (!host) return null;
     const port = Number(url.port) || (protocol === 'https:' ? 443 : 80);
     const urlPath = `${url.pathname || '/'}${url.search}${url.hash}`;
     return { protocol, host, port, urlPath };
@@ -127,8 +130,11 @@ function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {
   }
 }
 
-function normalizeHost(host: string): DirectPreviewServerHost {
-  return host === 'localhost' ? 'localhost' : '127.0.0.1';
+function normalizeHost(host: string): DirectPreviewServerHost | null {
+  if (host === 'localhost') return 'localhost';
+  if (host === '127.0.0.1' || host === '0.0.0.0') return '127.0.0.1';
+  if (host === '[::1]') return '::1';
+  return null;
 }
 
 function detectedKey(server: DetectedPreviewUrl): string {

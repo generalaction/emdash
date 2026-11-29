@@ -1,4 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
+import { clonePlainData } from '../../live/state/patch-safety';
+import { markReceivedCopy } from '../ownership';
 import type { WireMessage, WireTransport } from '../protocol';
 
 type MemoryEndpoint = WireTransport & {
@@ -45,9 +47,14 @@ function createEndpoint(
   return {
     post(message) {
       if (!isConnected()) throw new Error('Memory transport disconnected');
+      // Copy at the boundary, as a serializing transport would, so neither side shares mutable
+      // structure with the other (blob bytes excepted). The copy is the receiver's own.
+      const delivered = message.kind === 'blob-chunk' ? message : clonePlainData(message);
       queueMicrotask(() => {
         if (!isConnected()) return;
-        for (const listener of outgoing) listener(message);
+        // The copy is the receiver's own only if a single listener reads it (see ownership.ts).
+        if (outgoing.size === 1) markReceivedCopy(delivered);
+        for (const listener of [...outgoing]) listener(delivered);
       });
     },
     onMessage(cb): Unsubscribe {

@@ -5,10 +5,21 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Least privilege for GITHUB_TOKEN: every job checks out the repository and nothing writes back
+# (no comments, statuses, releases, or artifacts).
+permissions:
+  contents: read
+
 jobs:
   checks:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow-level block, so contents is repeated here.
+    # nrwl/nx-set-shas reads workflow runs through the Actions API to find the last successful
+    # main build on workflow_dispatch; on pull_request it only uses git merge-base.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -72,3 +83,26 @@ jobs:
 
       - name: Run affected ${{ matrix.name }}
         run: pnpm nx affected -t ${{ matrix.target }}
+
+  packaged-language-servers:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Electron system libraries for the packaged-app checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-0 libnss3 libgbm1 libasound2
+      - run: pnpm exec nx build @emdash/core
+      - name: Build and exercise both channels' packaged language servers
+        working-directory: apps/emdash-desktop
+        env:
+          EMDASH_TEST_PACKAGED_LSP: '1'
+        run: pnpm exec vitest run --project scripts scripts/release/lib/packaged-language-servers.test.ts

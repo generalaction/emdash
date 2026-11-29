@@ -1,5 +1,10 @@
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
-import { mergeSkillsInstalledState } from './merge-installed';
+import {
+  mergeSkillsInstalledState,
+  normalizeSkillShPath,
+  normalizeSkillShSkillId,
+} from './merge-installed';
 import type { CatalogIndex, CatalogSkill } from './types';
 
 describe('mergeSkillsInstalledState', () => {
@@ -70,3 +75,44 @@ function skill(overrides: Partial<CatalogSkill>): CatalogSkill {
     ...overrides,
   };
 }
+
+describe('Skills.sh path normalisation', () => {
+  it.each([
+    ['skills/pdf', 'skills/pdf', 'pdf'],
+    ['skills/pdf/', 'skills/pdf', 'pdf'],
+    ['/skills/pdf//', 'skills/pdf', 'pdf'],
+    ['skills/pdf/SKILL.md', 'skills/pdf', 'pdf'],
+    ['skills\\pdf\\SKILL.md', 'skills/pdf', 'pdf'],
+    ['\\skills\\pdf\\', 'skills/pdf', 'pdf'],
+    ['pdf', 'pdf', 'pdf'],
+    ['a//b', 'a//b', 'b'],
+    ['skills/pdf/SKILL.md/', 'skills/pdf', 'pdf'],
+    ['/SKILL.md', 'SKILL.md', ''],
+    ['SKILL.md', 'SKILL.md', 'SKILL.md'],
+    ['//', '', ''],
+    ['', '', ''],
+  ])('normalises %j', (input, path, skillId) => {
+    expect(normalizeSkillShPath(input)).toBe(path);
+    expect(normalizeSkillShSkillId(input)).toBe(skillId);
+  });
+
+  // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
+  // quadratic work about 64x, regardless of how fast the machine is.
+  it.each([
+    ['normalizeSkillShPath', '/', normalizeSkillShPath],
+    ['normalizeSkillShPath', '\\', normalizeSkillShPath],
+    ['normalizeSkillShSkillId', '/', normalizeSkillShSkillId],
+    ['normalizeSkillShSkillId', '\\', normalizeSkillShSkillId],
+  ])(
+    '%s handles a long %j run in linear time',
+    (_name, separator, normalize) => {
+      expect(normalizeSkillShPath(`a${separator.repeat(1_000)}b`)).toBe(`a${'/'.repeat(1_000)}b`);
+      expect(normalizeSkillShSkillId(`a${separator.repeat(1_000)}b`)).toBe('b');
+      const growth = measureGrowth((size) => normalize(`a${separator.repeat(size)}b`), {
+        size: 1_000,
+      });
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
+});

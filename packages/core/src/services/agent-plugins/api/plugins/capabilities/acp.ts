@@ -2,6 +2,7 @@ import type { Readable, Writable } from 'node:stream';
 import type {
   CancelNotification,
   Client,
+  ClientCapabilities,
   CreateTerminalRequest,
   CloseSessionRequest,
   CloseSessionResponse,
@@ -68,6 +69,12 @@ export interface AcpAgentApi {
 /** The manager supplies this factory; the plugin forwards it into ClientSideConnection. */
 export type AcpClientFactory = (agent: AcpAgentApi) => Client;
 
+/**
+ * Client capabilities a provider may add to the shared `initialize` handshake.
+ * The shared fields (`fs`, `terminal`, `session`) stay runtime-owned.
+ */
+export type AcpExtraClientCapabilities = Omit<ClientCapabilities, 'fs' | 'terminal' | 'session'>;
+
 export interface IAcpBehavior {
   /**
    * Pure description of how to spawn the agent adapter process.
@@ -91,6 +98,23 @@ export interface IAcpBehavior {
    * Omit for standard-ACP passthrough — the core reducer handles baseline decoding.
    */
   enrich?: EnrichHook;
+
+  /**
+   * Called when a session is torn down, once with its ACP session id and once with its
+   * conversation id: the scopes `enrich` received for it. Drop any per-scope state.
+   */
+  forgetSession?: (scope: string) => void;
+
+  /**
+   * Extra client capabilities this provider's adapter receives in `initialize`.
+   * They are merged under the shared handshake, so a provider can add a capability
+   * (for example `subagents`) but never change the runtime-owned fields.
+   * Omit to send exactly the shared handshake.
+   */
+  clientCapabilities?: AcpExtraClientCapabilities;
+
+  /** Recognize provider-specific proof that session/load's requested session is missing. */
+  isSessionNotFound?(error: unknown, sessionId: string): boolean;
 
   /** Adapt provider terminal semantics; omitted means literal executable + argv. */
   terminalCommand?(request: Pick<CreateTerminalRequest, 'command' | 'args'>): CommandSpec;

@@ -6,21 +6,28 @@ import {
   type GitLogOptions,
   type GitLogResult,
 } from '#runtimes/git/api';
-import { checkoutFailures } from '#runtimes/git/node/checkout/errors';
+import {
+  assertSafeRevision,
+  checkoutFailures,
+  GitLogParseError,
+} from '#runtimes/git/node/checkout/errors';
 import type { BoundExec } from '#services/exec/api';
-import { mapGitChangeStatus } from './status';
+import { parseNameStatus, parseNumstat } from './diff-parser';
 
-export type Numstat = Map<string, { additions: number; deletions: number }>;
-
-const FIELD_SEP = '\x1f';
-const RECORD_SEP = '\x1e';
+// Commit messages can contain any byte except NUL, so NUL is the only safe
+// delimiter. `%x00` emits a literal NUL between fields and `-z` terminates
+// each record with NUL instead of a newline.
+const FIELD_SEP = '\x00';
+const LOG_FIELD_COUNT = 7;
 // `%at` is the author date as unix epoch seconds; the wire carries epoch ms.
-export const LOG_FORMAT = `%H${FIELD_SEP}%P${FIELD_SEP}%s${FIELD_SEP}%b${FIELD_SEP}%an${FIELD_SEP}%at${FIELD_SEP}%D${RECORD_SEP}`;
+const LOG_FORMAT = '%H%x00%P%x00%s%x00%b%x00%an%x00%at%x00%D';
 
 export async function getLog(exec: BoundExec, options: GitLogOptions = {}): Promise<GitLogResult> {
   const maxCount = typeof options.limit === 'number' ? Math.max(1, Math.floor(options.limit)) : 50;
   const skip = typeof options.skip === 'number' ? Math.max(0, Math.floor(options.skip)) : 0;
   const head = options.head ? toRefString(options.head) : 'HEAD';
+  assertSafeRevision(head);
+  if (options.base) assertSafeRevision(toRefString(options.base));
   const range = options.base ? `${toRefString(options.base)}..${head}` : head;
   const [{ stdout }, { stdout: countOutput }, remoteReachable] = await Promise.all([
     exec.exec([
@@ -28,11 +35,15 @@ export async function getLog(exec: BoundExec, options: GitLogOptions = {}): Prom
       `--max-count=${maxCount}`,
       `--skip=${skip}`,
       '--decorate=full',
+      '--encoding=UTF-8',
+      '--no-show-signature',
       `--format=${LOG_FORMAT}`,
+      '-z',
+      '--end-of-options',
       range,
       '--',
     ]),
-    exec.exec(['rev-list', '--count', range, '--']),
+    exec.exec(['rev-list', '--count', '--end-of-options', range, '--']),
     getRemoteReachableCommits(exec),
   ]);
   return {
@@ -42,12 +53,17 @@ export async function getLog(exec: BoundExec, options: GitLogOptions = {}): Prom
 }
 
 export async function getCommit(exec: BoundExec, hash: string): Promise<Commit | null> {
+  assertSafeRevision(hash);
   try {
     const { stdout } = await exec.exec([
       'log',
       '--max-count=1',
       '--decorate=full',
+      '--encoding=UTF-8',
+      '--no-show-signature',
       `--format=${LOG_FORMAT}`,
+      '-z',
+      '--end-of-options',
       hash,
       '--',
     ]);
@@ -64,17 +80,20 @@ export async function getCommitFiles(
   hash: string,
   toPortablePath: (filePath: string) => PortableRelativePath
 ): Promise<CommitFile[]> {
+  assertSafeRevision(hash);
+  const { stdout } = await exec.exec(['cat-file', 'commit', hash]);
+  const firstParent = stdout
+    .split('\n\n', 1)[0]
+    .split('\n')
+    .find((line) => line.startsWith('parent '))
+    ?.slice('parent '.length);
+  const revisions = firstParent ? [firstParent, hash] : [hash];
   const [numstatRes, nameStatusRes] = await Promise.all([
-    exec.exec(['diff-tree', '--root', '--no-commit-id', '--numstat', '-r', hash]),
-    exec.exec(['diff-tree', '--root', '--no-commit-id', '--name-status', '-r', hash]),
+    exec.exec(['diff-tree', '--root', '--no-commit-id', '--numstat', '-z', '-r', ...revisions]),
+    exec.exec(['diff-tree', '--root', '--no-commit-id', '--name-status', '-z', '-r', ...revisions]),
   ]);
   const numstat = parseNumstat(numstatRes.stdout);
-  const statusByPath = new Map<string, ReturnType<typeof mapGitChangeStatus>>();
-  for (const line of nameStatusRes.stdout.trim().split('\n').filter(Boolean)) {
-    const [code = '', ...parts] = line.split('\t');
-    const filePath = parts[parts.length - 1];
-    if (filePath) statusByPath.set(filePath, mapGitChangeStatus(code));
-  }
+  const statusByPath = new Map(parseNameStatus(nameStatusRes.stdout));
   return [...numstat.entries()].map(([filePath, stat]) => ({
     path: toPortablePath(filePath),
     status: statusByPath.get(filePath) ?? 'modified',
@@ -84,31 +103,48 @@ export async function getCommitFiles(
 }
 
 export function parseLogRecords(stdout: string, remoteReachable: Set<string>): Commit[] {
-  return stdout
-    .split(RECORD_SEP)
-    .map((record) => record.replace(/^\n/, '').trimEnd())
-    .filter(Boolean)
-    .map((record) => {
-      const [
-        hash = '',
-        parents = '',
-        subject = '',
-        body = '',
-        author = '',
-        date = '',
-        decorations = '',
-      ] = record.split(FIELD_SEP);
-      return {
-        hash,
-        parents: parents ? parents.split(' ').filter(Boolean) : [],
-        subject,
-        body: body.trim(),
-        author,
-        date: (Number.parseInt(date, 10) || 0) * 1000,
-        isPushed: remoteReachable.has(hash),
-        tags: parseDecoratedTags(decorations),
-      };
+  if (stdout.length === 0) return [];
+  if (!stdout.endsWith(FIELD_SEP)) {
+    throw new GitLogParseError('missing trailing NUL terminator');
+  }
+  const fields = stdout.slice(0, -FIELD_SEP.length).split(FIELD_SEP);
+  if (fields.length % LOG_FIELD_COUNT !== 0) {
+    throw new GitLogParseError(
+      `expected fields in groups of ${LOG_FIELD_COUNT}, received ${fields.length}`
+    );
+  }
+  const commits: Commit[] = [];
+  for (let i = 0; i < fields.length; i += LOG_FIELD_COUNT) {
+    const [hash, parents, subject, body, author, date, decorations] = fields.slice(
+      i,
+      i + LOG_FIELD_COUNT
+    );
+    if (!isObjectHash(hash)) {
+      throw new GitLogParseError(`invalid commit hash '${hash}'`);
+    }
+    const parentHashes = parents ? parents.split(' ').filter(Boolean) : [];
+    if (parentHashes.some((parent) => !isObjectHash(parent))) {
+      throw new GitLogParseError(`invalid parent hash in commit '${hash}'`);
+    }
+    if (!/^-?\d+$/u.test(date)) {
+      throw new GitLogParseError(`invalid author date '${date}'`);
+    }
+    commits.push({
+      hash,
+      parents: parentHashes,
+      subject,
+      body: body.trim(),
+      author,
+      date: (Number.parseInt(date, 10) || 0) * 1000,
+      isPushed: remoteReachable.has(hash),
+      tags: parseDecoratedTags(decorations),
     });
+  }
+  return commits;
+}
+
+function isObjectHash(value: string): boolean {
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value);
 }
 
 export function parseDecoratedTags(decorations: string): string[] {
@@ -118,20 +154,6 @@ export function parseDecoratedTags(decorations: string): string[] {
     .filter((decoration) => decoration.startsWith('tag: '))
     .map((decoration) => decoration.slice('tag: '.length).replace(/^refs\/tags\//, ''))
     .filter(Boolean);
-}
-
-export function parseNumstat(stdout: string): Numstat {
-  const map: Numstat = new Map();
-  for (const line of stdout.trim().split('\n').filter(Boolean)) {
-    const [addStr, delStr, ...pathParts] = line.split('\t');
-    const filePath = pathParts.join('\t');
-    if (!filePath) continue;
-    const current = map.get(filePath) ?? { additions: 0, deletions: 0 };
-    current.additions += addStr === '-' ? 0 : Number.parseInt(addStr ?? '0', 10) || 0;
-    current.deletions += delStr === '-' ? 0 : Number.parseInt(delStr ?? '0', 10) || 0;
-    map.set(filePath, current);
-  }
-  return map;
 }
 
 async function getRemoteReachableCommits(exec: BoundExec): Promise<Set<string>> {

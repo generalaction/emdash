@@ -106,13 +106,20 @@ hook, and asks the `SessionRouter` to resolve the owning conversation. The cell 
 through the reducer; its handle republishes the resulting activation snapshot through the
 conversation-keyed projection.
 
-The public API describes user intent instead of exposing lifecycle choreography. Desktop resolves
-the authoritative conversation configuration and fresh provider environment, then `attach` creates
-or refreshes the handle and publishes its retained projection without spawning a provider.
-`loadHistory` and `sendPrompt` ensure an activation internally and coalesce through the handle's
-lifecycle cell. `setOption` updates one of the provider's model, mode, or effort dimensions without
-waking a suspended session. Headless callers that need creation and activation as one atomic
-operation use `launch`; there is no public `ensureActivation`, `start`, or `resume` procedure.
+The public API separates session startup from observation. Desktop resolves the authoritative
+conversation configuration and provider environment. `attach` creates or refreshes the handle,
+publishes its retained projection, and returns the runtime-owned provider session reference without
+spawning a provider. After subscribing, the desktop calls `startSession` with `mode: 'resume' | 'fresh'`,
+then reads history. The reference returned by attachment selects `fresh` for a never-started
+Conversation and `resume` otherwise, even when the desktop's session reference has not converged.
+Headless callers use the same `startSession` operation with their trusted descriptor.
+
+`resume` uses the retained session reference; `fresh` skips loading it and uses `session/new`.
+Concurrent starts coalesce through the handle's lifecycle cell. A fresh request cannot replace
+an already-active session. `loadHistory` only reads available history and reports `unavailable`
+while suspended; it does not activate a provider. `sendPrompt` may still wake a suspended session
+as part of that explicit command. `setOption({ conversationId, configId, value })` updates a provider-native string
+or boolean option without waking a suspended session.
 
 `sendPrompt` (protocol 8) waits for activation and attachment validation, then acknowledges
 once the live session accepts the prompt for dispatch or queuing. Its host-owned operation retains
@@ -138,14 +145,76 @@ The changed acknowledgement semantics require protocol major 8. Older clients or
 upgrade through the existing protocol-incompatibility flow; there is no legacy sending fallback.
 
 The handle persists an explicitly allowlisted, versioned intent containing provider/session
-identity, cwd, desired model/mode/effort, and a bounded non-secret presentation snapshot. Provider
-environment, MCP credentials, runtime endpoints, and unknown descriptor fields are never persisted.
+identity, cwd, desired model/mode/effort, and a bounded non-secret presentation snapshot.
+An optional `unstarted` marker is affirmative evidence that automatic replacement is safe.
+Before loading a saved provider session, the handle durably clears the marker: replay can reveal
+history, so a worker crash or a subsequent failed write must leave the old pointer protected.
+Only that uninterrupted attempt can use its prior untouched evidence to replace a precisely
+identified missing session with no replayed history. Successful empty replay restores eligibility;
+interrupted or uncertain replay leaves it disabled. Legacy intents without the marker are never
+assumed empty. Before dispatching a prompt, the handle also durably clears the marker.
+
+Provider creation and replay produce provisional state. The runtime writes a proposed pointer,
+continuity marker, and retained presentation through the per-conversation FIFO queue before
+adopting them or dispatching initial prompts. A failed write leaves the prior identity and
+presentation intact. The synchronous commit callback runs before later background writes, whose
+payloads are read at execution time so they cannot restore stale state. The file-backed store
+likewise publishes its cache only after atomic file replacement; failed mutations cannot leak
+into a subsequent write. Configuration and presentation writes use the same persistence queue.
+Provider environment, MCP credentials, runtime endpoints, and unknown descriptor fields are never
+persisted.
+Initial prompt payloads remain in the owning Conversation configuration. Desktop supplies them on
+attachment and startup even when a provider pointer exists; the runtime's durable
+`initialQueueConsumed` marker decides whether to use them. Legacy intents without this marker are
+treated as consumed. Fresh versus resume selects provider-session continuity only; both modes retain
+known pending initial prompts, and only the dispatch commit consumes them. A pending queue with no
+supplied payload fails explicitly rather than being silently discarded. Saving a provider pointer
+does not consume the queue: startup first prepares the entire queue and completes replay/readiness
+with prompt effects held, then durably consumes the
+queue and protects the session before releasing dispatch. Preparation or persistence failure leaves
+the queue retryable, including after worker restart. The dispatch commit is conservative: a crash
+after it can leave delivery uncertain and must not automatically resend the initial queue. This
+does not make accepted live queues durable or introduce a prompt outbox.
 The runtime reports provider session identity and resume outcomes through the host conversation
 index. Interactive callers therefore never persist lifecycle response data themselves.
 
 Parsed transcript and raw ACP log exports are live-activation reads. They never wake a suspended
 conversation because the raw log is activation-local and a post-wake export would describe the
 replay rather than the evicted process.
+
+## Permissions
+
+Chat sessions use the provider's native permission/access mode. Every permission request that
+reaches Emdash remains interactive; the permission broker never automatically chooses an option.
+Pending requests are cancelled on teardown. There is no separate ACP auto-approval setting or command.
+
+TUI auto-approve remains a provider CLI launch setting, remembered per host/provider/transport.
+New TUI automations default to false and require their own opt-in.
+
+## Provider Configuration
+
+Interactive chat configuration uses native `configOptions` IDs and a generic string/boolean
+option map. Known categories map to compact model/effort/mode controls; remaining options are also
+available in the shared composer. No synthetic IDs or hardcoded ACP model catalogs are persisted.
+There is one setter and one native options map throughout the renderer, Wire API, persisted
+conversation configuration, and retained session intent. There are no dimension-specific setters,
+legacy intent conversions, or fallbacks to `session/set_mode`. Providers without `configOptions`
+run with their own defaults.
+
+Materialization applies a selected model before validating dependent choices, and applies all
+explicit options before releasing the initial prompt. A setter failure stops startup without clearing
+preferences. Confirmed invalid choices fall back to provider defaults and are reported for conditional
+cleanup. Pickers expose only provider choices; selecting a native default alias persists that alias.
+Missing preferences leave the provider configuration untouched; there is no user reset to inheritance.
+Active updates first succeed at the provider, then persist the conversation and interactive preference.
+Once the requested option is accepted, it is saved even if reapplying another saved choice fails.
+The setter returns those secondary failures alongside success so callers still persist the accepted
+choice and can warn the user. Failed secondary choices remain saved for a later restoration attempt.
+
+Successful live configuration carries an opaque discovery context. Main subscribes to configuration
+only (not all session transcript streams) and updates the host-scoped advisory cache. Dormant or
+failed sessions cannot replace this cache. See [settings ownership](settings.md) for record shapes,
+creation behavior, and automation isolation.
 
 ## Transcript event ownership
 
@@ -167,9 +236,83 @@ Tool updates, plan revisions, and nested activity preserve the foreground stream
 materialize new rows. A late tool update amends its original turn and never opens a new agent turn.
 SessionCell uses the same foreground classification for idle activity/quiescence. Background tool
 rows remain running across foreground turn completion and settle from their own status updates.
-The optional session `historyRevision` increments when an already committed turn is amended; the
-desktop refreshes history independently of turn completion (deferring replacement while a new
-foreground turn is active). Plans remain session-scoped, with their transcript anchor in the turn
+A background agent settles from a late `subagent_update` that may carry only its `agentId`; the
+reducer matches it to the launch row, and the cell's `AgentsChanged` count then releases
+`isGenerating`, `canCancel`, and the prompt queue. Cancelling the parent still settles every
+running agent as failed.
+
+### Child sessions
+
+Providers may declare extra client capabilities (`IAcpBehavior.clientCapabilities`, merged under
+the shared `initialize` fields). A provider that declares `subagents` reports each subagent as a
+child ACP session, announced by a `subagent_update` on its parent. Every rule below is decided by
+identity (which conversation, which launching call), never by what was seen when.
+
+**Binding.** `SessionRouter` binds a child id to the announcing connection generation and parent
+conversation. Every entry point that receives a session id (session updates, permission requests,
+`terminal/create`) resolves it through one lookup that checks child routes first. An announcement
+naming an id already known on any connection is rejected and logged; a child is never rebound.
+A root registration or a load naming a live child id on any connection is refused and logged.
+Claude's agent ids are durable (the same id comes back on replay and on a SendMessage resume),
+so teardown retires a conversation's child ids with the conversation that owned them: until that
+conversation announces the id again (on any process owner, which reclaims it), traffic on it is
+dropped and no other conversation may adopt it as a root or bind it as a child. At most 1024
+retired ids are kept; beyond that the oldest is forgotten and becomes an unknown id again. Only
+session updates may adopt an unknown id for a conversation being loaded; permission and terminal
+requests never do.
+
+**Launching call.** The adapter starts every run of a child with a `session_message` from the
+parent whose `messageId` is the call behind the run: the Agent call for a launch, the call that
+resumed it (such as SendMessage) for a resume. A launch result that names the child (`agentId`)
+links it too, in either order with the announcement. The first link is the child's launching
+call; the latest is its current run. A replay can send a child's tool calls before its link (a
+child transcript with no leading text): while the owning conversation is loading, a child's
+events are held until the link arrives (at most 256 per child) and dropped, with a log, if the
+load ends first.
+
+**Child traffic.** Only the child's `tool_call` and `tool_call_update` updates are routed, under
+the parent's session id. Each is attached under the child's launching call: a parent the event
+names is kept only when it is one of the child's own calls (deeper nesting, bounded per child).
+So a forwarded child event always has a parent, and the reducer never treats one as foreground:
+it cannot open or end a turn, or change usage or the background-agent count, in any phase. Child
+events before the launching call is known, a child's own Agent calls, and events whose id is a
+call of the parent or of another child of the conversation are dropped and logged. Everything
+else a child sends (messages, usage, config, commands, plans, `subagent_update`) is dropped.
+
+**Permissions.** A child's permission request goes to the owning conversation's permission UI
+and is answered on the same request, even when the child last reported `idle` (a resumed child
+can ask before its `running` update). It is cancelled only while a Stop's claim covers the
+child's current run. A forged child id from another connection has no route and is cancelled.
+
+**Stop.** The router numbers each tool call the parent reports, per conversation (bounded).
+`SessionManager.cancel` asks the router, synchronously and before anything is awaited, to record
+the current high-water mark and claim every active child of the conversation not claimed yet;
+it sends their `session/cancel` alongside the parent's, whatever the parent's returns. A run
+linked later is cancelled at once if its call is at or below the latest mark, so a child
+announced after Stop for a call that existed at Stop is cancelled, and a child launched by a
+later call (a queued prompt, an agent-initiated turn) never is. Cancels are counted per run: a
+claim records its Stop's mark, and a run linked after the claim whose call is at or below that
+mark is the claimed run (the adapter can report a resumed child `running` before the message that
+links the run), so it gets no second cancel. A newer run, `idle`, or route removal clears the
+claim; a linked run that becomes active again is checked against the latest mark. Each claim has
+a token: a failed child cancel releases only its own claim, so a later Stop can retry it without
+touching a newer claim. Work after an await checks that the session record is still the
+conversation's current one. A child that is never tied to a call is covered only if it was
+announced before the Stop.
+
+**Teardown.** Unregistering a conversation removes its child routes, call numbers and marks.
+The provider's `forgetSession` hook is called with the session's ACP session id and conversation
+id, so the Claude transform drops that session's remembered agent titles. The parent's own settle
+of running agents as failed is unchanged; it also settles a row a provider left running with an
+unobservable (`unknown`) state, on Stop and when the process closes.
+The required session `transcript` field contains the coherent active turn and history position;
+it is explicitly `null` before activation, during replay, and while suspended. There is no separate
+active-turn stream or session-level history-revision notification. Available history pages always
+carry their generation, revision, and authoritative coverage; unavailable history is a separate
+result variant. The desktop retains visible content while the transcript is unavailable and replaces
+it atomically when the new generation's history arrives. The snapshot's `historyRevision` increments
+when an already committed turn is amended, refreshing history independently of turn completion.
+Plans remain session-scoped, with their transcript anchor in the turn
 that first presented the plan; an idle plan notification alone does not start a turn.
 
 For partial provider replay, an update-only call can be recovered within an existing active turn,
@@ -210,21 +353,35 @@ trusted fresh descriptor and publishes the retained presentation. Terminating an
 deletes its intent without starting a provider. Legacy or over-broad intents are parsed through a
 restricted migration and rewritten in the safe schema.
 
-`loadHistory`, `sendPrompt`, and the headless `launch` operation materialize a suspended activation.
+`startSession` and `sendPrompt` materialize a suspended activation.
 Mode, model, and effort changes update desired state and persist without waking when suspended or
 materializing; the latest revision is applied after load and before the first queued prompt. Other
 reads, exports, callbacks, cancellation, permission resolution, and queued-prompt edits never wake
-one. Restoring a saved provider session never falls back to `newSession`: a failed or unsupported
-load preserves the saved pointer and returns a retryable error. An unavailable history page is not
-proof of an empty conversation; callers retain existing transcripts, and first loads with unknown
-history expose an error instead of the new-chat state. Provider restoration errors require explicit
-retry, while transient transport failures retain the existing bounded-backoff refresh behavior.
+one. Restoration always tries the saved provider session first. Only a provider-confirmed missing
+session whose persisted `unstarted` marker remains true may fall back to `newSession`, within the
+same conversation. Partial replay revokes that permission before a failure is returned. Other
+failed or unsupported loads preserve the saved pointer. A missing session with unknown or used
+history returns `session_not_found`; the desktop offers both explicit retry (after correcting the
+provider context) and a fresh bootstrap of the same Conversation. Both use the same `startSession`
+operation, choosing `resume` for retry or `fresh` for explicit replacement. A fresh replacement
+retains the draft and desired configuration and never replays the previous initial prompt. Initial
+queued prompts are still delivered on the first fresh start of a new Conversation. The old pointer
+remains intact if creation fails, and a successful replacement is persisted before startup succeeds.
+Lifecycle reports publish the replacement through the existing Conversation index. There is no
+session-id failure cache.
+An unavailable history page is not proof of an empty conversation; callers retain existing
+transcripts, and first loads with unknown history expose an error instead of the new-chat state.
+Provider restoration errors require explicit
+retry. Provisional replay revisions are not committed history changes and do not schedule history
+refresh. A failed restoration also clears refresh requests queued during that attempt. Transient
+history-read failures receive at most five retries with exponential backoff capped at 15 seconds,
+then expose an explicit retry action while retaining the transcript.
 
 Provider replay reconstructs committed history internally. While the session is replaying, its
 public projection exposes no active turn, so partial historical messages cannot briefly enter and
 leave the live renderer. A successful load publishes any rebound provider session identity; a
-failed or unsupported load preserves the original identity and returns a retryable error instead
-of creating a replacement session. Failures log the original serialized exception.
+failed or unsupported load preserves the original identity unless the untouched-session exception
+above applies. Failures log the original serialized exception.
 
 Unsupported saved selections are removed only after replay finalization, initial prompt queuing,
 and route registration succeed. Until then, desired settings remain intact in memory and in the
@@ -258,17 +415,38 @@ provider puts it in error data rather than the generic error message.
 Desktop-local ACP and workspace-server ACP both register logical workers through
 `WireWorkerHost` and use the Node `childProcessSpawner()` by default. The child
 process entry calls `runWireComponentWorker(createAcpComponent(...))`, which constructs
-`AcpRuntime`, a machine-scoped `AgentPluginHost`, `ChildAcpProcessHost`, and
-`LocalAttachmentStore`. Host executable resolution comes from the injected
-`HostDependencies` resolver contract; ACP does not construct a dependency manager or keep a
-runtime-local executable cache. ACP-specific resources such as process handles, ACP ports,
-terminal management, attachment storage, and session cells stay inside the ACP runtime. Each host
+`AcpRuntime`, a machine-scoped `AgentPluginHost`, and `ChildAcpProcessHost`.
+Attachment operations come from the injected conversations runtime. Host executable resolution comes
+from the injected `HostDependencies` resolver contract; ACP does not construct a dependency manager or
+keep a runtime-local executable cache. ACP-specific resources such as process handles, ACP ports,
+terminal management, and session cells stay inside the ACP runtime. Each host
 owns a worker manifest that maps the ACP worker id to the emitted child-process entry path for that
 host's build.
 
-Desktop draft mementos may reference attachment bytes that do not appear in a transcript. Runtime
-attachment cleanup must therefore use explicit attachment deletion or whole-conversation deletion;
-absence from transcript history does not prove that stored bytes are orphaned.
+The conversations runtime owns attachment storage for ACP and TUI; the workspace registry owns
+shell uploads. Both use the shared attachment store under the host's attachment root (currently
+named `acp-attachments`). Each owner kind has one store instance in its sole writer worker.
+Conversation and workspace workers share that root but own disjoint namespaces.
+
+An attachment is a directory at `<conversations|workspaces>/<owner-id>/<attachment-id>/` containing
+`metadata.json` and `content` with a sanitized extension. The store writes metadata and streams bytes
+into a private directory under `.staging/<owner-kind>/`, closes the files, then publishes the whole
+directory with one rename on the same filesystem. There is no separate authoritative index to commit.
+Reads validate the attachment id and metadata, derive the content path, and stream bytes from disk.
+
+At worker startup, the store removes abandoned staging only within that worker's owner-kind namespace.
+All operations await the same initialization promise, so cleanup cannot race new uploads or run again
+while they are active. A process exit before publication leaves reclaimable staging; an exit after
+publication leaves complete, addressable metadata and bytes. This guarantees atomic visibility across
+worker exits, not power-loss durability. A crash after publication but before the response may leave
+an unused committed attachment, retained until explicit deletion or owner deletion.
+
+Desktop draft mementos may reference attachment bytes that do not appear in a transcript. Published
+attachments therefore have no age-based or transcript-based expiry. Owner deletion performs best-effort
+cleanup, serialized against publication; workspace deactivation retains attachments. The earlier
+development layout with an owner-wide index is not read or migrated; its published bytes are left
+untouched until owner deletion. Existing development attachments must be uploaded again to retrieve
+them through the attachment APIs after upgrading.
 
 Desktop composes the ACP client and renderer exposure in
 `apps/emdash-desktop/src/main/gateway/desktop-workers.ts`. The raw stable worker client is consumed
@@ -304,3 +482,12 @@ rules:
 - Keep wire envelopes such as history pages, terminal output stream events, and
   runtime errors in the ACP API layer because they are transport framing, not
   domain models.
+
+Protocol 11 replaces `launch` with `startSession` and its required `resume`/`fresh` mode, returns
+the current provider reference from attachment, makes history reads non-waking, and adds the
+`session_not_found` error variant. TUI also renames `start` to `startSession` to use the same
+operation name. These are breaking changes, including a closed error-union change for older clients.
+ACP resource-not-found errors must identify the requested session; provider-specific evidence (such
+as Codex's missing-rollout response wrapped in
+`-32603`) is recognized by the plugin's `isSessionNotFound` hook. Generic internal errors and missing
+files are not evidence that conversation history is gone.

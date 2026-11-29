@@ -26,7 +26,7 @@ type ProcessClosed =
     };
 
 export type AcpConnectionError = SpawnFailedError | InitializeFailedError;
-export type AcpSessionUpdateNormalizer = (raw: SessionUpdate) => NormalizedEvent;
+export type AcpSessionUpdateNormalizer = (raw: SessionUpdate, sessionId: string) => NormalizedEvent;
 
 /** Live connection to one spawned agent process. */
 export interface AcpAgentConnection {
@@ -95,9 +95,9 @@ export async function createAcpAgentConnection(
 
   const processClosed = onceProcessClosed(handle, logger);
 
-  const normalize = (raw: SessionUpdate): NormalizedEvent => {
+  const normalize = (raw: SessionUpdate, sessionId: string): NormalizedEvent => {
     const base = decodeSessionUpdate(raw);
-    return behavior.enrich ? behavior.enrich(base, raw) : base;
+    return behavior.enrich ? behavior.enrich(base, raw, { scope: sessionId }) : base;
   };
 
   let connection: AcpAgentApi;
@@ -112,7 +112,7 @@ export async function createAcpAgentConnection(
 
   try {
     const initialized = await Promise.race([
-      initializeAgent(connection, host),
+      initializeAgent(connection, host, behavior.clientCapabilities),
       processClosed.then(failClosedBeforeReady),
     ]);
     const supportsLoadSession = initialized.agentCapabilities?.loadSession === true;
@@ -154,11 +154,18 @@ function onceProcessClosed(handle: AcpProcessHandle, logger: Logger): Promise<Pr
   });
 }
 
-function initializeAgent(agent: AcpAgentApi, host: AcpAgentProcessHost) {
+function initializeAgent(
+  agent: AcpAgentApi,
+  host: AcpAgentProcessHost,
+  extraCapabilities: IAcpBehavior['clientCapabilities']
+) {
   return agent.initialize({
     protocolVersion: 1,
     clientInfo: { name: 'emdash', version: '1' },
     clientCapabilities: {
+      // Provider additions first, so the runtime-owned fields below always win.
+      ...extraCapabilities,
+      ...{ session: { configOptions: { boolean: {} } } },
       fs: { readTextFile: true, writeTextFile: true },
       terminal: typeof host.spawnTerminal === 'function',
     },

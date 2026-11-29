@@ -64,6 +64,34 @@ export const log: Logger = {
     getCurrentLogger().error(message, fields);
   },
   child(bindings) {
-    return getCurrentLogger().child(bindings);
+    // Inside an explicit log context the child binds that context, as before. Outside one it
+    // must not bind whichever root logger happens to be installed now: modules evaluated before
+    // a process installs its root logger (for example a scope created at import time) would keep
+    // the no-op logger forever. Such a child resolves the root logger when it logs instead.
+    const context = contextStore.get();
+    return context ? context.child(bindings) : rootChild({ ...bindings });
   },
 };
+
+/** Child of whatever root logger is installed at log time; rebinds once per root change. */
+function rootChild(bindings: LogFields): Logger {
+  let base: Logger | undefined;
+  let bound: Logger = noopLogger;
+  const resolve = (): Logger => {
+    if (base !== rootLogger) {
+      base = rootLogger;
+      bound = rootLogger.child(bindings);
+    }
+    return bound;
+  };
+  return {
+    get level() {
+      return resolve().level;
+    },
+    debug: (message, fields) => resolve().debug(message, fields),
+    info: (message, fields) => resolve().info(message, fields),
+    warn: (message, fields) => resolve().warn(message, fields),
+    error: (message, fields) => resolve().error(message, fields),
+    child: (childBindings) => rootChild({ ...bindings, ...childBindings }),
+  };
+}

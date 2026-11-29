@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeLegacyTmuxSessionName } from '@emdash/core/services/pty/api';
+import { eq } from 'drizzle-orm';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import type { CommandRunner } from '@core/primitives/command-runner/api/command-runner';
 import { makePtySessionId } from '@core/primitives/pty/api';
-import { conversations, tasks } from '@core/services/app-db/node/schema';
+import { conversations, tasks, workspaces } from '@core/services/app-db/node/schema';
 import { log } from '@main/lib/logger';
 import { readLegacyRows, toIsoTimestamp, toTrimmedString } from './helpers';
 import { insertWithRegeneratedId } from './insert';
@@ -313,54 +314,76 @@ function pickLegacyPtyIdForConversation(params: {
   );
 }
 
-async function renameLegacyTmuxSession(params: {
-  tmuxExec: CommandRunner | undefined;
-  legacyPtyId: string | undefined;
-  mappedProjectId: string;
-  mappedTaskId: string;
-  conversationId: string;
-}): Promise<void> {
-  const { tmuxExec, legacyPtyId, mappedProjectId, mappedTaskId, conversationId } = params;
-  if (!tmuxExec || !legacyPtyId) return;
+export type LegacyTmuxSessionRename = {
+  legacyPtyId: string;
+  oldName: string;
+  newName: string;
+};
 
-  const oldName = makeV0TmuxSessionName(legacyPtyId);
-  const newName = makeLegacyTmuxSessionName(
-    makePtySessionId(mappedProjectId, mappedTaskId, conversationId)
-  );
-  if (oldName === newName) return;
+export type ConversationPortResult = {
+  summary: PortSummary;
+  /** Renames for imported conversations; apply with `renameLegacyTmuxSessions` after commit. */
+  tmuxSessionRenames: LegacyTmuxSessionRename[];
+};
 
-  try {
-    await tmuxExec('tmux', ['has-session', '-t', `=${oldName}`]);
-  } catch {
-    return;
-  }
+/** Renames live v0 tmux sessions to the names their imported v1 conversations look up. */
+export async function renameLegacyTmuxSessions(
+  renames: readonly LegacyTmuxSessionRename[],
+  tmuxExec: CommandRunner
+): Promise<void> {
+  for (const { legacyPtyId, oldName, newName } of renames) {
+    try {
+      await tmuxExec('tmux', ['has-session', '-t', `=${oldName}`]);
+    } catch {
+      continue;
+    }
 
-  try {
-    await tmuxExec('tmux', ['has-session', '-t', `=${newName}`]);
-    return;
-  } catch {
-    // Expected when the v1 session name has not been created yet.
-  }
+    try {
+      await tmuxExec('tmux', ['has-session', '-t', `=${newName}`]);
+      continue;
+    } catch {
+      // Expected when the v1 session name has not been created yet.
+    }
 
-  try {
-    await tmuxExec('tmux', ['rename-session', '-t', `=${oldName}`, newName]);
-  } catch (error) {
-    log.debug('legacy-port: conversations: failed to rename legacy tmux session', {
-      legacyPtyId,
-      oldName,
-      newName,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    try {
+      await tmuxExec('tmux', ['rename-session', '-t', `=${oldName}`, newName]);
+    } catch (error) {
+      log.debug('legacy-port: conversations: failed to rename legacy tmux session', {
+        legacyPtyId,
+        oldName,
+        newName,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }
 
-function pickConversationIdForInsert(params: {
+function legacyClaudeResumeId(params: {
+  legacyConversationId: string;
+  legacyTaskId: string;
+  legacyProvider: string | null;
+  legacyPtySessionTargets: LegacyPtySessionTargets;
+}): string | undefined {
+  const { legacyConversationId, legacyTaskId, legacyProvider, legacyPtySessionTargets } = params;
+  if (legacyProvider?.toLowerCase() !== 'claude') return undefined;
+  return (
+    legacyPtySessionTargets.chatConversationIdToUuid.get(legacyConversationId) ??
+    legacyPtySessionTargets.mainTaskIdToUuid.get(legacyTaskId) ??
+    (() => {
+      const taskId = parseTaskIdFromConversationId(legacyConversationId);
+      return taskId ? legacyPtySessionTargets.mainTaskIdToUuid.get(taskId) : undefined;
+    })() ??
+    findOptimisticMainResumeUuidForConversation(legacyConversationId, legacyPtySessionTargets)
+  );
+}
+
+function pickClaudeResumeIdForInsert(params: {
   legacyConversationId: string;
   legacyTaskId: string;
   legacyProvider: string | null;
   conversationIds: Set<string>;
   legacyPtySessionTargets: LegacyPtySessionTargets;
-}): string {
+}): string | null {
   const {
     legacyConversationId,
     legacyTaskId,
@@ -370,22 +393,18 @@ function pickConversationIdForInsert(params: {
   } = params;
 
   if (legacyProvider?.toLowerCase() !== 'claude') {
-    return legacyConversationId;
+    return null;
   }
 
-  const candidateResumeUuid =
-    legacyPtySessionTargets.chatConversationIdToUuid.get(legacyConversationId) ??
-    legacyPtySessionTargets.mainTaskIdToUuid.get(legacyTaskId) ??
-    (() => {
-      const taskIdFromConversationId = parseTaskIdFromConversationId(legacyConversationId);
-      return taskIdFromConversationId
-        ? legacyPtySessionTargets.mainTaskIdToUuid.get(taskIdFromConversationId)
-        : undefined;
-    })() ??
-    findOptimisticMainResumeUuidForConversation(legacyConversationId, legacyPtySessionTargets);
+  const candidateResumeUuid = legacyClaudeResumeId({
+    legacyConversationId,
+    legacyTaskId,
+    legacyProvider,
+    legacyPtySessionTargets,
+  });
 
   if (!candidateResumeUuid || !isValidResumeUuid(candidateResumeUuid)) {
-    return legacyConversationId;
+    return null;
   }
 
   if (conversationIds.has(candidateResumeUuid)) {
@@ -394,46 +413,47 @@ function pickConversationIdForInsert(params: {
       legacyTaskId,
       candidateResumeUuid,
     });
-    return legacyConversationId;
+    return null;
   }
 
   return candidateResumeUuid;
 }
 
-export async function portConversations({
+export function portConversations({
   appDb,
   legacyDb,
   remap,
   mergedLegacyTaskIds,
   userDataPath,
-  tmuxExec,
 }: PortContext & {
   mergedLegacyTaskIds: Set<string>;
   userDataPath?: string;
-  tmuxExec?: CommandRunner;
-}): Promise<PortSummary> {
+}): ConversationPortResult {
   const summary = createPortSummary('conversations');
+  const tmuxSessionRenames: LegacyTmuxSessionRename[] = [];
   const nowIso = new Date().toISOString();
   const legacyPtySessionTargets = readLegacyPtySessionTargets(userDataPath);
   const registry = createConversationRegistry(appDb);
 
-  const taskRows = await appDb
+  const taskRows = appDb
     .select({
       id: tasks.id,
       projectId: tasks.projectId,
+      path: workspaces.path,
+      location: workspaces.location,
+      sshConnectionId: workspaces.sshConnectionId,
     })
     .from(tasks)
-    .execute();
+    .leftJoin(workspaces, eq(tasks.workspaceId, workspaces.id))
+    .all();
 
   const taskIdToProjectId = new Map<string, string>();
+  const taskWorkspaces = new Map(taskRows.map((row) => [row.id, row]));
   for (const row of taskRows) {
     taskIdToProjectId.set(row.id, row.projectId);
   }
 
-  const existingConversationRows = await appDb
-    .select({ id: conversations.id })
-    .from(conversations)
-    .execute();
+  const existingConversationRows = appDb.select({ id: conversations.id }).from(conversations).all();
   const conversationIds = new Set<string>(existingConversationRows.map((row) => row.id));
 
   const legacyRows = readLegacyRows(legacyDb, 'conversations', [
@@ -474,13 +494,14 @@ export async function portConversations({
     }
 
     const legacyProvider = toTrimmedString(row.provider) ?? null;
-    const preferredConversationId = pickConversationIdForInsert({
+    const providerSessionId = pickClaudeResumeIdForInsert({
       legacyConversationId,
       legacyTaskId,
       legacyProvider,
       conversationIds,
       legacyPtySessionTargets,
     });
+    const preferredConversationId = providerSessionId ?? legacyConversationId;
     const legacyPtyId = pickLegacyPtyIdForConversation({
       legacyConversationId,
       legacyTaskId,
@@ -488,10 +509,7 @@ export async function portConversations({
       legacyPtySessionTargets,
     });
 
-    // Registry shape (spec §10.5): task/project links are annotations; the legacy
-    // authoritative values become the first cached observation. Legacy conversations are
-    // local PTY sessions; rows without a cwd stay stale cached observations (the upgrade
-    // backfill skips them) but keep their links.
+    const workspace = taskWorkspaces.get(mappedTaskId);
     const insertValues = {
       id: preferredConversationId,
       projectId: mappedProjectId,
@@ -502,22 +520,24 @@ export async function portConversations({
       type: 'pty' as const,
       config: null,
       idRegime: 'emdash-chosen' as const,
-      location: 'local' as const,
-      sshConnectionId: null,
+      cwd: workspace?.path ?? null,
+      workspacePath: workspace?.path ?? null,
+      providerSessionId,
+      location: workspace?.location ?? 'local',
+      sshConnectionId: workspace?.sshConnectionId ?? null,
       createdAt: toIsoTimestamp(row.created_at, nowIso),
       updatedAt: toIsoTimestamp(row.updated_at, nowIso),
     };
 
-    const insertResult = await insertWithRegeneratedId({
+    const insertResult = insertWithRegeneratedId({
       initialId: preferredConversationId,
       existingIds: conversationIds,
       uniqueConstraintDetail: 'conversations.id',
       setId: (id) => {
         insertValues.id = id;
+        if (id !== preferredConversationId) insertValues.providerSessionId = null;
       },
-      insert: async () => {
-        registry.register(insertValues);
-      },
+      insert: () => registry.register(insertValues),
     });
 
     if (!insertResult.inserted) {
@@ -532,17 +552,17 @@ export async function portConversations({
       continue;
     }
 
-    await renameLegacyTmuxSession({
-      tmuxExec,
-      legacyPtyId,
-      mappedProjectId,
-      mappedTaskId,
-      conversationId: insertResult.id,
-    });
+    if (legacyPtyId) {
+      const oldName = makeV0TmuxSessionName(legacyPtyId);
+      const newName = makeLegacyTmuxSessionName(
+        makePtySessionId(mappedProjectId, mappedTaskId, insertResult.id)
+      );
+      if (oldName !== newName) tmuxSessionRenames.push({ legacyPtyId, oldName, newName });
+    }
 
     conversationIds.add(insertResult.id);
     summary.inserted += 1;
   }
 
-  return summary;
+  return { summary, tmuxSessionRenames };
 }

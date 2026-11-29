@@ -51,7 +51,7 @@ describe('injectBootstrap', () => {
     };
     const result = injectBootstrap(`var state = ${SENTINEL};`, state);
     expect(result).not.toContain('</script><script>');
-    expect(result).toContain('<\\/script>');
+    expect(result).toContain('\\u003c/script>\\u003cscript>');
   });
 
   it('preserves surrounding HTML unchanged', () => {

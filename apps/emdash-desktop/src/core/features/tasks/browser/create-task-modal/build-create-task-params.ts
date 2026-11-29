@@ -1,9 +1,9 @@
+import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import { nextDefaultConversationTitle } from '@core/features/conversations/api/browser/conversation-title-utils';
 import type { InitialConversationState } from '@core/features/tasks/contributions/browser/task-config/initial-conversation-section';
-import { extractIssueMentionTargets } from '@core/primitives/issues/api';
+import { extractIssueMentionTargets, wrapUntrustedIssueText } from '@core/primitives/issues/api';
 import type { TaskConfig } from '@core/primitives/tasks/api';
 import type { TaskLifecycleStatus } from '@core/primitives/tasks/api';
-import type { PullRequest } from '@core/services/pull-requests/api';
 import { buildFinalPrompt } from './initial-conversation-text';
 import type { LinkedType } from './use-create-task-state';
 
@@ -22,7 +22,10 @@ function buildInitialQueue(state: InitialConversationState) {
     if (context?.trim()) hiddenContextParts.push(context.trim());
   }
 
-  const hiddenContext = hiddenContextParts.join('\n\n').trim();
+  // Hidden context is sent inside the <emdash-hidden-context> marker, so the issue text is encoded
+  // there; the terminal initial prompt below has no wrapper and keeps the plain text.
+  const issueText = hiddenContextParts.join('\n\n').trim();
+  const hiddenContext = issueText ? wrapUntrustedIssueText(issueText) : '';
   return [
     {
       text: state.prompt,
@@ -48,7 +51,7 @@ export function buildInitialConversation(
         ? { initialPrompt: buildFinalPrompt(state.issueContext, state.prompt) }
         : {}),
     autoApprove: state.autoApprove,
-    model: state.model ?? undefined,
+    ...(type === 'acp' ? { options: state.options } : { model: state.model ?? undefined }),
     type,
   };
 }

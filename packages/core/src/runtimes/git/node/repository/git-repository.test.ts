@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -49,6 +49,156 @@ async function makeRepository() {
 }
 
 describe('GitRepository', () => {
+  it.each([
+    { name: 'GitHub default', sourceRef: undefined, remoteRef: 'refs/pull/42/head', isFork: false },
+    {
+      name: 'GitLab same-project',
+      sourceRef: 'refs/merge-requests/42/head',
+      remoteRef: 'refs/merge-requests/42/head',
+      isFork: false,
+    },
+    {
+      name: 'GitLab fork',
+      sourceRef: 'refs/merge-requests/42/head',
+      remoteRef: 'refs/merge-requests/42/head',
+      isFork: true,
+    },
+  ])(
+    'fetches the missing review head using $name refs',
+    async ({ sourceRef, remoteRef, isFork }) => {
+      const { repo, repository, cleanup } = await makeRepository();
+      const remoteRepo = await makeRepo();
+      try {
+        await git(remoteRepo, ['checkout', '-b', 'feature/review']);
+        await writeFile(path.join(remoteRepo, 'review.txt'), 'review content\n');
+        await git(remoteRepo, ['add', 'review.txt']);
+        await git(remoteRepo, ['commit', '-m', 'review change']);
+        const head = (await git(remoteRepo, ['rev-parse', 'HEAD'])).trim();
+        await git(remoteRepo, ['update-ref', remoteRef, head]);
+        await git(remoteRepo, ['checkout', 'main']);
+        await git(remoteRepo, ['branch', '-D', 'feature/review']);
+        await git(repo, ['remote', 'add', 'target', remoteRepo]);
+        const originalHead = await git(repo, ['rev-parse', 'HEAD']);
+        expect(
+          await repository.fetchPrForReview({
+            prNumber: 42,
+            sourceRef,
+            headRefName: 'feature/review',
+            headRepositoryUrl: '/unavailable-fork',
+            localBranch: 'review/42',
+            isFork,
+            configuredRemote: 'target',
+          })
+        ).toEqual({ success: true, data: undefined });
+        expect((await git(repo, ['rev-parse', 'refs/heads/review/42'])).trim()).toBe(head);
+        expect(await git(repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
+        expect((await git(repo, ['remote'])).trim()).toBe('target');
+      } finally {
+        await cleanup();
+        await rm(remoteRepo, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it('force-updates only a hidden PR ref and leaves local tags and branches alone', async () => {
+    const { repo, repository, cleanup } = await makeRepository();
+    const remoteRepo = await makeRepo();
+    try {
+      const base = (await git(remoteRepo, ['rev-parse', 'main'])).trim();
+      const commitOff = async (message: string) => {
+        await git(remoteRepo, ['checkout', '-q', '--detach', base]);
+        await git(remoteRepo, ['commit', '-q', '--allow-empty', '-m', message]);
+        const oid = (await git(remoteRepo, ['rev-parse', 'HEAD'])).trim();
+        await git(remoteRepo, ['checkout', '-q', 'main']);
+        return oid;
+      };
+      // The PR head's branch is named `main`, like the branch checked out locally.
+      const firstHead = await commitOff('pr head');
+      await git(remoteRepo, ['update-ref', 'refs/pull/42/head', firstHead]);
+      await git(remoteRepo, ['tag', 'v1', base]);
+      await git(remoteRepo, ['tag', 'pr-only', firstHead]);
+      await git(repo, ['remote', 'add', 'origin', remoteRepo]);
+      await git(repo, ['config', 'remote.origin.tagOpt', '--tags']);
+      await git(repo, ['fetch', '-q', 'origin', 'main']);
+      await git(repo, ['tag', '-d', 'pr-only']);
+      const localRefs = async () =>
+        git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags']);
+      const before = await localRefs();
+      const options = { refspec: '+refs/pull/42/head:refs/emdash/pr/42/head', noTags: true };
+      await expect(repository.fetch('origin', {}, options)).resolves.toMatchObject({
+        success: true,
+      });
+      expect((await git(repo, ['rev-parse', 'refs/emdash/pr/42/head'])).trim()).toBe(firstHead);
+
+      // The remote moves a tag and force-pushes the PR head.
+      await git(remoteRepo, ['tag', '-f', 'v1', firstHead]);
+      const secondHead = await commitOff('pr head, rewritten');
+      await git(remoteRepo, ['update-ref', 'refs/pull/42/head', secondHead]);
+
+      await expect(repository.fetch('origin', {}, options)).resolves.toEqual({
+        success: true,
+        data: undefined,
+      });
+      expect((await git(repo, ['rev-parse', 'refs/emdash/pr/42/head'])).trim()).toBe(secondHead);
+      expect(await localRefs()).toBe(before);
+      expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('main');
+    } finally {
+      await cleanup();
+      await rm(remoteRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('fetches tracking refs without writing FETCH_HEAD or spawning auto-maintenance', async () => {
+    const { repo, repository, cleanup } = await makeRepository();
+    const remoteRepo = await makeRepo();
+    const traceDir = await mkdtemp(path.join(tmpdir(), 'emdash-git-trace-'));
+    const traceFile = path.join(traceDir, 'trace.log');
+    try {
+      await git(repo, ['remote', 'add', 'origin', remoteRepo]);
+      await git(remoteRepo, ['commit', '--allow-empty', '-m', 'advance']);
+      const remoteHead = (await git(remoteRepo, ['rev-parse', 'main'])).trim();
+
+      await expect(repository.fetch('origin', { env: { GIT_TRACE: traceFile } })).resolves.toEqual({
+        success: true,
+        data: undefined,
+      });
+
+      expect((await git(repo, ['rev-parse', 'refs/remotes/origin/main'])).trim()).toBe(remoteHead);
+      await expect(stat(path.join(repo, '.git', 'FETCH_HEAD'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      const trace = await readFile(traceFile, 'utf8');
+      expect(trace).toContain('built-in: git fetch');
+      expect(trace).not.toMatch(/run_command: git (maintenance|gc)\b/);
+    } finally {
+      await cleanup();
+      await rm(remoteRepo, { recursive: true, force: true });
+      await rm(traceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a missing MR ref without creating a review branch', async () => {
+    const { repo, repository, cleanup } = await makeRepository();
+    const remoteRepo = await makeRepo();
+    try {
+      await git(repo, ['remote', 'add', 'target', remoteRepo]);
+      const result = await repository.fetchPrForReview({
+        prNumber: 42,
+        sourceRef: 'refs/merge-requests/42/head',
+        headRefName: 'feature/review',
+        headRepositoryUrl: remoteRepo,
+        localBranch: 'review/42',
+        isFork: false,
+        configuredRemote: 'target',
+      });
+      expect(result.success).toBe(false);
+      expect(await git(repo, ['branch', '--list', 'review/42'])).toBe('');
+    } finally {
+      await cleanup();
+      await rm(remoteRepo, { recursive: true, force: true });
+    }
+  });
+
   it('keeps canonical branch and tag names when they collide', async () => {
     const { repo, repository, cleanup } = await makeRepository();
     try {
@@ -90,6 +240,40 @@ describe('GitRepository', () => {
       expect((await repository.getRemotes()).remotes).toEqual([
         { name: 'origin', url: 'https://example.com/repo.git' },
       ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    ['-origin', 'https://example.com/repo.git'],
+    ['origin', '-https://example.com/repo.git'],
+  ])('rejects option-like remote arguments', async (name, url) => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      const expected = name.startsWith('-')
+        ? `Invalid git revision: unsafe revision '${name}'`
+        : `Invalid git remote URL: unsafe URL '${url}'`;
+      await expect(repository.addRemote(name, url)).rejects.toThrow(expected);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects an option-like review repository URL before invoking Git', async () => {
+    const { repository, cleanup } = await makeRepository();
+    try {
+      await expect(
+        repository.fetchPrForReview({
+          prNumber: 42,
+          sourceRef: undefined,
+          headRefName: 'feature/review',
+          headRepositoryUrl: '-unsafe',
+          localBranch: 'review/42',
+          isFork: true,
+          configuredRemote: 'origin',
+        })
+      ).rejects.toThrow("Invalid git remote URL: unsafe URL '-unsafe'");
     } finally {
       await cleanup();
     }
@@ -176,6 +360,9 @@ describe('GitRepository', () => {
         await git(repo, ['remote', 'add', remoteName, remoteRepo]);
         await git(repo, ['fetch', remoteName]);
         await git(repo, ['remote', 'set-head', remoteName, '--auto']);
+        // Newer Git can recreate a dangling remote HEAD during fetch
+        // (`followRemoteHEAD` defaults to `create`); keep the stale pointer.
+        await git(repo, ['config', `remote.${remoteName}.followRemoteHEAD`, 'never']);
         await git(remoteRepo, ['branch', '-m', 'main', 'prod']);
         await git(repo, ['fetch', '--prune', remoteName]);
 

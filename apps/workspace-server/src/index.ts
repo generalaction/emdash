@@ -1,6 +1,6 @@
 import { createShellEnvManager } from '@emdash/core/services/shell-env/node';
 import { createScope } from '@emdash/shared/concurrency';
-import type { Logger } from '@emdash/shared/logger';
+import { redactAll, type Logger } from '@emdash/shared/logger';
 import { initProcessLogging } from '@emdash/shared/logger/node';
 import { createWorkspaceWireController } from './api/controller';
 import {
@@ -14,6 +14,7 @@ import { startDaemon } from './daemon/start';
 import { statusDaemon } from './daemon/status';
 import { stopDaemon } from './daemon/stop';
 import { createWorkspaceServerRuntimeHost } from './gateway/workspace-workers';
+import { errorText, writeStderrLine } from './stderr';
 import { serveSocket } from './wire/serve-socket';
 import { serveStdio } from './wire/serve-stdio';
 
@@ -22,7 +23,7 @@ type Disposable = {
 };
 
 async function main(): Promise<void> {
-  const logger = initProcessLogging({ name: 'workspace-server' });
+  const logger = initProcessLogging({ name: 'workspace-server', redact: redactAll });
   const config = loadWorkspaceServerConfig();
   if (!config.success) {
     throw new Error(formatWorkspaceServerConfigError(config.error));
@@ -70,7 +71,7 @@ async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<Dis
     if (config.serve.kind !== 'socket') {
       const dispose = serveStdio(controller);
       scope.add(dispose);
-      process.stderr.write('workspace-server wire stdio listening\n');
+      writeStderrLine('workspace-server wire stdio listening');
       return { dispose: () => scope.dispose() };
     }
 
@@ -83,7 +84,7 @@ async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<Dis
       await scope.dispose();
       throw error;
     }
-    process.stderr.write(`workspace-server wire socket listening at ${handle.socketPath}\n`);
+    writeStderrLine(`workspace-server wire socket listening at ${handle.socketPath}`);
     return {
       async dispose() {
         await removePidFile(paths.pidPath);
@@ -120,8 +121,8 @@ async function runStatus(config: WorkspaceServerConfig): Promise<void> {
   if (config.serve.kind !== 'socket') throw new Error('status only supports socket mode');
   const result = await statusDaemon(config.serve.path);
   if (!result.success) {
-    process.stderr.write(
-      `workspace-server daemon ${result.error.type} at ${result.error.paths.socketPath}: ${result.error.message}\n`
+    writeStderrLine(
+      `workspace-server daemon ${result.error.type} at ${result.error.paths.socketPath}: ${result.error.message}`
     );
     process.exitCode = 1;
     return;
@@ -146,8 +147,6 @@ function installSignalHandlers(active: Disposable): void {
 }
 
 void main().catch((error: unknown) => {
-  process.stderr.write(
-    `workspace-server failed: ${error instanceof Error ? error.message : String(error)}\n`
-  );
+  writeStderrLine(`workspace-server failed: ${errorText(error)}`);
   process.exit(1);
 });

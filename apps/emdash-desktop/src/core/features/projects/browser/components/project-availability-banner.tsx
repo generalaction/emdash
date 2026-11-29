@@ -22,6 +22,8 @@ type ProjectAvailabilityBannerProps = {
   machineName?: string;
   actionHandlers?: ProjectAvailabilityActionHandlers;
   compact?: boolean;
+  /** Ready but waiting for data: show the "connection is slow" form (display only). */
+  slow?: boolean;
 };
 
 export type ProjectAvailabilityLayout = 'frame' | 'inline';
@@ -32,6 +34,7 @@ export function ProjectAvailabilityBanner({
   machineName,
   actionHandlers,
   compact = false,
+  slow = false,
 }: ProjectAvailabilityBannerProps) {
   const actionDescriptionId = useId();
   const pendingActionRef = useRef<ProjectAvailabilityAction['kind'] | null>(null);
@@ -44,6 +47,7 @@ export function ProjectAvailabilityBanner({
         ? { kind: 'local' }
         : { kind: 'ssh', ...(machineName ? { machineName } : {}) },
     state,
+    slow,
   });
   if (!presentation) return null;
 
@@ -136,6 +140,7 @@ export function ProjectAvailabilityFrame({
   machineName,
   actionHandlers,
   layout = 'frame',
+  slow = false,
 }: ProjectAvailabilityBannerProps & {
   children: ReactNode;
   layout?: ProjectAvailabilityLayout;
@@ -143,12 +148,13 @@ export function ProjectAvailabilityFrame({
   if (layout === 'inline') {
     return (
       <div className="flex w-full flex-col gap-6">
-        {state.kind !== 'ready' ? (
+        {state.kind !== 'ready' || slow ? (
           <ProjectAvailabilityBanner
             project={project}
             state={state}
             machineName={machineName}
             actionHandlers={actionHandlers}
+            slow={slow}
           />
         ) : null}
         {children}
@@ -159,7 +165,7 @@ export function ProjectAvailabilityFrame({
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       <div className="min-h-0 flex-1">{children}</div>
-      {state.kind !== 'ready' ? (
+      {state.kind !== 'ready' || slow ? (
         <div
           className="flex shrink-0 items-center border-t border-border"
           data-testid="project-connection-status"
@@ -171,6 +177,7 @@ export function ProjectAvailabilityFrame({
             state={state}
             machineName={machineName}
             actionHandlers={actionHandlers}
+            slow={slow}
           />
         </div>
       ) : null}

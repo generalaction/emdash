@@ -296,6 +296,33 @@ describe('classifyProjectAvailability', () => {
   });
 });
 
+describe('slow connection indication', () => {
+  const ready: ProjectHostAccessState = { kind: 'ready', hostGeneration: 4 };
+
+  it('shows a non-blocking "slow" banner for a ready but slow SSH Host only', () => {
+    expect(
+      classifyProjectAvailability({ host: { kind: 'ssh', machineName: 'Orion' }, state: ready })
+    ).toBeNull();
+    expect(
+      classifyProjectAvailability({
+        host: { kind: 'ssh', machineName: 'Orion' },
+        state: ready,
+        slow: true,
+      })
+    ).toEqual({
+      severity: 'info',
+      announcement: 'polite',
+      title: 'Connection to Orion is slow',
+      detail: 'Waiting for data. Your work stays open and input is still sent.',
+      progress: true,
+      actions: [],
+    });
+    expect(
+      projectLiveActionDisabledReason({ host: { kind: 'ssh', machineName: 'Orion' }, state: ready })
+    ).toBeNull();
+  });
+});
+
 describe('projectLiveActionDisabledReason', () => {
   const state: ProjectHostAccessState = {
     kind: 'degraded',

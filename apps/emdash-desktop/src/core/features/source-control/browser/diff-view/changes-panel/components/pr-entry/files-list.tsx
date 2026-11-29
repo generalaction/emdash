@@ -1,15 +1,17 @@
 import type { GitChange } from '@emdash/core/runtimes/git/api';
+import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import { observer } from 'mobx-react-lite';
 import {
   useTaskComposition,
   useWorkspace,
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { commitRef, refsEqual } from '@core/primitives/git/api';
-import { getPrNumber, type PullRequest } from '@core/services/pull-requests/api';
+import { getPrNumber } from '@core/services/pull-requests/api';
 import { activeDiffEntry } from '../../../pane-selectors';
 import { useChangesViewMode } from '../../hooks/use-changes-view-mode';
 import { usePrefetchDiffModels } from '../../hooks/use-prefetch-diff-models';
 import { ChangesListOrTree } from '../changes-list-or-tree';
+import { ListLoadError } from './list-load-error';
 
 export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullRequest }) {
   const workspace = useWorkspace();
@@ -20,7 +22,8 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
   const prNumber = getPrNumber(pr) ?? undefined;
   const baseRef = commitRef(pr.baseRefOid);
   const modifiedRef = commitRef(pr.headRefOid);
-  const prFiles = prStore.getFiles(pr).data ?? [];
+  const filesResource = prStore.getFiles(pr);
+  const prFiles = filesResource.data ?? [];
 
   const prefetchPrDiff = usePrefetchDiffModels('pr', baseRef, modifiedRef);
 
@@ -72,6 +75,16 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
       { preview: false }
     );
   };
+
+  if (filesResource.error && prFiles.length === 0) {
+    return (
+      <ListLoadError
+        message={filesResource.error}
+        onRetry={() => prStore.retryFiles(pr)}
+        isRetrying={filesResource.loading}
+      />
+    );
+  }
 
   return (
     <ChangesListOrTree

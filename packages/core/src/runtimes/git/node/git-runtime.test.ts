@@ -1,11 +1,14 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ok } from '@emdash/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gitContract } from '#runtimes/git/api';
+import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
+import { GitCheckoutRuntime } from '#runtimes/git/node/checkout/checkout-runtime';
+import { GitLogParseError, GitRevisionValidationError } from '#runtimes/git/node/checkout/errors';
 import { hostPath } from '#runtimes/git/node/testing/paths';
 import { ExecError, type BoundExec } from '#services/exec/api';
 import type { IWatchService } from '#services/fs-watch/api';
@@ -85,6 +88,38 @@ function createFailingExec(error: unknown): BoundExec {
 }
 
 describe('GitRuntime', () => {
+  it('maps malformed log output to a git_error result', async () => {
+    const checkoutRoot = path.join(tmpdir(), 'emdash-checkout');
+    const checkoutRuntime = new GitCheckoutRuntime({
+      useCheckout: async (_selector: unknown, run: (checkout: unknown) => Promise<unknown>) =>
+        run({
+          getLog: async () => {
+            throw new GitLogParseError('malformed record');
+          },
+          getCommitFiles: async () => {
+            throw new GitRevisionValidationError('--unsafe');
+          },
+        }),
+    } as unknown as GitAllocationGraph);
+
+    await expect(checkoutRuntime.getLog(checkoutSelector(checkoutRoot))).resolves.toEqual({
+      success: false,
+      error: {
+        type: 'git_error',
+        message: 'Invalid git log output: malformed record',
+      },
+    });
+    await expect(
+      checkoutRuntime.getCommitFiles({ ...checkoutSelector(checkoutRoot), hash: '--unsafe' })
+    ).resolves.toEqual({
+      success: false,
+      error: {
+        type: 'git_error',
+        message: "Invalid git revision: unsafe revision '--unsafe'",
+      },
+    });
+  });
+
   it('owns the live-model hosts served by the standard Git contract', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
 
@@ -184,6 +219,97 @@ describe('GitRuntime', () => {
     }
   });
 
+  it('does not offer initialization for a broken gitfile', async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'emdash-broken-gitfile-'));
+    const gitfile = 'gitdir: missing-git-directory\n';
+    await writeFile(path.join(directory, '.git'), gitfile);
+    const runtime = new GitRuntime({ watcher: createNoopWatcher() });
+    try {
+      const expected = {
+        success: false,
+        error: {
+          type: 'inspect-failed',
+          // Git 2.56 reworded the broken-gitfile error.
+          message: expect.stringMatching(
+            /not a git repository:|gitfile does not point to a valid repository:/
+          ),
+        },
+      };
+      await expect(runtime.provisioning.inspectPath(hostPath(directory))).resolves.toMatchObject(
+        expected
+      );
+      await expect(
+        runtime.provisioning.ensureRepository(hostPath(directory), { initIfMissing: true })
+      ).resolves.toMatchObject(expected);
+      expect(await readFile(path.join(directory, '.git'), 'utf8')).toBe(gitfile);
+    } finally {
+      await runtime.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    [127, 'git launcher: command not found'],
+    [128, 'fatal: bad config line 1 in file .git/config'],
+    [128, 'fatal: detected dubious ownership in repository'],
+    [null, 'spawn git ENOENT'],
+    [null, 'Timed out after 10000ms'],
+  ])('keeps inspection failure %s: %s', async (exitCode, stderr) => {
+    const runtime = new GitRuntime({
+      exec: createFailingExec(new ExecError('git', [], exitCode, '', stderr)),
+      watcher: createNoopWatcher(),
+    });
+    try {
+      await expect(runtime.provisioning.inspectPath(hostPath('/repo'))).resolves.toMatchObject({
+        success: false,
+        error: { type: 'inspect-failed', message: stderr },
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('keeps a failure after successful discovery instead of offering initialization', async () => {
+    const failure = new ExecError(
+      'git',
+      [],
+      128,
+      '',
+      'fatal: not a git repository (or any of the parent directories): .git'
+    );
+    const exec = createFailingExec(failure);
+    vi.spyOn(exec, 'exec').mockResolvedValueOnce({ stdout: 'true\n', stderr: '' });
+    const runtime = new GitRuntime({ exec, watcher: createNoopWatcher() });
+    try {
+      await expect(runtime.provisioning.inspectPath(hostPath('/repo'))).resolves.toMatchObject({
+        success: false,
+        error: { type: 'inspect-failed', message: failure.stderr },
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('rejects malformed discovery output without initializing a repository', async () => {
+    const exec = createFailingExec(new Error('Unexpected command'));
+    const run = vi.spyOn(exec, 'exec').mockResolvedValue({ stdout: 'unexpected\n', stderr: '' });
+    const runtime = new GitRuntime({ exec, watcher: createNoopWatcher() });
+    try {
+      await expect(
+        runtime.provisioning.ensureRepository(hostPath('/repo'), { initIfMissing: true })
+      ).resolves.toMatchObject({
+        success: false,
+        error: {
+          type: 'inspect-failed',
+          message: expect.stringContaining('Unexpected git rev-parse output'),
+        },
+      });
+      expect(run).toHaveBeenCalledOnce();
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('returns selector resolution failures through the declared result channel', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-shared-runtime-non-repo-'));
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
@@ -272,6 +398,24 @@ describe('GitRuntime', () => {
           kind: 'repository',
           rootPath: hostPath(await realpath(target)),
           baseRef: 'origin/main',
+        },
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('rejects an option-like clone URL before invoking Git', async () => {
+    const runtime = new GitRuntime();
+    const target = path.join(tmpdir(), 'emdash-option-like-clone');
+    try {
+      await expect(
+        runtime.provisioning.cloneRepository('-unsafe', hostPath(target))
+      ).resolves.toEqual({
+        success: false,
+        error: {
+          type: 'git_error',
+          message: "Invalid git remote URL: unsafe URL '-unsafe'",
         },
       });
     } finally {

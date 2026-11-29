@@ -8,6 +8,7 @@ import {
   workspaceRegistryStore,
   WorkspaceRegistryRuntime,
 } from '@emdash/core/runtimes/workspace-registry/node';
+import { LocalAttachmentStore } from '@emdash/core/services/attachments/node';
 import { ok } from '@emdash/shared';
 import { createTestWire } from '@emdash/wire/testing';
 import { openFixture } from '@tooling/utils/db';
@@ -30,7 +31,10 @@ it.each(['claude', 'codex'] as const)(
     );
     const fixture = await openFixture('empty');
     const handle = await workspaceRegistryStore.openTemp();
-    const runtime = new WorkspaceRegistryRuntime({ handle });
+    const runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(directory, '.test-attachments')),
+      handle,
+    });
     const wire = createTestWire(
       workspaceRegistryContract,
       createWorkspaceRegistryController(runtime)
@@ -69,7 +73,7 @@ it.each(['claude', 'codex'] as const)(
         repoFacts: { get: async () => ({ remotes: [], localBranches: [] }) },
       };
       const projects = { requireAttached: () => ok(provider as never) };
-      const attach = vi.fn(async () => ok(undefined));
+      const attach = vi.fn(async () => ok({ sessionId: null }));
       const hostClient = {
         workspaceRegistry: wire.client,
         conversations: { create: async () => ok(undefined) },
@@ -84,6 +88,7 @@ it.each(['claude', 'codex'] as const)(
         workspaceIdentity,
       });
       const controller = createConversationsWireController({
+        terminalFileSources: { prepare: vi.fn() },
         db: fixture.db,
         logger: { warn: vi.fn() } as never,
         runtimes,
@@ -125,7 +130,7 @@ it.each(['claude', 'codex'] as const)(
           success: true,
         });
         await expect(controller.call('acp.attach', { conversationId })).resolves.toEqual(
-          ok(undefined)
+          ok({ sessionId: null })
         );
       }
 

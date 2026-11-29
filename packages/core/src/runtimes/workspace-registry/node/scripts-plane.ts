@@ -112,6 +112,8 @@ export function createScriptsPlaneRunner(options: {
             outputTail: '',
           };
         }
+        // Replaced by a newer run of the script before it spawned: report that, not a failure.
+        if (started.data.status !== 'running') return toRunnerOutcome(script, started.data);
         // The abort may have landed between start and the listener firing.
         if (input.signal?.aborted) stop();
         const settled = await options.client.wait({ ...key, runId: started.data.runId });

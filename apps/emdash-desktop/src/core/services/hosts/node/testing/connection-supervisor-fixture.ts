@@ -16,6 +16,7 @@ import {
   liveState,
   memoryTransportPair,
   procedure,
+  type WireMessage,
   type WireTransport,
 } from '@emdash/wire/rpc';
 import { cell, expose, peek } from '@emdash/wire/state';
@@ -37,13 +38,31 @@ export const peerContract = defineContract({
     states: { value: liveState({ data: z.number() }) },
   }),
   increment: procedure({ input: z.void(), output: z.number() }),
+  /** Never answers: a long-running call with no deadline. */
+  hang: procedure({ input: z.void(), output: z.void() }),
 });
 
 export type FaultChannel = {
   transport: WireTransport;
+  /** Black hole: requests never reach the peer. */
   dropRequests: boolean;
+  /** Black hole: replies and pushes never reach the desktop. */
   dropReplies: boolean;
   closed: boolean;
+  /**
+   * A TCP-like stall: nothing moves in either direction, and everything sent meanwhile is
+   * delivered in order by `unstall()`. Unlike the drop flags, nothing is lost.
+   */
+  stall(): void;
+  unstall(): void;
+  /**
+   * Replies to these request ids are held back; `flushHeldReplies()` releases one at a time, as a
+   * half-open stream flushing old buffered results would.
+   */
+  holdRepliesFor(ids: Iterable<string>): void;
+  flushHeldReply(): boolean;
+  /** Ids of requests the peer received on this channel, in order. */
+  readonly requestIds: string[];
   disconnect(): void;
 };
 
@@ -71,18 +90,47 @@ export function createFaultPeer() {
     if (offline) throw new Error('Network unreachable');
 
     const pair = memoryTransportPair();
+    let stalled = false;
+    const stalledRequests: WireMessage[] = [];
+    const stalledReplies: WireMessage[] = [];
+    const heldIds = new Set<string>();
+    const heldReplies: WireMessage[] = [];
+    const deliverRequest = (message: WireMessage) => {
+      if ('id' in message && message.kind !== 'result') channel.requestIds.push(message.id);
+      pair.left.post(message);
+    };
     const channel: FaultChannel = {
       dropRequests: false,
       dropReplies: false,
       closed: false,
+      requestIds: [],
       transport: {
         ...pair.left,
         post(message) {
-          if (!channel.dropRequests) pair.left.post(message);
+          if (channel.dropRequests) return;
+          if (stalled) stalledRequests.push(message);
+          else deliverRequest(message);
         },
         close() {
           channel.disconnect();
         },
+      },
+      stall() {
+        stalled = true;
+      },
+      unstall() {
+        stalled = false;
+        for (const message of stalledRequests.splice(0)) deliverRequest(message);
+        for (const message of stalledReplies.splice(0)) pair.right.post(message);
+      },
+      holdRepliesFor(ids) {
+        for (const id of ids) heldIds.add(id);
+      },
+      flushHeldReply() {
+        const next = heldReplies.shift();
+        if (!next) return false;
+        pair.right.post(next);
+        return true;
       },
       disconnect() {
         channel.closed = true;
@@ -123,12 +171,18 @@ export function createFaultPeer() {
       },
       observation: provider,
       increment: () => ++executions,
+      hang: () => new Promise<void>(() => {}),
     });
     const hub = createWireSessionHub(controller);
     hub.open(`attachment-${opens}`, {
       ...pair.right,
       post(message) {
-        if (!channel.dropReplies) pair.right.post(message);
+        if (channel.dropReplies) return;
+        if (message.kind === 'result' && heldIds.has(message.id)) {
+          heldIds.delete(message.id);
+          heldReplies.push(message);
+        } else if (stalled) stalledReplies.push(message);
+        else pair.right.post(message);
       },
       close() {
         channel.disconnect();

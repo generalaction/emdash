@@ -1,9 +1,8 @@
 import type { PortableRelativePath } from '#primitives/path/api';
 import { toRangeString, toRefString, type DiffTarget, type GitChange } from '#runtimes/git/api';
-import { checkoutFailures } from '#runtimes/git/node/checkout/errors';
+import { assertSafeRevision, checkoutFailures } from '#runtimes/git/node/checkout/errors';
 import { type BoundExec } from '#services/exec/api';
-import { parseNumstat } from './log';
-import { mapGitChangeStatus } from './status';
+import { parseNameStatus, parseNumstat } from './diff-parser';
 
 export function resolveDiffTarget(base: DiffTarget): { cached: boolean; ref?: string } {
   if ('base' in base) return { cached: false, ref: toRangeString(base) };
@@ -18,10 +17,17 @@ export async function getChangedFiles(
   base: DiffTarget,
   toPortablePath: (filePath: string) => PortableRelativePath
 ): Promise<GitChange[]> {
+  if ('base' in base) {
+    assertSafeRevision(toRefString(base.base));
+    assertSafeRevision(toRefString(base.head));
+  } else if (base.kind !== 'head' && base.kind !== 'staged' && base.kind !== 'unstaged') {
+    assertSafeRevision(toRefString(base));
+  }
   const resolved = resolveDiffTarget(base);
+  if (resolved.ref && resolved.ref !== '--cached') assertSafeRevision(resolved.ref);
   const targetArgs = resolved.cached ? ['--cached'] : resolved.ref ? [resolved.ref] : [];
-  const diffArgs = ['diff', '--numstat', ...targetArgs];
-  const nameArgs = ['diff', '--name-status', ...targetArgs];
+  const diffArgs = ['diff', '--numstat', '-z', ...targetArgs];
+  const nameArgs = ['diff', '--name-status', '-z', ...targetArgs];
 
   let numstatResult: Awaited<ReturnType<BoundExec['exec']>>;
   let nameStatusResult: Awaited<ReturnType<BoundExec['exec']>>;
@@ -37,14 +43,11 @@ export async function getChangedFiles(
   const numstat = parseNumstat(numstatResult.stdout);
   const changes: GitChange[] = [];
 
-  for (const line of nameStatusResult.stdout.trim().split('\n').filter(Boolean)) {
-    const [code = '', ...parts] = line.split('\t');
-    const filePath = parts[parts.length - 1]?.trim();
-    if (!filePath) continue;
+  for (const [filePath, status] of parseNameStatus(nameStatusResult.stdout)) {
     const stat = numstat.get(filePath);
     changes.push({
       path: toPortablePath(filePath),
-      status: mapGitChangeStatus(code),
+      status,
       additions: stat?.additions ?? 0,
       deletions: stat?.deletions ?? 0,
     });

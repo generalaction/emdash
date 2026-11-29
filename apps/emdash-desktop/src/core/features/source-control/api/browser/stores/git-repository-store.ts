@@ -1,3 +1,4 @@
+import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
 import {
   localBranchRefSchema,
   remoteBranchRefSchema,
@@ -35,8 +36,8 @@ import {
   type RepoFacts,
   type StoredProjectGitSettings,
 } from '@core/primitives/project-settings/api';
+import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
 import type { ProviderRepository } from '@core/primitives/repository/api';
-import { parseRepositoryRef } from '@core/primitives/repository/api';
 import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
 import { sourceControlContract } from '../..';
 
@@ -376,7 +377,10 @@ export class GitRepositoryStore {
     return branch ? toBranchRef(branch) : undefined;
   }
 
-  async fetchRemote() {
+  async fetchRemote(
+    credentialAccount?: ProviderAccountRef,
+    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
+  ) {
     const baseRemote = this.baseRemote;
     if (baseRemote === null) {
       return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
@@ -385,13 +389,22 @@ export class GitRepositoryStore {
     return runDesktopLiveJob(sourceControlContract.repository.fetch, client.repository.fetch, {
       ...repositorySelector(this.projectId),
       remote: baseRemote.name,
+      credentialAccount,
+      refspec: options.refspec,
+      force: options.force,
+      noTags: options.noTags,
     });
   }
 
   async addRemote(name: string, url: string) {
     const model = await this.requireModel();
     const invocation = await model.mutations.addRemote({ name, url });
-    if (invocation.result.success) await invocation.settled;
+    if (!invocation.result.success) return invocation.result;
+    await invocation.settled;
+    // `settled: false` means the replica did not catch up within the timeout (for
+    // example while reconnecting). Read the remotes again so callers such as
+    // fetchRemote() see the remote that was just added.
+    if (invocation.result.data.settled === false) await model.states.remotes.refresh();
     return invocation.result;
   }
 

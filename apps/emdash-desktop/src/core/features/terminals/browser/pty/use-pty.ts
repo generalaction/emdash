@@ -48,6 +48,8 @@ export interface UsePtyOptions {
   /** Pre-connected FrontendPty instance owned by the entity's PtySession store. */
   pty: FrontendPty;
   theme?: SessionTheme;
+  /** Shell panes use macOS editing shortcuts; agents receive native Alt+arrows. */
+  inputContext?: 'shell' | 'agent';
   mapShiftEnterToCtrlJ?: boolean;
   readOnly?: boolean;
   onActivity?: () => void;
@@ -94,6 +96,7 @@ export function usePty(
     sessionId,
     pty,
     theme,
+    inputContext = 'shell',
     mapShiftEnterToCtrlJ,
     readOnly = false,
     onActivity,
@@ -118,6 +121,8 @@ export function usePty(
   themeRef.current = theme;
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  const inputContextRef = useRef(inputContext);
+  inputContextRef.current = inputContext;
 
   // The per-pane controller owns PTY backend resizes (broadcast to ALL sessions)
   // and exposes an observable controllerDims box so this terminal can call
@@ -248,6 +253,15 @@ export function usePty(
       pty.terminal.options.disableStdin = false;
     };
   }, [pty, readOnly]);
+
+  // A read-only pane (Host unavailable) discards keys inside xterm, before any send. xterm still
+  // reports them through `onKey`; count them with the session's other dropped input.
+  useEffect(() => {
+    const subscription = pty.terminal.onKey(({ key }) => {
+      if (readOnlyRef.current && key) pty.reportDroppedInput(key);
+    });
+    return () => subscription.dispose();
+  }, [pty]);
 
   const pasteFromClipboard = useCallback(() => {
     const customPasteFromClipboard = onPasteFromClipboardRef.current;
@@ -432,13 +446,15 @@ export function usePty(
           return true;
         }
 
-        const optionArrowSequence = getMacOptionArrowSequence(event, IS_MAC_PLATFORM);
-        if (optionArrowSequence) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
-          sendInput(optionArrowSequence);
-          return false;
+        if (inputContextRef.current === 'shell') {
+          const optionArrowSequence = getMacOptionArrowSequence(event, IS_MAC_PLATFORM);
+          if (optionArrowSequence) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            event.stopPropagation();
+            sendInput(optionArrowSequence);
+            return false;
+          }
         }
 
         if (
@@ -526,7 +542,8 @@ export function usePty(
         contextMenuRequestIdRef.current = requestId;
         const selectionText =
           terminal.getSelection() || getRecentSelection(lastSelectionRef.current);
-        const linkText = getTerminalContextLink(terminal, event);
+        const linkText =
+          frontendPty.getHoveredOscLink(event) ?? getTerminalContextLink(terminal, event);
         void getHostClient().then((client) =>
           client.showTerminalContextMenu({
             requestId,

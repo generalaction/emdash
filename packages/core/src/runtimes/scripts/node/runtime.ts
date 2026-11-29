@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { err, ok, type Result } from '@emdash/shared';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
+import { stripBelTerminatedOsc } from '@emdash/shared/util';
 import { LiveLogSource } from '@emdash/wire/live';
 import type { LeasedLiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, family, peek, type Cell } from '@emdash/wire/state';
@@ -13,6 +14,7 @@ import {
 import {
   buildTerminalEnv,
   logLocalPtySpawnWarnings,
+  PtyCreateCancelledError,
   PtyRegistry,
   resolveLocalPtySpawn,
   type PtySpawner,
@@ -215,6 +217,22 @@ export class ScriptsRuntime {
         }
       );
     } catch (error) {
+      if (error instanceof PtyCreateCancelledError) {
+        // A newer start of this script claimed the run key while this one was spawning (that
+        // run is the one left running), or the runtime shut down. This run never started; it is
+        // not a failure.
+        const now = this.now();
+        return ok({
+          runId,
+          script: input.script,
+          provenance: input.provenance,
+          status: 'cancelled',
+          startedAt: now,
+          finishedAt: now,
+          outputTail: '',
+          message: this.disposed ? 'Scripts runtime shut down' : 'Replaced by a newer run',
+        });
+      }
       return err({
         type: 'spawn-failed',
         message: error instanceof Error ? error.message : String(error),
@@ -484,16 +502,18 @@ function spawnSpec(input: {
   return {
     invocation: resolved.invocation,
     cwd: input.cwd,
-    env: input.env,
+    env: resolved.env,
     cols: input.cols,
     rows: input.rows,
   };
 }
 
-function stripTerminalControls(value: string): string {
-  return value
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/\x1b\][^\x07]*\x07/g, '')
+// stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
+// `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
+// after the OSC passes here, unlike in the preview URL detector; the order affects the result.
+export function stripTerminalControls(value: string): string {
+  const withoutCsi = value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  return stripBelTerminatedOsc(withoutCsi)
     .replace(/\x1b\][^\x1b]*\x1b\\/g, '')
     .replace(/\r/g, '');
 }

@@ -113,13 +113,11 @@ describe('AgentPluginHost', () => {
   });
 
   it('builds prompt commands with resolved cli and allowlisted env', async () => {
-    const buildCommand = vi.fn(
-      (ctx: CommandContext): AgentCommand => ({
-        command: ctx.cli,
-        args: [ctx.model],
-        env: { COMMAND_ENV: '1' },
-      })
-    );
+    const buildCommand = vi.fn((ctx: CommandContext): AgentCommand => ({
+      command: ctx.cli,
+      args: [ctx.model],
+      env: { COMMAND_ENV: '1' },
+    }));
     const host = createHost(
       [
         plugin({
@@ -154,6 +152,42 @@ describe('AgentPluginHost', () => {
           XDG_CONFIG_HOME: '/home/test/.config',
           XDG_DATA_HOME: '/home/test/.local/share',
           XDG_STATE_HOME: '/home/test/.local/state',
+        }),
+      },
+    });
+  });
+
+  it('gives Windows TUI agents the system drive and directory variables', async () => {
+    const buildCommand = vi.fn((ctx: CommandContext): AgentCommand => ({
+      command: ctx.cli,
+      args: [],
+      env: {},
+    }));
+    const host = createHost(
+      [plugin({ behavior: { prompt: { buildCommand } } })],
+      async () => ({
+        Path: 'C:\\Tools',
+        SYSTEMDRIVE: 'C:',
+        SystemRoot: 'C:\\WINDOWS',
+        ProgramData: 'C:\\ProgramData',
+        ProgramFiles: 'C:\\Program Files',
+        USERPROFILE: 'C:\\Users\\ada',
+      }),
+      { platform: 'windows' }
+    );
+
+    const result = await host.buildPromptCommand('test', { autoApprove: false, model: '' });
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        env: expect.objectContaining({
+          PATH: 'C:\\Tools',
+          SystemDrive: 'C:',
+          SystemRoot: 'C:\\WINDOWS',
+          ProgramData: 'C:\\ProgramData',
+          ProgramFiles: 'C:\\Program Files',
+          USERPROFILE: 'C:\\Users\\ada',
         }),
       },
     });

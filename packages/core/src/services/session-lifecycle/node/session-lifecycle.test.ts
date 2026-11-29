@@ -1,6 +1,6 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
 import {
@@ -240,6 +240,25 @@ describe('createSessionLifecycle', () => {
       expect(sweepEntries).toBe(1);
     });
 
+    it('sweeps again after a sweep that finished synchronously', async () => {
+      const harness = makeHarness();
+      let calls = 0;
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        entries: () => [],
+        beforeSweep: () => {
+          calls += 1;
+          throw new Error('sync failure');
+        },
+      });
+
+      await lifecycle.sweepNow();
+      await lifecycle.sweepNow();
+
+      expect(calls).toBe(2);
+      lifecycle.dispose();
+    });
+
     it('isolates beforeSweep errors and keeps sweeping entries', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
@@ -445,6 +464,25 @@ describe('createSessionLifecycle', () => {
       expect(steps).toEqual([]);
     });
 
+    it('still evicts on request after an idle-cause evict aborted', async () => {
+      const clock = createManualClock(0);
+      const harness = makeHarness();
+      const steps: string[] = [];
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness, {
+          evictSteps: [{ name: 'record', run: (key) => void steps.push(key) }],
+        }),
+        clock,
+        idlePolicy: { kind: 'idle-after', outputMs: 1_000 },
+      });
+      harness.judgments.set('s1', { running: true, busy: true });
+
+      await lifecycle.evict('s1', { cause: 'idle' });
+      await lifecycle.evict('s1', { cause: 'user' });
+
+      expect(steps).toEqual(['s1']);
+    });
+
     it('proceeds with an idle-cause evict when the session is still idle', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
@@ -562,6 +600,46 @@ describe('createSessionLifecycle', () => {
       expect(messages).toContain('TestRuntime: failed to persist active session intent');
       expect(messages).toContain('TestRuntime: failed to mark session intent suspended');
       expect(messages).toContain('TestRuntime: failed to remove session intent');
+    });
+
+    it('drains background writes, including ones enqueued while draining', async () => {
+      const harness = makeHarness();
+      const intents = createMemorySessionIntentStore();
+      const first = deferred<void>();
+      const second = deferred<void>();
+      const saveActive = intents.saveActive.bind(intents);
+      vi.spyOn(intents, 'saveActive')
+        .mockImplementationOnce(async (input) => {
+          await first.promise;
+          return saveActive(input);
+        })
+        .mockImplementationOnce(async (input) => {
+          await second.promise;
+          return saveActive(input);
+        });
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        clock: createManualClock(0),
+        conversation: { intents, activePayload: (key) => ({ payload: { key }, sessionId: null }) },
+      });
+      let drained = false;
+      try {
+        lifecycle.saveIntent('s1');
+        const draining = lifecycle.drainIntents().then(() => {
+          drained = true;
+        });
+        lifecycle.saveIntent('s2');
+        first.resolve();
+        await settle();
+        expect(drained).toBe(false);
+        second.resolve();
+        await draining;
+        expect(intents.snapshot().map((intent) => intent.conversationId)).toEqual(['s1', 's2']);
+      } finally {
+        first.resolve();
+        second.resolve();
+        lifecycle.dispose();
+      }
     });
   });
 
@@ -893,6 +971,109 @@ describe('createSessionLifecycle', () => {
       await settle();
 
       expect(intents.snapshot()).toEqual([]);
+    });
+
+    it('awaits the requested intent after earlier background writes and reports failure', async () => {
+      const harness = makeHarness();
+      const intents = createMemorySessionIntentStore();
+      const firstWrite = deferred<void>();
+      const save = vi
+        .spyOn(intents, 'saveActive')
+        .mockImplementationOnce(async () => {
+          await firstWrite.promise;
+          return ok();
+        })
+        .mockResolvedValueOnce(err({ type: 'io', message: 'disk full' }));
+      let unstarted = true;
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        clock: createManualClock(0),
+        conversation: {
+          intents,
+          activePayload: () => ({ payload: { unstarted }, sessionId: 'session' }),
+        },
+      });
+      try {
+        lifecycle.saveIntent('s1');
+        await settle();
+        unstarted = false;
+        const persisted = lifecycle.persistIntent('s1');
+        await settle();
+        expect(save).toHaveBeenCalledTimes(1);
+        firstWrite.resolve();
+        expect(await persisted).toEqual(err({ type: 'io', message: 'disk full' }));
+        expect(save.mock.calls.map(([input]) => input.payload)).toEqual([
+          { unstarted: true },
+          { unstarted: false },
+        ]);
+      } finally {
+        firstWrite.resolve();
+        lifecycle.dispose();
+      }
+    });
+
+    it.each(['success', 'failure', 'throw'] as const)(
+      'publishes a prepared intent only after %s and keeps subsequent writes consistent',
+      async (outcome) => {
+        const harness = makeHarness();
+        const intents = createMemorySessionIntentStore();
+        const entered = deferred<void>();
+        const finish = deferred<void>();
+        const saveActive = intents.saveActive.bind(intents);
+        let sessionId = 'old';
+        const publish = vi.fn(() => {
+          sessionId = 'new';
+        });
+        vi.spyOn(intents, 'saveActive').mockImplementationOnce(async (input) => {
+          entered.resolve();
+          await finish.promise;
+          if (outcome === 'throw') throw new Error('disk full');
+          return outcome === 'failure'
+            ? err({ type: 'io', message: 'disk full' })
+            : saveActive(input);
+        });
+        const lifecycle = createSessionLifecycle({
+          ...baseOptions(harness),
+          clock: createManualClock(0),
+          conversation: { intents, activePayload: () => ({ sessionId, payload: { sessionId } }) },
+        });
+        const persisted = lifecycle.persistIntent('s1', () => ({
+          sessionId: 'new',
+          payload: { sessionId: 'new' },
+          onPersisted: publish,
+        }));
+        try {
+          await entered.promise;
+          expect(publish).not.toHaveBeenCalled();
+          expect(sessionId).toBe('old');
+          lifecycle.saveIntent('s1');
+          finish.resolve();
+          expect((await persisted).success).toBe(outcome === 'success');
+          await lifecycle.persistIntent('s1');
+          expect(publish).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+          expect(intents.snapshot()[0]?.sessionId).toBe(outcome === 'success' ? 'new' : 'old');
+        } finally {
+          finish.resolve();
+          lifecycle.dispose();
+        }
+      }
+    );
+
+    it('skips an invalidated prepared update instead of writing the default payload', async () => {
+      const harness = makeHarness();
+      const intents = createMemorySessionIntentStore();
+      const save = vi.spyOn(intents, 'saveActive');
+      const lifecycle = createSessionLifecycle({
+        ...baseOptions(harness),
+        clock: createManualClock(0),
+        conversation: { intents, activePayload: () => ({ payload: {}, sessionId: 'old' }) },
+      });
+      try {
+        expect(await lifecycle.persistIntent('s1', () => null)).toEqual(ok());
+        expect(save).not.toHaveBeenCalled();
+      } finally {
+        lifecycle.dispose();
+      }
     });
 
     it('providerSessionId forwards to the reporter', () => {

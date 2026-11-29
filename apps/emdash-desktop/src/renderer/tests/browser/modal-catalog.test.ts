@@ -22,8 +22,8 @@ const expectedModalIds = [
   'devProcessPanelModal',
   'directorySelectorModal',
   'feedbackModal',
-  'githubDeviceFlowModal',
   'integrationSetupModal',
+  'languageServicesDialog',
   'linkConversationModal',
   'projectConfigImportModal',
   'promptModal',
@@ -35,6 +35,7 @@ const expectedModalIds = [
   'skillDetailModal',
   'taskModal',
   'unsavedChangesModal',
+  'waitlistModal',
 ] as const;
 
 function openUnsavedChangesForTypeTest() {

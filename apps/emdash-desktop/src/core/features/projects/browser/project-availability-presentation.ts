@@ -71,12 +71,25 @@ export type ProjectAvailabilityHost = { kind: 'local' } | { kind: 'ssh'; machine
 export function classifyProjectAvailability({
   host,
   state,
+  slow = false,
 }: {
   host: ProjectAvailabilityHost;
   state: ProjectHostAccessState;
+  /** Ready, but waiting for data (display only; live actions stay enabled). */
+  slow?: boolean;
 }): ProjectAvailabilityPresentation | null {
-  if (state.kind === 'ready') return null;
   const machineName = host.kind === 'ssh' ? host.machineName?.trim() || 'Machine' : undefined;
+  if (state.kind === 'ready') {
+    if (!slow || host.kind !== 'ssh') return null;
+    return {
+      severity: 'info',
+      announcement: 'polite',
+      title: `Connection to ${machineName} is slow`,
+      detail: 'Waiting for data. Your work stays open and input is still sent.',
+      progress: true,
+      actions: [],
+    };
+  }
 
   // A retry attempt and its backoff belong to the same recovery episode. Do not
   // alternate startup claims and outage warnings as its internal phase changes.
