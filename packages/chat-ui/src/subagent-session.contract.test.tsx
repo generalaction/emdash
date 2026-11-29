@@ -75,4 +75,29 @@ describe('subagent rows', () => {
       itemId: 'turn:subagent:child-1',
     });
   });
+
+  it('shows no run time for a subagent that came from a replay', async () => {
+    const context = createChatContext();
+    const state = createChatState(context, { uri: 'replayed-subagent' });
+    const replayed = turn();
+    const row = replayed.items[1];
+    if (row?.kind !== 'subagent-session') throw new Error('Missing subagent row');
+    replayed.items[1] = { ...row, startedAt: 5, endedAt: 5, replayed: true };
+    state.transcript.history.seed([replayed]);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:500px;';
+    document.body.append(host);
+    const view = createChatView({ context, state, parent: host });
+    cleanups.push(() => {
+      view.dispose();
+      state.dispose();
+      context.dispose();
+      host.remove();
+    });
+    await paint();
+
+    const text = host.querySelector('[data-subagent-session="child-1"]')?.textContent ?? '';
+    expect(text).toContain('Completed');
+    expect(text).not.toMatch(/\d+s/);
+  });
 });

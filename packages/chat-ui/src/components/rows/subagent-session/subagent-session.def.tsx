@@ -81,7 +81,10 @@ function SubagentSessionRow(props: { data: SubagentSessionItem }) {
       </span>
       <span class={meta}>
         <span>{presentation().label}</span>
-        <span>{elapsed()}</span>
+        {/* A replayed row's times are when it was replayed, not how long it ran. */}
+        <Show when={!props.data.replayed}>
+          <span>{elapsed()}</span>
+        </Show>
         <span class={chevron} aria-hidden="true">
           ›
         </span>

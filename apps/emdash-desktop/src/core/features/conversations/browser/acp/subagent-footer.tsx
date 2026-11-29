@@ -28,6 +28,9 @@ export function subagentStatusText(info: TranscriptSubagent | null, now: number)
   const elapsed = formatElapsed(
     (presentation.working ? now : (info.endedAt ?? now)) - info.startedAt
   );
+  // A replayed subagent's times are when it was replayed, not how long it ran.
+  if (info.replayed)
+    return presentation.label === 'Unknown' ? 'Status unknown' : presentation.label;
   if (presentation.working) return `${presentation.label} · ${elapsed}`;
   switch (presentation.label) {
     case 'Completed':

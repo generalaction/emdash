@@ -76,6 +76,16 @@ describe('subagent footer', () => {
       'Stopped after 5s',
     ],
     [{ state: 'unknown' as const }, 99_000, 'Status unknown'],
+    [
+      {
+        state: 'idle' as const,
+        outcome: 'completed' as const,
+        endedAt: 0,
+        replayed: true as const,
+      },
+      99_000,
+      'Completed',
+    ],
   ])('describes %j', (patch, now, text) => {
     expect(subagentStatusText(info(patch), now)).toBe(text);
   });
