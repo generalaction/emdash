@@ -5,6 +5,7 @@ import type { z } from 'zod';
 import type { LiveCursor, LiveSnapshot, LiveSource, LiveUpdate } from '../../api/channel';
 import type { LiveClientHandle } from '../../api/client';
 import type { WireInstrumentation } from '../../api/instrumentation';
+import { revokeReceivedCopy } from '../../api/ownership';
 import { resyncRetry, type LiveResyncFailurePolicy } from '../follower';
 import { LiveStateClient, type LiveChangeMeta } from '../state';
 import { LiveStateWaiters } from '../state/waiters';
@@ -30,6 +31,8 @@ export class ReplicaState<T> implements LiveSource {
   readonly ready: Promise<void>;
 
   private readonly emitter = createEmitter<LiveUpdate>();
+  /** Downstream subscribers, which receive the same update objects this replica applies. */
+  private subscribers = 0;
   private readonly changeEmitter = createEmitter<ReplicaStateChange<T>>();
   private readonly client: LiveStateClient<T>;
   private readonly store: StateStore<T>;
@@ -88,6 +91,9 @@ export class ReplicaState<T> implements LiveSource {
   }
 
   applyUpdate(update: LiveUpdate): void {
+    // Re-published to downstream subscribers: more than one reader, so this replica must not
+    // keep the update's values by reference (see api/ownership.ts).
+    if (this.subscribers > 0) revokeReceivedCopy(update);
     this.client.applyUpdate(update);
   }
 
@@ -106,7 +112,15 @@ export class ReplicaState<T> implements LiveSource {
   }
 
   subscribe(cb: (update: LiveUpdate) => void): Unsubscribe {
-    return this.emitter.subscribe(cb);
+    const unsubscribe = this.emitter.subscribe(cb);
+    this.subscribers += 1;
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      this.subscribers -= 1;
+      unsubscribe();
+    };
   }
 
   onChange(cb: (value: T, meta: LiveChangeMeta) => void): Unsubscribe {

@@ -50,10 +50,11 @@ function createEndpoint(
       // Copy at the boundary, as a serializing transport would, so neither side shares mutable
       // structure with the other (blob bytes excepted). The copy is the receiver's own.
       const delivered = message.kind === 'blob-chunk' ? message : clonePlainData(message);
-      markReceivedCopy(delivered);
       queueMicrotask(() => {
         if (!isConnected()) return;
-        for (const listener of outgoing) listener(delivered);
+        // The copy is the receiver's own only if a single listener reads it (see ownership.ts).
+        if (outgoing.size === 1) markReceivedCopy(delivered);
+        for (const listener of [...outgoing]) listener(delivered);
       });
     },
     onMessage(cb): Unsubscribe {

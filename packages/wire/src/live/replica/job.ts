@@ -138,9 +138,9 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     }
 
     // `state` comes from the peer. Mirror it as one whole-value replacement, never by copying its
-    // keys onto an existing object. The local source may share it: the job client's store never
-    // mutates a state it has published. A store gets a private copy it owns.
-    this.local?.replace(state);
+    // keys onto an existing object, and give the local source and the store their own copies:
+    // each may be read by consumers that are not the job client.
+    this.local?.replace(clonePlainData(state));
     this.store.reset(clonePlainData(state) as ReplicaJobState<Def>);
     if (state.status !== 'running') void this.detachUpstream();
   }

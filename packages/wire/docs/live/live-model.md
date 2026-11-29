@@ -94,22 +94,26 @@ Custom stores must keep the same semantics; Immer's `applyPatches` does not for 
 
 Isolation rule: once an update or snapshot is applied, nothing the producer, the transport or
 another subscriber holds shares mutable structure with a replica's state, on every transport
-and in production mode (where Immer does not freeze). The mechanism, in `src/api/ownership.ts`:
+and in production mode (where Immer does not freeze). An update may be kept by reference only
+when it is delivered to exactly one consumer that applies it immediately; everything else is
+copied before any consumer can touch it. The mechanism, in `src/api/ownership.ts`:
 
 - A transport that deserializes every message (stream, ports, Electron) or copies it (the
-  memory transport copies at `post`, as a serializing transport would) marks each received
-  update as the receiver's private copy.
-- The materializer takes that mark once. The first replica to apply a marked update keeps its
-  patch values without copying them (the common path: one subscriber over a port or stream
-  costs no copy). Anything else is copied with `clonePlainData` first: an update that was
-  never marked (a direct `LiveSource.subscribe`, a worker channel, a transport added later) and
-  every further subscriber of the same delivered object (two replicas on one topic and
-  connection).
+  memory transport copies at `post`, as a serializing transport would) marks a received update
+  as the receiver's private copy, but only when it has a single listener. Port transports
+  dispatch through one native listener, so a message is marked at most once.
+- Wherever an update would reach more than one reader or be kept for later, the mark is revoked
+  before any reader runs: `connect()` when a topic has more than one subscriber, the follower
+  when it holds an update during a resync, and a replica that re-publishes updates to its own
+  subscribers. Each reader then copies from an object nobody keeps.
+- The materializer takes a mark once and keeps those values; anything unmarked is copied with
+  `clonePlainData` first, including updates that never crossed a transport (a direct
+  `LiveSource.subscribe`, a worker channel, a transport added later). Forgetting to mark costs
+  a copy, never isolation.
 - Snapshots are always copied once by the materializer; stores keep that copy.
 
-A new transport that deserializes can mark what it receives to skip the copy; one that forgets
-pays for a copy, never for isolation. The applier never mutates a patch value or published
-state; it copies a container before writing into it.
+Updates passed to `LiveSource.subscribe` callbacks are read-only. The applier never mutates a
+patch value or published state; it copies a container before writing into it.
 
 A refused update is handled inside the resync episode:
 

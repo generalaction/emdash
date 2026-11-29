@@ -79,49 +79,98 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
       }),
     });
 
-    async function world(kind: TransportKind, subscribers: number) {
+    type Replica = {
+      current(): unknown;
+      refresh(): Promise<void>;
+      naughty: boolean;
+      dispose(): Promise<void>;
+    };
+
+    /**
+     * A producer and its subscribers. Options: `naughty` makes subscriber 0 change its own
+     * state inside its change callback (and the test changes it mid-resync too); `tap` adds a
+     * second listener on the transport that keeps every update it sees.
+     */
+    async function world(
+      kind: TransportKind,
+      subscribers: number,
+      options: { naughty: boolean; tap: boolean }
+    ) {
       const source = new LiveStateSource<State>({ items: [], meta: { title: 't', counts: {} } }, 1);
       const emitted: unknown[] = [];
       source.subscribe((update) => emitted.push(update));
+      const tapped: unknown[] = [];
       const cleanup: Array<() => unknown> = [];
-      let replicas: Array<{ current(): unknown; refresh(): Promise<void> }>;
+      // Snapshot requests can be held, so a subscriber stays in its resync (holding updates)
+      // while others apply. The answer carries the state as of the request.
+      const gate = { holdNext: 0, pending: [] as Array<() => void> };
+      const snapshot = async () => {
+        const snap = source.snapshot();
+        if (gate.holdNext > 0) {
+          gate.holdNext -= 1;
+          await new Promise<void>((resolve) => gate.pending.push(resolve));
+        }
+        return snap;
+      };
+      const releaseAll = () => {
+        gate.holdNext = 0;
+        for (const resolve of gate.pending.splice(0)) resolve();
+      };
+      const onChangeFor = (naughty: boolean) =>
+        naughty ? (value: unknown) => tamper(value) : () => {};
+
+      let attach: (naughty: boolean) => Promise<Replica>;
       if (kind === 'direct') {
         // No transport: clients fed straight from the source, as in-process code may do.
-        replicas = Array.from({ length: subscribers }, () => {
+        attach = async (naughty) => {
           const c: InstanceType<typeof LiveStateClient<State>> = new LiveStateClient<State>(
             undefined,
-            async () => source.snapshot(),
-            () => {},
+            snapshot,
+            onChangeFor(naughty),
             { onResyncFailed: resyncRetry() }
           );
           c.seed(source.snapshot());
-          cleanup.push(source.subscribe((update) => c.applyUpdate(update)));
-          cleanup.push(() => c.dispose());
-          return { current: () => c.getSnapshot(), refresh: () => c.refresh() };
-        });
+          const unsubscribe = source.subscribe((update) => c.applyUpdate(update));
+          return {
+            current: () => c.getSnapshot(),
+            refresh: () => c.refresh(),
+            naughty,
+            async dispose() {
+              unsubscribe();
+              c.dispose();
+            },
+          };
+        };
       } else {
-        let left: unknown;
+        let left: { onMessage(cb: (message: { kind: string; update?: unknown }) => void): unknown };
         let right: unknown;
         if (kind === 'memory') {
           const pair = api.memoryTransportPair();
-          left = pair.left;
+          left = pair.left as never;
           right = pair.right;
         } else if (kind === 'stream') {
           const a = new PassThrough();
           const b = new PassThrough();
-          left = streamTransport(b, a);
+          left = streamTransport(b, a) as never;
           right = streamTransport(a, b);
         } else {
           // A real MessagePort: postMessage structured-clones, as Electron's ports do.
           const channel = new MessageChannel();
-          left = domPortTransport(channel.port1 as never);
+          left = domPortTransport(channel.port1 as never) as never;
           right = domPortTransport(channel.port2 as never);
           cleanup.push(() => channel.port1.close());
         }
+        if (options.tap) {
+          // A second reader of everything the transport delivers.
+          left.onMessage((message) => {
+            if (message.kind === 'update') tapped.push(message.update);
+          });
+        }
+        const live = { snapshot, subscribe: (cb: never) => source.subscribe(cb) };
         const provider = {
           kind: 'liveModelProvider' as const,
           contract: contract.model,
-          resolveState: () => source,
+          resolveState: () => live,
           runMutation: async () => {
             throw new Error('no mutations');
           },
@@ -129,20 +178,38 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
         cleanup.push(api.serve(right as never, createController(contract, { model: provider })));
         const remote = client(contract, api.connect(left as never));
         // Every replica attaches the same topic on one connection: one frame, N subscribers.
-        replicas = [];
-        for (let i = 0; i < subscribers; i += 1) {
-          const cache = createLiveModelReplicaCache(contract.model, remote.model);
-          const instance = await cache.acquire({ id: 'k' }).ready();
-          const state = instance.states.state;
-          cleanup.push(() => cache.dispose());
-          replicas.push({ current: () => state.current(), refresh: () => state.refresh() });
-        }
+        attach = async (naughty) => {
+          const cache = createLiveModelReplicaCache(contract.model, remote.model, {
+            onChange: { state: onChangeFor(naughty) },
+          });
+          const lease = cache.acquire({ id: 'k' });
+          const state = (await lease.ready()).states.state;
+          return {
+            current: () => state.current(),
+            refresh: () => state.refresh(),
+            naughty,
+            async dispose() {
+              await lease.release();
+              await cache.dispose();
+            },
+          };
+        };
+      }
+      const replicas: Replica[] = [];
+      for (let i = 0; i < subscribers; i += 1) {
+        replicas.push(await attach(options.naughty && i === 0 && subscribers > 1));
       }
       return {
         source,
         emitted,
+        tapped,
         replicas,
+        gate,
+        releaseAll,
+        attach,
         async dispose() {
+          releaseAll();
+          for (const replica of replicas) await replica.dispose();
           for (const fn of cleanup.reverse()) await fn();
         },
       };
@@ -175,11 +242,15 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
 
     const failures: string[] = [];
     let worlds = 0;
+    let heldWhileOthersApplied = 0;
     for (const kind of TRANSPORTS) {
       for (const subscribers of [1, 2, 3]) {
         for (let seed = 1; seed <= 60; seed += 1) {
           const next = random(seed * 31 + subscribers);
-          const w = await world(kind, subscribers);
+          const naughty = seed % 2 === 1;
+          const tap = kind !== 'direct' && seed % 4 < 2;
+          const w = await world(kind, subscribers, { naughty, tap });
+          const name = `${kind}/${subscribers}/${seed}${naughty ? '/naughty' : ''}${tap ? '/tap' : ''}`;
           worlds += 1;
           // A hang guard, not a timing assertion: a world that never settles fails by name.
           let guard: ReturnType<typeof setTimeout> | undefined;
@@ -187,21 +258,54 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
             guard = setTimeout(() => resolve('hung'), 10_000);
           });
           const body = (async () => {
-            for (let i = 0; i < 8; i += 1) {
-              step(w.source, next);
+            let transient: Replica | undefined;
+            const refreshes: Array<Promise<unknown>> = [];
+            for (let i = 0; i < 12; i += 1) {
+              const roll = next();
+              if (roll < 0.55) step(w.source, next);
+              else if (roll < 0.68) {
+                // One subscriber starts a resync whose snapshot is held: it holds updates
+                // while the others apply them.
+                w.gate.holdNext += 1;
+                const target = w.replicas[Math.floor(next() * w.replicas.length)]!;
+                refreshes.push(target.refresh().catch(() => {}));
+                heldWhileOthersApplied += 1;
+              } else if (roll < 0.78) w.releaseAll();
+              else if (roll < 0.88) {
+                // The naughty subscriber's consumer changes its state between updates, also
+                // while another subscriber is holding.
+                const culprit = w.replicas.find((replica) => replica.naughty);
+                if (culprit) tamper(culprit.current());
+              } else {
+                // Subscribers come and go between updates: 1 -> 2 -> 1 and so on.
+                if (transient) {
+                  await transient.dispose();
+                  transient = undefined;
+                } else {
+                  w.releaseAll();
+                  transient = await w.attach(false);
+                }
+              }
               await settle();
             }
+            w.releaseAll();
+            if (transient) await transient.dispose();
+            await Promise.all(refreshes);
             // Bring everyone up to date (a reseed may still be pending) and check convergence.
             w.source.produce((draft) => void (draft.meta.title = 'final'));
             await settle();
             const expected = JSON.stringify(w.source.snapshot().data);
+            // Only settle; a refresh() here would resync a replica and hide a corrupted one.
+            const checked = w.replicas.filter((replica) => !replica.naughty);
+            for (let round = 0; round < 20; round += 1) {
+              if (checked.every((replica) => JSON.stringify(replica.current()) === expected)) break;
+              await settle();
+            }
             for (const [index, replica] of w.replicas.entries()) {
+              if (replica.naughty) continue;
               if (JSON.stringify(replica.current()) !== expected) {
-                await replica.refresh();
-                await settle();
+                failures.push(`${name}: replica ${index} differs from the source`);
               }
-              if (JSON.stringify(replica.current()) !== expected)
-                failures.push(`${kind}/${subscribers}/${seed}: replica ${index} did not converge`);
             }
             let recorded: string[] = [];
             const record = () => {
@@ -211,14 +315,18 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
               for (const [index, replica] of w.replicas.entries()) {
                 if (index === except) continue;
                 if (JSON.stringify(replica.current()) !== recorded[index])
-                  failures.push(`${kind}/${subscribers}/${seed}: ${what} changed replica ${index}`);
+                  failures.push(`${name}: ${what} changed replica ${index}`);
               }
             };
-            // The producer: its state and every update it emitted.
+            // The producer: its state and every update it emitted; and the second transport
+            // listener's copies.
             record();
             tamper((w.source as unknown as { current: unknown }).current);
             tamper(w.emitted);
             check('the producer');
+            record();
+            tamper(w.tapped);
+            check('the second transport listener');
             // Each subscriber, in turn: everything reachable from its state.
             for (const [index, replica] of w.replicas.entries()) {
               record();
@@ -228,7 +336,7 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
           })();
           try {
             if ((await Promise.race([body, hung])) === 'hung')
-              failures.push(`${kind}/${subscribers}/${seed}: did not settle`);
+              failures.push(`${name}: did not settle`);
           } finally {
             clearTimeout(guard);
             await w.dispose();
@@ -240,5 +348,7 @@ describe('replicated state isolation (NODE_ENV=production)', () => {
     expect(process.env.NODE_ENV).toBe('production');
     expect(worlds).toBeGreaterThan(0);
     expect(failures).toEqual([]);
+    // The hold-while-others-apply path was exercised.
+    expect(heldWhileOthersApplied).toBeGreaterThan(100);
   }, 600_000);
 });

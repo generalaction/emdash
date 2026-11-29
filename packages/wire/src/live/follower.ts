@@ -7,6 +7,7 @@ import {
 } from '@emdash/shared/scheduling';
 import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireInstrumentation, WireResyncReason } from '../api/instrumentation';
+import { revokeReceivedCopy } from '../api/ownership';
 import { WireError } from '../api/protocol';
 
 export type LiveFollowerApplyResult =
@@ -177,6 +178,9 @@ export class LiveFollower<T> {
       this.triggerResync('sequence-gap', { reason: 'resync-hold-overflow' });
       return;
     }
+    // Kept for later: another reader of the same object may change it meanwhile, so nobody may
+    // keep it by reference; the replay copies it (see api/ownership.ts).
+    revokeReceivedCopy(update);
     this.heldDuringResync.push(update);
   }
 

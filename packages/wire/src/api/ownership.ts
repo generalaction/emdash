@@ -1,14 +1,16 @@
 /**
  * Ownership of live updates delivered by a transport.
  *
- * A replica keeps a patch's values in its state without copying them only when nothing else
- * holds them. A transport that deserializes (stream, ports, Electron) or copies (memory) every
- * message hands the receiver objects nobody else has; it marks each received update with
- * `markReceivedCopy`. The materializer calls `takeReceivedCopy`, which succeeds once per mark:
- * the first consumer of a delivered update owns it, and any other consumer of the same object
- * (a second replica attached to the topic on the same connection) copies it. An update that
- * was never marked (a direct `LiveSource.subscribe`, a worker channel, a transport added later)
- * is copied too, so forgetting to mark costs a copy, never isolation.
+ * Rule: an update may be kept by reference only when it is delivered to exactly one consumer
+ * that applies it immediately. A transport that deserializes (stream, ports, Electron) or copies
+ * (memory) every message marks a received update with `markReceivedCopy`, but only when it has a
+ * single listener. Every point where an update would reach more than one reader, or be kept for
+ * later, revokes the mark before any reader runs: `connect()` when a topic has several
+ * subscribers, the follower when it holds an update during a resync, and a replica that
+ * re-publishes updates to its own subscribers. Each reader then copies from an object nobody
+ * keeps (`takeReceivedCopy` fails), so no reader can change what another one copies later.
+ * An update that was never marked (a direct `LiveSource.subscribe`, a worker channel, a
+ * transport added later) is copied too: forgetting to mark costs a copy, never isolation.
  */
 const receivedCopies = new WeakSet<object>();
 
@@ -23,4 +25,9 @@ export function markReceivedCopy(message: unknown): void {
 /** True, once, if `update` was marked as a private copy: the caller now owns its values. */
 export function takeReceivedCopy(update: object): boolean {
   return receivedCopies.delete(update);
+}
+
+/** The update will reach more than one reader or be kept for later: nobody may keep it. */
+export function revokeReceivedCopy(update: object): void {
+  receivedCopies.delete(update);
 }
