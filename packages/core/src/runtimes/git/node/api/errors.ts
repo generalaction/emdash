@@ -1,6 +1,10 @@
 import { gitErr, type GitCommandError } from '#runtimes/git/api';
 import { GitResolutionException } from '#runtimes/git/node/allocation/allocation-graph';
-import { GitLogParseError, InvalidCheckoutPathError } from '#runtimes/git/node/checkout/errors';
+import {
+  GitLogParseError,
+  GitRevisionValidationError,
+  InvalidCheckoutPathError,
+} from '#runtimes/git/node/checkout/errors';
 import { commandFailed } from '#runtimes/git/node/exec/errors';
 import { ExecError } from '#services/exec/api';
 
@@ -13,6 +17,9 @@ export function expectedGitCommandError(error: unknown): GitCommandError | undef
     return gitErr.commandFailed(error.message).error;
   }
   if (error instanceof GitLogParseError) {
+    return gitErr.commandFailed(error.message).error;
+  }
+  if (error instanceof GitRevisionValidationError) {
     return gitErr.commandFailed(error.message).error;
   }
   if (error instanceof ExecError) return commandFailed(error).error;

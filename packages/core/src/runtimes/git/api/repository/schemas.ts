@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { safeGitRevisionSchema } from '#runtimes/git/api/checkout/schemas';
 import { gitOperationCredentialsSchema } from '#runtimes/git/api/schemas';
 import { repositorySelectorSchema } from '#runtimes/git/api/selectors';
 
@@ -21,15 +22,15 @@ export const fetchPrForReviewOptionsSchema = z.object({
    * spec: github-git-settings §2) — this layer never invents one. Fork requests
    * without sourceRef fetch through a dedicated fork remote.
    */
-  configuredRemote: z.string(),
+  configuredRemote: safeGitRevisionSchema,
 });
 export type FetchPrForReviewOptions = z.infer<typeof fetchPrForReviewOptionsSchema>;
 
 // -- Job inputs --
 
 export const fetchJobInputSchema = repositorySelectorSchema.extend({
-  remote: z.string().optional(),
-  refspec: z.string().optional(),
+  remote: safeGitRevisionSchema.optional(),
+  refspec: safeGitRevisionSchema.optional(),
   force: z.boolean().optional(),
   credentials: gitOperationCredentialsSchema.optional(),
 });

@@ -31,6 +31,7 @@ import {
   gitCommitHashSchema,
   gitFilePathSchema,
   gitLogOptionsSchema,
+  safeGitRevisionSchema,
   gitLogResultSchema,
   normalizedDiffTargetSchema,
   pullJobInputSchema,
@@ -113,7 +114,7 @@ export const gitCheckoutContract = defineContract({
   blame: fallible({
     input: checkoutSelectorSchema.extend({
       path: gitFilePathSchema,
-      ref: z.string().optional(),
+      ref: safeGitRevisionSchema.optional(),
     }),
     data: blameResultSchema,
     error: gitCommandErrorSchema,

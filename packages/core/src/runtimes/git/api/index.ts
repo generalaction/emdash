@@ -92,6 +92,7 @@ export {
   gitFileSourceSchema,
   gitObjectRefSchema,
   normalizeDiffTarget,
+  safeGitRevisionSchema,
   toRangeString,
   toRefString,
 } from '#runtimes/git/api/checkout/schemas';

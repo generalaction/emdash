@@ -7,6 +7,7 @@ import {
   mutation,
 } from '@emdash/wire/rpc';
 import { z } from 'zod';
+import { safeGitRevisionSchema } from '#runtimes/git/api/checkout/schemas';
 import {
   fetchErrorSchema,
   fetchPrForReviewErrorSchema,
@@ -41,7 +42,7 @@ export const gitRepositoryContract = defineContract({
     error: gitCommandErrorSchema,
   }),
   getDefaultBranch: fallible({
-    input: repositorySelectorSchema.extend({ remote: z.string() }),
+    input: repositorySelectorSchema.extend({ remote: safeGitRevisionSchema }),
     // Null when neither the local symbolic ref nor `remote show` knows the
     // remote HEAD — the caller's resolver owns any further inference.
     data: z.object({ branch: z.string().nullable() }),
