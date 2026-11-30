@@ -13,12 +13,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import * as schema from '@core/services/app-db/node/schema';
 import { initializeDatabase } from '@main/db/initialize';
 
-const fixturesDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../fixtures');
+const fixturesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures');
 
 export type FixtureDb = {
   db: ReturnType<typeof drizzle<typeof schema>>;
