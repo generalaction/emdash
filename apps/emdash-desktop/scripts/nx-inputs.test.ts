@@ -26,14 +26,15 @@ async function getInspector(): Promise<HashPlanInspector> {
   return inspectorPromise;
 }
 
-async function filesFor(project: string, target: string): Promise<string[]> {
+async function inputsFor(project: string, target: string) {
   const plans = (await getInspector()).inspectTaskInputs({ project, target }, {});
-  return plans[`${project}:${target}`]?.files ?? [];
+  const inputs = plans[`${project}:${target}`];
+  if (!inputs) throw new Error(`No Nx hash plan for ${project}:${target}`);
+  return inputs;
 }
 
-async function envFor(project: string, target: string): Promise<string[]> {
-  const plans = (await getInspector()).inspectTaskInputs({ project, target }, {});
-  return plans[`${project}:${target}`]?.environment ?? [];
+async function filesFor(project: string, target: string): Promise<string[]> {
+  return (await inputsFor(project, target)).files;
 }
 
 describe('Nx dependency inputs', () => {
@@ -70,7 +71,7 @@ describe('Nx dependency inputs', () => {
   });
 
   it('hashes the desktop build environment inputs', async () => {
-    const environment = await envFor('@emdash/emdash-desktop', 'build');
+    const { environment } = await inputsFor('@emdash/emdash-desktop', 'build');
     for (const variable of [
       'VITE_POSTHOG_KEY',
       'VITE_POSTHOG_HOST',
@@ -80,6 +81,26 @@ describe('Nx dependency inputs', () => {
       'VITE_LOG_LEVEL',
     ]) {
       expect(environment, variable).toContain(variable);
+    }
+  });
+
+  it('hashes lint and format configuration only for targets that use it', async () => {
+    const project = '@emdash/emdash-desktop';
+    const lintConfig = '.oxlintrc.json';
+    const lintRule = expect.stringMatching(/^tooling\/oxlint\//);
+    const formatConfig = '.oxfmtrc.json';
+
+    expect(await filesFor(project, 'lint')).toEqual(expect.arrayContaining([lintConfig, lintRule]));
+    expect(await filesFor(project, 'format:check')).toContain(formatConfig);
+    expect(await filesFor('@emdash/theme', 'build')).toContain(formatConfig);
+
+    for (const target of ['build', 'typecheck', 'test', 'lint', 'format:check']) {
+      const files = await filesFor(project, target);
+      if (target !== 'lint') {
+        expect(files, target).not.toContain(lintConfig);
+        expect(files, target).not.toEqual(expect.arrayContaining([lintRule]));
+      }
+      if (target !== 'format:check') expect(files, target).not.toContain(formatConfig);
     }
   });
 });
