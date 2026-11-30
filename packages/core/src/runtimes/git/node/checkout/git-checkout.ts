@@ -297,10 +297,9 @@ export class GitCheckout {
   }
 
   private async getConflictedPaths(): Promise<PortableRelativePath[] | undefined> {
-    const { stdout } = await this.exec.exec(['diff', '--name-only', '--diff-filter=U']);
+    const { stdout } = await this.exec.exec(['diff', '--name-only', '-z', '--diff-filter=U']);
     const paths = stdout
-      .trim()
-      .split('\n')
+      .split('\0')
       .filter(Boolean)
       .map((filePath) => this.toRelativePath(filePath));
     return paths.length > 0 ? paths : undefined;

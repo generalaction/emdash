@@ -350,6 +350,45 @@ describe('GitCheckout', () => {
     }
   });
 
+  it('preserves quoted paths in conflicted files reported by a failed pull', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+    try {
+      await git('config', 'core.quotepath', 'true');
+      await git('config', 'pull.rebase', 'true');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'base\n', 'utf8');
+      }
+      await git('add', '--', ...quotedPaths);
+      await git('commit', '-m', 'add quoted paths');
+      await git('branch', 'other');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'main\n', 'utf8');
+      }
+      await git('commit', '-a', '-m', 'main edits');
+      await git('checkout', 'other');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'other\n', 'utf8');
+      }
+      await git('commit', '-a', '-m', 'other edits');
+      await git('checkout', 'main');
+      await git('config', 'branch.main.remote', '.');
+      await git('config', 'branch.main.merge', 'refs/heads/other');
+
+      const result = await checkout.pull();
+      expect(result.success).toBe(false);
+      if (result.success) throw new Error('expected pull to conflict');
+      expect(result.error.type).toBe('conflict');
+      if (result.error.type !== 'conflict') throw new Error('expected a conflict error');
+      expect(result.error.conflictedFiles).toHaveLength(quotedPaths.length);
+      expect(result.error.conflictedFiles).toEqual(
+        expect.arrayContaining(quotedPaths.map((filePath) => gitPath(filePath)))
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('lists merge commit files against only the first parent', async () => {
     const { repo, checkout, cleanup } = await makeCheckout();
     const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
