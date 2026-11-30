@@ -3,13 +3,18 @@ import {
   retrySchedules,
   systemClock,
   waitWithSignal,
+  type Clock,
   type RetrySchedule,
 } from '@emdash/shared/scheduling';
 import { cell, peek, type Cell, type Readable } from '@emdash/wire/state';
 import type { IWatchService, WatchEvent, WatchHandle } from '#services/fs-watch/api';
 
-/** Freshness floor for a searchable root whose watcher is unavailable. */
+/**
+ * First freshness poll for a searchable root whose watcher is unavailable; each later poll waits
+ * twice as long, up to DEGRADED_POLL_MAX_MS, because every poll is a full rebuild.
+ */
 const DEGRADED_POLL_MS = 60_000;
+const DEGRADED_POLL_MAX_MS = 60 * 60_000;
 
 const defaultRetrySchedule = (): RetrySchedule =>
   retrySchedules.jitter(retrySchedules.exponential({ initialMs: 5_000, maxMs: 300_000 }));
@@ -29,6 +34,7 @@ type WatchSupervisorOptions = Readonly<{
   runWatchStart: RunLimited;
   retrySchedule?: RetrySchedule;
   degradedPollMs?: number;
+  clock?: Clock;
   onEvents(events: WatchEvent[]): void;
   onRefresh(): void;
   onAttached(): Promise<void>;
@@ -45,6 +51,10 @@ export class WatchSupervisor {
   private readonly state: Cell<WatchSupervisorHealth> = cell('attaching');
   private currentHandle: WatchHandle | undefined;
   private pollingStarted = false;
+
+  private get clock(): Clock {
+    return this.options.clock ?? systemClock;
+  }
 
   constructor(private readonly options: WatchSupervisorOptions) {
     options.scope.add(() => this.currentHandle?.release());
@@ -85,7 +95,7 @@ export class WatchSupervisor {
       this.startDegradedPolling();
       const delayMs = schedule.delayFor(attempt);
       if (delayMs === undefined) return;
-      await systemClock.sleep(delayMs, { signal });
+      await this.clock.sleep(delayMs, { signal });
     }
   }
 
@@ -129,12 +139,13 @@ export class WatchSupervisor {
   private startDegradedPolling(): void {
     if (this.pollingStarted || this.options.scope.state !== 'open') return;
     this.pollingStarted = true;
-    const pollMs = this.options.degradedPollMs ?? DEGRADED_POLL_MS;
+    let pollMs = this.options.degradedPollMs ?? DEGRADED_POLL_MS;
     const run = this.options.scope.run('watch-degraded-poll', async (signal) => {
       while (peek(this.state) === 'degraded') {
-        await systemClock.sleep(pollMs, { signal });
+        await this.clock.sleep(pollMs, { signal });
         if (peek(this.state) !== 'degraded') return;
         this.options.onRefresh();
+        pollMs = Math.min(pollMs * 2, Math.max(pollMs, DEGRADED_POLL_MAX_MS));
       }
     });
     void run.value().catch((error: unknown) => {

@@ -1,4 +1,7 @@
-import type Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
@@ -7,9 +10,12 @@ import { SqliteFileSearchStore } from './sqlite-file-search-store';
 import { fileSearchStore, type FileSearchDb } from './store';
 
 const handles: Array<StoreHandle<FileSearchDb, Database.Database>> = [];
+const directories: string[] = [];
 
 afterEach(() => {
   for (const handle of handles.splice(0)) handle.close();
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 
 describe('SqliteFileSearchStore', () => {
@@ -62,6 +68,138 @@ describe('SqliteFileSearchStore', () => {
       kind: 'ready',
       hits: [{ path: 'new.ts', kind: 'file' }],
     });
+  });
+
+  it('reclaims a superseded generation in bounded batches and leaves none of its rows', () => {
+    const { store, handle } = createStoreWithHandle();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    const entries = (prefix: string) =>
+      Array.from({ length: 12_000 }, (_, index) => ({
+        path: relative(`${prefix}/file-${index}.ts`),
+        kind: 'file' as const,
+      }));
+    publish(store, root.id, entries('old'));
+    publish(store, root.id, entries('new'));
+    const unpublished = store.beginBuild(root.id);
+    unpublished.append([{ path: relative('building.ts'), kind: 'file' }]);
+
+    let steps = 0;
+    while (store.reclaimStep(root.id)) steps += 1;
+
+    const generations = handle.connection.native
+      .prepare('SELECT generation, count(*) AS count FROM path_entries GROUP BY generation')
+      .all();
+    expect(generations).toEqual([
+      { generation: 2, count: 12_000 },
+      { generation: 3, count: 1 },
+    ]);
+    // 12,000 rows at 5,000 per transaction, then at least one FTS merge step.
+    expect(steps).toBeGreaterThanOrEqual(4);
+    expect(store.searchPaths('root-key', 'file-11999', ['file'], 5)).toEqual({
+      kind: 'ready',
+      hits: [{ path: 'new/file-11999.ts', kind: 'file' }],
+    });
+
+    unpublished.discard();
+    while (store.reclaimStep(root.id));
+    expect(
+      handle.connection.native.prepare('SELECT count(*) AS count FROM path_entries').get()
+    ).toEqual({ count: 12_000 });
+  });
+
+  it('keeps pages bounded when another root writes between FTS merge steps', () => {
+    const { store, handle } = createFileStore();
+    const busy = store.upsertRoot({ rootKey: 'busy', rootPath: '/busy' }).root;
+    const other = store.upsertRoot({ rootKey: 'other', rootPath: '/other' }).root;
+    // Enough rows that the FTS index has more than 500 data blocks, so merges take several steps.
+    const entries = Array.from({ length: 25_000 }, (_, index) => ({
+      path: relative(`packages/package-${index % 40}/src/component-${index}-service-handler.ts`),
+      kind: 'file' as const,
+    }));
+    publish(store, other.id, entries.slice(0, 1_000));
+    const pages = () => handle.connection.native.pragma('page_count', { simple: true }) as number;
+
+    let firstPages = 0;
+    let churn = 0;
+    for (let cycle = 1; cycle <= 4; cycle += 1) {
+      publish(store, busy.id, entries);
+      let steps = 0;
+      while (store.reclaimStep(busy.id)) {
+        steps += 1;
+        churn += 1;
+        store.applyPublishedPatches(other.id, [
+          { kind: 'upsert', entry: { path: relative(`churn/file-${churn}.ts`), kind: 'file' } },
+        ]);
+        expect(steps).toBeLessThan(1_000);
+      }
+      if (cycle === 1) firstPages = pages();
+      expect({ cycle, ratio: pages() / firstPages <= 1.25 }).toEqual({ cycle, ratio: true });
+    }
+  }, 120_000);
+
+  it('limits the WAL and leaves an existing auto_vacuum = 0 database in that mode', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'emdash-file-search-store-'));
+    directories.push(directory);
+    const databasePath = path.join(directory, 'file-search.db');
+    // A table created before the store opens the file fixes auto_vacuum at NONE, as in old files.
+    const legacy = new Database(databasePath);
+    legacy.exec('CREATE TABLE legacy_marker(x)');
+    legacy.close();
+    const handle = fileSearchStore.open(databasePath);
+    handles.push(handle);
+    const native = handle.connection.native;
+    expect(native.pragma('journal_size_limit', { simple: true })).toBe(67_108_864);
+    expect(native.pragma('auto_vacuum', { simple: true })).toBe(0);
+
+    const store = new SqliteFileSearchStore(handle);
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    const entries = Array.from({ length: 6_000 }, (_, index) => ({
+      path: relative(`src/file-${index}.ts`),
+      kind: 'file' as const,
+    }));
+    publish(store, root.id, entries);
+    publish(store, root.id, entries);
+    let steps = 0;
+    while (store.reclaimStep(root.id)) expect((steps += 1)).toBeLessThan(1_000);
+    expect(native.prepare('SELECT count(*) AS rows FROM path_entries').get()).toEqual({
+      rows: 6_000,
+    });
+  });
+
+  it('finishes an FTS merge that a restart interrupted', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'emdash-file-search-store-'));
+    directories.push(directory);
+    const databasePath = path.join(directory, 'file-search.db');
+    const entries = Array.from({ length: 12_000 }, (_, index) => ({
+      path: relative(`src/feature-${index % 30}/file-${index}-handler.ts`),
+      kind: 'file' as const,
+    }));
+    const compact = (() => {
+      const { store, handle } = createFileStore();
+      const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+      publish(store, root.id, entries);
+      while (store.reclaimStep(root.id));
+      return handle.connection.native.pragma('page_count', { simple: true }) as number;
+    })();
+
+    const first = fileSearchStore.open(databasePath);
+    const store = new SqliteFileSearchStore(first);
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, entries);
+    publish(store, root.id, entries);
+    const oldRows = first.connection.native.prepare(
+      'SELECT count(*) AS rows FROM path_entries WHERE generation = 1'
+    );
+    // Stop right after the last delete batch, before any merge step runs.
+    while ((oldRows.get() as { rows: number }).rows > 0) store.reclaimStep(root.id);
+    first.close();
+
+    const reopened = fileSearchStore.open(databasePath);
+    handles.push(reopened);
+    const next = new SqliteFileSearchStore(reopened);
+    while (next.reclaimStep(root.id));
+    const pages = reopened.connection.native.pragma('page_count', { simple: true }) as number;
+    expect(pages / compact).toBeLessThanOrEqual(1.25);
   });
 
   it('applies file and subtree patches atomically to the published generation', () => {
@@ -153,9 +291,21 @@ describe('SqliteFileSearchStore', () => {
 });
 
 function createStore(): SqliteFileSearchStore {
+  return createStoreWithHandle().store;
+}
+
+function createFileStore() {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'emdash-file-search-store-'));
+  directories.push(directory);
+  const handle = fileSearchStore.open(path.join(directory, 'file-search.db'));
+  handles.push(handle);
+  return { store: new SqliteFileSearchStore(handle), handle };
+}
+
+function createStoreWithHandle() {
   const handle = fileSearchStore.open(':memory:');
   handles.push(handle);
-  return new SqliteFileSearchStore(handle);
+  return { store: new SqliteFileSearchStore(handle), handle };
 }
 
 function publish(
@@ -164,6 +314,8 @@ function publish(
   entries: Array<{ path: PortableRelativePath; kind: 'file' | 'directory' }>
 ): void {
   const build = store.beginBuild(rootId);
-  build.append(entries);
+  for (let start = 0; start < entries.length; start += 500) {
+    build.append(entries.slice(start, start + 500));
+  }
   build.publish([]);
 }
