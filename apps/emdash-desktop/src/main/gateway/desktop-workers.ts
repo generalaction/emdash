@@ -99,6 +99,9 @@ import { telemetryService } from '@main/lib/telemetry';
 import { refreshUserEnv, userShellEnvManager } from '@main/lib/userEnv';
 import { desktopWorkerPath } from './worker-paths';
 
+// About a dozen workers start at once: on half a CPU core the slowest needs ~25 s.
+const DESKTOP_WORKER_READY_TIMEOUT_MS = 30_000;
+
 export type AcpRuntimeClient = ContractClient<AcpApiContract>;
 export type AgentConfigRuntimeClient = ContractClient<AgentConfigContract>;
 export type AutomationsRuntimeClient = ContractClient<AutomationsContract>;
@@ -196,6 +199,7 @@ export async function startDesktopWorkers(
     scope: workerScope,
     processSpawner: vitalsSpawner,
     logger: log,
+    defaults: { readyTimeoutMs: DESKTOP_WORKER_READY_TIMEOUT_MS },
   });
   try {
     const handle = startDesktopWorkersWithHost(deps, workerScope, host);

@@ -8,18 +8,24 @@ import type * as WireWorkerModule from '@emdash/wire/worker';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { startDesktopWorkers } from './desktop-workers';
 
-const mocks = vi.hoisted(() => ({ ready: vi.fn<(name: string) => Promise<unknown>>() }));
+const mocks = vi.hoisted(() => ({
+  ready: vi.fn<(name: string) => Promise<unknown>>(),
+  hostOptions: [] as unknown[],
+}));
 
 vi.mock('@emdash/wire/worker', async (importOriginal) => ({
   ...(await importOriginal<typeof WireWorkerModule>()),
-  createWireWorkerHost: () => ({
-    create: (_component: unknown, options: { name: string }) => ({
-      ready: () => mocks.ready(options.name),
-      onStateChanged: () => () => {},
-      stop: async () => {},
-    }),
-    dispose: async () => {},
-  }),
+  createWireWorkerHost: (hostOptions: unknown) => {
+    mocks.hostOptions.push(hostOptions);
+    return {
+      create: (_component: unknown, options: { name: string }) => ({
+        ready: () => mocks.ready(options.name),
+        onStateChanged: () => () => {},
+        stop: async () => {},
+      }),
+      dispose: async () => {},
+    };
+  },
 }));
 vi.mock('@emdash/core/services/host-dependencies/node', async (importOriginal) => ({
   ...(await importOriginal<typeof HostDependenciesModule>()),
@@ -77,6 +83,8 @@ describe('desktop runtime readiness', () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(unhandled).not.toHaveBeenCalled();
+    // The remote workspace server keeps the shorter default.
+    expect(mocks.hostOptions.at(-1)).toMatchObject({ defaults: { readyTimeoutMs: 30_000 } });
     // Boot awaits the automations runtime, which depends on conversations.
     await expect(workers.clients.automations.getRun({} as never)).rejects.toBe(timeout);
     await expect(workers.runtimeReady()).rejects.toBe(timeout);
