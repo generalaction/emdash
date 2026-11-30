@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, shell } from 'electron';
-import { clearBootFailureMarker } from '@main/bootstrap/core/boot-guard';
+import { clearBootFailureMarker, requestNormalStart } from '@main/bootstrap/core/boot-guard';
 import { getLogFilePath } from '@main/host/file-logger';
 import { log } from '@main/lib/logger';
 import { injectBootstrap, type RecoveryState } from './recovery-bootstrap';
@@ -8,6 +8,7 @@ import recoveryHtmlTemplate from './recovery.html?raw';
 
 export type RecoveryWindowOptions = {
   errorMessage: string;
+  timedOut?: boolean;
 };
 
 // Minimal structural interface — avoids a static import of the updater module
@@ -64,6 +65,7 @@ export async function showRecoveryWindow(options: RecoveryWindowOptions): Promis
     const upd = updateSvc?.getState();
     return {
       errorMessage: options.errorMessage,
+      timedOut: options.timedOut ?? false,
       version: app.getVersion(),
       updaterActive: updateSvc?.isActive ?? false,
       updateStatus: upd?.status ?? 'idle',
@@ -150,7 +152,7 @@ export async function showRecoveryWindow(options: RecoveryWindowOptions): Promis
         break;
 
       case 'restart':
-        clearBootFailureMarker();
+        requestNormalStart();
         app.relaunch();
         app.exit(0);
         break;

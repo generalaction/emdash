@@ -94,14 +94,17 @@
     <main>
       <h1>Something went wrong</h1>
       <p>
-        Emdash could not finish starting. You can check for an update, restart Emdash, or open the
-        logs for more information.
+        Emdash could not finish starting. You can try again, check for an update, or open the logs
+        for more information.
+      </p>
+      <p id="timeout-note" hidden>
+        The last start took too long, which can happen when the computer is busy or slow.
       </p>
       <div id="status" role="status"></div>
       <progress id="progress" max="100" value="0" hidden></progress>
       <div class="actions">
-        <button id="update" class="primary">Check for updates</button>
-        <button onclick="navigate('restart')">Restart Emdash</button>
+        <button class="primary" onclick="navigate('restart')">Try again</button>
+        <button id="update">Check for updates</button>
         <button onclick="navigate('open-logs')">Open logs</button>
         <button onclick="navigate('quit')">Quit</button>
       </div>
@@ -123,6 +126,7 @@
       var errorEl = document.querySelector('#error');
       var errorDetails = document.querySelector('#error-details');
       var versionEl = document.querySelector('#version');
+      var timeoutNoteEl = document.querySelector('#timeout-note');
 
       function navigate(action) {
         window.location.href = 'emdash-recovery://' + action;
@@ -131,6 +135,7 @@
       window.renderState = function (next) {
         state = next;
         errorEl.textContent = next.errorMessage || '';
+        timeoutNoteEl.hidden = !next.timedOut;
         versionEl.textContent = 'Version ' + next.version;
 
         // Auto-expand error details whenever an error message is present.
