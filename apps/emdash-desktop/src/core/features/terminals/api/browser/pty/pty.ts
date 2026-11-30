@@ -56,7 +56,7 @@ export interface SessionTheme {
 }
 
 export type FrontendPtyConnector = {
-  connect(terminal: Terminal): Promise<() => void> | (() => void);
+  connect(terminal: Pick<Terminal, 'reset' | 'write'>): Promise<() => void> | (() => void);
   sendInput?(data: string): void;
   resize?(cols: number, rows: number): void;
   /** Input the view discarded before sending it (e.g. keys typed into a read-only pane). */
@@ -121,6 +121,8 @@ export class FrontendPty {
   readonly ownedContainer: HTMLDivElement;
   private theme?: SessionTheme;
   private offData: (() => void) | null = null;
+  private connectGeneration = 0;
+  private disposed = false;
   private hoveredOscLink: HoveredLink | null = null;
   private readonly linkMouseListeners = new AbortController();
   private cancelLinkClick: (() => void) | null = null;
@@ -339,9 +341,30 @@ export class FrontendPty {
    * ready once the connector has replayed its snapshot.
    */
   async connect(): Promise<void> {
+    if (this.disposed) return;
+    const generation = ++this.connectGeneration;
     this.offData?.();
     this.offData = null;
-    this.offData = await this.connector.connect(this.terminal);
+    const isCurrent = () => !this.disposed && this.connectGeneration === generation;
+    let offData: () => void;
+    try {
+      offData = await this.connector.connect({
+        reset: () => {
+          if (isCurrent()) this.terminal.reset();
+        },
+        write: (data, callback) => {
+          if (isCurrent()) this.terminal.write(data, callback);
+        },
+      });
+    } catch (error) {
+      if (this.connectGeneration === generation) this.connectGeneration += 1;
+      throw error;
+    }
+    if (!isCurrent()) {
+      offData();
+      return;
+    }
+    this.offData = offData;
   }
 
   sendInput(data: string): void {
@@ -402,8 +425,12 @@ export class FrontendPty {
    * removes the owned container from the DOM.
    */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     FrontendPty.all.delete(this);
-    FrontendPty.bySession.delete(this.sessionId);
+    if (FrontendPty.bySession.get(this.sessionId) === this) {
+      FrontendPty.bySession.delete(this.sessionId);
+    }
     this.cancelLinkClick?.();
     this.linkMouseListeners.abort();
     this.hoveredOscLink = null;

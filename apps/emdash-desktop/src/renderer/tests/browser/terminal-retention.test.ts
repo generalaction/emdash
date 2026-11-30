@@ -212,4 +212,81 @@ describe('terminal retention', () => {
     expect(document.querySelectorAll('canvas').length).toBe(canvasCount);
     expect(document.querySelectorAll('.xterm').length).toBe(xtermElementCount);
   });
+
+  it('disposes stale binding when overlapping connect() calls race', async () => {
+    const cleanups: ReturnType<typeof vi.fn>[] = [];
+    const resolvers: Array<() => void> = [];
+    const writers: Array<(data: string) => void> = [];
+    const pty = new FrontendPty('overlap-connect', undefined, undefined, undefined, {
+      connect(terminal) {
+        writers.push((data) => terminal.write(data));
+        const cleanup = vi.fn();
+        cleanups.push(cleanup);
+        return new Promise<() => void>((resolve) => {
+          resolvers.push(() => resolve(cleanup));
+        });
+      },
+    });
+
+    const write = vi.spyOn(pty.terminal, 'write');
+    const first = pty.connect();
+    const second = pty.connect();
+    writers[0]!('stale output');
+    writers[1]!('current output');
+    expect(write).toHaveBeenCalledExactlyOnceWith('current output', undefined);
+
+    // Second resolves first, then first resolves late.
+    resolvers[1]!();
+    await second;
+    expect(cleanups[1]).not.toHaveBeenCalled();
+
+    resolvers[0]!();
+    await first;
+    // Stale first binding must be disposed immediately without touching the live second binding.
+    expect(cleanups[0]).toHaveBeenCalledOnce();
+    expect(cleanups[1]).not.toHaveBeenCalled();
+
+    pty.dispose();
+    expect(cleanups[1]).toHaveBeenCalledOnce();
+  });
+
+  it('disposes an in-flight binding if dispose() runs before connect() resolves', async () => {
+    const cleanup = vi.fn();
+    let resolveConnect!: (off: () => void) => void;
+    const pty = new FrontendPty('dispose-during-connect', undefined, undefined, undefined, {
+      connect() {
+        return new Promise<() => void>((resolve) => {
+          resolveConnect = resolve;
+        });
+      },
+    });
+
+    const connecting = pty.connect();
+    pty.dispose();
+    resolveConnect(cleanup);
+    await connecting;
+
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('ignores late reset and write callbacks after connect() rejects', async () => {
+    let sink!: { reset: () => void; write: (data: string) => void };
+    const pty = new FrontendPty('failed-connect-output', undefined, undefined, undefined, {
+      connect(terminal) {
+        sink = terminal;
+        return Promise.reject(new Error('attach failed'));
+      },
+    });
+
+    const reset = vi.spyOn(pty.terminal, 'reset');
+    const write = vi.spyOn(pty.terminal, 'write');
+    await expect(pty.connect()).rejects.toThrow('attach failed');
+
+    sink.reset();
+    sink.write('stale output');
+    expect(reset).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+
+    pty.dispose();
+  });
 });

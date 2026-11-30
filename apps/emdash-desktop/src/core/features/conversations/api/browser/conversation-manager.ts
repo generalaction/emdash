@@ -4,7 +4,6 @@ import type { TuiSessionList } from '@emdash/core/runtimes/tui-agents/api';
 import { createScope, type Disposable } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
 import { observe, remote } from '@emdash/wire/state';
-import type { Terminal } from '@xterm/xterm';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { conversationsContract } from '@core/features/conversations/api';
 // TODO(conversations-extraction): Inject file-link handlers instead of importing task editor plumbing.
@@ -590,11 +589,10 @@ function createNoopConnector(): FrontendPtyConnector {
   };
 }
 
-function createTuiAgentsConnector(
+export function createTuiAgentsConnector(
   conversationId: string,
   generation: () => number | undefined
 ): FrontendPtyConnector {
-  let logBinding: ReplicaLog | null = null;
   let clientPromise: ReturnType<typeof getConversationsClient> | null = null;
   const dropped = new DroppedInputLog(
     'ConversationManagerStore: dropped TUI input while the host was unavailable',
@@ -605,16 +603,20 @@ function createTuiAgentsConnector(
     return clientPromise;
   };
   return {
-    async connect(terminal: Terminal) {
+    async connect(terminal) {
       const runtime = await client();
-      logBinding = new ReplicaLog(runtime.tui.output.handle({ conversationId }), {
+      const binding = new ReplicaLog(runtime.tui.output.handle({ conversationId }), {
         store: createXtermLogSink(terminal),
       });
-      await logBinding.ready;
+      try {
+        await binding.ready;
+      } catch (error) {
+        void binding.dispose();
+        throw error;
+      }
       return () => {
         dropped.flush();
-        void logBinding?.dispose();
-        logBinding = null;
+        void binding.dispose();
       };
     },
     sendInput(data: string) {

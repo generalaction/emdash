@@ -1,10 +1,10 @@
-import { waitFor } from '@emdash/shared/testing';
-import { describe, expect, it } from 'vitest';
+import { deferred, waitFor } from '@emdash/shared/testing';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineContract, liveLog } from '../../api/define';
 import { createTestWire } from '../../testing';
 import { LiveLogSource } from '../log';
-import { createLiveLogReplicaCache } from './log';
+import { createLiveLogReplicaCache, ReplicaLog } from './log';
 
 const api = defineContract({
   output: liveLog({ key: z.object({ id: z.string() }) }),
@@ -112,5 +112,49 @@ describe('createLiveLogReplicaCache', () => {
 
     detach();
     await replica.dispose();
+  });
+});
+
+describe('ReplicaLog', () => {
+  it('does not seed a disposed replica when firstSnapshot resolves after attach rejects', async () => {
+    const log = new LiveLogSource();
+    log.append('stale output');
+    const { client } = createTestWire(api, { output: () => log });
+    const handle = client.output.handle({ id: 'session-late-snapshot' });
+    const firstSnapshot = deferred<Awaited<ReturnType<typeof handle.snapshot>>>();
+    const attachment = deferred<() => void>();
+    const store = { reset: vi.fn(), append: vi.fn() };
+    const replica = new ReplicaLog(
+      {
+        ...handle,
+        snapshot: () => firstSnapshot.promise,
+        attach: () => attachment.promise,
+      },
+      { store }
+    );
+
+    attachment.reject(new Error('attach failed'));
+    await replica.dispose();
+
+    firstSnapshot.resolve(await handle.snapshot());
+    await replica.ready;
+
+    expect(store.reset).not.toHaveBeenCalled();
+    expect(store.append).not.toHaveBeenCalled();
+  });
+
+  it('detaches when dispose() runs while attach is still pending', async () => {
+    const log = new LiveLogSource();
+    const { client } = createTestWire(api, { output: () => log });
+    const handle = client.output.handle({ id: 'session-pending-attach' });
+    const attachment = deferred<() => void>();
+    const detach = vi.fn();
+    const replica = new ReplicaLog({ ...handle, attach: () => attachment.promise });
+
+    const disposing = replica.dispose();
+    attachment.resolve(detach);
+    await disposing;
+
+    expect(detach).toHaveBeenCalledOnce();
   });
 });
