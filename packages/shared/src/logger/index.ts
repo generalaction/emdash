@@ -14,4 +14,5 @@ export { isLevelEnabled, LEVEL_ORDER, parseLogLevel, resolveLogLevel } from './l
 export { noopLogger } from './noop';
 export { prepareFields, normalizePaths, serializeError } from './prepare';
 export { DEFAULT_REDACT_PATHS, redactAll, redactPii, redactSecrets } from './redact';
+export { FIELDS_WITHHELD, redactFields } from './redact-fields';
 export type { LogFields, LogLevel, Logger } from './types';
