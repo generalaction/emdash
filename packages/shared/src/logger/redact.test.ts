@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { measureCpuMs } from '../testing/measure-growth';
+import { measureGrowth } from '../testing/measure-growth';
 import { redactAll, redactPii, redactSecrets, withheldText } from './redact';
 import { LAYOUT_SECRET, layoutCases } from './redact-layout-cases';
 
@@ -858,27 +858,15 @@ describe('redaction time on adversarial input', () => {
   // ratio up to fourfold on a shared core). Vitest runs each test file in its own process.
   const SMALL = 16_000;
   const GROWTH = 4;
+  // 2.25x above linear (GROWTH) and 1.8x below quadratic (GROWTH squared).
   const MAX_RATIO = 9;
-  // A larger run this short is below reliable timing, and far from a quadratic's seconds.
-  const NOISE_FLOOR_MS = 15;
-  const RUNS = 5;
-
-  function elapsed(redact: (value: string) => string, input: string): number {
-    return measureCpuMs(() => redact(input));
-  }
-
-  /** Whether the larger input stays within the growth bound: one fast-enough run suffices. */
-  function growsLinearly(redact: (value: string) => string, small: string, large: string) {
-    redact(small);
-    let smallMs = Infinity;
-    for (let run = 0; run < RUNS; run++) smallMs = Math.min(smallMs, elapsed(redact, small));
-    const boundMs = Math.max(smallMs * MAX_RATIO, NOISE_FLOOR_MS);
-    let largeMs = Infinity;
-    for (let run = 0; run <= RUNS && largeMs >= boundMs; run++) {
-      largeMs = Math.min(largeMs, elapsed(redact, large));
-    }
-    return { smallMs, largeMs, boundMs };
-  }
+  //
+  // measureGrowth repeats the call until a sample is long enough for the CPU clock (on Windows it
+  // ticks every 15.6 ms, so one 16,000-character run reads 0 ms), so no noise floor is needed: the
+  // small time it divides by is never near zero. Where the clock is fine, 5 ms samples keep a
+  // shared CI runner's scheduling noise small next to the measured time.
+  const MIN_SAMPLE_MS = 5;
+  const SAMPLES = 3;
 
   it.each([
     ['repeated BEGIN lines', '-----BEGIN X-----'],
@@ -999,15 +987,23 @@ describe('redaction time on adversarial input', () => {
   ])(
     'scans %s in linear time',
     (_shape, unit, head = '', tail = '') => {
-      const make = (size: number) => `${head}${unit.repeat(Math.ceil(size / unit.length))}${tail}`;
-      const small = make(SMALL);
-      const large = make(SMALL * GROWTH);
+      // Built once per size so the timed work is the redactor alone.
+      const inputs = new Map<number, string>();
+      const make = (size: number) => {
+        const input = `${head}${unit.repeat(Math.ceil(size / unit.length))}${tail}`;
+        inputs.set(size, input);
+        return input;
+      };
+      make(SMALL);
+      make(SMALL * GROWTH);
       for (const redact of [redactSecrets, redactPii]) {
-        const { smallMs, largeMs, boundMs } = growsLinearly(redact, small, large);
-        expect(
-          largeMs,
-          `${redact.name}: ${smallMs.toFixed(2)} ms -> ${largeMs.toFixed(2)} ms`
-        ).toBeLessThan(boundMs);
+        const growth = measureGrowth((size) => redact(inputs.get(size) ?? make(size)), {
+          size: SMALL,
+          factor: GROWTH,
+          samples: SAMPLES,
+          minSampleMs: MIN_SAMPLE_MS,
+        });
+        expect(growth.ratio, `${redact.name}: ${JSON.stringify(growth)}`).toBeLessThan(MAX_RATIO);
       }
     },
     // A regression fails on the ratio; the timeout only stops one that is far slower.

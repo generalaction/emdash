@@ -18,7 +18,10 @@ export type GrowthOptions = {
   factor?: number;
   /** Timed samples per size; the fastest is kept. Defaults to 5. */
   samples?: number;
-  /** Repeat the call until one sample of the small size takes at least this long. */
+  /**
+   * Repeat the call until one sample of the small size takes at least this long. Raised to
+   * four ticks of the CPU clock when the clock is coarser than that.
+   */
   minSampleMs?: number;
 };
 
@@ -27,22 +30,27 @@ export type Growth = {
   ratio: number;
   smallMs: number;
   largeMs: number;
+  /** How many times the call was repeated per sample of the smaller size. */
   repetitions: number;
 };
 
 /**
  * Measures how running time grows with input size, for complexity tests that must not
- * depend on how fast the machine is. Times `run(size)` and `run(size * factor)` with the
- * same number of repetitions, alternating between them, keeps the fastest of several
- * samples of each, and returns their ratio: about `factor` for linear work and about
- * `factor ** 2` for quadratic work. Times are CPU times (see {@link measureCpuMs}) and are
- * never compared to a fixed bound, so a slow or busy runner shifts both measurements
- * together.
+ * depend on how fast the machine is. Times `run(size)` and `run(size * factor)`, alternating
+ * between them, keeps the fastest of several samples of each, and returns their ratio of
+ * time per call: about `factor` for linear work and about `factor ** 2` for quadratic work.
+ * Times are CPU times (see {@link measureCpuMs}) and are never compared to a fixed bound, so
+ * a slow or busy runner shifts both measurements together.
+ *
+ * A sample repeats the call until it lasts `minSampleMs`, or four ticks of the CPU clock if
+ * that is longer (see {@link cpuClockTickMs}): the CPU clock reads in whole ticks, so a
+ * sample must span several of them for one tick to be a small error. The larger input is
+ * repeated `factor` times less often, so both samples take about as long.
  */
 export function measureGrowth(run: (size: number) => unknown, options: GrowthOptions): Growth {
   const factor = options.factor ?? 8;
   const samples = options.samples ?? 5;
-  const minSampleMs = options.minSampleMs ?? 20;
+  const minSampleMs = Math.max(options.minSampleMs ?? 20, TICKS_PER_SAMPLE * cpuClockTickMs());
   const large = options.size * factor;
   const timeRuns = (size: number, repetitions: number) =>
     measureCpuMs(() => {
@@ -54,27 +62,74 @@ export function measureGrowth(run: (size: number) => unknown, options: GrowthOpt
   for (let warmUp = 0; warmUp < 3; warmUp += 1) run(options.size);
   run(large);
 
+  // Calibrate with wall time: unlike the CPU clock it has no coarse tick, so a sample that
+  // reads 0 ms there cannot make the count overshoot.
   let repetitions = 1;
   for (;;) {
+    const start = performance.now();
+    for (let index = 0; index < repetitions; index += 1) run(options.size);
+    const wallMs = performance.now() - start;
+    if (wallMs >= minSampleMs || repetitions >= MAX_REPETITIONS) break;
+    repetitions = Math.min(MAX_REPETITIONS, repetitions * scaleFor(minSampleMs, wallMs));
+  }
+
+  for (;;) {
+    const largeRepetitions = Math.max(1, Math.floor(repetitions / factor));
     // Alternate the two sizes so that load from other processes, which comes and goes,
     // affects both measurements alike instead of only the later one.
     let smallMs = Number.POSITIVE_INFINITY;
     let largeMs = Number.POSITIVE_INFINITY;
     for (let sample = 0; sample < samples; sample += 1) {
       smallMs = Math.min(smallMs, timeRuns(options.size, repetitions));
-      largeMs = Math.min(largeMs, timeRuns(large, repetitions));
+      largeMs = Math.min(largeMs, timeRuns(large, largeRepetitions));
     }
-    // Samples shorter than this are dominated by timer resolution and fixed costs. Keep
-    // adding repetitions, however many attempts that takes, until they are long enough.
+    // CPU time can fall far short of wall time when the process was preempted throughout
+    // calibration. Add repetitions until the samples are long enough.
     if (smallMs >= minSampleMs / 2 || repetitions >= MAX_REPETITIONS) {
-      return { ratio: largeMs / smallMs, smallMs, largeMs, repetitions };
+      const ratio = largeMs / largeRepetitions / (smallMs / repetitions);
+      return { ratio, smallMs, largeMs, repetitions };
     }
-    const scale = smallMs > 0 ? Math.ceil(minSampleMs / smallMs) : 16;
-    repetitions = Math.min(MAX_REPETITIONS, repetitions * Math.min(Math.max(scale, 2), 16));
+    repetitions = Math.min(MAX_REPETITIONS, repetitions * scaleFor(minSampleMs, smallMs));
   }
 }
 
-const MAX_REPETITIONS = 1 << 16;
+// Enough for a call of a fraction of a microsecond to fill a sample of several ticks.
+const MAX_REPETITIONS = 1 << 24;
+/** CPU clock ticks a sample must span, so that one tick of rounding is at most a quarter. */
+const TICKS_PER_SAMPLE = 4;
+
+/** How many times to multiply the repetitions to reach `targetMs`, within 2 to 16 times. */
+function scaleFor(targetMs: number, measuredMs: number): number {
+  return measuredMs > 0 ? Math.min(Math.max(Math.ceil(targetMs / measuredMs), 2), 16) : 16;
+}
+
+let cpuTickMs: number | undefined;
+
+/**
+ * The tick of the process CPU clock in milliseconds: how far `process.cpuUsage()` moves at
+ * least between two different readings. About 1 microsecond on Linux and macOS, 15.6 ms on
+ * Windows. Probed once per process by spinning until the reading changes. Zero outside Node,
+ * where {@link measureCpuMs} uses wall time.
+ */
+export function cpuClockTickMs(): number {
+  if (cpuTickMs !== undefined) return cpuTickMs;
+  const node = (globalThis as { process?: { cpuUsage?: () => CpuUsage } }).process;
+  if (!node?.cpuUsage) return (cpuTickMs = 0);
+  const total = () => {
+    const { user, system } = node.cpuUsage!();
+    return user + system;
+  };
+  let tick = Number.POSITIVE_INFINITY;
+  let last = total();
+  for (let changes = 0; changes < 4; changes += 1) {
+    let now = total();
+    while (now === last) now = total();
+    // The first change may come from a partly elapsed tick; keep the smallest.
+    tick = Math.min(tick, now - last);
+    last = now;
+  }
+  return (cpuTickMs = tick / 1000);
+}
 
 /**
  * Runs `work` and returns the CPU time it used in milliseconds. CPU time, not wall time:
