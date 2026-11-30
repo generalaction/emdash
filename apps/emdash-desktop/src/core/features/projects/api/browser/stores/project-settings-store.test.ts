@@ -12,6 +12,7 @@ import { ProjectSettingsStore } from './project-settings-store';
 
 let configState: ReturnType<typeof cell<ProjectConfigState>>;
 let getProjectSettingsPage: ReturnType<typeof vi.fn>;
+let reattachProjectWorkspace: ReturnType<typeof vi.fn>;
 let wire: ReturnType<typeof createProjectsWire> | undefined;
 
 vi.mock('../client', () => ({
@@ -125,6 +126,19 @@ beforeEach(() => {
     success: true as const,
     data: settingsPage('first setup'),
   }));
+  reattachProjectWorkspace = vi.fn(async () => ({
+    success: true as const,
+    data: {
+      type: 'local' as const,
+      id: 'project-1',
+      name: 'Project',
+      path: '/repo',
+      baseRef: 'main',
+      repositoryWorkspaceId: 'repo-1',
+      createdAt: '2026-08-13T00:00:00.000Z',
+      updatedAt: '2026-08-13T00:00:00.000Z',
+    },
+  }));
   wire = createProjectsWire();
 });
 
@@ -209,6 +223,75 @@ describe('ProjectSettingsStore project config live model', () => {
   });
 });
 
+describe('ProjectSettingsStore missing workspace recovery', () => {
+  it('exposes workspace-not-found loadError and recovers after reattachWorkspace', async () => {
+    const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+    getProjectSettingsPage.mockResolvedValueOnce({
+      success: false as const,
+      error: { type: 'workspace-not-found' as const, workspaceId: 'repo-1' },
+    });
+    const store = new ProjectSettingsStore('project-1', access.host);
+
+    await store.load();
+
+    expect(store.loadError).toEqual({ type: 'workspace-not-found', workspaceId: 'repo-1' });
+    expect(store.pageData.error).toContain('workspace record is missing');
+
+    getProjectSettingsPage.mockResolvedValueOnce({
+      success: true as const,
+      data: settingsPage('reattached setup'),
+    });
+    const reattachResult = await store.reattachWorkspace();
+
+    expect(reattachResult.success).toBe(true);
+    expect(reattachProjectWorkspace).toHaveBeenCalledWith(
+      {
+        projectId: 'project-1',
+      },
+      expect.anything()
+    );
+    expect(store.loadError).toBeNull();
+    expect(store.pageData.error).toBeUndefined();
+    expect(store.domains?.lifecycle.personal.scripts?.setup).toBe('reattached setup');
+
+    configState.set(projectConfig('live after reattach'));
+    await waitFor(() => store.domains?.lifecycle.personal.scripts?.setup === 'live after reattach');
+    store.dispose();
+  });
+
+  it('preserves workspace-not-found error state when reattachWorkspace fails', async () => {
+    const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+    getProjectSettingsPage.mockResolvedValueOnce({
+      success: false as const,
+      error: { type: 'workspace-not-found' as const, workspaceId: 'repo-1' },
+    });
+    reattachProjectWorkspace.mockResolvedValueOnce({
+      success: false as const,
+      error: {
+        type: 'path-not-found' as const,
+        path: '/missing',
+        message: 'Folder not found: /missing',
+      },
+    });
+    const store = new ProjectSettingsStore('project-1', access.host);
+
+    await store.load();
+    const result = await store.reattachWorkspace();
+
+    expect(result).toEqual({
+      success: false,
+      error: {
+        type: 'path-not-found',
+        path: '/missing',
+        message: 'Folder not found: /missing',
+      },
+    });
+    expect(store.loadError).toEqual({ type: 'workspace-not-found', workspaceId: 'repo-1' });
+    expect(getProjectSettingsPage).toHaveBeenCalledTimes(1);
+    store.dispose();
+  });
+});
+
 function createProjectsWire() {
   const events = createEventStreamHost(projectsWireContract.events);
   const projectConfigProvider = expose(projectsWireContract.projectConfig, {
@@ -230,6 +313,7 @@ function createProjectsWire() {
     attachments: attachmentsProvider,
     creation: creationProvider,
     getProjectSettingsPage,
+    reattachProjectWorkspace,
     recoverAttachment: async () => ({ success: true as const, data: undefined }),
     create: {
       run: async () => ({

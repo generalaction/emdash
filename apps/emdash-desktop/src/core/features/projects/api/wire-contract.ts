@@ -34,6 +34,7 @@ import {
   type Project,
   type ProjectPlacementError,
   type ProjectPathInspection,
+  type ReattachProjectWorkspaceResult,
   type ResolveRepositoryDestinationParams,
 } from '@core/primitives/projects/api';
 import { providerAccountRefSchema } from '@core/primitives/provider-accounts/api/provider-account-summary';
@@ -140,6 +141,10 @@ export const projectsWireContract = defineContract({
   initializeRepository: procedure({
     input: projectIdInputSchema,
     output: z.custom<InitializeRepositoryResult>(),
+  }),
+  reattachProjectWorkspace: procedure({
+    input: projectIdInputSchema,
+    output: z.custom<ReattachProjectWorkspaceResult>(),
   }),
   getHostHomeDir: procedure({
     input: projectHostParamsSchema,

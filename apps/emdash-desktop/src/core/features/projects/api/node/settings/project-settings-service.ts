@@ -153,12 +153,16 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
     if (Object.keys(personalPatch).length > 0) {
       if (!project?.success) return err({ type: 'error' });
       const workspaceId = project.data.project.repositoryWorkspaceId;
-      if (!workspaceId) return err({ type: 'error' });
+      if (!workspaceId) return err({ type: 'workspace-not-found', workspaceId: null });
       const result = await project.data.workspaceRegistry.patchPersonalProjectConfig({
         workspaceId,
         patch: personalPatch,
       });
-      if (!result.success) return err({ type: 'error' });
+      if (!result.success) {
+        return result.error.type === 'workspace-not-found'
+          ? err({ type: 'workspace-not-found', workspaceId: result.error.workspaceId })
+          : err({ type: 'error' });
+      }
     }
 
     if (patch.placement && Object.hasOwn(patch.placement.stored, 'worktreeRoot')) {
@@ -312,13 +316,16 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
     project: ProjectProvider
   ): Promise<Result<ProjectConfigState, ProjectSettingsError>> {
     const workspaceId = project.project.repositoryWorkspaceId;
-    if (!workspaceId) return err({ type: 'error' });
+    if (!workspaceId) return err({ type: 'workspace-not-found', workspaceId: null });
     const result = await project.workspaceRegistry.getProjectConfig({ workspaceId });
     if (!result.success) {
       log.warn('Failed to resolve host project config', {
         projectId: project.projectId,
         error: result.error,
       });
+      if (result.error.type === 'workspace-not-found') {
+        return err({ type: 'workspace-not-found', workspaceId: result.error.workspaceId });
+      }
       return err({ type: 'error' });
     }
     return result;

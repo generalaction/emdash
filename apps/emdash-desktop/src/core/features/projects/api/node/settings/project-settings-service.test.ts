@@ -252,7 +252,7 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
     });
   });
 
-  it('does not recreate an unknown Host identity while assembling settings', async () => {
+  it('surfaces workspace-not-found without recreating an unknown Host identity while assembling settings', async () => {
     const { service, getProjectConfig, createWorkspace } = fixture();
     getProjectConfig.mockResolvedValue(
       err({ type: 'workspace-not-found', workspaceId: 'repo-1' }) as never
@@ -260,12 +260,15 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
 
     const result = await service.getProjectSettingsPage('project-1');
 
-    expect(result).toEqual({ success: false, error: { type: 'error' } });
+    expect(result).toEqual({
+      success: false,
+      error: { type: 'workspace-not-found', workspaceId: 'repo-1' },
+    });
     expect(createWorkspace).not.toHaveBeenCalled();
     expect(getProjectConfig).toHaveBeenCalledOnce();
   });
 
-  it('returns unresolved registry failures from page, share, and migration operations', async () => {
+  it('returns typed workspace-not-found failures from page, share, and migration operations', async () => {
     const operations = [
       (service: ProjectSettingsService) => service.getProjectSettingsPage('project-1'),
       (service: ProjectSettingsService) =>
@@ -288,9 +291,35 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
 
       await expect(operation(service)).resolves.toEqual({
         success: false,
-        error: { type: 'error' },
+        error: { type: 'workspace-not-found', workspaceId: 'repo-1' },
       });
     }
+  });
+
+  it('returns generic error for unexpected host config lookup failures', async () => {
+    const { service, getProjectConfig } = fixture();
+    getProjectConfig.mockResolvedValue(err({ type: 'unexpected' }) as never);
+
+    await expect(service.getProjectSettingsPage('project-1')).resolves.toEqual({
+      success: false,
+      error: { type: 'error' },
+    });
+  });
+
+  it('surfaces workspace-not-found when personal settings patch targets a missing workspace', async () => {
+    const { service, patchPersonalProjectConfig } = fixture();
+    patchPersonalProjectConfig.mockResolvedValueOnce(
+      err({ type: 'workspace-not-found', workspaceId: 'repo-1' }) as never
+    );
+
+    await expect(
+      service.updateProjectSettings('project-1', {
+        lifecycle: { personal: { scripts: { setup: 'npm install' } } },
+      })
+    ).resolves.toEqual({
+      success: false,
+      error: { type: 'workspace-not-found', workspaceId: 'repo-1' },
+    });
   });
 
   it('applies ordinary saves as explicit registry and DB domain patches', async () => {

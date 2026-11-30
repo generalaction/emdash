@@ -52,6 +52,8 @@ export function createProjectsWireController(
       trustRepository: ({ host, path, safeDirectory }) =>
         projectOperations.trustRepository(hostRefForProjectHost(host), path, safeDirectory),
       initializeRepository: ({ projectId }) => projectOperations.initializeRepository(projectId),
+      reattachProjectWorkspace: ({ projectId }) =>
+        projectOperations.reattachProjectWorkspace(projectId),
       resolveRepositoryDestination: (input) =>
         projectOperations.resolveRepositoryDestination(input),
       getDefaultRepositoriesRoot: (host) =>

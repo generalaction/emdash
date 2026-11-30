@@ -1,5 +1,6 @@
 import { Button, Spinner } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
+import { useState } from 'react';
 import {
   asAvailableProject,
   getProjectSettingsStore,
@@ -7,8 +8,14 @@ import {
 } from '@core/features/projects/api/browser/stores/project-selectors';
 import { ProjectSettingsForm } from '@core/features/projects/browser/components/settings-view/project-settings-form';
 import { getProjectLiveActionDisabledReason } from '@core/features/projects/contributions/browser/project-live-action-guard';
+import { useConfirmDeleteProject } from '@core/features/projects/contributions/browser/use-confirm-delete-project';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
+import type {
+  Project,
+  ReattachProjectWorkspaceError,
+  ReattachProjectWorkspaceResult,
+} from '@core/primitives/projects/api';
 import type {
   ProjectDurableSettingsDomains,
   ProjectSettingsDomains,
@@ -20,6 +27,7 @@ export const SettingsPanel = observer(function SettingsPanel() {
   } = useCurrentViewParams(projectViewDef);
   const context = asAvailableProject(getProjectStore(projectId));
   const store = getProjectSettingsStore(projectId);
+  const confirmDeleteProject = useConfirmDeleteProject();
   const hostDomains = store?.hostDomains;
   const domains =
     store?.domains ??
@@ -33,6 +41,26 @@ export const SettingsPanel = observer(function SettingsPanel() {
           } are unavailable until they finish loading.`
         : null))
     : null;
+
+  // A workspace-not-found failure takes precedence over any cached data:
+  // Resource.load() retains prior data when a refresh fails, so gating on
+  // missing domains would keep rendering the stale form and hide recovery.
+  if (store?.loadError?.type === 'workspace-not-found' && context) {
+    return (
+      <MissingWorkspaceRecovery
+        key={projectId}
+        project={context.project}
+        loading={store.pageData.loading}
+        onReattach={() => store.reattachWorkspace()}
+        onRemove={() =>
+          confirmDeleteProject({
+            projectId,
+            projectLabel: context.project.name,
+          })
+        }
+      />
+    );
+  }
 
   if ((!domains || !configMigrations) && store?.pageData.error) {
     return (
@@ -77,6 +105,72 @@ export const SettingsPanel = observer(function SettingsPanel() {
     />
   );
 });
+
+function MissingWorkspaceRecovery({
+  project,
+  loading,
+  onReattach,
+  onRemove,
+}: {
+  project: Project;
+  loading: boolean;
+  onReattach: () => Promise<ReattachProjectWorkspaceResult>;
+  onRemove: () => Promise<void>;
+}) {
+  const [reattaching, setReattaching] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const busy = reattaching || loading;
+
+  const runReattach = async () => {
+    if (busy) return;
+    setReattaching(true);
+    setRecoveryError(null);
+    try {
+      const result = await onReattach();
+      if (!result.success) {
+        setRecoveryError(reattachErrorMessage(result.error));
+      }
+    } catch (error) {
+      setRecoveryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReattaching(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-4 px-6 py-10 text-center">
+      <div className="flex max-w-md flex-col gap-1.5">
+        <p className="text-sm font-medium">Project workspace record is missing</p>
+        <p className="text-sm text-foreground-muted">
+          Could not load project settings because this project’s workspace record is missing from
+          the workspace registry. Re-attach the project to its folder to recreate the record, or
+          remove the project.
+        </p>
+        <p className="font-mono text-xs break-all text-foreground-muted">{project.path}</p>
+      </div>
+      {recoveryError ? (
+        <p role="alert" className="max-w-md text-xs text-foreground-error">
+          {recoveryError}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button type="button" variant="primary" disabled={busy} onClick={() => void runReattach()}>
+          {reattaching ? 'Re-attaching…' : 'Re-attach to folder'}
+        </Button>
+        <Button type="button" variant="destructive" disabled={busy} onClick={() => void onRemove()}>
+          Remove project
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function reattachErrorMessage(error: ReattachProjectWorkspaceError): string {
+  if (error.type === 'path-not-found') {
+    return `Folder not found at ${error.path}. Restore the folder at this path and try again.`;
+  }
+  return error.message;
+}
 
 function unavailableSettingsDomains(
   durable: ProjectDurableSettingsDomains

@@ -96,6 +96,15 @@ export type InitializeRepositoryError =
 
 export type InitializeRepositoryResult = Result<Project, InitializeRepositoryError>;
 
+export type ReattachProjectWorkspaceError =
+  | RuntimeResolveError
+  | { type: 'project-not-found'; projectId: string; message: string }
+  | { type: 'path-not-found'; path: string; message: string }
+  | { type: 'inspect-failed'; path: string; message: string }
+  | { type: 'reattach-failed'; message: string };
+
+export type ReattachProjectWorkspaceResult = Result<Project, ReattachProjectWorkspaceError>;
+
 export type InspectLocalProjectPathParams = {
   type: 'local';
   path: string;

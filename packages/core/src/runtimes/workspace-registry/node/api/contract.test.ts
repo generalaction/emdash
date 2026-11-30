@@ -355,6 +355,25 @@ describe('workspace registry contract', () => {
     });
   });
 
+  it('restoreWorkspace rejects a symlink before binding a recovered workspace id', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    const alias = path.join(root, 'old-repo');
+    await fs.symlink(repoPath, alias, 'junction');
+
+    const result = await wire.client.restoreWorkspace({
+      workspaceId: 'recovered-id',
+      path: alias,
+    });
+    expect(result).toMatchObject({
+      success: false,
+      error: { type: 'immutable-field-mismatch', workspaceId: 'recovered-id' },
+    });
+    expect(await listRecords()).not.toHaveProperty('recovered-id');
+
+    const ordinary = await wire.client.createWorkspace({ workspaceId: 'ordinary-id', path: alias });
+    expect(ordinary).toMatchObject({ success: true, data: { path: repoPath } });
+  });
+
   it('resolves each worktree team config and preserves personal config on record writes', async () => {
     const repoPath = await makeRepo(root, 'config-repo');
     await fs.writeFile(
