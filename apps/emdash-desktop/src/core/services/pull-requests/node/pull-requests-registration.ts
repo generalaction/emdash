@@ -1,4 +1,7 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import {
+  normalizeRepositoryHost,
+  parseRepositoryRef,
+} from '@emdash/core/primitives/repository/api';
 import type { PullRequestAuthError } from '@emdash/plugins/pull-requests/schemas';
 import { err, ok, type Result } from '@emdash/shared';
 import { KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
@@ -35,6 +38,60 @@ export type ProjectHostReadiness = {
   /** Calls `handler` when the Host becomes ready; returns an unsubscribe. */
   onReady(handler: () => void): () => void;
 };
+
+export type ProjectProviderMatchAttached = {
+  hasRepository: boolean;
+  host: { type: 'local' | 'remote' };
+  getRemoteUrls(): Promise<string[]>;
+};
+
+export type ProjectProviderMatchDeps = {
+  requireAttached(projectId: string): Result<ProjectProviderMatchAttached, { type: string }>;
+  isRemoteHostReady(host: ProjectProviderMatchAttached['host']): boolean;
+  getProviderKnownHosts(providerId: string): string[] | undefined;
+  getOtherProvidersKnownHosts(providerId: string): string[];
+  listAccountHosts(providerId: string): Promise<Array<string | undefined>>;
+};
+
+/**
+ * Decides whether an open project may route a remote through `providerId`.
+ * An offline remote Host (`host-unavailable` or not yet ready) returns `true`
+ * so the pending account refresh is retained until the Host returns.
+ */
+export async function projectMayUseProvider(
+  deps: ProjectProviderMatchDeps,
+  projectId: string,
+  providerId: string
+): Promise<boolean> {
+  const attached = deps.requireAttached(projectId);
+  if (!attached.success) return attached.error.type === 'host-unavailable';
+  if (!attached.data.hasRepository) return false;
+  if (attached.data.host.type === 'remote' && !deps.isRemoteHostReady(attached.data.host)) {
+    return true;
+  }
+  try {
+    const remoteUrls = await attached.data.getRemoteUrls();
+    if (remoteUrls.length === 0) return false;
+
+    const knownHosts = deps.getProviderKnownHosts(providerId);
+    if (!knownHosts) return false;
+    const providerHosts = new Set(knownHosts.map(normalizeRepositoryHost));
+    for (const host of await deps.listAccountHosts(providerId)) {
+      if (host) providerHosts.add(normalizeRepositoryHost(host));
+    }
+    const otherProviderHosts = new Set(
+      deps.getOtherProvidersKnownHosts(providerId).map(normalizeRepositoryHost)
+    );
+
+    return remoteUrls.some((url) => {
+      const host = parseRepositoryRef(url)?.host;
+      return !host || providerHosts.has(host) || !otherProviderHosts.has(host);
+    });
+  } catch {
+    // A stale Host or account inventory should not drop an account refresh.
+    return true;
+  }
+}
 
 /** Upper bound of the random delay before deferred refreshes resume after a Host returns. */
 export const DEFERRED_REFRESH_JITTER_MS = 2_000;
@@ -246,6 +303,7 @@ export class PullRequestsRegistration implements Disposable {
 
     const forceAfterAccountChange = this.pendingAccountRefresh.delete(projectId);
     const previousUrls = this.projectRepositoryUrls.get(projectId) ?? [];
+    const wasAlreadyRegistered = new Set(repositoryUrls.filter((url) => this.isReferenced(url)));
     this.projectRepositoryUrls.set(projectId, repositoryUrls);
     try {
       if (repositoryUrls.length === 0) return;
@@ -266,7 +324,7 @@ export class PullRequestsRegistration implements Disposable {
           // Already-registered repositories may still be fresh under the old account.
           if (
             forceAfterAccountChange &&
-            previousUrls.includes(repositoryUrl) &&
+            wasAlreadyRegistered.has(repositoryUrl) &&
             this.isReferenced(repositoryUrl) &&
             !refreshedAfterAccountChange?.has(repositoryUrl)
           ) {

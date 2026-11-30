@@ -3,7 +3,7 @@ import { Button, ContextMenu, Input, Popover, ToggleGroup } from '@emdash/ui/rea
 import { CheckIcon, ChevronDownIcon, Github, RefreshCw, X } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { providerAccountReportingState } from '@core/features/integrations/api/account-reporting';
 import { useProjectAccount } from '@core/features/integrations/api/browser/use-project-account';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
@@ -214,6 +214,15 @@ export const PullRequestView = observer(function PullRequestView() {
       ? providerAccountReportingState(providerName, account.provenance, accounts.length > 0)
       : null;
 
+  const [isRefreshingEmptyState, setIsRefreshingEmptyState] = useState(false);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   if (!repositoryUrl) {
     const routeError =
       providerRepositoryObservation &&
@@ -222,6 +231,16 @@ export const PullRequestView = observer(function PullRequestView() {
         ? providerRepositoryObservation.value.error
         : null;
     const repositoryInfo = repositoryStore?.providerRepositoryInfo;
+    const handleEmptyStateRefresh = () => {
+      if (!repositoryStore || isRefreshingEmptyState) return;
+      setIsRefreshingEmptyState(true);
+      void repositoryStore
+        .refreshPullRequests()
+        .catch(() => {})
+        .finally(() => {
+          if (isMountedRef.current) setIsRefreshingEmptyState(false);
+        });
+    };
     return (
       <div className="flex h-full min-h-0 w-full flex-col items-center gap-2 py-4">
         <p className="text-muted-foreground text-center text-sm">
@@ -233,8 +252,8 @@ export const PullRequestView = observer(function PullRequestView() {
           <Button
             variant="secondary"
             size="sm"
-            disabled={repositoryInfo.loading}
-            onClick={() => void repositoryStore.refreshPullRequests()}
+            disabled={repositoryInfo.loading || isRefreshingEmptyState}
+            onClick={handleEmptyStateRefresh}
           >
             Refresh
           </Button>

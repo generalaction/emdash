@@ -3,7 +3,11 @@ import { log } from '@emdash/shared/logger';
 import { createManualClock, deferred } from '@emdash/shared/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
-import { PullRequestsRegistration, type ProjectHostReadiness } from './pull-requests-registration';
+import {
+  projectMayUseProvider,
+  PullRequestsRegistration,
+  type ProjectHostReadiness,
+} from './pull-requests-registration';
 
 const mocks = vi.hoisted(() => ({
   projects: new Map<
@@ -532,6 +536,7 @@ describe('PullRequestsRegistration', () => {
     await registration.onProjectOpened('project');
 
     accountsChanged('github');
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
     remotesChanged();
     await vi.waitFor(() => {
       expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
@@ -543,6 +548,123 @@ describe('PullRequestsRegistration', () => {
     firstAccountResolve.resolve([repositoryUrl]);
     await Promise.resolve();
     expect(client.refreshRepository).toHaveBeenCalledOnce();
+    registration.dispose();
+  });
+
+  it('forces a refresh when a second project resolves an already-registered shared URL after an account change', async () => {
+    const repositoryUrl = 'https://github.com/acme/repo';
+    const p1AccountResolve = deferred<string[]>();
+    const p2InitialResolve = deferred<string[]>();
+    const resolve = vi.fn((projectId: string) => {
+      if (projectId === 'project-1') {
+        return resolve.mock.calls.filter(([id]) => id === 'project-1').length === 1
+          ? Promise.resolve([repositoryUrl])
+          : p1AccountResolve.promise;
+      }
+      return resolve.mock.calls.filter(([id]) => id === 'project-2').length === 1
+        ? p2InitialResolve.promise
+        : Promise.resolve([repositoryUrl]);
+    });
+    const client = createClient();
+    let accountsChanged!: (providerId: string) => void;
+    const registration = createRegistration(client, {
+      resolveProjectRepositoryUrls: resolve,
+      onAccountsChanged: (handler) => {
+        accountsChanged = handler;
+        return () => {};
+      },
+    });
+    registration.initialize();
+    await registration.onProjectOpened('project-1');
+    const p2Opening = registration.onProjectOpened('project-2');
+    await vi.waitFor(() =>
+      expect(resolve.mock.calls.filter(([id]) => id === 'project-2')).toHaveLength(1)
+    );
+
+    accountsChanged('github');
+    await vi.waitFor(() => {
+      expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+        repositoryUrl,
+        policy: 'force',
+      });
+    });
+
+    await registration.onProjectClosed('project-1');
+    p1AccountResolve.resolve([repositoryUrl]);
+    p2InitialResolve.resolve([repositoryUrl]);
+    await p2Opening;
+    expect(client.refreshRepository).toHaveBeenCalledOnce();
+    registration.dispose();
+  });
+
+  it('treats host-unavailable attachment errors as potentially using the changed provider', async () => {
+    const repositoryUrl = 'https://github.com/acme/repo';
+    const host = hostReadiness(true);
+    const clock = createManualClock();
+    const client = createClient();
+    let hostOnline = true;
+    let accountsChanged!: (providerId: string) => void;
+    const registration = createRegistration(client, {
+      resolveProjectRepositoryUrls: vi.fn(async () => [repositoryUrl]),
+      hostReadiness: () => host.readiness,
+      onAccountsChanged: (handler) => {
+        accountsChanged = handler;
+        return () => {};
+      },
+      projectUsesProvider: (projectId, providerId) =>
+        projectMayUseProvider(
+          {
+            requireAttached: () =>
+              hostOnline
+                ? ok({
+                    hasRepository: true,
+                    host: { type: 'remote' },
+                    getRemoteUrls: async () => [repositoryUrl],
+                  })
+                : err({ type: 'host-unavailable' }),
+            isRemoteHostReady: () => hostOnline,
+            getProviderKnownHosts: (id) => (id === 'github' ? ['github.com'] : undefined),
+            getOtherProvidersKnownHosts: () => ['gitlab.com'],
+            listAccountHosts: async () => [],
+          },
+          projectId,
+          providerId
+        ),
+      clock,
+      random: () => 0,
+    });
+    registration.initialize();
+    await registration.onProjectOpened('project');
+
+    hostOnline = false;
+    host.set(false);
+    accountsChanged('github');
+    await vi.waitFor(() => expect(host.subscribers).toBe(1));
+    expect(client.refreshRepository).not.toHaveBeenCalled();
+
+    hostOnline = true;
+    host.set(true);
+    await clock.advanceBy(0);
+    await vi.waitFor(() => {
+      expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+        repositoryUrl,
+        policy: 'force',
+      });
+    });
+
+    await expect(
+      projectMayUseProvider(
+        {
+          requireAttached: () => err({ type: 'project-missing' }),
+          isRemoteHostReady: () => true,
+          getProviderKnownHosts: () => ['github.com'],
+          getOtherProvidersKnownHosts: () => [],
+          listAccountHosts: async () => [],
+        },
+        'project',
+        'github'
+      )
+    ).resolves.toBe(false);
     registration.dispose();
   });
 

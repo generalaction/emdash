@@ -4,10 +4,6 @@ import {
   LOCAL_HOST_REF,
   type HostRef,
 } from '@emdash/core/primitives/host/api';
-import {
-  normalizeRepositoryHost,
-  parseRepositoryRef,
-} from '@emdash/core/primitives/repository/api';
 import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import { pullRequestsPluginRegistry } from '@emdash/plugins/pull-requests';
 import { repositoryPluginRegistry } from '@emdash/plugins/repository';
@@ -123,7 +119,10 @@ import {
   ProviderAccountService,
   setProviderAccountService,
 } from '@core/services/provider-accounts/node/provider-account-service';
-import { PullRequestsRegistration } from '@core/services/pull-requests/node/pull-requests-registration';
+import {
+  projectMayUseProvider,
+  PullRequestsRegistration,
+} from '@core/services/pull-requests/node/pull-requests-registration';
 import {
   bindPullRequestIntegrationResolver,
   bindPullRequestSyncIdentityResolver,
@@ -637,48 +636,41 @@ export async function bootServices(
           handler(event.data.providerId);
         }
       }),
-    projectUsesProvider: async (projectId, providerId) => {
-      const attached = projectManager.requireAttached(projectId);
-      if (!attached.success || !attached.data.hasRepository) return false;
-      if (
-        attached.data.host.type === 'remote' &&
-        peek(desktopRuntimes.hostAvailability.state(attached.data.host)).kind !== 'ready'
-      ) {
-        return true;
-      }
-      try {
-        const remotes = (
-          await attached.data.git.repository.model
-            .state(attached.data.repository, 'remotes')
-            .snapshot()
-        ).data.remotes;
-        if (remotes.length === 0) return false;
-
-        const provider = repositoryPluginRegistry.get(providerId);
-        if (!provider) return false;
-        const providerHosts = new Set(
-          provider.capabilities.repository.knownHosts.map(normalizeRepositoryHost)
-        );
-        for (const account of await providerAccounts.listAccounts(providerId)) {
-          if (account.host) providerHosts.add(normalizeRepositoryHost(account.host));
-        }
-        const otherProviderHosts = new Set(
-          repositoryPluginRegistry
-            .getAll()
-            .filter((candidate) => candidate.metadata.integrationId !== providerId)
-            .flatMap((candidate) => candidate.capabilities.repository.knownHosts)
-            .map(normalizeRepositoryHost)
-        );
-
-        return remotes.some((remote) => {
-          const host = parseRepositoryRef(remote.url)?.host;
-          return !host || providerHosts.has(host) || !otherProviderHosts.has(host);
-        });
-      } catch {
-        // A stale Host or account inventory should not drop an account refresh.
-        return true;
-      }
-    },
+    projectUsesProvider: (projectId, providerId) =>
+      projectMayUseProvider(
+        {
+          requireAttached: (id) => {
+            const attached = projectManager.requireAttached(id);
+            if (!attached.success) return attached;
+            return {
+              success: true,
+              data: {
+                hasRepository: attached.data.hasRepository,
+                host: attached.data.host,
+                getRemoteUrls: async () =>
+                  (
+                    await attached.data.git.repository.model
+                      .state(attached.data.repository, 'remotes')
+                      .snapshot()
+                  ).data.remotes.map((remote) => remote.url),
+              },
+            };
+          },
+          isRemoteHostReady: (host) =>
+            peek(desktopRuntimes.hostAvailability.state(host as HostRef)).kind === 'ready',
+          getProviderKnownHosts: (id) =>
+            repositoryPluginRegistry.get(id)?.capabilities.repository.knownHosts,
+          getOtherProvidersKnownHosts: (id) =>
+            repositoryPluginRegistry
+              .getAll()
+              .filter((candidate) => candidate.metadata.integrationId !== id)
+              .flatMap((candidate) => candidate.capabilities.repository.knownHosts),
+          listAccountHosts: async (id) =>
+            (await providerAccounts.listAccounts(id)).map((account) => account.host),
+        },
+        projectId,
+        providerId
+      ),
     subscribeToProjectRemotes: (projectId, handler) => {
       const attached = projectManager.requireAttached(projectId);
       if (!attached.success || !attached.data.hasRepository) return undefined;
