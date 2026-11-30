@@ -95,12 +95,20 @@ Chromium. The browser build must match the pinned `playwright-core`.
    `pnpm exec playwright install-deps chromium`, which asks for `sudo` itself (running
    `sudo pnpm …` can fail when `sudo` resets `PATH`). On NixOS, put those libraries on
    `NIX_LD_LIBRARY_PATH` (nix-ld) and set `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1`,
-   because Playwright's `ldd`-based host check cannot see nix-ld paths. No GPU or display
-   is needed: tests run headless and fall back to software rendering.
-3. Build the workspace packages once (`pnpm run build`, or any `nx` test target).
-   Direct `vitest` calls do not build them.
+   because Playwright's `ldd`-based host check cannot see nix-ld paths. Export both in the
+   shell that runs the tests. No GPU or display is needed: tests run headless and fall
+   back to software rendering.
+3. Build the workspace packages once, and again after changing one, by running
+   `pnpm run build` from the repository root. In `apps/emdash-desktop/`, `pnpm run build`
+   runs only `electron-vite build` and does not build them. An `nx` target of the app also
+   builds them first, for example `pnpm exec nx typecheck @emdash/emdash-desktop`. Don't use
+   the app's `test` target for this: it runs the `browser` project unsharded (see below).
+   Direct `vitest` calls do not build the packages.
+4. Leave `CI` and `EMDASH_TEST_SKIP_BROWSER` unset. With either one set, both configs drop
+   their `browser` projects, and `vitest --project browser` fails with
+   `No projects matched the filter "browser"`.
 
-Commands (run them from the package directory):
+Commands (run them from the package directory named in each comment):
 
 ```bash
 # apps/emdash-desktop: one file, then the whole project, about three files per process
