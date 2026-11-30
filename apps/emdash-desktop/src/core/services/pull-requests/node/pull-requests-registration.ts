@@ -86,6 +86,7 @@ type PullRequestsRegistrationOptions = {
 export class PullRequestsRegistration implements Disposable {
   private readonly openProjects = new Set<string>();
   private readonly resolvingProjects = new Map<string, object>();
+  private readonly pendingAccountRefresh = new Set<string>();
   private readonly projectRepositoryUrls = new Map<string, string[]>();
   private readonly repositoryUnsubscribes = new Map<string, () => void>();
   private readonly repositoryLifecycle = new KeyedMutex();
@@ -144,12 +145,20 @@ export class PullRequestsRegistration implements Disposable {
     for (const projectId of [...this.deferred.keys()]) this.cancelDeferred(projectId);
     this.openProjects.clear();
     this.resolvingProjects.clear();
+    this.pendingAccountRefresh.clear();
     this.projectRepositoryUrls.clear();
+  }
+
+  async refreshOpenProject(projectId: string): Promise<void> {
+    if (!this.openProjects.has(projectId)) return;
+    await this.refreshProject(projectId);
   }
 
   private async refreshAllProjects(): Promise<void> {
     const refreshed = new Set<string>();
-    await Promise.all([...this.openProjects].map((id) => this.refreshProject(id, refreshed)));
+    const projectIds = [...this.openProjects];
+    for (const id of projectIds) this.pendingAccountRefresh.add(id);
+    await Promise.all(projectIds.map((id) => this.refreshProject(id, refreshed)));
   }
 
   private async replayRegistrations(generation: number): Promise<void> {
@@ -196,6 +205,7 @@ export class PullRequestsRegistration implements Disposable {
   private stopTrackingProject(projectId: string): string[] | undefined {
     this.openProjects.delete(projectId);
     this.resolvingProjects.delete(projectId);
+    this.pendingAccountRefresh.delete(projectId);
     this.cancelDeferred(projectId);
     this.repositoryUnsubscribes.get(projectId)?.();
     this.repositoryUnsubscribes.delete(projectId);
@@ -220,6 +230,7 @@ export class PullRequestsRegistration implements Disposable {
       if (isCurrent()) this.resolvingProjects.delete(projectId);
     }
 
+    const forceAfterAccountChange = this.pendingAccountRefresh.delete(projectId);
     const previousUrls = this.projectRepositoryUrls.get(projectId) ?? [];
     this.projectRepositoryUrls.set(projectId, repositoryUrls);
     try {
@@ -240,12 +251,12 @@ export class PullRequestsRegistration implements Disposable {
           });
           // Already-registered repositories may still be fresh under the old account.
           if (
-            refreshedAfterAccountChange &&
+            forceAfterAccountChange &&
             previousUrls.includes(repositoryUrl) &&
             this.isReferenced(repositoryUrl) &&
-            !refreshedAfterAccountChange.has(repositoryUrl)
+            !refreshedAfterAccountChange?.has(repositoryUrl)
           ) {
-            refreshedAfterAccountChange.add(repositoryUrl);
+            refreshedAfterAccountChange?.add(repositoryUrl);
             await client.refreshRepository({ repositoryUrl, policy: 'force' });
           }
         })

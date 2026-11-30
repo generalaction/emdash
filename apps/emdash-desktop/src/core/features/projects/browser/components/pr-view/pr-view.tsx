@@ -229,12 +229,12 @@ export const PullRequestView = observer(function PullRequestView() {
             ? providerRepositoryErrorMessage(routeError)
             : 'Pull requests are unavailable for this remote. You can change the remote in Project Settings.'}
         </p>
-        {repositoryInfo && (
+        {repositoryStore && repositoryInfo && (
           <Button
             variant="secondary"
             size="sm"
             disabled={repositoryInfo.loading}
-            onClick={() => void repositoryInfo.load()}
+            onClick={() => void repositoryStore.refreshPullRequests()}
           >
             Refresh
           </Button>

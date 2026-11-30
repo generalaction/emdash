@@ -498,12 +498,63 @@ describe('PullRequestsRegistration', () => {
 
     await vi.waitFor(() => {
       expect(client.registerRepository).toHaveBeenCalledTimes(4);
+    });
+    expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+      repositoryUrl,
+      policy: 'force',
+    });
+    registration.dispose();
+  });
+
+  it('preserves pending account refresh when a remotes-changed refresh supersedes it', async () => {
+    const repositoryUrl = 'https://github.com/acme/repo';
+    const firstAccountResolve = deferred<string[]>();
+    const resolve = vi
+      .fn(async () => [repositoryUrl])
+      .mockResolvedValueOnce([repositoryUrl])
+      .mockImplementationOnce(() => firstAccountResolve.promise)
+      .mockResolvedValueOnce([repositoryUrl]);
+    const client = createClient();
+    let accountsChanged!: () => void;
+    let remotesChanged!: () => void;
+    const registration = createRegistration(client, {
+      resolveProjectRepositoryUrls: resolve,
+      subscribeToProjectRemotes: (_projectId, handler) => {
+        remotesChanged = handler;
+        return () => {};
+      },
+      onAccountsChanged: (handler) => {
+        accountsChanged = handler;
+        return () => {};
+      },
+    });
+    registration.initialize();
+    await registration.onProjectOpened('project');
+
+    accountsChanged();
+    remotesChanged();
+    await vi.waitFor(() => {
       expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
         repositoryUrl,
         policy: 'force',
       });
     });
+
+    firstAccountResolve.resolve([repositoryUrl]);
+    await Promise.resolve();
+    expect(client.refreshRepository).toHaveBeenCalledOnce();
     registration.dispose();
+  });
+
+  it('treats refreshOpenProject as a no-op when the project is not open', async () => {
+    const resolve = vi.fn(async () => ['https://github.com/acme/repo']);
+    const client = createClient();
+    const registration = createRegistration(client, {
+      resolveProjectRepositoryUrls: resolve,
+    });
+    await registration.refreshOpenProject('closed-project');
+    expect(resolve).not.toHaveBeenCalled();
+    expect(client.registerRepository).not.toHaveBeenCalled();
   });
 
   it('does not block a different repository while a release is pending', async () => {

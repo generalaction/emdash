@@ -149,6 +149,7 @@ export type DesktopControllerContext = {
   readonly promptLibrary: PromptLibraryService;
   readonly projects: ProjectAttachmentManager;
   readonly projectSettings: ProjectSettingsService;
+  readonly pullRequestsRegistration?: { refreshOpenProject(projectId: string): Promise<void> };
   readonly providerSettings: ProviderOverrideSettings;
   readonly reconcileSweep: ReconcileSweepHandle;
   readonly hosts: Hosts;
@@ -360,6 +361,7 @@ export const desktopNodeControllers = {
       projectDeletion,
       projects,
       projectSettings,
+      pullRequestsRegistration,
       runtimes,
       scope,
       workspacePlacement,
@@ -372,6 +374,7 @@ export const desktopNodeControllers = {
           projectDeletion,
           projects,
           projectSettings,
+          pullRequestsRegistration,
           runtimes,
           mintCloneCredentials: gitCredentials.mintCloneCredentials,
         }),

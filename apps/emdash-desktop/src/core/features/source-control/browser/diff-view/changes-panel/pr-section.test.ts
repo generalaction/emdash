@@ -8,8 +8,7 @@ import { PullRequestsSectionBody, PullRequestsSectionHeader } from './pr-section
 
 const mocks = vi.hoisted(() => ({
   getLog: vi.fn(),
-  resolveProvider: vi.fn(),
-  refreshRepository: vi.fn(),
+  refreshPullRequests: vi.fn(),
   repositoryUrl: null as string | null,
 }));
 
@@ -49,7 +48,7 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
     get pullRequestRepositoryUrl() {
       return mocks.repositoryUrl;
     },
-    providerRepositoryInfo: { load: mocks.resolveProvider },
+    refreshPullRequests: mocks.refreshPullRequests,
     providerRepository: { provider: 'github' },
     providerRepositoryObservation: { kind: 'available' },
   }),
@@ -82,9 +81,6 @@ vi.mock('@core/features/source-control/contributions/browser/workspace-store-tok
 vi.mock('@core/manifests/browser/modal-api', () => ({ useOpenModal: () => vi.fn() }));
 vi.mock('@core/manifests/browser/project-availability-ui', () => ({
   projectAvailabilityUi: { getLiveActionDisabledReason: () => null },
-}));
-vi.mock('@core/services/pull-requests/api/client', () => ({
-  getPullRequestsRuntimeClient: async () => ({ refreshRepository: mocks.refreshRepository }),
 }));
 vi.mock('./components/changes-view-mode-toggle', () => ({
   ChangesViewModeToggle: () => null,
@@ -136,17 +132,14 @@ describe('Pull requests section', () => {
     await queryClient.cancelQueries();
     await act(async () => root.unmount());
     queryClient.clear();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     dom.window.close();
   });
 
-  it('re-resolves the route and refreshes the repository when Refresh starts with no URL', async () => {
-    const repositoryUrl = 'https://gitlab.example.com/acme/repo';
-    mocks.resolveProvider.mockImplementationOnce(async () => {
-      mocks.repositoryUrl = repositoryUrl;
-    });
-    mocks.refreshRepository.mockResolvedValueOnce({ success: true });
+  it('delegates Refresh to the shared repository store refreshPullRequests method', async () => {
+    mocks.refreshPullRequests.mockResolvedValueOnce({ success: true });
     await act(async () => {
       root.render(
         React.createElement(
@@ -162,11 +155,7 @@ describe('Pull requests section', () => {
     );
     expect(refresh).not.toBeNull();
     await act(async () => refresh?.click());
-    expect(mocks.resolveProvider).toHaveBeenCalledOnce();
-    expect(mocks.refreshRepository).toHaveBeenCalledExactlyOnceWith({
-      repositoryUrl,
-      policy: 'force',
-    });
+    expect(mocks.refreshPullRequests).toHaveBeenCalledOnce();
   });
 
   it('keeps the branch section mounted and shows the runtime error', async () => {

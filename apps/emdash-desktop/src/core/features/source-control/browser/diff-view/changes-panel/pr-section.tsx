@@ -21,7 +21,6 @@ import { projectAvailabilityUi } from '@core/manifests/browser/project-availabil
 import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { pullRequestErrorMessage } from '@core/services/pull-requests/api';
-import { getPullRequestsRuntimeClient } from '@core/services/pull-requests/api/client';
 import { ChangesViewModeToggle } from './components/changes-view-mode-toggle';
 import { CommitRangeCommitsList } from './components/pr-entry/commits-list';
 import { PullRequestEntry } from './components/pr-entry/pr-entry';
@@ -176,22 +175,12 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
   const [selectedPrActionId, setSelectedPrActionId] = useState<string | undefined>(undefined);
 
   const handleRefresh = async () => {
-    if (hostActionDisabled || isRefreshing) return;
+    if (hostActionDisabled || isRefreshing || !repository) return;
     setIsRefreshing(true);
     onSyncError(null);
     try {
-      let targetRepositoryUrl = repositoryUrl;
-      if (!targetRepositoryUrl && repository) {
-        await repository.providerRepositoryInfo.load();
-        targetRepositoryUrl = repository.pullRequestRepositoryUrl ?? null;
-      }
-      if (!targetRepositoryUrl) return;
-      const client = await getPullRequestsRuntimeClient();
-      const result = await client.refreshRepository({
-        repositoryUrl: targetRepositoryUrl,
-        policy: 'force',
-      });
-      if (!result.success) {
+      const result = await repository.refreshPullRequests();
+      if (result && !result.success) {
         const message = pullRequestErrorMessage(result.error);
         onSyncError(message);
         toast.error(`Failed to refresh ${noun}s`, { description: message });

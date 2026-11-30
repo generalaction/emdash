@@ -19,12 +19,26 @@ import type { ProjectSettingsStore } from '@core/features/projects/api/browser/s
 import type * as SourceControlClientModule from '@core/features/source-control/api/browser/client';
 import type { StoredProjectGitSettings } from '@core/primitives/project-settings/api';
 import { sourceControlContract } from '../..';
-import { GitRepositoryStore, invalidateAllProviderRepositories } from './git-repository-store';
+import { GitRepositoryStore } from './git-repository-store';
 
 const mocks = vi.hoisted(() => ({
   getDefaultBranch: vi.fn(),
   fetchRun: vi.fn(),
   resolveProvider: vi.fn(),
+  refreshPullRequestsRegistration: vi.fn(),
+  refreshRepository: vi.fn(),
+}));
+
+vi.mock('@core/features/projects/api/browser/client', () => ({
+  getProjectsWireClient: async () => ({
+    refreshPullRequestsRegistration: mocks.refreshPullRequestsRegistration,
+  }),
+}));
+
+vi.mock('@core/services/pull-requests/api', () => ({
+  getPullRequestsRuntimeClient: async () => ({
+    refreshRepository: mocks.refreshRepository,
+  }),
 }));
 
 let refsState: ReturnType<typeof cell<GitRefsState>>;
@@ -449,19 +463,38 @@ describe('GitRepositoryStore', () => {
       store.dispose();
     });
   });
-  it('invalidates providerRepositoryInfo across active stores when accounts change', () => {
+  it('refreshes main registration, reloads routing, and forces PR sync in refreshPullRequests', async () => {
+    const repositoryUrl = 'https://gitlab.example.com/acme/repo';
+    mocks.refreshPullRequestsRegistration.mockResolvedValueOnce(undefined);
+    mocks.resolveProvider.mockResolvedValueOnce(
+      ok({
+        provider: 'gitlab',
+        repositoryUrl,
+        host: 'gitlab.example.com',
+        owner: 'acme',
+        repo: 'repo',
+        capabilities: { pullRequests: true },
+      })
+    );
+    mocks.refreshRepository.mockResolvedValueOnce(ok());
+
     const store = new GitRepositoryStore(
       'project-1',
       settingsStore(null),
       projectHostAccess({ kind: 'ready', hostGeneration: 1 }).host
     );
-    const invalidateSpy = vi.spyOn(store.providerRepositoryInfo, 'invalidate');
-    invalidateAllProviderRepositories();
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
 
+    const result = await store.refreshPullRequests();
+    expect(result).toEqual(ok());
+    expect(mocks.refreshPullRequestsRegistration).toHaveBeenCalledExactlyOnceWith({
+      projectId: 'project-1',
+    });
+    expect(mocks.resolveProvider).toHaveBeenCalledOnce();
+    expect(mocks.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+      repositoryUrl,
+      policy: 'force',
+    });
     store.dispose();
-    invalidateAllProviderRepositories();
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
   });
 });
 
