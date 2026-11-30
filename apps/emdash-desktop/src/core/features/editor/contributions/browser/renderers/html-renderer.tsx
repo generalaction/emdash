@@ -1,13 +1,10 @@
-import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 import { HTML_EXTS } from '@core/features/editor/api/browser/renderers/fileKind';
 import { resolveWorkspaceResourcePath } from '@core/features/editor/api/browser/renderers/workspace-resource-path';
+import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import type { FileTabResource } from '@core/features/editor/api/browser/task-editor/stores/file-tab-resource';
-import { getFilesClient } from '@core/features/files/api/browser/client';
-import { readImageFile } from '@core/features/files/api/browser/file-content';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
-import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
 import { pointAtPreviewSource } from './preview-source-url';
 
@@ -145,7 +142,7 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
  * postMessage. Resources referenced multiple times (e.g. the same image used
  * in several places) are fetched only once per call.
  */
-async function processHtmlForPreview(
+export async function processHtmlForPreview(
   rawHtml: string,
   containingFilePath: string,
   workspacePath: string,
@@ -154,12 +151,13 @@ async function processHtmlForPreview(
   const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
   if (!doc.documentElement) return rawHtml;
 
+  const reader = createWorkspaceResourceReader(workspacePath, sshConnectionId);
   const textCache = new Map<string, Promise<string | null>>();
   const imageCache = new Map<string, Promise<string | null>>();
   const fetchText = (path: string) => {
     let p = textCache.get(path);
     if (!p) {
-      p = readWorkspaceText(path, sshConnectionId);
+      p = reader.readText(path);
       textCache.set(path, p);
     }
     return p;
@@ -167,7 +165,7 @@ async function processHtmlForPreview(
   const fetchImage = (path: string) => {
     let p = imageCache.get(path);
     if (!p) {
-      p = readWorkspaceImage(path, sshConnectionId);
+      p = reader.readImage(path);
       imageCache.set(path, p);
     }
     return p;
@@ -258,23 +256,4 @@ async function inlineCssUrls(
   return replacements.reduce((nextCss, replacement) => {
     return replacement ? nextCss.replace(replacement.from, replacement.to) : nextCss;
   }, css);
-}
-
-async function readWorkspaceText(
-  filePath: string,
-  sshConnectionId: string | undefined
-): Promise<string | null> {
-  const client = await getFilesClient();
-  const result = await client.fs.readText({
-    uri: encodeResourceUri(hostFileRefFromNativePath(filePath, sshConnectionId)),
-  });
-  return result.success ? result.data.content : null;
-}
-
-async function readWorkspaceImage(
-  filePath: string,
-  sshConnectionId: string | undefined
-): Promise<string | null> {
-  const result = await readImageFile(hostFileRefFromNativePath(filePath, sshConnectionId));
-  return result.success && !result.data.truncated ? result.data.dataUrl : null;
 }
