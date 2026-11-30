@@ -31,6 +31,8 @@ function createFs(initial: Record<string, unknown> = {}) {
 
 const hooks = buildAntigravityHookConfig();
 
+const HOOK_RUN_TIMEOUT_MS = process.platform === 'win32' ? 60_000 : 15_000;
+
 describe('Antigravity hooks', () => {
   it('registers global lifecycle hooks at the shared customization root', () => {
     expect(provider.capabilities.hooks).toEqual({
@@ -168,57 +170,62 @@ describe('Antigravity hooks', () => {
     });
   });
 
-  it('forwards authenticated stdin while returning a neutral hook decision', async () => {
-    const { fs, read } = createFs();
-    await hooks.writeHooks(fs);
-    const requests: { type: string | string[] | undefined; body: string }[] = [];
-    let responseStatus = 200;
-    const server = createServer((req, res) => {
-      let body = '';
-      req.on('data', (chunk) => {
-        body += chunk;
-      });
-      req.on('end', () => {
-        expect(req.headers['x-emdash-token']).toBe('test-token');
-        expect(req.headers['x-emdash-pty-id']).toBe('test-pty');
-        requests.push({ type: req.headers['x-emdash-event-type'], body });
-        res.statusCode = responseStatus;
-        res.end('{"decision":"continue"}');
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('Missing test server address');
-    try {
-      for (const [event, expected] of [
-        ['PreInvocation', {}],
-        ['Stop', { decision: 'stop' }],
-      ] as const) {
-        const command = read(hooksPath).emdash[event][0].command;
-        for (const status of [200, 503]) {
-          responseStatus = status;
-          const output = promisify(exec)(command, {
-            env: {
-              ...process.env,
-              EMDASH_HOOK_PORT: String(address.port),
-              EMDASH_HOOK_NONCE: 'test-token',
-              EMDASH_PTY_ID: 'test-pty',
-            },
-          });
-          output.child.stdin!.end('{"conversationId":"session","fullyIdle":true}');
-          expect(JSON.parse((await output).stdout)).toEqual(expected);
-        }
-        const outside = await promisify(exec)(command, {
-          env: { ...process.env, EMDASH_HOOK_PORT: '' },
+  it(
+    'forwards authenticated stdin while returning a neutral hook decision',
+    async () => {
+      const { fs, read } = createFs();
+      await hooks.writeHooks(fs);
+      const requests: { type: string | string[] | undefined; body: string }[] = [];
+      let responseStatus = 200;
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk) => {
+          body += chunk;
         });
-        expect(JSON.parse(outside.stdout)).toEqual(expected);
+        req.on('end', () => {
+          expect(req.headers['x-emdash-token']).toBe('test-token');
+          expect(req.headers['x-emdash-pty-id']).toBe('test-pty');
+          requests.push({ type: req.headers['x-emdash-event-type'], body });
+          res.statusCode = responseStatus;
+          res.end('{"decision":"continue"}');
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test server address');
+      try {
+        for (const [event, expected] of [
+          ['PreInvocation', {}],
+          ['Stop', { decision: 'stop' }],
+        ] as const) {
+          const command = read(hooksPath).emdash[event][0].command;
+          for (const status of [200, 503]) {
+            responseStatus = status;
+            const output = promisify(exec)(command, {
+              env: {
+                ...process.env,
+                EMDASH_HOOK_PORT: String(address.port),
+                EMDASH_HOOK_NONCE: 'test-token',
+                EMDASH_PTY_ID: 'test-pty',
+              },
+            });
+            output.child.stdin!.end('{"conversationId":"session","fullyIdle":true}');
+            expect(JSON.parse((await output).stdout)).toEqual(expected);
+          }
+          const outside = await promisify(exec)(command, {
+            env: { ...process.env, EMDASH_HOOK_PORT: '' },
+          });
+          expect(JSON.parse(outside.stdout)).toEqual(expected);
+        }
+        expect(requests.map((request) => request.type)).toEqual(['start', 'start', 'stop', 'stop']);
+        expect(
+          requests.every((request) => JSON.parse(request.body).conversationId === 'session')
+        ).toBe(true);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
       }
-      expect(requests.map((request) => request.type)).toEqual(['start', 'start', 'stop', 'stop']);
-      expect(
-        requests.every((request) => JSON.parse(request.body).conversationId === 'session')
-      ).toBe(true);
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-  }, 15_000);
+      // Each of the 12 hook runs spawns a cold powershell.exe on Windows (~0.9s each, ~10s total).
+    },
+    HOOK_RUN_TIMEOUT_MS
+  );
 });

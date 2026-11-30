@@ -45,6 +45,11 @@ export type DeviceFlowCompleteResult =
     }
   | { success: false; error: string; cancelled?: boolean };
 
+export type IntegrationAccountInventory = {
+  accounts: ProviderAccountsByProvider;
+  errors: Partial<Record<string, 'malformed-stored-connection'>>;
+};
+
 export type IntegrationConnectOptions = {
   accountId?: string;
   displayName?: string;
@@ -60,7 +65,7 @@ export const integrationsContract = defineContract({
   }),
   listAccounts: procedure({
     input: z.void(),
-    output: z.custom<ProviderAccountsByProvider>(),
+    output: z.custom<IntegrationAccountInventory>(),
   }),
   connect: procedure({
     input: z.object({
@@ -74,6 +79,10 @@ export const integrationsContract = defineContract({
   }),
   disconnect: procedure({
     input: z.object({ integrationId: z.string(), accountId: z.string().min(1) }),
+    output: z.custom<DisconnectResult>(),
+  }),
+  clearStoredConnection: procedure({
+    input: z.object({ integrationId: z.string() }),
     output: z.custom<DisconnectResult>(),
   }),
   /** Starts OAuth device sign-in for an integration with an `oauth-device` method. */

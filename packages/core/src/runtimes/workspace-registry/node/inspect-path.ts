@@ -3,7 +3,7 @@ import path from 'node:path';
 import { redactSecrets } from '@emdash/shared/logger';
 import type { EnvSource } from '#primitives/exec/api';
 import { isGitDiscoveryMiss } from '#primitives/git/api';
-import { createBoundExec, ExecError } from '#services/exec/api';
+import { createBoundExec, ExecError, type BoundExec } from '#services/exec/api';
 
 /** What the host found at a canonical directory path (kind is host-detected, ADR 0005). */
 export type PathInspection =
@@ -38,6 +38,7 @@ export async function inspectWorkspacePath(
   env: EnvSource = async () => process.env
 ): Promise<PathInspection> {
   let stdout: string;
+  let paths: [string, string, string] | null;
   try {
     const exec = createBoundExec({
       file: 'git',
@@ -67,6 +68,9 @@ export async function inspectWorkspacePath(
         timeoutMs: 10_000,
       }
     ));
+    paths =
+      parseRevParsePaths(stdout) ??
+      (hasEmbeddedNewline(stdout) ? await readRevParsePathsOnePerCall(exec) : null);
   } catch (error) {
     return {
       kind: 'inspect-failed',
@@ -80,10 +84,10 @@ export async function inspectWorkspacePath(
     };
   }
 
-  const [toplevelRaw, gitDirRaw, commonDirRaw] = stdout.split('\n');
-  if (!toplevelRaw || !gitDirRaw || !commonDirRaw) {
+  if (!paths) {
     return { kind: 'inspect-failed', message: `Unexpected git rev-parse output: ${stdout}` };
   }
+  const [toplevelRaw, gitDirRaw, commonDirRaw] = paths;
 
   const toplevel = await realpathSafe(path.resolve(canonicalPath, toplevelRaw));
   if (toplevel !== canonicalPath) {
@@ -101,6 +105,49 @@ export async function inspectWorkspacePath(
   // working directory is the parent of the common .git dir.
   const repositoryPath = await realpathSafe(path.dirname(commonDir));
   return { kind: 'worktree', repositoryPath, gitAdminName: path.basename(gitDir) };
+}
+
+/**
+ * Splits the output of `rev-parse --show-toplevel --git-dir --git-common-dir`, or
+ * null when it cannot be framed. Git terminates every value with a newline, so a
+ * well-formed output is exactly one non-empty line per value. Anything else may be a
+ * path containing a newline; {@link hasEmbeddedNewline} decides whether the values
+ * can still be recovered one call at a time.
+ */
+function parseRevParsePaths(stdout: string): [string, string, string] | null {
+  if (!stdout.endsWith('\n')) return null;
+  const values = stdout.slice(0, -1).split('\n');
+  if (values.length !== 3) return null;
+  if (values.some((value) => value.length === 0)) return null;
+  return [values[0]!, values[1]!, values[2]!];
+}
+
+/**
+ * True when a three-value rev-parse output holds more line breaks than values. Any
+ * other extra stdout line also lands here and costs three more spawns before the
+ * inspection fails.
+ */
+function hasEmbeddedNewline(stdout: string): boolean {
+  return stdout.endsWith('\n') && stdout.split('\n').length - 1 > 3;
+}
+
+/**
+ * Reads the same three values, one call each, for a repository path that contains a
+ * newline. Git appends exactly one newline to each value, so stripping one recovers
+ * the path. Null when an output cannot be framed that way either.
+ */
+async function readRevParsePathsOnePerCall(
+  exec: BoundExec
+): Promise<[string, string, string] | null> {
+  const values: string[] = [];
+  for (const option of ['--show-toplevel', '--git-dir', '--git-common-dir']) {
+    const { stdout } = await exec.exec(['rev-parse', option], { timeoutMs: 10_000 });
+    if (!stdout.endsWith('\n')) return null;
+    const value = stdout.slice(0, -1);
+    if (value.length === 0) return null;
+    values.push(value);
+  }
+  return [values[0]!, values[1]!, values[2]!];
 }
 
 function nonInteractiveEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

@@ -44,7 +44,7 @@ beforeEach(() => {
       };
     });
   queryClient.setQueryData(INTEGRATION_PROVIDERS_QUERY_KEY, providers);
-  queryClient.setQueryData(PROVIDER_ACCOUNTS_QUERY_KEY, {});
+  queryClient.setQueryData(PROVIDER_ACCOUNTS_QUERY_KEY, { accounts: {}, errors: {} });
   queryClient.setQueryData(ISSUE_CONNECTION_STATUS_QUERY_KEY, {});
   container = document.createElement('div');
   container.style.width = '940px';
@@ -88,3 +88,48 @@ it.each(['emlight', 'emdark'] as const)(
     await page.screenshot();
   }
 );
+
+it('isolates a malformed provider error to its own card while keeping healthy providers visible', async () => {
+  await page.viewport(1000, 900);
+  queryClient.setQueryData(PROVIDER_ACCOUNTS_QUERY_KEY, {
+    accounts: {
+      github: [
+        {
+          providerId: 'github',
+          accountId: 'github.com:1',
+          displayName: 'octocat',
+          isDefault: true,
+        },
+      ],
+    },
+    errors: {
+      gitlab: 'malformed-stored-connection',
+    },
+  });
+  flushSync(() =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme="emlight" onThemeChange={() => {}}>
+          <IntegrationsProvider>
+            <IntegrationsSettingsPage />
+          </IntegrationsProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    )
+  );
+
+  // No page-level failure hiding all providers; healthy GitHub and broken GitLab both render.
+  expect(container.textContent).not.toContain('Unable to load accounts');
+  await expect.element(page.getByRole('button', { name: /GitHub/ })).toBeVisible();
+  const gitlabCard = page.getByRole('button', { name: /GitLab/ });
+  await expect.element(gitlabCard).toBeVisible();
+  expect(container.querySelector('[aria-label="GitLab connection issue"]')).not.toBeNull();
+
+  // Opening GitLab shows the per-provider error plus Remove stored connection and Reconnect.
+  await gitlabCard.click();
+  await expect.element(page.getByText(/Stored connection data is malformed/)).toBeVisible();
+  await expect
+    .element(page.getByRole('button', { name: 'Remove stored connection' }))
+    .toBeVisible();
+  await expect.element(page.getByRole('button', { name: 'Reconnect GitLab' })).toBeVisible();
+});

@@ -502,8 +502,11 @@ export async function bootServices(
     legacyAccountImports
   );
   await migrateGitHubJsonCredentials(providerAccountRegistry);
-  const integrationAccountStore = new IntegrationAccountStore(providerAccountRegistry, (id) =>
-    legacyIntegrationAccounts.run(id)
+  const integrationAccountStore = new IntegrationAccountStore(
+    providerAccountRegistry,
+    (id) => legacyIntegrationAccounts.run(id),
+    Date.now,
+    (id) => legacyIntegrationAccounts.discard(id)
   );
   setIntegrationAccountStore(integrationAccountStore);
   const onIntegrationAccountsChanged = (providerId: string) => {

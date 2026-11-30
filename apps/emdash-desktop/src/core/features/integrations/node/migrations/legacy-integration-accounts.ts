@@ -21,6 +21,19 @@ const LEGACY_SECRET_KEYS = {
   trello: 'emdash-trello-credentials',
 } as const;
 
+const LEGACY_CONFIG_KEYS: Partial<Record<string, string>> = {
+  jira: 'jira:creds',
+  gitlab: 'gitlab:connection',
+  forgejo: 'forgejo:connection',
+  plane: 'plane:connection',
+};
+
+export class MalformedLegacyConnectionError extends Error {
+  constructor() {
+    super('Stored connection data is malformed.');
+  }
+}
+
 /** Released single-account integrations used this ID; existing project pins retain it. */
 export const DEFAULT_INTEGRATION_ACCOUNT_ID = 'default';
 
@@ -53,7 +66,7 @@ export class LegacyIntegrationAccountsMigration {
   ) {}
 
   async run(integrationId: string): Promise<void> {
-    if (!(integrationId in LEGACY_SECRET_KEYS)) return;
+    if (!Object.hasOwn(LEGACY_SECRET_KEYS, integrationId)) return;
     await this.imports.run(
       `integration-account-import:${integrationId}`,
       async (store) => {
@@ -72,14 +85,34 @@ export class LegacyIntegrationAccountsMigration {
     );
   }
 
-  private async readLegacyConfig(key: string): Promise<Record<string, unknown> | null> {
-    const row = this.db.select().from(kv).where(eq(kv.key, key)).get();
-    // Migration reads must distinguish absence from failed I/O / malformed data.
-    return row ? JSON.parse(row.value) : null;
+  /** Recheck the source so a stale recovery action cannot delete valid credentials. */
+  async discard(integrationId: string): Promise<boolean> {
+    if (!Object.hasOwn(LEGACY_CONFIG_KEYS, integrationId)) return false;
+    try {
+      this.readLegacyConfig(integrationId);
+      return false;
+    } catch (error) {
+      if (!(error instanceof MalformedLegacyConnectionError)) throw error;
+    }
+    await this.clearLegacyCredentials(integrationId);
+    return true;
   }
 
-  private async deleteLegacyConfig(key: string): Promise<void> {
-    this.db.delete(kv).where(eq(kv.key, key)).run();
+  private readLegacyConfig(integrationId: string): Record<string, unknown> | null {
+    const key = LEGACY_CONFIG_KEYS[integrationId];
+    if (!key) return null;
+    const row = this.db.select().from(kv).where(eq(kv.key, key)).get();
+    if (!row) return null;
+    let config: unknown;
+    try {
+      config = JSON.parse(row.value);
+    } catch {
+      throw new MalformedLegacyConnectionError();
+    }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new MalformedLegacyConnectionError();
+    }
+    return config as Record<string, unknown>;
   }
 
   private async readLegacyCredentials(
@@ -91,38 +124,30 @@ export class LegacyIntegrationAccountsMigration {
         return apiKey ? { apiKey } : null;
       }
       case 'jira': {
-        const [rawToken, creds] = await Promise.all([
-          this.secrets.getSecret(LEGACY_SECRET_KEYS.jira),
-          this.readLegacyConfig('jira:creds'),
-        ]);
+        const creds = this.readLegacyConfig(integrationId);
+        const rawToken = await this.secrets.getSecret(LEGACY_SECRET_KEYS.jira);
         const apiToken = readString(rawToken);
         const siteUrl = readString(creds?.siteUrl);
         const email = readString(creds?.email);
         return apiToken && siteUrl && email ? { siteUrl, email, apiToken } : null;
       }
       case 'gitlab': {
-        const [rawToken, connection] = await Promise.all([
-          this.secrets.getSecret(LEGACY_SECRET_KEYS.gitlab),
-          this.readLegacyConfig('gitlab:connection'),
-        ]);
+        const connection = this.readLegacyConfig(integrationId);
+        const rawToken = await this.secrets.getSecret(LEGACY_SECRET_KEYS.gitlab);
         const apiToken = readString(rawToken);
         const instanceUrl = readString(connection?.instanceUrl);
         return apiToken && instanceUrl ? { instanceUrl, apiToken } : null;
       }
       case 'forgejo': {
-        const [rawToken, connection] = await Promise.all([
-          this.secrets.getSecret(LEGACY_SECRET_KEYS.forgejo),
-          this.readLegacyConfig('forgejo:connection'),
-        ]);
+        const connection = this.readLegacyConfig(integrationId);
+        const rawToken = await this.secrets.getSecret(LEGACY_SECRET_KEYS.forgejo);
         const apiToken = readString(rawToken);
         const instanceUrl = readString(connection?.instanceUrl);
         return apiToken && instanceUrl ? { instanceUrl, apiToken } : null;
       }
       case 'plane': {
-        const [rawKey, connection] = await Promise.all([
-          this.secrets.getSecret(LEGACY_SECRET_KEYS.plane),
-          this.readLegacyConfig('plane:connection'),
-        ]);
+        const connection = this.readLegacyConfig(integrationId);
+        const rawKey = await this.secrets.getSecret(LEGACY_SECRET_KEYS.plane);
         const apiKey = readString(rawKey);
         const apiBaseUrl = readString(connection?.apiBaseUrl);
         const workspaceSlug = readString(connection?.workspaceSlug);
@@ -168,36 +193,12 @@ export class LegacyIntegrationAccountsMigration {
   }
 
   private async clearLegacyCredentials(integrationId: string): Promise<void> {
-    switch (integrationId) {
-      case 'jira':
-        await Promise.all([
-          this.secrets.deleteSecret(LEGACY_SECRET_KEYS.jira),
-          this.deleteLegacyConfig('jira:creds'),
-        ]);
-        return;
-      case 'gitlab':
-        await Promise.all([
-          this.secrets.deleteSecret(LEGACY_SECRET_KEYS.gitlab),
-          this.deleteLegacyConfig('gitlab:connection'),
-        ]);
-        return;
-      case 'forgejo':
-        await Promise.all([
-          this.secrets.deleteSecret(LEGACY_SECRET_KEYS.forgejo),
-          this.deleteLegacyConfig('forgejo:connection'),
-        ]);
-        return;
-      case 'plane':
-        await Promise.all([
-          this.secrets.deleteSecret(LEGACY_SECRET_KEYS.plane),
-          this.deleteLegacyConfig('plane:connection'),
-        ]);
-        return;
-      default: {
-        const key = LEGACY_SECRET_KEYS[integrationId as keyof typeof LEGACY_SECRET_KEYS];
-        if (key) await this.secrets.deleteSecret(key);
-      }
-    }
+    const secretKey = LEGACY_SECRET_KEYS[integrationId as keyof typeof LEGACY_SECRET_KEYS];
+    if (!secretKey) return;
+    // Keep the malformed config recoverable if deleting the secret fails.
+    await this.secrets.deleteSecret(secretKey);
+    const configKey = LEGACY_CONFIG_KEYS[integrationId];
+    if (configKey) this.db.delete(kv).where(eq(kv.key, configKey)).run();
   }
 }
 

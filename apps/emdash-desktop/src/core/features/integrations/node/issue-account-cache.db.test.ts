@@ -39,7 +39,9 @@ const wire = vi.hoisted(() => ({
   settings: vi.fn(),
 }));
 vi.mock('../api/browser/client', () => ({
-  getIntegrationsClient: async () => ({ listAccounts: wire.inventory }),
+  getIntegrationsClient: async () => ({
+    listAccounts: async () => ({ accounts: await wire.inventory(), errors: {} }),
+  }),
 }));
 vi.mock('@core/features/issues/api/browser/client', () => ({
   getIssuesClient: async () => ({ listIssues: wire.list, searchIssues: wire.search }),

@@ -147,9 +147,14 @@ function isObjectHash(value: string): boolean {
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value);
 }
 
+/**
+ * The tags in a `%D` decoration list. Git joins decorations with `, `, and a ref
+ * name can contain a comma but never a space, so splitting on `, ` keeps a tag
+ * such as `v1,2` whole where splitting on `,` would truncate it.
+ */
 export function parseDecoratedTags(decorations: string): string[] {
   return decorations
-    .split(',')
+    .split(', ')
     .map((decoration) => decoration.trim())
     .filter((decoration) => decoration.startsWith('tag: '))
     .map((decoration) => decoration.slice('tag: '.length).replace(/^refs\/tags\//, ''))

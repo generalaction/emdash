@@ -7,7 +7,7 @@ describe('workspaceServerRuntimePaths', () => {
     const paths = workspaceServerRuntimePaths('/tmp/emdash-test/workspace.sock');
 
     expect(paths.rootDirectory).toBe('/tmp/emdash-test');
-    expect(paths.stateDirectory).toBe('/tmp/emdash-test/state');
+    expect(paths.stateDirectory).toBe(join('/tmp/emdash-test', 'state'));
   });
 
   it('keeps the conventional run and state directories as siblings', () => {

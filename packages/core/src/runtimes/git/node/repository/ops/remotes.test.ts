@@ -1,5 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { BoundExec } from '#services/exec/api';
+import { createBoundExec, type BoundExec } from '#services/exec/api';
 import { computeRemotesState } from './remotes';
 
 function createRemoteExec(stdout: string): BoundExec {
@@ -68,6 +72,37 @@ describe('computeRemotesState', () => {
     });
   });
 
+  it('reports the fetch URL when a separate push URL is configured', async () => {
+    const exec = createRemoteExec(
+      [
+        'origin\thttps://example.com/fetch path (fetch)',
+        'origin\thttps://example.com/push path (push)',
+      ].join('\n')
+    );
+
+    await expect(computeRemotesState(exec)).resolves.toEqual({
+      remotes: [{ name: 'origin', url: 'https://example.com/fetch path' }],
+    });
+  });
+
+  it('keeps Windows and non-ASCII local remote paths whole', async () => {
+    const exec = createRemoteExec(
+      [
+        'win\tC:\\Users\\me\\my project\\café (fetch)',
+        'win\tC:\\Users\\me\\my project\\café (push)',
+        'fwd\tC:/Users/me/my project (fetch)',
+        'fwd\tC:/Users/me/my project (push)',
+      ].join('\n')
+    );
+
+    await expect(computeRemotesState(exec)).resolves.toEqual({
+      remotes: [
+        { name: 'win', url: 'C:\\Users\\me\\my project\\café' },
+        { name: 'fwd', url: 'C:/Users/me/my project' },
+      ],
+    });
+  });
+
   it('parses CRLF output', async () => {
     const exec = createRemoteExec(
       'origin\t/Users/me/my project (fetch)\r\norigin\t/Users/me/my project (push)\r\n'
@@ -103,4 +138,27 @@ describe('computeRemotesState', () => {
     expect(regexCalls).toBe(0);
     expect(state).toEqual({ remotes: [{ name: 'wide', url: `/${spaces}` }] });
   });
+});
+
+describe('computeRemotesState against a real repository', () => {
+  it('reports a local remote whose directory path contains spaces', async () => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'emdash-remotes-')));
+    try {
+      const repo = path.join(root, 'repo');
+      const remote = path.join(root, 'my project');
+      await fs.mkdir(repo);
+      await fs.mkdir(remote);
+      execFileSync('git', ['init', '--quiet'], { cwd: repo });
+      execFileSync('git', ['remote', 'add', 'upstream', remote], { cwd: repo });
+
+      const state = await computeRemotesState(createBoundExec({ file: 'git', cwd: repo }));
+
+      expect(state.remotes).toHaveLength(1);
+      expect(state.remotes[0]?.name).toBe('upstream');
+      // Git stores and prints the path verbatim, whatever separator was supplied.
+      expect(state.remotes[0]?.url.replaceAll('\\', '/')).toBe(remote.replaceAll('\\', '/'));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

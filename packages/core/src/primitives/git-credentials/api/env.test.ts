@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
@@ -25,24 +25,40 @@ const helperSpec: GitCredentialsSessionSpec = {
 };
 
 function gitConfigPairs(env: Record<string, string>): [string, string][] {
-  const output = execFileSync('git', ['config', '--null', '--list'], {
-    cwd: tmpdir(),
-    env: {
-      ...env,
-      PATH: process.env.PATH,
-      SystemRoot: process.env.SystemRoot,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: devNull,
-    },
-    encoding: 'utf8',
-  });
-  return output
-    .split('\0')
-    .filter(Boolean)
-    .map((entry) => {
-      const separator = entry.indexOf('\n');
-      return [entry.slice(0, separator), entry.slice(separator + 1)];
+  const home = mkdtempSync(join(tmpdir(), 'emdash-gitconfig-'));
+  try {
+    const output = execFileSync('git', ['config', '--null', '--list'], {
+      cwd: tmpdir(),
+      env: {
+        ...env,
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: isolatedGlobalConfig(home),
+      },
+      encoding: 'utf8',
     });
+    return output
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => {
+        const separator = entry.indexOf('\n');
+        return [entry.slice(0, separator), entry.slice(separator + 1)];
+      });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Global config for a Git that must not see the developer's own: an empty file
+ * in `dir`. `os.devNull` cannot stand in for it on Windows, where Git for
+ * Windows rejects the `\\.\nul` form ("fatal: unable to access '\\.\nul'").
+ */
+function isolatedGlobalConfig(dir: string): string {
+  const file = join(dir, 'gitconfig');
+  writeFileSync(file, '');
+  return file;
 }
 
 /**
@@ -141,7 +157,7 @@ async function runGitCredential(
             HOME: home,
             CURL_HOME: home,
             GIT_CONFIG_NOSYSTEM: '1',
-            GIT_CONFIG_GLOBAL: devNull,
+            GIT_CONFIG_GLOBAL: isolatedGlobalConfig(home),
             GIT_TERMINAL_PROMPT: '0',
             ...helperEnv,
             ...options.env,

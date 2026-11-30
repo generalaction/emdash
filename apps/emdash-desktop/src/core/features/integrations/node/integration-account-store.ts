@@ -61,7 +61,8 @@ export class IntegrationAccountStore implements IntegrationAccountReader {
   constructor(
     private readonly accounts: ProviderAccountStore,
     readonly prepare: (providerId: string) => Promise<void> = async () => {},
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    readonly clearBroken: (providerId: string) => Promise<boolean> = async () => false
   ) {}
 
   /**
