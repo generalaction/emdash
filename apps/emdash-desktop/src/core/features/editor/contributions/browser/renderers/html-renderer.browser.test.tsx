@@ -1,0 +1,214 @@
+import { decodeResourceUri, formatAbsolute } from '@emdash/core/primitives/path/api';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import {
+  HTML_PREVIEW_DEBOUNCE_MS,
+  HtmlContentRenderer,
+  MAX_HTML_PREVIEW_RESOURCE_BYTES,
+} from './html-renderer';
+
+const { realPath, readText, readImageFile } = vi.hoisted(() => ({
+  realPath: vi.fn(),
+  readText: vi.fn(),
+  readImageFile: vi.fn(),
+}));
+
+vi.mock('@core/features/files/api/browser/client', () => ({
+  getFilesClient: async () => ({ fs: { realPath, readText } }),
+}));
+
+vi.mock('@core/features/files/api/browser/file-content', () => ({ readImageFile }));
+
+vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
+  useWorkspace: () => ({ path: '/workspace', sshConnectionId: 'test-host' }),
+}));
+
+vi.mock('@core/primitives/workbench-shell/browser/tabs/pane-context', () => ({
+  usePaneContext: () => ({ pane: { open: vi.fn() } }),
+}));
+
+function nativePathFromUri(uri: string): string {
+  const decoded = decodeResourceUri(uri as never);
+  if (!decoded.success) throw new Error(decoded.error.message);
+  return formatAbsolute(decoded.data.path);
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  realPath.mockImplementation(async ({ uri }: { uri: string }) => {
+    const decoded = decodeResourceUri(uri as never);
+    if (!decoded.success) return { success: false };
+    return { success: true, data: { path: decoded.data.path } };
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+it('runs scripts up to 2 MiB, warns only for oversized resources in DOM order, and blocks fallback', async () => {
+  const source = `/*${'x'.repeat(300 * 1024)}*/\nwindow.largeScriptLoaded = true;`;
+  const firstOversizedGate = deferred<void>();
+  let secondOversizedDone = false;
+
+  readText.mockImplementation(async ({ uri }: { uri: string }) => {
+    const raw = nativePathFromUri(uri);
+    if (raw.endsWith('missing.css')) throw new Error('Read failed');
+    if (raw.endsWith('vendor.js')) {
+      return {
+        success: true,
+        data: { content: source, truncated: false, totalSize: source.length },
+      };
+    }
+    if (raw.endsWith('first-oversized.css')) {
+      await firstOversizedGate.promise;
+      return {
+        success: true,
+        data: { content: '', truncated: true, totalSize: MAX_HTML_PREVIEW_RESOURCE_BYTES + 1 },
+      };
+    }
+    secondOversizedDone = true;
+    firstOversizedGate.resolve();
+    return {
+      success: true,
+      data: { content: '', truncated: true, totalSize: MAX_HTML_PREVIEW_RESOURCE_BYTES + 2 },
+    };
+  });
+  readImageFile.mockRejectedValue(new Error('Image read failed'));
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const messages: unknown[] = [];
+  const onMessage = (event: MessageEvent) => {
+    if (event.source === host.querySelector('iframe')?.contentWindow) messages.push(event.data);
+  };
+  window.addEventListener('message', onMessage);
+
+  try {
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html>
+            <link rel="stylesheet" href="missing.css">
+            <link rel="stylesheet" href="first-oversized.css">
+            <img src="missing.png" alt="">
+            <script src="vendor.js"></script>
+            <script src="second-oversized.js">window.fallbackRan = true;</script>
+            <script>
+              parent.postMessage({loaded: window.largeScriptLoaded, fallback: Boolean(window.fallbackRan)}, '*');
+            </script>`}
+        />
+      );
+    });
+
+    await expect.element(page.getByRole('alert')).toHaveTextContent('first-oversized.css');
+    expect(secondOversizedDone).toBe(true);
+    const items = Array.from(host.querySelectorAll('[role="alert"] li')).map(
+      (el) => el.textContent ?? ''
+    );
+    expect(items).toEqual([
+      expect.stringContaining('Skipped “first-oversized.css” because it exceeds the 2 MiB limit'),
+      expect.stringContaining('Skipped “second-oversized.js” because it exceeds the 2 MiB limit'),
+    ]);
+    expect(items[0]).toContain('Updates on the next HTML change.');
+    await expect.poll(() => messages).toContainEqual({ loaded: true, fallback: false });
+    expect(readText).toHaveBeenCalledWith(
+      {
+        uri: expect.stringContaining('vendor.js'),
+        options: { maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES },
+      },
+      { signal: expect.any(AbortSignal) }
+    );
+  } finally {
+    window.removeEventListener('message', onMessage);
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it('debounces rapid HTML edits and aborts superseded reads on edit and unmount', async () => {
+  vi.useFakeTimers();
+  const signals: AbortSignal[] = [];
+  const pendingReads: Array<
+    ReturnType<
+      typeof deferred<{
+        success: true;
+        data: { content: string; truncated: boolean; totalSize: number };
+      }>
+    >
+  > = [];
+
+  readText.mockImplementation((_input: unknown, opts?: { signal?: AbortSignal }) => {
+    if (opts?.signal) signals.push(opts.signal);
+    const gate = deferred<{
+      success: true;
+      data: { content: string; truncated: boolean; totalSize: number };
+    }>();
+    pendingReads.push(gate);
+    return gate.promise;
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  try {
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html><script src="app.js"></script><p>v1</p>`}
+        />
+      );
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Rapid edits abort the in-flight v1 read and debounce v2/v3 into a single read.
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html><script src="app.js"></script><p>v2</p>`}
+        />
+      );
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html><script src="app.js"></script><p>v3</p>`}
+        />
+      );
+    });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HTML_PREVIEW_DEBOUNCE_MS);
+    });
+    expect(signals).toHaveLength(2);
+    expect(signals[1]?.aborted).toBe(false);
+
+    // Unmounting aborts the in-flight v3 read.
+    await act(async () => {
+      root.unmount();
+    });
+    expect(signals[1]?.aborted).toBe(true);
+  } finally {
+    for (const gate of pendingReads) {
+      gate.resolve({ success: true, data: { content: '', truncated: false, totalSize: 0 } });
+    }
+    host.remove();
+  }
+});
