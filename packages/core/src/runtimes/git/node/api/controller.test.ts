@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -549,6 +549,121 @@ describe('createGitController', () => {
       await runtime.dispose();
       await rm(repo, { recursive: true, force: true });
       await rm(remote, { recursive: true, force: true });
+    }
+  });
+
+  it('settles a revert so the status is clean when revert resolves', async () => {
+    const repo = await makeRepo();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher() });
+    const { client: git, dispose } = makeClient(runtime);
+    const checkout = checkoutSelector(repo);
+    const status = git.checkout.model.state(checkout, 'status');
+
+    try {
+      await status.snapshot();
+      await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
+
+      const reverted = await git.checkout.model.mutate('revert', {
+        key: checkout,
+        input: { paths: [gitPath('tracked.txt')] },
+      });
+      expect(unwrap(reverted).cursors).toContainEqual(
+        expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
+      );
+      const after = await status.snapshot();
+      expect(after.data.kind).toBe('ok');
+      if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
+      expect(after.data.entries[gitPath('tracked.txt')]).toBeUndefined();
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
+    } finally {
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('settles a revertAll so the status is clean when revertAll resolves', async () => {
+    const repo = await makeRepo();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher() });
+    const { client: git, dispose } = makeClient(runtime);
+    const checkout = checkoutSelector(repo);
+    const status = git.checkout.model.state(checkout, 'status');
+
+    try {
+      await status.snapshot();
+      await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
+      await writeFile(path.join(repo, 'untracked.txt'), 'untracked\n', 'utf8');
+
+      const reverted = await git.checkout.model.mutate('revertAll', {
+        key: checkout,
+        input: {},
+      });
+      expect(unwrap(reverted).cursors).toContainEqual(
+        expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
+      );
+      const after = await status.snapshot();
+      expect(after.data.kind).toBe('ok');
+      if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
+      expect(after.data.entries[gitPath('tracked.txt')]).toBeUndefined();
+      expect(after.data.entries[gitPath('untracked.txt')]).toBeUndefined();
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
+      await expect(readFile(path.join(repo, 'untracked.txt'), 'utf8')).rejects.toThrow();
+    } finally {
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('settles a commit so status and head reflect it when commit resolves', async () => {
+    const repo = await makeRepo();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher() });
+    const { client: git, dispose } = makeClient(runtime);
+    const checkout = checkoutSelector(repo);
+    const status = git.checkout.model.state(checkout, 'status');
+    const head = git.checkout.model.state(checkout, 'head');
+
+    try {
+      const before = await head.snapshot();
+      await status.snapshot();
+      await writeFile(path.join(repo, 'tracked.txt'), 'committed\n', 'utf8');
+      unwrap(
+        await git.checkout.model.mutate('stage', {
+          key: checkout,
+          input: { paths: [gitPath('tracked.txt')] },
+        })
+      );
+
+      const committed = unwrap(
+        await git.checkout.model.mutate('commit', {
+          key: checkout,
+          input: { message: 'second' },
+        })
+      );
+      expect(committed.cursors).toContainEqual(
+        expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
+      );
+      expect(committed.cursors).toContainEqual(
+        expect.objectContaining({ model: gitContract.checkout.model.states.head.id })
+      );
+
+      const afterHead = await head.snapshot();
+      expect(afterHead.data).toMatchObject({
+        kind: 'branch',
+        ref: 'refs/heads/main',
+        oid: committed.data.hash,
+      });
+      expect(afterHead.data).not.toEqual(before.data);
+      const afterStatus = await status.snapshot();
+      expect(afterStatus.data.kind).toBe('ok');
+      if (afterStatus.data.kind !== 'ok') {
+        throw new Error(`Expected ok status, got ${afterStatus.data.kind}`);
+      }
+      expect(afterStatus.data.entries[gitPath('tracked.txt')]).toBeUndefined();
+    } finally {
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
     }
   });
 

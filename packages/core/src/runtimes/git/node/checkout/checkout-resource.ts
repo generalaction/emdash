@@ -173,13 +173,13 @@ export class CheckoutResource {
 
   async revert(context: CheckoutMutationContext<'revert'>) {
     const result = await this.execute(() => this.commands.revert(context.input.paths));
-    if (result.success) this.contentChanged();
+    if (result.success) await this.settleContentChange(context);
     return result;
   }
 
-  async revertAll(_context: CheckoutMutationContext<'revertAll'>) {
+  async revertAll(context: CheckoutMutationContext<'revertAll'>) {
     const result = await this.execute(() => this.commands.revertAll());
-    if (result.success) this.contentChanged();
+    if (result.success) await this.settleContentChange(context);
     return result;
   }
 
@@ -187,7 +187,8 @@ export class CheckoutResource {
     const result = await this.execute(() =>
       this.commands.commit(context.input.message, context.input.options)
     );
-    this.historyChanged(result.success);
+    if (result.success) await this.settleHistoryChange(context);
+    else this.historyChanged();
     return result;
   }
 
@@ -254,15 +255,27 @@ export class CheckoutResource {
     this.fileContents.invalidate(paths, 'index');
   }
 
-  private contentChanged(): void {
-    this.invalidate('status');
+  /** Resolves once the status read after the mutation has been published. */
+  private async settleContentChange(
+    context: CheckoutMutationContext<'revert' | 'revertAll'>
+  ): Promise<void> {
+    await context.observed('status', this.refresh('status', context.mutationId));
   }
 
-  private historyChanged(success: boolean): void {
+  /** Resolves once the status and head read after the mutation have been published. */
+  private async settleHistoryChange(context: CheckoutMutationContext<'commit'>): Promise<void> {
+    this.fileContents.invalidate('all', 'history');
+    this.repository.invalidate('refs');
+    await Promise.all([
+      context.observed('status', this.refresh('status', context.mutationId)),
+      context.observed('head', this.refresh('head', context.mutationId)),
+    ]);
+  }
+
+  private historyChanged(): void {
     this.invalidate('status');
     this.invalidate('head');
     this.fileContents.invalidate('all', 'history');
-    if (success) this.repository.invalidate('refs');
   }
 
   private syncChanged(): void {
