@@ -15,26 +15,41 @@ import { createFilesProcedures } from './procedures';
  * File reads queue behind a fixed number of slots, in order, and a queued read is dropped
  * when its request is cancelled or its client goes away (#3442: 37,000 files open at once).
  *
- * Every read that gets a slot parks at a gate the test opens, so what runs when is decided
- * by the test alone, never by how many turns a read takes.
+ * Every read that gets a slot parks at a gate the test opens, and the test waits on promises
+ * that settle when a read reaches the queue or gets a slot. What runs when is decided by the
+ * test alone, never by how many event-loop turns a read's file I/O takes.
  */
 describe('files read queue', () => {
   let root: string;
   let runtime: FilesRuntime;
+  /** One gate per read that got a slot, in the order the slots were granted. */
   let gates: Deferred<void>[];
+  /** Settles when the nth read reaches the read limiter. */
+  let queued: Arrivals;
+  /** Settles when the nth read gets a slot. */
+  let slotted: Arrivals;
+  /** The limiter's promise for the nth read: rejects without running if it is dropped. */
+  let runs: Promise<unknown>[];
+  let signals: AbortSignal[];
+  let events: string[];
   let active: number;
   let maxActive: number;
   let pending: Promise<unknown>[];
-  let signals: AbortSignal[];
+  let releasing: boolean;
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-read-queue-')));
     for (const name of ['a', 'b', 'c']) await writeFile(path.join(root, `${name}.txt`), name);
     gates = [];
+    queued = arrivals();
+    slotted = arrivals();
+    runs = [];
+    signals = [];
+    events = [];
     active = 0;
     maxActive = 0;
     pending = [];
-    signals = [];
+    releasing = false;
     const slots = createConcurrencyLimiter(2);
     runtime = new FilesRuntime({
       watcher: noopWatcher(),
@@ -42,11 +57,15 @@ describe('files read queue', () => {
       readLimiter: {
         run: (signal, operation) => {
           signals.push(signal);
-          return slots.run(signal, async () => {
+          const run = slots.run(signal, async () => {
             active += 1;
             maxActive = Math.max(maxActive, active);
             const gate = deferred<void>();
+            // A read that gets a slot during teardown must not park.
+            if (releasing) gate.resolve();
+            events.push(`slot ${gates.length}`);
             gates.push(gate);
+            slotted.arrive();
             try {
               await gate.promise;
               return await operation();
@@ -54,18 +73,20 @@ describe('files read queue', () => {
               active -= 1;
             }
           });
+          runs.push(run);
+          track(run);
+          queued.arrive();
+          return run;
         },
       },
     });
   });
 
   afterEach(async () => {
-    // Open every gate and settle every read before the runtime goes away.
-    for (let index = 0; index < 10; index += 1) {
-      gates.forEach((gate) => gate.resolve());
-      await Promise.allSettled(pending);
-      await turns();
-    }
+    // Open every gate, including any a read gets from here on, then settle every read.
+    releasing = true;
+    gates.forEach((gate) => gate.resolve());
+    await Promise.allSettled(pending);
     await runtime.dispose();
     await rm(root, { recursive: true, force: true });
   });
@@ -75,58 +96,71 @@ describe('files read queue', () => {
     pending.push(promise.catch(() => {}));
     return promise;
   };
+  const open = (index: number) => {
+    events.push(`open ${index}`);
+    gates[index]!.resolve();
+  };
 
   it('runs at most the slot count at once and serves the rest in order', async () => {
     const reads = ['a', 'b', 'c'].map((name) => track(runtime.fs.readText(file(name))));
-    await until(() => gates.length === 2);
-    // Both slots are held until a gate opens, so the third read cannot have started.
-    await turns();
+    await slotted.nth(1);
+    await queued.nth(2);
+    // Both slots are held until a gate opens, so the queued third read cannot have started.
     expect(gates).toHaveLength(2);
 
-    gates[0]!.resolve();
+    open(0);
     await expect(reads[0]).resolves.toMatchObject(ok({ content: 'a' }));
-    await until(() => gates.length === 3);
-    gates[1]!.resolve();
-    gates[2]!.resolve();
+    await slotted.nth(2);
+    open(1);
+    open(2);
 
     await expect(Promise.all(reads)).resolves.toMatchObject([
       ok({ content: 'a' }),
       ok({ content: 'b' }),
       ok({ content: 'c' }),
     ]);
+    // The third read got its slot only after the first one's opened.
+    expect(events).toEqual(['slot 0', 'slot 1', 'open 0', 'slot 2', 'open 1', 'open 2']);
     expect(maxActive).toBe(2);
   });
 
   it('queues contentEtag behind the same slots as reads', async () => {
     const reads = ['a', 'b'].map((name) => track(runtime.fs.readText(file(name))));
-    await until(() => gates.length === 2);
+    await slotted.nth(1);
     const version = track(runtime.fs.contentEtag(file('c')));
-    await turns();
+    // contentEtag goes through the read limiter, and with both slots held it waits there.
+    expect(signals).toHaveLength(3);
     expect(gates).toHaveLength(2);
 
-    gates[0]!.resolve();
-    await until(() => gates.length === 3);
-    gates.forEach((gate) => gate.resolve());
+    // Freeing a slot runs the queued contentEtag.
+    open(0);
+    await slotted.nth(2);
+    expect(events).toEqual(['slot 0', 'slot 1', 'open 0', 'slot 2']);
+    open(1);
+    open(2);
     await expect(version).resolves.toMatchObject(ok({ totalSize: 1 }));
-    await Promise.all(reads);
+    await expect(Promise.all(reads)).resolves.toHaveLength(2);
   });
 
   it('drops a queued read when its request is cancelled', async () => {
     const wire = createTestWire(filesContract, createFilesProcedures(runtime) as never);
     try {
       const holding = ['a', 'b'].map((name) => track(wire.client.fs.readText(file(name))));
-      await until(() => gates.length === 2);
+      await slotted.nth(1);
       const abort = new AbortController();
       const cancelled = track(wire.client.fs.readText(file('c'), { signal: abort.signal }));
-      await until(() => signals.length === 3);
+      await queued.nth(2);
       abort.abort();
       await expect(cancelled).rejects.toMatchObject({ code: 'CANCELLED' });
-      // The host has dropped the queued read before any slot frees up.
-      await until(() => signals[2]!.aborted);
+      // The host has dropped the queued read before any slot frees up: its wait for a
+      // slot rejected without running the read.
+      await expect(runs[2]).rejects.toThrow();
+      expect(signals[2]!.aborted).toBe(true);
+      expect(gates).toHaveLength(2);
 
-      gates.forEach((gate) => gate.resolve());
+      open(0);
+      open(1);
       await expect(Promise.all(holding)).resolves.toHaveLength(2);
-      await turns();
       // The cancelled read never got a slot, so it never opened its file.
       expect(gates).toHaveLength(2);
     } finally {
@@ -136,19 +170,24 @@ describe('files read queue', () => {
 
   it('drops queued reads when the client goes away', async () => {
     const wire = createTestWire(filesContract, createFilesProcedures(runtime) as never);
-    const reads = ['a', 'b', 'c'].map((name) => track(wire.client.fs.readText(file(name))));
-    await until(() => gates.length === 2);
+    try {
+      const reads = ['a', 'b', 'c'].map((name) => track(wire.client.fs.readText(file(name))));
+      await slotted.nth(1);
+      await queued.nth(2);
 
-    await until(() => signals.length === 3);
-    wire.pair.disconnect();
-    await Promise.allSettled(reads);
-    await until(() => signals[2]!.aborted);
-    gates.forEach((gate) => gate.resolve());
-    await turns();
-
-    // The third read was still queued when the client went away: it never started.
-    expect(gates).toHaveLength(2);
-    await wire.dispose();
+      wire.pair.disconnect();
+      await Promise.allSettled(reads);
+      // The third read was still queued when the client went away: it is dropped without
+      // ever getting a slot.
+      await expect(runs[2]).rejects.toThrow();
+      expect(signals[2]!.aborted).toBe(true);
+      open(0);
+      open(1);
+      await Promise.allSettled(runs);
+      expect(gates).toHaveLength(2);
+    } finally {
+      await wire.dispose();
+    }
   });
 });
 
@@ -162,16 +201,20 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-async function turns(count = 20): Promise<void> {
-  for (let index = 0; index < count; index += 1) {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
+/** Counts arrivals; `nth(n)` settles once the nth (0-based) arrival has happened. */
+type Arrivals = { arrive(): void; nth(index: number): Promise<void> };
 
-/** Waits for a condition the test has already made inevitable; fails if it never holds. */
-async function until(predicate: () => boolean): Promise<void> {
-  for (let index = 0; index < 1000 && !predicate(); index += 1) await turns(1);
-  expect(predicate()).toBe(true);
+function arrivals(): Arrivals {
+  const waiters: Deferred<void>[] = [];
+  let count = 0;
+  const at = (index: number) => (waiters[index] ??= deferred<void>());
+  return {
+    arrive: () => {
+      at(count).resolve();
+      count += 1;
+    },
+    nth: (index) => at(index).promise,
+  };
 }
 
 function noopWatcher(): IWatchService {
