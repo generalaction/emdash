@@ -333,6 +333,17 @@ export class LiveFollower<T> {
    * promise. Failures flow through the resync failure policy, so no caller
    * can leak an unhandled rejection from this path.
    */
+  /**
+   * The owner's own first snapshot failed, timed out or was cancelled. Leaves the follower needing
+   * a resync, so the next update starts one; one starts at once if updates are already held.
+   * Nothing to do once seeded, while a resync runs (it seeds), or after dispose.
+   */
+  seedFailed(): void {
+    if (this.disposed || this.isReady() || this.running) return;
+    this.needsResync = true;
+    if (this.heldDuringResync.length > 0) this.kick();
+  }
+
   invalidate(): void {
     if (this.disposed) return;
     // While a loop runs, this re-arm is honoured before the loop can end or wait: a refetch in

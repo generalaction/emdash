@@ -100,6 +100,11 @@ export class LiveJobClient<P, R, E> {
   }
 
   /** Triggers a resync without exposing a promise; failures follow the policy. */
+  /** The owner's first snapshot failed; see `LiveFollower.seedFailed`. */
+  seedFailed(): void {
+    this.model.seedFailed();
+  }
+
   invalidate(): void {
     this.model.invalidate();
   }

@@ -48,7 +48,12 @@ export class ReplicaLog implements LiveSource {
       instrumentation: options.instrumentation,
       topic: handle.topic,
     });
-    this.ready = handle.snapshot().then((snapshot) => this.client.seed(snapshot));
+    const firstSnapshot = handle.snapshot();
+    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    void firstSnapshot.catch(() => {
+      if (!this.disposed) this.client.seedFailed();
+    });
+    this.ready = firstSnapshot.then((snapshot) => this.client.seed(snapshot));
     this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
     });

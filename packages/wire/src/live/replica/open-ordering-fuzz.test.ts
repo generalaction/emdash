@@ -19,7 +19,8 @@ import { ReplicaState } from './state';
 //     chunk published between a hop serving the snapshot and subscribing is a lost frame: that
 //     window is the known limit of #3498, and it heals through this resync;
 // (ii) a viewer that saw an injected drop, reorder or reseed resyncs at least once;
-// (iii) at quiescence every viewer equals its source.
+// (iii) at quiescence every viewer equals its source, including viewers whose own first snapshot
+//      request failed (another injected fault): the resync that heals them is justified.
 // No clock is involved: delivery is stepped by the test, and only microtasks run in between.
 
 type Kind = 'state' | 'log';
@@ -108,6 +109,8 @@ type Viewer = {
   /** A fault reached this viewer while it was open: (ii) applies, not (i). */
   faulted: boolean;
   closed: boolean;
+  /** Its own first snapshot request failed (injected): it is never seeded by its owner. */
+  firstSnapshotFailed: boolean;
 };
 
 type Fault = 'drop' | 'reorder' | 'reseed';
@@ -121,6 +124,9 @@ const stats = {
   delivered: 0,
   /** Resyncs from a frame lost without an injected fault: the attach window was explored. */
   windowLosses: 0,
+  /** Viewers whose first snapshot request failed, and those of them that ended equal to the source. */
+  firstSnapshotFailures: 0,
+  convergedAfterFailedSnapshot: 0,
 };
 
 async function runSeed(seed: number): Promise<string[]> {
@@ -181,8 +187,10 @@ async function runSeed(seed: number): Promise<string[]> {
       replica: undefined as never,
       resyncs: 0,
       faulted: false,
+      firstSnapshotFailed: rng() < 0.1,
       closed: false,
     };
+    let snapshotsRequested = 0;
     const instrumentation: WireInstrumentation = {
       resync: (event) => {
         viewer.resyncs += 1;
@@ -199,7 +207,12 @@ async function runSeed(seed: number): Promise<string[]> {
     };
     const handle = {
       topic,
-      snapshot: () => connection.snapshot(topic),
+      snapshot: () => {
+        const request = connection.snapshot(topic);
+        if (!viewer.firstSnapshotFailed || snapshotsRequested++ > 0) return request;
+        // Sent, but its answer is lost, as after a timeout.
+        return request.then(() => Promise.reject(new Error('first snapshot failed')));
+      },
       attach: (push: (update: LiveUpdate) => void, options: never) =>
         connection.attach(
           topic,
@@ -226,8 +239,12 @@ async function runSeed(seed: number): Promise<string[]> {
     viewer: Viewer,
     reason: string,
     details: Record<string, unknown>
-  ): 'lost' | 'reseed' | undefined => {
+  ): 'lost' | 'reseed' | 'snapshot-failed' | undefined => {
     if (reason === 'generation') return reseeded[viewer.kind] ? 'reseed' : undefined;
+    // Never seeded by its owner: the first update resyncs it, as intended.
+    if (viewer.firstSnapshotFailed && details['reason'] === 'update-before-seed') {
+      return 'snapshot-failed';
+    }
     if (reason !== 'sequence-gap' || typeof details['expected'] !== 'number') return undefined;
     // The update that left the gap, and the one the follower expected in its generation.
     const trigger = [...viewer.received]
@@ -330,16 +347,27 @@ async function runSeed(seed: number): Promise<string[]> {
   for (const viewer of live()) {
     const name = `seed ${seed} ${viewer.kind} viewer${viaPassthrough ? ' (passthrough)' : ''}`;
     if (viewer.faulted && viewer.resyncs > 0) stats.faultResyncs += 1;
+    if (viewer.firstSnapshotFailed) stats.firstSnapshotFailures += 1;
     if (viewer.faulted && viewer.resyncs === 0) {
       failures.push(`${name}: a fault reached it but it never resynced`);
     }
-    if (viewer.kind === 'state') {
-      const replica = viewer.replica as ReplicaState<StateValue>;
-      if (JSON.stringify(replica.current()) !== JSON.stringify(state.snapshot().data)) {
-        failures.push(`${name}: ${JSON.stringify(replica.current())} != source`);
-      }
-    } else if ((viewer.replica as ReplicaLog).text() !== log.snapshot().data.text) {
-      failures.push(`${name}: log text differs from source`);
+    let current: string;
+    try {
+      current =
+        viewer.kind === 'state'
+          ? JSON.stringify((viewer.replica as ReplicaState<StateValue>).current())
+          : (viewer.replica as ReplicaLog).text();
+    } catch {
+      current = '<never seeded>';
+    }
+    const source =
+      viewer.kind === 'state' ? JSON.stringify(state.snapshot().data) : log.snapshot().data.text;
+    if (current !== source) {
+      failures.push(
+        `${name}${viewer.firstSnapshotFailed ? ' (first snapshot failed)' : ''}: ${current} != source`
+      );
+    } else if (viewer.firstSnapshotFailed) {
+      stats.convergedAfterFailedSnapshot += 1;
     }
   }
   for (const viewer of live()) await viewer.replica.dispose();
@@ -363,5 +391,7 @@ describe('seeded open/attach/snapshot/update/detach interleavings (#3498)', () =
     expect(stats.delivered).toBeGreaterThan(100_000);
     // Frames lost in a hop's attach window (between serving the snapshot and subscribing).
     expect(stats.windowLosses).toBeGreaterThan(200);
+    expect(stats.firstSnapshotFailures).toBeGreaterThan(400);
+    expect(stats.convergedAfterFailedSnapshot).toBe(stats.firstSnapshotFailures);
   }, 300_000);
 });

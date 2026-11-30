@@ -71,7 +71,9 @@ state, mutation settling, ref counting, or a downstream `LiveSource`; see
 The package also has low-level protocol followers internally. They consume
 snapshots and ordered updates. Every owner is expected to seed a follower once after attaching:
 updates that arrive before that first `seed()` are held (bounded) and replayed on it, and those
-the snapshot already covers are skipped. Followers resync when:
+the snapshot already covers are skipped. If a replica's own first snapshot fails, times out or is
+cancelled, its follower needs a resync instead: the next update starts it, or it starts at once
+when updates are already held. Followers resync when:
 
 - more updates arrive before `seed()` than the hold bound allows (reported as
   `update-before-seed`), or an update arrives after a resync gave up before any seed.

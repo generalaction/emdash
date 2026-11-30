@@ -79,7 +79,12 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
       topic: handle.topic,
     });
     this.result = this.client.result;
-    this.ready = handle.snapshot().then((snapshot) => {
+    const firstSnapshot = handle.snapshot();
+    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    void firstSnapshot.catch(() => {
+      if (!this.disposed) this.client.seedFailed();
+    });
+    this.ready = firstSnapshot.then((snapshot) => {
       const data = clonePlainData(snapshot.data) as ReplicaJobState<Def>;
       this.store.reset(data);
       this.seeding = true;
