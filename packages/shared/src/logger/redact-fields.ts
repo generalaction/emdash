@@ -1,6 +1,6 @@
 import { REDACTED, isSecret } from '../secret';
 import { normalizePaths, prepareFields } from './prepare';
-import { credentialField } from './redact';
+import { credentialField, credentialHeaderName } from './redact';
 
 // Deliberate bounds: past MAX_NODES the value is prepared as before this walk (`prepareFields`)
 // and the destination's text scan is the net; JSON nested deeper than MAX_JSON_DEPTH is left to
@@ -95,8 +95,11 @@ export function redactFields(input: unknown): unknown {
       const copy = (array ? new Array(length) : {}) as Fields;
       setField(target, key, copy);
       const name = arrayElement && !array ? Object.getOwnPropertyDescriptor(source, 'name') : null;
+      // A pair's name is a header name: the text scan's header family counts too (`X-Vendor-Auth`).
       const credentialPair =
-        name?.enumerable && typeof name.value === 'string' && credentialField(name.value);
+        name?.enumerable &&
+        typeof name.value === 'string' &&
+        (credentialField(name.value) || credentialHeaderName(name.value));
       const inner = { value, parent: ancestors };
 
       const children: Visit[] = [];

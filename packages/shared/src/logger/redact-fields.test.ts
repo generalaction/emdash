@@ -122,6 +122,79 @@ describe('redactFields key names', () => {
   });
 });
 
+const HEADER_PAIR_NAMES = [
+  'X-Vendor-Auth',
+  'X-Signature',
+  'stripe-signature',
+  'X-Auth',
+  'x-amz-credential',
+  'x-session-id',
+];
+const READABLE_PAIR_NAMES = [
+  'Content-Type',
+  'Accept',
+  'X-Request-Id',
+  'X-Session-Timeout',
+  'X-Signature-Help',
+  'X-Auth-Mode',
+  'x-authorized',
+];
+
+/** One log line through the pino logger and the destination's text scan. */
+function logLine(fields: Record<string, unknown>): string {
+  const lines: string[] = [];
+  const logger = createPinoLogger({
+    destination: { write: (line) => void lines.push(redactAll(line)) },
+  });
+  logger.warn('pairs', fields);
+  expect(lines).toHaveLength(1);
+  return lines[0];
+}
+
+/** Each shape of a `{ name, value }` pair: a field between, value first, and JSON at depth 2. */
+function pairShapes(name: string, value: string) {
+  const between = { headers: [{ name, comment: 'request', value }] };
+  const valueFirst = { headers: [{ value, comment: 'request', name }] };
+  const nested = { body: JSON.stringify({ request: JSON.stringify(between) }) };
+  return { between, valueFirst, nested };
+}
+
+function nestedPair(redacted: unknown): unknown {
+  const { body } = redacted as { body: string };
+  return JSON.parse(JSON.parse(body).request).headers[0];
+}
+
+describe('redactFields header pairs', () => {
+  it('redacts a vendor credential header with a field between name and value', () => {
+    const input = { headers: [{ name: 'X-Vendor-Auth', comment: 'request', value: 's-1' }] };
+    expect(redactFields(input)).toEqual({
+      headers: [{ name: 'X-Vendor-Auth', comment: 'request', value: '[REDACTED]' }],
+    });
+    expect(logLine(input)).not.toContain('s-1');
+  });
+
+  it.each(HEADER_PAIR_NAMES)('redacts the value of a %s pair in every shape', (name) => {
+    const { between, valueFirst, nested } = pairShapes(name, 'secret-1');
+    const pair = { name, comment: 'request', value: '[REDACTED]' };
+    expect(redactFields(between)).toEqual({ headers: [pair] });
+    expect(redactFields(valueFirst)).toEqual({
+      headers: [{ value: '[REDACTED]', comment: 'request', name }],
+    });
+    expect(nestedPair(redactFields(nested))).toEqual(pair);
+    for (const shape of [between, valueFirst, nested])
+      expect(logLine(shape)).not.toContain('secret-1');
+  });
+
+  it.each(READABLE_PAIR_NAMES)('keeps the value of a %s pair in every shape', (name) => {
+    const { between, valueFirst, nested } = pairShapes(name, 'readable-1');
+    expect(redactFields(between)).toEqual(between);
+    expect(redactFields(valueFirst)).toEqual(valueFirst);
+    expect(redactFields(nested)).toEqual(nested);
+    for (const shape of [between, valueFirst, nested])
+      expect(logLine(shape)).toContain('readable-1');
+  });
+});
+
 describe('redactFields bounds', () => {
   it('counts a sparse array by its length and falls back to prepareFields', () => {
     const value = { items: new Array(5000), apiKey: 'value-1' };
@@ -191,7 +264,14 @@ const CREDENTIAL_HEADERS = [
   'Proxy-Authorization',
   'X-Api-Key',
   'x-auth-token',
+  'X-Vendor-Auth',
+  'X-Signature',
+  'stripe-signature',
+  'X-Auth',
+  'x-amz-credential',
+  'x-session-id',
 ];
+const READABLE_HEADERS = ['Content-Type', 'Accept', 'X-Request-Id', 'X-Session-Timeout'];
 
 type Planted = { value: unknown; message: string; secrets: string[]; markers: string[] };
 
@@ -251,7 +331,7 @@ function generate(seed: number): Planted {
         if (r() < 0.5) pair.comment = 'x';
         pair.value = secret();
         const reversed = Object.fromEntries(Object.entries(pair).reverse());
-        return [r() < 0.5 ? pair : reversed, { name: 'Content-Type', value: marker() }];
+        return [r() < 0.5 ? pair : reversed, { name: pick(READABLE_HEADERS), value: marker() }];
       }
       case 'json': {
         const levels = 1 + Math.floor(r() * 6);

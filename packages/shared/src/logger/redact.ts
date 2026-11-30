@@ -464,6 +464,12 @@ const HEADER_KEY = new RegExp(
   String.raw`^(?:${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})$`,
   'i'
 );
+
+/** Whether the text scan treats `name` as a credential header, for `{ name, value }` pairs. */
+export function credentialHeaderName(name: string): boolean {
+  return HEADER_KEY.test(name);
+}
+
 /** Longest shared line prefix considered, so comparing two lines stays bounded. */
 const MAX_LINE_PREFIX = 64;
 const SEPARATOR_AT = /[ \t]*[:=][ \t]*/y;
