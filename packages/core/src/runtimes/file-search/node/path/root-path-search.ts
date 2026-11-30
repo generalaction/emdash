@@ -18,7 +18,8 @@ export function searchRootPaths(
   const status = root.index.status;
   switch (status.kind) {
     case 'building':
-      return err(indexNotReady(input.root));
+      // Serve the generation published before this build (for example, by the previous session).
+      break;
     case 'failed': {
       const failure = status.failure;
       if ('expected' in failure) return err(failure.expected);
