@@ -46,17 +46,32 @@ const QUOTED_SECRET_KEY_NAMES = `${CREDENTIAL_HEADER_FAMILY}|${SECRET_KEY_NAMES}
 /** Headers whose whole value is a credential, whatever scheme or format it uses. */
 const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
 
+/**
+ * Structured field names that hold a credential, matched against the whole normalized name
+ * (`dbPassword` → `db-password`, a dotted key by its last segment), never as a substring, so
+ * `tokenCount`, `sessionId`, `hasToken`, `sshAuth` and `methodSignature` stay readable.
+ */
 const CREDENTIAL_FIELD = new RegExp(
-  `^(?:${QUOTED_SECRET_KEY_NAMES}|auth|signature|credentials?|session-id)$`
+  '^(?:auth|credentials?|signature|x-[a-z0-9-]*-signature|' +
+    '(?!(?:has|page|next-page|cancellation)-)(?:[a-z0-9-]*-)?' +
+    '(?:token|pass-?word|pass-?phrase|secret|x?api-?key|(?:private|secret|access|signing)-?key|' +
+    '(?:proxy-)?authorization|(?:set-)?cookie|jwt|bearer))(?:-?\\d{1,4})?$'
 );
 
-export function isCredentialField(name: string): boolean {
+/** Bare names whose object value is walked rather than replaced, as in `{ auth: { type } }`. */
+const CREDENTIAL_CONTAINER = /^(?:auth|credentials?)$/;
+
+/** `false`, `'credential'`, or `'container'` for a bare `auth` whose object value is walked. */
+export function credentialField(name: string): false | 'credential' | 'container' {
   const normalized = name
+    .slice(name.lastIndexOf('.') + 1)
     .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/_/g, '-')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-/, '')
     .toLowerCase();
-  return CREDENTIAL_FIELD.test(normalized);
+  if (!CREDENTIAL_FIELD.test(normalized)) return false;
+  return CREDENTIAL_CONTAINER.test(normalized) ? 'container' : 'credential';
 }
 
 /**

@@ -1,6 +1,6 @@
 import { REDACTED, isSecret } from '../secret';
 import { normalizePaths } from './prepare';
-import { isCredentialField } from './redact';
+import { credentialField } from './redact';
 
 const MAX_NODES = 4096;
 const MAX_JSON_DEPTH = 8;
@@ -68,7 +68,7 @@ export function redactFields(input: unknown): unknown {
         const name =
           arrayElement && !array ? Object.getOwnPropertyDescriptor(source, 'name') : null;
         const credentialPair =
-          name?.enumerable && typeof name.value === 'string' && isCredentialField(name.value);
+          name?.enumerable && typeof name.value === 'string' && credentialField(name.value);
 
         const children: Visit[] = [];
         for (const childKey of keys) {
@@ -76,7 +76,7 @@ export function redactFields(input: unknown): unknown {
             remaining--;
             continue;
           }
-          if (isCredentialField(childKey) || (credentialPair && childKey === 'value')) {
+          if (credentialField(childKey) || (credentialPair && childKey === 'value')) {
             remaining--;
             copy[childKey] = REDACTED;
             changed = true;
