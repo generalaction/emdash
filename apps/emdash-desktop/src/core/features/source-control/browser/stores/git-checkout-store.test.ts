@@ -120,6 +120,97 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('shows untracked files without counts and reads nothing when the host sends no stats', async () => {
+    // A workspace server before protocol 12.4 sends untracked entries without stats.
+    statusState.set(untrackedStatus(['notes.md', 'data.bin']));
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+
+    await waitFor(() => store.unstagedFileChanges.length === 2);
+
+    expect(store.unstagedFileChanges.map((change) => change.additions)).toEqual([0, 0]);
+    expect(mocks.readFileText).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
+  it('runs one diff refresh at a time and lets the newest status replace a queued one', async () => {
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'main');
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(2);
+
+    const blocked = deferred<void>();
+    mocks.getChangedFiles.mockImplementation(async () => {
+      await blocked.promise;
+      return ok({ files: [] });
+    });
+    statusState.set(status('src/one.ts'));
+    await waitFor(() => mocks.getChangedFiles.mock.calls.length === 4);
+    for (const next of ['src/two.ts', 'src/three.ts']) {
+      const revision = store.statusRevision;
+      statusState.set(status(next));
+      await waitFor(() => store.statusRevision > revision);
+    }
+
+    // Two newer statuses arrived while a refresh was in flight: nothing restarts it.
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(4);
+    blocked.resolve();
+    await waitFor(() => mocks.getChangedFiles.mock.calls.length === 6);
+    await waitFor(() => hasPath(store.unstagedFileChanges, 'src/three.ts'));
+    // Exactly one queued refresh ran, for the newest status.
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(6);
+    store.dispose();
+  });
+
+  it('skips the diff refresh when status is unchanged and has no tracked changes', async () => {
+    statusState.set(untrackedStatus(['notes.md']));
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.unstagedFileChanges.length === 1);
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(2);
+
+    for (let index = 0; index < 5; index += 1) {
+      const revision = store.statusRevision;
+      statusState.set(untrackedStatus(['notes.md']));
+      await waitFor(() => store.statusRevision > revision);
+    }
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(2);
+
+    // Untracked files come and go without a refresh: they are projected from status.
+    statusState.set(untrackedStatus(['notes.md', 'new.md']));
+    await waitFor(() => store.unstagedFileChanges.length === 2);
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(2);
+
+    // A tracked change keeps refreshing on equal status: its numstat counts can move.
+    statusState.set(status('src/index.ts'));
+    await waitFor(() => mocks.getChangedFiles.mock.calls.length === 4);
+    const revision = store.statusRevision;
+    statusState.set(status('src/index.ts'));
+    await waitFor(() => store.statusRevision > revision);
+    await waitFor(() => mocks.getChangedFiles.mock.calls.length === 6);
+    store.dispose();
+  });
+
+  it('does not let a refresh hung before retry hold up the new binding', async () => {
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'main');
+    const hung = deferred<void>();
+    mocks.getChangedFiles.mockImplementation(async () => {
+      await hung.promise;
+      return ok({ files: [] });
+    });
+    statusState.set(status('src/one.ts'));
+    await waitFor(() => mocks.getChangedFiles.mock.calls.length === 4);
+
+    mocks.getChangedFiles.mockResolvedValue(ok({ files: [] }));
+    await store.retry();
+    await waitFor(() => mocks.getChangedFiles.mock.calls.length === 6);
+
+    hung.resolve();
+    store.dispose();
+  });
+
   it('uses checkout upstream state instead of repository branch inventory', async () => {
     headState.set(head('main', { kind: 'none' }));
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
@@ -606,6 +697,20 @@ function status(changedPath?: string): CheckoutStatusState {
       conflicted: 0,
       untracked: 0,
     },
+    operation: 'none',
+  };
+}
+
+function untrackedStatus(paths: string[]): CheckoutStatusState {
+  const entries: Extract<CheckoutStatusState, { kind: 'ok' }>['entries'] = {};
+  for (const changedPath of paths) {
+    const path = portablePath(changedPath);
+    entries[path] = { path, index: 'untracked', worktree: 'untracked', isConflicted: false };
+  }
+  return {
+    kind: 'ok',
+    entries,
+    summary: { staged: 0, unstaged: 0, conflicted: 0, untracked: paths.length },
     operation: 'none',
   };
 }

@@ -121,9 +121,13 @@ export async function executeUpdateWorktree(
 }
 
 async function isDirty(exec: BoundExec): Promise<boolean> {
-  const result = await exec.exec(['status', '--porcelain=v1', '--untracked-files=all', '-z'], {
-    maxBuffer: 4 * 1024 * 1024,
-  });
+  // --no-optional-locks: a dirty check must not rewrite `.git/index`.
+  const result = await exec.exec(
+    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '-z'],
+    {
+      maxBuffer: 4 * 1024 * 1024,
+    }
+  );
   return result.stdout.split('\0').some((entry) => entry.length > 0);
 }
 

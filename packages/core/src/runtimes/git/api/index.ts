@@ -119,11 +119,13 @@ export {
   checkoutStatusStateSchema,
   checkoutStatusSummarySchema,
   fileGitStatusSchema,
+  untrackedFileStatsSchema,
   gitStatusCodeSchema,
   type CheckoutOperation,
   type CheckoutStatusState,
   type CheckoutStatusSummary,
   type FileGitStatus,
+  type UntrackedFileStats,
   type GitStatusCode,
 } from '#runtimes/git/api/checkout/states/status';
 export {
