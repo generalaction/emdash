@@ -1,10 +1,10 @@
-import { waitFor } from '@emdash/shared/testing';
-import { describe, expect, it } from 'vitest';
+import { deferred, waitFor } from '@emdash/shared/testing';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineContract, liveLog } from '../../api/define';
 import { createTestWire } from '../../testing';
 import { LiveLogSource } from '../log';
-import { createLiveLogReplicaCache } from './log';
+import { createLiveLogReplicaCache, ReplicaLog } from './log';
 
 const api = defineContract({
   output: liveLog({ key: z.object({ id: z.string() }) }),
@@ -111,6 +111,25 @@ describe('createLiveLogReplicaCache', () => {
     expect((await handle.snapshot()).data.text).toBe('served\n');
 
     detach();
+    await replica.dispose();
+  });
+});
+
+describe('ReplicaLog', () => {
+  it('reports an initial attachment failure after replaying the snapshot', async () => {
+    const log = new LiveLogSource();
+    log.append('initial output');
+    const { client } = createTestWire(api, { output: () => log });
+    const handle = client.output.handle({ id: 'session' });
+    const attachment = deferred<() => void>();
+    const store = { reset: vi.fn(), append: vi.fn() };
+    const replica = new ReplicaLog({ ...handle, attach: () => attachment.promise }, { store });
+
+    await waitFor(() => store.reset.mock.calls.length === 1);
+    const ready = expect(replica.ready).rejects.toThrow('attach failed');
+    attachment.reject(new Error('attach failed'));
+
+    await ready;
     await replica.dispose();
   });
 });

@@ -4,7 +4,6 @@ import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { toast } from '@emdash/ui/react/primitives';
 import { ReplicaLog } from '@emdash/wire/live';
 import { observe, pin, remote, type RemoteModel } from '@emdash/wire/state';
-import type { Terminal } from '@xterm/xterm';
 import { action, computed, makeObservable, observable, onBecomeObserved, runInAction } from 'mobx';
 import { watchFileContent } from '@core/features/files/api/browser/file-content';
 import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
@@ -378,7 +377,6 @@ function toScriptStatus(status: ScriptRuns[string]['status']): LifecycleScriptSt
 }
 
 function createScriptsConnector(workspaceId: string, script: ScriptType): FrontendPtyConnector {
-  let logBinding: ReplicaLog | null = null;
   let clientPromise: ReturnType<typeof getLifecycleScriptsClient> | null = null;
   const client = () => {
     clientPromise ??= getLifecycleScriptsClient();
@@ -386,15 +384,22 @@ function createScriptsConnector(workspaceId: string, script: ScriptType): Fronte
   };
 
   return {
-    async connect(terminal: Terminal) {
+    async connect(terminal) {
       const runtime = await client();
-      logBinding = new ReplicaLog(runtime.output.handle({ workspaceId, script }), {
+      const binding = new ReplicaLog(runtime.output.handle({ workspaceId, script }), {
         store: createXtermLogSink(terminal),
       });
-      await logBinding.ready;
+      try {
+        await binding.ready;
+      } catch (error) {
+        void binding.dispose();
+        throw error;
+      }
+      let disposed = false;
       return () => {
-        void logBinding?.dispose();
-        logBinding = null;
+        if (disposed) return;
+        disposed = true;
+        void binding.dispose();
       };
     },
     sendInput(data: string) {

@@ -2,7 +2,6 @@ import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api
 import type { Disposable } from '@emdash/shared/concurrency';
 import { toast } from '@emdash/ui/react/primitives';
 import { ReplicaLog } from '@emdash/wire/live';
-import type { Terminal as XtermTerminal } from '@xterm/xterm';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { makeFileLinkHandlers } from '@core/features/editor/api/browser/open-file-in-file-editor';
 import {
@@ -359,7 +358,6 @@ function createTerminalsConnector(
   key: () => Promise<TerminalRuntimeKey>,
   generation: () => number | undefined
 ): FrontendPtyConnector {
-  let logBinding: ReplicaLog | null = null;
   let runtimePromise: Promise<TerminalsClient> | null = null;
   const dropped = new DroppedInputLog(
     'TerminalManagerStore: dropped terminal input while the host was unavailable',
@@ -371,16 +369,23 @@ function createTerminalsConnector(
   };
 
   return {
-    async connect(terminal: XtermTerminal) {
+    async connect(terminal) {
       const [terminalsRuntime, terminalKey] = await Promise.all([runtime(), key()]);
-      logBinding = new ReplicaLog(terminalsRuntime.output.handle(terminalKey), {
+      const binding = new ReplicaLog(terminalsRuntime.output.handle(terminalKey), {
         store: createXtermLogSink(terminal),
       });
-      await logBinding.ready;
+      try {
+        await binding.ready;
+      } catch (error) {
+        void binding.dispose();
+        throw error;
+      }
+      let disposed = false;
       return () => {
+        if (disposed) return;
+        disposed = true;
         dropped.flush();
-        void logBinding?.dispose();
-        logBinding = null;
+        void binding.dispose();
       };
     },
     sendInput(data: string) {
