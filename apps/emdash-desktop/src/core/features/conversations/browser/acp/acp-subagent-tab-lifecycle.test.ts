@@ -109,7 +109,8 @@ describe('subagent tabs in a real pane', () => {
       try {
         chatState.loadError = loadError;
         const tab = pane.resolvedTabs.find((t) => t.tabId === subagentTabId);
-        (tab?.resource as AcpSubagentTabResource).retry();
+        if (!tab) throw new Error('Missing subagent tab');
+        (tab.resource as AcpSubagentTabResource).retry();
         expect(chatRetry.mock.calls.map(([id]) => id)).toEqual(retried);
         expect(subagentRetry).toHaveBeenCalledWith('child-1');
       } finally {
