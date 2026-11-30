@@ -103,7 +103,7 @@ describe('IntegrationsProvider', () => {
     mocks.connectIntegration.mockResolvedValue({ success: true });
     mocks.disconnectIntegration.mockResolvedValue({ success: true });
     mocks.listProviders.mockResolvedValue([]);
-    mocks.listAccounts.mockResolvedValue({});
+    mocks.listAccounts.mockResolvedValue({ accounts: {}, errors: {} });
 
     queryClient = new QueryClient({
       defaultOptions: {
@@ -154,13 +154,19 @@ describe('IntegrationsProvider', () => {
   });
 
   it('recovers provider availability from the account inventory while health checks are pending', async () => {
-    const initialInventory = deferred<ProviderAccountsByProvider>();
+    const initialInventory = deferred<{
+      accounts: ProviderAccountsByProvider;
+      errors: Partial<Record<string, string>>;
+    }>();
     const unavailable = new Error('Inventory unavailable');
     mocks.listProviders.mockResolvedValue([
       { id: 'linear', features: ['issues'], issueCapabilities: { requiresRepositoryUrl: false } },
     ]);
     mocks.listAccounts.mockReturnValueOnce(initialInventory.promise).mockResolvedValue({
-      linear: [{ providerId: 'linear', accountId: 'work', displayName: 'Work', isDefault: true }],
+      accounts: {
+        linear: [{ providerId: 'linear', accountId: 'work', displayName: 'Work', isDefault: true }],
+      },
+      errors: {},
     });
 
     await act(async () => {
@@ -195,7 +201,7 @@ describe('IntegrationsProvider', () => {
     expect(latest?.connectedProviders).toEqual(['linear']);
     expect(latest?.isCheckingConnections).toBe(true);
 
-    mocks.listAccounts.mockResolvedValue({});
+    mocks.listAccounts.mockResolvedValue({ accounts: {}, errors: {} });
     await act(async () => {
       await invalidateProviderAccountState(queryClient);
       await flushQueries();

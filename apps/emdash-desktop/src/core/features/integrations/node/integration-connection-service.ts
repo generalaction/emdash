@@ -22,7 +22,10 @@ import type {
   IntegrationConnections,
 } from '../api/node/integration-accounts';
 import type { IntegrationAccountStore } from './integration-account-store';
-import { findMatchingLegacyAccount } from './migrations/legacy-integration-accounts';
+import {
+  findMatchingLegacyAccount,
+  MalformedLegacyConnectionError,
+} from './migrations/legacy-integration-accounts';
 
 export class IntegrationConnectionService implements IntegrationConnections {
   constructor(
@@ -76,7 +79,17 @@ export class IntegrationConnectionService implements IntegrationConnections {
     const plugin = integrationPluginRegistry.get(integrationId);
     if (!plugin) return { success: false, error: `Unknown integration: ${integrationId}` };
 
-    await this.credentials.prepare(integrationId);
+    let prepareFailed = false;
+    try {
+      await this.credentials.prepare(integrationId);
+    } catch (error) {
+      if (options.accountId || !(error instanceof MalformedLegacyConnectionError)) throw error;
+      prepareFailed = true;
+      this.logger.warn('Failed to import legacy integration credentials before connecting', {
+        integrationId,
+        error,
+      });
+    }
     let existing: ProviderAccount | null = null;
     if (options.accountId) {
       existing = await this.accounts.getAccount(integrationId, options.accountId);
@@ -141,6 +154,14 @@ export class IntegrationConnectionService implements IntegrationConnections {
     );
     if (!saved) return { success: false, error: 'The connection was cancelled.' };
     this.telemetry.capture('integration_connected', { provider: integrationId });
+    if (prepareFailed) {
+      await this.credentials.prepare(integrationId).catch((error) => {
+        this.logger.warn('Failed to clean up legacy integration credentials after connecting', {
+          integrationId,
+          error,
+        });
+      });
+    }
     this.onAccountsChanged?.(integrationId);
 
     return {

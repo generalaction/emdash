@@ -40,7 +40,10 @@ describe('GitHub authentication account refresh', () => {
       isDefault: true,
     };
     let accounts = [account];
-    mocks.listAccounts.mockImplementation(async () => ({ github: accounts }));
+    mocks.listAccounts.mockImplementation(async () => ({
+      accounts: { github: accounts },
+      errors: {},
+    }));
     mocks.importCliAccounts.mockImplementation(async () => {
       accounts = [
         ...accounts,
