@@ -1,6 +1,11 @@
 import type { Err } from '@emdash/shared';
 import type { HostAbsolutePath } from '#primitives/path/api';
-import { gitErr, type CloneRepositoryError, type FetchError } from '#runtimes/git/api';
+import {
+  gitErr,
+  type CloneRepositoryError,
+  type FetchError,
+  type FetchPrForReviewError,
+} from '#runtimes/git/api';
 import {
   commandFailure,
   gitFailure,
@@ -56,6 +61,20 @@ export const repositoryFailures = {
     return commandFailure(failure);
   },
 
+  fetchPrForReview(error: unknown, prNumber: number): Err<FetchPrForReviewError> {
+    const failure = gitFailure(error);
+    const message = failure.message.toLowerCase();
+    if (isAuthRequired(failure)) return gitErr.authRequired(failure.message);
+    if (
+      message.includes('not found') ||
+      message.includes("couldn't find remote ref") ||
+      message.includes('unknown revision')
+    ) {
+      return gitErr.prNotFound(prNumber, failure.message);
+    }
+    return commandFailure(failure);
+  },
+
   isMissingSymbolicRef(error: unknown): boolean {
     const failure = gitFailure(error);
     return (
@@ -74,6 +93,15 @@ export const repositoryFailures = {
       message.includes('no remote configured') ||
       message.includes('does not appear to be a git repository') ||
       message.includes('repository not found')
+    );
+  },
+
+  isMissingUpstream(error: unknown): boolean {
+    const message = gitFailure(error).message.toLowerCase();
+    return (
+      message.includes('requested upstream branch') ||
+      message.includes('cannot set up tracking information') ||
+      message.includes('does not exist')
     );
   },
 } as const;

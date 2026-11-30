@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { fetchPrForReviewOptionsSchema } from './repository/schemas';
 import { cloneRepositoryJobInputSchema, safeGitRemoteUrlSchema } from './schemas';
 
 const validTargetPath = { root: { kind: 'posix' as const }, segments: ['repository'] };
+
+function validReviewOptions(headRepositoryUrl: string) {
+  return {
+    prNumber: 1,
+    headRefName: 'feature/review',
+    headRepositoryUrl,
+    localBranch: 'review/1',
+    isFork: true,
+    configuredRemote: 'origin',
+  };
+}
 
 describe('safeGitRemoteUrlSchema', () => {
   it.each([
@@ -19,6 +31,7 @@ describe('safeGitRemoteUrlSchema', () => {
       cloneRepositoryJobInputSchema.safeParse({ repositoryUrl: url, targetPath: validTargetPath })
         .success
     ).toBe(true);
+    expect(fetchPrForReviewOptionsSchema.safeParse(validReviewOptions(url)).success).toBe(true);
   });
 
   it.each(['-https://example.com/repository.git', '-repository.git', ''])('rejects %s', (url) => {
@@ -27,5 +40,6 @@ describe('safeGitRemoteUrlSchema', () => {
       cloneRepositoryJobInputSchema.safeParse({ repositoryUrl: url, targetPath: validTargetPath })
         .success
     ).toBe(false);
+    expect(fetchPrForReviewOptionsSchema.safeParse(validReviewOptions(url)).success).toBe(false);
   });
 });

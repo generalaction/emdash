@@ -20,6 +20,7 @@ import type { IWatchService } from '@emdash/core/services/fs-watch/api';
 import type { PtySpawner } from '@emdash/core/services/pty/api';
 import { PROTOCOL_VERSION, workspaceWireContract } from '@emdash/core/workspace-server';
 import { ok } from '@emdash/shared';
+import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import {
   client as createClient,
   connect,
@@ -353,6 +354,10 @@ describe('runtime domain forwarding', () => {
       workspaceWireContract,
       createTestWorkspaceWireController({ files: files.client, git: git.client })
     );
+    const legacyReviewJobs = createLiveJobReplicaCache(
+      workspaceWireContract.git.repository.fetchPrForReview,
+      workspace.client.git.repository.fetchPrForReview
+    );
 
     try {
       const textBytes = Buffer.from('hello from the remote runtime');
@@ -402,7 +407,28 @@ describe('runtime domain forwarding', () => {
       await expect(
         workspace.client.git.repository.model.state({ repository: root.data }, 'refs').snapshot()
       ).resolves.toMatchObject({ data: { branches: [] } });
+
+      // A protocol 13 client can still reach the deprecated job and receive its typed Git error.
+      const review = await legacyReviewJobs.start({
+        repository: root.data,
+        options: {
+          prNumber: 42,
+          headRefName: 'feature',
+          headRepositoryUrl: directory,
+          configuredRemote: directory,
+          localBranch: 'review/42',
+          isFork: false,
+        },
+      });
+      try {
+        await expect((await review.ready()).result).rejects.toMatchObject({
+          error: { type: 'not_found', prNumber: 42 },
+        });
+      } finally {
+        await review.release();
+      }
     } finally {
+      await legacyReviewJobs.dispose();
       await workspace.dispose();
       await git.dispose();
       await files.dispose();

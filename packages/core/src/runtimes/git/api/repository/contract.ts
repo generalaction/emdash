@@ -8,14 +8,18 @@ import {
 } from '@emdash/wire/rpc';
 import { z } from 'zod';
 import { safeGitRevisionSchema } from '#runtimes/git/api/checkout/schemas';
-import { fetchErrorSchema, gitCommandErrorSchema } from '#runtimes/git/api/errors';
+import {
+  fetchErrorSchema,
+  fetchPrForReviewErrorSchema,
+  gitCommandErrorSchema,
+} from '#runtimes/git/api/errors';
 import { gitRefsStateSchema } from '#runtimes/git/api/repository/states/refs';
 import { gitRemotesStateSchema } from '#runtimes/git/api/repository/states/remotes';
 import { gitWorktreesStateSchema } from '#runtimes/git/api/repository/states/worktrees';
 import { transferProgressSchema } from '#runtimes/git/api/schemas';
 import { safeGitRemoteUrlSchema } from '#runtimes/git/api/schemas';
 import { repositorySelectorSchema } from '#runtimes/git/api/selectors';
-import { fetchJobInputSchema } from './schemas';
+import { fetchJobInputSchema, fetchPrForReviewJobInputSchema } from './schemas';
 
 export const gitRepositoryContract = defineContract({
   model: liveModel({
@@ -56,6 +60,13 @@ export const gitRepositoryContract = defineContract({
     progress: transferProgressSchema,
     result: z.void(),
     error: fetchErrorSchema,
+  }),
+  /** @deprecated Use fetch with a refspec. Retained for workspace-server protocol 13 clients. */
+  fetchPrForReview: liveJob({
+    input: fetchPrForReviewJobInputSchema,
+    progress: transferProgressSchema,
+    result: z.void(),
+    error: fetchPrForReviewErrorSchema,
   }),
 });
 

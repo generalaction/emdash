@@ -169,6 +169,10 @@ export const PROTOCOL_VERSION = '13.0.0';
 - Repurpose an existing field for a different meaning — add a new field and deprecate the old one.
 - Remove a field or procedure without a major bump and a deprecation window.
 
+`git.repository.fetchPrForReview` is deprecated in protocol 13. The desktop PR store uses
+`git.repository.fetch` with a refspec. The workspace server continues to serve the old job until a
+protocol major release can remove it after the deprecation window.
+
 ### Discriminated unions
 
 The contract uses many discriminated unions (e.g. `GitPathInspection`, `GitStatusModel`, error unions). Adding a new variant is a **minor bump only if** old clients can safely ignore unknown variants with a default/fallback branch. If the client must handle the new variant to function correctly, it is a **major bump**.

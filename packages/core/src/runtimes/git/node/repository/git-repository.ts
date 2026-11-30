@@ -1,6 +1,8 @@
 import { ok, type Result } from '@emdash/shared';
 import {
   type FetchError,
+  type FetchPrForReviewError,
+  type FetchPrForReviewOptions,
   type GitCommandError,
   type GitRefsState,
   type GitRemotesState,
@@ -16,7 +18,10 @@ import {
   throwIfGitOpAborted,
 } from '#runtimes/git/node/exec/transfer-progress';
 import { computeRefsState } from '#runtimes/git/node/repository/ops/refs';
-import { computeRemotesState } from '#runtimes/git/node/repository/ops/remotes';
+import {
+  computeRemotesState,
+  remoteNameForRepositoryUrl,
+} from '#runtimes/git/node/repository/ops/remotes';
 import { parseWorktreeList } from '#runtimes/git/node/repository/ops/worktrees';
 import { type BoundExec } from '#services/exec/api';
 import { repositoryFailures } from './errors';
@@ -144,6 +149,94 @@ export class GitRepository {
     }
 
     return null;
+  }
+
+  async fetchPrForReview(
+    options: FetchPrForReviewOptions,
+    context: GitOperationContext = {}
+  ): Promise<Result<void, FetchPrForReviewError>> {
+    assertSafeGitRemoteUrl(options.headRepositoryUrl);
+    try {
+      assertSafeRevision(options.configuredRemote);
+      if (options.isFork && options.sourceRef === undefined) {
+        const forkRemote = remoteNameForRepositoryUrl(options.headRepositoryUrl);
+        const remotes = await this.exec.exec(['remote'], { signal: context.signal });
+        const names = remotes.stdout
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        if (names.includes(forkRemote)) {
+          await this.exec.exec(['remote', 'set-url', '--', forkRemote, options.headRepositoryUrl], {
+            signal: context.signal,
+          });
+        } else {
+          await this.exec.exec(['remote', 'add', '--', forkRemote, options.headRepositoryUrl], {
+            signal: context.signal,
+          });
+        }
+        await execGitWithProgress(
+          this.exec,
+          [
+            'fetch',
+            '--progress',
+            forkRemote,
+            '--force',
+            '--',
+            `${options.headRefName}:refs/heads/${options.localBranch}`,
+          ],
+          context
+        );
+        await this.exec
+          .exec(
+            [
+              'branch',
+              `--set-upstream-to=${forkRemote}/${options.headRefName}`,
+              '--',
+              options.localBranch,
+            ],
+            { signal: context.signal }
+          )
+          .catch((error) => {
+            if (context.signal?.aborted) throw error;
+            if (!repositoryFailures.isMissingUpstream(error)) throw error;
+            return { stdout: '', stderr: '' };
+          });
+        return ok(undefined);
+      }
+
+      const remote = options.configuredRemote;
+      await execGitWithProgress(
+        this.exec,
+        [
+          'fetch',
+          '--progress',
+          remote,
+          '--force',
+          '--',
+          `${options.sourceRef ?? `refs/pull/${options.prNumber}/head`}:refs/heads/${options.localBranch}`,
+        ],
+        context
+      );
+      await this.exec
+        .exec(
+          [
+            'branch',
+            `--set-upstream-to=${remote}/${options.headRefName}`,
+            '--',
+            options.localBranch,
+          ],
+          { signal: context.signal }
+        )
+        .catch((error) => {
+          if (context.signal?.aborted) throw error;
+          if (!repositoryFailures.isMissingUpstream(error)) throw error;
+          return { stdout: '', stderr: '' };
+        });
+      return ok(undefined);
+    } catch (error) {
+      if (context.signal?.aborted) throw error;
+      return repositoryFailures.fetchPrForReview(error, options.prNumber);
+    }
   }
 
   // -- Internals ----------------------------------------------------------------------
