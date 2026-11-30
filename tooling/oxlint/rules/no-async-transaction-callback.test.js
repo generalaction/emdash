@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
+// Run the oxlint bin script with the current Node binary. Spawning `pnpm` directly fails on
+// Windows, where pnpm is a .cmd shim that spawn() cannot run without a shell.
+const oxlintBin = path.join(
+  path.dirname(createRequire(import.meta.url).resolve('oxlint/package.json')),
+  'bin/oxlint',
+);
 
 const invalid = {
   'drizzle-root.ts': 'db.transaction(async (tx) => { await tx.run(); });\n',
@@ -58,7 +65,7 @@ test('reports async SQLite transaction callbacks and allows synchronous ones', a
 
 function runOxlint(config, file) {
   return new Promise((resolve, reject) => {
-    const child = spawn('pnpm', ['exec', 'oxlint', '--config', config, file], {
+    const child = spawn(process.execPath, [oxlintBin, '--config', config, file], {
       cwd: repoRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
