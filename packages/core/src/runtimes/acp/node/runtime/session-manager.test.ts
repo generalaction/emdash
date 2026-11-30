@@ -165,8 +165,8 @@ describe('AcpRuntime session manager', () => {
         { value: 'auto', name: 'Auto' },
       ],
     });
-    function harness(startMode: string) {
-      const withDefaults = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 0 } });
+    function harness(startMode: string, options: Parameters<typeof makeAcpHarness>[0] = {}) {
+      const withDefaults = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 0 }, ...options });
       const behavior = withDefaults.deps.agentHost.resolveAcp('claude')?.behavior;
       if (!behavior) throw new Error('Missing ACP behavior');
       behavior.newSessionDefaults = [{ id: 'mode', from: 'auto', to: 'default' }];
@@ -212,26 +212,40 @@ describe('AcpRuntime session manager', () => {
       }
     });
 
-    it.each(['fresh', 'resumed'] as const)(
-      'switches a %s session whose saved mode the agent no longer offers to the plugin default',
-      async (start) => {
-        const h = harness('auto');
+    it.each(
+      (['auto', 'acceptEdits', 'default'] as const).flatMap((startMode) =>
+        (['fresh', 'resumed'] as const).map((start) => [start, startMode] as const)
+      )
+    )(
+      'switches a %s session whose saved mode is gone to Manual and saves it (agent starts in %s)',
+      async (start, startMode) => {
+        const intents = createMemorySessionIntentStore();
+        const h = harness(startMode, { intents });
         const rt = new AcpRuntime(h.deps);
         // `dontAsk` was offered by older Claude adapters and is gone from this catalog. A
         // saved session id is a conversation reopened after a restart.
         const input = makeStartInput({
-          conversationId: `removed-mode-${start}`,
+          conversationId: `removed-mode-${start}-${startMode}`,
           sessionId: start === 'resumed' ? 'session-1' : null,
           options: { mode: 'dontAsk' },
         });
+        const mode = () =>
+          peek(rt.sessionLiveModels(input.conversationId)!.states.config)?.options?.[0]
+            ?.currentValue;
         try {
           await rt.startSession(input, start === 'resumed' ? 'resume' : 'fresh');
           expect(h.agent.loadSession).toHaveBeenCalledTimes(start === 'resumed' ? 1 : 0);
-          expect(h.agent.setSessionConfigOption).toHaveBeenCalledWith({
-            sessionId: 'session-1',
-            configId: 'mode',
-            value: 'default',
-          });
+          expect(mode()).toBe('default');
+          await vi.waitFor(() =>
+            expect(intents.snapshot()[0]?.payload).toMatchObject({
+              configured: { options: { mode: 'default' } },
+            })
+          );
+
+          // The next resume starts the same way.
+          await rt.stopSession(input.conversationId);
+          await startAndLoadHistory(rt, input.conversationId);
+          expect(mode()).toBe('default');
         } finally {
           await rt.dispose();
         }

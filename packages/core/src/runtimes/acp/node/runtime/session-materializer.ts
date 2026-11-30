@@ -339,15 +339,20 @@ export class SessionMaterializer {
       fresh = false,
     }: { defaults?: IAcpBehavior['newSessionDefaults']; fresh?: boolean } = {}
   ): Promise<void> {
-    // The plugin's safe defaults: for a new session whose conversation has not chosen the
-    // option, and for any session whose saved choice the agent no longer offers, so a removed
-    // value never leaves the session in the agent's own, possibly more permissive, default.
+    // The plugin's safe defaults, for a new session whose conversation has not chosen the
+    // option and the agent started at `from`.
     for (const { id, from, to } of defaults) {
       const option = record.cell.config.options?.find((o) => o.id === id);
-      if (!option || option.currentValue !== from || !acceptsProviderValue(option, to)) continue;
+      if (!option || !acceptsProviderValue(option, to)) continue;
       const chosen = entry.descriptor.options?.[id];
-      const unsupported = chosen !== undefined && !acceptsProviderValue(option, chosen);
-      if (!unsupported && !(fresh && chosen === undefined)) continue;
+      if (chosen !== undefined && !acceptsProviderValue(option, chosen)) {
+        // A saved choice the agent no longer offers becomes the safe value, whatever the agent
+        // started in, and is saved as the conversation's choice, so every later resume starts
+        // the same way. The loop below applies it.
+        entry.updateOption(id, to);
+        continue;
+      }
+      if (!fresh || chosen !== undefined || option.currentValue !== from) continue;
       const applied = await record.cell.setOption(id, to);
       if (!applied.success)
         throw new Error(`Could not apply ${id}: ${JSON.stringify(applied.error)}`);

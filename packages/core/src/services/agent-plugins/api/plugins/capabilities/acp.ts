@@ -118,11 +118,12 @@ export interface IAcpBehavior {
 
   /**
    * When the agent starts option `id` at `from`, switch it to `to` (for example from a
-   * permission mode that acts without asking to one that asks): for a brand-new session whose
-   * conversation has not chosen the option, and for any session, new or loaded, whose saved
-   * choice the agent no longer offers. Any other starting value, such as one the user
+   * permission mode that acts without asking to one that asks) for a brand-new session whose
+   * conversation has not chosen the option. Any other starting value, such as one the user
    * configured in the agent's own settings, is kept, and so is the mode of a loaded session
-   * without such a choice. Skipped when the agent does not offer `to`.
+   * without such a choice. A saved choice the agent no longer offers is replaced by `to` in
+   * any session, whatever the agent started in, and `to` is saved as the conversation's
+   * choice. Skipped when the agent does not offer `to`.
    */
   newSessionDefaults?: ReadonlyArray<{
     readonly id: string;
