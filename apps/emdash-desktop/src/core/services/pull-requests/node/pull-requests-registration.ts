@@ -71,7 +71,9 @@ type PullRequestsRegistrationOptions = {
    */
   onHostInvalidated?(handler: (key: string) => void): () => void;
   /** Fires when integration accounts change so open projects re-resolve routable remotes. */
-  onAccountsChanged?(handler: () => void): () => void;
+  onAccountsChanged?(handler: (providerId: string) => void): () => void;
+  /** Identifies projects that may route a remote through the changed provider. */
+  projectUsesProvider?(projectId: string, providerId: string): Promise<boolean>;
   clock?: Clock;
   random?: () => number;
 };
@@ -124,8 +126,8 @@ export class PullRequestsRegistration implements Disposable {
         : []),
       ...(this.options.onAccountsChanged
         ? [
-            this.options.onAccountsChanged(() => {
-              void this.refreshAllProjects().catch((error) => {
+            this.options.onAccountsChanged((providerId) => {
+              void this.refreshAllProjects(providerId).catch((error) => {
                 log.warn('PullRequestsRegistration: failed to refresh after account change', {
                   error: String(error),
                 });
@@ -154,11 +156,23 @@ export class PullRequestsRegistration implements Disposable {
     await this.refreshProject(projectId);
   }
 
-  private async refreshAllProjects(): Promise<void> {
+  private async refreshAllProjects(providerId?: string): Promise<void> {
     const refreshed = new Set<string>();
-    const projectIds = [...this.openProjects];
-    for (const id of projectIds) this.pendingAccountRefresh.add(id);
-    await Promise.all(projectIds.map((id) => this.refreshProject(id, refreshed)));
+    const projectIds = await Promise.all(
+      [...this.openProjects].map(async (projectId) => {
+        if (!providerId || !this.options.projectUsesProvider) return projectId;
+        try {
+          return (await this.options.projectUsesProvider(projectId, providerId)) ? projectId : null;
+        } catch {
+          return projectId;
+        }
+      })
+    );
+    const affectedProjectIds = projectIds.filter(
+      (projectId): projectId is string => projectId !== null && this.openProjects.has(projectId)
+    );
+    for (const id of affectedProjectIds) this.pendingAccountRefresh.add(id);
+    await Promise.all(affectedProjectIds.map((id) => this.refreshProject(id, refreshed)));
   }
 
   private async replayRegistrations(generation: number): Promise<void> {

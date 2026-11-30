@@ -4,6 +4,10 @@ import {
   LOCAL_HOST_REF,
   type HostRef,
 } from '@emdash/core/primitives/host/api';
+import {
+  normalizeRepositoryHost,
+  parseRepositoryRef,
+} from '@emdash/core/primitives/repository/api';
 import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import { pullRequestsPluginRegistry } from '@emdash/plugins/pull-requests';
 import { repositoryPluginRegistry } from '@emdash/plugins/repository';
@@ -629,8 +633,52 @@ export async function bootServices(
         const event = integrationsEvents.def.eventSchema.safeParse(
           (delta as { event?: unknown })?.event
         );
-        if (event.success && repositoryPluginRegistry.get(event.data.providerId)) handler();
+        if (event.success && repositoryPluginRegistry.get(event.data.providerId)) {
+          handler(event.data.providerId);
+        }
       }),
+    projectUsesProvider: async (projectId, providerId) => {
+      const attached = projectManager.requireAttached(projectId);
+      if (!attached.success || !attached.data.hasRepository) return false;
+      if (
+        attached.data.host.type === 'remote' &&
+        peek(desktopRuntimes.hostAvailability.state(attached.data.host)).kind !== 'ready'
+      ) {
+        return true;
+      }
+      try {
+        const remotes = (
+          await attached.data.git.repository.model
+            .state(attached.data.repository, 'remotes')
+            .snapshot()
+        ).data.remotes;
+        if (remotes.length === 0) return false;
+
+        const provider = repositoryPluginRegistry.get(providerId);
+        if (!provider) return false;
+        const providerHosts = new Set(
+          provider.capabilities.repository.knownHosts.map(normalizeRepositoryHost)
+        );
+        for (const account of await providerAccounts.listAccounts(providerId)) {
+          if (account.host) providerHosts.add(normalizeRepositoryHost(account.host));
+        }
+        const otherProviderHosts = new Set(
+          repositoryPluginRegistry
+            .getAll()
+            .filter((candidate) => candidate.metadata.integrationId !== providerId)
+            .flatMap((candidate) => candidate.capabilities.repository.knownHosts)
+            .map(normalizeRepositoryHost)
+        );
+
+        return remotes.some((remote) => {
+          const host = parseRepositoryRef(remote.url)?.host;
+          return !host || providerHosts.has(host) || !otherProviderHosts.has(host);
+        });
+      } catch {
+        // A stale Host or account inventory should not drop an account refresh.
+        return true;
+      }
+    },
     subscribeToProjectRemotes: (projectId, handler) => {
       const attached = projectManager.requireAttached(projectId);
       if (!attached.success || !attached.data.hasRepository) return undefined;
