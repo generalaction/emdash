@@ -9,17 +9,33 @@ import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files
 import type { IWatchService } from '@emdash/core/services/fs-watch/api';
 import { ok } from '@emdash/shared';
 import { client, connect, encodeTopic, memoryTransportPair, serve } from '@emdash/wire/rpc';
+import { render, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import { processHtmlForPreview } from '@core/features/editor/contributions/browser/renderers/html-renderer';
 import { filesWireContract } from '@core/features/files/api';
 import type { FilesClient } from '@core/features/files/api/browser/client';
 import { createFilesWireController } from '@core/features/files/node/wire-controller';
+import { DiffContentPreview } from '@core/features/source-control/browser/diff-view/main-panel/diff-file-renderer';
 
 // The renderer's files client, served by the real desktop wire controller and files runtime.
-const filesClient = vi.hoisted(() => ({ current: null as unknown }));
+const filesClient = vi.hoisted(() => ({ current: null as unknown, failRealPath: 0 }));
 vi.mock('@core/features/files/api/browser/client', () => ({
   getFilesClient: async () => filesClient.current,
+}));
+// The diff preview's context: its workspace is the test project.
+const workspace = vi.hoisted(() => ({ path: '', sshConnectionId: undefined }));
+vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
+  useWorkspace: () => workspace,
+  useWorkspaceId: () => 'workspace',
+  useTaskComposition: () => ({}),
+}));
+vi.mock('@core/primitives/workbench-shell/browser/tabs/pane-context', () => ({
+  usePaneContext: () => ({ pane: { open: () => {} } }),
+}));
+vi.mock('@core/features/editor/contributions/browser/monaco/sticky-diff-editor', () => ({
+  StickyDiffEditor: () => null,
 }));
 
 const SECRET = 'OUTSIDE-SECRET-MARKER';
@@ -51,6 +67,25 @@ beforeAll(async () => {
   await symlink(path.join(outside, 'secret.css'), path.join(project, 'chain2.css'));
   await symlink(path.join('real', 'style.css'), path.join(project, 'inside-link.css'));
   await symlink(project, path.join(base, 'project-link'), 'dir');
+  await writeFile(path.join(project, 'real', 'blob'), Buffer.from(PNG_1PX, 'base64'));
+  await symlink(path.join(project, 'real', 'blob'), path.join(project, 'logo.png'));
+
+  // Directories whose names differ from the workspace's only in Unicode form or by a
+  // compatibility character: distinct directories on disk.
+  const composed = path.join(base, 'caf\u00e9');
+  const decomposed = path.join(base, 'cafe\u0301');
+  await mkdir(path.join(composed, 'sub'), { recursive: true });
+  await mkdir(path.join(decomposed, 'other'), { recursive: true });
+  await writeFile(path.join(composed, 'own.css'), 'p{color:blue}');
+  await writeFile(path.join(decomposed, 'other', 'secret.css'), `/* ${SECRET} nfd */`);
+  await symlink(path.join(decomposed, 'other', 'secret.css'), path.join(composed, 'other.css'));
+  await symlink(path.join(decomposed, 'other', 'secret.css'), path.join(composed, 'sub', 'o.css'));
+  const asciiK = path.join(base, 'Kproj');
+  const kelvin = path.join(base, '\u212Aproj');
+  await mkdir(asciiK, { recursive: true });
+  await mkdir(path.join(kelvin, 'other'), { recursive: true });
+  await writeFile(path.join(kelvin, 'other', 'secret.css'), `/* ${SECRET} kelvin */`);
+  await symlink(path.join(kelvin, 'other', 'secret.css'), path.join(asciiK, 'other.css'));
 
   const runtime = new FilesRuntime({ watcher: new NoopWatcher(), idleTtlMs: 10_000 });
   const runtimePair = memoryTransportPair();
@@ -62,7 +97,20 @@ beforeAll(async () => {
   });
   const rendererPair = memoryTransportPair();
   const stopWire = serve(rendererPair.right, wireController);
-  filesClient.current = client(filesWireContract, connect(rendererPair.left)) as FilesClient;
+  const rendererClient = client(filesWireContract, connect(rendererPair.left)) as FilesClient;
+  filesClient.current = {
+    ...rendererClient,
+    fs: {
+      ...rendererClient.fs,
+      realPath: async (input: { uri: string }) => {
+        if (filesClient.failRealPath > 0) {
+          filesClient.failRealPath -= 1;
+          return { success: false, error: { type: 'io', path: input.uri, message: 'unavailable' } };
+        }
+        return rendererClient.fs.realPath(input as never);
+      },
+    },
+  };
   cleanups.push(stopWire, stopRuntime, async () => {
     await runtimeController.dispose?.();
     await runtime.dispose();
@@ -105,6 +153,76 @@ describe('workspace resource reader against the files runtime', () => {
       'h2{color:green}'
     );
     await expect(reader.readText(path.join(linkedRoot, 'leak.css'))).resolves.toBeNull();
+  });
+});
+
+describe('workspace resource reader edge cases', () => {
+  it('compares real paths exactly, without folding Unicode forms', async () => {
+    const composed = path.join(base, 'caf\u00e9');
+    const reader = createWorkspaceResourceReader(composed, undefined);
+    await expect(reader.readText(path.join(composed, 'own.css'))).resolves.toBe('p{color:blue}');
+    await expect(reader.readText(path.join(composed, 'other.css'))).resolves.toBeNull();
+    await expect(reader.readText(path.join(composed, 'sub', 'o.css'))).resolves.toBeNull();
+    const output = await processHtmlForPreview(
+      '<html><head><link id="x" rel="stylesheet" href="sub/o.css"></head></html>',
+      path.join(composed, 'index.html'),
+      composed,
+      undefined
+    );
+    expect(output).not.toContain(SECRET);
+
+    const asciiK = path.join(base, 'Kproj');
+    const kReader = createWorkspaceResourceReader(asciiK, undefined);
+    await expect(kReader.readText(path.join(asciiK, 'other.css'))).resolves.toBeNull();
+  });
+
+  it('retries the workspace root after a failed lookup', async () => {
+    const reader = createWorkspaceResourceReader(project, undefined);
+    filesClient.failRealPath = 1;
+    await expect(reader.readText(path.join(project, 'local.css'))).resolves.toBeNull();
+    await expect(reader.readText(path.join(project, 'local.css'))).resolves.toBe('h1{color:red}');
+  });
+
+  it('reads an unparseable path as unreadable instead of throwing', async () => {
+    const reader = createWorkspaceResourceReader(project, undefined);
+    await expect(reader.readText(`${project}/local.css\0`)).resolves.toBeNull();
+    await expect(reader.readImage(`${project}/dot.png\0`)).resolves.toBeNull();
+    const broken = createWorkspaceResourceReader(`${project}\0`, undefined);
+    await expect(broken.readText(path.join(project, 'local.css'))).resolves.toBeNull();
+  });
+
+  it("types an image by the document's name when the target's name has no image type", async () => {
+    const reader = createWorkspaceResourceReader(project, undefined);
+    await expect(reader.readImage(path.join(project, 'logo.png'))).resolves.toBe(
+      `data:image/png;base64,${PNG_1PX}`
+    );
+  });
+});
+
+describe('diff view Markdown preview', () => {
+  it('shows local images and leaves outside ones unread', async () => {
+    workspace.path = project;
+    const markdown = '![outside](leak.png)\n\n![local](dot.png)\n';
+    const handle = { getText: () => markdown, onDidChange: () => () => {} };
+    const side = {
+      kind: 'facet',
+      facet: { kind: 'disk' },
+      entry: { status: { kind: 'ready' }, handleFor: () => handle },
+    };
+    render(
+      createElement(DiffContentPreview, {
+        tab: { path: 'README.md', status: 'modified' } as never,
+        side: side as never,
+        previewKind: 'markdown',
+      })
+    );
+    await waitFor(() =>
+      expect(screen.getByAltText('local').getAttribute('src')).toBe(
+        `data:image/png;base64,${PNG_1PX}`
+      )
+    );
+    await waitFor(() => expect(screen.queryByAltText('outside')).toBeNull());
+    expect(document.body.innerHTML).not.toContain(Buffer.from(SECRET).toString('base64'));
   });
 });
 
