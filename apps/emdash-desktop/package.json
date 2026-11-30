@@ -156,6 +156,10 @@
           "production",
           "^production",
           {
+            "fileset": "{projectRoot}/.env.production",
+            "includeIgnored": true
+          },
+          {
             "env": "VITE_POSTHOG_KEY"
           },
           {

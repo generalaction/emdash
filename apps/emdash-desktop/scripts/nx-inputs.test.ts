@@ -31,6 +31,11 @@ async function filesFor(project: string, target: string): Promise<string[]> {
   return plans[`${project}:${target}`]?.files ?? [];
 }
 
+async function envFor(project: string, target: string): Promise<string[]> {
+  const plans = (await getInspector()).inspectTaskInputs({ project, target }, {});
+  return plans[`${project}:${target}`]?.environment ?? [];
+}
+
 describe('Nx dependency inputs', () => {
   it('keeps dependency production inputs in the cached targets', async () => {
     for (const project of projects) {
@@ -61,6 +66,20 @@ describe('Nx dependency inputs', () => {
       expect(await filesFor(project, 'format:check')).not.toEqual(
         expect.arrayContaining([expect.stringMatching(/^packages\/shared\//)])
       );
+    }
+  });
+
+  it('hashes the desktop build environment inputs', async () => {
+    const environment = await envFor('@emdash/emdash-desktop', 'build');
+    for (const variable of [
+      'VITE_POSTHOG_KEY',
+      'VITE_POSTHOG_HOST',
+      'VITE_BUILD',
+      'VITE_FEEDBACK_RELAY_URL',
+      'VITE_WAITLIST_API_URL',
+      'VITE_LOG_LEVEL',
+    ]) {
+      expect(environment, variable).toContain(variable);
     }
   });
 });
