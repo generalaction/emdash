@@ -68,8 +68,9 @@ splices from the retained snapshot when the generation still matches, appending
 only missing bytes instead of resetting rendered output. Generation changes or
 evicted gaps still reset the sink from the retained snapshot.
 
-The underlying protocol follower resyncs on update-before-seed, generation
-mismatch, sequence gap, or invalid log delta. Resync events use the same `resync`
+Chunks that arrive before the replica's first snapshot is applied are held and replayed on it
+(see [live models](./live-model.md)). The underlying protocol follower resyncs on a hold
+overflow before that seed, generation mismatch, sequence gap, or invalid log delta. Resync events use the same `resync`
 instrumentation hook as live models.
 
 ## API Layer Usage

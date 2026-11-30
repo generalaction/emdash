@@ -152,7 +152,38 @@ export class LiveFollower<T> {
     return this.needsResync || this.running;
   }
 
+  /**
+   * Seeds from a snapshot the owner fetched. Every owner is expected to seed once after
+   * attaching: updates that arrive before that are held (bounded) and replayed here, so an update
+   * the snapshot already covers costs nothing. Without a seed, a full hold buffer resyncs.
+   */
   seed(snapshot: LiveSnapshot<T>): void {
+    if (this.running || this.heldDuringResync.length === 0) {
+      this.applySeed(snapshot);
+      return;
+    }
+    // Replay as a resync episode does, the seed's own callbacks included: an update delivered from
+    // one queues behind the held ones, and a gap re-arms rather than starting a loop mid-replay.
+    this.running = this.holding = true;
+    let replayed = false;
+    try {
+      this.applySeed(snapshot);
+      this.drainHeldUpdates();
+      replayed = true;
+    } finally {
+      this.endEpisode();
+      this.replayRefusal = undefined;
+      if (!replayed) {
+        // A callback threw: what is still held was never applied. Refetch, as a gap would.
+        this.heldDuringResync = [];
+        this.invalidate();
+      }
+    }
+    if (this.needsResync) this.kick();
+    else if (!this.disposed) this.settleWaiters((waiter) => waiter.resolve());
+  }
+
+  private applySeed(snapshot: LiveSnapshot<T>): void {
     this.materializer.seed(snapshot);
     this.generation = snapshot.generation;
     this.sequence = snapshot.sequence;
@@ -165,7 +196,9 @@ export class LiveFollower<T> {
     // update against it would only schedule another refetch. Hold it and replay it against
     // the new snapshot instead; on a busy source a refetch window always catches an update,
     // and re-running the loop for each one would never settle.
-    if (this.holding) {
+    // Before the owner's first seed the same holds: seed() replays it. Not after a resync gave
+    // up, though: then the next update starts a fresh one, as documented.
+    if (this.holding || (!this.isReady() && !this.running && !this.needsResync)) {
       this.holdDuringResync(update);
       return;
     }
@@ -175,7 +208,8 @@ export class LiveFollower<T> {
   private holdDuringResync(update: LiveUpdate): void {
     if (this.heldDuringResync.length >= MAX_UPDATES_HELD_DURING_RESYNC) {
       this.heldDuringResync = [];
-      this.triggerResync('sequence-gap', { reason: 'resync-hold-overflow' });
+      const reason = this.isReady() ? 'resync-hold-overflow' : 'update-before-seed';
+      this.triggerResync('sequence-gap', { reason });
       return;
     }
     // Kept for later: another reader of the same object may change it meanwhile, so nobody may
@@ -295,6 +329,17 @@ export class LiveFollower<T> {
   }
 
   /**
+   * The owner's own first snapshot failed, timed out or was cancelled. Leaves the follower needing
+   * a resync, so the next update starts one; one starts at once if updates are already held.
+   * Nothing to do once seeded, while a resync runs (it seeds), or after dispose.
+   */
+  seedFailed(): void {
+    if (this.disposed || this.isReady() || this.running) return;
+    this.needsResync = true;
+    if (this.heldDuringResync.length > 0) this.kick();
+  }
+
+  /**
    * Marks the follower stale and starts the resync loop without exposing a
    * promise. Failures flow through the resync failure policy, so no caller
    * can leak an unhandled rejection from this path.
@@ -365,7 +410,7 @@ export class LiveFollower<T> {
       try {
         const snapshot = await this.refetchSnapshot();
         if (this.disposed) return this.endEpisode();
-        this.seed(snapshot);
+        this.applySeed(snapshot);
         this.drainHeldUpdates();
         // A callback during the replay (instrumentation, onApplied) may have disposed us.
         if (this.disposed) return this.endEpisode();
