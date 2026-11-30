@@ -164,7 +164,9 @@ describe('terminal retention', () => {
       pty.unmount();
       pty.mount(container);
     }
-    await waitUntil(() => !renderService(pty)._isPaused);
+    // The cycles run synchronously, so the IntersectionObserver never sees the terminal
+    // parked and rendering is never paused. What the counts below need is for the render
+    // work queued by the last mount() to finish.
     await settleRenderFrames();
 
     expect(document.querySelectorAll('canvas').length).toBe(canvasCount);
