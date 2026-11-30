@@ -50,6 +50,12 @@ export class AcpSubagentTabResource implements TabResource {
     this.parent.bootstrap();
     this.store.bootstrap();
   }
+
+  /** Retries the subagent, and first its conversation when that failed to start. */
+  retry(): void {
+    if (this.parent.loadError) this.parent.retry();
+    this.store.retry();
+  }
 }
 
 function providerIdOf(store: AcpSubagentStore): string {

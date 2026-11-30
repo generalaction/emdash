@@ -19,7 +19,8 @@ import { createTranscriptFileCommands } from './transcript-file-commands';
 export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
   const { pane } = usePaneContext();
   const activeTab = pane.resolvedTabs.find((t) => t.isActive && t.kind === ACP_SUBAGENT_TAB_KIND);
-  const store = activeTab ? (activeTab.resource as AcpSubagentTabResource).store : null;
+  const resource = activeTab ? (activeTab.resource as AcpSubagentTabResource) : null;
+  const store = resource?.store ?? null;
   const providerId = store
     ? conversationRegistry.get(store.taskId)?.conversations.get(store.conversationId)?.data
         .providerId
@@ -75,7 +76,7 @@ export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
           ) : (
             <span>
               This subagent isn’t available.{' '}
-              <button type="button" className="underline" onClick={() => store.retry()}>
+              <button type="button" className="underline" onClick={() => resource?.retry()}>
                 Retry
               </button>
             </span>
