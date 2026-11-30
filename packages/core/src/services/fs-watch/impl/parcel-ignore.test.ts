@@ -58,6 +58,11 @@ const UNSAFE = [
   '**//**',
   './b/**',
   'C:/work/**',
+  '**/foo.*',
+  '**/..*',
+  '**/...*',
+  '**/a.b.*',
+  '**/.*',
 ];
 
 /** Deterministic PRNG (mulberry32). */
@@ -94,6 +99,10 @@ const PATTERN_SEGMENTS = [
   'tmp',
   'work',
   'C:',
+  'foo.*',
+  '..*',
+  '.*',
+  'a.b.*',
 ];
 const PATH_SEGMENTS = [
   'a',
@@ -114,6 +123,13 @@ const PATH_SEGMENTS = [
   'work',
   'root',
   'src',
+  'foo',
+  'foo.',
+  'foo..',
+  'foo.x',
+  '...',
+  'a.b.',
+  '.x',
 ];
 
 function randomPattern(next: () => number): string {
@@ -226,6 +242,14 @@ describe.runIf(process.platform === 'linux')('parcelIgnore against a real watche
     'build-dir/file.txt',
     'pkg/build-2',
     '"b',
+    'foo.',
+    'foo..',
+    'x/foo.',
+    'x/foo..',
+    'foo.txt',
+    '...',
+    'x/...',
+    'a.b.',
   ];
 
   /** Events seen under the original and the rewritten list for one write to every file. */

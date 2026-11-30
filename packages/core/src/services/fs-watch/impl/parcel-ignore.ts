@@ -2,8 +2,12 @@
 const NAME = String.raw`(?!\.\.?(?:/|$))[\w.-]+`;
 /** A relative path of plain segments: no glob syntax, quotes, empty segments, `.` or `..`. */
 const PLAIN_PATH = new RegExp(String.raw`^${NAME}(?:/${NAME})*$`);
-/** A plain segment followed by one trailing `*`, as in `.watchman-cookie-*`. */
-const NAME_PREFIX = new RegExp(String.raw`^${NAME}\*$`);
+/**
+ * A plain segment followed by one trailing `*`, as in `.watchman-cookie-*`. Not after a `.`: inside
+ * an extglob picomatch reads `.*` as "a name that is not `.` or `..`", so `foo.*` would stop
+ * matching `foo.` and `foo..`.
+ */
+const NAME_PREFIX = new RegExp(String.raw`^${NAME}(?<!\.)\*$`);
 
 /**
  * Rewrites watch ignore globs into fewer patterns with the same meaning that @parcel/watcher can
