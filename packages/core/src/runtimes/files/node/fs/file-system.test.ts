@@ -67,6 +67,86 @@ describe('FileSystemRuntime', () => {
     }
   });
 
+  it('reads binary files as a flag without content', async () => {
+    const root = await makeRoot();
+    const binary = Buffer.alloc(3 * 1024 * 1024, 0x41);
+    binary[5] = 0;
+    await writeFile(path.join(root, 'data.bin'), binary);
+    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+
+    try {
+      const read = await runtime.fs.readText({
+        path: runtimeRoot(path.join(root, 'data.bin')),
+        options: { maxBytes: 2 * 1024 * 1024 },
+      });
+      expect(read).toEqual(
+        ok({
+          content: '',
+          binary: true,
+          truncated: true,
+          totalSize: binary.length,
+          etag: expect.not.stringMatching(/^sha256:/u),
+        })
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('treats NULs after a UTF-8 BOM as binary', async () => {
+    const root = await makeRoot();
+    const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.alloc(1024, 0)]);
+    await writeFile(path.join(root, 'bom.bin'), bytes);
+    await writeFile(
+      path.join(root, 'bom.txt'),
+      Buffer.concat([bytes.subarray(0, 3), Buffer.from('text\n')])
+    );
+    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+
+    try {
+      const binary = await runtime.fs.readText({ path: runtimeRoot(path.join(root, 'bom.bin')) });
+      expect(binary).toMatchObject(ok({ content: '', binary: true, totalSize: 1027 }));
+      const text = await runtime.fs.readText({ path: runtimeRoot(path.join(root, 'bom.txt')) });
+      expect(text).toMatchObject(ok({ content: '\ufefftext\n', truncated: false }));
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('reads only the returned prefix of a large text file and hashes nothing', async () => {
+    const root = await makeRoot();
+    await writeFile(path.join(root, 'large.txt'), 'line\n'.repeat(1_000_000));
+    await writeFile(path.join(root, 'small.txt'), 'one\ntwo\n');
+    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+
+    try {
+      const large = await runtime.fs.readText({
+        path: runtimeRoot(path.join(root, 'large.txt')),
+        options: { maxBytes: 1024 },
+      });
+      expect(large.success).toBe(true);
+      if (!large.success) throw large.error;
+      expect(large.data.content).toBe('line\n'.repeat(205).slice(0, 1024));
+      expect(large.data.truncated).toBe(true);
+      expect(large.data.totalSize).toBe(5_000_000);
+      // A stat ETag: the 5 MB file was not read to the end to hash it.
+      expect(large.data.etag).not.toMatch(/^sha256:/u);
+      expect(large.data.binary).toBeUndefined();
+
+      const small = await runtime.fs.readText({ path: runtimeRoot(path.join(root, 'small.txt')) });
+      expect(small).toEqual(
+        ok({
+          content: 'one\ntwo\n',
+          truncated: false,
+          totalSize: 8,
+          etag: expect.stringMatching(/^sha256:/u),
+        })
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('serializes conditional writes against the same ETag', async () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'file.txt'), 'before');

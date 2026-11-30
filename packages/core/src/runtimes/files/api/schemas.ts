@@ -62,6 +62,11 @@ export const readTextResultSchema = z.object({
   truncated: z.boolean(),
   totalSize: z.number().int().nonnegative(),
   etag: z.string(),
+  /**
+   * Set when the file is binary (a NUL in its first 8 KiB): `content` is empty. Added in
+   * protocol 12.4; older hosts return binary bytes decoded as UTF-8 instead.
+   */
+  binary: z.boolean().optional(),
 });
 
 export const readBytesMetaSchema = z.object({

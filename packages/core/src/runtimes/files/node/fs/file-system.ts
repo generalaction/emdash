@@ -41,7 +41,13 @@ import type {
   RootResource,
 } from '#runtimes/files/node/root/root-resource';
 import { enumerateFiles } from './enumerate';
-import { mimeTypeForPath, normalizeMaxBytes, readStrongSnapshot } from './metadata';
+import {
+  etagForStat,
+  mimeTypeForPath,
+  normalizeMaxBytes,
+  readStrongSnapshot,
+  strongEtag,
+} from './metadata';
 import {
   copyBetweenRoots,
   createDirectoryInRoot,
@@ -115,6 +121,12 @@ export class FileSystemRuntime {
     });
   }
 
+  /**
+   * Reads at most `maxBytes` of a text file. Only bytes that are returned are read: a
+   * truncated read gets a stat ETag instead of hashing the rest of the file. A file whose
+   * first 8 KiB hold a NUL is binary: it returns no content and `binary: true` after
+   * reading that sniff alone, and reports `truncated` so older callers never use it as text.
+   */
   readText(input: ReadFileKey): Promise<Result<ReadTextResult, FsError>> {
     return this.runAt(input, async (root, relative) => {
       const resolved = await root.paths.resolveFollowed(relative);
@@ -130,17 +142,36 @@ export class FileSystemRuntime {
             if (before.isDirectory()) return err({ type: 'is-a-directory', path: relative });
             if (!before.isFile()) return err(notRegularFile(relative));
             const readSize = Math.min(before.size, normalizeMaxBytes(input.options?.maxBytes));
-            const snapshot = await readStrongSnapshot(handle, before.size, readSize);
+            // Sniff into a small buffer: a binary file never costs a `readSize` allocation.
+            const sniff = Buffer.alloc(Math.min(readSize, BINARY_SNIFF_BYTES));
+            let filled = await readInto(handle, sniff, 0, sniff.length);
+            const binary = isBinarySample(sniff.subarray(0, filled));
+            let bytes = sniff.subarray(0, filled);
+            if (!binary && readSize > sniff.length) {
+              bytes = Buffer.alloc(readSize);
+              sniff.copy(bytes, 0, 0, filled);
+              filled += await readInto(handle, bytes, filled, readSize - filled);
+            }
             const after = await handle.stat();
-            if (!sameFileVersion(before, after)) {
+            if (!sameFileVersion(before, after) || (!binary && filled !== readSize)) {
               if (attempt === 0) continue;
               return err(changedWhileReading(relative));
             }
+            if (binary) {
+              return ok({
+                content: '',
+                binary: true,
+                truncated: after.size > 0,
+                totalSize: after.size,
+                etag: etagForStat(after),
+              });
+            }
+            const truncated = after.size > readSize;
             return ok({
-              content: snapshot.bytes.toString('utf8'),
-              truncated: after.size > snapshot.bytes.length,
+              content: bytes.toString('utf8'),
+              truncated,
               totalSize: after.size,
-              etag: snapshot.etag,
+              etag: truncated ? etagForStat(after) : strongEtag(bytes),
             });
           } finally {
             await handle.close();
@@ -473,6 +504,34 @@ function bufferBlobSource(bytes: Buffer): AsyncIterable<Uint8Array> {
       };
     },
   };
+}
+
+const BINARY_SNIFF_BYTES = 8 * 1024;
+
+/** Git's heuristic: a NUL in the sniff means binary, with or without a UTF-8 BOM. */
+function isBinarySample(sample: Uint8Array): boolean {
+  return sample.includes(0);
+}
+
+/** Reads up to `length` bytes into `buffer` at `offset` (also the file position). */
+async function readInto(
+  handle: Awaited<ReturnType<typeof open>>,
+  buffer: Buffer,
+  offset: number,
+  length: number
+): Promise<number> {
+  let filled = 0;
+  while (filled < length) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset + filled,
+      length - filled,
+      offset + filled
+    );
+    if (bytesRead === 0) break;
+    filled += bytesRead;
+  }
+  return filled;
 }
 
 function sameFileVersion(
