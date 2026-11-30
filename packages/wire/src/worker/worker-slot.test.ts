@@ -157,6 +157,82 @@ describe('WireWorkerHost and WorkerSlot', () => {
     await host.dispose();
   });
 
+  it('starts a fresh restart budget after a generation stayed healthy', async () => {
+    const clock = createManualClock();
+    const spawner = new FakeWorkerProcessSpawner();
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const worker = host.create(apiComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+      // One restart per budget.
+      supervision: { restart: 'on-failure', schedule: retrySchedules.fixed(0, 1) },
+    });
+
+    const crashAfter = async (readyForMs: number, generation: number): Promise<void> => {
+      await waitFor(() => spawner.processes.length === generation);
+      void startChild(spawner.latest());
+      await worker.ready();
+      await clock.advanceBy(readyForMs);
+      spawner.latest().emitExit({ code: 1 });
+      await clock.runAll();
+    };
+
+    void worker.ready();
+    await flush();
+    // Crashes at once: the only restart of this budget is used.
+    await crashAfter(0, 1);
+    // Stays healthy for 60 s, then crashes: the budget starts again, so it is restarted.
+    await crashAfter(60_000, 2);
+    await waitFor(() => spawner.processes.length === 3);
+    expect(worker.state.kind).toBe('starting');
+    // Crashes just short of healthy: the new budget's only restart is used up, so it fails.
+    await crashAfter(59_999, 3);
+    await waitFor(() => worker.state.kind === 'failed');
+    expect(worker.state).toMatchObject({ kind: 'failed', attempts: 2 });
+    expect(spawner.processes).toHaveLength(3);
+
+    await host.dispose();
+  });
+
+  it('still fails a worker that crashes soon after every start with the default schedule', async () => {
+    const clock = createManualClock();
+    const spawner = new FakeWorkerProcessSpawner();
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const worker = host.create(apiComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+    });
+
+    void worker.ready();
+    await flush();
+    for (let generation = 1; generation <= 6; generation += 1) {
+      // The longest default restart delay is 2.5 s, well inside the 10 s ready deadline.
+      if (generation > 1) {
+        await waitFor(() => worker.state.kind === 'restarting');
+        await clock.advanceBy(2_500);
+      }
+      await waitFor(() => spawner.processes.length === generation);
+      void startChild(spawner.latest());
+      await worker.ready();
+      await clock.advanceBy(30_000);
+      spawner.latest().emitExit({ code: 1 });
+      await flush();
+    }
+    await waitFor(() => worker.state.kind === 'failed');
+    expect(worker.state).toMatchObject({ kind: 'failed', attempts: 6 });
+    expect(spawner.processes).toHaveLength(6);
+
+    await host.dispose();
+  });
+
   it('fails in-flight calls cleanly when a worker dies and restarts it', async () => {
     const clock = createManualClock();
     const spawner = new FakeWorkerProcessSpawner();
