@@ -37,7 +37,9 @@ export function createFsWatchController(options: CreateFsWatchControllerOptions)
         } catch (releaseError) {
           options.onError?.(`release failed watch ${keyId(key)}`, releaseError);
         }
-        if (!signal.aborted) options.onError?.(`watch ${keyId(key)}`, error);
+        if (!signal.aborted) {
+          options.onError?.(`cannot watch ${key.root}: ${errorMessage(error)}`, error);
+        }
         throw error;
       }
       return () => {
@@ -58,4 +60,8 @@ export function createFsWatchController(options: CreateFsWatchControllerOptions)
 
 function keyId(key: FsWatchKey): string {
   return stableStringify(key);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

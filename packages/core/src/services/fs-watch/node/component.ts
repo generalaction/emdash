@@ -7,6 +7,13 @@ import { createWatchService } from '#services/fs-watch/impl/watch-service';
 
 export const fsWatchComponentConfigSchema = z.object({});
 
+let nativeCallHung = false;
+
+/** Whether this process is failing because a native watcher call never returned. */
+export function isNativeCallHung(): boolean {
+  return nativeCallHung;
+}
+
 export const fsWatchComponent = defineWireComponent({
   id: 'fs-watch',
   contract: fsWatchContract,
@@ -21,8 +28,10 @@ export const fsWatchComponent = defineWireComponent({
       onError,
     });
     const failureSignal = backend.failureSignal;
-    const onBackendFailure = (): void =>
+    const onBackendFailure = (): void => {
+      nativeCallHung = true;
       fatal(failureSignal.reason ?? new Error('Native watcher backend failed'));
+    };
     failureSignal.addEventListener('abort', onBackendFailure, { once: true });
     scope.add(() => failureSignal.removeEventListener('abort', onBackendFailure));
     return instance({
