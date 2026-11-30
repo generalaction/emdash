@@ -60,6 +60,11 @@ export class LiveLogClient {
     return this.follower.refresh();
   }
 
+  /** The owner's first snapshot failed; see `LiveFollower.seedFailed`. */
+  seedFailed(): void {
+    this.follower.seedFailed();
+  }
+
   /** Triggers a resync without exposing a promise; failures follow the policy. */
   invalidate(): void {
     this.follower.invalidate();

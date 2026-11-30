@@ -37,6 +37,10 @@ import {
   getLog as readLog,
 } from '#runtimes/git/node/checkout/ops/log';
 import { computeStatusState } from '#runtimes/git/node/checkout/ops/status';
+import {
+  UntrackedStatsCache,
+  type UntrackedStatsOptions,
+} from '#runtimes/git/node/checkout/ops/untracked-stats';
 import { pushFailed } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
 import { execGitWithProgress } from '#runtimes/git/node/exec/transfer-progress';
@@ -46,15 +50,18 @@ import { assertSafeRevision, checkoutFailures, InvalidCheckoutPathError } from '
 type GitCheckoutOptions = {
   identity: CheckoutIdentity;
   exec: BoundExec;
+  untrackedStats?: UntrackedStatsOptions;
 };
 
 export class GitCheckout {
   readonly identity: CheckoutIdentity;
   private readonly exec: BoundExec;
+  private readonly untrackedStats: UntrackedStatsCache;
 
   constructor(options: GitCheckoutOptions) {
     this.identity = options.identity;
     this.exec = options.exec;
+    this.untrackedStats = new UntrackedStatsCache(options.untrackedStats);
   }
 
   get checkoutRoot(): string {
@@ -66,7 +73,10 @@ export class GitCheckout {
   }
 
   getStatus(): Promise<CheckoutStatusState> {
-    return computeStatusState(this.exec, this.gitDir);
+    return computeStatusState(this.exec, this.gitDir, {
+      checkoutRoot: this.checkoutRoot,
+      stats: this.untrackedStats,
+    });
   }
 
   getHead(): Promise<CheckoutHeadState> {

@@ -103,6 +103,32 @@ describe('checkout changes state', () => {
     });
   });
 
+  it('takes untracked line counts from host status, and shows none when the host sends none', () => {
+    const status = okStatus({
+      'small.md': { index: 'untracked', worktree: 'untracked' },
+      'large.txt': { index: 'untracked', worktree: 'untracked' },
+      'data.bin': { index: 'untracked', worktree: 'untracked' },
+      'old-host.md': { index: 'untracked', worktree: 'untracked' },
+    });
+    if (status.kind !== 'ok') throw new Error('expected ok');
+    status.entries[portablePath('small.md')]!.untrackedStats = { lines: 4, binary: false };
+    status.entries[portablePath('large.txt')]!.untrackedStats = { lines: null, binary: false };
+    status.entries[portablePath('data.bin')]!.untrackedStats = { lines: null, binary: true };
+
+    // Stale metadata from an earlier refresh never overrides status for untracked entries.
+    const projected = projectCheckoutChanges(status, {
+      staged: [],
+      unstaged: [change('small.md', 'added', 99)],
+    });
+
+    expect(projected.unstaged).toEqual([
+      change('small.md', 'added', 4),
+      change('large.txt', 'added', 0),
+      change('data.bin', 'added', 0),
+      change('old-host.md', 'added', 0),
+    ]);
+  });
+
   it('stages all files with one entry per path', () => {
     const changes: CheckoutChangesState = {
       staged: [change('partial.ts', 'added', 2)],

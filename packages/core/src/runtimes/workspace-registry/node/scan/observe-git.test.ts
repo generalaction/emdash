@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -38,6 +38,43 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(repo, { recursive: true, force: true });
+});
+
+describe('observeWorkspaceGit and the index', () => {
+  it('does not rewrite .git/index when a tracked file was only touched', async () => {
+    const index = join(repo, '.git', 'index');
+    await writeFile(join(repo, 'tracked.txt'), 'tracked\nmore\n');
+    await git('status');
+    const future = new Date(Date.now() + 60_000);
+    await utimes(join(repo, 'tracked.txt'), future, future);
+    // Backdate the index to a whole second an hour ago: any rewrite gives it a new mtime,
+    // whatever the filesystem's timestamp granularity.
+    const backdated = new Date(Math.floor(Date.now() / 1000) * 1000 - 3_600_000);
+    await utimes(index, backdated, backdated);
+
+    const observed = await observeWorkspaceGit(gitContext, repo, undefined, {
+      untrackedCache: createUntrackedLinesCache(),
+    });
+
+    expect(observed?.diffStats).toEqual({ added: 1, deleted: 0 });
+    expect((await stat(index)).mtimeMs).toBe(backdated.getTime());
+    // Plain `git status` would have refreshed and rewritten it.
+    await git('status');
+    expect((await stat(index)).mtimeMs).not.toBe(backdated.getTime());
+  });
+
+  it('counts a rename as a rename, as porcelain git diff does', async () => {
+    await writeFile(join(repo, 'long.txt'), 'line\n'.repeat(50));
+    await git('add', 'long.txt');
+    await git('commit', '-m', 'long');
+    await git('mv', 'long.txt', 'moved.txt');
+
+    const observed = await observeWorkspaceGit(gitContext, repo, undefined, {
+      untrackedCache: createUntrackedLinesCache(),
+    });
+
+    expect(observed?.diffStats).toEqual({ added: 0, deleted: 0 });
+  });
 });
 
 describe('observeWorkspaceGit untracked line counting', () => {

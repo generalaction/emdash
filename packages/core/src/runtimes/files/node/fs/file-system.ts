@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
+import { createConcurrencyLimiter, type ConcurrencyLimiter } from '@emdash/shared/concurrency';
 import type { LiveJobContext } from '@emdash/wire/live';
 import type { BlobSource, WireFile } from '@emdash/wire/rpc';
 import {
@@ -26,6 +27,7 @@ import {
   type PathList,
   type ReadBytesMeta,
   type ReadFileKey,
+  type ContentEtagResult,
   type ReadTextResult,
   type UploadFileInput,
   type UploadFileResult,
@@ -41,7 +43,13 @@ import type {
   RootResource,
 } from '#runtimes/files/node/root/root-resource';
 import { enumerateFiles } from './enumerate';
-import { mimeTypeForPath, normalizeMaxBytes, readStrongSnapshot } from './metadata';
+import {
+  mimeTypeForPath,
+  normalizeMaxBytes,
+  readStrongSnapshot,
+  strongEtag,
+  strongEtagForHandle,
+} from './metadata';
 import {
   copyBetweenRoots,
   createDirectoryInRoot,
@@ -61,8 +69,25 @@ const REPOSITORY_PROBE_CONCURRENCY = 8;
  * successful mutation is reflected into affected live folder listings before it
  * resolves (ack-time republish); the fs watcher covers external changes only.
  */
+/** File reads (`readText`, `readBytes`) that may run at once; the rest queue in order. */
+export const FILE_READ_CONCURRENCY = 16;
+
+export type FileSystemRuntimeOptions = {
+  /** Shares or replaces the read queue; defaults to {@link FILE_READ_CONCURRENCY} slots. */
+  readLimiter?: ConcurrencyLimiter;
+};
+
+const NEVER_ABORTED = new AbortController().signal;
+
 export class FileSystemRuntime {
-  constructor(private readonly allocations: FilesAllocationGraph) {}
+  private readonly reads: ConcurrencyLimiter;
+
+  constructor(
+    private readonly allocations: FilesAllocationGraph,
+    options: FileSystemRuntimeOptions = {}
+  ) {
+    this.reads = options.readLimiter ?? createConcurrencyLimiter(FILE_READ_CONCURRENCY);
+  }
 
   stat(input: AbsolutePathKey): Promise<Result<FileStat, FsError>> {
     return this.runAt(input, async (root, relative) => {
@@ -115,8 +140,26 @@ export class FileSystemRuntime {
     });
   }
 
-  readText(input: ReadFileKey): Promise<Result<ReadTextResult, FsError>> {
-    return this.runAt(input, async (root, relative) => {
+  /**
+   * Reads at most `maxBytes` of a text file. Only bytes that are returned are read. The
+   * ETag a conditional write checks is a hash of the whole file, so only a read that
+   * returns the whole text file carries one; a truncated or binary read carries none, and
+   * a caller that needs one asks {@link contentEtag}. A file whose first 8 KiB hold a NUL
+   * is binary: it returns no content and `binary: true` after reading that sniff alone,
+   * and reports `truncated` so older callers never use it as text.
+   *
+   * Queued behind {@link FILE_READ_CONCURRENCY} other reads; cancelled with `signal` (the
+   * request's, which also aborts when its client goes away).
+   */
+  readText(
+    input: ReadFileKey,
+    signal: AbortSignal = NEVER_ABORTED
+  ): Promise<Result<ReadTextResult, FsError>> {
+    return this.reads.run(signal, () => this.readTextNow(input));
+  }
+
+  private readTextNow(input: ReadFileKey): Promise<Result<ReadTextResult, FsError>> {
+    return this.runAt<ReadTextResult>(input, async (root, relative) => {
       const resolved = await root.paths.resolveFollowed(relative);
       if (!resolved.success) return resolved;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -130,17 +173,38 @@ export class FileSystemRuntime {
             if (before.isDirectory()) return err({ type: 'is-a-directory', path: relative });
             if (!before.isFile()) return err(notRegularFile(relative));
             const readSize = Math.min(before.size, normalizeMaxBytes(input.options?.maxBytes));
-            const snapshot = await readStrongSnapshot(handle, before.size, readSize);
+            // Sniff into a small buffer: a binary file never costs a `readSize` allocation.
+            const sniff = Buffer.alloc(Math.min(readSize, BINARY_SNIFF_BYTES));
+            let filled = await readInto(handle, sniff, 0, sniff.length);
+            const binary = isBinarySample(sniff.subarray(0, filled));
+            let bytes = sniff.subarray(0, filled);
+            if (!binary && readSize > sniff.length) {
+              bytes = Buffer.alloc(readSize);
+              sniff.copy(bytes, 0, 0, filled);
+              filled += await readInto(handle, bytes, filled, readSize - filled);
+            }
             const after = await handle.stat();
-            if (!sameFileVersion(before, after)) {
+            if (!sameFileVersion(before, after) || (!binary && filled !== readSize)) {
               if (attempt === 0) continue;
               return err(changedWhileReading(relative));
             }
+            if (binary) {
+              return ok({
+                content: '',
+                binary: true,
+                truncated: after.size > 0,
+                totalSize: after.size,
+              });
+            }
+            const content = bytes.toString('utf8');
+            if (after.size > readSize) {
+              return ok({ content, truncated: true, totalSize: after.size });
+            }
             return ok({
-              content: snapshot.bytes.toString('utf8'),
-              truncated: after.size > snapshot.bytes.length,
+              content,
+              truncated: false,
               totalSize: after.size,
-              etag: snapshot.etag,
+              etag: strongEtag(bytes),
             });
           } finally {
             await handle.close();
@@ -153,7 +217,59 @@ export class FileSystemRuntime {
     });
   }
 
+  /**
+   * The ETag a conditional write accepts: a hash of the whole file, computed on demand for
+   * callers whose read was truncated (or who need only the version). Queued behind the
+   * same read slots as {@link readText}; cancelled with `signal`.
+   */
+  contentEtag(
+    input: AbsolutePathKey,
+    signal: AbortSignal = NEVER_ABORTED
+  ): Promise<Result<ContentEtagResult, FsError>> {
+    return this.reads.run(signal, () => this.contentEtagNow(input));
+  }
+
+  private contentEtagNow(input: AbsolutePathKey): Promise<Result<ContentEtagResult, FsError>> {
+    return this.runAt(input, async (root, relative) => {
+      const resolved = await root.paths.resolveFollowed(relative);
+      if (!resolved.success) return resolved;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const handle = await open(
+            resolved.data.realPath,
+            constants.O_RDONLY | constants.O_NONBLOCK
+          );
+          try {
+            const before = await handle.stat();
+            if (before.isDirectory()) return err({ type: 'is-a-directory', path: relative });
+            if (!before.isFile()) return err(notRegularFile(relative));
+            const etag = await strongEtagForHandle(handle, before.size);
+            const after = await handle.stat();
+            if (!sameFileVersion(before, after)) {
+              if (attempt === 0) continue;
+              return err(changedWhileReading(relative));
+            }
+            return ok({ etag, totalSize: after.size });
+          } finally {
+            await handle.close();
+          }
+        } catch (error) {
+          return err(toFsError(error, relative));
+        }
+      }
+      throw new Error('contentEtag exhausted its read attempts');
+    });
+  }
+
+  /** Queued behind {@link FILE_READ_CONCURRENCY} other reads; cancelled with `signal`. */
   readBytes(
+    input: ReadFileKey,
+    signal: AbortSignal = NEVER_ABORTED
+  ): Promise<Result<{ meta: ReadBytesMeta; source: BlobSource }, FsError>> {
+    return this.reads.run(signal, () => this.readBytesNow(input));
+  }
+
+  private readBytesNow(
     input: ReadFileKey
   ): Promise<Result<{ meta: ReadBytesMeta; source: BlobSource }, FsError>> {
     return this.runAt(input, async (root, relative) => {
@@ -473,6 +589,34 @@ function bufferBlobSource(bytes: Buffer): AsyncIterable<Uint8Array> {
       };
     },
   };
+}
+
+const BINARY_SNIFF_BYTES = 8 * 1024;
+
+/** Git's heuristic: a NUL in the sniff means binary, with or without a UTF-8 BOM. */
+function isBinarySample(sample: Uint8Array): boolean {
+  return sample.includes(0);
+}
+
+/** Reads up to `length` bytes into `buffer` at `offset` (also the file position). */
+async function readInto(
+  handle: Awaited<ReturnType<typeof open>>,
+  buffer: Buffer,
+  offset: number,
+  length: number
+): Promise<number> {
+  let filled = 0;
+  while (filled < length) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset + filled,
+      length - filled,
+      offset + filled
+    );
+    if (bytesRead === 0) break;
+    filled += bytesRead;
+  }
+  return filled;
 }
 
 function sameFileVersion(

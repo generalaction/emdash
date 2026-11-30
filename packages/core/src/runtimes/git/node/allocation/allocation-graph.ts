@@ -4,6 +4,7 @@ import { KeyedMutex } from '@emdash/shared/concurrency';
 import type { CheckoutSelector, GitResolutionError, RepositorySelector } from '#runtimes/git/api';
 import { CheckoutResource } from '#runtimes/git/node/checkout/checkout-resource';
 import { GitCheckout } from '#runtimes/git/node/checkout/git-checkout';
+import type { UntrackedStatsOptions } from '#runtimes/git/node/checkout/ops/untracked-stats';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { GitRepository } from '#runtimes/git/node/repository/git-repository';
 import { RepositoryResource } from '#runtimes/git/node/repository/repository-resource';
@@ -28,6 +29,7 @@ export type GitAllocationGraphOptions = Readonly<{
   idleTtlMs?: number;
   aliasTtlMs?: number;
   maxFileContentStates?: number;
+  untrackedStats?: UntrackedStatsOptions;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -88,6 +90,7 @@ export class GitAllocationGraph {
         const commands = new GitCheckout({
           identity,
           exec: options.exec.withCwd(identity.checkoutRoot),
+          untrackedStats: options.untrackedStats,
         });
         const resource = await CheckoutResource.create({
           identity,

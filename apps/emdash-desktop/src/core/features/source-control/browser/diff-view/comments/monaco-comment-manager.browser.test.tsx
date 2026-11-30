@@ -22,6 +22,36 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+// The diff worker computes line changes asynchronously, and its first run has to load the
+// worker bundle, which takes seconds when other browser files run in parallel. Wait for the
+// editor to report a computed diff. The deadline is generous, well under the 15 s test
+// timeout, so a regression fails here with a clear message instead of hanging; the listener
+// is removed on both outcomes.
+const DIFF_DEADLINE_MS = 10_000;
+
+function lineChangesComputed(editor: monaco.editor.IStandaloneDiffEditor): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (editor.getLineChanges() !== null) {
+      resolve();
+      return;
+    }
+    const listener = editor.onDidUpdateDiff(() => {
+      if (editor.getLineChanges() === null) return;
+      clearTimeout(timer);
+      listener.dispose();
+      resolve();
+    });
+    const timer = setTimeout(() => {
+      listener.dispose();
+      reject(
+        new Error(
+          `Timed out after ${DIFF_DEADLINE_MS} ms waiting for the diff editor to compute line changes; getLineChanges() last returned ${JSON.stringify(editor.getLineChanges())}`
+        )
+      );
+    }, DIFF_DEADLINE_MS);
+  });
+}
+
 async function mountComments(
   store: DraftCommentsStore,
   renderSideBySide: boolean,
@@ -64,7 +94,8 @@ async function mountComments(
       modified.dispose();
     });
     await act(async () => editor.setModel({ original, modified }));
-    await expect.poll(() => editor.getLineChanges()).not.toBeNull();
+    await lineChangesComputed(editor);
+    expect(editor.getLineChanges()).not.toBeNull();
   };
   const renderedComments = () =>
     Array.from(host.querySelectorAll<HTMLTextAreaElement>('.comment-view-zone textarea')).map(

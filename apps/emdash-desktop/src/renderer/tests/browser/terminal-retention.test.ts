@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-async function getPtyModule() {
-  return import('@core/features/terminals/api/browser/pty/pty');
-}
+// Imported statically so loading the terminal module graph happens while the file is
+// collected, not inside a test where it counts against the per-test timeout.
+import { disposeAllPtys, FrontendPty } from '@core/features/terminals/api/browser/pty/pty';
 
 function noopConnector() {
   return {
@@ -10,8 +9,7 @@ function noopConnector() {
   };
 }
 
-async function createPty() {
-  const { FrontendPty } = await getPtyModule();
+function createPty() {
   return new FrontendPty('retention-session', undefined, undefined, undefined, noopConnector());
 }
 
@@ -38,17 +36,50 @@ async function writeLines(
   await new Promise<void>((resolve) => terminal.write(chunk, resolve));
 }
 
-async function until(check: () => boolean, timeoutMs = 2_000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return check();
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+// A generous deadline, well under the 15 s test timeout, so a regression fails here with a
+// message naming the condition instead of hanging until the test times out. It bounds how
+// long we wait, not how fast the code must be.
+const WAIT_DEADLINE_MS = 10_000;
+
+// Checks once per frame until `check()` holds or the deadline passes. The frame loop stops
+// on both outcomes, so nothing keeps running on the shared page after the wait settles.
+function waitUntil(what: string, check: () => boolean, lastSeen: () => unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + WAIT_DEADLINE_MS;
+    const poll = () => {
+      if (check()) {
+        resolve();
+      } else if (performance.now() >= deadline) {
+        reject(
+          new Error(
+            `Timed out after ${WAIT_DEADLINE_MS} ms waiting for ${what}; last saw ${JSON.stringify(lastSeen())}`
+          )
+        );
+      } else {
+        requestAnimationFrame(poll);
+      }
+    };
+    poll();
+  });
+}
+
+// xterm schedules rendering with requestAnimationFrame, and a render can queue one more
+// frame. Once two frames have passed, any render the terminal was going to do has happened.
+async function settleRenderFrames(): Promise<void> {
+  await nextFrame();
+  await nextFrame();
+}
+
+function renderService(pty: FrontendPty): { _isPaused: boolean } {
+  return (
+    pty.terminal as unknown as {
+      _core: { _renderService: { _isPaused: boolean } };
+    }
+  )._core._renderService;
 }
 
 describe('terminal retention', () => {
@@ -68,7 +99,6 @@ describe('terminal retention', () => {
   });
 
   afterEach(async () => {
-    const { disposeAllPtys } = await getPtyModule();
     disposeAllPtys();
     document.querySelector('[data-terminal-host="true"]')?.remove();
     document.querySelector('[data-test-mount="true"]')?.remove();
@@ -77,12 +107,12 @@ describe('terminal retention', () => {
   });
 
   it('caps task-terminal scrollback at 10k lines', async () => {
-    const pty = await createPty();
+    const pty = createPty();
     expect(pty.terminal.options.scrollback).toBe(10_000);
   });
 
   it('preserves buffer contents and scroll position across unmount/remount', async () => {
-    const pty = await createPty();
+    const pty = createPty();
     const container = createVisibleContainer();
     pty.mount(container);
 
@@ -94,10 +124,20 @@ describe('terminal retention', () => {
     const scrolledViewportY = buffer.viewportY;
     expect(scrolledViewportY).toBe(buffer.baseY - 40);
 
+    // Let the terminal reach the parked state and come back, as a tab switch does.
     pty.unmount();
-    await sleep(50);
+    await waitUntil(
+      'the unmounted terminal to pause rendering',
+      () => renderService(pty)._isPaused,
+      () => ({ isPaused: renderService(pty)._isPaused })
+    );
     pty.mount(container);
-    await sleep(50);
+    await waitUntil(
+      'the remounted terminal to resume rendering',
+      () => !renderService(pty)._isPaused,
+      () => ({ isPaused: renderService(pty)._isPaused })
+    );
+    await settleRenderFrames();
 
     expect(buffer.viewportY).toBe(scrolledViewportY);
     expect(buffer.getLine(5)?.translateToString(true)).toBe('line-5');
@@ -105,7 +145,7 @@ describe('terminal retention', () => {
   });
 
   it('pauses rendering while parked off-screen and resumes on remount', async () => {
-    const pty = await createPty();
+    const pty = createPty();
     const container = createVisibleContainer();
 
     let renderCount = 0;
@@ -115,35 +155,46 @@ describe('terminal retention', () => {
 
     pty.mount(container);
     await writeLines(pty.terminal, 0, 10);
-    expect(await until(() => renderCount > 0)).toBe(true);
+    await waitUntil(
+      'the mounted terminal to render',
+      () => renderCount > 0,
+      () => ({ renderCount })
+    );
+    expect(renderCount).toBeGreaterThan(0);
 
     pty.unmount();
     // Wait for the IntersectionObserver to observe the off-screen host and
     // pause the render service.
-    const renderService = (
-      pty.terminal as unknown as {
-        _core: { _renderService: { _isPaused: boolean } };
-      }
-    )._core._renderService;
-    expect(await until(() => renderService._isPaused)).toBe(true);
+    await waitUntil(
+      'the parked terminal to pause rendering',
+      () => renderService(pty)._isPaused,
+      () => ({ isPaused: renderService(pty)._isPaused })
+    );
+    expect(renderService(pty)._isPaused).toBe(true);
 
     renderCount = 0;
     await writeLines(pty.terminal, 10, 50);
-    await sleep(150);
+    // An unpaused terminal would have rendered these lines by now.
+    await settleRenderFrames();
     expect(renderCount).toBe(0);
 
     pty.mount(container);
-    expect(await until(() => renderCount > 0)).toBe(true);
+    await waitUntil(
+      'the remounted terminal to render again',
+      () => renderCount > 0,
+      () => ({ renderCount, isPaused: renderService(pty)._isPaused })
+    );
+    expect(renderCount).toBeGreaterThan(0);
     expect(pty.terminal.buffer.active.getLine(30)?.translateToString(true)).toBe('line-30');
   });
 
   it('does not leak canvases or terminal elements across repeated mount/unmount cycles', async () => {
-    const pty = await createPty();
+    const pty = createPty();
     const container = createVisibleContainer();
 
     pty.mount(container);
     await writeLines(pty.terminal, 0, 20);
-    await sleep(50);
+    await settleRenderFrames();
 
     const canvasCount = document.querySelectorAll('canvas').length;
     const xtermElementCount = document.querySelectorAll('.xterm').length;
@@ -153,7 +204,10 @@ describe('terminal retention', () => {
       pty.unmount();
       pty.mount(container);
     }
-    await sleep(100);
+    // The cycles run synchronously, so the IntersectionObserver never sees the terminal
+    // parked and rendering is never paused. What the counts below need is for the render
+    // work queued by the last mount() to finish.
+    await settleRenderFrames();
 
     expect(document.querySelectorAll('canvas').length).toBe(canvasCount);
     expect(document.querySelectorAll('.xterm').length).toBe(xtermElementCount);

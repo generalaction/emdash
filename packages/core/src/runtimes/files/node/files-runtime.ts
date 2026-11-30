@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import type { ConcurrencyLimiter } from '@emdash/shared/concurrency';
 import {
   DEFAULT_WATCHER_EXCLUDE,
   normalizeExclusionPatterns,
@@ -19,6 +20,8 @@ export type FilesRuntimeOptions = {
   watchIgnoreGlobs?: readonly string[];
   idleTtlMs?: number;
   maxContentBytes?: number;
+  /** Replaces the file read queue (tests); see `FILE_READ_CONCURRENCY`. */
+  readLimiter?: ConcurrencyLimiter;
   onError?: (context: string, error: unknown) => void;
 };
 
@@ -45,7 +48,7 @@ export class FilesRuntime {
       maxContentBytes: options.maxContentBytes,
       onError,
     });
-    this.fs = new FileSystemRuntime(this.allocations);
+    this.fs = new FileSystemRuntime(this.allocations, { readLimiter: options.readLimiter });
     this.listing = new FileListingRuntime(this.allocations);
     this.content = new FileContentRuntime(this.allocations);
   }

@@ -16,7 +16,9 @@ export function emptyCheckoutChangesState(): CheckoutChangesState {
 
 /**
  * Projects visible membership from status and uses diff reads only to enrich
- * entries which status says belong to that side.
+ * entries which status says belong to that side. Untracked entries always come
+ * from status: their line counts are computed by the host and carried on the
+ * status entry, and are absent (no count shown) when the host does not send them.
  */
 export function projectCheckoutChanges(
   status: CheckoutStatusState | undefined,
@@ -34,7 +36,11 @@ export function projectCheckoutChanges(
       staged.push(stagedMetadata.get(entry.path) ?? changeFromStatus(entry, 'staged'));
     }
     if (isChangedOnSide(entry, 'unstaged')) {
-      unstaged.push(unstagedMetadata.get(entry.path) ?? changeFromStatus(entry, 'unstaged'));
+      unstaged.push(
+        entry.worktree === 'untracked'
+          ? changeFromStatus(entry, 'unstaged')
+          : (unstagedMetadata.get(entry.path) ?? changeFromStatus(entry, 'unstaged'))
+      );
     }
   }
 
@@ -78,7 +84,8 @@ function changeFromStatus(entry: FileGitStatus, side: 'staged' | 'unstaged'): Gi
   else if (code === 'added' || code === 'copied' || code === 'untracked') status = 'added';
   else if (code === 'deleted') status = 'deleted';
   else if (code === 'renamed') status = 'renamed';
-  return { path: entry.path, status, additions: 0, deletions: 0 };
+  const additions = code === 'untracked' ? (entry.untrackedStats?.lines ?? 0) : 0;
+  return { path: entry.path, status, additions, deletions: 0 };
 }
 
 function movePaths(

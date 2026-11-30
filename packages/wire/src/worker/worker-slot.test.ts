@@ -1,4 +1,4 @@
-import { createScope } from '@emdash/shared/concurrency';
+import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { retrySchedules } from '@emdash/shared/scheduling';
 import { createManualClock, createStubLogger } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
@@ -42,6 +42,20 @@ const fatalComponent = defineWireComponent({
           if (input === 'fail') fatal(new Error('component poisoned'));
           return `pong:${input}`;
         },
+      }),
+    }),
+});
+
+const hangingComponent = defineWireComponent({
+  id: 'hanging-demo',
+  contract: api,
+  requirements: {},
+  configSchema: z.object({}),
+  create: ({ instance, scope }) =>
+    instance({
+      scope,
+      controller: createController(api, {
+        ping: (input) => (input === 'hang' ? new Promise<string>(() => {}) : `pong:${input}`),
       }),
     }),
 });
@@ -138,6 +152,78 @@ describe('WireWorkerHost and WorkerSlot', () => {
     expect(await worker.ready()).toBe(firstClient);
     await expect(firstClient.ping('two')).resolves.toBe('pong:two');
     expect(spawner.processes).toHaveLength(2);
+
+    await host.dispose();
+  });
+
+  it('fails in-flight calls cleanly when a worker dies and restarts it', async () => {
+    const clock = createManualClock();
+    const spawner = new FakeWorkerProcessSpawner();
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const worker = host.create(hangingComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+      supervision: { restart: 'on-failure', schedule: retrySchedules.sequence([0]) },
+    });
+
+    const ready = worker.ready();
+    await flush();
+    void startHangingChild(spawner.latest());
+    const client = await ready;
+    const inFlight = client.ping('hang');
+    await waitFor(() => spawner.latest().parentMessages.length > 0);
+
+    // The worker dies (the OOM killer, in #3442) with the call in flight.
+    spawner.latest().kill();
+    await expect(inFlight).rejects.toMatchObject({ code: 'DISCONNECTED' });
+
+    await clock.runAll();
+    await waitFor(() => spawner.processes.length === 2);
+    void startHangingChild(spawner.latest());
+    await waitFor(() => worker.state.kind === 'ready');
+    await expect(client.ping('two')).resolves.toBe('pong:two');
+
+    await host.dispose();
+  });
+
+  it('retries a worker that fails to spawn, and reports the real error when it gives up', async () => {
+    const clock = createManualClock();
+    const fake = new FakeWorkerProcessSpawner();
+    let failures = 1;
+    const spawner = {
+      spawn: async (spec: Parameters<FakeWorkerProcessSpawner['spawn']>[0], scope: Scope) => {
+        if (failures-- > 0) throw Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
+        return fake.spawn(spec, scope);
+      },
+    };
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const options = {
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+      supervision: { restart: 'on-failure' as const, schedule: retrySchedules.sequence([0]) },
+    };
+
+    const recovering = host.create(apiComponent, { ...options, name: 'recovering' });
+    const ready = recovering.ready();
+    await clock.runAll();
+    await waitFor(() => fake.processes.length === 1);
+    void startChild(fake.latest());
+    await expect((await ready).ping('one')).resolves.toBe('pong:one');
+
+    failures = 2;
+    const failing = host.create(apiComponent, { ...options, name: 'failing' });
+    const failed = failing.ready();
+    failed.catch(() => {});
+    await clock.runAll();
+    await expect(failed).rejects.toThrow('Worker failed to spawn: spawn EACCES');
+    expect(failing.state).toMatchObject({ kind: 'failed', attempts: 2 });
 
     await host.dispose();
   });
@@ -344,6 +430,10 @@ describe('WireWorkerHost and WorkerSlot', () => {
 
 async function startChild(process: { childPort: WorkerParentPort }) {
   await runWireComponentWorker(apiComponent, { port: process.childPort, exit: () => {} });
+}
+
+async function startHangingChild(process: { childPort: WorkerParentPort }) {
+  await runWireComponentWorker(hangingComponent, { port: process.childPort, exit: () => {} });
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {
