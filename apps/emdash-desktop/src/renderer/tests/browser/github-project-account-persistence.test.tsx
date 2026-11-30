@@ -9,6 +9,7 @@ import { CreatePrModal } from '@core/features/source-control/browser/diff-view/c
 import { AddRemoteModal } from '@core/features/tasks/browser/add-remote-modal';
 import type { GitHubAccountSummary } from '@core/primitives/github/api';
 import { ModalHostTestProvider, type ModalHostController } from '@core/primitives/modals/react';
+import type { Resolved } from '@core/primitives/project-settings/api';
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
@@ -53,7 +54,10 @@ const repository = {
   defaultBranchRef: baseBranch,
   effectiveGitSettings: {
     baseRemote: { value: 'origin', provenance: { kind: 'inferred', from: 'origin remote' } },
-    pushRemote: { value: 'origin', provenance: { kind: 'inferred', from: 'base remote' } },
+    pushRemote: {
+      value: 'origin',
+      provenance: { kind: 'inferred', from: 'base remote' },
+    } as Resolved<string | null>,
   },
   addRemote: vi.fn(),
   removeRemote: vi.fn(),
@@ -164,6 +168,10 @@ describe('project account persistence in GitHub actions', () => {
       success: false,
       error: 'Repository fixture stopped',
     });
+    repository.effectiveGitSettings.pushRemote = {
+      value: 'origin',
+      provenance: { kind: 'inferred', from: 'base remote' },
+    };
     repository.addRemote.mockResolvedValue({ success: true });
     repository.removeRemote.mockResolvedValue({ success: true });
     repository.fetchRemote.mockResolvedValue({ success: true });
@@ -300,14 +308,34 @@ describe('project account persistence in GitHub actions', () => {
     expect(mocks.createRepository).toHaveBeenCalledWith(
       expect.objectContaining({ accountId: 'work', initializeWithReadme: false })
     );
-    expect(repository.fetchRemote).toHaveBeenCalledWith({
-      providerId: 'github',
-      accountId: 'work',
-    });
+    expect(repository.fetchRemote).toHaveBeenCalledWith(
+      {
+        providerId: 'github',
+        accountId: 'work',
+      },
+      { remote: 'origin' }
+    );
     expect(checkout.publishCurrentBranch).toHaveBeenCalledWith({
       providerId: 'github',
       accountId: 'work',
     });
+  });
+
+  it('restores and fetches a deleted pinned remote alongside the existing base remote', async () => {
+    repository.effectiveGitSettings.pushRemote = {
+      value: null,
+      provenance: { kind: 'broken-setting', staleValue: 'fork' },
+    };
+    await render('remote');
+    await act(async () => button('Link Existing').click());
+    await act(async () => page.getByRole('textbox', { name: 'Remote URL' }).fill(repositoryUrl));
+    await act(async () => button('Link & Publish').click());
+
+    expect(repository.addRemote).toHaveBeenCalledExactlyOnceWith('fork', repositoryUrl);
+    expect(repository.fetchRemote).toHaveBeenCalledExactlyOnceWith(undefined, { remote: 'fork' });
+    expect(checkout.publishCurrentBranch).toHaveBeenCalledOnce();
+    expect(repository.removeRemote).not.toHaveBeenCalled();
+    expect(controller.complete).toHaveBeenCalledOnce();
   });
 
   it('shows the Git error when fetching a linked remote fails', async () => {
@@ -321,7 +349,7 @@ describe('project account persistence in GitHub actions', () => {
     await act(async () => button('Link & Publish').click());
 
     expect(repository.addRemote).toHaveBeenCalledExactlyOnceWith('origin', repositoryUrl);
-    expect(repository.fetchRemote).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(repository.fetchRemote).toHaveBeenCalledExactlyOnceWith(undefined, { remote: 'origin' });
     expect(document.body.textContent).toContain(
       'Failed to fetch remote: Git is not authenticated.'
     );
@@ -482,10 +510,13 @@ describe('project account persistence in GitHub actions', () => {
       'origin',
       'https://gitlab.com/parent/nested/repo.git'
     );
-    expect(repository.fetchRemote).toHaveBeenCalledWith({
-      providerId: 'gitlab',
-      accountId: 'gitlab-work',
-    });
+    expect(repository.fetchRemote).toHaveBeenCalledWith(
+      {
+        providerId: 'gitlab',
+        accountId: 'gitlab-work',
+      },
+      { remote: 'origin' }
+    );
     expect(checkout.publishCurrentBranch).toHaveBeenCalledWith({
       providerId: 'gitlab',
       accountId: 'gitlab-work',

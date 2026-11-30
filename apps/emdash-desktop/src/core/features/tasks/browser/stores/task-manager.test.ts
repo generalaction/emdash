@@ -1,4 +1,5 @@
-import { ok } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { LiveJobFailedError } from '@emdash/wire/live';
 import { cell } from '@emdash/wire/state';
 import { expose } from '@emdash/wire/state';
@@ -17,10 +18,16 @@ import {
   wireErrorToWorkspaceError,
 } from '@core/features/tasks/api/browser/stores/task-manager';
 import { createUnprovisionedTask } from '@core/features/tasks/api/browser/stores/task-store';
-import type { Task, TaskListData, TaskStatsData } from '@core/primitives/tasks/api';
+import type {
+  CreateTaskParams,
+  Task,
+  TaskListData,
+  TaskStatsData,
+} from '@core/primitives/tasks/api';
 
 const mocks = vi.hoisted(() => ({
   archiveMutation: vi.fn(),
+  createTask: vi.fn(),
   deleteBySubject: vi.fn(),
   deleteTasks: vi.fn(),
   getProjectManagerStore: vi.fn(),
@@ -190,7 +197,7 @@ function createTaskWire() {
   );
   const taskStatsProvider = expose(tasksWireContract.taskStats, { stats: taskStatsState });
   return createTestWire(tasksWireContract, {
-    createTask: vi.fn(),
+    createTask: mocks.createTask,
     getDeletePreflight: vi.fn(),
     deleteTask: vi.fn(),
     deleteTasks: (input: { projectId: string; taskIds: string[]; options?: unknown }) =>
@@ -219,6 +226,73 @@ describe('TaskManagerStore lifecycle', () => {
   afterEach(async () => {
     await wire?.dispose();
     wire = undefined;
+  });
+
+  const createParams: CreateTaskParams = {
+    id: 'task-1',
+    projectId: 'project-1',
+    taskConfig: { version: '1', name: 'Task 1' },
+    workspaceConfig: {
+      version: '2',
+      git: { kind: 'none' },
+      workspace: { kind: 'repository-instance', workspaceId: 'workspace-1' },
+    },
+  };
+
+  it('retries with the original inputs and ignores a second click while creation is pending', async () => {
+    const manager = makeTaskManager();
+    const params = structuredClone(createParams);
+    mocks.createTask.mockResolvedValueOnce(err({ type: 'provision-failed', message: 'Host busy' }));
+    await expect(manager.createTask(params)).rejects.toThrow('Host busy');
+    expect(manager.canRetryFailedCreate(params.id)).toBe(true);
+    expect(manager.tasks.get(params.id)?.phase).toBe('create-error');
+    params.taskConfig.name = 'Changed after submission';
+
+    const pending = deferred<void>();
+    mocks.createTask.mockImplementationOnce(async () => {
+      await pending.promise;
+      return ok({ task: makeTask() });
+    });
+    const provision = vi.spyOn(manager, 'provisionTask').mockResolvedValue({
+      kind: 'active',
+      disposition: 'activated',
+    });
+    const retry = manager.retryFailedCreate(params.id);
+    await manager.retryFailedCreate(params.id);
+    manager.dismissFailedCreate(params.id);
+    expect(manager.tasks.get(params.id)?.phase).toBe('creating');
+    pending.resolve();
+    await retry;
+
+    expect(mocks.createTask.mock.calls.map(([params]) => params)).toEqual([
+      createParams,
+      createParams,
+    ]);
+    expect(provision).toHaveBeenCalledExactlyOnceWith(params.id);
+    expect(manager.canRetryFailedCreate(params.id)).toBe(false);
+    manager.dispose();
+  });
+
+  it('dismisses the failed row and leaves its task view without deleting a server task', async () => {
+    const manager = makeTaskManager();
+    mocks.createTask.mockRejectedValueOnce(new Error('Request failed'));
+    await expect(manager.createTask(createParams)).rejects.toThrow('Request failed');
+    const row = manager.tasks.get(createParams.id);
+    expect(row).toBeDefined();
+    const dispose = vi.spyOn(row!, 'dispose');
+
+    manager.dismissFailedCreate(createParams.id);
+    await manager.retryFailedCreate(createParams.id);
+
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(manager.tasks.has(createParams.id)).toBe(false);
+    expect(mocks.createTask).toHaveBeenCalledOnce();
+    expect(mocks.deleteTasks).not.toHaveBeenCalled();
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
+      projectViewDef({ projectId: 'project-1' })
+    );
+    expect(mocks.invalidateSubject).toHaveBeenCalledOnce();
+    manager.dispose();
   });
 
   it('archives without owning conversation, terminal, or workspace stores', async () => {

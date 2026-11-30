@@ -18,7 +18,7 @@ export function NewWorktreePanel({
 }: WorkspacePanelProps) {
   const { branchSelection, branchNameState, branchConflict } = workspaceConfig;
   const { createBranchAndWorktree, hasPushRemote, pushBranch, setPushBranch } = branchSelection;
-  const showPush = hasPushRemote || pushBranch;
+  const showPush = hasPushRemote || pushBranch || workspaceConfig.pushRemotePending;
 
   function handleReuseExisting() {
     workspaceConfig.setPresetId('use-existing');
@@ -87,6 +87,7 @@ export function NewWorktreePanel({
           state={branchNameState}
           pushBranch={showPush ? pushBranch : undefined}
           onPushBranchChange={showPush ? setPushBranch : undefined}
+          pushPending={workspaceConfig.pushRemotePending}
         />
       )}
     </div>

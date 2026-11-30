@@ -379,16 +379,16 @@ export class GitRepositoryStore {
 
   async fetchRemote(
     credentialAccount?: ProviderAccountRef,
-    options: { refspec?: string; force?: boolean; noTags?: boolean } = {}
+    options: { refspec?: string; force?: boolean; noTags?: boolean; remote?: string } = {}
   ) {
-    const baseRemote = this.baseRemote;
-    if (baseRemote === null) {
+    const remote = options.remote ?? this.baseRemote?.name;
+    if (!remote) {
       return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
     }
     const client = await getSourceControlClient();
     return runDesktopLiveJob(sourceControlContract.repository.fetch, client.repository.fetch, {
       ...repositorySelector(this.projectId),
-      remote: baseRemote.name,
+      remote,
       credentialAccount,
       refspec: options.refspec,
       force: options.force,

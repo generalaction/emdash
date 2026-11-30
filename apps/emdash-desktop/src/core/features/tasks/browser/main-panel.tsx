@@ -58,13 +58,37 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
   }
 
   if (kind === 'create-error') {
+    const taskManager = getTaskManagerStore(projectId);
+    const canRetry = taskManager?.canRetryFailedCreate(taskId) ?? false;
     return (
       <div className="flex h-full w-full flex-col items-center justify-center p-8">
-        <div className="flex max-w-xs flex-col items-center gap-2 text-center">
+        <div className="flex max-w-xs flex-col items-center gap-3 text-center">
           <p className="font-sans text-sm font-medium text-foreground-destructive">
             Error creating task
           </p>
           <p className="font-sans text-xs text-foreground-passive">{taskErrorMessage(taskStore)}</p>
+          <div className="flex items-center gap-2">
+            {canRetry && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={hostAction.kind === 'disabled'}
+                title={hostActionDisabledReason}
+                onClick={() => {
+                  void taskManager?.retryFailedCreate(taskId).catch(() => {});
+                }}
+              >
+                Retry
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => taskManager?.dismissFailedCreate(taskId)}
+            >
+              Dismiss
+            </Button>
+          </div>
         </div>
       </div>
     );

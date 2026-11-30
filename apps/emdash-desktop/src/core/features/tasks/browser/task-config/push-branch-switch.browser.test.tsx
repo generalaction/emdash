@@ -19,6 +19,7 @@ beforeAll(() => {
 function workspaceConfig(push: {
   hasPushRemote: boolean;
   pushBranch: boolean;
+  pushRemotePending?: boolean;
 }): WorkspaceConfigState {
   return {
     branchSelection: {
@@ -36,6 +37,8 @@ function workspaceConfig(push: {
       setBranchName: () => {},
       branchAlreadyExists: false,
     },
+    pushRemotePending: push.pushRemotePending ?? false,
+    stalePushRemote: null,
     branchConflict: null,
     setupSteps: [],
   } as unknown as WorkspaceConfigState;
@@ -61,7 +64,11 @@ describe.each(panels)('the %s panel push switch', (_name, Panel) => {
     host.remove();
   });
 
-  async function render(push: { hasPushRemote: boolean; pushBranch: boolean }) {
+  async function render(push: {
+    hasPushRemote: boolean;
+    pushBranch: boolean;
+    pushRemotePending?: boolean;
+  }) {
     await act(async () => {
       root.render(<Panel workspaceConfig={workspaceConfig(push)} />);
     });
@@ -80,5 +87,15 @@ describe.each(panels)('the %s panel push switch', (_name, Panel) => {
   it('stays visible to turn publishing off when it is on without a push remote', async () => {
     const toggle = await render({ hasPushRemote: false, pushBranch: true });
     expect(toggle?.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('stays visible with a pending note while remotes are still loading', async () => {
+    const toggle = await render({
+      hasPushRemote: false,
+      pushBranch: false,
+      pushRemotePending: true,
+    });
+    expect(toggle).not.toBeNull();
+    expect(host.textContent).toContain('Checking remotes…');
   });
 });

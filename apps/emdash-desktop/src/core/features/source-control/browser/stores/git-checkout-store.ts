@@ -337,10 +337,15 @@ export class GitCheckoutStore {
   }
 
   async push() {
-    const client = await getSourceControlClient();
-    // Null push remote (no remotes) degrades to a push without an explicit
-    // remote — the same behavior as when the repository store is missing.
     const repository = getGitRepositoryStore(this.projectId);
+    const pushRemote = repository?.effectiveGitSettings?.pushRemote;
+    if (pushRemote?.provenance.kind === 'broken-setting') {
+      return err({
+        type: 'no_remote' as const,
+        message: `Pinned push remote "${pushRemote.provenance.staleValue}" no longer exists.`,
+      });
+    }
+    const client = await getSourceControlClient();
     const remote = repository?.pushRemote?.name;
     const pushedHead = this.pullRequestHead(repository);
     const result = await runDesktopLiveJob(

@@ -216,12 +216,12 @@ describe('GitRepositoryStore', () => {
     remotesState.set({ remotes: [origin] });
     const store = await startStore({ pushRemote: 'fork' });
 
-    expect(store.pushRemote).toEqual(origin);
+    expect(store.pushRemote).toBeNull();
     expect(store.effectiveGitSettings.pushRemote).toEqual({
-      value: 'origin',
+      value: null,
       provenance: { kind: 'broken-setting', staleValue: 'fork' },
     });
-    expect(store.canonicalPushRepositoryUrl).toBe('https://github.com/example/repo');
+    expect(store.canonicalPushRepositoryUrl).toBeNull();
     store.dispose();
   });
 

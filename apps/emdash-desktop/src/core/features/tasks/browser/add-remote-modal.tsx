@@ -134,11 +134,11 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   const repositoryStore = getGitRepositoryStore(projectId);
   const checkoutStore = getGitCheckoutStore(workspaceId);
   const pushRemoteResolution = repositoryStore?.effectiveGitSettings.pushRemote ?? null;
-  // The effective push remote when one resolves; otherwise this modal is
-  // creating the repository's first remote, and DEFAULT_REMOTE_NAME is the
-  // conventional name for a brand-new remote (a naming default, not
-  // resolution).
-  const selectedRemote = repositoryStore?.pushRemote?.name ?? DEFAULT_REMOTE_NAME;
+  // Linking a replacement under the pinned name restores the project's push destination.
+  const selectedRemote =
+    pushRemoteResolution?.provenance.kind === 'broken-setting'
+      ? pushRemoteResolution.provenance.staleValue
+      : (pushRemoteResolution?.value ?? DEFAULT_REMOTE_NAME);
   const nameError = repositoryNameError(provider, repositoryName);
   const canSubmitCreateRepository =
     accountId !== null &&

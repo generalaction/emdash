@@ -106,13 +106,13 @@ describe('resolveEffectiveSettings', () => {
       expect(result.pushRemote).toEqual({ value: 'fork', provenance: { kind: 'set' } });
     });
 
-    it('degrades a stored remote that no longer exists to the effective base remote', () => {
+    it('treats a stored push remote that no longer exists as missing instead of falling back', () => {
       const result = resolveEffectiveSettings(
         stored({ pushRemote: 'fork' }),
         facts({ remotes: [remote('origin')] })
       );
       expect(result.pushRemote).toEqual({
-        value: 'origin',
+        value: null,
         provenance: { kind: 'broken-setting', staleValue: 'fork' },
       });
     });
@@ -399,7 +399,7 @@ describe('resolveEffectiveGitSettings', () => {
       facts({ remotes: [remote('origin')] })
     );
     expect(result.pushRemote).toEqual({
-      value: 'origin',
+      value: null,
       provenance: { kind: 'broken-setting', staleValue: 'fork' },
     });
   });

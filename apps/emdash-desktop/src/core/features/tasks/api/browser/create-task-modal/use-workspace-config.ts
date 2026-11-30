@@ -78,6 +78,10 @@ export type WorkspaceConfigState = {
    * `isValid` is false; surfaces show `MISSING_PUSH_REMOTE_REASON`.
    */
   missingPushRemote: boolean;
+  /** True while remotes are still loading and publishing has not been explicitly disabled. */
+  pushRemotePending: boolean;
+  /** Pinned push remote name when that setting points at a deleted remote. */
+  stalePushRemote: string | null;
   /**
    * When the user picks "Checkout branch" in the new-worktree preset and the
    * chosen branch is already checked out in another worktree, this holds the
@@ -267,7 +271,7 @@ export function useWorkspaceConfig(opts: {
     defaultBranch,
     currentBranch,
     isUnborn,
-    remotesKnown ? pushRemote !== null : undefined,
+    remotesKnown ? pushRemote !== null : projectId ? undefined : false,
     initial?.branchSelection,
     createBranchAndWorktreeDefault
   );
@@ -383,11 +387,20 @@ export function useWorkspaceConfig(opts: {
   const git = resolvedConfig.git;
   const canPublish =
     git.kind === 'create-branch' || (git.kind === 'pr-branch' && git.taskBranch !== undefined);
+  const pushRemoteProvenance = repo?.effectiveGitSettings?.pushRemote.provenance;
+  const stalePushRemote =
+    pushRemoteProvenance?.kind === 'broken-setting' ? pushRemoteProvenance.staleValue : null;
   const missingPushRemote =
     canPublish && remotesKnown && pushRemote === null && git.pushBranch === true;
   // While remotes load, the push default is unsettled; wait unless the user turned publishing off.
+  const publishingPreset =
+    presetId === 'pr-new-branch' ||
+    (presetId === 'new-worktree' && branchSelection.createBranchAndWorktree);
   const pushRemotePending =
-    canPublish && !remotesKnown && (git.pushBranch === true || !branchSelection.pushBranchChosen);
+    !!projectId &&
+    publishingPreset &&
+    !remotesKnown &&
+    (branchSelection.pushBranch || !branchSelection.pushBranchChosen);
 
   const presetValid = useMemo((): boolean => {
     if (mode === 'existing') {
@@ -448,6 +461,8 @@ export function useWorkspaceConfig(opts: {
     isValid,
     missingBranch,
     missingPushRemote,
+    pushRemotePending,
+    stalePushRemote,
     branchConflict,
   };
 }

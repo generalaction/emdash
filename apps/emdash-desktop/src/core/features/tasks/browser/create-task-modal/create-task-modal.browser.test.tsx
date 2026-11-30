@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   missingBranch: false,
   missingPushRemote: false,
+  pushRemotePending: false,
+  stalePushRemote: null as string | null,
   canCreate: false,
   create: vi.fn(),
 }));
@@ -69,6 +71,8 @@ vi.mock('./use-create-task-state', async () => {
         workspaceConfig: {
           missingBranch: mocks.missingBranch,
           missingPushRemote: mocks.missingPushRemote,
+          pushRemotePending: mocks.pushRemotePending,
+          stalePushRemote: mocks.stalePushRemote,
         },
         linkedType,
         setLinkedType,
@@ -163,6 +167,8 @@ beforeEach(() => {
   mocks.supported = true;
   mocks.missingBranch = false;
   mocks.missingPushRemote = false;
+  mocks.pushRemotePending = false;
+  mocks.stalePushRemote = null;
   mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
@@ -264,4 +270,29 @@ it('leaves Create without a reason when a branch is selected', async () => {
   await render();
   const create = page.getByRole('button', { name: 'Create', exact: true });
   await expect.element(create).not.toHaveAttribute('title');
+});
+
+it('shows a checking-remotes reason while push remote availability is pending', async () => {
+  mocks.pushRemotePending = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(page.getByRole('status').filter({ hasText: 'Checking repository remotes…' }))
+    .toBeVisible();
+});
+
+it('names the deleted pinned push remote when Create is blocked by a stale pin', async () => {
+  mocks.missingPushRemote = true;
+  mocks.stalePushRemote = 'fork';
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(
+      page.getByRole('status').filter({ hasText: 'Pinned push remote "fork" no longer exists.' })
+    )
+    .toBeVisible();
 });

@@ -41,8 +41,6 @@ describe('provenance rendering labels', () => {
     expect(brokenSettingText('upstream', 'origin')).toBe(
       "Set to 'upstream' — not found, using 'origin'."
     );
-    expect(brokenSettingText('upstream', null)).toBe(
-      "Set to 'upstream' — not found, and no fallback could be inferred."
-    );
+    expect(brokenSettingText('upstream', null)).toBe("Set to 'upstream' — not found.");
   });
 });

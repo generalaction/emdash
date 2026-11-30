@@ -45,7 +45,9 @@ export const GitStatusSection = observer(function GitStatusSection() {
     isPulling,
     isPushing,
   } = useGitActions(projectId, taskId);
-  const shouldOfferAddRemote = (repositoryStore?.remotes.length ?? 0) === 0;
+  const shouldOfferAddRemote =
+    (repositoryStore?.remotes.length ?? 0) === 0 ||
+    repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind === 'broken-setting';
 
   const handlePublishClick = () => {
     if (hostActionDisabled || !headDisplay || headKind !== 'branch' || !workspaceId) return;

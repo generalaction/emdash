@@ -136,11 +136,17 @@ export const CreateTaskModal = observer(function CreateTaskModal({
       : state.workspaceConfig.missingBranch
         ? MISSING_BRANCH_REASON
         : state.workspaceConfig.missingPushRemote
-          ? MISSING_PUSH_REMOTE_REASON
-          : undefined;
+          ? state.workspaceConfig.stalePushRemote
+            ? `Pinned push remote "${state.workspaceConfig.stalePushRemote}" no longer exists. Turn off "Push branch to remote" or update Project Settings.`
+            : MISSING_PUSH_REMOTE_REASON
+          : state.workspaceConfig.pushRemotePending
+            ? 'Checking repository remotes…'
+            : undefined;
   // A disabled button shows no tooltip, so this reason is also rendered in the footer.
   const visibleBlockedReason =
-    createDisabledReason === MISSING_PUSH_REMOTE_REASON ? createDisabledReason : undefined;
+    state.workspaceConfig.missingPushRemote || state.workspaceConfig.pushRemotePending
+      ? createDisabledReason
+      : undefined;
 
   return (
     <>

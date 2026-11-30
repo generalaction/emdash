@@ -95,6 +95,25 @@ describe('GitCheckoutStore', () => {
     vi.clearAllMocks();
   });
 
+  it('does not delegate to Git’s default when the project pins a deleted push remote', async () => {
+    mocks.getGitRepositoryStore.mockReturnValue({
+      pushRemote: null,
+      effectiveGitSettings: {
+        pushRemote: {
+          value: null,
+          provenance: { kind: 'broken-setting', staleValue: 'fork' },
+        },
+      },
+    });
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    await expect(store.push()).resolves.toMatchObject({
+      success: false,
+      error: { type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' },
+    });
+    expect(mocks.pushRun).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
   it('binds status and head through remote and refreshes changed files on status updates', async () => {
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
     store.start();
