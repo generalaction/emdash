@@ -9,6 +9,5 @@ export function createRepositoryProcedures(runtime: GitRepositoryRuntime) {
     listWorktrees: (input) => runtime.listWorktrees(input),
     getDefaultBranch: (input) => runtime.getDefaultBranch(input),
     fetch: { run: (input, context) => runtime.fetch(input, context) },
-    fetchPrForReview: { run: (input, context) => runtime.fetchPrForReview(input, context) },
   } satisfies Omit<RepositoryImplementation, 'model'>;
 }

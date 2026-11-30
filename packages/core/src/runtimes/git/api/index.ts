@@ -34,7 +34,6 @@ export type {
   DownloadError,
   EnsureRepositoryError,
   FetchError,
-  FetchPrForReviewError,
   GitCommandError,
   GitExecError,
   GitExecErrorCode,
@@ -101,11 +100,7 @@ export {
   gitFileContentStateSchema,
   type GitFileContentState,
 } from '#runtimes/git/api/checkout/states/content';
-export type {
-  FetchJobInput,
-  FetchPrForReviewJobInput,
-  FetchPrForReviewOptions,
-} from '#runtimes/git/api/repository/schemas';
+export type { FetchJobInput } from '#runtimes/git/api/repository/schemas';
 export {
   checkoutHeadStateSchema,
   checkoutTrackingSchema,

@@ -35,9 +35,3 @@ export async function computeRemotesState(exec: BoundExec): Promise<GitRemotesSt
 
   return { remotes };
 }
-
-export function remoteNameForRepositoryUrl(url: string): string {
-  const withoutSuffix = url.replace(/\.git$/, '');
-  const tail = withoutSuffix.split(/[/:]/).filter(Boolean).slice(-2).join('-');
-  return `fork-${tail || 'remote'}`.replace(/[^A-Za-z0-9._-]/g, '-');
-}

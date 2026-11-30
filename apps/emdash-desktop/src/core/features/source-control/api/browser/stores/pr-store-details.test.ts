@@ -86,7 +86,6 @@ function harness() {
       return refs.branches;
     },
     fetchRemote: vi.fn().mockResolvedValue({ success: true, data: undefined }),
-    fetchPrForReview: vi.fn(),
   };
   const checkout = observable({ headOid: 'checkout-head', branchName: 'task' });
   const store = new PrStore(
@@ -277,7 +276,6 @@ describe('PrStore missing review commits', () => {
         refspec: '+refs/merge-requests/42/head:refs/emdash/pr/42/head',
         noTags: true,
       });
-      expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
       expect(getChangedFiles).toHaveBeenCalledTimes(2);
       expect(resource.data).toEqual(files);
     }
@@ -301,7 +299,6 @@ describe('PrStore missing review commits', () => {
     const resource = h.store.getFiles(pr);
     await resource.load();
     await resource.load();
-    expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
     expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
     expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(1);
     expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, undefined, {
@@ -445,7 +442,6 @@ describe('PrStore missing review commits', () => {
     await resource.load();
     expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
     expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, ...prRefFetch);
-    expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
     expect(resource.data).toEqual(files);
   });
 
@@ -616,6 +612,5 @@ describe('PrStore missing review commits', () => {
     });
     await resource.load();
     expect(resource.data).toEqual(files);
-    expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
   });
 });

@@ -175,22 +175,13 @@ export const downloadErrorSchema = z.discriminatedUnion('type', [
 ]);
 export type DownloadError = z.infer<typeof downloadErrorSchema>;
 
-export const fetchPrForReviewErrorSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('not_found'), prNumber: z.number().int(), message: z.string() }),
-  authRequiredErrorSchema,
-  gitExecErrorSchema,
-  gitResolutionErrorSchema,
-]);
-export type FetchPrForReviewError = z.infer<typeof fetchPrForReviewErrorSchema>;
-
 export type GitOperationError =
   | CloneRepositoryError
   | EnsureRepositoryError
   | FetchError
   | CommitError
   | PushError
-  | PullError
-  | FetchPrForReviewError;
+  | PullError;
 
 type TaggedError<Type extends GitOperationError['type']> = Extract<
   GitOperationError,
@@ -259,12 +250,6 @@ export const gitErr = {
   },
   diverged(message: string): Err<TaggedError<'diverged'>> {
     return failure({ type: 'diverged', message });
-  },
-  prNotFound(
-    prNumber: number,
-    message: string
-  ): Err<Extract<FetchPrForReviewError, { type: 'not_found' }>> {
-    return failure({ type: 'not_found', prNumber, message });
   },
   notRepository(path: HostAbsolutePath): Err<TaggedError<'not-repository'>> {
     return failure({ type: 'not-repository', path });

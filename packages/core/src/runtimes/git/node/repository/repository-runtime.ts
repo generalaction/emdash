@@ -7,7 +7,6 @@ import {
   gitContract,
   type gitRepositoryContract,
   type FetchJobInput,
-  type FetchPrForReviewJobInput,
   type GitCommandError,
   type GitRefsState,
   type GitRemotesState,
@@ -79,16 +78,6 @@ export class GitRepositoryRuntime {
           noTags: input.noTags,
         }
       )
-    );
-  }
-
-  fetchPrForReview(input: FetchPrForReviewJobInput, context: LiveJobContext<GitTransferProgress>) {
-    return this.run(input, (repository) =>
-      repository.fetchPrForReview(input.options, {
-        signal: context.signal,
-        onProgress: context.progress,
-        env: credentialOperationEnv(input.credentials),
-      })
     );
   }
 

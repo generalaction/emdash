@@ -48,13 +48,6 @@ describe('repository failures', () => {
         hostPath('/tmp/repo')
       )
     ).toMatchObject({ success: false, error: { type: 'remote_not_found' } });
-
-    expect(
-      repositoryFailures.fetchPrForReview(
-        execError("fatal: couldn't find remote ref refs/pull/42/head"),
-        42
-      )
-    ).toMatchObject({ success: false, error: { type: 'not_found', prNumber: 42 } });
   });
 
   it.each([

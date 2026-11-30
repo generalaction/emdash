@@ -88,11 +88,6 @@ function formatCreateTaskError(error: CreateTaskError, opts?: { isSshProject?: b
           return `Could not create branch "${e.branch}": ${e.error.message}`;
       }
     })
-    .with({ type: 'pr-fetch-failed' }, (e) =>
-      e.error.type === 'not_found'
-        ? `PR #${e.error.prNumber} was not found on remote "${e.remote}".`
-        : `Could not fetch the pull request branch: ${e.error.message}`
-    )
     .with(
       { type: 'branch-not-found' },
       (e) =>

@@ -117,17 +117,6 @@ export class RepositoryResource {
     return result;
   }
 
-  async fetchPrForReview(
-    options: Parameters<GitRepository['fetchPrForReview']>[0],
-    context: GitOperationContext
-  ) {
-    const result = await this.execute(() => this.commands.fetchPrForReview(options, context), true);
-    this.invalidate('refs');
-    this.invalidate('remotes');
-    if (result.success) this.invalidateCheckoutHistory();
-    return result;
-  }
-
   registerCheckout(checkout: CheckoutResource): Unsubscribe {
     this.assertActive();
     const id = checkout.identity.checkoutId;

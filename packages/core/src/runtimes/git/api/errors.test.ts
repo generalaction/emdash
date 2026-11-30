@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseAbsolute } from '#primitives/path/api';
-import {
-  fetchPrForReviewErrorSchema,
-  gitCommandErrorSchema,
-  gitResolutionErrorSchema,
-} from '#runtimes/git/api/errors';
+import { gitCommandErrorSchema, gitResolutionErrorSchema } from '#runtimes/git/api/errors';
 import { gitErr } from './errors';
 
 describe('gitErr', () => {
@@ -36,12 +32,6 @@ describe('gitErr', () => {
       },
     });
     expect(gitCommandErrorSchema.parse(result.error)).toEqual(result.error);
-  });
-
-  it('constructs operation-specific not-found failures without conflating their shapes', () => {
-    const pullRequest = gitErr.prNotFound(42, 'pull request not found').error;
-
-    expect(fetchPrForReviewErrorSchema.parse(pullRequest)).toEqual(pullRequest);
   });
 
   it('keeps selector resolution failures distinct from Git process failures', () => {
