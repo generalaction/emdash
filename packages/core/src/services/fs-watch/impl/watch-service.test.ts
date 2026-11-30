@@ -109,11 +109,11 @@ describe('createWatchService', () => {
   });
 
   it.each([
-    { platform: 'linux', backend: 'os', expected: { ignore: ['objects/**'], backend: 'inotify' } },
-    { platform: 'win32', backend: 'os', expected: { ignore: ['objects/**'], backend: 'windows' } },
-    { platform: 'darwin', backend: 'os', expected: { ignore: ['objects/**'] } },
-    { platform: 'linux', backend: undefined, expected: { ignore: ['objects/**'] } },
-    { platform: 'win32', backend: 'auto', expected: { ignore: ['objects/**'] } },
+    { platform: 'linux', backend: 'os', expected: { ignore: ['objects'], backend: 'inotify' } },
+    { platform: 'win32', backend: 'os', expected: { ignore: ['objects'], backend: 'windows' } },
+    { platform: 'darwin', backend: 'os', expected: { ignore: ['objects'] } },
+    { platform: 'linux', backend: undefined, expected: { ignore: ['objects'] } },
+    { platform: 'win32', backend: 'auto', expected: { ignore: ['objects'] } },
   ] as const)(
     'maps backend preference $backend to the Parcel backend on $platform',
     async ({ platform, backend, expected }) => {

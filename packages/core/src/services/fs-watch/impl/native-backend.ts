@@ -10,6 +10,7 @@ import parcelWatcher from '@parcel/watcher';
 import type { WatchBackendPreference } from '#services/fs-watch/api';
 import type { WatchBackend, WatchKey, WatchOnError } from './backend';
 import { NativeWatch, type ParcelSubscribeFn } from './native-watch';
+import { parcelIgnore } from './parcel-ignore';
 
 /**
  * A native start (on Linux, Parcel crawls the whole root before it returns) that takes longer than
@@ -154,7 +155,8 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
               { timeoutMs: NATIVE_HANG_TIMEOUT_MS, clock }
             );
           } catch (error) {
-            if (error instanceof TimeoutError) throw poison(new NativeWatchHungError(key.root, error));
+            if (error instanceof TimeoutError)
+              throw poison(new NativeWatchHungError(key.root, error));
             throw error;
           } finally {
             startTimer.dispose();
@@ -193,7 +195,8 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
 
 function parcelOptions(key: WatchKey, platform: NodeJS.Platform): parcelWatcher.Options {
   const backend = parcelBackend(key.backend, platform);
-  return backend ? { ignore: key.ignore, backend } : { ignore: key.ignore };
+  const ignore = parcelIgnore(key.ignore);
+  return backend ? { ignore, backend } : { ignore };
 }
 
 /**
