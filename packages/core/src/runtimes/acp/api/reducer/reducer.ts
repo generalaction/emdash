@@ -72,6 +72,8 @@ export interface ParserState {
   historyRevision: number;
   /** Between `replay_start` and `replay_end`. */
   replaying: boolean;
+  /** Children announced in this replay that have not reported a state since. */
+  replayUnstated: ReadonlySet<string>;
 }
 
 export type ReducerInput =
@@ -106,6 +108,7 @@ export function initialState(): ParserState {
     planTurnId: null,
     historyRevision: 0,
     replaying: false,
+    replayUnstated: new Set(),
   };
 }
 
@@ -451,6 +454,43 @@ function updateSubagentAgent(
   return idx >= 0 ? agents.map((agent, i) => (i === idx ? next : agent)) : [...agents, next];
 }
 
+/**
+ * Some agents announce a child again in a replay without its state and send nothing more
+ * when its run was cut off (the process is gone). Such a child is not running any more.
+ */
+function trackReplayState(s: ParserState, event: SubagentSessionEvent): ReadonlySet<string> {
+  if (!s.replaying) return s.replayUnstated;
+  const stated = event.state !== undefined && event.state !== null;
+  if (stated) {
+    if (!s.replayUnstated.has(event.sessionId)) return s.replayUnstated;
+    const next = new Set(s.replayUnstated);
+    next.delete(event.sessionId);
+    return next;
+  }
+  const announced = s.agents.some((agent) => agent.agentId === event.sessionId);
+  if (announced) return s.replayUnstated;
+  return new Set(s.replayUnstated).add(event.sessionId);
+}
+
+/** Ends the run of each child the replay announced without a state ever following. */
+function settleUnstatedChildren(s: ParserState, at: number, deps: ReducerDeps): ParserState {
+  let next = s;
+  for (const sessionId of s.replayUnstated) {
+    const agent = next.agents.find((candidate) => candidate.agentId === sessionId);
+    if (agent?.status !== 'running') continue;
+    next = reduce(
+      next,
+      {
+        kind: 'event',
+        at,
+        event: { kind: 'subagent_session', sessionId, state: 'idle', stopReason: 'cancelled' },
+      },
+      deps
+    );
+  }
+  return next;
+}
+
 function updatePlanSlice(
   plan: PlanState | null,
   event: NormalizedEvent,
@@ -545,10 +585,12 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   }
 
   if (input.kind === 'replay_end') {
-    const transcript = closeActive(s.transcript, input.at);
-    return transcript === s.transcript
-      ? { ...s, segment: initialSegment(), replaying: false }
-      : { ...s, transcript, segment: initialSegment(), replaying: false };
+    const settled = settleUnstatedChildren(s, input.at, deps);
+    const transcript = closeActive(settled.transcript, input.at);
+    const done = { segment: initialSegment(), replaying: false, replayUnstated: new Set<string>() };
+    return transcript === settled.transcript
+      ? { ...settled, ...done }
+      : { ...settled, transcript, ...done };
   }
 
   if (input.kind === 'turn_end') {
@@ -631,9 +673,16 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
         ? s.transcript
         : upsertSubagent(s.transcript, event, input.at, deps, s.replaying);
       const agents = updateSubagentAgent(s.agents, event, input.at);
-      if (transcript === s.transcript && agents === s.agents) return s;
+      const replayUnstated = trackReplayState(s, event);
+      if (
+        transcript === s.transcript &&
+        agents === s.agents &&
+        replayUnstated === s.replayUnstated
+      ) {
+        return s;
+      }
       assertTranscriptInvariants(transcript);
-      const next = { ...s, transcript, agents };
+      const next = { ...s, transcript, agents, replayUnstated };
       // A launch tool call that names this child as its agent settles with it.
       const launchCallId = agents.find((agent) => agent.agentId === event.sessionId)?.toolCallId;
       if (event.state !== 'idle' || !launchCallId || !s.toolOwners.has(launchCallId)) return next;

@@ -105,6 +105,35 @@ describe('SessionCell prompts', () => {
     }
   });
 
+  it('settles subagents a replay announced without a state once it ends', () => {
+    const { cell } = makePendingCell();
+    try {
+      // Codex announces a child cut off by a quit again on load, without `state`, and
+      // sends nothing more for it; the same holds for a child that child started.
+      cell.beginReplay();
+      cell.push({ kind: 'subagent_session', sessionId: 'child-1', title: 'Explore' });
+      cell.pushSubagent('child-1', { kind: 'subagent_session', sessionId: 'grandchild-1' });
+      cell.push({ kind: 'subagent_session', sessionId: 'child-2', state: 'running' });
+      cell.push({ kind: 'subagent_session', sessionId: 'child-2', title: 'Still going' });
+      cell.endReplay();
+
+      expect(cell.transcript.agents).toMatchObject([
+        { agentId: 'child-1', status: 'failed' },
+        { agentId: 'child-2', status: 'running' },
+      ]);
+      expect(cell.subagents.get('child-1')?.agents).toMatchObject([
+        { agentId: 'grandchild-1', status: 'failed' },
+      ]);
+      expect(cell.subagents.row(cell.transcript, 'child-1')).toMatchObject({
+        state: 'idle',
+        outcome: 'cancelled',
+      });
+      expect(cell.sessionState.backgroundAgentCount).toBe(1);
+    } finally {
+      cell.dispose();
+    }
+  });
+
   it('publishes every subagent again once a replay ends', () => {
     const changed: Array<{ sessionId: string; replaying: boolean }> = [];
     const { cell } = makePendingCell(new FakeAcpAgent(), {
