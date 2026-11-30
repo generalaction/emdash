@@ -13,7 +13,9 @@ afterEach(async () => {
 });
 
 describe('probeDaemon', () => {
-  it('returns daemon health for a running workspace socket', async () => {
+  it('returns daemon health for a running workspace socket', async (ctx) => {
+    // POSIX-only: Node cannot listen on a filesystem Unix socket path on Windows (EACCES).
+    if (process.platform === 'win32') ctx.skip();
     const socketPath = await tempSocketPath();
     const handle = await serveSocket(
       createTestWorkspaceWireController({}, { appVersion: '1.2.3' }),
