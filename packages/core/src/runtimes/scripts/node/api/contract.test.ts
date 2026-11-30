@@ -285,6 +285,44 @@ describe('scripts runtime contract', () => {
     });
   });
 
+  it('still reports a replaced start as replaced when shutdown follows the replacement', async () => {
+    const releaseFirst = deferred<void>();
+    const fake = new FakePtySpawner();
+    let calls = 0;
+    const overlapping = new ScriptsRuntime({
+      spawner: {
+        spawn: async (spec) => {
+          calls += 1;
+          if (calls === 1) await releaseFirst.promise;
+          return fake.spawn(spec);
+        },
+      },
+      userEnv: async () => ({ HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' }),
+      portProbe: async () => true,
+    });
+    const input = {
+      workspacePath: WORKSPACE,
+      script: 'run' as const,
+      provenance: 'manual' as const,
+      facts: FACTS,
+      command: 'pnpm dev',
+      shellSetup: '',
+    };
+    const first = overlapping.start(input);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const second = await overlapping.start(input);
+    expect(second).toMatchObject({ success: true, data: { status: 'running' } });
+    // The first start was already doomed by the replacement; shutting down before its
+    // spawn resolves must not rewrite its cause.
+    overlapping.dispose();
+    releaseFirst.resolve();
+
+    await expect(first).resolves.toMatchObject({
+      success: true,
+      data: { status: 'cancelled', message: 'Replaced by a newer run' },
+    });
+  });
+
   it('a re-run replaces the previous run record', async () => {
     await start('setup');
     spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });

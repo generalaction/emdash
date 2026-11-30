@@ -1,7 +1,7 @@
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
-import { PtyRegistry } from './pty-registry';
+import { PtyCreateCancelledError, PtyRegistry } from './pty-registry';
 import type { PtySpawnSpec } from './types';
 
 const spec: PtySpawnSpec = {
@@ -160,6 +160,47 @@ describe('PtyRegistry', () => {
     expect(proc.killCount).toBe(1);
     expect(onProcess).not.toHaveBeenCalled();
     expect(onSessionChanged).not.toHaveBeenCalled();
+  });
+
+  it('records why a pending create was cancelled at the cancellation site', async () => {
+    async function reasonFor(cancel: (registry: PtyRegistry) => void | Promise<void>) {
+      const release = deferred<void>();
+      const proc = new FakePtyProcess(101, { exitOnKill: false });
+      const registry = new PtyRegistry({
+        spawn: async () => {
+          await release.promise;
+          return proc;
+        },
+      });
+      const create = registry.create('session-1', spec);
+      const settled = create.catch((error: unknown) => error);
+      await cancel(registry);
+      release.resolve();
+      const error = await settled;
+      expect(error).toBeInstanceOf(PtyCreateCancelledError);
+      return (error as PtyCreateCancelledError).reason;
+    }
+
+    await expect(
+      reasonFor((registry) => {
+        registry.dispose('session-1');
+      })
+    ).resolves.toBe('disposed');
+    await expect(reasonFor((registry) => registry.killAll())).resolves.toBe('disposed');
+    await expect(
+      reasonFor(async (registry) => {
+        // The replacing create spawns through the same gated spawner; just issue it so it
+        // claims the key, then let both spawns settle.
+        void registry.create('session-1', spec).catch(() => undefined);
+      })
+    ).resolves.toBe('replaced');
+    // First cause wins: a killAll after the replacement must not rewrite it as disposed.
+    await expect(
+      reasonFor(async (registry) => {
+        void registry.create('session-1', spec).catch(() => undefined);
+        registry.killAll();
+      })
+    ).resolves.toBe('replaced');
   });
 
   it('refuses an overlapping create without replace while the first is still spawning', async () => {
