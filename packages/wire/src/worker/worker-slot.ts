@@ -21,13 +21,6 @@ import type {
 
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 1_000;
-/**
- * A generation that stays ready this long has left any crash loop, so its exit starts a fresh
- * restart budget. The default schedule waits 8.75 s in total across its five restarts
- * (250 ms + 1 s + 3 × 2.5 s); 60 s is well past that and past the desktop's 30 s ready deadline,
- * so a worker that crashes soon after every start still exhausts the budget and fails.
- */
-const HEALTHY_GENERATION_MS = 60_000;
 
 export const DEFAULT_WORKER_SUPERVISION: WorkerSupervision = {
   restart: 'on-failure',
@@ -81,7 +74,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
   private readonly supervision: WorkerSupervision;
   private stateValue: WireWorkerState = { kind: 'idle' };
   private generation = 0;
-  private readyAt: number | undefined;
   private current: CurrentGeneration | undefined;
   private supervisor: Run<void> | undefined;
   private startPromise: Promise<ContractClient<Defs>> | undefined;
@@ -183,7 +175,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       try {
         const exit = await this.runGeneration(generation, attempt, signal);
         if (signal.aborted || this.disposed) return;
-        if (this.wasHealthy()) attempt = 0;
         const delay = this.retryDelay(exit, attempt);
         if (delay === undefined) {
           this.setState({ kind: 'failed', attempts: attempt + 1, lastExit: exit });
@@ -223,7 +214,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
     let process: WorkerProcess | undefined;
     let exit: Promise<ProcessExit> | undefined;
     let stopped = false;
-    this.readyAt = undefined;
     this.setState({ kind: 'starting', generation, attempt });
     try {
       try {
@@ -260,7 +250,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       ]).finally(() => readyWait.abort());
 
       this.link.markReady(generation);
-      this.readyAt = this.clock.now();
       this.setState({ kind: 'ready', generation, attempt, pid: process.pid });
       this.resolveReadyWaiters();
 
@@ -373,12 +362,7 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
 
   private retryAttempt(): number {
     const state = this.stateValue;
-    if (state.kind === 'ready' && this.wasHealthy()) return 0;
     return 'attempt' in state ? state.attempt : 0;
-  }
-
-  private wasHealthy(): boolean {
-    return this.readyAt !== undefined && this.clock.now() - this.readyAt >= HEALTHY_GENERATION_MS;
   }
 
   private retryDelay(exit: ProcessExit, attempt: number): number | undefined {
