@@ -1,7 +1,7 @@
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
-import { PtyRegistry } from './pty-registry';
+import { PtyCreateCancelledError, PtyRegistry } from './pty-registry';
 import type { PtySpawnSpec } from './types';
 
 const spec: PtySpawnSpec = {
@@ -162,6 +162,47 @@ describe('PtyRegistry', () => {
     expect(onSessionChanged).not.toHaveBeenCalled();
   });
 
+  it('records why a pending create was cancelled at the cancellation site', async () => {
+    async function reasonFor(cancel: (registry: PtyRegistry) => void | Promise<void>) {
+      const release = deferred<void>();
+      const proc = new FakePtyProcess(101, { exitOnKill: false });
+      const registry = new PtyRegistry({
+        spawn: async () => {
+          await release.promise;
+          return proc;
+        },
+      });
+      const create = registry.create('session-1', spec);
+      const settled = create.catch((error: unknown) => error);
+      await cancel(registry);
+      release.resolve();
+      const error = await settled;
+      expect(error).toBeInstanceOf(PtyCreateCancelledError);
+      return (error as PtyCreateCancelledError).reason;
+    }
+
+    await expect(
+      reasonFor((registry) => {
+        registry.dispose('session-1');
+      })
+    ).resolves.toBe('disposed');
+    await expect(reasonFor((registry) => registry.killAll())).resolves.toBe('disposed');
+    await expect(
+      reasonFor(async (registry) => {
+        // The replacing create spawns through the same gated spawner; just issue it so it
+        // claims the key, then let both spawns settle.
+        void registry.create('session-1', spec).catch(() => undefined);
+      })
+    ).resolves.toBe('replaced');
+    // First cause wins: a killAll after the replacement must not rewrite it as disposed.
+    await expect(
+      reasonFor(async (registry) => {
+        void registry.create('session-1', spec).catch(() => undefined);
+        registry.killAll();
+      })
+    ).resolves.toBe('replaced');
+  });
+
   it('refuses an overlapping create without replace while the first is still spawning', async () => {
     const release = deferred<void>();
     const spawner = new FakePtySpawner();
@@ -181,6 +222,38 @@ describe('PtyRegistry', () => {
 
     expect(registry.get('login')).toBe(session);
     expect(spawner.processes).toHaveLength(1);
+  });
+
+  it('keeps the cancellation reason when a cancelled spawn rejects', async () => {
+    const spawn = deferred<FakePtyProcess>();
+    const registry = new PtyRegistry({ spawn: () => spawn.promise });
+    const created = registry.create('session-1', spec);
+    registry.killAll();
+    spawn.reject(new Error('spawn failed'));
+
+    await expect(created).rejects.toMatchObject({
+      name: 'PtyCreateCancelledError',
+      reason: 'disposed',
+    });
+    expect(registry.get('session-1')).toBeUndefined();
+  });
+
+  it('lets a create from the disposal notification replace the pending create', async () => {
+    const spawner = new FakePtySpawner();
+    let newest: ReturnType<PtyRegistry['create']> | undefined;
+    const registry = new PtyRegistry(spawner, {
+      onSessionChanged: (key, session) => {
+        if (!session) newest = registry.create(key, spec);
+      },
+    });
+    await registry.create('session-1', spec);
+
+    await expect(registry.create('session-1', spec)).rejects.toMatchObject({
+      reason: 'replaced',
+    });
+    expect(newest).toBeDefined();
+    expect(registry.get('session-1')).toBe(await newest);
+    expect(spawner.processes).toHaveLength(2);
   });
 
   it('does not report an exit emitted synchronously while disposing', async () => {
