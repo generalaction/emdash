@@ -4,6 +4,7 @@ import recoveryHtmlTemplate from './recovery.html?raw';
 
 const base: RecoveryState = {
   errorMessage: 'Test error',
+  timedOut: false,
   version: '1.2.3',
   updaterActive: false,
   updateStatus: 'idle',

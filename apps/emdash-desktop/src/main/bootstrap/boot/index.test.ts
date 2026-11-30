@@ -4,7 +4,7 @@ const bundles = {
   controllers: {},
   database: { editorBuffer: { dispose: vi.fn() } },
   infrastructure: {},
-  runtimes: { clients: {} },
+  runtimes: { clients: {}, ready: vi.fn<() => Promise<void>>() },
   services: {
     automations: {},
     projects: {},
@@ -65,6 +65,7 @@ describe('finishBoot', () => {
   beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset();
     bundles.database.editorBuffer.dispose.mockReset();
+    bundles.runtimes.ready.mockReset().mockResolvedValue(undefined);
     mocks.database.mockResolvedValue(bundles.database);
     mocks.infrastructure.mockResolvedValue(bundles.infrastructure);
     mocks.runtimes.mockResolvedValue(bundles.runtimes);
@@ -110,6 +111,24 @@ describe('finishBoot', () => {
     // finishBoot to close when the database bundle never materialized.
     expect(mocks.closeAppDb).not.toHaveBeenCalled();
     expect(bundles.database.editorBuffer.dispose).not.toHaveBeenCalled();
+  });
+
+  it('fails the launch with the cause when a required worker failed to start', async () => {
+    // Only runtimeReady covers this worker; no service step awaits it.
+    const error = Object.assign(
+      new Error("Worker 'resource-usage' was not ready: Operation timed out after 30000ms"),
+      { name: 'TimeoutError' }
+    );
+    bundles.runtimes.ready.mockRejectedValue(error);
+
+    await expect(finishBoot({} as never)).rejects.toBe(error);
+
+    expect(mocks.logError).toHaveBeenCalledWith(
+      'Lifecycle phase failed',
+      expect.objectContaining({ phase: 'runtimes-ready', error })
+    );
+    expect(mocks.controllers).not.toHaveBeenCalled();
+    expect(mocks.appScopeDispose).toHaveBeenCalledWith(error);
   });
 
   it('disposes composed resources when a later critical step fails', async () => {
