@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
+import { createConcurrencyLimiter, type ConcurrencyLimiter } from '@emdash/shared/concurrency';
 import type { LiveJobContext } from '@emdash/wire/live';
 import type { BlobSource, WireFile } from '@emdash/wire/rpc';
 import {
@@ -67,8 +68,25 @@ const REPOSITORY_PROBE_CONCURRENCY = 8;
  * successful mutation is reflected into affected live folder listings before it
  * resolves (ack-time republish); the fs watcher covers external changes only.
  */
+/** File reads (`readText`, `readBytes`) that may run at once; the rest queue in order. */
+export const FILE_READ_CONCURRENCY = 16;
+
+export type FileSystemRuntimeOptions = {
+  /** Shares or replaces the read queue; defaults to {@link FILE_READ_CONCURRENCY} slots. */
+  readLimiter?: ConcurrencyLimiter;
+};
+
+const NEVER_ABORTED = new AbortController().signal;
+
 export class FileSystemRuntime {
-  constructor(private readonly allocations: FilesAllocationGraph) {}
+  private readonly reads: ConcurrencyLimiter;
+
+  constructor(
+    private readonly allocations: FilesAllocationGraph,
+    options: FileSystemRuntimeOptions = {}
+  ) {
+    this.reads = options.readLimiter ?? createConcurrencyLimiter(FILE_READ_CONCURRENCY);
+  }
 
   stat(input: AbsolutePathKey): Promise<Result<FileStat, FsError>> {
     return this.runAt(input, async (root, relative) => {
@@ -126,8 +144,18 @@ export class FileSystemRuntime {
    * truncated read gets a stat ETag instead of hashing the rest of the file. A file whose
    * first 8 KiB hold a NUL is binary: it returns no content and `binary: true` after
    * reading that sniff alone, and reports `truncated` so older callers never use it as text.
+   *
+   * Queued behind {@link FILE_READ_CONCURRENCY} other reads; cancelled with `signal` (the
+   * request's, which also aborts when its client goes away).
    */
-  readText(input: ReadFileKey): Promise<Result<ReadTextResult, FsError>> {
+  readText(
+    input: ReadFileKey,
+    signal: AbortSignal = NEVER_ABORTED
+  ): Promise<Result<ReadTextResult, FsError>> {
+    return this.reads.run(signal, () => this.readTextNow(input));
+  }
+
+  private readTextNow(input: ReadFileKey): Promise<Result<ReadTextResult, FsError>> {
     return this.runAt(input, async (root, relative) => {
       const resolved = await root.paths.resolveFollowed(relative);
       if (!resolved.success) return resolved;
@@ -184,7 +212,15 @@ export class FileSystemRuntime {
     });
   }
 
+  /** Queued behind {@link FILE_READ_CONCURRENCY} other reads; cancelled with `signal`. */
   readBytes(
+    input: ReadFileKey,
+    signal: AbortSignal = NEVER_ABORTED
+  ): Promise<Result<{ meta: ReadBytesMeta; source: BlobSource }, FsError>> {
+    return this.reads.run(signal, () => this.readBytesNow(input));
+  }
+
+  private readBytesNow(
     input: ReadFileKey
   ): Promise<Result<{ meta: ReadBytesMeta; source: BlobSource }, FsError>> {
     return this.runAt(input, async (root, relative) => {

@@ -14,8 +14,8 @@ export function createFilesProcedures(
       stat: (input) => runtime.fs.stat(input),
       exists: (input) => runtime.fs.exists(input),
       realPath: (input) => runtime.fs.realPath(input),
-      readText: (input) => runtime.fs.readText(input),
-      readBytes: (input) => runtime.fs.readBytes(input),
+      readText: (input, meta) => runtime.fs.readText(input, meta.signal),
+      readBytes: (input, meta) => runtime.fs.readBytes(input, meta.signal),
       upload: (input, file) => runtime.fs.upload(input, file),
       enumerate: {
         run: (input, context) => runtime.fs.enumerate(input, context),
