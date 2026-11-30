@@ -74,17 +74,37 @@ function makeContainer(width: number, height: number): HTMLDivElement {
 /**
  * Wait until the sink's dimensions match the expected values, checking once per
  * frame. ResizeObserver callbacks are asynchronous relative to style changes and
- * may not have fired by the next rAF in headless Chromium. There is no wall-clock
- * deadline: on a loaded machine delivery can take arbitrarily long, so only the
- * test timeout bounds the wait. Callers assert the exact dimensions afterwards.
+ * may not have fired by the next rAF in headless Chromium. The deadline is
+ * generous, well under the 15 s test timeout: it bounds the wait so a regression
+ * fails here with the expected and last-seen dimensions, and the frame loop stops
+ * on both outcomes. Callers assert the exact dimensions afterwards.
  */
-async function waitForDimensions(
+const WAIT_DEADLINE_MS = 10_000;
+
+function waitForDimensions(
   sink: TestSink,
   expected: { width: number; height: number }
 ): Promise<void> {
-  while (sink.dimensions?.width !== expected.width || sink.dimensions?.height !== expected.height) {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  }
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + WAIT_DEADLINE_MS;
+    const poll = () => {
+      if (
+        sink.dimensions?.width === expected.width &&
+        sink.dimensions?.height === expected.height
+      ) {
+        resolve();
+      } else if (performance.now() >= deadline) {
+        reject(
+          new Error(
+            `waitForDimensions timed out after ${WAIT_DEADLINE_MS} ms. Expected ${JSON.stringify(expected)}, got ${JSON.stringify(sink.dimensions)}`
+          )
+        );
+      } else {
+        requestAnimationFrame(poll);
+      }
+    };
+    poll();
+  });
 }
 
 /**
