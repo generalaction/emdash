@@ -299,10 +299,15 @@ async function resolveRemoteUrl(
 }
 
 async function readStatus(exec: BoundExec): Promise<{ dirty: boolean; untracked: string[] }> {
-  const result = await exec.exec(['status', '--porcelain=v1', '--untracked-files=all', '-z'], {
-    timeoutMs: EXEC_TIMEOUT_MS,
-    maxBuffer: STATUS_MAX_BUFFER,
-  });
+  // --no-optional-locks: reading status must not rewrite `.git/index` (a second status
+  // update for the Git runtime's index watcher after every worktree change).
+  const result = await exec.exec(
+    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '-z'],
+    {
+      timeoutMs: EXEC_TIMEOUT_MS,
+      maxBuffer: STATUS_MAX_BUFFER,
+    }
+  );
   const entries = result.stdout.split('\0').filter((entry) => entry.length > 0);
   const untracked: string[] = [];
   for (const entry of entries) {
@@ -316,7 +321,10 @@ async function readTrackedDiffStats(
 ): Promise<{ added: number; deleted: number } | null> {
   let stdout: string;
   try {
-    ({ stdout } = await exec.exec(['diff', '--numstat', 'HEAD', '--'], {
+    // Plumbing `diff-index` never refreshes or writes `.git/index`; porcelain `git diff`
+    // does, even with --no-optional-locks, and the write wakes every index watcher. `-M`
+    // keeps porcelain's rename detection, so a rename does not count as delete plus add.
+    ({ stdout } = await exec.exec(['diff-index', '-M', '--numstat', 'HEAD', '--'], {
       timeoutMs: EXEC_TIMEOUT_MS,
       maxBuffer: STATUS_MAX_BUFFER,
     }));

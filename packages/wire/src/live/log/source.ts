@@ -61,6 +61,13 @@ export class LiveLogSource {
     });
   }
 
+  /** Nothing was appended since construction or the last reseed. */
+  get untouched(): boolean {
+    return (
+      this.sequence === 0 && this.chunks.length === 0 && this.baseOffset === 0 && !this.truncated
+    );
+  }
+
   snapshot(): LiveSnapshot<LiveLogSnapshotData> {
     return {
       generation: this.generation,

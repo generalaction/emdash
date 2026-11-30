@@ -90,7 +90,10 @@ export async function getDiagnosticLogAttachment() {
   };
 }
 
-export function registerProcessErrorLogging(logger: { error(...input: unknown[]): void }) {
+export function registerProcessErrorLogging(
+  logger: { error(...input: unknown[]): void },
+  options: { exitOnUnhandledRejection?: () => boolean } = {}
+) {
   process.on('uncaughtException', (error) => {
     logger.error('Uncaught exception', error);
     flushAndExit();
@@ -98,7 +101,7 @@ export function registerProcessErrorLogging(logger: { error(...input: unknown[])
 
   process.on('unhandledRejection', (reason) => {
     logger.error('Unhandled rejection', reason);
-    flushAndExit();
+    if (options.exitOnUnhandledRejection?.() ?? true) flushAndExit();
   });
 }
 

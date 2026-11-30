@@ -1,8 +1,13 @@
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { flushLogWrites, redactDiagnosticLog, writeRendererLogEntry } from './file-logger';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  flushLogWrites,
+  redactDiagnosticLog,
+  registerProcessErrorLogging,
+  writeRendererLogEntry,
+} from './file-logger';
 
 vi.mock('electron', () => ({
   app: {
@@ -56,6 +61,49 @@ describe('file transport output', () => {
         ],
       },
     ]);
+  });
+});
+
+describe('process error logging', () => {
+  function registerUnhandledRejectionHandler(exitOnUnhandledRejection: () => boolean) {
+    const before = new Set(process.listeners('unhandledRejection'));
+    const beforeUncaught = new Set(process.listeners('uncaughtException'));
+    const logger = { error: vi.fn() };
+    registerProcessErrorLogging(logger, { exitOnUnhandledRejection });
+    const added = process.listeners('unhandledRejection').filter((l) => !before.has(l));
+    const addedUncaught = process
+      .listeners('uncaughtException')
+      .filter((l) => !beforeUncaught.has(l));
+    onTestFinished(() => {
+      for (const l of added) process.off('unhandledRejection', l);
+      for (const l of addedUncaught) process.off('uncaughtException', l);
+    });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    onTestFinished(() => exit.mockRestore());
+    const reject = (reason: unknown) => {
+      for (const l of added) l(reason, Promise.resolve());
+    };
+    return { reject, exit, logger };
+  }
+
+  it('logs but does not exit on an unhandled rejection while boot is in progress', async () => {
+    const { reject, exit, logger } = registerUnhandledRejectionHandler(() => false);
+    const timeout = new Error('Operation timed out after 30000ms');
+
+    reject(timeout);
+    await flushLogWrites();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(logger.error).toHaveBeenCalledWith('Unhandled rejection', timeout);
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('exits on an unhandled rejection once boot has settled', async () => {
+    const { reject, exit } = registerUnhandledRejectionHandler(() => true);
+
+    reject(new Error('late failure'));
+
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
   });
 });
 

@@ -9,6 +9,7 @@ export function createAcpController(runtime: AcpRuntime) {
     ...procedures,
     sessions: runtime.sessionsLiveHost(),
     session: runtime.sessionLiveHost(),
+    subagent: runtime.subagentLiveHost(),
     terminalOutput: (key) => runtime.terminalOutputLog(key.terminalId),
   });
 }

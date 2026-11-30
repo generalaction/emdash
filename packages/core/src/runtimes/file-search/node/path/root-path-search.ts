@@ -18,7 +18,9 @@ export function searchRootPaths(
   const status = root.index.status;
   switch (status.kind) {
     case 'building':
-      return err(indexNotReady(input.root));
+      // Serve the generation published before this build (for example, by the previous session);
+      // it may predate the current exclusions, so filter by them below.
+      break;
     case 'failed': {
       const failure = status.failure;
       if ('expected' in failure) return err(failure.expected);
@@ -35,7 +37,9 @@ export function searchRootPaths(
       input.kinds,
       input.limit ?? PATH_SEARCH_DEFAULT_LIMIT
     );
-    return result.kind === 'ready' ? ok({ hits: result.hits }) : err(indexNotReady(input.root));
+    if (result.kind !== 'ready') return err(indexNotReady(input.root));
+    if (status.kind !== 'building') return ok({ hits: result.hits });
+    return ok({ hits: result.hits.filter((hit) => !root.index.exclusions.excludes(hit.path)) });
   } catch (error) {
     const expected = toExpectedStoreError(
       input.root,

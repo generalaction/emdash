@@ -1,3 +1,4 @@
+import { TimeoutError } from '@emdash/shared/scheduling';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -47,6 +48,16 @@ it('initializes the file logger, registers the quit handler, and opens the recov
   expect(mocks.appOn).toHaveBeenCalledOnce();
   expect(mocks.showRecoveryWindow).toHaveBeenCalledWith({
     errorMessage: 'database unavailable',
+    timedOut: false,
+  });
+});
+
+it('tells the recovery window when the start-up failure was a timeout', async () => {
+  await enterSafeMode(new TimeoutError(30_000));
+
+  expect(mocks.showRecoveryWindow).toHaveBeenCalledWith({
+    errorMessage: 'Operation timed out after 30000ms',
+    timedOut: true,
   });
 });
 
@@ -68,4 +79,14 @@ it('does not re-register the quit handler on subsequent calls', async () => {
   await enterSafeMode(new Error('second call'));
 
   expect(mocks.appOn).not.toHaveBeenCalled();
+});
+
+it('redacts the error shown in the recovery window', async () => {
+  const token = `ghp_${'b'.repeat(36)}`;
+  await enterSafeMode(new Error(`push failed with token ${token}`));
+
+  expect(mocks.showRecoveryWindow).toHaveBeenLastCalledWith({
+    errorMessage: 'push failed with token [REDACTED_GITHUB_TOKEN]',
+    timedOut: false,
+  });
 });

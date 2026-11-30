@@ -1,7 +1,9 @@
+import { redactAll } from '@emdash/shared/logger';
 import { app, dialog } from 'electron';
 import { initializeFileLogger } from '@main/host/file-logger';
 import { showRecoveryWindow } from '@main/host/recovery/recovery-window';
 import { log } from '@main/lib/logger';
+import { isStartupTimeout } from './boot-guard';
 
 /*
  * Recovery is the last-resort import path after a failed boot. Keep this module
@@ -18,14 +20,14 @@ let safeModeQuitHandlerRegistered = false;
 
 export async function enterSafeMode(error: unknown): Promise<void> {
   initializeFileLogger();
-  const errorMessage = error instanceof Error ? error.message : String(error);
+  const errorMessage = redactAll(error instanceof Error ? error.message : String(error));
   log.error('Boot failed; entering recovery mode', { error });
   registerSafeModeQuitHandler();
 
   await app.whenReady();
 
   try {
-    await showRecoveryWindow({ errorMessage });
+    await showRecoveryWindow({ errorMessage, timedOut: isStartupTimeout(error) });
   } catch (windowError) {
     log.error('Failed to open recovery window', { error: windowError });
     dialog.showErrorBox(

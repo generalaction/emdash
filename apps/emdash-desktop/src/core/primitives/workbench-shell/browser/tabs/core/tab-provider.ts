@@ -30,8 +30,9 @@ export interface TabResource {
    * Called after a successful user close removes the tab and disposes its resource.
    * Use for acknowledging notifications on the durable domain record. Not called
    * for programmatic closes, resource replacement, snapshot restore or teardown.
+   * `keptTabId` is the tab a "close others" keeps open, which a close must leave alone.
    */
-  onClose?(): void;
+  onClose?(context?: { keptTabId?: string }): void;
   /**
    * Called when the tab becomes the active tab in a visible pane.
    * Use for telemetry scope, mark-seen, lazy bootstrap, etc.

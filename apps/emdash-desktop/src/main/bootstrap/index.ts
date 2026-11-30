@@ -4,16 +4,18 @@ import { log } from '@main/lib/logger';
 import { runBootPreflight } from './boot/preflight';
 import { isBootAborted, type BootSignals } from './boot/types';
 import {
+  clearBootMarkerIfStillBooting,
   describeCrashLoop,
   markBootSuccessful,
   observePreviousBoot,
   recordBootFailure,
+  takeNormalStartRequest,
   writeBootingMarker,
 } from './core/boot-guard';
 import { notifyBootSettledForReport, recordUsableWorkspace } from './core/boot-report';
 import { onBootSettled, reportBootSuccessSignal, bootSuccessSignalsSeen } from './core/boot-status';
 import { startBootWatchdog, type BootWatchdogTrigger } from './core/boot-watchdog';
-import { loadAppConfig, setAppConfig, type AppConfig } from './core/config';
+import { getAppConfig, loadAppConfig, setAppConfig, type AppConfig } from './core/config';
 import { step } from './core/phase';
 
 const CRASH_LOOP_THRESHOLD = 2;
@@ -34,11 +36,13 @@ export async function main(): Promise<void> {
   try {
     await runBootPreflight(config, signals);
     const previousBoot = observePreviousBoot(config);
-    if (previousBoot.failures >= CRASH_LOOP_THRESHOLD) {
+    if (previousBoot.failures >= CRASH_LOOP_THRESHOLD && !takeNormalStartRequest(previousBoot)) {
       // A crash-looping install gets the recovery window INSTEAD of the main
       // window — it must never flash the main window first.
       const { enterSafeMode } = await import('./core/recovery');
-      await enterSafeMode(new Error(describeCrashLoop(previousBoot)));
+      const crashLoop = new Error(describeCrashLoop(previousBoot));
+      if (previousBoot.lastFailureTimedOut) crashLoop.name = 'TimeoutError';
+      await enterSafeMode(crashLoop);
       return;
     }
 
@@ -107,6 +111,8 @@ function registerBootEscapeHandler(): void {
   ipcMain.handle('emdash:boot-escape', async (_event, action: unknown) => {
     log.warn('boot escape hatch requested', { action });
     if (action === 'restart') {
+      // Not a failed launch itself; a hang was already counted by the watchdog.
+      clearBootMarkerIfStillBooting();
       app.relaunch();
       app.exit(0);
       return;
@@ -150,6 +156,10 @@ function registerBootReportChannel(): void {
 
 async function handleBootWatchdogTrigger(trigger: BootWatchdogTrigger): Promise<void> {
   const signals = bootSuccessSignalsSeen();
+  // A start that hangs is a failed launch, counted once whatever the user does next.
+  const stalled = new Error(`Emdash did not finish starting (stuck in: ${trigger.stuckPhase})`);
+  stalled.name = 'TimeoutError';
+  recordBootFailure(getAppConfig(), stalled);
   log.error('boot watchdog: boot has not settled', {
     stuckPhase: trigger.stuckPhase,
     backendCompleted: signals.backend,

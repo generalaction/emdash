@@ -1,6 +1,7 @@
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TabResource } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import type { AcpChatStore } from './acp-chat-store';
+import { closeSubagentTabs } from './acp-subagent-tabs';
 
 /**
  * Domain resource for a single open ACP-chat tab.
@@ -21,7 +22,15 @@ export class AcpChatTabResource implements TabResource {
     // The manager disposes the store after grace when the last tab is closed.
   }
 
-  onClose(): void {
+  onClose(context?: { keptTabId?: string }): void {
+    // Subagents are part of their conversation: closing it closes their tabs too, except one
+    // that a "close others" keeps.
+    closeSubagentTabs(
+      this.store.projectId,
+      this.store.taskId,
+      this.store.conversationId,
+      context?.keptTabId
+    );
     const conversation = conversationRegistry
       .get(this.store.taskId)
       ?.conversations.get(this.store.conversationId);

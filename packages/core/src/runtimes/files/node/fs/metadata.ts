@@ -14,6 +14,11 @@ export function etagForStat(stat: { mtimeMs: number; size: number }): string {
   return `${Math.floor(stat.mtimeMs).toString(29)}-${stat.size.toString(31)}`;
 }
 
+/** The strong ETag of content already read in full; matches {@link readStrongSnapshot}. */
+export function strongEtag(bytes: Uint8Array): string {
+  return `sha256:${createHash('sha256').update(bytes).digest('base64url')}`;
+}
+
 export async function strongEtagForHandle(handle: FileHandle, totalBytes: number): Promise<string> {
   return (await readStrongSnapshot(handle, totalBytes, 0)).etag;
 }

@@ -69,6 +69,8 @@ import {
   toAcpImageAttachmentMimeType,
   uploadDroppedFile,
 } from './acp-dropped-file';
+import { openSubagentTab } from './acp-subagent-tabs';
+import { useAgentIconSrc } from './agent-icon-src';
 import { appendDraftCommentsContext } from './draft-comments-context';
 import { buildIssueMentionHiddenContext } from './issue-mention-context';
 import { createTranscriptFileCommands } from './transcript-file-commands';
@@ -799,6 +801,12 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
   const handleViewerOpen = useCallback((src?: string, alt?: string) => {
     setViewer({ src, alt });
   }, []);
+  const agentIconSrc = useAgentIconSrc(
+    store
+      ? conversationRegistry.get(store.taskId)?.conversations.get(store.conversationId)?.data
+          .providerId
+      : undefined
+  );
 
   const transcriptCommands = useMemo<ChatCommands>(() => {
     const fileCommands = store
@@ -823,6 +831,15 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
       },
       classifyLink: fileCommands?.classifyLink,
       onOpenFile: fileCommands?.onOpenFile,
+      onOpenSubagent: ({ sessionId, title }) => {
+        if (!store) return;
+        openSubagentTab(store.projectId, store.taskId, {
+          conversationId: store.conversationId,
+          sessionId,
+          title,
+        });
+      },
+      subagentIcon: () => agentIconSrc,
       onClickMention: (arg: Parameters<NonNullable<ChatCommands['onClickMention']>>[0]) => {
         if (!store) return;
         if (arg.kind === 'file') {
@@ -857,7 +874,7 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
         }
       },
     };
-  }, [store, handleViewerOpen]);
+  }, [store, handleViewerOpen, agentIconSrc]);
 
   if (!store) return null;
 

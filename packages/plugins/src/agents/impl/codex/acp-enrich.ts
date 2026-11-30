@@ -1,23 +1,27 @@
 import type { EnrichHook } from '@emdash/core/runtimes/acp/api';
 
-/** codex-acp represents startup diagnostics as synthetic failed tool calls. */
+const STARTUP_ID_PREFIX = 'mcp_startup.';
+const STARTUP_TITLE = /^mcp__(.+)__startup$/s;
+
+/**
+ * codex-acp represents startup diagnostics as synthetic failed tool calls titled
+ * `mcp__<server>__startup`, with the id `mcp_startup.<encoded server>.<unique suffix>`.
+ * The server comes from the title; the id must name the same server.
+ */
 export const enrichCodexUpdate: EnrichHook = (event, raw) => {
   if (
     event.kind !== 'tool_call' ||
     event.status !== 'failed' ||
     event.toolKind !== 'other' ||
     event.parentToolCallId !== null ||
-    !event.toolCallId.startsWith('mcp_startup.')
+    !event.toolCallId.startsWith(STARTUP_ID_PREFIX)
   )
     return event;
 
-  let server: string;
-  try {
-    server = decodeURIComponent(event.toolCallId.slice('mcp_startup.'.length));
-  } catch {
-    return event;
-  }
-  if (!server || event.title !== `mcp__${server}__startup`) return event;
+  const server = STARTUP_TITLE.exec(event.title)?.[1];
+  if (!server) return event;
+  const serverId = STARTUP_ID_PREFIX + encodeURIComponent(server);
+  if (!event.toolCallId.startsWith(`${serverId}.`)) return event;
   const error =
     raw.sessionUpdate === 'tool_call'
       ? raw.content

@@ -124,6 +124,9 @@ vi.mock('@core/features/agents/api/browser/use-agent-metadata', () => ({
 vi.mock('@core/features/agents/contributions/browser/agent-icon', () => ({
   AgentIcon: () => null,
 }));
+vi.mock('@core/features/conversations/browser/acp/agent-icon-src', () => ({
+  useAgentIconSrc: () => undefined,
+}));
 vi.mock('@core/features/integrations/api/browser/use-connected-issue-providers', () => ({
   useConnectedIssueProviders: () => ({ connectedProviders: [], isProviderUsable: () => false }),
 }));

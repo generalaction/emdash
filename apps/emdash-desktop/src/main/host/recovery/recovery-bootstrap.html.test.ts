@@ -1,12 +1,14 @@
 /**
  * @vitest-environment jsdom
  */
+import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { injectBootstrap, type RecoveryState } from './recovery-bootstrap';
 import recoveryHtmlTemplate from './recovery.html?raw';
 
 const base: RecoveryState = {
   errorMessage: 'Test error',
+  timedOut: false,
   version: '1.2.3',
   updaterActive: false,
   updateStatus: 'idle',
@@ -56,4 +58,29 @@ describe('injectBootstrap in the real recovery page', () => {
       });
     });
   }
+});
+
+// Run the page script, as the recovery window does.
+function renderRecoveryPage(state: RecoveryState): Document {
+  const html = injectBootstrap(recoveryHtmlTemplate, state);
+  return new JSDOM(html, { runScripts: 'dangerously' }).window.document;
+}
+
+describe('recovery page actions', () => {
+  it('leads with trying again and keeps checking for updates as a secondary action', () => {
+    const doc = renderRecoveryPage(base);
+
+    const buttons = [...doc.querySelectorAll('.actions button')].map((b) => b.textContent);
+    expect(buttons).toEqual(['Try again', 'Check for updates', 'Open logs', 'Quit']);
+    expect(doc.querySelector('button.primary')?.textContent).toBe('Try again');
+    expect(doc.querySelector<HTMLElement>('#timeout-note')?.hidden).toBe(true);
+  });
+
+  it('says the last start took too long when it timed out', () => {
+    const doc = renderRecoveryPage({ ...base, timedOut: true });
+
+    const note = doc.querySelector<HTMLElement>('#timeout-note');
+    expect(note?.hidden).toBe(false);
+    expect(note?.textContent).toContain('The last start took too long');
+  });
 });

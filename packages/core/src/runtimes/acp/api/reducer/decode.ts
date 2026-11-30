@@ -234,9 +234,76 @@ export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
       return { kind: 'title', title: raw.title };
     }
 
+    case 'subagent_update':
+      return decodeSubagentUpdate(update);
+
+    case 'session_message':
+    case 'session_message_chunk':
+      return decodeSessionMessage(update);
+
     // plan_update and plan_removed are UNSTABLE/ID-based ACP variants gated
     // behind PlanCapabilities — not emitted by Claude. Ignored for now.
     default:
       return { kind: 'ignored' };
   }
+}
+
+type SubagentState = Extract<NormalizedEvent, { kind: 'subagent_session' }>['state'];
+
+function decodeSubagentState(value: unknown): { state: SubagentState; stopReason?: string } {
+  if (value === null) return { state: null };
+  const raw = (value ?? {}) as { state?: unknown; stopReason?: unknown };
+  const stopReason = typeof raw.stopReason === 'string' ? { stopReason: raw.stopReason } : {};
+  switch (raw.state) {
+    case 'running':
+    case 'requires_action':
+    case 'idle':
+      return { state: raw.state, ...stopReason };
+    default:
+      // `unknown`, or a state this client does not know: the activity is unconfirmed.
+      return { state: 'unknown' };
+  }
+}
+
+function optionalText(raw: Record<string, unknown>, field: string): string | null | undefined {
+  if (!hasOwnField(raw, field)) return undefined;
+  const value = raw[field];
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
+function decodeSubagentUpdate(update: SessionUpdate): NormalizedEvent {
+  const raw = update as unknown as Record<string, unknown>;
+  if (typeof raw.sessionId !== 'string' || !raw.sessionId) return { kind: 'ignored' };
+  const title = optionalText(raw, 'title');
+  const description = optionalText(raw, 'description');
+  return {
+    kind: 'subagent_session',
+    sessionId: raw.sessionId,
+    ...(title !== undefined ? { title } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(hasOwnField(raw, 'state') ? decodeSubagentState(raw.state) : {}),
+  };
+}
+
+function decodeSessionMessage(update: SessionUpdate): NormalizedEvent {
+  const raw = update as unknown as {
+    messageId?: unknown;
+    senderSessionId?: unknown;
+    recipientSessionId?: unknown;
+    content?: unknown;
+  };
+  if (typeof raw.messageId !== 'string' || !raw.messageId) return { kind: 'ignored' };
+  const parts: string[] = [];
+  collectTextPayload(raw.content, parts);
+  const text = parts.join('');
+  if (!text) return { kind: 'ignored' };
+  return {
+    kind: 'session_message',
+    messageId: raw.messageId,
+    ...(typeof raw.senderSessionId === 'string' ? { senderSessionId: raw.senderSessionId } : {}),
+    ...(typeof raw.recipientSessionId === 'string'
+      ? { recipientSessionId: raw.recipientSessionId }
+      : {}),
+    text,
+  };
 }

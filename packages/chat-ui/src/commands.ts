@@ -93,6 +93,15 @@ export type ChatCommands = {
     itemId: string;
     source: 'prose-mention';
   }) => void;
+
+  /**
+   * Called when the user clicks a subagent row: the subagent (ACP child session
+   * `sessionId`) should open in its own read-only view.
+   */
+  onOpenSubagent?: (arg: { sessionId: string; title?: string; itemId: string }) => void;
+
+  /** Image source for the agent icon shown on subagent rows. */
+  subagentIcon?: () => string | undefined;
 };
 
 export type ScrollToItemOptions = {

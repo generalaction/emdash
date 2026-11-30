@@ -13,6 +13,7 @@ import {
 } from '#runtimes/git/api';
 import { gitFailure } from '#runtimes/git/node/exec/errors';
 import type { BoundExec } from '#services/exec/api';
+import type { UntrackedStatsCache } from './untracked-stats';
 
 /**
  * Computes checkout status from `git status --porcelain=v2`.
@@ -23,7 +24,8 @@ import type { BoundExec } from '#services/exec/api';
  */
 export async function computeStatusState(
   exec: BoundExec,
-  gitDir: string
+  gitDir: string,
+  untracked?: { checkoutRoot: string; stats: UntrackedStatsCache }
 ): Promise<CheckoutStatusState> {
   try {
     const parser = new StatusParser();
@@ -38,7 +40,9 @@ export async function computeStatusState(
       return { kind: 'too-many-files' };
     }
     const operation = await detectOperation(gitDir);
-    return buildStatusState(parser.status, operation);
+    const state = buildStatusState(parser.status, operation);
+    if (untracked && state.kind === 'ok') await attachUntrackedStats(state, untracked);
+    return state;
   } catch (error) {
     return { kind: 'error', message: gitFailure(error).message };
   }
@@ -79,6 +83,24 @@ export function buildStatusState(
   }
 
   return { kind: 'ok', entries: record, summary, operation };
+}
+
+/**
+ * Adds host-computed line counts and binary flags to untracked entries, so clients never
+ * read untracked file content to show the changes list.
+ */
+async function attachUntrackedStats(
+  state: Extract<CheckoutStatusState, { kind: 'ok' }>,
+  untracked: { checkoutRoot: string; stats: UntrackedStatsCache }
+): Promise<void> {
+  const paths = Object.values(state.entries)
+    .filter((entry) => entry.worktree === 'untracked')
+    .map((entry) => entry.path);
+  const stats = await untracked.stats.compute(untracked.checkoutRoot, paths);
+  for (const [filePath, value] of stats) {
+    const entry = state.entries[filePath];
+    if (entry) entry.untrackedStats = value;
+  }
 }
 
 function toPortablePath(filePath: string): PortableRelativePath {
