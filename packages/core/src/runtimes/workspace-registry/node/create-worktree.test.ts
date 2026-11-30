@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ExecError } from '#services/exec/api';
 import { executeCreateWorktree } from './create-worktree';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 
@@ -84,6 +85,29 @@ describe('executeCreateWorktree resolve-base', () => {
     });
 
     expect(result).toMatchObject({ status: 'succeeded', createdWorktree: true });
+    expect(stages).toEqual(['inspect', 'resolve-base', 'add-worktree', 'verify']);
+  });
+
+  it('creates a worktree at a path containing spaces and non-ASCII characters', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    const worktreePath = path.join(root, 'feature with spaces café 作業');
+
+    const stages: string[] = [];
+    const result = await executeCreateWorktree({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/unicode',
+      baseRef: 'main',
+      onStage: (stage) => stages.push(stage),
+    });
+
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      finalPath: await fs.realpath(worktreePath),
+      createdWorktree: true,
+    });
+    expect(git(worktreePath, 'branch', '--show-current')).toBe('feature/unicode');
     expect(stages).toEqual(['inspect', 'resolve-base', 'add-worktree', 'verify']);
   });
 
@@ -440,5 +464,96 @@ describe('executeCreateWorktree gitSetup', () => {
     expect(result).toMatchObject({ status: 'failed', stage: 'configure-branch' });
     expect(git(repoPath, 'branch', '--list', 'pr/7/locked')).toBe('');
     await expect(fs.access(path.join(root, 'locked-wt'))).rejects.toThrow();
+  });
+});
+
+describe('executeCreateWorktree -z fallback', () => {
+  const unknownZ = "error: unknown switch `z'\nusage: git worktree list [-v | --porcelain]\n";
+  let root: string;
+
+  beforeEach(async () => {
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ws-create-z-')));
+  });
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  /** A context whose `worktree list ... -z` fails with `failWith` (old Git rejects `-z`). */
+  function contextRejectingZ(failWith: ExecError, calls: string[][]): RegistryGitContext {
+    return {
+      ...gitContext,
+      exec: (cwd, options) => {
+        const inner = gitContext.exec(cwd, options);
+        return {
+          ...inner,
+          exec: async (args, execOptions) => {
+            calls.push(args);
+            if (args[0] === 'worktree' && args.includes('-z')) throw failWith;
+            return await inner.exec(args, execOptions);
+          },
+        };
+      },
+    };
+  }
+
+  it('lists registrations in the newline format when git rejects -z', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    const worktreePath = path.join(root, 'legacy wt');
+    const calls: string[][] = [];
+
+    const result = await executeCreateWorktree({
+      git: contextRejectingZ(
+        new ExecError('git', ['worktree', 'list', '--porcelain', '-z'], 129, '', unknownZ),
+        calls
+      ),
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/legacy',
+      baseRef: 'main',
+      onStage: () => undefined,
+    });
+
+    expect(result).toMatchObject({ status: 'succeeded', createdWorktree: true });
+    expect(git(worktreePath, 'branch', '--show-current')).toBe('feature/legacy');
+    const listCalls = calls.filter((args) => args[0] === 'worktree' && args[1] === 'list');
+    expect(listCalls.slice(0, 2)).toEqual([
+      ['worktree', 'list', '--porcelain', '-z'],
+      ['worktree', 'list', '--porcelain'],
+    ]);
+  });
+
+  it.each([
+    {
+      name: 'a missing repository',
+      error: new ExecError(
+        'git',
+        ['worktree', 'list', '--porcelain', '-z'],
+        128,
+        '',
+        'fatal: not a git repository (or any of the parent directories): .git'
+      ),
+    },
+    {
+      name: 'a timeout',
+      error: new ExecError('git', ['worktree', 'list', '--porcelain', '-z'], null, '', ''),
+    },
+  ])('does not fall back for $name', async ({ error }) => {
+    const repoPath = await makeRepo(root, 'repo');
+    const calls: string[][] = [];
+
+    const result = await executeCreateWorktree({
+      git: contextRejectingZ(error, calls),
+      repositoryPath: repoPath,
+      worktreePath: path.join(root, 'never-created'),
+      branch: 'feature/never',
+      baseRef: 'main',
+      onStage: () => undefined,
+    });
+
+    expect(result).toMatchObject({ status: 'failed', stage: 'inspect' });
+    expect(calls.filter((args) => args[0] === 'worktree' && args[1] === 'list')).toEqual([
+      ['worktree', 'list', '--porcelain', '-z'],
+    ]);
   });
 });

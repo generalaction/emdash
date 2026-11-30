@@ -1,11 +1,12 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { listGitWorktrees, shortBranchName } from '#primitives/git/api';
 import { nativePathIdentityKey } from '#primitives/path/api';
 import type { BoundExec } from '#services/exec/api';
 import type { WorkspaceGitSetup } from '../api/schemas';
 import type { RegistryGitContext } from './git-context';
 import { retryTransientLock } from './git-schedule';
-import { parseWorktreeList, type WorktreeListEntry } from './scan/observe-git';
+import type { WorktreeListEntry } from './scan/observe-git';
 import { validateWorktreePath } from './worktree-path-safety';
 
 export type CreateWorktreeExecution = {
@@ -263,10 +264,12 @@ async function rollback(
 type RegisteredWorktree = WorktreeListEntry & { identity: string };
 
 async function listWorktrees(exec: BoundExec): Promise<RegisteredWorktree[]> {
-  const result = await exec.exec(['worktree', 'list', '--porcelain']);
   return await Promise.all(
-    parseWorktreeList(result.stdout).map(async (entry) => ({
-      ...entry,
+    (await listGitWorktrees(exec)).map(async (entry): Promise<RegisteredWorktree> => ({
+      path: entry.path,
+      branch: entry.branch === null ? null : shortBranchName(entry.branch),
+      locked: entry.locked,
+      prunable: entry.prunable,
       identity: await pathIdentity(entry.path),
     }))
   );

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { hostPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, ExecError, type BoundExec } from '#services/exec/api';
 import { GitRepository } from './git-repository';
 
 const execFileAsync = promisify(execFile);
@@ -339,6 +339,69 @@ describe('GitRepository', () => {
     }
   });
 
+  it('lists linked worktrees whose paths contain spaces and non-ASCII characters', async () => {
+    const { repo, repository, cleanup } = await makeRepository();
+    const worktreesRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-worktrees-')));
+    const spaced = path.join(worktreesRoot, 'feature with spaces café');
+    const unicode = path.join(worktreesRoot, '作業 ツリー');
+    try {
+      await git(repo, ['worktree', 'add', '-q', '-b', 'feature/spaced', spaced, 'main']);
+      await git(repo, ['worktree', 'add', '-q', '-b', 'feature/unicode', unicode, 'main']);
+      await git(repo, ['worktree', 'lock', '--reason', 'offline drive', spaced]);
+
+      const worktrees = await repository.listWorktrees();
+      const find = (target: string) =>
+        worktrees.find(
+          (entry) => JSON.stringify(entry.worktreePath) === JSON.stringify(hostPath(target))
+        );
+
+      expect(worktrees).toHaveLength(3);
+      expect(find(repo)).toMatchObject({ isMain: true });
+      expect(find(repo)?.locked).toBeUndefined();
+      expect(find(await realpath(spaced))).toMatchObject({
+        isMain: false,
+        head: { kind: 'branch', ref: 'refs/heads/feature/spaced' },
+        locked: true,
+      });
+      expect(find(await realpath(unicode))).toMatchObject({
+        isMain: false,
+        head: { kind: 'branch', ref: 'refs/heads/feature/unicode' },
+      });
+      expect(find(await realpath(unicode))?.locked).toBeUndefined();
+    } finally {
+      await cleanup();
+      await rm(worktreesRoot, { recursive: true, force: true });
+    }
+  });
+
+  // A Windows filesystem cannot represent a newline in a path; the shared parser's
+  // unit tests cover that case from synthetic `-z` output.
+  it.skipIf(process.platform === 'win32')(
+    'lists a linked worktree whose path contains a newline',
+    async () => {
+      const { repo, repository, cleanup } = await makeRepository();
+      const worktreesRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-newline-')));
+      const withNewline = path.join(worktreesRoot, 'line\nbreak');
+      try {
+        await git(repo, ['worktree', 'add', '-q', '-b', 'feature/newline', withNewline, 'main']);
+
+        const worktrees = await repository.listWorktrees();
+
+        const entry = worktrees.find(
+          (candidate) =>
+            JSON.stringify(candidate.worktreePath) === JSON.stringify(hostPath(withNewline))
+        );
+        expect(entry).toMatchObject({
+          isMain: false,
+          head: { kind: 'branch', ref: 'refs/heads/feature/newline' },
+        });
+      } finally {
+        await cleanup();
+        await rm(worktreesRoot, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('exposes remote HEADs from local symbolic refs in the refs state', async () => {
     const { repo, repository, cleanup } = await makeRepository();
     try {
@@ -456,6 +519,110 @@ describe('GitRepository', () => {
       // Local `main` exists, but no remote HEAD is known — the resolver owns
       // well-known-candidate inference, so this primitive must stay honest.
       await expect(repository.getDefaultBranch('origin')).resolves.toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe('GitRepository.listWorktrees -z fallback', () => {
+  const unknownZ = "error: unknown switch `z'\nusage: git worktree list [-v | --porcelain]\n";
+
+  /** Wraps `inner` so `worktree list` fails with `failWith` when given `-z`, as old Git does. */
+  function wrapExec(
+    inner: BoundExec,
+    failWith: ExecError | undefined,
+    calls: string[][]
+  ): BoundExec {
+    const wrapped: BoundExec = {
+      ...inner,
+      exec: async (args, options) => {
+        calls.push(args);
+        if (failWith && args[0] === 'worktree' && args.includes('-z')) throw failWith;
+        return await inner.exec(args, options);
+      },
+      withCwd: (cwd) => wrapExec(inner.withCwd(cwd), failWith, calls),
+    };
+    return wrapped;
+  }
+
+  async function makeWrapped(failWith: ExecError | undefined) {
+    const { repo, cleanup } = await makeRepository();
+    const calls: string[][] = [];
+    const gitCommonDir = await realpath(path.join(repo, '.git'));
+    const objectStoreDir = await realpath(path.join(gitCommonDir, 'objects'));
+    const repository = new GitRepository({
+      identity: {
+        repositoryId: gitCommonDir,
+        objectStoreId: objectStoreDir,
+        gitCommonDir,
+        objectStoreDir,
+      } as RepositoryIdentity,
+      exec: wrapExec(
+        bindGitDir(createBoundExec({ file: 'git', cwd: tmpdir() }), gitCommonDir),
+        failWith,
+        calls
+      ),
+    });
+    return { repo, repository, calls, cleanup };
+  }
+
+  it('falls back to the newline format when git rejects -z', async () => {
+    const worktreesRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-fallback-')));
+    const linked = path.join(worktreesRoot, 'feature with spaces');
+    const { repo, repository, calls, cleanup } = await makeWrapped(
+      new ExecError('git', ['worktree', 'list', '--porcelain', '-z'], 129, '', unknownZ)
+    );
+    try {
+      await git(repo, ['worktree', 'add', '-q', '-b', 'feature/legacy', linked, 'main']);
+      await git(repo, ['worktree', 'lock', '--reason', 'offline drive', linked]);
+
+      const worktrees = await repository.listWorktrees();
+
+      expect(calls.filter((args) => args[0] === 'worktree')).toEqual([
+        ['worktree', 'list', '--porcelain', '-z'],
+        ['worktree', 'list', '--porcelain'],
+      ]);
+      expect(worktrees).toHaveLength(2);
+      expect(worktrees[0]).toMatchObject({
+        worktreePath: hostPath(repo),
+        isMain: true,
+        head: { kind: 'branch', ref: 'refs/heads/main' },
+      });
+      expect(worktrees[1]).toMatchObject({
+        worktreePath: hostPath(await realpath(linked)),
+        isMain: false,
+        head: { kind: 'branch', ref: 'refs/heads/feature/legacy' },
+        locked: true,
+      });
+    } finally {
+      await cleanup();
+      await rm(worktreesRoot, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    {
+      name: 'a missing repository',
+      error: new ExecError(
+        'git',
+        ['worktree', 'list', '--porcelain', '-z'],
+        128,
+        '',
+        'fatal: not a git repository (or any of the parent directories): .git'
+      ),
+    },
+    {
+      name: 'a timeout',
+      error: new ExecError('git', ['worktree', 'list', '--porcelain', '-z'], null, '', ''),
+    },
+  ])('does not fall back for $name', async ({ error }) => {
+    const { repository, calls, cleanup } = await makeWrapped(error);
+    try {
+      await expect(repository.listWorktrees()).rejects.toBe(error);
+      expect(calls.filter((args) => args[0] === 'worktree')).toEqual([
+        ['worktree', 'list', '--porcelain', '-z'],
+      ]);
     } finally {
       await cleanup();
     }
