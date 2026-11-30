@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getCurrentLogger, log, runWithLogger, setRootLogger } from '../context';
 import { noopLogger } from '../noop';
+import { prepareFields } from '../prepare';
 import { redactAll } from '../redact';
 import { createPinoLogger, initProcessLogging } from './index';
 
@@ -124,7 +125,7 @@ describe('createPinoLogger structural redaction', () => {
     });
   });
 
-  it('withholds the message and fields if the walk fails', () => {
+  it('withholds the fields but keeps the message if the walk fails', () => {
     const writes: string[] = [];
     const logger = createPinoLogger({ destination: { write: (line) => void writes.push(line) } });
     const fields = new Proxy(
@@ -138,8 +139,10 @@ describe('createPinoLogger structural redaction', () => {
 
     expect(() => logger.warn('original message', fields)).not.toThrow();
     expect(writes).toHaveLength(1);
-    expect(JSON.parse(writes[0]).msg).toContain('withheld because redaction failed');
-    expect(writes[0]).not.toContain('original message');
+    expect(JSON.parse(writes[0])).toMatchObject({
+      msg: 'original message',
+      redaction: expect.stringContaining('withheld because redaction failed'),
+    });
   });
 
   it('keeps the fallback text scan when the walk exceeds its node budget', () => {
@@ -153,5 +156,108 @@ describe('createPinoLogger structural redaction', () => {
     expect(writes).toHaveLength(1);
     expect(JSON.parse(writes[0]).msg).toBe('Authorization: [REDACTED]');
     expect(JSON.parse(writes[0]).items).toHaveLength(5000);
+  });
+
+  it('writes non-plain values as prepareFields does, without throwing', () => {
+    const lines: string[] = [];
+    const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
+    class Private {
+      #secret = 'private-value';
+      get password() {
+        return this.#secret;
+      }
+      get label() {
+        return this.#secret;
+      }
+    }
+    class WithToJSON {
+      toJSON() {
+        return { sessionToken: 'tojson-value' };
+      }
+    }
+    const values = {
+      url: new URL('https://user:url-value@example.com/'),
+      box: new Private(),
+      nested: { url: new URL('https://example.com/'), box: new Private() },
+      buffer: Buffer.from('hi'),
+      date: new Date(0),
+      custom: new WithToJSON(),
+    };
+
+    expect(() => logger.warn('values', values)).not.toThrow();
+    expect(lines[0]).not.toMatch(/private-value|url-value|tojson-value/);
+    expect(JSON.parse(lines[0])).toMatchObject({
+      url: {},
+      box: {},
+      nested: { url: {}, box: {} },
+      buffer: { 0: 104, 1: 105 },
+      date: {},
+      custom: {},
+    });
+    expect(JSON.parse(lines[0])).toEqual(
+      expect.objectContaining(JSON.parse(JSON.stringify(prepareFields(values))))
+    );
+  });
+
+  it('drops a top-level __proto__ key and keeps a nested constructor key', () => {
+    const lines: string[] = [];
+    const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
+
+    expect(() => {
+      logger.warn('proto', JSON.parse('{"__proto__":{"polluted":true},"ok":1}'));
+      logger.child(JSON.parse('{"__proto__":{"polluted":true},"scope":"c"}')).warn('child');
+      logger.warn('ctor', { nested: { constructor: { a: 1 } } });
+    }).not.toThrow();
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      expect.objectContaining({ ok: 1, msg: 'proto' }),
+      expect.objectContaining({ scope: 'c', msg: 'child' }),
+      expect.objectContaining({ nested: { constructor: { a: 1 } }, msg: 'ctor' }),
+    ]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(lines.join('')).not.toContain('polluted');
+  });
+
+  it('reads ordinary getters, marks a throwing one, and keeps shared references', () => {
+    const lines: string[] = [];
+    const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
+    const shared = { host: 'example.com' };
+    const list = [1, 2];
+
+    logger.warn('getters', {
+      ok: 1,
+      get label() {
+        return 'lbl';
+      },
+      get broken(): unknown {
+        throw new Error('getter failed');
+      },
+      a: shared,
+      b: shared,
+      x: list,
+      y: list,
+    });
+
+    expect(JSON.parse(lines[0])).toMatchObject({
+      ok: 1,
+      label: 'lbl',
+      broken: '[Unreadable]',
+      a: { host: 'example.com' },
+      b: { host: 'example.com' },
+      x: [1, 2],
+      y: [1, 2],
+    });
+  });
+
+  it('writes an over-budget line as prepareFields does, keeping an Error', () => {
+    const lines: string[] = [];
+    const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
+
+    logger.warn('over budget', { error: new Error('boom'), pad: new Array(5000).fill(0) });
+
+    expect(JSON.parse(lines[0]).error).toMatchObject({
+      name: 'Error',
+      message: 'boom',
+      stack: expect.stringContaining('boom'),
+    });
   });
 });

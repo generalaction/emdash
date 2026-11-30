@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  FIELDS_WITHHELD,
   redactAll,
   redactFields,
   serializeLogValue,
@@ -118,10 +119,15 @@ export function writeRendererLogEntry(entry: {
   source: 'renderer';
   input: unknown[];
 }) {
+  if (!isWithinPayloadLimit(entry)) return;
   try {
-    const input = redactFields(entry.input) as unknown[];
-    if (JSON.stringify({ ...entry, input }).length > RENDERER_LOG_PAYLOAD_LIMIT) return;
-
+    let input: unknown[];
+    try {
+      input = redactFields(entry.input) as unknown[];
+    } catch {
+      // Keep the message strings (the transport still scans them) so the call site can be found.
+      input = [...entry.input.filter((value) => typeof value === 'string'), FIELDS_WITHHELD];
+    }
     const payload = JSON.stringify({
       timestamp: new Date().toISOString(),
       level: entry.level,
@@ -132,7 +138,15 @@ export function writeRendererLogEntry(entry: {
 
     sharedTransport.write(payload);
   } catch {
-    // Withhold the entire entry if preparation or serialization failed.
+    // Withhold the entire entry if serialization failed.
+  }
+}
+
+function isWithinPayloadLimit(payload: unknown): boolean {
+  try {
+    return JSON.stringify(payload).length <= RENDERER_LOG_PAYLOAD_LIMIT;
+  } catch {
+    return false;
   }
 }
 

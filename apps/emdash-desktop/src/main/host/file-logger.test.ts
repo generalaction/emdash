@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   flushLogWrites,
+  initializeFileLogger,
   redactDiagnosticLog,
   registerProcessErrorLogging,
   writeRendererLogEntry,
@@ -61,6 +62,48 @@ describe('file transport output', () => {
         ],
       },
     ]);
+  });
+
+  it('keeps session ids readable, keeps the message of a withheld entry, drops oversized ones', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'emdash-file-logger-test-'));
+    const logFile = join(dir, 'emdash.log');
+    process.env.EMDASH_LOG_FILE = logFile;
+    initializeFileLogger();
+    onTestFinished(() => {
+      delete process.env.EMDASH_LOG_FILE;
+    });
+    // Serializable (so it passes the size check) but fails the walk, which reads a symbol.
+    const failing = new Proxy(
+      { a: 1 },
+      {
+        get(target, key) {
+          if (typeof key === 'symbol') throw new Error('cannot read symbol');
+          return Reflect.get(target, key);
+        },
+      }
+    );
+
+    writeRendererLogEntry({
+      level: 'warn',
+      source: 'renderer',
+      input: ['session', { sessionId: 'sess-1', hasToken: true, config: { apiKey: 'key-value' } }],
+    });
+    writeRendererLogEntry({ level: 'warn', source: 'renderer', input: ['kept message', failing] });
+    writeRendererLogEntry({
+      level: 'warn',
+      source: 'renderer',
+      input: [{ password: 'x'.repeat(70 * 1024), note: 'oversized-value' }],
+    });
+    await flushLogWrites();
+
+    const lines = (await readFile(logFile, 'utf8')).trimEnd().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0]).data[1]).toEqual({
+      sessionId: 'sess-1',
+      hasToken: true,
+      config: { apiKey: '[REDACTED]' },
+    });
+    expect(JSON.parse(lines[1]).message).toMatch(/^kept message \[REDACTED: log fields withheld/);
   });
 });
 

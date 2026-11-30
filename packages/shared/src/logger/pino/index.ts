@@ -6,7 +6,7 @@
 import pinoLib from 'pino';
 import { resolveLogLevel } from '../level';
 import { DEFAULT_REDACT_PATHS } from '../redact';
-import { redactFields } from '../redact-fields';
+import { FIELDS_WITHHELD, redactFields } from '../redact-fields';
 import type { LogFields, LogLevel, Logger } from '../types';
 
 export interface PinoLoggerOptions {
@@ -25,14 +25,11 @@ export interface PinoLoggerOptions {
   extraRedactPaths?: string[];
 }
 
-const WITHHELD = '[REDACTED: log fields withheld because redaction failed]';
-
 function prepareBindings(bindings: LogFields): LogFields {
   try {
-    // Pino expects its bindings to inherit Object.prototype.
-    return { ...(redactFields(bindings) as LogFields) };
+    return redactFields(bindings) as LogFields;
   } catch {
-    return { redaction: WITHHELD };
+    return { redaction: FIELDS_WITHHELD };
   }
 }
 
@@ -65,16 +62,22 @@ function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
     const fn = pino[target];
     let prepared: LogFields | undefined;
     try {
-      prepared = fields ? (redactFields(fields) as LogFields) : undefined;
       message = redactFields(message) as string;
+      prepared = fields ? (redactFields(fields) as LogFields) : undefined;
     } catch {
-      fn.call(pino, WITHHELD);
-      return;
+      // The message is kept (the destination still scans it) so the call site can be found.
+      prepared = { redaction: FIELDS_WITHHELD };
     }
-    if (prepared) {
-      fn.call(pino, prepared, message);
-    } else {
-      fn.call(pino, message);
+    try {
+      if (prepared) fn.call(pino, prepared, message);
+      else fn.call(pino, message);
+    } catch {
+      // A value pino cannot serialize (a throwing `toJSON`) must not make the log call throw.
+      try {
+        fn.call(pino, { redaction: FIELDS_WITHHELD }, message);
+      } catch {
+        // Logging never throws.
+      }
     }
   }
 
@@ -84,6 +87,14 @@ function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
     info: (message, fields) => emit('info', message, fields),
     warn: (message, fields) => emit('warn', message, fields),
     error: (message, fields) => emit('error', message, fields),
-    child: (bindings) => wrapPino(pino.child(prepareBindings(bindings)), level),
+    child: (bindings) => {
+      let child: pinoLib.Logger;
+      try {
+        child = pino.child(prepareBindings(bindings));
+      } catch {
+        child = pino.child({ redaction: FIELDS_WITHHELD });
+      }
+      return wrapPino(child, level);
+    },
   };
 }
