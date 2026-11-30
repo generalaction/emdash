@@ -96,7 +96,7 @@ describe('useConfirmDeleteProject', () => {
       });
       expect(preview.textContent).toContain('The project folder stays on disk.');
       expect(preview.textContent).toContain(
-        'Worktrees Emdash created for this project\'s tasks are deleted, including any uncommitted changes in them.'
+        "Worktrees Emdash created for this project's tasks are deleted, including any uncommitted changes in them."
       );
       expect(preview.textContent).toContain('Nightly triage');
     } finally {
