@@ -297,15 +297,23 @@ export class GitCheckout {
   }
 
   private async getConflictedPaths(): Promise<PortableRelativePath[] | undefined> {
-    const { stdout } = await this.exec.exec(['diff', '--name-only', '-z', '--diff-filter=U']);
-    if (!stdout) return undefined;
-    if (!stdout.endsWith('\0')) {
-      throw new Error('Git returned an unterminated conflicted path');
+    let stdout: string;
+    try {
+      ({ stdout } = await this.exec.exec(['diff', '--name-only', '-z', '--diff-filter=U']));
+    } catch {
+      return undefined;
     }
-    return stdout
-      .slice(0, -1)
-      .split('\0')
-      .map((filePath) => this.toRelativePath(filePath));
+    if (!stdout || !stdout.endsWith('\0')) return undefined;
+    const paths: PortableRelativePath[] = [];
+    for (const filePath of stdout.slice(0, -1).split('\0')) {
+      if (!filePath) continue;
+      try {
+        paths.push(this.toRelativePath(filePath));
+      } catch {
+        // Advisory conflict list: skip unparseable entries rather than masking the pull error.
+      }
+    }
+    return paths.length > 0 ? paths : undefined;
   }
 
   private async getIndexedPaths(paths: string[]): Promise<string[]> {

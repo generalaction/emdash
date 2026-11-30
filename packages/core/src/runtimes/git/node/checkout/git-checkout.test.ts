@@ -9,7 +9,7 @@ import type { PortableRelativePath } from '#primitives/path/api';
 import type { CheckoutStatusState } from '#runtimes/git/api';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 import { gitPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, ExecError } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
 const execFileAsync = promisify(execFile);
@@ -387,17 +387,47 @@ describe('GitCheckout', () => {
     }
   });
 
-  it('rejects a conflict list that is missing its final NUL', async () => {
-    const { checkout, cleanup, exec } = await makeCheckout();
-    try {
-      vi.spyOn(exec, 'exec')
-        .mockRejectedValueOnce(new Error('pull failed'))
-        .mockResolvedValueOnce({ stdout: 'tracked.txt', stderr: '' });
-      await expect(checkout.pull()).rejects.toThrow('unterminated conflicted path');
-    } finally {
-      await cleanup();
+  it.each([
+    { label: 'missing trailing NUL', stdout: 'tracked.txt', expectedFiles: undefined },
+    { label: 'single NUL record', stdout: '\0', expectedFiles: undefined },
+    { label: 'empty stdout', stdout: '', expectedFiles: undefined },
+    {
+      label: 'empty record between valid paths',
+      stdout: 'a.txt\0\0b.txt\0',
+      expectedFiles: [gitPath('a.txt'), gitPath('b.txt')],
+    },
+    {
+      label: 'unparseable path alongside valid path',
+      stdout: '../escape.txt\0a.txt\0',
+      expectedFiles: [gitPath('a.txt')],
+    },
+  ])(
+    'preserves the PullError when conflicted path output has $label',
+    async ({ stdout, expectedFiles }) => {
+      const { checkout, cleanup, exec } = await makeCheckout();
+      try {
+        vi.spyOn(exec, 'exec')
+          .mockRejectedValueOnce(
+            new ExecError(
+              'git',
+              ['pull', '--progress'],
+              1,
+              '',
+              'CONFLICT (content): Merge conflict in a.txt'
+            )
+          )
+          .mockResolvedValueOnce({ stdout, stderr: '' });
+        const result = await checkout.pull();
+        expect(result.success).toBe(false);
+        if (result.success) throw new Error('expected pull to fail');
+        expect(result.error.type).toBe('conflict');
+        if (result.error.type !== 'conflict') throw new Error('expected conflict PullError');
+        expect(result.error.conflictedFiles).toEqual(expectedFiles);
+      } finally {
+        await cleanup();
+      }
     }
-  });
+  );
 
   it('lists merge commit files against only the first parent', async () => {
     const { repo, checkout, cleanup } = await makeCheckout();
