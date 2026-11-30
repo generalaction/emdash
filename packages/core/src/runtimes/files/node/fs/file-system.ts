@@ -27,6 +27,7 @@ import {
   type PathList,
   type ReadBytesMeta,
   type ReadFileKey,
+  type ContentEtagResult,
   type ReadTextResult,
   type UploadFileInput,
   type UploadFileResult,
@@ -43,11 +44,11 @@ import type {
 } from '#runtimes/files/node/root/root-resource';
 import { enumerateFiles } from './enumerate';
 import {
-  etagForStat,
   mimeTypeForPath,
   normalizeMaxBytes,
   readStrongSnapshot,
   strongEtag,
+  strongEtagForHandle,
 } from './metadata';
 import {
   copyBetweenRoots,
@@ -140,10 +141,12 @@ export class FileSystemRuntime {
   }
 
   /**
-   * Reads at most `maxBytes` of a text file. Only bytes that are returned are read: a
-   * truncated read gets a stat ETag instead of hashing the rest of the file. A file whose
-   * first 8 KiB hold a NUL is binary: it returns no content and `binary: true` after
-   * reading that sniff alone, and reports `truncated` so older callers never use it as text.
+   * Reads at most `maxBytes` of a text file. Only bytes that are returned are read. The
+   * ETag a conditional write checks is a hash of the whole file, so only a read that
+   * returns the whole text file carries one; a truncated or binary read carries none, and
+   * a caller that needs one asks {@link contentEtag}. A file whose first 8 KiB hold a NUL
+   * is binary: it returns no content and `binary: true` after reading that sniff alone,
+   * and reports `truncated` so older callers never use it as text.
    *
    * Queued behind {@link FILE_READ_CONCURRENCY} other reads; cancelled with `signal` (the
    * request's, which also aborts when its client goes away).
@@ -156,7 +159,7 @@ export class FileSystemRuntime {
   }
 
   private readTextNow(input: ReadFileKey): Promise<Result<ReadTextResult, FsError>> {
-    return this.runAt(input, async (root, relative) => {
+    return this.runAt<ReadTextResult>(input, async (root, relative) => {
       const resolved = await root.paths.resolveFollowed(relative);
       if (!resolved.success) return resolved;
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -191,15 +194,17 @@ export class FileSystemRuntime {
                 binary: true,
                 truncated: after.size > 0,
                 totalSize: after.size,
-                etag: etagForStat(after),
               });
             }
-            const truncated = after.size > readSize;
+            const content = bytes.toString('utf8');
+            if (after.size > readSize) {
+              return ok({ content, truncated: true, totalSize: after.size });
+            }
             return ok({
-              content: bytes.toString('utf8'),
-              truncated,
+              content,
+              truncated: false,
               totalSize: after.size,
-              etag: truncated ? etagForStat(after) : strongEtag(bytes),
+              etag: strongEtag(bytes),
             });
           } finally {
             await handle.close();
@@ -209,6 +214,50 @@ export class FileSystemRuntime {
         }
       }
       throw new Error('readText exhausted its read attempts');
+    });
+  }
+
+  /**
+   * The ETag a conditional write accepts: a hash of the whole file, computed on demand for
+   * callers whose read was truncated (or who need only the version). Queued behind the
+   * same read slots as {@link readText}; cancelled with `signal`.
+   */
+  contentEtag(
+    input: AbsolutePathKey,
+    signal: AbortSignal = NEVER_ABORTED
+  ): Promise<Result<ContentEtagResult, FsError>> {
+    return this.reads.run(signal, () => this.contentEtagNow(input));
+  }
+
+  private contentEtagNow(input: AbsolutePathKey): Promise<Result<ContentEtagResult, FsError>> {
+    return this.runAt(input, async (root, relative) => {
+      const resolved = await root.paths.resolveFollowed(relative);
+      if (!resolved.success) return resolved;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const handle = await open(
+            resolved.data.realPath,
+            constants.O_RDONLY | constants.O_NONBLOCK
+          );
+          try {
+            const before = await handle.stat();
+            if (before.isDirectory()) return err({ type: 'is-a-directory', path: relative });
+            if (!before.isFile()) return err(notRegularFile(relative));
+            const etag = await strongEtagForHandle(handle, before.size);
+            const after = await handle.stat();
+            if (!sameFileVersion(before, after)) {
+              if (attempt === 0) continue;
+              return err(changedWhileReading(relative));
+            }
+            return ok({ etag, totalSize: after.size });
+          } finally {
+            await handle.close();
+          }
+        } catch (error) {
+          return err(toFsError(error, relative));
+        }
+      }
+      throw new Error('contentEtag exhausted its read attempts');
     });
   }
 

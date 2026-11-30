@@ -61,12 +61,24 @@ export const readTextResultSchema = z.object({
   content: z.string(),
   truncated: z.boolean(),
   totalSize: z.number().int().nonnegative(),
-  etag: z.string(),
+  /**
+   * The file's content ETag, which a conditional write accepts: present only when the
+   * whole text file was read. A truncated or binary read hashes nothing it does not
+   * return, so it carries none; a caller that needs one asks `fs.contentEtag`. Optional
+   * since protocol 12.4; older hosts always send one.
+   */
+  etag: z.string().optional(),
   /**
    * Set when the file is binary (a NUL in its first 8 KiB): `content` is empty. Added in
    * protocol 12.4; older hosts return binary bytes decoded as UTF-8 instead.
    */
   binary: z.boolean().optional(),
+});
+
+/** The content ETag of a whole file, as a conditional write (`precondition.etag`) checks it. */
+export const contentEtagResultSchema = z.object({
+  etag: z.string(),
+  totalSize: z.number().int().nonnegative(),
 });
 
 export const readBytesMetaSchema = z.object({
@@ -128,6 +140,7 @@ export type ContentKey = z.infer<typeof contentKeySchema>;
 export type FileStat = z.infer<typeof fileStatSchema>;
 export type ReadFileOptions = z.infer<typeof readFileOptionsSchema>;
 export type ReadTextResult = z.infer<typeof readTextResultSchema>;
+export type ContentEtagResult = z.infer<typeof contentEtagResultSchema>;
 export type ReadBytesMeta = z.infer<typeof readBytesMetaSchema>;
 export type FileEnumerationOptions = z.infer<typeof fileEnumerationOptionsSchema>;
 export type PathBatch = z.infer<typeof pathBatchSchema>;

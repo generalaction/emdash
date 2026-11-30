@@ -85,7 +85,6 @@ describe('FileSystemRuntime', () => {
           binary: true,
           truncated: true,
           totalSize: binary.length,
-          etag: expect.not.stringMatching(/^sha256:/u),
         })
       );
     } finally {
@@ -129,8 +128,8 @@ describe('FileSystemRuntime', () => {
       expect(large.data.content).toBe('line\n'.repeat(205).slice(0, 1024));
       expect(large.data.truncated).toBe(true);
       expect(large.data.totalSize).toBe(5_000_000);
-      // A stat ETag: the 5 MB file was not read to the end to hash it.
-      expect(large.data.etag).not.toMatch(/^sha256:/u);
+      // No ETag: the 5 MB file was not read to the end to hash it.
+      expect(large.data.etag).toBeUndefined();
       expect(large.data.binary).toBeUndefined();
 
       const small = await runtime.fs.readText({ path: runtimeRoot(path.join(root, 'small.txt')) });
@@ -147,6 +146,53 @@ describe('FileSystemRuntime', () => {
     }
   });
 
+  it('gives a truncated read no ETag; contentEtag supplies the one a write accepts', async () => {
+    const root = await makeRoot();
+    const file = path.join(root, 'large.txt');
+    await writeFile(file, 'line\n'.repeat(100_000));
+    const key = { path: runtimeRoot(file) };
+    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+
+    try {
+      for (const maxBytes of [1024, 0]) {
+        const read = await runtime.fs.readText({ ...key, options: { maxBytes } });
+        expect(read).toMatchObject(ok({ truncated: true, totalSize: 500_000 }));
+        if (!read.success) throw read.error;
+        expect(read.data.etag).toBeUndefined();
+      }
+
+      // Unchanged since the version was taken: the conditional write succeeds.
+      const version = await runtime.fs.contentEtag(key);
+      if (!version.success) throw version.error;
+      expect(version.data).toEqual({
+        etag: expect.stringMatching(/^sha256:/u),
+        totalSize: 500_000,
+      });
+      await expect(
+        runtime.fs.writeFile({
+          ...key,
+          content: 'replaced\n',
+          precondition: { kind: 'etag', etag: version.data.etag },
+        })
+      ).resolves.toEqual(ok(undefined));
+
+      // Changed on disk after the version was taken (same size): the write is refused.
+      const stale = await runtime.fs.contentEtag(key);
+      if (!stale.success) throw stale.error;
+      await writeFile(file, 'REPLACED\n');
+      await expect(
+        runtime.fs.writeFile({
+          ...key,
+          content: 'lost update\n',
+          precondition: { kind: 'etag', etag: stale.data.etag },
+        })
+      ).resolves.toMatchObject({ success: false, error: { type: 'etag-mismatch' } });
+      await expect(readFile(file, 'utf8')).resolves.toBe('REPLACED\n');
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('serializes conditional writes against the same ETag', async () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'file.txt'), 'before');
@@ -158,17 +204,19 @@ describe('FileSystemRuntime', () => {
       });
       expect(read.success).toBe(true);
       if (!read.success) throw read.error;
+      const etag = read.data.etag;
+      if (!etag) throw new Error('A whole-file read carries an ETag');
 
       const writes = await Promise.all([
         runtime.fs.writeFile({
           path: runtimeRoot(path.join(root, 'file.txt')),
           content: 'first',
-          precondition: { kind: 'etag', etag: read.data.etag },
+          precondition: { kind: 'etag', etag },
         }),
         runtime.fs.writeFile({
           path: runtimeRoot(path.join(root, 'file.txt')),
           content: 'second',
-          precondition: { kind: 'etag', etag: read.data.etag },
+          precondition: { kind: 'etag', etag },
         }),
       ]);
 

@@ -97,6 +97,20 @@ describe('files read queue', () => {
     expect(maxActive).toBe(2);
   });
 
+  it('queues contentEtag behind the same slots as reads', async () => {
+    const reads = ['a', 'b'].map((name) => track(runtime.fs.readText(file(name))));
+    await until(() => gates.length === 2);
+    const version = track(runtime.fs.contentEtag(file('c')));
+    await turns();
+    expect(gates).toHaveLength(2);
+
+    gates[0]!.resolve();
+    await until(() => gates.length === 3);
+    gates.forEach((gate) => gate.resolve());
+    await expect(version).resolves.toMatchObject(ok({ totalSize: 1 }));
+    await Promise.all(reads);
+  });
+
   it('drops a queued read when its request is cancelled', async () => {
     const wire = createTestWire(filesContract, createFilesProcedures(runtime) as never);
     try {
