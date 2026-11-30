@@ -90,40 +90,80 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
     return error;
   };
 
+  // Aborted on dispose: no start is kept, and no hang limit fires, after that.
+  const lifetime = new AbortController();
+
   /** A native start, with the callback its events currently go to. */
   type NativeStart = {
+    id: string;
+    root: string;
     pending: Promise<parcelWatcher.AsyncSubscription>;
     deliver: parcelWatcher.SubscribeCallback;
+    subscription?: parcelWatcher.AsyncSubscription;
+    dropped?: boolean;
     expiry?: TimerHandle;
   };
   // Starts whose callers gave up (timed out or cancelled), by watch key. The next request for the
-  // same key uses one instead of queueing another crawl; one nobody claims is dropped after a while.
-  const unclaimed = new Map<string, NativeStart>();
-  const park = (id: string, root: string, start: NativeStart): void => {
-    start.deliver = () => {};
-    unclaimed.set(id, start);
+  // same key takes one over instead of queueing another crawl. One that returns with nobody asking
+  // is unsubscribed after a while, and at once if it reports an error or its root is deleted.
+  const kept = new Map<string, NativeStart>();
+  const unsubscribe = (start: NativeStart, subscription: parcelWatcher.AsyncSubscription): void => {
+    subscription.unsubscribe().catch((error) => reportError(`unsubscribe ${start.root}`, error));
+  };
+  const forget = (start: NativeStart): void => {
+    if (kept.get(start.id) === start) kept.delete(start.id);
+    start.expiry?.dispose();
+    start.expiry = undefined;
+  };
+  const drop = (start: NativeStart): void => {
+    forget(start);
+    if (start.dropped) return;
+    start.dropped = true;
+    if (start.subscription) unsubscribe(start, start.subscription);
+  };
+  const armExpiry = (start: NativeStart): void => {
+    start.expiry?.dispose();
+    start.expiry = clock.schedule(UNCLAIMED_START_TTL_MS, () => drop(start), { unref: true });
+  };
+  const keep = (start: NativeStart): void => {
+    start.deliver = (error, events) => {
+      if (error || events.some((event) => event.type === 'delete' && event.path === start.root)) {
+        drop(start);
+      }
+    };
+    if (lifetime.signal.aborted) return drop(start);
+    kept.set(start.id, start);
+    if (start.subscription) armExpiry(start);
+  };
+  const begin = (
+    id: string,
+    root: string,
+    dir: string,
+    nativeOptions: parcelWatcher.Options | undefined
+  ): NativeStart => {
+    const start: NativeStart = {
+      id,
+      root,
+      deliver: () => {},
+      pending: subscribe(dir, (error, events) => start.deliver(error, events), nativeOptions),
+    };
     start.pending.then(
       (subscription) => {
-        if (unclaimed.get(id) !== start) return;
-        const drop = (): void => {
-          if (unclaimed.get(id) !== start) return;
-          unclaimed.delete(id);
-          subscription.unsubscribe().catch((error) => reportError(`unsubscribe ${root}`, error));
-        };
-        start.expiry = clock.schedule(UNCLAIMED_START_TTL_MS, drop, { unref: true });
+        start.subscription = subscription;
+        if (start.dropped) unsubscribe(start, subscription);
+        else if (kept.get(id) === start) armExpiry(start);
       },
-      () => {
-        if (unclaimed.get(id) === start) unclaimed.delete(id);
-      }
+      () => forget(start)
     );
+    return start;
   };
 
   /**
-   * Runs one native subscribe in the start queue, or takes over an unclaimed start for the same
-   * key. The returned promise settles when the call returns, its scope is cancelled, or it misses
-   * the start timeout. The queue slot is held until the native call has actually returned (it
-   * cannot be cancelled, and Parcel holds its backend lock meanwhile), so the next start's
-   * timeout measures only its own work.
+   * Runs one native subscribe in the start queue, or takes over a kept start for the same key.
+   * The returned promise settles when the call returns, its scope is cancelled, or it misses the
+   * start timeout. The queue slot is held until the native call has actually returned (it cannot
+   * be cancelled, and Parcel holds its backend lock meanwhile), so the next start's timeout
+   * measures only its own work.
    */
   const startNativeSubscription = (
     key: WatchKey,
@@ -138,12 +178,17 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
         settled = true;
         reject(error);
       };
-      const follow = (start: NativeStart): (() => void) => {
+      const follow = (start: NativeStart): void => {
         start.deliver = callback;
+        const cleanup = (): void => {
+          startTimer.dispose();
+          scope.signal.removeEventListener('abort', onAbort);
+        };
         const abandon = (error: unknown): void => {
           if (settled) return;
+          cleanup();
           fail(error);
-          park(id, key.root, start);
+          keep(start);
         };
         const startTimer = clock.schedule(
           NATIVE_START_TIMEOUT_MS,
@@ -153,23 +198,27 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
         const onAbort = (): void =>
           abandon(new NativeWatchStartupCancelledError(key.root, abortReason(scope.signal)));
         scope.signal.addEventListener('abort', onAbort, { once: true });
-        start.pending.then((subscription) => {
-          if (settled) return;
-          settled = true;
-          resolve(subscription);
-        }, fail);
-        return () => {
-          startTimer.dispose();
-          scope.signal.removeEventListener('abort', onAbort);
-        };
+        start.pending.then(
+          (subscription) => {
+            if (settled) return;
+            cleanup();
+            settled = true;
+            resolve(subscription);
+          },
+          (error: unknown) => {
+            cleanup();
+            fail(error);
+          }
+        );
       };
-      const claimed = unclaimed.get(id);
+      if (poisoned) return fail(poisoned);
+      if (scope.signal.aborted) {
+        return fail(abortReason(scope.signal, 'Native watcher startup cancelled'));
+      }
+      const claimed = kept.get(id);
       if (claimed) {
-        unclaimed.delete(id);
-        claimed.expiry?.dispose();
-        const cleanup = follow(claimed);
-        void claimed.pending.then(cleanup, cleanup);
-        return;
+        forget(claimed);
+        return follow(claimed);
       }
       startLimiter
         .run(scope.signal, async () => {
@@ -177,11 +226,8 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
           if (scope.signal.aborted) {
             throw abortReason(scope.signal, 'Native watcher startup cancelled');
           }
-          const start: NativeStart = {
-            deliver: callback,
-            pending: subscribe(dir, (error, events) => start.deliver(error, events), nativeOptions),
-          };
-          const cleanup = follow(start);
+          const start = begin(id, key.root, dir, nativeOptions);
+          follow(start);
           try {
             await runWithTimeout(
               () =>
@@ -189,14 +235,12 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
                   () => {},
                   () => {}
                 ),
-              { timeoutMs: NATIVE_HANG_TIMEOUT_MS, clock }
+              { timeoutMs: NATIVE_HANG_TIMEOUT_MS, clock, signal: lifetime.signal }
             );
           } catch (error) {
             if (error instanceof TimeoutError)
               throw poison(new NativeWatchHungError(key.root, error));
             throw error;
-          } finally {
-            cleanup();
           }
         })
         .catch(fail);
@@ -204,8 +248,13 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
 
   return {
     failureSignal: failureController.signal,
+    dispose() {
+      lifetime.abort();
+      for (const start of [...kept.values()]) drop(start);
+    },
     async subscribe(key, sink, scope) {
       if (poisoned) throw poisoned;
+      if (lifetime.signal.aborted) throw new Error('Native watch backend disposed');
       const native = new NativeWatch(
         key.root,
         parcelOptions(key, platform),
