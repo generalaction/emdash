@@ -69,9 +69,12 @@ state, mutation settling, ref counting, or a downstream `LiveSource`; see
 [replicas](./replicas.md#model-replicas).
 
 The package also has low-level protocol followers internally. They consume
-snapshots and ordered updates, then resync when:
+snapshots and ordered updates. Every owner is expected to seed a follower once after attaching:
+updates that arrive before that first `seed()` are held (bounded) and replayed on it, and those
+the snapshot already covers are skipped. Followers resync when:
 
-- an update arrives before `seed()`.
+- more updates arrive before `seed()` than the hold bound allows (reported as
+  `update-before-seed`), or an update arrives after a resync gave up before any seed.
 - `generation` differs from the local generation.
 - `baseSequence` differs from the local sequence.
 - Immer patch application throws.

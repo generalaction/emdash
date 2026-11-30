@@ -133,6 +133,8 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
 
   private handleState(state: LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>): void {
     if (this.seeding) {
+      // Only the seed itself; updates the seed replays (held before it) apply below.
+      this.seeding = false;
       if (state.status !== 'running') void this.detachUpstream();
       return;
     }
