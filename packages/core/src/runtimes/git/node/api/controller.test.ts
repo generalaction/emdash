@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ok, type Result } from '@emdash/shared';
-import { deferred } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import {
   client,
@@ -716,47 +716,109 @@ describe('createGitController', () => {
     }
   });
 
-  it(
-    'returns a successful commit before a stalled head refresh finishes',
-    { timeout: 10_000 },
-    async () => {
-      const repo = await makeRepo();
-      const releaseHead = deferred();
-      const getHead = GitCheckout.prototype.getHead;
-      const readHead = vi
-        .spyOn(GitCheckout.prototype, 'getHead')
-        .mockImplementation(async function (this: GitCheckout) {
-          await releaseHead.promise;
-          return getHead.call(this);
-        });
-      const onError = vi.fn();
-      const runtime = new GitRuntime({ watcher: createNoopWatcher(), onError });
-      const { client: git, dispose } = makeClient(runtime);
+  it('returns a successful commit before a stalled head refresh finishes and publishes head when released', async () => {
+    const repo = await makeRepo();
+    const clock = createManualClock();
+    const headStarted = deferred();
+    const releaseHead = deferred();
+    const getHead = GitCheckout.prototype.getHead;
+    const readHead = vi.spyOn(GitCheckout.prototype, 'getHead').mockImplementation(async function (
+      this: GitCheckout
+    ) {
+      headStarted.resolve();
+      await releaseHead.promise;
+      return getHead.call(this);
+    });
+    const onError = vi.fn();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher(), clock, onError });
+    const { client: git, dispose } = makeClient(runtime);
+    const checkout = checkoutSelector(repo);
+    const head = git.checkout.model.state(checkout, 'head');
 
-      try {
-        const committed = unwrap(
-          await git.checkout.model.mutate('commit', {
-            key: checkoutSelector(repo),
-            input: { message: 'second', options: { allowEmpty: true } },
-          })
-        );
-        expect(readHead).toHaveBeenCalled();
-        expect(committed.cursors.map(({ model }) => model)).toEqual([
-          gitContract.checkout.model.states.status.id,
-        ]);
-        expect(onError).toHaveBeenCalledWith(
-          expect.stringContaining('observe head'),
-          expect.objectContaining({ name: 'TimeoutError' })
-        );
-      } finally {
-        releaseHead.resolve();
-        readHead.mockRestore();
-        dispose();
-        await runtime.dispose();
-        await rm(repo, { recursive: true, force: true });
+    try {
+      const commitPromise = git.checkout.model.mutate('commit', {
+        key: checkout,
+        input: { message: 'second', options: { allowEmpty: true } },
+      });
+      await headStarted.promise;
+      await clock.advanceBy(5_000);
+
+      const committed = unwrap(await commitPromise);
+      expect(readHead).toHaveBeenCalled();
+      expect(committed.cursors).toEqual([]);
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringContaining('observe head'),
+        expect.objectContaining({ name: 'TimeoutError' })
+      );
+
+      releaseHead.resolve();
+      let publishedOid: string | undefined;
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const snapshot = await head.snapshot();
+        if (snapshot.data.kind === 'branch' && snapshot.data.oid === committed.data.hash) {
+          publishedOid = snapshot.data.oid;
+          break;
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
       }
+      expect(publishedOid).toBe(committed.data.hash);
+    } finally {
+      releaseHead.resolve();
+      readHead.mockRestore();
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
     }
-  );
+  });
+
+  it('settles head before a stalled status refresh hits the observation timeout', async () => {
+    const repo = await makeRepo();
+    const clock = createManualClock();
+    const statusStarted = deferred();
+    const releaseStatus = deferred();
+    const getStatus = GitCheckout.prototype.getStatus;
+    const readStatus = vi
+      .spyOn(GitCheckout.prototype, 'getStatus')
+      .mockImplementation(async function (this: GitCheckout) {
+        statusStarted.resolve();
+        await releaseStatus.promise;
+        return getStatus.call(this);
+      });
+    const onError = vi.fn();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher(), clock, onError });
+    const { client: git, dispose } = makeClient(runtime);
+
+    try {
+      const commitPromise = git.checkout.model.mutate('commit', {
+        key: checkoutSelector(repo),
+        input: { message: 'second', options: { allowEmpty: true } },
+      });
+      await statusStarted.promise;
+      await new Promise((resolve) => setImmediate(resolve));
+      await clock.advanceBy(5_000);
+
+      const committed = unwrap(await commitPromise);
+      expect(readStatus).toHaveBeenCalled();
+      expect(committed.cursors.map(({ model }) => model)).toEqual([
+        gitContract.checkout.model.states.head.id,
+      ]);
+      expect(onError).toHaveBeenCalledWith(
+        expect.stringContaining('observe status'),
+        expect.objectContaining({ name: 'TimeoutError' })
+      );
+      releaseStatus.resolve();
+      const statusSnapshot = await git.checkout.model
+        .state(checkoutSelector(repo), 'status')
+        .snapshot();
+      expect(statusSnapshot.data.kind).toBe('ok');
+    } finally {
+      releaseStatus.resolve();
+      readStatus.mockRestore();
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
 
   it('fails checkout jobs fast when the selector cannot be resolved', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });

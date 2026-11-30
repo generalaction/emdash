@@ -1,6 +1,6 @@
 import type { Result, Unsubscribe } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { runWithTimeout } from '@emdash/shared/scheduling';
+import { runWithTimeout, type Clock } from '@emdash/shared/scheduling';
 import type { BlobSource } from '@emdash/wire/rpc';
 import { query, type ExposedMutationContext, type Query, type Revision } from '@emdash/wire/state';
 import type { PortableRelativePath } from '#primitives/path/api';
@@ -48,6 +48,7 @@ export type CheckoutResourceOptions = Readonly<{
   /** Workspace-content profile ignore globs; see `workspaceContentWatchIgnore`. */
   watchIgnore: readonly string[];
   onError?: (context: string, error: unknown) => void;
+  clock?: Clock;
   maxFileContentStates?: number;
 }>;
 
@@ -65,6 +66,7 @@ export class CheckoutResource {
   private readonly fileContents: GitFileContentRegistry;
   private readonly worktreeWatch: WatchHandle;
   private readonly unregister: Unsubscribe;
+  private readonly clock?: Clock;
   private readonly onError: (context: string, error: unknown) => void;
   private disposed = false;
 
@@ -76,6 +78,7 @@ export class CheckoutResource {
     this.identity = options.identity;
     this.commands = options.commands;
     this.repository = options.repository;
+    this.clock = options.clock;
     this.onError = options.onError ?? (() => {});
     this.states = {
       status: this.computed('status', () => this.commands.getStatus()),
@@ -271,8 +274,8 @@ export class CheckoutResource {
     this.fileContents.invalidate('all', 'history');
     this.repository.invalidate('refs');
     await Promise.all([
-      this.observeMutationState(context, 'status'),
       this.observeMutationState(context, 'head'),
+      this.observeMutationState(context, 'status'),
     ]);
   }
 
@@ -287,7 +290,7 @@ export class CheckoutResource {
           signal.throwIfAborted();
           await context.observed(name, revision);
         },
-        { timeoutMs: MUTATION_OBSERVATION_TIMEOUT_MS }
+        { timeoutMs: MUTATION_OBSERVATION_TIMEOUT_MS, clock: this.clock }
       );
     } catch (error) {
       // Git already applied the change. Report the refresh problem and return the
