@@ -76,6 +76,10 @@ class FakePathIndexStore implements PathIndexStore {
 
   applyPublishedPatches(): void {}
 
+  reclaimStep(): boolean {
+    return false;
+  }
+
   searchPaths(): PathIndexStoreSearchResult {
     return this.search();
   }

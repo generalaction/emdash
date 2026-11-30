@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { and, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   parsePortableRelativePath,
   portableRelativePathBasename,
@@ -21,6 +21,12 @@ import type { FileSearchDb } from './store';
 
 type RootRow = typeof registeredRoots.$inferSelect;
 
+/** Rows deleted per reclaim transaction; bounds the WAL a reclaim step can grow. */
+const RECLAIM_DELETE_BATCH = 5_000;
+/** Pages one FTS5 merge step may write; merging purges the delete markers row deletes leave. */
+const RECLAIM_FTS_MERGE_PAGES = 500;
+const RECLAIM_VACUUM_PAGES = 2_000;
+
 type PathRow = {
   relativePath: string;
   kind: string;
@@ -29,7 +35,13 @@ type PathRow = {
 /** Synchronous by design: this adapter runs inside the dedicated file-search worker. */
 export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
   private readonly database: Database.Database;
-  private readonly activeBuildRootIds = new Set<number>();
+  /** Generation each root is currently building; reclaim never touches it. */
+  private readonly activeBuilds = new Map<number, number>();
+  /**
+   * FTS5 merge progress. `-N` starts a merge across all levels and `+N` continues it; starting
+   * in 'start' also finishes a merge a previous session left behind.
+   */
+  private ftsMerge: 'start' | 'continue' | 'done' = 'start';
 
   constructor(private readonly handle: StoreHandle<FileSearchDb, Database.Database>) {
     this.database = handle.connection.native;
@@ -66,30 +78,17 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
   }
 
   beginBuild(rootId: number): PathIndexBuild {
-    if (this.activeBuildRootIds.has(rootId)) {
+    if (this.activeBuilds.has(rootId)) {
       throw new Error(`File-search root already has an active build: ${rootId}`);
     }
     const root = this.rootById(rootId);
     if (!root) throw new Error(`Cannot build an unknown file-search root: ${rootId}`);
-    this.activeBuildRootIds.add(rootId);
-
-    const generation = (root.currentGeneration ?? 0) + 1;
-    try {
-      this.handle.db
-        .delete(pathEntries)
-        .where(
-          root.currentGeneration === null
-            ? eq(pathEntries.rootId, rootId)
-            : and(
-                eq(pathEntries.rootId, rootId),
-                ne(pathEntries.generation, root.currentGeneration)
-              )
-        )
-        .run();
-    } catch (error) {
-      this.activeBuildRootIds.delete(rootId);
-      throw error;
-    }
+    // Leftover rows of discarded builds may still await reclaim; never reuse their generation.
+    const highest = this.database
+      .prepare('SELECT max(generation) AS generation FROM path_entries WHERE root_id = ?')
+      .get(rootId) as { generation: number | null };
+    const generation = Math.max(root.currentGeneration ?? 0, highest.generation ?? 0) + 1;
+    this.activeBuilds.set(rootId, generation);
 
     let state: 'open' | 'published' | 'discarded' = 'open';
     const assertBuildOpen = (): void => {
@@ -113,27 +112,76 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
           if (changesAsNumber(updated.changes) !== 1) {
             throw new Error(`File-search root disappeared during build: ${rootId}`);
           }
-          this.handle.db
-            .delete(pathEntries)
-            .where(and(eq(pathEntries.rootId, rootId), ne(pathEntries.generation, generation)))
-            .run();
         });
+        // The superseded generation is deleted afterwards by bounded `reclaimStep` calls.
         state = 'published';
-        this.activeBuildRootIds.delete(rootId);
+        this.activeBuilds.delete(rootId);
       },
       discard: () => {
         if (state !== 'open') return;
-        try {
-          this.handle.db
-            .delete(pathEntries)
-            .where(and(eq(pathEntries.rootId, rootId), eq(pathEntries.generation, generation)))
-            .run();
-        } finally {
-          state = 'discarded';
-          this.activeBuildRootIds.delete(rootId);
-        }
+        state = 'discarded';
+        this.activeBuilds.delete(rootId);
       },
     };
+  }
+
+  reclaimStep(rootId: number): boolean {
+    const generation = this.deadGeneration(rootId);
+    if (generation !== undefined) {
+      this.handle.transaction(() =>
+        this.database
+          .prepare(
+            `DELETE FROM path_entries WHERE id IN (
+               SELECT id FROM path_entries WHERE root_id = ? AND generation = ? LIMIT ?)`
+          )
+          .run(rootId, generation, RECLAIM_DELETE_BATCH)
+      );
+      this.ftsMerge = 'start';
+      return true;
+    }
+    if (this.ftsMerge !== 'done') {
+      const pages = this.ftsMerge === 'start' ? -RECLAIM_FTS_MERGE_PAGES : RECLAIM_FTS_MERGE_PAGES;
+      this.ftsMerge = 'continue';
+      const before = this.totalChanges();
+      this.database.exec(
+        `INSERT INTO path_entries_fts(path_entries_fts, rank) VALUES ('merge', ${pages})`
+      );
+      // Per the FTS5 docs, fewer than two changes means the merge has finished.
+      if (this.totalChanges() - before >= 2) return true;
+      this.ftsMerge = 'done';
+    }
+    if (this.database.pragma('auto_vacuum', { simple: true }) === 2) {
+      const free = this.freePages();
+      if (free > 0) {
+        this.database.pragma(`incremental_vacuum(${RECLAIM_VACUUM_PAGES})`);
+        const left = this.freePages();
+        if (left > 0 && left < free) return true;
+      }
+    }
+    this.database.pragma('wal_checkpoint(TRUNCATE)');
+    return false;
+  }
+
+  /** One superseded or discarded generation, found through the (root, generation) index. */
+  private deadGeneration(rootId: number): number | undefined {
+    const current = this.rootById(rootId)?.currentGeneration ?? 0;
+    const building = this.activeBuilds.get(rootId) ?? Number.MAX_SAFE_INTEGER;
+    const query = this.database.prepare(
+      `SELECT generation FROM path_entries
+       WHERE root_id = ? AND generation > ? AND generation < ? LIMIT 1`
+    );
+    const row = (query.get(rootId, 0, current) ?? query.get(rootId, current, building)) as
+      | { generation: number }
+      | undefined;
+    return row?.generation;
+  }
+
+  private freePages(): number {
+    return this.database.pragma('freelist_count', { simple: true }) as number;
+  }
+
+  private totalChanges(): number {
+    return (this.database.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
   }
 
   applyPublishedPatches(rootId: number, patches: readonly PathIndexPatch[]): void {

@@ -30,6 +30,11 @@ export interface PathIndexBuild {
 export interface PathIndexStore {
   beginBuild(rootId: number): PathIndexBuild;
   applyPublishedPatches(rootId: number, patches: readonly PathIndexPatch[]): void;
+  /**
+   * Does one bounded step of reclaiming rows of unpublished or superseded generations (and the
+   * space they held). Returns true while more steps remain.
+   */
+  reclaimStep(rootId: number): boolean;
 
   /**
    * Treats `query` as literal user text and returns relevance-ordered hits. The adapter owns

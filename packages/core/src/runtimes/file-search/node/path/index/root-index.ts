@@ -176,6 +176,7 @@ export class RootIndex {
       this.published = true;
       if (!startedUnattached) this.needsGapClose = false;
       this.currentStatus.set({ kind: 'ready' });
+      await this.reclaim(signal);
     } catch (error) {
       if (build) {
         try {
@@ -194,6 +195,17 @@ export class RootIndex {
         this.earliestFollowUpAt =
           this.clock.now() + Math.min(builtMs * REBUILD_COOLDOWN_FACTOR, MAX_REBUILD_COOLDOWN_MS);
       }
+    }
+  }
+
+  /** Deletes superseded generations in bounded steps, yielding so searches interleave. */
+  private async reclaim(signal: AbortSignal): Promise<void> {
+    try {
+      while (!signal.aborted && this.options.store.reclaimStep(this.options.root.id)) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    } catch (error) {
+      this.report('file-search reclaim failed', error);
     }
   }
 
