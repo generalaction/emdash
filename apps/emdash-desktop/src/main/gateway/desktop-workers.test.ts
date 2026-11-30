@@ -11,6 +11,7 @@ import { startDesktopWorkers } from './desktop-workers';
 const mocks = vi.hoisted(() => ({
   ready: vi.fn<(name: string) => Promise<unknown>>(),
   hostOptions: [] as unknown[],
+  logError: vi.fn(),
 }));
 
 vi.mock('@emdash/wire/worker', async (importOriginal) => ({
@@ -33,7 +34,7 @@ vi.mock('@emdash/core/services/host-dependencies/node', async (importOriginal) =
 }));
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp/emdash-worker-test' } }));
 vi.mock('@main/lib/logger', async () => ({
-  log: (await import('@emdash/shared/logger')).noopLogger,
+  log: { ...(await import('@emdash/shared/logger')).noopLogger, error: mocks.logError },
 }));
 vi.mock('@main/lib/telemetry', () => ({ telemetryService: { capture: vi.fn() } }));
 vi.mock('@main/lib/userEnv', () => ({
@@ -61,6 +62,82 @@ vi.mock('@core/services/pull-requests/node/sync-identity', () => ({
   resolvePullRequestSyncIdentity: vi.fn(),
 }));
 vi.mock('./worker-paths', () => ({ desktopWorkerPath: (name: string) => `/tmp/${name}.mjs` }));
+
+const REQUIRED_WORKERS = [
+  'fs-watch',
+  'conversations',
+  'acp',
+  'tui-agents',
+  'agent-config',
+  'mementos',
+  'pull-requests',
+  'terminals',
+  'resource-usage',
+  'host-settings',
+  'scripts',
+  'files',
+  'file-search',
+  'git',
+  'workspace-registry',
+  'automations',
+];
+
+describe('required worker failures', () => {
+  // Boot awaits runtimeReady() (the runtimes-ready step), so its rejection is the
+  // recorded boot failure that opens Recovery with the worker's error.
+  it.each(REQUIRED_WORKERS)('fails runtimeReady when %s alone fails to start', async (failing) => {
+    const scope = createScope();
+    onTestFinished(() => scope.dispose());
+    const failure = new TimeoutError(30_000);
+    mocks.ready.mockImplementation((name) =>
+      name === failing ? Promise.reject(failure) : Promise.resolve({})
+    );
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    onTestFinished(() => void process.off('unhandledRejection', unhandled));
+
+    const workers = await startDesktopWorkers({
+      scope,
+      getFilesSettings: async () => ({ watcherExclude: [] }),
+    });
+    onTestFinished(() => workers.dispose());
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(unhandled).not.toHaveBeenCalled();
+    await expect(workers.runtimeReady()).rejects.toBe(failure);
+  });
+
+  it.each(['lsp', 'provider-usage'])(
+    'starts without optional %s, logs its failure, and leaves nothing waiting on it',
+    async (optional) => {
+      const scope = createScope();
+      onTestFinished(() => scope.dispose());
+      const failure = new TimeoutError(30_000);
+      mocks.logError.mockClear();
+      mocks.ready.mockImplementation((name) =>
+        name === optional ? Promise.reject(failure) : Promise.resolve({ refresh: vi.fn() })
+      );
+
+      const workers = await startDesktopWorkers({
+        scope,
+        getFilesSettings: async () => ({ watcherExclude: [] }),
+      });
+      onTestFinished(() => workers.dispose());
+
+      await expect(workers.runtimeReady()).resolves.toBeUndefined();
+      // Optional workers start on first use; that use fails with the cause and is logged.
+      const use =
+        optional === 'lsp'
+          ? workers.clients.lsp.resolveProjectRoot({} as never)
+          : workers.clients.providerUsage.refresh(undefined);
+      await expect(use).rejects.toBe(failure);
+      expect(mocks.logError).toHaveBeenCalledWith('boot-timeline worker readiness failed', {
+        worker: optional,
+        error: failure,
+      });
+    }
+  );
+});
 
 describe('desktop runtime readiness', () => {
   it('fails boot-critical runtimes with a worker timeout and leaves nothing rejected unobserved', async () => {

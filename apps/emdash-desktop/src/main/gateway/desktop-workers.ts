@@ -542,7 +542,8 @@ function startDesktopWorkersWithHost(
     tuiAgentsReady,
     workspaceRegistryReady,
   ]).then(() => {});
-  runtimeReady.catch(() => {}); // awaited lazily; callers still see the rejection
+  // Boot awaits it after services; a failure may come first. Callers still see it.
+  runtimeReady.catch(() => {});
 
   let disposePromise: Promise<void> | undefined;
   return {
