@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { BoundExec } from '#services/exec/api';
 import { validateWorktreePath } from './worktree-path-safety';
@@ -14,19 +15,27 @@ describe('validateWorktreePath', () => {
     ).resolves.toEqual({ success: true, data: undefined });
   });
 
-  it('rejects creating a nested worktree inside the repository', async () => {
-    await expect(
-      validateWorktreePath({
-        repoPath: '/repo',
-        targetPath: '/repo/.worktrees/task',
-        mutation: 'create',
-        pathExists: async () => false,
-      })
-    ).resolves.toMatchObject({
-      success: false,
-      error: { code: 'unsafe-worktree-path' },
-    });
-  });
+  it.each(['/repo/.worktrees/task', '/repo/', '/'])(
+    'explains how to recover when the target %s overlaps the repository',
+    async (targetPath) => {
+      await expect(
+        validateWorktreePath({
+          repoPath: '/repo',
+          targetPath,
+          mutation: 'create',
+          pathExists: async () => false,
+        })
+      ).resolves.toMatchObject({
+        success: false,
+        error: {
+          code: 'unsafe-worktree-path',
+          message: expect.stringContaining(
+            'Set a different worktree root for this project or host, then delete this failed task and create a new one.'
+          ),
+        },
+      });
+    }
+  );
 
   it('rejects a missing target whose existing ancestor resolves inside the repository', async () => {
     await expect(
@@ -43,6 +52,41 @@ describe('validateWorktreePath', () => {
       success: false,
       error: { code: 'unsafe-worktree-path' },
     });
+  });
+
+  it('rejects removing the repository root', async () => {
+    await expect(
+      validateWorktreePath({
+        repoPath: '/repo',
+        targetPath: '/repo',
+        mutation: 'remove',
+        pathExists: async () => true,
+        canonicalPath: async (value) => value,
+      })
+    ).resolves.toMatchObject({
+      success: false,
+      error: {
+        code: 'unsafe-worktree-path',
+        message: expect.stringContaining('not a removable worktree'),
+      },
+    });
+  });
+
+  it('rejects case-only Windows repository aliases on create and remove', async () => {
+    for (const mutation of ['create', 'remove'] as const) {
+      await expect(
+        validateWorktreePath({
+          repoPath: 'C:\\Users\\dev\\Repo',
+          targetPath: 'c:\\users\\dev\\repo',
+          mutation,
+          pathExists: async () => mutation === 'remove',
+          pathImpl: path.win32,
+        })
+      ).resolves.toMatchObject({
+        success: false,
+        error: { code: 'unsafe-worktree-path' },
+      });
+    }
   });
 
   it('allows an existing worktree owned by the repository regardless of placement', async () => {
