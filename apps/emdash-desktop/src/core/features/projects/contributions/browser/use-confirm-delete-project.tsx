@@ -10,7 +10,7 @@ async function listProjectAutomations(projectId: string): Promise<Automation[]> 
 }
 
 function deleteProjectDescription(projectLabel: string, automations: Automation[]) {
-  const summary = `"${projectLabel}" will be deleted from Emdash. The project folder stays on disk. Emdash-created worktrees (including untracked files in them) are deleted when their workspace record is available; otherwise they stay on disk.`;
+  const summary = `"${projectLabel}" will be deleted from Emdash. The project folder stays on disk. Worktrees Emdash created for this project's tasks are deleted, including any uncommitted changes in them.`;
   if (automations.length === 0) {
     return summary;
   }

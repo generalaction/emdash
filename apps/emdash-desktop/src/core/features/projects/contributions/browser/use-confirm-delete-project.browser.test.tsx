@@ -72,7 +72,7 @@ describe('useConfirmDeleteProject', () => {
       title: 'Delete project',
       confirmLabel: 'Delete',
       description:
-        '"My Repo" will be deleted from Emdash. The project folder stays on disk. Emdash-created worktrees (including untracked files in them) are deleted when their workspace record is available; otherwise they stay on disk.',
+        '"My Repo" will be deleted from Emdash. The project folder stays on disk. Worktrees Emdash created for this project\'s tasks are deleted, including any uncommitted changes in them.',
     });
     expect(mocks.deleteProject).toHaveBeenCalledWith('proj-1');
     expect(onDeleted).toHaveBeenCalledOnce();
@@ -96,7 +96,7 @@ describe('useConfirmDeleteProject', () => {
       });
       expect(preview.textContent).toContain('The project folder stays on disk.');
       expect(preview.textContent).toContain(
-        'Emdash-created worktrees (including untracked files in them) are deleted when their workspace record is available; otherwise they stay on disk.'
+        'Worktrees Emdash created for this project\'s tasks are deleted, including any uncommitted changes in them.'
       );
       expect(preview.textContent).toContain('Nightly triage');
     } finally {
