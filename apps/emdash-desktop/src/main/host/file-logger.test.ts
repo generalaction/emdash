@@ -88,7 +88,24 @@ describe('file transport output', () => {
       source: 'renderer',
       input: ['session', { sessionId: 'sess-1', hasToken: true, config: { apiKey: 'key-value' } }],
     });
-    writeRendererLogEntry({ level: 'warn', source: 'renderer', input: ['kept message', failing] });
+    const encoded = JSON.stringify(JSON.stringify(JSON.stringify({ password: 'ENCODED_SECRET' })));
+    writeRendererLogEntry({
+      level: 'warn',
+      source: 'renderer',
+      input: ['kept message', encoded, failing],
+    });
+    writeRendererLogEntry({
+      level: 'warn',
+      source: 'renderer',
+      input: [
+        {
+          safe: 1,
+          toJSON() {
+            return { sessionToken: 'OWN_TOJSON_SECRET' };
+          },
+        },
+      ],
+    });
     writeRendererLogEntry({
       level: 'warn',
       source: 'renderer',
@@ -97,13 +114,16 @@ describe('file transport output', () => {
     await flushLogWrites();
 
     const lines = (await readFile(logFile, 'utf8')).trimEnd().split('\n');
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
+    expect(lines.join('\n')).not.toMatch(/ENCODED_SECRET|OWN_TOJSON_SECRET/);
+    expect(JSON.parse(lines[2]).data).toEqual([{ safe: 1 }]);
     expect(JSON.parse(lines[0]).data[1]).toEqual({
       sessionId: 'sess-1',
       hasToken: true,
       config: { apiKey: '[REDACTED]' },
     });
-    expect(JSON.parse(lines[1]).message).toMatch(/^kept message \[REDACTED: log fields withheld/);
+    expect(JSON.parse(lines[1]).message).toMatch(/^kept message .*\[REDACTED: log fields withheld/);
+    expect(JSON.parse(lines[1]).data).toHaveLength(3);
   });
 });
 

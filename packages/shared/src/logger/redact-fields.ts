@@ -114,11 +114,16 @@ export function redactFields(input: unknown): unknown {
         } catch {
           child = '[Unreadable]';
         }
+        // An own `toJSON` would run after redaction and write what it returns, so it is dropped and
+        // the object's own fields are written instead. Main honoured it (and leaked); this is intended.
+        if (childKey === 'toJSON' && typeof child === 'function') continue;
         const keep =
           child === null ||
           child === undefined ||
           typeof child === 'boolean' ||
-          (credential === 'container' && typeof child === 'object');
+          (credential === 'container' &&
+            typeof child === 'object' &&
+            [Object.prototype, null].includes(Object.getPrototypeOf(child)));
         if (credential && !keep) {
           remaining--;
           setField(copy, childKey, REDACTED);

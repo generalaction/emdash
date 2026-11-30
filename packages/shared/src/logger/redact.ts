@@ -52,7 +52,7 @@ const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
  * `tokenCount`, `sessionId`, `hasToken`, `sshAuth` and `methodSignature` stay readable.
  */
 const CREDENTIAL_FIELD = new RegExp(
-  '^(?:auth|credentials?|signature|x-[a-z0-9-]*-signature|' +
+  '^(?:auth|credentials?|signature|x-(?:[a-z0-9-]+-)?signature|' +
     '(?!(?:has|page|next-page|cancellation)-)(?:[a-z0-9-]*-)?' +
     '(?:token|pass-?word|pass-?phrase|secret|x?api-?key|(?:private|secret|access|signing)-?key|' +
     '(?:proxy-)?authorization|(?:set-)?cookie|jwt|bearer))(?:-?\\d{1,4})?$'

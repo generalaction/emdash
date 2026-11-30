@@ -260,4 +260,27 @@ describe('createPinoLogger structural redaction', () => {
       stack: expect.stringContaining('boom'),
     });
   });
+
+  it('writes an own toJSON object by its fields and redacts arrays under auth', () => {
+    const lines: string[] = [];
+    const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
+
+    logger.warn('x', {
+      obj: {
+        safe: 1,
+        toJSON() {
+          return { sessionToken: 'OWN_TOJSON_SECRET' };
+        },
+      },
+      auth: ['PLAIN_SECRET'],
+      credentials: ['Bearer SECRET'],
+    });
+
+    expect(lines[0]).not.toMatch(/OWN_TOJSON_SECRET|PLAIN_SECRET|Bearer SECRET/);
+    expect(JSON.parse(lines[0])).toMatchObject({
+      obj: { safe: 1 },
+      auth: '[REDACTED]',
+      credentials: '[REDACTED]',
+    });
+  });
 });

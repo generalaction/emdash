@@ -125,8 +125,10 @@ export function writeRendererLogEntry(entry: {
     try {
       input = redactFields(entry.input) as unknown[];
     } catch {
-      // Keep the message strings (the transport still scans them) so the call site can be found.
-      input = [...entry.input.filter((value) => typeof value === 'string'), FIELDS_WITHHELD];
+      // Withhold the fields and keep the message (each string walked on its own, as the main
+      // process does) so the call site can be found.
+      const message = entry.input.filter((value) => typeof value === 'string');
+      input = [...message.map((value) => redactFields(value)), FIELDS_WITHHELD];
     }
     const payload = JSON.stringify({
       timestamp: new Date().toISOString(),

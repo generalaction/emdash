@@ -50,6 +50,7 @@ const REDACTED_NAMES = [
   'auth.token',
   'db.password',
   'X-Hub-Signature-256',
+  'X-Signature',
   'signature',
   'auth',
   'credentials',
@@ -91,6 +92,7 @@ const READABLE_NAMES = [
   'AWS_ACCESS_KEY_ID',
   'privateKeyPath',
   'signingKeyId',
+  'X-Signature-Help',
   'jwtIssuer',
   'bearerFormat',
   'secretStore',
@@ -214,7 +216,9 @@ function generate(seed: number): Planted {
     const out: Record<string, unknown> = {};
     const n = 1 + Math.floor(r() * 3);
     for (let i = 0; i < n; i++) {
-      if (r() < 0.35) out[pick(CREDENTIAL_KEYS)] = secret();
+      const roll = r();
+      if (roll < 0.3) out[pick(CREDENTIAL_KEYS)] = secret();
+      else if (roll < 0.35) out[pick(['auth', 'credentials'])] = [secret()];
       else out[`${pick(READABLE_KEYS)}${i}`] = gen(depth + 1, json);
     }
     return out;
@@ -235,6 +239,7 @@ function generate(seed: number): Planted {
       'shared',
       'cycle',
       'getter',
+      'ownToJSON',
     ];
     switch (pick(json > 0 ? plain : any)) {
       case 'obj':
@@ -297,6 +302,15 @@ function generate(seed: number): Planted {
         const self: Record<string, unknown> = { note: marker() };
         self.self = self;
         return self;
+      }
+      case 'ownToJSON': {
+        const hidden = secret();
+        return {
+          note: marker(),
+          toJSON() {
+            return { sessionToken: hidden };
+          },
+        };
       }
       case 'getter': {
         const label = marker();
