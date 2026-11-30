@@ -14,11 +14,17 @@ const ownTestFiles = {
 } as const;
 const targets = ['build', 'typecheck', 'test', 'lint'] as const;
 
+let graphPromise: ReturnType<typeof createProjectGraphAsync> | undefined;
 let inspectorPromise: Promise<HashPlanInspector> | undefined;
+
+function getProjectGraph() {
+  graphPromise ??= createProjectGraphAsync({ exitOnError: true });
+  return graphPromise;
+}
 
 async function getInspector(): Promise<HashPlanInspector> {
   inspectorPromise ??= (async () => {
-    const graph = await createProjectGraphAsync({ exitOnError: true });
+    const graph = await getProjectGraph();
     const inspector = new HashPlanInspector(graph);
     await inspector.init();
     return inspector;
@@ -70,7 +76,7 @@ describe('Nx dependency inputs', () => {
     }
   });
 
-  it('hashes the desktop build environment inputs', async () => {
+  it('hashes the desktop build environment inputs and ignored .env.production file', async () => {
     const { environment } = await inputsFor('@emdash/emdash-desktop', 'build');
     for (const variable of [
       'VITE_POSTHOG_KEY',
@@ -82,6 +88,13 @@ describe('Nx dependency inputs', () => {
     ]) {
       expect(environment, variable).toContain(variable);
     }
+
+    const graph = await getProjectGraph();
+    const buildInputs = graph.nodes['@emdash/emdash-desktop']?.data.targets?.build?.inputs ?? [];
+    expect(buildInputs).toContainEqual({
+      fileset: '{projectRoot}/.env.production',
+      includeIgnored: true,
+    });
   });
 
   it('hashes lint and format configuration only for targets that use it', async () => {
