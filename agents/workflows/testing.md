@@ -52,6 +52,10 @@ can use the Nx cache.
 - `pnpm run test` runs every project except `fixtures` (`node`, `main-db`,
   `migrations`, `scripts`, and `browser`). Setting `EMDASH_TEST_SKIP_BROWSER=1`
   omits the Playwright-backed `browser` project locally; CI omits it automatically.
+  `pnpm run test` runs the app `browser` project in one process, which can abort on
+  Playwright's object limit (see [Running The Browser Projects](#running-the-browser-projects)).
+  For a dependable local run, use `EMDASH_TEST_SKIP_BROWSER=1 pnpm run test` and then the
+  sharded browser commands in that section.
 - Tests use per-file `vi.mock()` setup.
 - Integration-style tests create temporary repos and worktrees in `os.tmpdir()`.
 - `tooling/vitest/setup-isolated-home.mjs` (repo root) gives every test file in the app's `node`,
@@ -75,6 +79,7 @@ can use the Nx cache.
   Playwright-backed `browser` projects (app and chat-ui) when it detects CI until
   browser provisioning is proven stable there.
 - The full suite (including `browser` projects) is still expected locally before merging.
+  Run the app `browser` project sharded, as described below.
 
 ## Running The Browser Projects
 
@@ -87,7 +92,8 @@ Chromium. The browser build must match the pinned `playwright-core`.
 2. Install the system libraries Chromium links against. These are the same ones
    Electron uses (glib, nss/nspr, atk/at-spi, dbus, cups, expat, xcb/X11 and its
    extensions, xkbcommon, gbm, alsa, cairo, pango, udev). On Debian or Ubuntu run
-   `sudo pnpm exec playwright install-deps chromium`. On NixOS, put those libraries on
+   `pnpm exec playwright install-deps chromium`, which asks for `sudo` itself (running
+   `sudo pnpm …` can fail when `sudo` resets `PATH`). On NixOS, put those libraries on
    `NIX_LD_LIBRARY_PATH` (nix-ld) and set `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1`,
    because Playwright's `ldd`-based host check cannot see nix-ld paths. No GPU or display
    is needed: tests run headless and fall back to software rendering.
@@ -99,7 +105,9 @@ Commands (run them from the package directory):
 ```bash
 # apps/emdash-desktop: one file, then the whole project, about three files per process
 pnpm exec vitest run --project browser src/renderer/tests/browser/xterm-host.test.ts
-for k in $(seq 1 34); do pnpm exec vitest run --project browser --shard=$k/34; done
+failed=0
+for k in $(seq 1 34); do pnpm exec vitest run --project browser --shard=$k/34 || failed=1; done
+test "$failed" = 0  # non-zero if any shard failed
 # packages/chat-ui: whole project (about 10 s), or one file
 pnpm exec vitest run --project browser
 pnpm exec vitest run --project browser src/table.contract.test.tsx
