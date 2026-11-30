@@ -33,12 +33,31 @@ function createVisibleContainer(): HTMLDivElement {
   return container;
 }
 
-// Waits for xterm to render, checking once per frame. There is no wall-clock deadline: on a
-// loaded machine rendering can take arbitrarily long, so only the test timeout bounds it.
-async function waitUntil(check: () => boolean): Promise<void> {
-  while (!check()) {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  }
+// A generous deadline, well under the 15 s test timeout, so a regression fails here with a
+// message naming the condition instead of hanging until the test times out. It bounds how
+// long we wait, not how fast the code must be.
+const WAIT_DEADLINE_MS = 10_000;
+
+// Checks once per frame until `check()` holds or the deadline passes. The frame loop stops
+// on both outcomes, so nothing keeps running on the shared page after the wait settles.
+function waitUntil(what: string, check: () => boolean, lastSeen: () => unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + WAIT_DEADLINE_MS;
+    const poll = () => {
+      if (check()) {
+        resolve();
+      } else if (performance.now() >= deadline) {
+        reject(
+          new Error(
+            `Timed out after ${WAIT_DEADLINE_MS} ms waiting for ${what}; last saw ${JSON.stringify(lastSeen())}`
+          )
+        );
+      } else {
+        requestAnimationFrame(poll);
+      }
+    };
+    poll();
+  });
 }
 
 function parseCssColor(value: string): [number, number, number] {
@@ -129,7 +148,11 @@ describe('terminal minimum contrast', () => {
       Array.from(rows?.querySelectorAll('span') ?? []).find(
         (span) => span.textContent === 'QUESTION'
       );
-    await waitUntil(() => findCell() !== undefined);
+    await waitUntil(
+      'xterm to render the QUESTION cell',
+      () => findCell() !== undefined,
+      () => Array.from(rows?.querySelectorAll('span') ?? [], (span) => span.textContent)
+    );
     expect(findCell()).toBeDefined();
 
     const rendered = getComputedStyle(findCell()!).color;
