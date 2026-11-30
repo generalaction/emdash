@@ -6,9 +6,9 @@ import {
 } from '@emdash/core/primitives/host/api';
 import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import { pullRequestsPluginRegistry } from '@emdash/plugins/pull-requests';
-import { createScope } from '@emdash/shared/concurrency';
+import { repositoryPluginRegistry } from '@emdash/plugins/repository';
 import { runWithTimeout } from '@emdash/shared/scheduling';
-import { observe, peek } from '@emdash/wire/state';
+import { peek } from '@emdash/wire/state';
 import { app, powerMonitor } from 'electron';
 import { AccountAuthServerClient } from '@core/features/account/node/services/account-auth-server-client';
 import { AccountOAuthClient } from '@core/features/account/node/services/account-oauth-client';
@@ -118,7 +118,11 @@ import {
   ProviderAccountService,
   setProviderAccountService,
 } from '@core/services/provider-accounts/node/provider-account-service';
-import { PullRequestsRegistration } from '@core/services/pull-requests/node/pull-requests-registration';
+import {
+  projectHostReadiness,
+  projectMayUseProvider,
+  PullRequestsRegistration,
+} from '@core/services/pull-requests/node/pull-requests-registration';
 import {
   bindPullRequestIntegrationResolver,
   bindPullRequestSyncIdentityResolver,
@@ -626,6 +630,50 @@ export async function bootServices(
       }),
     onProjectOpened: (handler) => projectManager.on('projectOpened', handler),
     onProjectClosed: (handler) => projectManager.on('projectClosed', handler),
+    onAccountsChanged: (handler) =>
+      integrationsEvents.resolve(undefined).subscribe(({ delta }) => {
+        const event = integrationsEvents.def.eventSchema.safeParse(
+          (delta as { event?: unknown })?.event
+        );
+        if (event.success && repositoryPluginRegistry.get(event.data.providerId)) {
+          handler(event.data.providerId);
+        }
+      }),
+    projectUsesProvider: (projectId, providerId) =>
+      projectMayUseProvider(
+        {
+          requireAttached: (id) => {
+            const attached = projectManager.requireAttached(id);
+            if (!attached.success) return attached;
+            return {
+              success: true,
+              data: {
+                hasRepository: attached.data.hasRepository,
+                host: attached.data.host,
+                getRemoteUrls: async () =>
+                  (
+                    await attached.data.git.repository.model
+                      .state(attached.data.repository, 'remotes')
+                      .snapshot()
+                  ).data.remotes.map((remote) => remote.url),
+              },
+            };
+          },
+          isRemoteHostReady: (host) =>
+            peek(desktopRuntimes.hostAvailability.state(host as HostRef)).kind === 'ready',
+          getProviderKnownHosts: (id) =>
+            repositoryPluginRegistry.get(id)?.capabilities.repository.knownHosts,
+          getOtherProvidersKnownHosts: (id) =>
+            repositoryPluginRegistry
+              .getAll()
+              .filter((candidate) => candidate.metadata.integrationId !== id)
+              .flatMap((candidate) => candidate.capabilities.repository.knownHosts),
+          listAccountHosts: async (id) =>
+            (await providerAccounts.listAccounts(id)).map((account) => account.host),
+        },
+        projectId,
+        providerId
+      ),
     subscribeToProjectRemotes: (projectId, handler) => {
       const attached = projectManager.requireAttached(projectId);
       if (!attached.success || !attached.data.hasRepository) return undefined;
@@ -645,26 +693,14 @@ export async function bootServices(
         (integrationId) => pullRequestsPluginRegistry.get(integrationId) !== undefined
       );
     },
-    hostReadiness: (projectId) => {
-      const attached = projectManager.requireAttached(projectId);
-      if (!attached.success || attached.data.host.type !== 'remote') return undefined;
-      const availability = desktopRuntimes.hostAvailability.state(attached.data.host);
-      return {
-        key: attached.data.host.id,
-        ready: () => peek(availability).kind === 'ready',
-        onReady: (handler) => {
-          const scope = createScope({ label: 'pull-requests-host-ready' });
-          observe(
-            availability,
-            (snapshot) => {
-              if (snapshot.value?.kind === 'ready') handler();
-            },
-            { scope }
-          );
-          return () => void scope.dispose();
+    hostReadiness: (projectId) =>
+      projectHostReadiness(
+        {
+          requireAttached: (id) => projectManager.requireAttached(id),
+          hostAvailabilityState: (host) => desktopRuntimes.hostAvailability.state(host),
         },
-      };
-    },
+        projectId
+      ),
     onHostInvalidated: (handler) =>
       infrastructure.hosts.onInvalidate(({ connectionId }) => handler(connectionId)),
     resolveProjectAuthContext: async (projectId, integrationId) =>

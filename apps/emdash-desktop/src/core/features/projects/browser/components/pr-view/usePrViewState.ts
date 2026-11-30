@@ -1,6 +1,7 @@
 import { WireError } from '@emdash/wire/rpc';
 import { useEffect, useMemo, useState } from 'react';
 import { useProjectAccount } from '@core/features/integrations/api/browser/use-project-account';
+import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { pullRequestErrorMessage } from '@root/src/core/services/pull-requests/api';
 import type { PullRequestFilters } from '@root/src/core/services/pull-requests/api';
 import { usePullRequestsStore } from '@root/src/core/services/pull-requests/browser';
@@ -79,8 +80,11 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
     setSyncing(true);
     setRefreshError(null);
     try {
-      const result = await store.refreshRepository(repositoryUrl);
-      if (!result.success) captureRefreshError(pullRequestErrorMessage(result.error));
+      const repositoryStore = getGitRepositoryStore(projectId);
+      const result = repositoryStore
+        ? await repositoryStore.refreshPullRequests()
+        : await store.refreshRepository(repositoryUrl);
+      if (result && !result.success) captureRefreshError(pullRequestErrorMessage(result.error));
     } catch (error) {
       captureRefreshError(error);
     } finally {

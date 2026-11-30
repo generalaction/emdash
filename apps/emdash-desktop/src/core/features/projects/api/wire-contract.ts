@@ -219,6 +219,10 @@ export const projectsWireContract = defineContract({
     input: projectIdInputSchema,
     output: z.custom<Result<void, ProjectRecoveryRequestError>>(),
   }),
+  refreshPullRequestsRegistration: procedure({
+    input: projectIdInputSchema,
+    output: z.void(),
+  }),
   events: eventStream({
     key: z.void(),
     event: z.object({ type: z.literal('settings-changed'), projectId: z.string() }),

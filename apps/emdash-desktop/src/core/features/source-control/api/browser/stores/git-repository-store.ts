@@ -10,11 +10,12 @@ import {
   type LocalBranch,
   type RemoteBranch,
 } from '@emdash/core/runtimes/git/api';
-import { err } from '@emdash/shared';
+import { err, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { observe, pin, remote, type RemoteModel } from '@emdash/wire/state';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
+import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import { buildRendererRepoFacts } from '@core/features/projects/api/browser/effective-settings/renderer-repo-facts';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import type { ProjectSettingsStore } from '@core/features/projects/api/browser/stores/project-settings-store';
@@ -38,6 +39,10 @@ import {
 import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
 import type { ProviderRepository } from '@core/primitives/repository/api';
 import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
+import {
+  getPullRequestsRuntimeClient,
+  type PullRequestError,
+} from '@core/services/pull-requests/api';
 import { sourceControlContract } from '../..';
 
 type RepositoryModel = typeof sourceControlContract.repository.model;
@@ -207,6 +212,20 @@ export class GitRepositoryStore {
         await scope?.dispose();
       }
     })();
+  }
+
+  /**
+   * Refreshes main-process PR registration for this project, reloads provider
+   * routing, and forces a PR sync when a routable repository URL is available.
+   */
+  async refreshPullRequests(): Promise<Result<void, PullRequestError> | null> {
+    const projectsClient = await getProjectsWireClient();
+    await projectsClient.refreshPullRequestsRegistration({ projectId: this.projectId });
+    await this.providerRepositoryInfo.load();
+    const repositoryUrl = this.pullRequestRepositoryUrl;
+    if (!repositoryUrl) return null;
+    const prClient = await getPullRequestsRuntimeClient();
+    return prClient.refreshRepository({ repositoryUrl, policy: 'force' });
   }
 
   get loading(): boolean {

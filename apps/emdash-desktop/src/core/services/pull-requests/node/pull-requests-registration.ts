@@ -1,9 +1,14 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import type { HostRef } from '@emdash/core/primitives/host/api';
+import {
+  normalizeRepositoryHost,
+  parseRepositoryRef,
+} from '@emdash/core/primitives/repository/api';
 import type { PullRequestAuthError } from '@emdash/plugins/pull-requests/schemas';
 import { err, ok, type Result } from '@emdash/shared';
-import { KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
+import { createScope, KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
 import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
+import { observe, peek, type Readable } from '@emdash/wire/state';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
 import type { PullRequestSyncIdentity } from './sync-identity';
 
@@ -35,6 +40,99 @@ export type ProjectHostReadiness = {
   /** Calls `handler` when the Host becomes ready; returns an unsubscribe. */
   onReady(handler: () => void): () => void;
 };
+
+export type ProjectProviderMatchAttached = {
+  hasRepository: boolean;
+  host: { type: 'local' | 'remote' };
+  getRemoteUrls(): Promise<string[]>;
+};
+
+export type ProjectProviderMatchDeps = {
+  requireAttached(projectId: string): Result<ProjectProviderMatchAttached, { type: string }>;
+  isRemoteHostReady(host: ProjectProviderMatchAttached['host']): boolean;
+  getProviderKnownHosts(providerId: string): string[] | undefined;
+  getOtherProvidersKnownHosts(providerId: string): string[];
+  listAccountHosts(providerId: string): Promise<Array<string | undefined>>;
+};
+
+/**
+ * Decides whether an open project may route a remote through `providerId`.
+ * An offline remote Host (`host-unavailable` or not yet ready) returns `true`
+ * so the pending account refresh is retained until the Host returns.
+ */
+export async function projectMayUseProvider(
+  deps: ProjectProviderMatchDeps,
+  projectId: string,
+  providerId: string
+): Promise<boolean> {
+  const attached = deps.requireAttached(projectId);
+  if (!attached.success) return attached.error.type === 'host-unavailable';
+  if (!attached.data.hasRepository) return false;
+  if (attached.data.host.type === 'remote' && !deps.isRemoteHostReady(attached.data.host)) {
+    return true;
+  }
+  try {
+    const remoteUrls = await attached.data.getRemoteUrls();
+    if (remoteUrls.length === 0) return false;
+
+    const knownHosts = deps.getProviderKnownHosts(providerId);
+    if (!knownHosts) return false;
+    const providerHosts = new Set(knownHosts.map(normalizeRepositoryHost));
+    for (const host of await deps.listAccountHosts(providerId)) {
+      if (host) providerHosts.add(normalizeRepositoryHost(host));
+    }
+    const otherProviderHosts = new Set(
+      deps.getOtherProvidersKnownHosts(providerId).map(normalizeRepositoryHost)
+    );
+
+    return remoteUrls.some((url) => {
+      const host = parseRepositoryRef(url)?.host;
+      return !host || providerHosts.has(host) || !otherProviderHosts.has(host);
+    });
+  } catch {
+    // A stale Host or account inventory should not drop an account refresh.
+    return true;
+  }
+}
+
+export type ProjectHostReadinessDeps = {
+  requireAttached(projectId: string): Result<{ host: HostRef }, { type: string; host?: HostRef }>;
+  hostAvailabilityState(host: HostRef): Readable<{ kind: string }>;
+};
+
+/**
+ * Resolves Host readiness for a remote project even when `requireAttached`
+ * currently fails with `host-unavailable`, so account refreshes defer while
+ * the Host is offline instead of running and unregistering the repository.
+ */
+export function projectHostReadiness(
+  deps: ProjectHostReadinessDeps,
+  projectId: string
+): ProjectHostReadiness | undefined {
+  const attached = deps.requireAttached(projectId);
+  const host = attached.success
+    ? attached.data.host
+    : attached.error.type === 'host-unavailable'
+      ? attached.error.host
+      : undefined;
+  if (!host || host.type !== 'remote') return undefined;
+  const availability = deps.hostAvailabilityState(host);
+  return {
+    key: host.id,
+    ready: () => peek(availability).kind === 'ready',
+    onReady: (handler) => {
+      const scope = createScope({ label: 'pull-requests-host-ready' });
+      observe(
+        availability,
+        (snapshot) => {
+          if (snapshot.value?.kind === 'ready') handler();
+        },
+        { scope }
+      );
+      return () => void scope.dispose();
+    },
+  };
+}
 
 /** Upper bound of the random delay before deferred refreshes resume after a Host returns. */
 export const DEFERRED_REFRESH_JITTER_MS = 2_000;
@@ -70,6 +168,10 @@ type PullRequestsRegistrationOptions = {
    * Deferred refreshes waiting on that Host are re-evaluated instead of waiting on it forever.
    */
   onHostInvalidated?(handler: (key: string) => void): () => void;
+  /** Fires when integration accounts change so open projects re-resolve routable remotes. */
+  onAccountsChanged?(handler: (providerId: string) => void): () => void;
+  /** Identifies projects that may route a remote through the changed provider. */
+  projectUsesProvider?(projectId: string, providerId: string): Promise<boolean>;
   clock?: Clock;
   random?: () => number;
 };
@@ -78,10 +180,13 @@ type PullRequestsRegistrationOptions = {
  * Tells the pull-request worker *what* to sync (repository URLs per open
  * project) and answers its per-sync "as whom" requests through the blessed
  * resolver (spec: github-git-settings §8). No account is pushed into the
- * worker — identity is resolved fresh on every sync, so account changes apply
- * on the next sync without any event plumbing.
+ * worker — each sync resolves the current account. Account events also
+ * refresh routing and trigger a sync for repositories already registered.
  */
 export class PullRequestsRegistration implements Disposable {
+  private readonly openProjects = new Set<string>();
+  private readonly resolvingProjects = new Map<string, object>();
+  private readonly pendingAccountRefresh = new Set<string>();
   private readonly projectRepositoryUrls = new Map<string, string[]>();
   private readonly repositoryUnsubscribes = new Map<string, () => void>();
   private readonly repositoryLifecycle = new KeyedMutex();
@@ -117,6 +222,17 @@ export class PullRequestsRegistration implements Disposable {
       ...(this.options.onHostInvalidated
         ? [this.options.onHostInvalidated((key) => this.hostInvalidated(key))]
         : []),
+      ...(this.options.onAccountsChanged
+        ? [
+            this.options.onAccountsChanged((providerId) => {
+              void this.refreshAllProjects(providerId).catch((error) => {
+                log.warn('PullRequestsRegistration: failed to refresh after account change', {
+                  error: String(error),
+                });
+              });
+            }),
+          ]
+        : []),
     ];
   }
 
@@ -127,7 +243,34 @@ export class PullRequestsRegistration implements Disposable {
     for (const unsubscribe of this.repositoryUnsubscribes.values()) unsubscribe();
     this.repositoryUnsubscribes.clear();
     for (const projectId of [...this.deferred.keys()]) this.cancelDeferred(projectId);
+    this.openProjects.clear();
+    this.resolvingProjects.clear();
+    this.pendingAccountRefresh.clear();
     this.projectRepositoryUrls.clear();
+  }
+
+  async refreshOpenProject(projectId: string): Promise<void> {
+    if (!this.openProjects.has(projectId)) return;
+    await this.refreshProject(projectId);
+  }
+
+  private async refreshAllProjects(providerId?: string): Promise<void> {
+    const refreshed = new Set<string>();
+    const projectIds = await Promise.all(
+      [...this.openProjects].map(async (projectId) => {
+        if (!providerId || !this.options.projectUsesProvider) return projectId;
+        try {
+          return (await this.options.projectUsesProvider(projectId, providerId)) ? projectId : null;
+        } catch {
+          return projectId;
+        }
+      })
+    );
+    const affectedProjectIds = projectIds.filter(
+      (projectId): projectId is string => projectId !== null && this.openProjects.has(projectId)
+    );
+    for (const id of affectedProjectIds) this.pendingAccountRefresh.add(id);
+    await Promise.all(affectedProjectIds.map((id) => this.refreshProject(id, refreshed)));
   }
 
   private async replayRegistrations(generation: number): Promise<void> {
@@ -162,46 +305,78 @@ export class PullRequestsRegistration implements Disposable {
   }
 
   async onProjectOpened(projectId: string): Promise<void> {
-    await this.refreshProject(projectId);
+    this.openProjects.add(projectId);
     this.subscribeToRepository(projectId);
+    await this.refreshProject(projectId);
   }
 
   async onProjectClosed(projectId: string): Promise<void> {
+    await this.cancelUnreferenced(this.stopTrackingProject(projectId) ?? []);
+  }
+
+  private stopTrackingProject(projectId: string): string[] | undefined {
+    this.openProjects.delete(projectId);
+    this.resolvingProjects.delete(projectId);
+    this.pendingAccountRefresh.delete(projectId);
     this.cancelDeferred(projectId);
     this.repositoryUnsubscribes.get(projectId)?.();
     this.repositoryUnsubscribes.delete(projectId);
-    const removedUrls = this.projectRepositoryUrls.get(projectId) ?? [];
+    const removedUrls = this.projectRepositoryUrls.get(projectId);
     this.projectRepositoryUrls.delete(projectId);
-    await this.cancelUnreferenced(removedUrls);
+    return removedUrls;
   }
 
-  async refreshProject(projectId: string): Promise<void> {
-    if (this.deferWhileHostUnavailable(projectId)) return;
-    const previousUrls = this.projectRepositoryUrls.get(projectId) ?? [];
-    const repositoryUrls = await this.resolveRepositoryUrls(projectId);
-    // The Host dropped mid-resolve: keep the current registrations and wait for it.
-    if (repositoryUrls === undefined) return;
-    this.projectRepositoryUrls.set(projectId, repositoryUrls);
+  async refreshProject(
+    projectId: string,
+    refreshedAfterAccountChange?: Set<string>
+  ): Promise<void> {
+    const attempt = {};
+    this.resolvingProjects.set(projectId, attempt);
+    const isCurrent = () => this.resolvingProjects.get(projectId) === attempt;
+    let repositoryUrls: string[] | undefined;
+    try {
+      if (this.deferWhileHostUnavailable(projectId)) return;
+      repositoryUrls = await this.resolveRepositoryUrls(projectId, isCurrent);
+      if (!isCurrent() || repositoryUrls === undefined) return;
+    } finally {
+      if (isCurrent()) this.resolvingProjects.delete(projectId);
+    }
 
-    const client = await this.options.getClient();
-    await Promise.all(
-      repositoryUrls.map((repositoryUrl) =>
-        this.repositoryLifecycle.runExclusive(repositoryUrl, async () => {
-          if (!this.isReferenced(repositoryUrl)) return;
-          const result = await client.registerRepository({ repositoryUrl });
-          if (!result.success) {
-            log.warn('PullRequestsRegistration: failed to register repository', {
-              projectId,
-              repositoryUrl,
-              error: result.error,
-            });
+    const forceAfterAccountChange = this.pendingAccountRefresh.delete(projectId);
+    const previousUrls = this.projectRepositoryUrls.get(projectId) ?? [];
+    const wasAlreadyRegistered = new Set(repositoryUrls.filter((url) => this.isReferenced(url)));
+    this.projectRepositoryUrls.set(projectId, repositoryUrls);
+    try {
+      if (repositoryUrls.length === 0) return;
+      const client = await this.options.getClient();
+      await Promise.all(
+        repositoryUrls.map(async (repositoryUrl) => {
+          await this.repositoryLifecycle.runExclusive(repositoryUrl, async () => {
+            if (!this.isReferenced(repositoryUrl)) return;
+            const result = await client.registerRepository({ repositoryUrl });
+            if (!result.success) {
+              log.warn('PullRequestsRegistration: failed to register repository', {
+                projectId,
+                repositoryUrl,
+                error: result.error,
+              });
+            }
+          });
+          // Already-registered repositories may still be fresh under the old account.
+          if (
+            forceAfterAccountChange &&
+            wasAlreadyRegistered.has(repositoryUrl) &&
+            this.isReferenced(repositoryUrl) &&
+            !refreshedAfterAccountChange?.has(repositoryUrl)
+          ) {
+            refreshedAfterAccountChange?.add(repositoryUrl);
+            await client.refreshRepository({ repositoryUrl, policy: 'force' });
           }
         })
-      )
-    );
-
-    const current = new Set(repositoryUrls);
-    await this.cancelUnreferenced(previousUrls.filter((url) => !current.has(url)));
+      );
+    } finally {
+      await this.cancelUnreferenced(previousUrls.filter((url) => !repositoryUrls.includes(url)));
+    }
   }
 
   /**
@@ -244,10 +419,7 @@ export class PullRequestsRegistration implements Disposable {
 
   async deleteProjectData(projectId: string): Promise<void> {
     const repositoryUrls =
-      this.projectRepositoryUrls.get(projectId) ??
-      (await this.resolveRepositoryUrls(projectId)) ??
-      [];
-    this.projectRepositoryUrls.delete(projectId);
+      this.stopTrackingProject(projectId) ?? (await this.resolveRepositoryUrls(projectId)) ?? [];
     const client = await this.options.getClient();
     await Promise.all(
       repositoryUrls.map((repositoryUrl) =>
@@ -280,11 +452,15 @@ export class PullRequestsRegistration implements Disposable {
   }
 
   /** Resolved URLs, or undefined when the Host became unavailable and the refresh was deferred. */
-  private async resolveRepositoryUrls(projectId: string): Promise<string[] | undefined> {
+  private async resolveRepositoryUrls(
+    projectId: string,
+    isCurrent?: () => boolean
+  ): Promise<string[] | undefined> {
     try {
       return await this.options.resolveProjectRepositoryUrls(projectId);
     } catch (error) {
-      if (this.deferWhileHostUnavailable(projectId)) return undefined;
+      if (isCurrent && (!isCurrent() || this.deferWhileHostUnavailable(projectId)))
+        return undefined;
       log.warn('PullRequestsRegistration: failed to resolve project remotes', {
         projectId,
         error: String(error),

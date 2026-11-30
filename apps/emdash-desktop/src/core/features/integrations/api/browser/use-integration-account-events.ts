@@ -1,5 +1,7 @@
+import { repositoryPluginRegistry } from '@emdash/plugins/repository';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { invalidateAllProviderRepositories } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { getIntegrationsClient } from './client';
 import { invalidateProviderAccountState } from './use-provider-accounts';
 
@@ -10,13 +12,21 @@ export function useIntegrationAccountEvents(): void {
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
-    const refresh = () => {
-      void invalidateProviderAccountState(queryClient);
+    const invalidateRepositoriesIfRelevant = (providerId?: string) => {
+      if (!providerId || repositoryPluginRegistry.get(providerId)) {
+        invalidateAllProviderRepositories();
+      }
     };
     void getIntegrationsClient().then(async (client) => {
       const nextUnsubscribe = await client.events.subscribe(undefined, {
-        onEvent: refresh,
-        onGap: refresh,
+        onEvent: (event) => {
+          void invalidateProviderAccountState(queryClient);
+          invalidateRepositoriesIfRelevant(event.providerId);
+        },
+        onGap: () => {
+          void invalidateProviderAccountState(queryClient);
+          invalidateAllProviderRepositories();
+        },
       });
       if (disposed) nextUnsubscribe();
       else unsubscribe = nextUnsubscribe;

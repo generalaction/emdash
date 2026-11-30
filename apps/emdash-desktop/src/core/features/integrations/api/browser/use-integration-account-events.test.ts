@@ -5,7 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useIntegrationAccountEvents } from './use-integration-account-events';
 
-const mocks = vi.hoisted(() => ({ subscribe: vi.fn() }));
+const mocks = vi.hoisted(() => ({ subscribe: vi.fn(), invalidateRepos: vi.fn() }));
+vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
+  invalidateAllProviderRepositories: mocks.invalidateRepos,
+}));
 vi.mock('./client', () => ({
   getIntegrationsClient: async () => ({ events: { subscribe: mocks.subscribe } }),
 }));
@@ -62,6 +65,7 @@ describe('shared integration account events', () => {
           expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
         }
         expect(queryClient.getQueryState(['unrelated'])?.isInvalidated).toBe(false);
+        expect(mocks.invalidateRepos).toHaveBeenCalledTimes(providerId === 'linear' ? 0 : 1);
       } finally {
         await act(async () => root.unmount());
         queryClient.clear();

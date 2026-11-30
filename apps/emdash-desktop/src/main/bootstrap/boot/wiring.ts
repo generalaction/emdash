@@ -112,6 +112,7 @@ export function createDesktopWireOptions(
     promptLibrary: services.promptLibrary,
     projects: services.projects,
     projectSettings: services.projectSettings,
+    pullRequestsRegistration: services.pullRequestsRegistration,
     providerSettings: services.providerSettings,
     reconcileSweep: services.reconcileSweep,
     search: services.search,
