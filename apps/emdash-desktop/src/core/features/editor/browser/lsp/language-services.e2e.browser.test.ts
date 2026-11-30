@@ -30,6 +30,39 @@ self.MonacoEnvironment = {
   getWorker: (_id, label) =>
     label === 'typescript' || label === 'javascript' ? new tsWorker() : new editorWorker(),
 };
+// Generous deadlines, well under the 30 s test timeout: they bound each wait so a regression
+// fails here with a message naming the condition and the last value seen. They do not assert
+// that the server is fast.
+const SERVER_DEADLINE_MS = 15_000;
+const WAIT_DEADLINE_MS = 10_000;
+
+// Checks once per frame until `check()` holds or the deadline passes; the frame loop stops on
+// both outcomes, so nothing keeps running on the shared page.
+function waitUntil(
+  what: string,
+  check: () => boolean,
+  lastSeen: () => unknown,
+  deadlineMs = WAIT_DEADLINE_MS
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + deadlineMs;
+    const poll = () => {
+      if (check()) {
+        resolve();
+      } else if (performance.now() >= deadline) {
+        reject(
+          new Error(
+            `Timed out after ${deadlineMs} ms waiting for ${what}; last saw ${JSON.stringify(lastSeen())}`
+          )
+        );
+      } else {
+        requestAnimationFrame(poll);
+      }
+    };
+    poll();
+  });
+}
+
 const token: monaco.CancellationToken = {
   isCancellationRequested: false,
   onCancellationRequested: () => ({ dispose() {} }),
@@ -92,10 +125,34 @@ it.each(['typescript', 'python'] as const)(
     const releaseEditor = services.bindEditor(editor, context);
     const answerPosition = { lineNumber: 2, column: python ? 15 : 24 };
     const diagnosticCode = python ? 'reportAssignmentType' : '2322';
+    const connection = () => services.status(fixture.consumer)?.connection;
+    const consumerCodes = () =>
+      monaco.editor.getModelMarkers({ resource: consumer.uri }).map((marker) => marker.code);
     try {
-      await expect
-        .poll(() => services.status(fixture.consumer)?.connection, { timeout: 15_000 })
-        .toMatchObject({ kind: 'connected', server: { phase: 'ready' } });
+      await waitUntil(
+        'the consumer to connect to a ready server',
+        () => {
+          const state = connection();
+          return state?.kind === 'connected' && state.server.phase === 'ready';
+        },
+        connection,
+        SERVER_DEADLINE_MS
+      );
+      expect(connection()).toMatchObject({ kind: 'connected', server: { phase: 'ready' } });
+      // The client sends the unsaved source buffer and waits for the host to write it to the
+      // server before any query, and the host serialises both on one pipe. But the server can
+      // still answer a hover before it has applied an open: pyright's didOpen and hover
+      // handlers both await workspace initialisation through different async paths, and LSP
+      // notifications are never acknowledged. The consumer diagnostic below exists only once
+      // the server type-checks against the unsaved `answer` (the on-disk value is a valid
+      // int), so it is the server's own signal that the buffer is in effect.
+      await waitUntil(
+        `the server to report ${diagnosticCode} against the unsaved source buffer`,
+        () => consumerCodes().includes(diagnosticCode),
+        consumerCodes,
+        SERVER_DEADLINE_MS
+      );
+      expect(consumerCodes()).toContain(diagnosticCode);
       const hover = await services.hover(consumer, answerPosition, token);
       expect(JSON.stringify(hover)).toContain('unsaved');
       const definitions = await services.definition(consumer, answerPosition, token);
@@ -103,7 +160,17 @@ it.each(['typescript', 'python'] as const)(
       editor.setPosition(answerPosition);
       editor.focus();
       editor.trigger('keyboard', 'editor.action.revealDefinition', {});
-      await expect.poll(() => opened).toContainEqual(fixture.source);
+      // Same matcher as the assertion below, so the wait ends exactly when it would pass.
+      const openedSource = () => {
+        try {
+          expect(opened).toContainEqual(fixture.source);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      await waitUntil('reveal definition to open the source file', openedSource, () => opened);
+      expect(opened).toContainEqual(fixture.source);
 
       const types = await services.typeDefinition(consumer, { lineNumber: 3, column: 2 }, token);
       expect(types?.[0].uri.toString()).toBe(source.uri.toString());
@@ -132,28 +199,19 @@ it.each(['typescript', 'python'] as const)(
         source.uri.toString()
       );
 
-      await expect
-        .poll(
-          () =>
-            monaco.editor.getModelMarkers({ resource: consumer.uri }).map((marker) => marker.code),
-          { timeout: 15_000 }
-        )
-        .toContain(diagnosticCode);
       source.setValue(
         python
           ? 'answer = 42\nclass Model:\n    name: str = "hello"\nitem = Model()\n'
           : 'export const answer = 42;\nexport interface Model { name: string; }\nexport const item: Model = { name: "hello" };'
       );
       await services.hover(consumer, answerPosition, token);
-      await expect
-        .poll(
-          () =>
-            monaco.editor
-              .getModelMarkers({ resource: consumer.uri })
-              .some((marker) => marker.code === diagnosticCode),
-          { timeout: 15_000 }
-        )
-        .toBe(false);
+      await waitUntil(
+        `the server to clear ${diagnosticCode} after the source buffer changed`,
+        () => !consumerCodes().includes(diagnosticCode),
+        consumerCodes,
+        SERVER_DEADLINE_MS
+      );
+      expect(consumerCodes().includes(diagnosticCode)).toBe(false);
       await services.restartServer(fixture.source);
       expect(JSON.stringify(await services.hover(consumer, answerPosition, token))).toContain('42');
     } finally {

@@ -14,6 +14,13 @@ import { action, makeObservable, observable, runInAction } from 'mobx';
  * overhead.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+// Imported statically so loading the terminal module graph happens while the file is
+// collected, not inside a test where it counts against the per-test timeout.
+import {
+  disposeAllPtys,
+  FrontendPty,
+  getFrontendPty,
+} from '@core/features/terminals/api/browser/pty/pty';
 import {
   computeGridDimensions,
   measureTerminalCell,
@@ -65,25 +72,39 @@ function makeContainer(width: number, height: number): HTMLDivElement {
 }
 
 /**
- * Poll until the sink's dimensions match the expected values, or throw after
- * a timeout. ResizeObserver callbacks are asynchronous relative to style
- * changes and may not have fired by the next rAF in headless Chromium.
+ * Wait until the sink's dimensions match the expected values, checking once per
+ * frame. ResizeObserver callbacks are asynchronous relative to style changes and
+ * may not have fired by the next rAF in headless Chromium. The deadline is
+ * generous, well under the 15 s test timeout: it bounds the wait so a regression
+ * fails here with the expected and last-seen dimensions, and the frame loop stops
+ * on both outcomes. Callers assert the exact dimensions afterwards.
  */
-async function waitForDimensions(
+const WAIT_DEADLINE_MS = 10_000;
+
+function waitForDimensions(
   sink: TestSink,
-  expected: { width: number; height: number },
-  timeoutMs = 2000
+  expected: { width: number; height: number }
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (sink.dimensions?.width === expected.width && sink.dimensions?.height === expected.height) {
-      return;
-    }
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  }
-  throw new Error(
-    `waitForDimensions timed out. Expected ${JSON.stringify(expected)}, got ${JSON.stringify(sink.dimensions)}`
-  );
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + WAIT_DEADLINE_MS;
+    const poll = () => {
+      if (
+        sink.dimensions?.width === expected.width &&
+        sink.dimensions?.height === expected.height
+      ) {
+        resolve();
+      } else if (performance.now() >= deadline) {
+        reject(
+          new Error(
+            `waitForDimensions timed out after ${WAIT_DEADLINE_MS} ms. Expected ${JSON.stringify(expected)}, got ${JSON.stringify(sink.dimensions)}`
+          )
+        );
+      } else {
+        requestAnimationFrame(poll);
+      }
+    };
+    poll();
+  });
 }
 
 /**
@@ -278,10 +299,6 @@ describe('PaneDimensionProvider single-source measurement', () => {
 // MobX reaction. Uses real FrontendPty instances (same as xterm-host.test.ts)
 // so the bySession registry is exercised end-to-end.
 
-async function getPtyModule() {
-  return import('@core/features/terminals/api/browser/pty/pty');
-}
-
 describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   beforeEach(() => {
     vi.stubGlobal('electronAPI', {
@@ -305,7 +322,6 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
 
   afterEach(async () => {
     await drainXtermRenderFrames();
-    const { disposeAllPtys } = await getPtyModule();
     disposeAllPtys();
     document.querySelector('[data-terminal-host="true"]')?.remove();
     vi.restoreAllMocks();
@@ -319,14 +335,12 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   });
 
   it('registers a FrontendPty in bySession on construction', async () => {
-    const { FrontendPty, getFrontendPty } = await getPtyModule();
     const pty = new FrontendPty('session-a', undefined, undefined, undefined, noopConnector());
     expect(FrontendPty.bySession.get('session-a')).toBe(pty);
     expect(getFrontendPty('session-a')).toBe(pty);
   });
 
   it('removes a FrontendPty from bySession on dispose', async () => {
-    const { FrontendPty, getFrontendPty } = await getPtyModule();
     const pty = new FrontendPty('session-b', undefined, undefined, undefined, noopConnector());
     expect(getFrontendPty('session-b')).toBe(pty);
     await drainXtermRenderFrames();
@@ -335,7 +349,6 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   });
 
   it('returns undefined for an unknown session ID', async () => {
-    const { getFrontendPty } = await getPtyModule();
     expect(getFrontendPty('does-not-exist')).toBeUndefined();
   });
 
@@ -345,8 +358,6 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   // Verifies that both the active and background terminal grids are updated.
 
   it('scheduler flush resizes all registered terminal grids', async () => {
-    const { FrontendPty, getFrontendPty } = await getPtyModule();
-
     const ptyA = new FrontendPty('fan-a', undefined, undefined, undefined, noopConnector());
     const ptyB = new FrontendPty('fan-b', undefined, undefined, undefined, noopConnector());
 
@@ -384,7 +395,6 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   });
 
   it('scheduler fan-out no-ops for sessions already at the target size', async () => {
-    const { FrontendPty, getFrontendPty } = await getPtyModule();
     const pty = new FrontendPty('fan-noop', undefined, undefined, undefined, noopConnector());
     const targetCols = 80;
     const targetRows = 24;
@@ -407,7 +417,6 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   });
 
   it('disposed terminal is absent from registry and skipped in fan-out', async () => {
-    const { FrontendPty, getFrontendPty } = await getPtyModule();
     const ptyA = new FrontendPty(
       'fan-disposed-a',
       undefined,
@@ -454,7 +463,6 @@ describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   // On becoming visible (re-mount), it should already have the correct dims.
 
   it('parked terminal has correct grid dims before re-mount', async () => {
-    const { FrontendPty, getFrontendPty } = await getPtyModule();
     const pty = new FrontendPty('fan-parked', undefined, undefined, undefined, noopConnector());
 
     // Terminal starts parked in the off-screen host (initial state after construction).

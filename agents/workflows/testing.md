@@ -52,6 +52,10 @@ can use the Nx cache.
 - `pnpm run test` runs every project except `fixtures` (`node`, `main-db`,
   `migrations`, `scripts`, and `browser`). Setting `EMDASH_TEST_SKIP_BROWSER=1`
   omits the Playwright-backed `browser` project locally; CI omits it automatically.
+  `pnpm run test` runs the app `browser` project in one process, which can abort on
+  Playwright's object limit (see [Running The Browser Projects](#running-the-browser-projects)).
+  For a dependable local run, use `EMDASH_TEST_SKIP_BROWSER=1 pnpm run test` and then the
+  sharded browser commands in that section.
 - Tests use per-file `vi.mock()` setup.
 - Integration-style tests create temporary repos and worktrees in `os.tmpdir()`.
 - `tooling/vitest/setup-isolated-home.mjs` (repo root) gives every test file in the app's `node`,
@@ -75,6 +79,67 @@ can use the Nx cache.
   Playwright-backed `browser` projects (app and chat-ui) when it detects CI until
   browser provisioning is proven stable there.
 - The full suite (including `browser` projects) is still expected locally before merging.
+  Run the app `browser` project sharded, as described below.
+
+## Running The Browser Projects
+
+The app `browser` project and the chat-ui `browser` project run in Playwright's
+Chromium. The browser build must match the pinned `playwright-core`.
+
+1. Install the browser into the user cache (`~/.cache/ms-playwright`) from
+   `apps/emdash-desktop/`: `pnpm exec playwright install chromium`. `pnpm run doctor`
+   checks only that the binary exists, not that it starts.
+2. Install the system libraries Chromium links against. These are the same ones
+   Electron uses (glib, nss/nspr, atk/at-spi, dbus, cups, expat, xcb/X11 and its
+   extensions, xkbcommon, gbm, alsa, cairo, pango, udev). On Debian or Ubuntu run
+   `pnpm exec playwright install-deps chromium`, which asks for `sudo` itself (running
+   `sudo pnpm …` can fail when `sudo` resets `PATH`). On NixOS, put those libraries on
+   `NIX_LD_LIBRARY_PATH` (nix-ld) and set `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1`,
+   because Playwright's `ldd`-based host check cannot see nix-ld paths. Export both in the
+   shell that runs the tests. No GPU or display is needed: tests run headless and fall
+   back to software rendering.
+3. Build the workspace packages once, and again after changing one, by running
+   `pnpm run build` from the repository root. In `apps/emdash-desktop/`, `pnpm run build`
+   runs only `electron-vite build` and does not build them. An `nx` target of the app also
+   builds them first, for example `pnpm exec nx typecheck @emdash/emdash-desktop`. Don't use
+   the app's `test` target for this: it runs the `browser` project unsharded (see below).
+   Direct `vitest` calls do not build the packages.
+4. Leave `CI` and `EMDASH_TEST_SKIP_BROWSER` unset. With either one set, both configs drop
+   their `browser` projects, and `vitest --project browser` fails with
+   `No projects matched the filter "browser"`.
+
+Commands (run them from the package directory named in each comment):
+
+```bash
+# apps/emdash-desktop: one file, then the whole project, about three files per process
+pnpm exec vitest run --project browser src/renderer/tests/browser/xterm-host.test.ts
+failed=0
+for k in $(seq 1 34); do pnpm exec vitest run --project browser --shard=$k/34 || failed=1; done
+test "$failed" = 0  # non-zero if any shard failed
+# packages/chat-ui: whole project (about 10 s), or one file
+pnpm exec vitest run --project browser
+pnpm exec vitest run --project browser src/table.contract.test.tsx
+```
+
+Run the whole app project in shards. In one process, the run dies partway through with
+`route.fulfill: The object has been collected to prevent unbounded heap growth`. This is
+not caused by worker count, port, or memory: it fails with `--maxWorkers=1` too.
+Vitest keeps one Playwright page per worker for the whole run. Every `vi.mock` adds a
+context route, so every module request becomes a Playwright `Route` object that lives as
+long as the page. Routing also disables the HTTP cache, so each UI test file fetches
+about 2,000 modules, most of them pre-bundled dependency chunks. Playwright keeps at most
+10,000 of these objects per connection. Past that it disposes the oldest, and the run
+hits an unhandled rejection when one of those is still being fulfilled. About five
+UI-heavy files in one process are enough. Each shard is a separate process with its own
+browser connection, and three files stay well below the limit. Six shards were not
+enough: which files share a shard depends on a hash of their paths.
+
+A failed module fetch from the test server has been seen once: one shard ended after a
+few seconds with `Failed to import test file …` caused by `TypeError: Failed to fetch
+dynamically imported module: http://localhost:63315/src/…` in two unrelated files, and
+passed on three re-runs. If it happens, re-run that shard. If it happens again, keep that
+shard's full log, run the re-run with `DEBUG=vite:*` and `VITEST_PW_DEBUG=1` (logs failed
+browser requests), and record whether another Vitest browser run was using port 63315.
 
 ## Focused Validation
 
