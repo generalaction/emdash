@@ -979,10 +979,6 @@ class RecordingPatchStore implements PathIndexStore {
     this.delegate.applyPublishedPatches(rootId, patches);
   }
 
-  reclaimStep(rootId: number): boolean {
-    return this.delegate.reclaimStep(rootId);
-  }
-
   searchPaths(...args: Parameters<PathIndexStore['searchPaths']>) {
     return this.delegate.searchPaths(...args);
   }
@@ -1015,10 +1011,6 @@ class PatchFailingStore implements PathIndexStore {
 
   applyPublishedPatches(_rootId: number, _patches: readonly PathIndexPatch[]): void {
     throw this.failure;
-  }
-
-  reclaimStep(rootId: number): boolean {
-    return this.delegate.reclaimStep(rootId);
   }
 
   searchPaths(...args: Parameters<PathIndexStore['searchPaths']>) {

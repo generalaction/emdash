@@ -43,7 +43,11 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
    */
   private ftsMerge: 'start' | 'continue' | 'done' = 'start';
 
-  constructor(private readonly handle: StoreHandle<FileSearchDb, Database.Database>) {
+  /** `onRetired` runs after a publish or discard leaves a generation for `reclaimStep`. */
+  constructor(
+    private readonly handle: StoreHandle<FileSearchDb, Database.Database>,
+    private readonly onRetired: () => void = () => {}
+  ) {
     this.database = handle.connection.native;
   }
 
@@ -113,14 +117,15 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
             throw new Error(`File-search root disappeared during build: ${rootId}`);
           }
         });
-        // The superseded generation is deleted afterwards by bounded `reclaimStep` calls.
         state = 'published';
         this.activeBuilds.delete(rootId);
+        this.onRetired();
       },
       discard: () => {
         if (state !== 'open') return;
         state = 'discarded';
         this.activeBuilds.delete(rootId);
+        this.onRetired();
       },
     };
   }

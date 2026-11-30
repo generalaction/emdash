@@ -30,6 +30,7 @@ import { searchColdPaths, searchRootPaths } from './path/root-path-search';
 import { createRegisteredRoot } from './root/registered-root';
 import { NodeFileSearchRootResolver } from './root/root-identity';
 import { FileSearchRootRegistry } from './root/root-registry';
+import { GenerationReclaimer } from './storage/generation-reclaimer';
 import { SqliteFileSearchStore } from './storage/sqlite-file-search-store';
 import type { FileSearchDb } from './storage/store';
 
@@ -65,7 +66,10 @@ export class FileSearchRuntime {
       label: 'file-search-runtime',
       onCleanupError: (error) => onError('file-search cleanup failed', error),
     });
-    this.store = new SqliteFileSearchStore(options.handle);
+    const reclaimer: { current?: GenerationReclaimer } = {};
+    this.store = new SqliteFileSearchStore(options.handle, () => reclaimer.current?.request());
+    reclaimer.current = new GenerationReclaimer(this.store, this.scope, onError);
+    reclaimer.current.request();
     this.resolver = new NodeFileSearchRootResolver();
 
     try {
