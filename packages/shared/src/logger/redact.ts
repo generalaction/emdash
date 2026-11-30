@@ -47,6 +47,34 @@ const QUOTED_SECRET_KEY_NAMES = `${CREDENTIAL_HEADER_FAMILY}|${SECRET_KEY_NAMES}
 const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
 
 /**
+ * Structured field names that hold a credential, matched against the whole normalized name
+ * (`dbPassword` → `db-password`, a dotted key by its last segment), never as a substring, so
+ * `tokenCount`, `sessionId`, `hasToken`, `sshAuth` and `methodSignature` stay readable.
+ */
+const CREDENTIAL_FIELD = new RegExp(
+  '^(?:auth|credentials?|signature|x-(?:[a-z0-9-]+-)?signature|' +
+    '(?!(?:has|page|next-page|cancellation)-)(?:[a-z0-9-]*-)?' +
+    '(?:token|pass-?word|pass-?phrase|secret|x?api-?key|(?:private|secret|access|signing)-?key|' +
+    '(?:proxy-)?authorization|(?:set-)?cookie|jwt|bearer))(?:-?\\d{1,4})?$'
+);
+
+/** Bare names whose object value is walked rather than replaced, as in `{ auth: { type } }`. */
+const CREDENTIAL_CONTAINER = /^(?:auth|credentials?)$/;
+
+/** `false`, `'credential'`, or `'container'` for a bare `auth` whose object value is walked. */
+export function credentialField(name: string): false | 'credential' | 'container' {
+  const normalized = name
+    .slice(name.lastIndexOf('.') + 1)
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-/, '')
+    .toLowerCase();
+  if (!CREDENTIAL_FIELD.test(normalized)) return false;
+  return CREDENTIAL_CONTAINER.test(normalized) ? 'container' : 'credential';
+}
+
+/**
  * Header position, for the suffix families: the start of a line (raw or serialized, optionally
  * indented or after a one-word prefix such as Git's `remote:`), or just after a quote. Prose such as
  * "we use the refresh-token: flow" mid-sentence is not in header position.
@@ -436,6 +464,12 @@ const HEADER_KEY = new RegExp(
   String.raw`^(?:${CREDENTIAL_HEADER_NAMES}|${CREDENTIAL_HEADER_FAMILY})$`,
   'i'
 );
+
+/** Whether the text scan treats `name` as a credential header, for `{ name, value }` pairs. */
+export function credentialHeaderName(name: string): boolean {
+  return HEADER_KEY.test(name);
+}
+
 /** Longest shared line prefix considered, so comparing two lines stays bounded. */
 const MAX_LINE_PREFIX = 64;
 const SEPARATOR_AT = /[ \t]*[:=][ \t]*/y;

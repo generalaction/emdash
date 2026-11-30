@@ -61,6 +61,7 @@ export const gitRepositoryContract = defineContract({
     result: z.void(),
     error: fetchErrorSchema,
   }),
+  /** @deprecated Use fetch with a refspec. Retained for workspace-server protocol 13 clients. */
   fetchPrForReview: liveJob({
     input: fetchPrForReviewJobInputSchema,
     progress: transferProgressSchema,

@@ -78,16 +78,6 @@ export function createSourceControlWireController(
           (git) => git.repository.fetch
         )
       ),
-      fetchPrForReview: job<typeof sourceControlContract.repository.fetchPrForReview>(
-        (input, context) =>
-          runRepositoryJob(
-            options,
-            gitContract.repository.fetchPrForReview,
-            input,
-            context,
-            (git) => git.repository.fetchPrForReview
-          )
-      ),
     },
     checkout: {
       model: checkoutModel,

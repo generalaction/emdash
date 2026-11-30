@@ -255,10 +255,12 @@ describe('scripts runtime contract', () => {
 
   it('reports a start cancelled by shutdown as such, not as replaced', async () => {
     const release = deferred<void>();
+    const spawning = deferred<void>();
     const fake = new FakePtySpawner();
     const stopping = new ScriptsRuntime({
       spawner: {
         spawn: async (spec) => {
+          spawning.resolve();
           await release.promise;
           return fake.spawn(spec);
         },
@@ -274,8 +276,7 @@ describe('scripts runtime contract', () => {
       command: 'pnpm dev',
       shellSetup: '',
     });
-    await vi.waitFor(() => expect(fake.processes).toHaveLength(0));
-    await new Promise((resolve) => setImmediate(resolve));
+    await spawning.promise;
     stopping.dispose();
     release.resolve();
 
@@ -283,6 +284,71 @@ describe('scripts runtime contract', () => {
       success: true,
       data: { status: 'cancelled', message: 'Scripts runtime shut down' },
     });
+    expect(fake.processes[0]?.killCount).toBe(1);
+  });
+
+  it('does not launch a script if shutdown happens during environment resolution', async () => {
+    const env = deferred<Record<string, string>>();
+    const fake = new FakePtySpawner();
+    const stopping = new ScriptsRuntime({ spawner: fake, userEnv: () => env.promise });
+    const started = stopping.start({
+      workspacePath: WORKSPACE,
+      script: 'run',
+      provenance: 'manual',
+      facts: FACTS,
+      command: 'pnpm dev',
+      shellSetup: '',
+    });
+    stopping.dispose();
+    env.resolve({ HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' });
+
+    await expect(started).resolves.toMatchObject({
+      success: true,
+      data: { status: 'cancelled', message: 'Scripts runtime shut down' },
+    });
+    expect(fake.processes).toHaveLength(0);
+  });
+
+  it('still reports a replaced start as replaced when shutdown follows the replacement', async () => {
+    const releaseFirst = deferred<void>();
+    const fake = new FakePtySpawner();
+    let calls = 0;
+    const overlapping = new ScriptsRuntime({
+      spawner: {
+        spawn: async (spec) => {
+          calls += 1;
+          if (calls === 1) await releaseFirst.promise;
+          return fake.spawn(spec);
+        },
+      },
+      userEnv: async () => ({ HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' }),
+      portProbe: async () => true,
+    });
+    const input = {
+      workspacePath: WORKSPACE,
+      script: 'run' as const,
+      provenance: 'manual' as const,
+      facts: FACTS,
+      command: 'pnpm dev',
+      shellSetup: '',
+    };
+    const first = overlapping.start(input);
+    try {
+      await vi.waitFor(() => expect(calls).toBe(1));
+      const second = await overlapping.start(input);
+      expect(second).toMatchObject({ success: true, data: { status: 'running' } });
+      overlapping.dispose();
+      releaseFirst.resolve();
+
+      await expect(first).resolves.toMatchObject({
+        success: true,
+        data: { status: 'cancelled', message: 'Replaced by a newer run' },
+      });
+    } finally {
+      overlapping.dispose();
+      releaseFirst.resolve();
+      await first;
+    }
   });
 
   it('a re-run replaces the previous run record', async () => {

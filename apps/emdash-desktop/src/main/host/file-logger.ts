@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { redactAll, serializeLogValue, stringifyLogValue } from '@emdash/shared/logger';
+import {
+  FIELDS_WITHHELD,
+  redactAll,
+  redactFields,
+  serializeLogValue,
+  stringifyLogValue,
+} from '@emdash/shared/logger';
 import { createFileTransport, trimToLineBoundary } from '@emdash/shared/logger/node';
 import { app } from 'electron';
 import type pinoLib from 'pino';
@@ -114,15 +120,28 @@ export function writeRendererLogEntry(entry: {
   input: unknown[];
 }) {
   if (!isWithinPayloadLimit(entry)) return;
-  const payload = JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level: entry.level,
-    source: entry.source,
-    message: entry.input.map((v) => (typeof v === 'string' ? v : stringifyLogValue(v))).join(' '),
-    data: entry.input.map(serializeLogValue),
-  });
+  try {
+    let input: unknown[];
+    try {
+      input = redactFields(entry.input) as unknown[];
+    } catch {
+      // Withhold the fields and keep the message (each string walked on its own, as the main
+      // process does) so the call site can be found.
+      const message = entry.input.filter((value) => typeof value === 'string');
+      input = [...message.map((value) => redactFields(value)), FIELDS_WITHHELD];
+    }
+    const payload = JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: entry.level,
+      source: entry.source,
+      message: input.map((v) => (typeof v === 'string' ? v : stringifyLogValue(v))).join(' '),
+      data: input.map(serializeLogValue),
+    });
 
-  sharedTransport.write(payload);
+    sharedTransport.write(payload);
+  } catch {
+    // Withhold the entire entry if serialization failed.
+  }
 }
 
 function isWithinPayloadLimit(payload: unknown): boolean {

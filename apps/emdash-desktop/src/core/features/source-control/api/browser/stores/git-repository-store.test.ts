@@ -507,7 +507,6 @@ function createSourceControlWire() {
       listWorktrees: vi.fn(),
       getDefaultBranch: mocks.getDefaultBranch,
       fetch: { run: mocks.fetchRun },
-      fetchPrForReview: { run: vi.fn() },
     },
     checkout: {
       model: checkoutProvider,

@@ -636,7 +636,6 @@ function createSourceControlWire(statusQuery?: Query<CheckoutStatusState>) {
       listWorktrees: vi.fn(),
       getDefaultBranch: vi.fn(),
       fetch: { run: vi.fn() },
-      fetchPrForReview: { run: vi.fn() },
     },
     checkout: {
       model: checkoutProvider,

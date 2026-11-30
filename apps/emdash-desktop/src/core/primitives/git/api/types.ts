@@ -64,11 +64,6 @@ export type CreateBranchError =
   | { type: 'fetch_failed'; remote: string; branch: string; error: FetchError }
   | GitCommandError;
 
-export type FetchPrForReviewError =
-  | { type: 'not_found'; prNumber: number; message: string }
-  | MessageError<'auth_required'>
-  | GitCommandError;
-
 export type PushError =
   | { type: 'no_remote'; message?: string }
   | MessageError<'no_upstream'>
