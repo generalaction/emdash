@@ -269,7 +269,10 @@ export class SessionCell {
 
   /** An update a subagent (ACP child session `sessionId`) sent on its own session. */
   pushSubagent(sessionId: string, event: NormalizedEvent): void {
+    const previousRunningAgentCount = this.lastRunningAgentCount;
     this.subagents.push(sessionId, event);
+    // A subagent the child started keeps this conversation working too.
+    this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
   }
 
   async prompt(
@@ -665,24 +668,43 @@ export class SessionCell {
   }
 
   private dispatchAgentsChangedIfNeeded(previousRunningAgentCount: number): void {
-    const nextRunningAgentCount = this.transcript.agents.filter(
-      (agent) => agent.background === true && agent.status === 'running'
-    ).length;
+    const nextRunningAgentCount =
+      this.transcript.agents.filter(
+        (agent) => agent.background === true && agent.status === 'running'
+      ).length + this.subagents.runningNestedCount();
     if (nextRunningAgentCount === previousRunningAgentCount) return;
     this.lastRunningAgentCount = nextRunningAgentCount;
     this.applyEvent({ type: 'AgentsChanged', runningCount: nextRunningAgentCount });
   }
 
   private settleRunningAgents(scope: 'turn' | 'all', status: 'completed' | 'failed'): void {
-    const runningAgents = this.transcript.agents.filter((agent) => {
+    this.settleAgentsOf(null, this.transcript, scope, status);
+    if (scope !== 'all') return;
+    // Subagents the children started (nested) are background work of this conversation too.
+    for (const sessionId of this.subagents.sessionIds()) {
+      const parser = this.subagents.get(sessionId);
+      if (parser) this.settleAgentsOf(sessionId, parser, scope, status);
+    }
+  }
+
+  /** Settles the running agents of this conversation's transcript, or of child `owner`'s. */
+  private settleAgentsOf(
+    owner: string | null,
+    parser: AcpTranscriptParser,
+    scope: 'turn' | 'all',
+    status: 'completed' | 'failed'
+  ): void {
+    const runningAgents = parser.agents.filter((agent) => {
       if (agent.status !== 'running') return false;
       return scope === 'all' || agent.background !== true;
     });
+    const push = (event: NormalizedEvent) =>
+      owner === null ? this.push(event) : this.pushSubagent(owner, event);
 
     for (const agent of runningAgents) {
       if (this.subagents.row(this.transcript, agent.agentId)) {
         // A child session: end its run as stopped, which also settles its row and transcript.
-        this.push({
+        push({
           kind: 'subagent_session',
           sessionId: agent.agentId,
           state: 'idle',
@@ -690,7 +712,7 @@ export class SessionCell {
         });
         continue;
       }
-      this.push({
+      push({
         kind: 'subagent_update',
         agentId: agent.agentId,
         toolCallId: agent.toolCallId,

@@ -33,16 +33,24 @@ export class SubagentTranscripts {
   /** The row of subagent `sessionId` in `parent` or in one of these transcripts (nested). */
   row(parent: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
     for (const parser of [parent, ...[...this.children.values()].map((child) => child.parser)]) {
-      const turns = parser.activeTurn ? [...parser.history, parser.activeTurn] : parser.history;
-      for (let i = turns.length - 1; i >= 0; i -= 1) {
-        const row = turns[i]?.items.find(
-          (item): item is TranscriptSubagent =>
-            item.kind === 'subagent-session' && item.sessionId === sessionId
-        );
-        if (row) return row;
-      }
+      const row = rowIn(parser, sessionId);
+      if (row) return row;
     }
     return null;
+  }
+
+  /**
+   * How many subagents the children started (nested child sessions) are still running.
+   * Other agents a child reports only as tool calls are its own work, not this conversation's.
+   */
+  runningNestedCount(): number {
+    let count = 0;
+    for (const { parser } of this.children.values()) {
+      count += parser.agents.filter(
+        (agent) => agent.status === 'running' && rowIn(parser, agent.agentId) !== null
+      ).length;
+    }
+    return count;
   }
 
   /** Folds one update the child sent on its own session. */
@@ -97,4 +105,16 @@ export class SubagentTranscripts {
     }
     return child;
   }
+}
+
+function rowIn(parser: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
+  const turns = parser.activeTurn ? [...parser.history, parser.activeTurn] : parser.history;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const row = turns[i]?.items.find(
+      (item): item is TranscriptSubagent =>
+        item.kind === 'subagent-session' && item.sessionId === sessionId
+    );
+    if (row) return row;
+  }
+  return null;
 }

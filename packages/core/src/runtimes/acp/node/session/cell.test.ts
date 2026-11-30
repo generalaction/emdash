@@ -292,6 +292,31 @@ describe('SessionCell prompts', () => {
       expect(cell.subagents.get('child-1')?.activeTurn).toBeNull();
     }
   );
+  it('keeps working while a nested subagent runs and stops it with the rest', () => {
+    const { cell } = makeCell();
+    cell.push({ kind: 'subagent_session', sessionId: 'child-1', state: 'running' });
+    cell.pushSubagent('child-1', {
+      kind: 'subagent_session',
+      sessionId: 'grandchild-1',
+      state: 'running',
+    });
+    cell.push({
+      kind: 'subagent_session',
+      sessionId: 'child-1',
+      state: 'idle',
+      stopReason: 'end_turn',
+    });
+
+    expect(cell.sessionState.backgroundAgentCount).toBe(1);
+    expect(cell.sessionState.canCancel).toBe(true);
+
+    cell.processClosed(1);
+
+    expect(cell.subagents.get('child-1')?.agents).toMatchObject([
+      { agentId: 'grandchild-1', status: 'failed' },
+    ]);
+    expect(cell.sessionState.backgroundAgentCount).toBe(0);
+  });
   it('keeps the last state of each subagent for views that outlive the cell', () => {
     const { cell } = makeCell();
     cell.push({
