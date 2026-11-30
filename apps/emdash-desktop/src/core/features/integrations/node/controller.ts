@@ -26,13 +26,14 @@ export const integrationOperations = {
       const integrationId = providerIds[index]!;
       if (result.status === 'fulfilled') {
         if (result.value.length > 0) accounts[integrationId] = result.value;
+      } else if (result.reason instanceof MalformedLegacyConnectionError) {
+        log.warn('Failed to list integration accounts', {
+          integrationId,
+          reason: 'malformed-stored-connection',
+        });
+        errors[integrationId] = 'malformed-stored-connection';
       } else {
-        const error =
-          result.reason instanceof MalformedLegacyConnectionError
-            ? 'malformed-stored-connection'
-            : 'unavailable';
-        log.warn('Failed to list integration accounts', { integrationId, reason: error });
-        errors[integrationId] = error;
+        throw result.reason;
       }
     }
     return { accounts, errors };

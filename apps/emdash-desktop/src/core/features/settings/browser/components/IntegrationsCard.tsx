@@ -48,13 +48,8 @@ const IntegrationsCard: React.FC = () => {
         connected: false,
         capabilities: integration.issueCapabilities,
       };
-      const loadFailure = accountErrors[provider];
-      const hasMalformedConnection = loadFailure === 'malformed-stored-connection';
-      const loadError = hasMalformedConnection
-        ? 'Stored connection data is malformed.'
-        : loadFailure === 'unavailable'
-          ? 'Account data is temporarily unavailable.'
-          : undefined;
+      const hasMalformedConnection = accountErrors[provider] === 'malformed-stored-connection';
+      const loadError = hasMalformedConnection ? 'Stored connection data is malformed.' : undefined;
       const isConfigured = (integrationAccounts[provider]?.length ?? 0) > 0;
       const isConfigurationKnown = !isLoadingAccounts && !accountsError && !loadError;
 

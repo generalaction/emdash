@@ -75,6 +75,16 @@ describe('integrationOperations shared account lifecycle', () => {
     });
   });
 
+  it('rethrows transient non-malformed provider listing errors so callers retry', async () => {
+    const transientError = new Error('secure storage temporarily unavailable');
+    accounts.listAccounts.mockImplementation(async (providerId: string) => {
+      if (providerId === 'jira') throw transientError;
+      return [{ providerId: 'github', accountId: 'gh-1', displayName: 'octocat', isDefault: true }];
+    });
+
+    await expect(integrationOperations.listAccounts()).rejects.toThrow(transientError);
+  });
+
   it('clears a broken stored connection via the account store', async () => {
     clearBroken.mockResolvedValueOnce(true);
     await expect(integrationOperations.clearStoredConnection('jira')).resolves.toEqual({

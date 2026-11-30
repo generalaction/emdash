@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { ISSUE_FEATURE_LABELS } from '@core/features/integrations/api/browser/integration-display';
 import { IntegrationIcon } from '@core/features/integrations/contributions/browser/integration-icon';
 import { useIntegrationsContext } from '@core/features/integrations/contributions/browser/integrations-provider';
+import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { IntegrationAccountRows } from './IntegrationAccountsSection';
 import type { IntegrationItem } from './IntegrationsCard';
 
@@ -16,12 +17,19 @@ export function IntegrationDetailSidebar({
 }) {
   const { integrationAccounts, isLoadingAccounts, accountsError, clearStoredConnection } =
     useIntegrationsContext();
+  const openConfirmRemove = useOpenModal('confirmActionModal');
   const [clearError, setClearError] = useState<string | null>(null);
   const accounts = integrationAccounts[integration.id] ?? [];
   const accountLabel = accounts.length > 1 ? 'Accounts' : 'Account';
   const providerErrorMessage = integration.loadError ?? accountsError?.message ?? null;
 
   async function handleRemoveStoredConnection() {
+    const outcome = await openConfirmRemove({
+      title: `Remove stored ${integration.name} connection?`,
+      description: `This deletes the unreadable legacy ${integration.name} connection data and stored token so you can reconnect cleanly.`,
+      confirmLabel: 'Remove',
+    });
+    if (!outcome.success) return;
     setClearError(null);
     try {
       const result = await clearStoredConnection(integration.id);

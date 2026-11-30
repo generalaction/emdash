@@ -47,7 +47,7 @@ export type DeviceFlowCompleteResult =
 
 export type IntegrationAccountInventory = {
   accounts: ProviderAccountsByProvider;
-  errors: Partial<Record<string, 'malformed-stored-connection' | 'unavailable'>>;
+  errors: Partial<Record<string, 'malformed-stored-connection'>>;
 };
 
 export type IntegrationConnectOptions = {
