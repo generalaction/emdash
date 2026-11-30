@@ -173,13 +173,6 @@ export type WireTransport = {
    */
   onTerminalFailure?(cb: (error: unknown) => void): Unsubscribe;
   /**
-   * Fires when a reconnect-capable transport stops reconnecting without closing (a worker whose
-   * supervision gave up, which a later start may still revive). Until the next reconnect,
-   * connections fail held and new calls, and attachments waiting to re-attach, with
-   * `WireError('DISCONNECTED')` wrapping the cause instead of holding them.
-   */
-  onUnavailable?(cb: (cause: unknown) => void): Unsubscribe;
-  /**
    * Outbound backpressure, for transports that write to a byte stream (`streamTransport`). With
    * it, `serve()` queues output per topic when the stream is full instead of letting the stream
    * buffer it without limit (see `outbound-scheduler.ts`). Transports without it are posted to

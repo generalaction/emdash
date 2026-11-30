@@ -186,10 +186,8 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
         if (this.wasHealthy()) attempt = 0;
         const delay = this.retryDelay(exit, attempt);
         if (delay === undefined) {
-          this.giveUp(
-            { kind: 'failed', attempts: attempt + 1, lastExit: exit },
-            new WorkerExitedBeforeReady(exit)
-          );
+          this.setState({ kind: 'failed', attempts: attempt + 1, lastExit: exit });
+          this.rejectReadyWaiters(new WorkerExitedBeforeReady(exit));
           return;
         }
         this.setState({ kind: 'restarting', generation, attempt, lastExit: exit });
@@ -200,7 +198,8 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
         if (error instanceof WorkerExitedBeforeReady) {
           const delay = this.retryDelay(error.exit, attempt);
           if (delay === undefined) {
-            this.giveUp({ kind: 'failed', attempts: attempt + 1, lastExit: error.exit }, error);
+            this.setState({ kind: 'failed', attempts: attempt + 1, lastExit: error.exit });
+            this.rejectReadyWaiters(error);
             return;
           }
           this.setState({ kind: 'restarting', generation, attempt, lastExit: error.exit });
@@ -208,7 +207,8 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
           attempt += 1;
           continue;
         }
-        this.giveUp({ kind: 'failed', attempts: attempt + 1, error }, error);
+        this.setState({ kind: 'failed', attempts: attempt + 1, error });
+        this.rejectReadyWaiters(error);
         return;
       }
     }
@@ -399,12 +399,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       this.options.defaultShutdownGraceMs ??
       DEFAULT_SHUTDOWN_GRACE_MS
     );
-  }
-
-  private giveUp(state: WireWorkerState & { kind: 'failed' }, error: unknown): void {
-    this.setState(state);
-    this.rejectReadyWaiters(error);
-    this.link.markUnavailable(error);
   }
 
   private setState(state: WireWorkerState): void {

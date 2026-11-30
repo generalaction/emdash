@@ -118,8 +118,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
   let connected = true;
   let terminal = false;
   let terminalCause: unknown;
-  let unavailable = false;
-  let unavailableCause: unknown;
   let disposed = false;
 
   instrumentation?.transport?.({ event: 'connect' });
@@ -227,7 +225,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
   const unsubscribeReconnect = transport.onReconnect?.(() => {
     if (disposed || terminal) return;
     connected = true;
-    unavailable = false;
     instrumentation?.transport?.({ event: 'reconnect' });
     const flushed = flushHeldCalls();
     if (!connected) return;
@@ -244,26 +241,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         continue;
       }
       entry.established = establishAttachment(topic, entry, true);
-    }
-  });
-
-  const unsubscribeUnavailable = transport.onUnavailable?.((cause) => {
-    if (disposed || terminal) return;
-    unavailable = true;
-    unavailableCause = cause;
-    connected = false;
-    for (const id of heldCallIds.splice(0)) {
-      const pendingCall = pending.get(id);
-      if (!pendingCall) continue;
-      pending.delete(id);
-      pendingCall.cleanup();
-      pendingCall.reject(unavailableError());
-    }
-    // Attachments that lost their peer would otherwise wait for a reconnect that may never come.
-    for (const [topic, entry] of [...attachments]) {
-      if (!entry.establishedSettled) continue;
-      attachments.delete(topic);
-      notifyReattachError(entry, unavailableError(), { retrying: false });
     }
   });
 
@@ -434,12 +411,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
   }
 
   function holdCall(pendingCall: PendingCall): void {
-    if (unavailable) {
-      pending.delete(pendingCall.message.id);
-      pendingCall.cleanup();
-      pendingCall.reject(unavailableError());
-      return;
-    }
     if (heldCallIds.length >= maxHeldCalls) {
       pending.delete(pendingCall.message.id);
       pendingCall.cleanup();
@@ -496,13 +467,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       }
     }
     return flushed;
-  }
-
-  function unavailableError(): WireError {
-    return new WireError('DISCONNECTED', 'Wire peer is unavailable', {
-      cause: unavailableCause,
-      delivery: 'not-sent',
-    });
   }
 
   function terminalFailureError(posted = true): WireError {
@@ -666,7 +630,6 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       blobProducers.clear();
 
       unsubscribeTerminalFailure?.();
-      unsubscribeUnavailable?.();
       unsubscribeReconnect?.();
       unsubscribeDisconnect();
       unsubscribeMessage();
@@ -751,7 +714,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         entry.attemptAbort = null;
         const wireError = toWireError(error);
         if (notifyReattach) {
-          const retrying = wireError.code === 'DISCONNECTED' && !unavailable;
+          const retrying = wireError.code === 'DISCONNECTED';
           notifyReattachError(entry, wireError, { retrying });
           if (!retrying) attachments.delete(topic);
           return;
