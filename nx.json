@@ -11,9 +11,6 @@
       "!{projectRoot}/**/__snapshots__/**/*"
     ],
     "sharedGlobals": [
-      "{workspaceRoot}/.oxlintrc.json",
-      "{workspaceRoot}/.oxfmtrc.json",
-      "{workspaceRoot}/tooling/oxlint/**/*",
       "{workspaceRoot}/tooling/scripts/**/*",
       "{workspaceRoot}/pnpm-lock.yaml"
     ]
@@ -63,13 +60,16 @@
     "lint": {
       "inputs": [
         "default",
-        "^production"
+        "^production",
+        "{workspaceRoot}/.oxlintrc.json",
+        "{workspaceRoot}/tooling/oxlint/**/*"
       ],
       "cache": true
     },
     "format:check": {
       "inputs": [
-        "default"
+        "default",
+        "{workspaceRoot}/.oxfmtrc.json"
       ],
       "cache": true
     },

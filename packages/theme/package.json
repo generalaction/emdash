@@ -67,6 +67,13 @@
   "packageManager": "pnpm@10.28.2",
   "nx": {
     "targets": {
+      "build": {
+        "inputs": [
+          "production",
+          "^production",
+          "{workspaceRoot}/.oxfmtrc.json"
+        ]
+      },
       "test": {
         "executor": "nx:run-commands",
         "options": {
