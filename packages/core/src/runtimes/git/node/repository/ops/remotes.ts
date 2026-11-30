@@ -1,18 +1,23 @@
 import type { GitRemote, GitRemotesState } from '#runtimes/git/api';
 import type { BoundExec } from '#services/exec/api';
 
+// git prints `<name>\t<url> (fetch|push)`, plus ` [<filter>]` on partial-clone fetch lines.
+// The URL is verbatim and may contain spaces, so parse from both ends without regexes.
 function parseRemoteVerboseLine(
-  line: string
+  rawLine: string
 ): { name: string; url: string; kind: 'fetch' | 'push' } | null {
-  const suffix = line.match(/\s+\((fetch|push)\)(?:\s+\[[^\]]+\])?$/);
-  if (!suffix) return null;
-  const head = line.slice(0, suffix.index).trim();
-  const delimiter = head.search(/\s/);
-  if (delimiter === -1) return null;
-  const name = head.slice(0, delimiter);
-  const url = head.slice(delimiter).trim();
-  if (!name || !url) return null;
-  return { name, url, kind: suffix[1] as 'fetch' | 'push' };
+  let line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  if (line.endsWith(']')) {
+    const annotation = line.lastIndexOf(' [');
+    if (annotation === -1) return null;
+    line = line.slice(0, annotation);
+  }
+  const kind = line.endsWith(' (fetch)') ? 'fetch' : line.endsWith(' (push)') ? 'push' : null;
+  if (!kind) return null;
+  const head = line.slice(0, line.length - kind.length - 3);
+  const delimiter = head.indexOf('\t');
+  if (delimiter <= 0 || delimiter === head.length - 1) return null;
+  return { name: head.slice(0, delimiter), url: head.slice(delimiter + 1), kind };
 }
 
 export async function computeRemotesState(exec: BoundExec): Promise<GitRemotesState> {
