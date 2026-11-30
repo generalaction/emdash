@@ -18,6 +18,7 @@ export class WorkerLink implements WireTransport {
   private readonly disconnectEmitter = createEmitter<void>();
   private readonly reconnectEmitter = createEmitter<void>();
   private readonly terminalFailureEmitter = createEmitter<unknown>();
+  private readonly unavailableEmitter = createEmitter<unknown>();
   private readonly readyEmitter = createEmitter<number>();
 
   post(message: WireMessage): void {
@@ -47,6 +48,16 @@ export class WorkerLink implements WireTransport {
   onTerminalFailure(cb: (error: unknown) => void): Unsubscribe {
     if (this.closed) cb(new Error('Wire worker link closed'));
     return this.terminalFailureEmitter.subscribe(cb);
+  }
+
+  onUnavailable(cb: (cause: unknown) => void): Unsubscribe {
+    return this.unavailableEmitter.subscribe(cb);
+  }
+
+  /** Supervision gave up: callers fail instead of waiting for a restart that is not coming. */
+  markUnavailable(cause: unknown): void {
+    if (this.closed) return;
+    this.unavailableEmitter.emit(cause);
   }
 
   onReady(cb: (generation: number) => void): Unsubscribe {
@@ -104,6 +115,7 @@ export class WorkerLink implements WireTransport {
     this.disconnectEmitter.clear();
     this.reconnectEmitter.clear();
     this.terminalFailureEmitter.clear();
+    this.unavailableEmitter.clear();
     this.readyEmitter.clear();
   }
 }

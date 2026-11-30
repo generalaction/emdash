@@ -240,6 +240,55 @@ describe('terminal failure and disposal', () => {
   });
 });
 
+describe('unavailable peer', () => {
+  it('fails held and new calls and attachments instead of holding them, until reconnect', async () => {
+    const clock = createManualClock();
+    const transport = scriptedTransport({ reconnectCapable: true });
+    const connection = connect(transport, { clock });
+    const cause = new Error('supervision gave up');
+
+    const reattachErrors: { error: unknown; context: { retrying: boolean } }[] = [];
+    const established = connection.attach('topic:live', () => {}, {
+      onReattachError: (error, context) => reattachErrors.push({ error, context }),
+    });
+    transport.replyOk(requestId(transport.sent[0]!));
+    await expect(established).resolves.toBeTypeOf('function');
+
+    transport.goDown();
+    const heldCall = expectWireError(connection.call('held.call', {}), 'DISCONNECTED');
+    const heldAttach = expectWireError(
+      connection.attach('topic:held', () => {}),
+      'DISCONNECTED'
+    );
+    transport.goUnavailable(cause);
+
+    expect(await heldCall).toMatchObject({ cause, delivery: 'not-sent' });
+    expect(await heldAttach).toMatchObject({ cause });
+    expect(reattachErrors).toEqual([
+      {
+        error: expect.objectContaining({ code: 'DISCONNECTED', cause }),
+        context: { retrying: false },
+      },
+    ]);
+    // Nothing is held: a new request fails at once, with no clock advance.
+    expect(await expectWireError(connection.call('later.call', {}), 'DISCONNECTED')).toMatchObject({
+      cause,
+    });
+    await expectWireError(
+      connection.attach('topic:later', () => {}),
+      'DISCONNECTED'
+    );
+    expect(clock.now()).toBe(0);
+
+    // A later start revives the connection.
+    transport.goUp();
+    const revived = connection.call('revived.call', {});
+    transport.replyToCall('revived.call', 'ok');
+    await expect(revived).resolves.toBe('ok');
+    connection.dispose();
+  });
+});
+
 describe('live attach exemption', () => {
   it('holds attach traffic without a deadline and never double-attaches', async () => {
     const clock = createManualClock();
@@ -299,6 +348,7 @@ type ScriptedTransport = WireTransport & {
   goDown(): void;
   goUp(): void;
   failTerminally(error: unknown): void;
+  goUnavailable(cause: unknown): void;
   replyOk(id: string): void;
   replyToCall(path: string, value: unknown): void;
   replyToLatestCall(value: unknown): void;
@@ -310,6 +360,7 @@ function scriptedTransport(options: { reconnectCapable: boolean }): ScriptedTran
   const disconnectListeners = new Set<() => void>();
   const reconnectListeners = new Set<() => void>();
   const terminalListeners = new Set<(error: unknown) => void>();
+  const unavailableListeners = new Set<(cause: unknown) => void>();
   let up = true;
 
   const emit = (message: WireMessage): void => {
@@ -338,6 +389,10 @@ function scriptedTransport(options: { reconnectCapable: boolean }): ScriptedTran
       up = true;
       for (const listener of reconnectListeners) listener();
     },
+    goUnavailable(cause) {
+      up = false;
+      for (const listener of unavailableListeners) listener(cause);
+    },
     failTerminally(error) {
       up = false;
       for (const listener of terminalListeners) listener(error);
@@ -361,6 +416,10 @@ function scriptedTransport(options: { reconnectCapable: boolean }): ScriptedTran
     transport.onReconnect = (cb) => {
       reconnectListeners.add(cb);
       return () => reconnectListeners.delete(cb);
+    };
+    transport.onUnavailable = (cb) => {
+      unavailableListeners.add(cb);
+      return () => unavailableListeners.delete(cb);
     };
     transport.onTerminalFailure = (cb) => {
       terminalListeners.add(cb);

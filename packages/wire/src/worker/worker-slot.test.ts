@@ -233,6 +233,38 @@ describe('WireWorkerHost and WorkerSlot', () => {
     await host.dispose();
   });
 
+  it('rejects requests to a worker whose supervision gave up instead of holding them', async () => {
+    const clock = createManualClock();
+    const spawner = new FakeWorkerProcessSpawner();
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const worker = host.create(apiComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+      supervision: { restart: 'on-failure', schedule: retrySchedules.sequence([]) },
+    });
+
+    const ready = worker.ready();
+    await flush();
+    void startChild(spawner.latest());
+    const client = await ready;
+
+    spawner.latest().emitExit({ code: 1 });
+    // Issued while the worker is down and before supervision decides: held at first.
+    const held = client.ping('held');
+    held.catch(() => {});
+    await waitFor(() => worker.state.kind === 'failed');
+
+    await expect(held).rejects.toMatchObject({ code: 'DISCONNECTED' });
+    await expect(client.ping('later')).rejects.toMatchObject({ code: 'DISCONNECTED' });
+    expect(clock.now()).toBe(0);
+
+    await host.dispose();
+  });
+
   it('fails in-flight calls cleanly when a worker dies and restarts it', async () => {
     const clock = createManualClock();
     const spawner = new FakeWorkerProcessSpawner();
