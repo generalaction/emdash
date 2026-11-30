@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { CheckoutStatusState } from '#runtimes/git/api';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 import { gitPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, ExecError } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
 const execFileAsync = promisify(execFile);
@@ -52,14 +52,12 @@ async function makeCheckout(existingRepo?: string) {
     gitCommonDir: gitDir,
     objectStoreDir: path.join(gitDir, 'objects'),
   } as CheckoutIdentity;
-  const checkout = new GitCheckout({
-    identity,
-    exec: createBoundExec({ file: 'git', cwd: repo }),
-  });
+  const exec = createBoundExec({ file: 'git', cwd: repo });
+  const checkout = new GitCheckout({ identity, exec });
   const cleanup = async () => {
     await rm(repo, { recursive: true, force: true });
   };
-  return { repo, checkout, cleanup };
+  return { repo, checkout, cleanup, exec };
 }
 
 function okStatus(model: CheckoutStatusState): Extract<CheckoutStatusState, { kind: 'ok' }> {
@@ -349,6 +347,87 @@ describe('GitCheckout', () => {
       await cleanup();
     }
   });
+
+  it('preserves quoted paths in conflicted files reported by a failed pull', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+    try {
+      await git('config', 'core.quotepath', 'true');
+      await git('config', 'pull.rebase', 'true');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'base\n', 'utf8');
+      }
+      await git('add', '--', ...quotedPaths);
+      await git('commit', '-m', 'add quoted paths');
+      await git('branch', 'other');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'main\n', 'utf8');
+      }
+      await git('commit', '-a', '-m', 'main edits');
+      await git('checkout', 'other');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'other\n', 'utf8');
+      }
+      await git('commit', '-a', '-m', 'other edits');
+      await git('checkout', 'main');
+      await git('config', 'branch.main.remote', '.');
+      await git('config', 'branch.main.merge', 'refs/heads/other');
+
+      const result = await checkout.pull();
+      expect(result.success).toBe(false);
+      if (result.success) throw new Error('expected pull to conflict');
+      expect(result.error.type).toBe('conflict');
+      if (result.error.type !== 'conflict') throw new Error('expected a conflict error');
+      expect(result.error.conflictedFiles).toHaveLength(quotedPaths.length);
+      expect(result.error.conflictedFiles).toEqual(
+        expect.arrayContaining(quotedPaths.map((filePath) => gitPath(filePath)))
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    { label: 'missing trailing NUL', stdout: 'tracked.txt', expectedFiles: undefined },
+    { label: 'single NUL record', stdout: '\0', expectedFiles: undefined },
+    { label: 'empty stdout', stdout: '', expectedFiles: undefined },
+    {
+      label: 'empty record between valid paths',
+      stdout: 'a.txt\0\0b.txt\0',
+      expectedFiles: [gitPath('a.txt'), gitPath('b.txt')],
+    },
+    {
+      label: 'unparseable path alongside valid path',
+      stdout: '../escape.txt\0a.txt\0',
+      expectedFiles: [gitPath('a.txt')],
+    },
+  ])(
+    'preserves the PullError when conflicted path output has $label',
+    async ({ stdout, expectedFiles }) => {
+      const { checkout, cleanup, exec } = await makeCheckout();
+      try {
+        vi.spyOn(exec, 'exec')
+          .mockRejectedValueOnce(
+            new ExecError(
+              'git',
+              ['pull', '--progress'],
+              1,
+              '',
+              'CONFLICT (content): Merge conflict in a.txt'
+            )
+          )
+          .mockResolvedValueOnce({ stdout, stderr: '' });
+        const result = await checkout.pull();
+        expect(result.success).toBe(false);
+        if (result.success) throw new Error('expected pull to fail');
+        expect(result.error.type).toBe('conflict');
+        if (result.error.type !== 'conflict') throw new Error('expected conflict PullError');
+        expect(result.error.conflictedFiles).toEqual(expectedFiles);
+      } finally {
+        await cleanup();
+      }
+    }
+  );
 
   it('lists merge commit files against only the first parent', async () => {
     const { repo, checkout, cleanup } = await makeCheckout();
