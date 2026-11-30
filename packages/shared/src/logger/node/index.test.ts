@@ -3,6 +3,7 @@ import { getCurrentLogger, log, runWithLogger, setRootLogger } from '../context'
 import { noopLogger } from '../noop';
 import { prepareFields } from '../prepare';
 import { redactAll } from '../redact';
+import { FIELDS_WITHHELD } from '../redact-fields';
 import { createPinoLogger, initProcessLogging } from './index';
 
 describe('initProcessLogging', () => {
@@ -282,5 +283,29 @@ describe('createPinoLogger structural redaction', () => {
       auth: '[REDACTED]',
       credentials: '[REDACTED]',
     });
+  });
+
+  it('retries a failed write as withheld once, and rethrows when the destination is broken', () => {
+    const lines: string[] = [];
+    let failures = 1;
+    const flaky = createPinoLogger({
+      destination: {
+        write(line) {
+          if (failures-- > 0) throw new Error('first write failed');
+          lines.push(line);
+        },
+      },
+    });
+    expect(() => flaky.warn('kept', { a: 1 })).not.toThrow();
+    expect(JSON.parse(lines[0])).toMatchObject({ msg: 'kept', redaction: FIELDS_WITHHELD });
+
+    const broken = createPinoLogger({
+      destination: {
+        write() {
+          throw new Error('EPIPE');
+        },
+      },
+    });
+    expect(() => broken.warn('lost', { a: 1 })).toThrow('EPIPE');
   });
 });

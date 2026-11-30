@@ -71,12 +71,13 @@ function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
     try {
       if (prepared) fn.call(pino, prepared, message);
       else fn.call(pino, message);
-    } catch {
-      // A value pino cannot serialize (a throwing `toJSON`) must not make the log call throw.
+    } catch (error) {
+      // A value pino cannot serialize must not make the log call throw. If the withheld line
+      // fails too, the destination itself is broken: rethrow, as main did.
       try {
         fn.call(pino, { redaction: FIELDS_WITHHELD }, message);
       } catch {
-        // Logging never throws.
+        throw error;
       }
     }
   }
