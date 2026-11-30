@@ -126,6 +126,13 @@ UI-heavy files in one process are enough. Each shard is a separate process with 
 browser connection, and three files stay well below the limit. Six shards were not
 enough: which files share a shard depends on a hash of their paths.
 
+A failed module fetch from the test server has been seen once: one shard ended after a
+few seconds with `Failed to import test file …` caused by `TypeError: Failed to fetch
+dynamically imported module: http://localhost:63315/src/…` in two unrelated files, and
+passed on three re-runs. If it happens, re-run that shard. If it happens again, keep that
+shard's full log, run the re-run with `DEBUG=vite:*` and `VITEST_PW_DEBUG=1` (logs failed
+browser requests), and record whether another Vitest browser run was using port 63315.
+
 ## Focused Validation
 
 - after IPC/RPC changes: rerun the affected Vitest file and confirm the controller is wired in `src/main/rpc.ts`
