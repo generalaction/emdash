@@ -69,3 +69,12 @@ it('does not re-register the quit handler on subsequent calls', async () => {
 
   expect(mocks.appOn).not.toHaveBeenCalled();
 });
+
+it('redacts the error shown in the recovery window', async () => {
+  const token = `ghp_${'b'.repeat(36)}`;
+  await enterSafeMode(new Error(`push failed with token ${token}`));
+
+  expect(mocks.showRecoveryWindow).toHaveBeenLastCalledWith({
+    errorMessage: 'push failed with token [REDACTED_GITHUB_TOKEN]',
+  });
+});

@@ -141,6 +141,16 @@ describe('boot guard', () => {
     );
   });
 
+  it('redacts the recorded failure like the log', () => {
+    const token = `ghp_${'a'.repeat(36)}`;
+    writeBootingMarker(productionConfig);
+    recordBootFailure(productionConfig, new Error(`clone failed with token ${token}`));
+
+    const recorded = observePreviousBoot(productionConfig).lastFailure;
+    expect(recorded).not.toContain(token);
+    expect(recorded).toContain('[REDACTED_GITHUB_TOKEN]');
+  });
+
   it('is disabled in development', () => {
     const developmentConfig = { ...productionConfig, isDev: true };
     writeBootingMarker(developmentConfig);

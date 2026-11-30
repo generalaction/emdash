@@ -2,6 +2,7 @@ import { parseAbsolute } from '@emdash/core/primitives/path/api';
 import type * as HostDependenciesModule from '@emdash/core/services/host-dependencies/node';
 import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
+import { TimeoutError } from '@emdash/shared/scheduling';
 import { deferred } from '@emdash/shared/testing';
 import type * as WireWorkerModule from '@emdash/wire/worker';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -56,6 +57,31 @@ vi.mock('@core/services/pull-requests/node/sync-identity', () => ({
 vi.mock('./worker-paths', () => ({ desktopWorkerPath: (name: string) => `/tmp/${name}.mjs` }));
 
 describe('desktop runtime readiness', () => {
+  it('fails boot-critical runtimes with a worker timeout and leaves nothing rejected unobserved', async () => {
+    const scope = createScope();
+    onTestFinished(() => scope.dispose());
+    const timeout = new TimeoutError(30_000);
+    mocks.ready.mockImplementation((name) =>
+      name === 'conversations' ? Promise.reject(timeout) : Promise.resolve({})
+    );
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    onTestFinished(() => void process.off('unhandledRejection', unhandled));
+
+    const workers = await startDesktopWorkers({
+      scope,
+      getFilesSettings: async () => ({ watcherExclude: [] }),
+    });
+    onTestFinished(() => workers.dispose());
+    // Unhandled rejections are reported after the microtask queue drains.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(unhandled).not.toHaveBeenCalled();
+    // Boot awaits the automations runtime, which depends on conversations.
+    await expect(workers.clients.automations.getRun({} as never)).rejects.toBe(timeout);
+    await expect(workers.runtimeReady()).rejects.toBe(timeout);
+  });
+
   it.each(['fails', 'stalls'] as const)(
     'keeps required runtimes available and recovers after LSP startup %s',
     async (mode) => {

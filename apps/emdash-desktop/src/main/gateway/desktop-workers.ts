@@ -538,6 +538,7 @@ function startDesktopWorkersWithHost(
     tuiAgentsReady,
     workspaceRegistryReady,
   ]).then(() => {});
+  runtimeReady.catch(() => {}); // awaited lazily; callers still see the rejection
 
   let disposePromise: Promise<void> | undefined;
   return {
@@ -591,6 +592,7 @@ function startDesktopWorkersWithHost(
 }
 
 function deferredWorkerStatus(worker: Promise<WorkerStatusSource>): WorkerStatusSource {
+  worker.catch(() => {}); // a startup failure may come before anyone subscribes
   return {
     onStateChanged(cb) {
       let disposed = false;

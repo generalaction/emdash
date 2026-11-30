@@ -1,5 +1,6 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { redactAll } from '@emdash/shared/logger';
 import { app } from 'electron';
 import { writeFileAtomically } from '@main/lib/atomic-file';
 import { log } from '@main/lib/logger';
@@ -70,7 +71,8 @@ export function recordBootFailure(config: AppConfig, error: unknown): void {
   writeBootState({
     booting: false,
     failures: state.failures + 1,
-    lastFailure: error instanceof Error ? error.message : String(error),
+    // Shown in Recovery, which users screenshot into issues: redact like the log.
+    lastFailure: redactAll(error instanceof Error ? error.message : String(error)),
   });
 }
 

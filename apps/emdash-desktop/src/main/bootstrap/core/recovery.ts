@@ -1,3 +1,4 @@
+import { redactAll } from '@emdash/shared/logger';
 import { app, dialog } from 'electron';
 import { initializeFileLogger } from '@main/host/file-logger';
 import { showRecoveryWindow } from '@main/host/recovery/recovery-window';
@@ -18,7 +19,7 @@ let safeModeQuitHandlerRegistered = false;
 
 export async function enterSafeMode(error: unknown): Promise<void> {
   initializeFileLogger();
-  const errorMessage = error instanceof Error ? error.message : String(error);
+  const errorMessage = redactAll(error instanceof Error ? error.message : String(error));
   log.error('Boot failed; entering recovery mode', { error });
   registerSafeModeQuitHandler();
 
