@@ -40,11 +40,31 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-// Waits for a condition, checking once per frame. There is no wall-clock deadline: on a
-// loaded machine xterm and the IntersectionObserver can take arbitrarily long, so only the
-// test timeout bounds it.
-async function waitUntil(check: () => boolean): Promise<void> {
-  while (!check()) await nextFrame();
+// A generous deadline, well under the 15 s test timeout, so a regression fails here with a
+// message naming the condition instead of hanging until the test times out. It bounds how
+// long we wait, not how fast the code must be.
+const WAIT_DEADLINE_MS = 10_000;
+
+// Checks once per frame until `check()` holds or the deadline passes. The frame loop stops
+// on both outcomes, so nothing keeps running on the shared page after the wait settles.
+function waitUntil(what: string, check: () => boolean, lastSeen: () => unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const deadline = performance.now() + WAIT_DEADLINE_MS;
+    const poll = () => {
+      if (check()) {
+        resolve();
+      } else if (performance.now() >= deadline) {
+        reject(
+          new Error(
+            `Timed out after ${WAIT_DEADLINE_MS} ms waiting for ${what}; last saw ${JSON.stringify(lastSeen())}`
+          )
+        );
+      } else {
+        requestAnimationFrame(poll);
+      }
+    };
+    poll();
+  });
 }
 
 // xterm schedules rendering with requestAnimationFrame, and a render can queue one more
@@ -106,9 +126,17 @@ describe('terminal retention', () => {
 
     // Let the terminal reach the parked state and come back, as a tab switch does.
     pty.unmount();
-    await waitUntil(() => renderService(pty)._isPaused);
+    await waitUntil(
+      'the unmounted terminal to pause rendering',
+      () => renderService(pty)._isPaused,
+      () => ({ isPaused: renderService(pty)._isPaused })
+    );
     pty.mount(container);
-    await waitUntil(() => !renderService(pty)._isPaused);
+    await waitUntil(
+      'the remounted terminal to resume rendering',
+      () => !renderService(pty)._isPaused,
+      () => ({ isPaused: renderService(pty)._isPaused })
+    );
     await settleRenderFrames();
 
     expect(buffer.viewportY).toBe(scrolledViewportY);
@@ -127,13 +155,21 @@ describe('terminal retention', () => {
 
     pty.mount(container);
     await writeLines(pty.terminal, 0, 10);
-    await waitUntil(() => renderCount > 0);
+    await waitUntil(
+      'the mounted terminal to render',
+      () => renderCount > 0,
+      () => ({ renderCount })
+    );
     expect(renderCount).toBeGreaterThan(0);
 
     pty.unmount();
     // Wait for the IntersectionObserver to observe the off-screen host and
     // pause the render service.
-    await waitUntil(() => renderService(pty)._isPaused);
+    await waitUntil(
+      'the parked terminal to pause rendering',
+      () => renderService(pty)._isPaused,
+      () => ({ isPaused: renderService(pty)._isPaused })
+    );
     expect(renderService(pty)._isPaused).toBe(true);
 
     renderCount = 0;
@@ -143,7 +179,11 @@ describe('terminal retention', () => {
     expect(renderCount).toBe(0);
 
     pty.mount(container);
-    await waitUntil(() => renderCount > 0);
+    await waitUntil(
+      'the remounted terminal to render again',
+      () => renderCount > 0,
+      () => ({ renderCount, isPaused: renderService(pty)._isPaused })
+    );
     expect(renderCount).toBeGreaterThan(0);
     expect(pty.terminal.buffer.active.getLine(30)?.translateToString(true)).toBe('line-30');
   });
