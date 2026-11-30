@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { err, ok } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
+import { createManualClock } from '@emdash/shared/testing';
 import type parcelWatcher from '@parcel/watcher';
 import { describe, expect, it, vi } from 'vitest';
 import { requireWatchReady, type WatchEvent } from '#services/fs-watch/api';
@@ -11,6 +12,13 @@ import { nativeWatchBackend } from './native-backend';
 import type { ParcelSubscribeFn } from './native-watch';
 import { realpathOrResolve } from './paths';
 import { createWatchService } from './watch-service';
+
+const NATIVE_START_TIMEOUT_MS = 10_000;
+const NATIVE_HANG_MS = 5 * 60_000;
+
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 20; index += 1) await Promise.resolve();
+}
 
 async function eventually<T>(
   read: () => T | undefined,
@@ -417,12 +425,16 @@ describe('createWatchService', () => {
         { kind: 'update', path: path.join(activeRoot, 'still-watched') },
       ]);
 
+      // The cancelled native call still holds the start queue until it returns.
       const next = service.watch(nextRoot, () => {});
-      await expect(next.ready()).resolves.toEqual(ok(undefined));
-      expect(subscribe).toHaveBeenCalledTimes(3);
+      const nextReady = next.ready();
+      await flushMicrotasks();
+      expect(subscribe).toHaveBeenCalledTimes(2);
 
       cancelledSubscription.resolve({ unsubscribe: cancelledUnsubscribe });
       await vi.waitFor(() => expect(cancelledUnsubscribe).toHaveBeenCalledOnce());
+      await expect(nextReady).resolves.toEqual(ok(undefined));
+      expect(subscribe).toHaveBeenCalledTimes(3);
 
       await active.release();
       await next.release();
@@ -434,13 +446,13 @@ describe('createWatchService', () => {
     }
   });
 
-  it('poisons the native backend when a cancelled startup exceeds its watchdog', async () => {
-    vi.useFakeTimers();
+  it('poisons the native backend when a cancelled startup never returns', async () => {
+    const clock = createManualClock();
     const root = await mkdtemp(path.join(tmpdir(), 'emdash-native-watch-cancelled-stuck-'));
     const subscription = deferred<parcelWatcher.AsyncSubscription>();
     const unsubscribe = vi.fn(async () => {});
     const subscribe = vi.fn().mockReturnValueOnce(subscription.promise);
-    const backend = nativeWatchBackend({ subscribe });
+    const backend = nativeWatchBackend({ subscribe, clock });
     const service = createWatchService({ backend });
 
     try {
@@ -450,11 +462,11 @@ describe('createWatchService', () => {
       await handle.release();
       await expect(ready).resolves.toMatchObject({ success: false });
 
-      await vi.advanceTimersByTimeAsync(9_000);
+      await clock.advanceTo(NATIVE_HANG_MS - 1);
       expect(backend.failureSignal.aborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(1_000);
+      await clock.advanceTo(NATIVE_HANG_MS);
       expect(backend.failureSignal.reason).toMatchObject({
-        name: 'NativeWatchStartupTimeoutError',
+        name: 'NativeWatchHungError',
         message: expect.stringContaining(realpathOrResolve(root)),
       });
 
@@ -462,7 +474,6 @@ describe('createWatchService', () => {
       await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
     } finally {
       subscription.resolve({ unsubscribe });
-      vi.useRealTimers();
       await service.dispose();
     }
   });
@@ -511,66 +522,90 @@ describe('createWatchService', () => {
     }
   });
 
-  it('poisons queued native starts when the active startup exceeds its watchdog', async () => {
-    vi.useFakeTimers();
-    const firstRoot = await mkdtemp(path.join(tmpdir(), 'emdash-native-stuck-first-'));
-    const secondRoot = await mkdtemp(path.join(tmpdir(), 'emdash-native-stuck-second-'));
-    const firstSubscription = deferred<parcelWatcher.AsyncSubscription>();
-    const firstUnsubscribe = vi.fn(async () => {});
-    const subscribe = vi.fn().mockReturnValueOnce(firstSubscription.promise);
-    const backend = nativeWatchBackend({ subscribe });
-    const service = createWatchService({
-      backend,
-    });
+  it('fails only a slow root; the next root starts once the slow call returns and stays live', async () => {
+    const clock = createManualClock();
+    const slowRoot = await mkdtemp(path.join(tmpdir(), 'emdash-native-slow-'));
+    const nextRoot = await mkdtemp(path.join(tmpdir(), 'emdash-native-next-'));
+    const slowSubscription = deferred<parcelWatcher.AsyncSubscription>();
+    const slowUnsubscribe = vi.fn(async () => {});
+    const nextUnsubscribe = vi.fn(async () => {});
+    let nextCallback: Parameters<ParcelSubscribeFn>[1] | undefined;
+    const subscribe = vi
+      .fn<ParcelSubscribeFn>()
+      .mockReturnValueOnce(slowSubscription.promise)
+      .mockImplementationOnce((_root, callback) => {
+        nextCallback = callback;
+        return Promise.resolve({ unsubscribe: nextUnsubscribe });
+      });
+    const backend = nativeWatchBackend({ subscribe, clock });
+    const service = createWatchService({ backend });
+    const nextEvents: WatchEvent[] = [];
 
     try {
-      const first = service.watch(firstRoot, () => {});
-      const second = service.watch(secondRoot, () => {});
-      const firstReady = first.ready();
-      let secondSettled = false;
-      const secondReady = second.ready().finally(() => {
-        secondSettled = true;
-      });
-
+      const slow = service.watch(slowRoot, () => {});
+      const slowReady = slow.ready();
       await vi.waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
-      await vi.advanceTimersByTimeAsync(9_000);
-      expect(secondSettled).toBe(false);
+      const next = service.watch(nextRoot, (events) => nextEvents.push(...events));
+      const nextReady = next.ready();
+
+      await clock.advanceTo(NATIVE_START_TIMEOUT_MS - 1);
+      await flushMicrotasks();
+      let slowSettled = false;
+      void slowReady.finally(() => {
+        slowSettled = true;
+      });
+      await flushMicrotasks();
+      expect(slowSettled).toBe(false);
+
+      await clock.advanceTo(NATIVE_START_TIMEOUT_MS);
+      const slowResult = await slowReady;
+      expect(slowResult.success).toBe(false);
+      if (slowResult.success) throw new Error('Expected the slow watch to fail');
+      expect(slowResult.error).toMatchObject({
+        name: 'NativeWatchStartupTimeoutError',
+        message: expect.stringContaining(realpathOrResolve(slowRoot)),
+      });
+      // Only that watch failed: the backend (and so the worker process) is untouched.
+      expect(backend.failureSignal.aborted).toBe(false);
+      // The slow native call has not returned, so the next start waits for it.
+      await flushMicrotasks();
+      expect(subscribe).toHaveBeenCalledOnce();
+
+      slowSubscription.resolve({ unsubscribe: slowUnsubscribe });
+      await expect(nextReady).resolves.toEqual(ok(undefined));
+      expect(subscribe).toHaveBeenCalledTimes(2);
+      expect(subscribe.mock.calls[1]?.[0]).toBe(realpathOrResolve(nextRoot));
+      await vi.waitFor(() => expect(slowUnsubscribe).toHaveBeenCalledOnce());
+
+      const changed = path.join(realpathOrResolve(nextRoot), 'changed.txt');
+      nextCallback?.(null, [{ type: 'create', path: changed }]);
+      expect(nextEvents).toEqual([{ kind: 'create', path: changed }]);
       expect(backend.failureSignal.aborted).toBe(false);
 
-      await vi.advanceTimersByTimeAsync(1_000);
-      const firstResult = await firstReady;
-      expect(firstResult.success).toBe(false);
-      if (firstResult.success) throw new Error('Expected watch startup to fail');
-      expect(firstResult.error).toMatchObject({
-        name: 'NativeWatchStartupTimeoutError',
-        message: expect.stringContaining(realpathOrResolve(firstRoot)),
-      });
-      expect(secondSettled).toBe(true);
-      await expect(secondReady).resolves.toEqual(err(firstResult.error));
-      expect(backend.failureSignal.aborted).toBe(true);
-      expect(backend.failureSignal.reason).toBe(firstResult.error);
-      expect(subscribe).toHaveBeenCalledOnce();
+      // A later watch of the slow root makes a fresh attempt.
+      const retried = vi.fn<ParcelSubscribeFn>().mockResolvedValue({ unsubscribe: vi.fn() });
+      subscribe.mockImplementationOnce(retried);
+      const again = service.watch(slowRoot, () => {});
+      await expect(again.ready()).resolves.toEqual(ok(undefined));
+      expect(retried).toHaveBeenCalledOnce();
 
-      expect(() => service.watch(secondRoot, () => {})).toThrow(firstResult.error);
-      expect(subscribe).toHaveBeenCalledOnce();
-
-      firstSubscription.resolve({ unsubscribe: firstUnsubscribe });
-      await vi.waitFor(() => expect(firstUnsubscribe).toHaveBeenCalledOnce());
-      await first.release();
-      await second.release();
+      await slow.release();
+      await next.release();
+      await again.release();
+      expect(nextUnsubscribe).toHaveBeenCalledOnce();
     } finally {
-      firstSubscription.resolve({ unsubscribe: firstUnsubscribe });
-      vi.useRealTimers();
+      slowSubscription.resolve({ unsubscribe: slowUnsubscribe });
       await service.dispose();
     }
   });
 
-  it('applies the native startup watchdog to replacement subscriptions', async () => {
-    vi.useFakeTimers();
-    const root = await mkdtemp(path.join(tmpdir(), 'emdash-native-stuck-replacement-'));
+  it('fails a replacement subscription that misses the start timeout without poisoning', async () => {
+    const clock = createManualClock();
+    const root = await mkdtemp(path.join(tmpdir(), 'emdash-native-slow-replacement-'));
     const replacement = deferred<parcelWatcher.AsyncSubscription>();
     const firstUnsubscribe = vi.fn(async () => {});
     const replacementUnsubscribe = vi.fn(async () => {});
+    const onError = vi.fn();
     let firstCallback: Parameters<ParcelSubscribeFn>[1] | undefined;
     const subscribe = vi
       .fn<ParcelSubscribeFn>()
@@ -578,37 +613,36 @@ describe('createWatchService', () => {
         firstCallback = callback;
         return Promise.resolve({ unsubscribe: firstUnsubscribe });
       })
-      .mockReturnValueOnce(replacement.promise);
-    const backend = nativeWatchBackend({ subscribe });
-    const service = createWatchService({
-      backend,
-    });
+      .mockReturnValueOnce(replacement.promise)
+      .mockResolvedValue({ unsubscribe: vi.fn(async () => {}) });
+    const backend = nativeWatchBackend({ subscribe, clock, onError });
+    const service = createWatchService({ backend });
 
     try {
       const handle = service.watch(root, () => {});
       await expect(handle.ready()).resolves.toEqual(ok(undefined));
 
       firstCallback?.(new Error('native watcher failed'), []);
-      await vi.advanceTimersByTimeAsync(250);
       await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2));
       expect(firstUnsubscribe).toHaveBeenCalledOnce();
 
-      await vi.advanceTimersByTimeAsync(9_000);
+      await clock.advanceTo(NATIVE_START_TIMEOUT_MS);
+      await vi.waitFor(() =>
+        expect(onError).toHaveBeenCalledWith(
+          `resubscribe ${realpathOrResolve(root)}`,
+          expect.objectContaining({ name: 'NativeWatchStartupTimeoutError' })
+        )
+      );
       expect(backend.failureSignal.aborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(backend.failureSignal.aborted).toBe(true);
-      const failure = backend.failureSignal.reason;
-      expect(failure).toMatchObject({ name: 'NativeWatchStartupTimeoutError' });
 
-      expect(() => service.watch(root, () => {})).toThrow(failure);
-      expect(subscribe).toHaveBeenCalledTimes(2);
-
+      // The retry waits for the slow call to return, then succeeds.
       replacement.resolve({ unsubscribe: replacementUnsubscribe });
       await vi.waitFor(() => expect(replacementUnsubscribe).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(3));
+      expect(backend.failureSignal.aborted).toBe(false);
       await handle.release();
     } finally {
       replacement.resolve({ unsubscribe: replacementUnsubscribe });
-      vi.useRealTimers();
       await service.dispose();
     }
   });
