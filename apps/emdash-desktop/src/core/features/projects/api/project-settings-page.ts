@@ -159,7 +159,7 @@ export type ProjectSettingsPage = {
 export type ProjectSettingsError =
   | UpdateProjectSettingsError
   | ProjectAttachmentError
-  | { type: 'workspace-not-found'; workspaceId: string | null };
+  | { type: 'workspace-not-found'; workspaceId: string };
 
 export type MigrateProjectConfigResult = {
   page: ProjectSettingsPage;

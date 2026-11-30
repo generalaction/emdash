@@ -512,7 +512,9 @@ describe('WorkspaceRegistryBackfillService', () => {
     expect(
       fixture.db.select().from(kv).where(like(kv.key, 'workspace-registry-backfill%')).all()
     ).toEqual([]);
+    await expect(service.isComplete(LOCAL_HOST_REF)).resolves.toBe(false);
     await expect(run()).resolves.toEqual({ status: 'complete' });
+    await expect(service.isComplete(LOCAL_HOST_REF)).resolves.toBe(true);
     expect(createWorkspaceRegistry(fixture.db).getLive('b')).toBeUndefined();
     expect(hostByPath.size).toBe(1);
   });
