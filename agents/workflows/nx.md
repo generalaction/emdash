@@ -159,7 +159,9 @@ nx reset              # clears the per-user cache and workspace metadata
 The `.nx/` directory is gitignored and holds workspace-local metadata.
 
 The desktop build also hashes the six `VITE_*` environment variables it embeds
-and includes the gitignored `apps/emdash-desktop/.env.production` file when present.
+and includes the gitignored `apps/emdash-desktop/` env files loaded by
+`electron-vite build` (`.env`, `.env.local`, `.env.production`, and
+`.env.production.local`) when present.
 
 ## CI Integration
 

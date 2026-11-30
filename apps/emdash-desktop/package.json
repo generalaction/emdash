@@ -156,7 +156,19 @@
           "production",
           "^production",
           {
+            "fileset": "{projectRoot}/.env",
+            "includeIgnored": true
+          },
+          {
+            "fileset": "{projectRoot}/.env.local",
+            "includeIgnored": true
+          },
+          {
             "fileset": "{projectRoot}/.env.production",
+            "includeIgnored": true
+          },
+          {
+            "fileset": "{projectRoot}/.env.production.local",
             "includeIgnored": true
           },
           {

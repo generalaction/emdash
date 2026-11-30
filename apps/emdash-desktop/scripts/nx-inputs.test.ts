@@ -76,7 +76,7 @@ describe('Nx dependency inputs', () => {
     }
   });
 
-  it('hashes the desktop build environment inputs and ignored .env.production file', async () => {
+  it('hashes the desktop build environment inputs and ignored Vite env files', async () => {
     const { environment } = await inputsFor('@emdash/emdash-desktop', 'build');
     for (const variable of [
       'VITE_POSTHOG_KEY',
@@ -91,10 +91,12 @@ describe('Nx dependency inputs', () => {
 
     const graph = await getProjectGraph();
     const buildInputs = graph.nodes['@emdash/emdash-desktop']?.data.targets?.build?.inputs ?? [];
-    expect(buildInputs).toContainEqual({
-      fileset: '{projectRoot}/.env.production',
-      includeIgnored: true,
-    });
+    for (const envFile of ['.env', '.env.local', '.env.production', '.env.production.local']) {
+      expect(buildInputs, envFile).toContainEqual({
+        fileset: `{projectRoot}/${envFile}`,
+        includeIgnored: true,
+      });
+    }
   });
 
   it('hashes lint and format configuration only for targets that use it', async () => {
