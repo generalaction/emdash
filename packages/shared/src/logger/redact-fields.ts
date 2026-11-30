@@ -23,14 +23,16 @@ type Visit = {
   arrayElement?: boolean;
 };
 
-/** Defines rather than assigns, so a key such as `__proto__` stays an ordinary field. */
+/** Defines `__proto__` rather than assigning it, so it stays an ordinary field. */
 function setField(target: Fields, key: string, value: unknown): void {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
+  if (key !== '__proto__') target[key] = value;
+  else
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
 }
 
 function isAncestor(value: object, ancestors: Ancestors): boolean {
