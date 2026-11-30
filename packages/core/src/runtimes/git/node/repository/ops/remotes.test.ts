@@ -26,6 +26,16 @@ function createRemoteExec(stdout: string): BoundExec {
 }
 
 describe('computeRemotesState', () => {
+  it('retains local remotes whose path contains spaces', async () => {
+    const exec = createRemoteExec(
+      ['upstream\t/Users/me/my project (fetch)', 'upstream\t/Users/me/my project (push)'].join('\n')
+    );
+
+    await expect(computeRemotesState(exec)).resolves.toEqual({
+      remotes: [{ name: 'upstream', url: '/Users/me/my project' }],
+    });
+  });
+
   it('retains fetch remotes with partial-clone annotations', async () => {
     const exec = createRemoteExec(
       [

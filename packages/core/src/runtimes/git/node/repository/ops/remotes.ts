@@ -1,18 +1,31 @@
 import type { GitRemote, GitRemotesState } from '#runtimes/git/api';
 import type { BoundExec } from '#services/exec/api';
 
+function parseRemoteVerboseLine(
+  line: string
+): { name: string; url: string; kind: 'fetch' | 'push' } | null {
+  const suffix = line.match(/\s+\((fetch|push)\)(?:\s+\[[^\]]+\])?$/);
+  if (!suffix) return null;
+  const head = line.slice(0, suffix.index).trim();
+  const delimiter = head.search(/\s/);
+  if (delimiter === -1) return null;
+  const name = head.slice(0, delimiter);
+  const url = head.slice(delimiter).trim();
+  if (!name || !url) return null;
+  return { name, url, kind: suffix[1] as 'fetch' | 'push' };
+}
+
 export async function computeRemotesState(exec: BoundExec): Promise<GitRemotesState> {
   const { stdout } = await exec.exec(['remote', '-v']);
   const seen = new Set<string>();
   const remotes: GitRemote[] = [];
 
   for (const line of stdout.trim().split('\n').filter(Boolean)) {
-    const match = /^(\S+)\s+(\S+)\s+\((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
-    if (!match || match[3] !== 'fetch') continue;
-    const name = match[1]!;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    remotes.push({ name, url: match[2]! });
+    const parsed = parseRemoteVerboseLine(line);
+    if (!parsed || parsed.kind !== 'fetch') continue;
+    if (seen.has(parsed.name)) continue;
+    seen.add(parsed.name);
+    remotes.push({ name: parsed.name, url: parsed.url });
   }
 
   return { remotes };
