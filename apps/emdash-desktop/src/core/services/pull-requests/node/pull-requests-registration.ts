@@ -1,12 +1,14 @@
+import type { HostRef } from '@emdash/core/primitives/host/api';
 import {
   normalizeRepositoryHost,
   parseRepositoryRef,
 } from '@emdash/core/primitives/repository/api';
 import type { PullRequestAuthError } from '@emdash/plugins/pull-requests/schemas';
 import { err, ok, type Result } from '@emdash/shared';
-import { KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
+import { createScope, KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
 import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
+import { observe, peek, type Readable } from '@emdash/wire/state';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
 import type { PullRequestSyncIdentity } from './sync-identity';
 
@@ -91,6 +93,45 @@ export async function projectMayUseProvider(
     // A stale Host or account inventory should not drop an account refresh.
     return true;
   }
+}
+
+export type ProjectHostReadinessDeps = {
+  requireAttached(projectId: string): Result<{ host: HostRef }, { type: string; host?: HostRef }>;
+  hostAvailabilityState(host: HostRef): Readable<{ kind: string }>;
+};
+
+/**
+ * Resolves Host readiness for a remote project even when `requireAttached`
+ * currently fails with `host-unavailable`, so account refreshes defer while
+ * the Host is offline instead of running and unregistering the repository.
+ */
+export function projectHostReadiness(
+  deps: ProjectHostReadinessDeps,
+  projectId: string
+): ProjectHostReadiness | undefined {
+  const attached = deps.requireAttached(projectId);
+  const host = attached.success
+    ? attached.data.host
+    : attached.error.type === 'host-unavailable'
+      ? attached.error.host
+      : undefined;
+  if (!host || host.type !== 'remote') return undefined;
+  const availability = deps.hostAvailabilityState(host);
+  return {
+    key: host.id,
+    ready: () => peek(availability).kind === 'ready',
+    onReady: (handler) => {
+      const scope = createScope({ label: 'pull-requests-host-ready' });
+      observe(
+        availability,
+        (snapshot) => {
+          if (snapshot.value?.kind === 'ready') handler();
+        },
+        { scope }
+      );
+      return () => void scope.dispose();
+    },
+  };
 }
 
 /** Upper bound of the random delay before deferred refreshes resume after a Host returns. */

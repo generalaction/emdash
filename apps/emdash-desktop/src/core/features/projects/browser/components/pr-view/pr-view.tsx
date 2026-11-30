@@ -21,6 +21,7 @@ import { getGitRepositoryStore } from '@core/features/source-control/api/browser
 import { useSearchFocusHotkeys } from '@core/primitives/keybindings/browser';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
 import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
+import { pullRequestErrorMessage } from '@root/src/core/services/pull-requests/api';
 import {
   usePullRequestsStore,
   type PullRequestListView,
@@ -215,6 +216,7 @@ export const PullRequestView = observer(function PullRequestView() {
       : null;
 
   const [isRefreshingEmptyState, setIsRefreshingEmptyState] = useState(false);
+  const [emptyStateRefreshError, setEmptyStateRefreshError] = useState<string | null>(null);
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
@@ -222,6 +224,9 @@ export const PullRequestView = observer(function PullRequestView() {
       isMountedRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    setEmptyStateRefreshError(null);
+  }, [projectId]);
 
   if (!repositoryUrl) {
     const routeError =
@@ -234,9 +239,19 @@ export const PullRequestView = observer(function PullRequestView() {
     const handleEmptyStateRefresh = () => {
       if (!repositoryStore || isRefreshingEmptyState) return;
       setIsRefreshingEmptyState(true);
+      setEmptyStateRefreshError(null);
       void repositoryStore
         .refreshPullRequests()
-        .catch(() => {})
+        .then((result) => {
+          if (isMountedRef.current && result && !result.success) {
+            setEmptyStateRefreshError(pullRequestErrorMessage(result.error));
+          }
+        })
+        .catch((error: unknown) => {
+          if (isMountedRef.current) {
+            setEmptyStateRefreshError(error instanceof Error ? error.message : String(error));
+          }
+        })
         .finally(() => {
           if (isMountedRef.current) setIsRefreshingEmptyState(false);
         });
@@ -248,6 +263,11 @@ export const PullRequestView = observer(function PullRequestView() {
             ? providerRepositoryErrorMessage(routeError)
             : 'Pull requests are unavailable for this remote. You can change the remote in Project Settings.'}
         </p>
+        {emptyStateRefreshError && (
+          <p role="alert" className="text-destructive text-center text-sm">
+            {emptyStateRefreshError}
+          </p>
+        )}
         {repositoryStore && repositoryInfo && (
           <Button
             variant="secondary"
