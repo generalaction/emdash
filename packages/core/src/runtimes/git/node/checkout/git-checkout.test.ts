@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { CheckoutStatusState } from '#runtimes/git/api';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
@@ -52,14 +52,12 @@ async function makeCheckout(existingRepo?: string) {
     gitCommonDir: gitDir,
     objectStoreDir: path.join(gitDir, 'objects'),
   } as CheckoutIdentity;
-  const checkout = new GitCheckout({
-    identity,
-    exec: createBoundExec({ file: 'git', cwd: repo }),
-  });
+  const exec = createBoundExec({ file: 'git', cwd: repo });
+  const checkout = new GitCheckout({ identity, exec });
   const cleanup = async () => {
     await rm(repo, { recursive: true, force: true });
   };
-  return { repo, checkout, cleanup };
+  return { repo, checkout, cleanup, exec };
 }
 
 function okStatus(model: CheckoutStatusState): Extract<CheckoutStatusState, { kind: 'ok' }> {
@@ -384,6 +382,18 @@ describe('GitCheckout', () => {
       expect(result.error.conflictedFiles).toEqual(
         expect.arrayContaining(quotedPaths.map((filePath) => gitPath(filePath)))
       );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects a conflict list that is missing its final NUL', async () => {
+    const { checkout, cleanup, exec } = await makeCheckout();
+    try {
+      vi.spyOn(exec, 'exec')
+        .mockRejectedValueOnce(new Error('pull failed'))
+        .mockResolvedValueOnce({ stdout: 'tracked.txt', stderr: '' });
+      await expect(checkout.pull()).rejects.toThrow('unterminated conflicted path');
     } finally {
       await cleanup();
     }

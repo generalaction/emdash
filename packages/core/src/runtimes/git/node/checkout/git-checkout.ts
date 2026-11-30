@@ -298,11 +298,14 @@ export class GitCheckout {
 
   private async getConflictedPaths(): Promise<PortableRelativePath[] | undefined> {
     const { stdout } = await this.exec.exec(['diff', '--name-only', '-z', '--diff-filter=U']);
-    const paths = stdout
+    if (!stdout) return undefined;
+    if (!stdout.endsWith('\0')) {
+      throw new Error('Git returned an unterminated conflicted path');
+    }
+    return stdout
+      .slice(0, -1)
       .split('\0')
-      .filter(Boolean)
       .map((filePath) => this.toRelativePath(filePath));
-    return paths.length > 0 ? paths : undefined;
   }
 
   private async getIndexedPaths(paths: string[]): Promise<string[]> {
