@@ -226,6 +226,7 @@ export class ProjectSettingsStore {
   }
 
   private applyPage(page: ProjectSettingsPage): void {
+    runInAction(() => (this._loadError = null));
     if (page.host.kind === 'never-observed' && this._hostSettings.kind === 'observed') return;
     runInAction(() => {
       this._hostSettings = page.host;

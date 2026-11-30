@@ -228,6 +228,22 @@ describe('ProjectSettingsStore load errors', () => {
     store.dispose();
   });
 
+  it('clears a typed load error when a save returns a page', async () => {
+    const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+    getProjectSettingsPage.mockResolvedValueOnce({
+      success: false as const,
+      error: { type: 'workspace-not-found' as const, workspaceId: 'repo-1' },
+    });
+    const store = new ProjectSettingsStore('project-1', access.host);
+
+    await store.load();
+    expect(store.loadError).not.toBeNull();
+    await store.save({});
+
+    expect(store.loadError).toBeNull();
+    store.dispose();
+  });
+
   it('leaves no typed load error when the request itself fails', async () => {
     const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
     getProjectSettingsPage
@@ -268,6 +284,10 @@ function createProjectsWire() {
     attachments: attachmentsProvider,
     creation: creationProvider,
     getProjectSettingsPage,
+    updateProjectSettings: async () => ({
+      success: true as const,
+      data: settingsPage('saved setup'),
+    }),
     recoverAttachment: async () => ({ success: true as const, data: undefined }),
     create: {
       run: async () => ({

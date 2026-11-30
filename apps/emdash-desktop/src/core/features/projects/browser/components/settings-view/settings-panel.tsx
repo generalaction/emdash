@@ -45,7 +45,8 @@ export const SettingsPanel = observer(function SettingsPanel() {
           <p className="text-sm text-foreground-muted">
             Emdash can’t find this project’s record in the workspace registry, so its settings can’t
             be loaded. To restore the project, remove it and add its folder again. Its tasks,
-            conversations and project settings are not kept; worktree folders stay on disk.
+            conversations and project settings are not kept. The project folder stays on disk, but
+            worktrees Emdash created for it may be deleted along with uncommitted changes.
           </p>
           <p className="font-mono text-xs break-all text-foreground-muted">
             {context.project.path}

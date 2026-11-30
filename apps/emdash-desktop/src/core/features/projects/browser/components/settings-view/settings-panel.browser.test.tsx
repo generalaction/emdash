@@ -109,7 +109,8 @@ describe('SettingsPanel error and missing-workspace recovery', () => {
 
     expect(host.textContent).toContain('Project workspace record is missing');
     expect(host.textContent).toContain('remove it and add its folder again');
-    expect(host.textContent).toContain('worktree folders stay on disk');
+    expect(host.textContent).toContain('The project folder stays on disk');
+    expect(host.textContent).toContain('may be deleted along with uncommitted changes');
     expect(host.textContent).toContain('/projects/alpha');
     expect(findButton('Remove project')).toBeDefined();
     expect(findButton('Retry')).toBeUndefined();
