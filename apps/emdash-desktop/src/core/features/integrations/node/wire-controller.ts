@@ -20,6 +20,8 @@ export function createIntegrationsWireController(): Controller {
     cancelDeviceFlow: ({ flowId }) => integrationOperations.cancelDeviceFlow(flowId),
     disconnect: ({ integrationId, accountId }) =>
       integrationOperations.disconnect(integrationId, accountId),
+    clearStoredConnection: ({ integrationId }) =>
+      integrationOperations.clearStoredConnection(integrationId),
     setDefaultAccount: ({ integrationId, accountId }) =>
       integrationOperations.setDefaultAccount(integrationId, accountId),
     events: integrationsEvents,

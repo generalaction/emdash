@@ -3,23 +3,39 @@ import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import { log } from '@emdash/shared/logger';
 import type { ProviderAccountsByProvider } from '@core/primitives/provider-accounts/api';
 import { getProviderAccountService } from '@core/services/provider-accounts/node/provider-account-service';
-import type { IntegrationConnectOptions } from '../api/contract';
+import type { IntegrationAccountInventory, IntegrationConnectOptions } from '../api/contract';
+import { integrationsEvents } from './event-host';
+import { getIntegrationAccountStore } from './integration-account-store-instance';
 import { getIntegrationConnectionService } from './integration-connection-service';
 import { getIntegrationDeviceFlowService } from './integration-device-flow-service';
 import { buildIntegrationProviderDescriptors } from './integration-payload-builder';
+import { MalformedLegacyConnectionError } from './migrations/legacy-integration-accounts';
 
 export const integrationOperations = {
   listProviders: async () => buildIntegrationProviderDescriptors(),
 
-  listAccounts: async (): Promise<ProviderAccountsByProvider> => {
+  listAccounts: async (): Promise<IntegrationAccountInventory> => {
     const service = getProviderAccountService();
-    const entries = await Promise.all(
-      integrationPluginRegistry.getAll().map(async (plugin) => {
-        const integrationId = plugin.metadata.id;
-        return [integrationId, await service.listAccounts(integrationId)] as const;
-      })
+    const providerIds = integrationPluginRegistry.getAll().map((plugin) => plugin.metadata.id);
+    const results = await Promise.allSettled(
+      providerIds.map(async (id) => service.listAccounts(id))
     );
-    return Object.fromEntries(entries.filter(([, accounts]) => accounts.length > 0));
+    const accounts: ProviderAccountsByProvider = {};
+    const errors: IntegrationAccountInventory['errors'] = {};
+    for (const [index, result] of results.entries()) {
+      const integrationId = providerIds[index]!;
+      if (result.status === 'fulfilled') {
+        if (result.value.length > 0) accounts[integrationId] = result.value;
+      } else {
+        const error =
+          result.reason instanceof MalformedLegacyConnectionError
+            ? 'malformed-stored-connection'
+            : 'unavailable';
+        log.warn('Failed to list integration accounts', { integrationId, reason: error });
+        errors[integrationId] = error;
+      }
+    }
+    return { accounts, errors };
   },
 
   connect: async (
@@ -52,6 +68,19 @@ export const integrationOperations = {
     } catch (error) {
       log.error('Failed to remove integration account', { integrationId, accountId, error });
       return { success: false, error: 'Unable to remove credentials from secure storage.' };
+    }
+  },
+
+  clearStoredConnection: async (integrationId: string) => {
+    try {
+      const removed = await getIntegrationAccountStore().clearBroken(integrationId);
+      if (removed) {
+        integrationsEvents.emit(undefined, { type: 'accounts-changed', providerId: integrationId });
+      }
+      return { success: true };
+    } catch (error) {
+      log.error('Failed to clear stored integration connection', { integrationId, error });
+      return { success: false, error: 'Unable to remove stored connection data.' };
     }
   },
 

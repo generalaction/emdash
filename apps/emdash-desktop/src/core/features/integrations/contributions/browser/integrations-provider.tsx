@@ -4,9 +4,10 @@ import { getIntegrationsClient } from '@core/features/integrations/api/browser/c
 import {
   invalidateProviderAccountState,
   ISSUE_CONNECTION_STATUS_QUERY_KEY,
-  useAccounts,
+  useAccountInventory,
 } from '@core/features/integrations/api/browser/use-provider-accounts';
 import type {
+  IntegrationAccountInventory,
   IntegrationConnectOptions,
   IntegrationProviderDescriptor,
 } from '@core/features/integrations/api/contract';
@@ -29,6 +30,8 @@ type IntegrationsContextValue = {
   connectionStatus: ConnectionStatusByIntegration;
   /** Connected accounts per integration, including GitHub. */
   integrationAccounts: ProviderAccountsByProvider;
+  /** Per-provider account load failures isolated from healthy providers. */
+  accountErrors: IntegrationAccountInventory['errors'];
   isLoadingAccounts: boolean;
   accountsError: Error | null;
   isCheckingConnections: boolean;
@@ -42,6 +45,8 @@ type IntegrationsContextValue = {
     integrationId: string,
     accountId: string
   ) => Promise<ConnectionMutationResult>;
+  /** Remove broken stored legacy connection data for a provider that failed to load. */
+  clearStoredConnection: (integrationId: string) => Promise<ConnectionMutationResult>;
   setDefaultIntegrationAccount: (
     integrationId: string,
     accountId: string
@@ -89,10 +94,15 @@ export function IntegrationsProvider({ children }: { children: React.ReactNode }
   });
 
   const {
-    data: integrationAccounts = {},
+    data: accountInventory,
     isPending: isLoadingAccounts,
     error: accountsError,
-  } = useAccounts();
+  } = useAccountInventory();
+  const integrationAccounts = useMemo(
+    () => accountInventory?.accounts ?? {},
+    [accountInventory?.accounts]
+  );
+  const accountErrors = useMemo(() => accountInventory?.errors ?? {}, [accountInventory?.errors]);
 
   const invalidateStatuses = useCallback(
     () => invalidateProviderAccountState(queryClient),
@@ -165,6 +175,17 @@ export function IntegrationsProvider({ children }: { children: React.ReactNode }
     [runConnectionMutation]
   );
 
+  const clearStoredConnection = useCallback(
+    async (integrationId: string) =>
+      runConnectionMutation(
+        integrationId,
+        () =>
+          getIntegrationsClient().then((client) => client.clearStoredConnection({ integrationId })),
+        'Failed to remove stored connection.'
+      ),
+    [runConnectionMutation]
+  );
+
   const setDefaultIntegrationAccount = useCallback(
     async (integrationId: string, accountId: string) =>
       runConnectionMutation(
@@ -205,11 +226,13 @@ export function IntegrationsProvider({ children }: { children: React.ReactNode }
         integrationById,
         connectionStatus,
         integrationAccounts,
+        accountErrors,
         isLoadingAccounts,
         accountsError,
         isCheckingConnections,
         connectIntegration,
         disconnectIntegration,
+        clearStoredConnection,
         setDefaultIntegrationAccount,
         isIntegrationMutating,
       }}

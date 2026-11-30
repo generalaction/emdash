@@ -15,7 +15,10 @@ import {
   ISSUE_CONNECTION_STATUS_QUERY_KEY,
   invalidateProviderAccountState,
 } from '@core/features/integrations/api/browser/use-provider-accounts';
-import { integrationsContract } from '@core/features/integrations/api/contract';
+import {
+  integrationsContract,
+  type IntegrationAccountInventory,
+} from '@core/features/integrations/api/contract';
 import {
   IntegrationsProvider,
   INTEGRATION_PROVIDERS_QUERY_KEY,
@@ -29,7 +32,6 @@ import {
 import { TaskConfigPanel } from '@core/features/tasks/contributions/browser/task-config/task-config-panel';
 import type { ConnectionStatusMap, IssueContextResult } from '@core/primitives/issue-providers/api';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
-import type { ProviderAccountsByProvider } from '@core/primitives/provider-accounts/api';
 import { ThemeProvider } from '@core/primitives/theme/browser';
 import { resetWireConnection, seedWireConnection } from '@core/primitives/wire/browser/connection';
 import { useLinkedIssueContext } from '../issue-context/use-linked-issue-context';
@@ -61,7 +63,7 @@ let container: HTMLDivElement;
 let queryClient: QueryClient;
 let handle: { dispose: () => Promise<void> };
 let responses: Deferred<IssueContextResult>[];
-let accountInventory: Deferred<ProviderAccountsByProvider> | undefined;
+let accountInventory: Deferred<IntegrationAccountInventory> | undefined;
 let requests: unknown[];
 let launched: ReturnType<typeof buildInitialConversation>;
 let currentState: InitialConversationState;
@@ -182,7 +184,10 @@ beforeEach(() => {
     },
   ]);
   queryClient.setQueryData(PROVIDER_ACCOUNTS_QUERY_KEY, {
-    youtrack: [{ accountId: ticket.accountId, isDefault: true, displayName: 'Ada' }],
+    accounts: {
+      youtrack: [{ accountId: ticket.accountId, isDefault: true, displayName: 'Ada' }],
+    },
+    errors: {},
   });
   queryClient.setQueryData(ISSUE_CONNECTION_STATUS_QUERY_KEY, {
     youtrack: { connected: true, capabilities },
@@ -248,7 +253,8 @@ beforeEach(() => {
         },
       },
       integrations: {
-        listAccounts: async () => (accountInventory ? accountInventory.promise : {}),
+        listAccounts: async () =>
+          accountInventory ? accountInventory.promise : { accounts: {}, errors: {} },
       },
     },
     { validate: 'full' }
@@ -420,7 +426,7 @@ describe('ticket selection to initial agent context', () => {
           { updatedAt: Date.now() - 60_001 }
         );
       }
-      accountInventory = deferred<ProviderAccountsByProvider>();
+      accountInventory = deferred<IntegrationAccountInventory>();
       const refreshed = invalidateProviderAccountState(queryClient);
       await expect.poll(() => requests.length).toBe(2);
       await expect.element(page.getByRole('button', { name: 'Create task' })).toBeDisabled();
@@ -428,7 +434,7 @@ describe('ticket selection to initial agent context', () => {
         success: false,
         error: { type: 'auth_required', message: 'The captured account was removed.' },
       });
-      accountInventory.resolve({});
+      accountInventory.resolve({ accounts: {}, errors: {} });
       await refreshed;
       await expect
         .element(page.getByRole('alert'))

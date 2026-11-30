@@ -4,6 +4,7 @@ import {
   type QueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
+import type { IntegrationAccountInventory } from '@core/features/integrations/api/contract';
 import type {
   ProviderAccountSummary,
   ProviderAccountsByProvider,
@@ -16,11 +17,15 @@ export const ISSUE_CONNECTION_STATUS_QUERY_KEY = ['issues:connection-status'] as
 export function providerAccountsQueryOptions() {
   return queryOptions({
     queryKey: PROVIDER_ACCOUNTS_QUERY_KEY,
-    queryFn: async (): Promise<ProviderAccountsByProvider> =>
+    queryFn: async (): Promise<IntegrationAccountInventory> =>
       (await getIntegrationsClient()).listAccounts(undefined),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
+}
+
+export function useAccountInventory(): UseQueryResult<IntegrationAccountInventory> {
+  return useQuery(providerAccountsQueryOptions());
 }
 
 /** Every provider selection observes the same inventory and invalidation lifecycle. */
@@ -37,8 +42,9 @@ export function useAccounts(
   return useQuery({
     ...providerAccountsQueryOptions(),
     select: (inventory) => {
-      if (providerId === undefined) return inventory;
-      const accounts = inventory[providerId] ?? [];
+      const accountsByProvider = inventory.accounts;
+      if (providerId === undefined) return accountsByProvider;
+      const accounts = accountsByProvider[providerId] ?? [];
       return accepts ? accounts.filter(accepts) : accounts;
     },
   });
