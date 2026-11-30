@@ -44,6 +44,8 @@ import { initialState, reduce, type ParserState, type ReducerDeps } from './redu
 export interface AcpTranscriptParserDeps {
   conversationId: string;
   enrich?: EnrichHook;
+  /** The ACP session this transcript belongs to; see `ReducerDeps.sessionId`. */
+  sessionId?: string;
 }
 
 export type ReplayResult = {

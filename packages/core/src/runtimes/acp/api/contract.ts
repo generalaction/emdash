@@ -9,6 +9,7 @@ import {
 } from '#runtimes/acp/api/models/config';
 import { planStateSchema } from '#runtimes/acp/api/models/plan';
 import { sessionStateSchema, sessionSummarySchema } from '#runtimes/acp/api/models/session';
+import { transcriptSubagentSchema } from '#runtimes/acp/api/models/turns/subagents';
 import {
   acpCancelTurnErrorSchema,
   acpChangeQueuePromptOrderErrorSchema,
@@ -47,6 +48,7 @@ const startSessionResultSchema = z.object({
   sessionId: z.string(),
 });
 const sessionKeySchema = z.object({ conversationId: z.string() });
+const subagentKeySchema = z.object({ conversationId: z.string(), sessionId: z.string() });
 const terminalOutputKeySchema = z.object({ terminalId: z.string() });
 
 export const acpApiContract = defineContract({
@@ -131,6 +133,20 @@ export const acpApiContract = defineContract({
       agents: liveState({ data: z.array(agentStateSchema) }),
       terminals: liveState({ data: z.array(terminalStateSchema) }),
       mcpServers: liveState({ data: z.array(sessionMcpServerSchema) }),
+    },
+  }),
+  /**
+   * A subagent (ACP child session `sessionId`) of a conversation, as a read-only session:
+   * its live transcript position and whether it is working, its own config (model, thinking),
+   * and its row in the transcript that announced it (title, run state, start and end).
+   * Its committed turns come from `loadHistory` with `subagentSessionId`.
+   */
+  subagent: liveModel({
+    key: subagentKeySchema,
+    states: {
+      state: liveState({ data: sessionStateSchema }),
+      config: liveState({ data: sessionConfigStateSchema }),
+      info: liveState({ data: transcriptSubagentSchema.nullable() }),
     },
   }),
   terminalOutput: liveLog({ key: terminalOutputKeySchema }),

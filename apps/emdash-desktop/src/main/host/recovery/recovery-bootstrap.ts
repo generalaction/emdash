@@ -5,6 +5,8 @@
 
 export type RecoveryState = {
   errorMessage: string;
+  /** The failure was a start-up timeout: say so, since trying again can work. */
+  timedOut: boolean;
   version: string;
   updaterActive: boolean;
   updateStatus: string;

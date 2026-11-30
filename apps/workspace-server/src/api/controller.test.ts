@@ -278,6 +278,7 @@ function createFakeAcpClient(): ContractClient<AcpApiContract> {
     loadHistory: vi.fn(),
     sessions: liveModel(workspaceWireContract.acp.sessions),
     session: liveModel(workspaceWireContract.acp.session),
+    subagent: liveModel(workspaceWireContract.acp.subagent),
     terminalOutput: liveLog(workspaceWireContract.acp.terminalOutput),
   } as unknown as ContractClient<AcpApiContract>;
 }

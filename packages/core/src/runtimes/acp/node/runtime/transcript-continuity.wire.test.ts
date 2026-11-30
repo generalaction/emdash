@@ -528,3 +528,233 @@ describe('completed history through real runtime and Wire', () => {
     );
   });
 });
+
+describe('subagent transcripts through real runtime and Wire', () => {
+  it('serves a subagent live and as history, separate from the parent', async () => {
+    h = await createHarness();
+    const subagents = remote(acpApiContract.subagent, h.client.subagent);
+    const turn = h.gate();
+    await h.send('delegate');
+    await vi.waitFor(() => expect(h.active).toBeTruthy());
+
+    await h.update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-1',
+      title: 'Explore',
+      description: 'Read the parser',
+      state: { state: 'running' },
+    } as SessionUpdate);
+    const child = (update: Record<string, unknown>) =>
+      h.provider
+        .client()
+        .sessionUpdate({ sessionId: 'child-1', update: update as unknown as SessionUpdate });
+    await child({
+      sessionUpdate: 'session_message',
+      messageId: 'task-1',
+      recipientSessionId: 'child-1',
+      content: [{ type: 'text', text: 'Read parser.ts' }],
+    });
+    await child({
+      sessionUpdate: 'config_option_update',
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'haiku',
+          options: [{ value: 'haiku', name: 'Haiku 5.5' }],
+        },
+      ],
+    });
+    await child({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'read-1',
+      title: 'Read parser.ts',
+      kind: 'read',
+      status: 'completed',
+    });
+
+    const model = subagents({ conversationId: h.conversationId, sessionId: 'child-1' });
+    await model.states.state.refresh();
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({
+        isGenerating: true,
+        canSubmit: false,
+        transcript: {
+          activeTurn: {
+            items: [
+              { kind: 'message', role: 'user', text: 'Read parser.ts' },
+              { kind: 'read-tool-call', toolCallId: 'read-1' },
+            ],
+          },
+        },
+      })
+    );
+    await model.states.config.refresh();
+    await model.states.info.refresh();
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.config).value?.options).toEqual([
+        expect.objectContaining({ category: 'model', currentValue: 'haiku' }),
+      ])
+    );
+    expect(snapshot(model.states.info).value).toMatchObject({
+      sessionId: 'child-1',
+      title: 'Explore',
+      state: 'running',
+    });
+    // The parent shows one row for the subagent and none of its traffic.
+    expect(h.active?.items).toEqual([
+      expect.objectContaining({ kind: 'message', role: 'user', text: 'delegate' }),
+      expect.objectContaining({
+        kind: 'subagent-session',
+        sessionId: 'child-1',
+        title: 'Explore',
+        description: 'Read the parser',
+        state: 'running',
+      }),
+    ]);
+
+    await h.update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-1',
+      state: { state: 'idle', stopReason: 'end_turn' },
+    } as SessionUpdate);
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({
+        isGenerating: false,
+        transcript: { activeTurn: null, lastCommittedTurnSeq: 0 },
+      })
+    );
+    expect(snapshot(model.states.info).value).toMatchObject({
+      state: 'idle',
+      outcome: 'completed',
+      endedAt: expect.any(Number),
+    });
+    const page = await h.client.loadHistory({
+      conversationId: h.conversationId,
+      subagentSessionId: 'child-1',
+      limit: 100,
+    });
+    expect(page).toMatchObject({
+      success: true,
+      data: { kind: 'available', turns: [{ items: [{ text: 'Read parser.ts' }, {}] }] },
+    });
+    expect(
+      await h.client.loadHistory({
+        conversationId: h.conversationId,
+        subagentSessionId: 'missing',
+        limit: 100,
+      })
+    ).toMatchObject({ success: true, data: { kind: 'unavailable' } });
+
+    turn.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(async () => expect((await h.history()).turns).toHaveLength(1));
+    expect((await h.history()).turns[0]?.items.map((item) => item.kind)).toEqual([
+      'message',
+      'subagent-session',
+    ]);
+    await subagents.dispose();
+  });
+
+  it('sends a subagent view opened before a restore its replayed state', async () => {
+    h = await createHarness();
+    const subagents = remote(acpApiContract.subagent, h.client.subagent);
+    await h.runtime.stopSession(h.conversationId);
+    // A view restored with the app subscribes before its conversation is running again.
+    const model = subagents({ conversationId: h.conversationId, sessionId: 'child-1' });
+    await model.states.state.refresh();
+    await model.states.info.refresh();
+    expect(snapshot(model.states.state).value).toBeUndefined();
+
+    h.provider.agent.loadSession.mockImplementationOnce(async () => {
+      const replay = (sessionId: string, update: Record<string, unknown>) =>
+        h.provider.client().sessionUpdate({ sessionId, update: update as SessionUpdate });
+      await replay('session-1', {
+        sessionUpdate: 'user_message_chunk',
+        content: { type: 'text', text: 'delegate' },
+      });
+      await replay('session-1', {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-1',
+        title: 'Explore',
+        state: { state: 'running' },
+      });
+      await replay('child-1', {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Found it' },
+      });
+      await replay('session-1', {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'child-1',
+        state: { state: 'idle', stopReason: 'end_turn' },
+      });
+      return {};
+    });
+    expect(
+      (
+        await h.client.startSession({
+          ...makeStartInput({ conversationId: h.conversationId }),
+          mode: 'resume',
+        })
+      ).success
+    ).toBe(true);
+
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({ lifecycle: 'ready' })
+    );
+    expect(snapshot(model.states.info).value).toMatchObject({
+      sessionId: 'child-1',
+      title: 'Explore',
+    });
+    expect(
+      await h.client.loadHistory({
+        conversationId: h.conversationId,
+        subagentSessionId: 'child-1',
+        limit: 100,
+      })
+    ).toMatchObject({
+      success: true,
+      data: { kind: 'available', turns: [{ items: [{ text: 'Found it' }] }] },
+    });
+    await subagents.dispose();
+  });
+
+  it('stops showing a subagent as working once its conversation stops', async () => {
+    h = await createHarness();
+    const subagents = remote(acpApiContract.subagent, h.client.subagent);
+    const turn = h.gate();
+    await h.send('delegate');
+    await vi.waitFor(() => expect(h.active).toBeTruthy());
+    await h.update({
+      sessionUpdate: 'subagent_update',
+      sessionId: 'child-1',
+      title: 'Explore',
+      state: { state: 'running' },
+    } as SessionUpdate);
+    await h.provider.client().sessionUpdate({
+      sessionId: 'child-1',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Reading…' },
+      } as SessionUpdate,
+    });
+    const model = subagents({ conversationId: h.conversationId, sessionId: 'child-1' });
+    await model.states.state.refresh();
+    await model.states.info.refresh();
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({ isGenerating: true })
+    );
+    // The turn ends while the subagent still runs in the background.
+    turn.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(async () => expect((await h.history()).turns).toHaveLength(1));
+
+    await h.runtime.stopSession(h.conversationId);
+
+    await vi.waitFor(() =>
+      expect(snapshot(model.states.state).value).toMatchObject({ isGenerating: false })
+    );
+    expect(snapshot(model.states.info).value?.state).not.toBe('running');
+    await subagents.dispose();
+  });
+});

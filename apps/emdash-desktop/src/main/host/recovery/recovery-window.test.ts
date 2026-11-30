@@ -5,6 +5,7 @@ type NavigationListener = (event: { preventDefault(): void }, url: string) => vo
 const mocks = vi.hoisted(() => ({
   checkForUpdates: vi.fn(async () => null),
   clearBootFailureMarker: vi.fn(),
+  requestNormalStart: vi.fn(),
   downloadUpdate: vi.fn(() => {}),
   executeJavaScript: vi.fn(async () => undefined),
   exit: vi.fn(),
@@ -67,6 +68,7 @@ vi.mock('@core/features/updates/node', () => ({
 }));
 vi.mock('@main/bootstrap/core/boot-guard', () => ({
   clearBootFailureMarker: mocks.clearBootFailureMarker,
+  requestNormalStart: mocks.requestNormalStart,
 }));
 vi.mock('@main/host/file-logger', () => ({
   getLogFilePath: () => '/tmp/emdash.log',
@@ -111,7 +113,9 @@ it('dispatches every recovery navigation action in the main process', async () =
 
   await navigate('restart');
   await vi.waitFor(() => expect(mocks.relaunch).toHaveBeenCalledOnce());
-  expect(mocks.clearBootFailureMarker).toHaveBeenCalledTimes(2);
+  // "Try again" keeps the failure count; only installing an update clears it.
+  expect(mocks.requestNormalStart).toHaveBeenCalledOnce();
+  expect(mocks.clearBootFailureMarker).toHaveBeenCalledOnce();
   expect(mocks.exit).toHaveBeenCalledWith(0);
 
   await navigate('quit');

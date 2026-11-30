@@ -97,9 +97,15 @@ describe('createAcpAgentConnection()', () => {
 
     expect(initialize).toHaveBeenCalledOnce();
     const params = initialize.mock.calls[0][0];
-    expect(Object.keys(params.clientCapabilities ?? {})).toEqual(['session', 'fs', 'terminal']);
+    expect(Object.keys(params.clientCapabilities ?? {})).toEqual([
+      'session',
+      'subagents',
+      'fs',
+      'terminal',
+    ]);
     expect(params.clientCapabilities).toEqual({
       session: { configOptions: { boolean: {} } },
+      subagents: {},
       fs: { readTextFile: true, writeTextFile: true },
       terminal: typeof host.spawnTerminal === 'function',
     });
@@ -109,13 +115,17 @@ describe('createAcpAgentConnection()', () => {
     const agent = new FakeAcpAgent();
     const initialize = vi.spyOn(agent, 'initialize');
     const { host, behavior, scope } = makeCtx(agent);
-    const withSubagents: IAcpBehavior = { ...behavior, clientCapabilities: { subagents: {} } };
+    const withExtra: IAcpBehavior = {
+      ...behavior,
+      clientCapabilities: { _meta: { example: true } },
+    };
 
-    await createAcpAgentConnection({ host, behavior: withSubagents }, connArgs(scope));
+    await createAcpAgentConnection({ host, behavior: withExtra }, connArgs(scope));
 
     expect(initialize.mock.calls[0][0].clientCapabilities).toEqual({
-      subagents: {},
+      _meta: { example: true },
       session: { configOptions: { boolean: {} } },
+      subagents: {},
       fs: { readTextFile: true, writeTextFile: true },
       terminal: typeof host.spawnTerminal === 'function',
     });

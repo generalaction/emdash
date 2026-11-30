@@ -131,27 +131,34 @@ describe('ACP session continuity', () => {
     }
   });
 
-  it('keeps an untouched conversation recoverable after a successful empty replay', async () => {
-    const h = makeAcpHarness();
-    const runtime = new AcpRuntime(h.deps);
-    const input = makeStartInput({ conversationId: 'empty-replay' });
-    try {
-      await runtime.startSession(input, 'resume');
-      await runtime.stopSession(input.conversationId);
-      expect((await startAndLoadHistory(runtime, input)).success).toBe(true);
-      await runtime.stopSession(input.conversationId);
-      h.agent.loadSession.mockRejectedValueOnce(
-        Object.assign(new Error('Resource not found'), { code: -32002, data: { uri: 'session-1' } })
-      );
-      expect((await startAndLoadHistory(runtime, input)).success).toBe(true);
-      expect(h.agent.newSession).toHaveBeenCalledTimes(2);
-    } finally {
-      await runtime.dispose();
+  it.each([
+    { shape: 'sessionId (SDK 2.x adapters)', data: { sessionId: 'session-1' } },
+    { shape: 'uri (older adapters)', data: { uri: 'session-1' } },
+  ])(
+    'keeps an untouched conversation recoverable when the missing session is named by $shape',
+    async ({ data }) => {
+      const h = makeAcpHarness();
+      const runtime = new AcpRuntime(h.deps);
+      const input = makeStartInput({ conversationId: 'empty-replay' });
+      try {
+        await runtime.startSession(input, 'resume');
+        await runtime.stopSession(input.conversationId);
+        expect((await startAndLoadHistory(runtime, input)).success).toBe(true);
+        await runtime.stopSession(input.conversationId);
+        h.agent.loadSession.mockRejectedValueOnce(
+          Object.assign(new Error('Resource not found'), { code: -32002, data })
+        );
+        expect((await startAndLoadHistory(runtime, input)).success).toBe(true);
+        expect(h.agent.newSession).toHaveBeenCalledTimes(2);
+      } finally {
+        await runtime.dispose();
+      }
     }
-  });
+  );
 
   it.each([
     { name: 'another resource', code: -32002, data: { uri: '/missing/file' } },
+    { name: 'another session', code: -32002, data: { sessionId: 'other-session' } },
     { name: 'an internal failure', code: -32603, data: { details: 'permission denied' } },
   ])('does not replace an untouched session after $name', async ({ code, data }) => {
     const h = makeAcpHarness();
@@ -174,47 +181,50 @@ describe('ACP session continuity', () => {
     }
   });
 
-  it('retains evidence of partial replay even when loading later reports a missing session', async () => {
-    const intents = createMemorySessionIntentStore();
-    const h = makeAcpHarness({ intents });
-    let runtime = new AcpRuntime(h.deps);
-    const input = makeStartInput({ conversationId: 'partial-history' });
-    const missing = Object.assign(new Error('Resource not found: session-1'), {
-      code: -32002,
-      data: { uri: 'session-1' },
-    });
-    try {
-      await runtime.startSession(input, 'resume');
-      await runtime.stopSession(input.conversationId);
-      h.agent.loadSession.mockImplementationOnce(async () => {
-        await h.client().sessionUpdate({
-          sessionId: 'session-1',
-          update: {
-            sessionUpdate: 'user_message_chunk',
-            content: { type: 'text', text: 'Existing history' },
-          },
+  it.each([{ sessionId: 'session-1' }, { uri: 'session-1' }])(
+    'retains evidence of partial replay even when loading later reports a missing session (%j)',
+    async (data) => {
+      const intents = createMemorySessionIntentStore();
+      const h = makeAcpHarness({ intents });
+      let runtime = new AcpRuntime(h.deps);
+      const input = makeStartInput({ conversationId: 'partial-history' });
+      const missing = Object.assign(new Error('Resource not found: session-1'), {
+        code: -32002,
+        data,
+      });
+      try {
+        await runtime.startSession(input, 'resume');
+        await runtime.stopSession(input.conversationId);
+        h.agent.loadSession.mockImplementationOnce(async () => {
+          await h.client().sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              content: { type: 'text', text: 'Existing history' },
+            },
+          });
+          throw missing;
         });
-        throw missing;
-      });
-      expect(await startAndLoadHistory(runtime, input)).toMatchObject({
-        success: false,
-        error: { type: 'session_not_found' },
-      });
-      expect(intents.snapshot()[0]?.payload).toMatchObject({ unstarted: false });
-      await runtime.dispose();
-      runtime = new AcpRuntime(h.deps);
-      await runtime.reconcile();
-      await runtime.attachSession({ ...input, sessionId: 'session-1' });
-      h.agent.loadSession.mockRejectedValueOnce(missing);
-      expect(await startAndLoadHistory(runtime, input)).toMatchObject({
-        success: false,
-        error: { type: 'session_not_found' },
-      });
-      expect(h.agent.newSession).toHaveBeenCalledOnce();
-    } finally {
-      await runtime.dispose();
+        expect(await startAndLoadHistory(runtime, input)).toMatchObject({
+          success: false,
+          error: { type: 'session_not_found' },
+        });
+        expect(intents.snapshot()[0]?.payload).toMatchObject({ unstarted: false });
+        await runtime.dispose();
+        runtime = new AcpRuntime(h.deps);
+        await runtime.reconcile();
+        await runtime.attachSession({ ...input, sessionId: 'session-1' });
+        h.agent.loadSession.mockRejectedValueOnce(missing);
+        expect(await startAndLoadHistory(runtime, input)).toMatchObject({
+          success: false,
+          error: { type: 'session_not_found' },
+        });
+        expect(h.agent.newSession).toHaveBeenCalledOnce();
+      } finally {
+        await runtime.dispose();
+      }
     }
-  });
+  );
   it.each(['suspension', 'worker restart'] as const)(
     'keeps an untouched conversation usable after %s',
     async (cause) => {

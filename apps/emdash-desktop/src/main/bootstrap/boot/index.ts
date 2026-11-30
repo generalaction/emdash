@@ -33,6 +33,8 @@ export async function finishBoot(config: AppConfig): Promise<void> {
     const services = await step('services', () =>
       bootServices(databaseBundle, infrastructure, runtimes)
     );
+    // Every required worker must be up: one that failed fails the launch, with its cause.
+    await step('runtimes-ready', () => runtimes.ready());
     configureQuitCleanupServices({
       automations: services.automations,
       editorBuffers: databaseBundle.editorBuffer,

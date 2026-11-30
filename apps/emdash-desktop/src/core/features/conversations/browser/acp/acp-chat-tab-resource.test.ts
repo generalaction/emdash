@@ -38,6 +38,8 @@ vi.mock('./acp-chat-store', () => ({
   },
 }));
 vi.mock('./acp-chat-panel', () => ({ AcpChatPanel: () => null }));
+const closeSubagentTabs = vi.hoisted(() => vi.fn());
+vi.mock('./acp-subagent-tabs', () => ({ closeSubagentTabs }));
 vi.mock('../conversation-agent-icon', () => ({ ConversationAgentIcon: () => null }));
 vi.mock('@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item', () => ({
   GenericTabDragPreview: () => null,
@@ -85,6 +87,13 @@ describe('ACP tab notification acknowledgement', () => {
       pane.closeActiveTab();
 
       expect(pane.resolvedTabs).toHaveLength(0);
+      // Closing a chat closes its subagent tabs.
+      expect(closeSubagentTabs).toHaveBeenCalledWith(
+        'project-1',
+        'task-1',
+        'conversation-1',
+        undefined
+      );
       expect(manager.taskStatus).toBeNull();
       expect(first.status).toBe('awaiting-input');
       await vi.waitFor(() =>

@@ -127,6 +127,9 @@ function runIndependentRouterSeed(
       deliveredTerms.push({ conv, sessionId: params.sessionId });
       return { terminalId: 'term' };
     },
+    onChildSessionUpdate: (conv, _childSessionId, _c, params, event) => {
+      deliveredUpdates.push({ conv, sessionId: params.sessionId, event });
+    },
     onChildStopDue: (conv, _c, claim) => {
       const childId = claim.childSessionId;
       stopDueEvents.push({ conv, childId });
@@ -362,14 +365,12 @@ function runIndependentRouterSeed(
           if (d.conv !== ch.ownerConv) {
             return `seed ${seed} step ${step}: child ${ch.id} (owner ${ch.ownerConv}) delivered update to ${d.conv}`;
           }
-          if (d.sessionId !== ch.parentRoot) {
-            return `seed ${seed} step ${step}: child ${ch.id} delivered under sessionId ${d.sessionId} instead of ${ch.parentRoot}`;
+          // A child's updates reach its own transcript only, unchanged.
+          if (d.sessionId !== ch.id) {
+            return `seed ${seed} step ${step}: child ${ch.id} delivered under sessionId ${d.sessionId}`;
           }
-          if (d.event.kind === 'subagent' || d.event.kind === 'usage') {
-            return `seed ${seed} step ${step}: forbidden child event kind ${d.event.kind} reached parent`;
-          }
-          if (!('parentToolCallId' in d.event) || d.event.parentToolCallId === null) {
-            return `seed ${seed} step ${step}: child event reached parent with null parentToolCallId`;
+          if (d.event !== ev) {
+            return `seed ${seed} step ${step}: child ${ch.id} event changed on its way`;
           }
         }
       }
@@ -473,8 +474,10 @@ function runIndependentRouterSeed(
       } else if (c.alive) {
         const targetId =
           children.length > 0 && r.bool(0.5) ? r.pick(children).id : `load-sess-${seq++}`;
-        const end = router.beginLoad(owner, targetId, c.id);
-        activeLoad = { convId: c.id, end };
+        activeLoad = refusedIfChild(() => ({
+          convId: c.id,
+          end: router.beginLoad(owner, targetId, c.id),
+        }));
       }
     } else if (op === 9) {
       // Tear down or reopen conv c
@@ -744,3 +747,13 @@ describe("Router and Stop invariants under the second review's randomized scenar
     expect(failures).toEqual([]);
   });
 });
+
+/** A load that names a child session is refused; the child stays with its conversation. */
+function refusedIfChild<T>(load: () => T): T | null {
+  try {
+    return load();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('belongs to a subagent')) return null;
+    throw error;
+  }
+}

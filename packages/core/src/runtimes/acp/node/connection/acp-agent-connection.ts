@@ -166,6 +166,7 @@ function initializeAgent(
       // Provider additions first, so the runtime-owned fields below always win.
       ...extraCapabilities,
       ...{ session: { configOptions: { boolean: {} } } },
+      subagents: {},
       fs: { readTextFile: true, writeTextFile: true },
       terminal: typeof host.spawnTerminal === 'function',
     },

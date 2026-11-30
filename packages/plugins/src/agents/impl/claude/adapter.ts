@@ -2,6 +2,7 @@ import { defineAdapterAsset } from '../../helpers/adapter-assets';
 
 export const claudeAdapter = defineAdapterAsset({
   name: 'claude-acp',
-  specifier: '@agentclientprotocol/claude-agent-acp/dist/index.js',
+  package: '@agentclientprotocol/claude-agent-acp',
+  entry: 'dist/index.js',
   format: 'esm',
 });

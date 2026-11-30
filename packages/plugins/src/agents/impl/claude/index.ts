@@ -160,9 +160,10 @@ export const provider = registerPluginBehavior(plugin, {
     },
     enrich: enrichClaudeUpdate,
     forgetSession: forgetAgentTitles,
-    // The adapter reports background agents as ACP subagents (child sessions with
-    // `subagent_update` state) only when the client declares this capability.
-    clientCapabilities: { subagents: {} },
+    // claude-agent-acp starts a session without a configured `defaultMode` in `auto`, where
+    // Claude acts without asking. Emdash starts those new chats in Manual (`default`)
+    // instead; a mode picked in Emdash or set in Claude's settings is kept.
+    newSessionDefaults: [{ id: 'mode', from: 'auto', to: 'default' }],
   },
   auth: {
     checkStatus: claudeAuthStatus,

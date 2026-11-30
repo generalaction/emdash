@@ -15,6 +15,8 @@ export type ResolvePromptAttachment = (
 export interface SessionCellCallbacks {
   onSessionStateChanged?: () => void;
   onTranscriptChanged?: () => void;
+  /** The transcript of subagent (child session) `sessionId` changed. */
+  onSubagentTranscriptChanged?: (sessionId: string) => void;
   onClosed?: (exitCode: number | null) => void;
   onAgentEvent?: (phase: 'start' | 'stop' | 'error') => void;
   onSendQueuedPrompt?: (prompt: QueuedPrompt) => void;

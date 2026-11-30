@@ -12,6 +12,8 @@ export type DesktopRuntimes = {
   readonly clients: DesktopRuntimeClients;
   readonly hostAvailability: HostAvailabilityService;
   readonly workers: DesktopRuntimeWorkers;
+  /** Rejects with the first required local worker that failed to start. */
+  ready(): Promise<void>;
   /** Activate per-worker vitals self-sampling (telemetry-sampled sessions only). */
   startWorkerVitalsSampling(intervalMs: number): void;
   /** Toggle verbose per-spawn logging in every live and future worker. */
@@ -31,6 +33,7 @@ export function desktopRuntimes(
     clients: workers.clients,
     hostAvailability,
     workers: workers.workers,
+    ready: () => workers.runtimeReady(),
     startWorkerVitalsSampling: (intervalMs) => workers.startVitalsSampling(intervalMs),
     setWorkerSpawnLogging: (enabled) => workers.setSpawnLogging(enabled),
     dispose() {

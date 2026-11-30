@@ -28,7 +28,9 @@ import type { SessionCommand, SessionConfigState, SessionUsage } from '../models
 import { initialSessionConfigState } from '../models/config';
 import { SESSION_PLAN_ID, type PlanState } from '../models/plan';
 import type {
+  SubagentOutcome,
   TranscriptItem,
+  TranscriptSubagent,
   ToolNode,
   TranscriptTurnInitiator,
   TranscriptTurnOutcome,
@@ -68,6 +70,10 @@ export interface ParserState {
   pendingTools: readonly ToolEvent[];
   planTurnId: string | null;
   historyRevision: number;
+  /** Between `replay_start` and `replay_end`. */
+  replaying: boolean;
+  /** Children announced in this replay that have not reported a state since. */
+  replayUnstated: ReadonlySet<string>;
 }
 
 export type ReducerInput =
@@ -80,6 +86,12 @@ export type ReducerInput =
 export interface ReducerDeps {
   conversationId: string;
   enrich?: EnrichHook;
+  /**
+   * The ACP session this transcript belongs to. Messages directed to it (ACP
+   * `session_message`) render as user messages, messages it sent as assistant messages.
+   * Without it, directed messages are not part of the transcript.
+   */
+  sessionId?: string;
 }
 
 export function initialState(): ParserState {
@@ -95,6 +107,8 @@ export function initialState(): ParserState {
     pendingTools: [],
     planTurnId: null,
     historyRevision: 0,
+    replaying: false,
+    replayUnstated: new Set(),
   };
 }
 
@@ -243,6 +257,240 @@ function updateAgentSlice(
   return idx >= 0 ? agents.map((agent, i) => (i === idx ? next : agent)) : [...agents, next];
 }
 
+type SubagentSessionEvent = Extract<NormalizedEvent, { kind: 'subagent_session' }>;
+
+/** A directed message as seen from `sessionId`: received ones are user turns, sent ones replies. */
+function directedMessage(
+  event: Extract<NormalizedEvent, { kind: 'session_message' }>,
+  sessionId: string | undefined
+): Extract<NormalizedEvent, { kind: 'message' }> | null {
+  if (!sessionId) return null;
+  const role =
+    event.recipientSessionId === sessionId
+      ? 'user'
+      : event.senderSessionId === sessionId
+        ? 'assistant'
+        : null;
+  if (!role) return null;
+  return {
+    kind: 'message',
+    role,
+    messageId: `session-message:${event.messageId}`,
+    text: event.text,
+  };
+}
+
+/**
+ * The outcome of a run that went idle. Without a stop reason the agent is not saying how it
+ * ended (adapters report a child they found dead after a reload this way), so there is none.
+ */
+function subagentOutcome(stopReason: string | null | undefined): SubagentOutcome | undefined {
+  switch (stopReason) {
+    case undefined:
+    case null:
+      return undefined;
+    case 'end_turn':
+      return 'completed';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return 'failed';
+  }
+}
+
+function patchSubagent(
+  item: TranscriptSubagent,
+  event: SubagentSessionEvent,
+  at: number,
+  replaying = false
+): TranscriptSubagent {
+  let next = item;
+  const set = <K extends keyof TranscriptSubagent>(key: K, value: TranscriptSubagent[K]) => {
+    if (next[key] === value) return;
+    next = { ...next, [key]: value };
+  };
+  const clear = (key: 'title' | 'description' | 'outcome' | 'endedAt' | 'replayed') => {
+    if (!(key in next)) return;
+    const { [key]: _removed, ...rest } = next;
+    next = rest as TranscriptSubagent;
+  };
+  if (event.title !== undefined) {
+    if (event.title === null) clear('title');
+    else set('title', event.title);
+  }
+  if (event.description !== undefined) {
+    if (event.description === null) clear('description');
+    else set('description', event.description);
+  }
+  // `null` clears the current activity without asserting that the child is idle.
+  if (event.state !== undefined) {
+    const state = event.state ?? 'unknown';
+    set('state', state);
+    if (state === 'idle') {
+      const outcome = subagentOutcome(event.stopReason);
+      if (outcome) set('outcome', outcome);
+      else clear('outcome');
+      if (item.state !== 'idle' || next.endedAt === undefined) set('endedAt', at);
+    } else if (state === 'running' || state === 'requires_action') {
+      // A later run of a reusable child: its time counts from this run, not the first one,
+      // and a live run has real times even when the child was first seen in a replay.
+      if (next.endedAt !== undefined) {
+        set('startedAt', at);
+        if (!replaying) clear('replayed');
+      }
+      clear('outcome');
+      clear('endedAt');
+    }
+  }
+  return next;
+}
+
+function maxItemSeq(items: ReadonlyArray<TranscriptItem | ToolNode>): number {
+  let max = -1;
+  for (const item of items) {
+    max = Math.max(max, item.seq);
+    if ('children' in item && item.children?.length) max = Math.max(max, maxItemSeq(item.children));
+  }
+  return max;
+}
+
+function replaceTurn(t: TranscriptSlice, turn: TranscriptTurn): TranscriptSlice {
+  if (t.active?.id === turn.id) return { ...t, active: turn };
+  return {
+    ...t,
+    committed: t.committed.map((candidate) => (candidate.id === turn.id ? turn : candidate)),
+  };
+}
+
+/**
+ * Announce or patch the subagent item for `event.sessionId`. The first announcement places
+ * it in the active turn (or the latest turn, for a child announced between turns); later
+ * updates patch it wherever it is.
+ */
+function upsertSubagent(
+  t: TranscriptSlice,
+  event: SubagentSessionEvent,
+  at: number,
+  deps: ReducerDeps,
+  replaying: boolean
+): TranscriptSlice {
+  const turns = t.active ? [...t.committed, t.active] : t.committed;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i];
+    const idx = turn.items.findIndex(
+      (item) => item.kind === 'subagent-session' && item.sessionId === event.sessionId
+    );
+    if (idx < 0) continue;
+    const item = turn.items[idx] as TranscriptSubagent;
+    const next = patchSubagent(item, event, at, replaying);
+    if (next === item) return t;
+    return replaceTurn(t, { ...turn, items: turn.items.map((it, j) => (j === idx ? next : it)) });
+  }
+
+  const owner: TranscriptTurn = t.active ??
+    t.committed.at(-1) ?? {
+      id: makeTurnId(deps.conversationId, 0),
+      seq: 0,
+      initiator: 'agent',
+      items: [],
+    };
+  const announced = patchSubagent(
+    {
+      kind: 'subagent-session',
+      id: `${owner.id}:subagent:${event.sessionId}`,
+      seq: maxItemSeq(owner.items) + 1,
+      sessionId: event.sessionId,
+      state: 'running',
+      startedAt: at,
+      ...(replaying ? { replayed: true as const } : {}),
+    },
+    // The announcement itself means the child exists; an omitted state stays `running`.
+    { ...event, state: event.state === undefined ? 'running' : event.state },
+    at
+  );
+  const turn = { ...owner, items: [...owner.items, announced] };
+  if (t.active) return { ...t, active: turn };
+  return { committed: [...t.committed.slice(0, -1), turn], active: null };
+}
+
+/**
+ * Children count as background agents while they run: the parent session keeps working
+ * until each child it started has gone idle.
+ */
+function updateSubagentAgent(
+  agents: AgentState[],
+  event: SubagentSessionEvent,
+  at: number
+): AgentState[] {
+  const idx = agents.findIndex((agent) => agent.agentId === event.sessionId);
+  const existing = idx >= 0 ? agents[idx] : undefined;
+  const name = event.title ?? existing?.name ?? event.sessionId;
+  let status: AgentStatus = existing?.status ?? 'running';
+  if (event.state === 'running' || event.state === 'requires_action') status = 'running';
+  if (event.state === 'idle') {
+    status = subagentOutcome(event.stopReason) === 'completed' ? 'completed' : 'failed';
+  }
+  const next: AgentState = {
+    agentId: event.sessionId,
+    toolCallId: existing?.toolCallId ?? event.sessionId,
+    launchTurnId: existing?.launchTurnId ?? null,
+    name,
+    status,
+    startedAt: existing?.startedAt ?? at,
+    background: true,
+    ...(status === 'running'
+      ? {}
+      : { completedAt: existing?.status === status ? (existing.completedAt ?? at) : at }),
+  };
+  if (
+    existing &&
+    existing.name === next.name &&
+    existing.status === next.status &&
+    existing.completedAt === next.completedAt &&
+    existing.background === true
+  ) {
+    return agents;
+  }
+  return idx >= 0 ? agents.map((agent, i) => (i === idx ? next : agent)) : [...agents, next];
+}
+
+/**
+ * Some agents announce a child again in a replay without its state and send nothing more
+ * when its run was cut off (the process is gone). Such a child is not running any more.
+ */
+function trackReplayState(s: ParserState, event: SubagentSessionEvent): ReadonlySet<string> {
+  if (!s.replaying) return s.replayUnstated;
+  const stated = event.state !== undefined && event.state !== null;
+  if (stated) {
+    if (!s.replayUnstated.has(event.sessionId)) return s.replayUnstated;
+    const next = new Set(s.replayUnstated);
+    next.delete(event.sessionId);
+    return next;
+  }
+  const announced = s.agents.some((agent) => agent.agentId === event.sessionId);
+  if (announced) return s.replayUnstated;
+  return new Set(s.replayUnstated).add(event.sessionId);
+}
+
+/** Ends the run of each child the replay announced without a state ever following. */
+function settleUnstatedChildren(s: ParserState, at: number, deps: ReducerDeps): ParserState {
+  let next = s;
+  for (const sessionId of s.replayUnstated) {
+    const agent = next.agents.find((candidate) => candidate.agentId === sessionId);
+    if (agent?.status !== 'running') continue;
+    next = reduce(
+      next,
+      {
+        kind: 'event',
+        at,
+        event: { kind: 'subagent_session', sessionId, state: 'idle', stopReason: 'cancelled' },
+      },
+      deps
+    );
+  }
+  return next;
+}
+
 function updatePlanSlice(
   plan: PlanState | null,
   event: NormalizedEvent,
@@ -333,14 +581,16 @@ export function reduce(s: ParserState, input: ReducerInput, deps: ReducerDeps): 
 
 function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): ParserState {
   if (input.kind === 'replay_start') {
-    return initialState();
+    return { ...initialState(), replaying: true };
   }
 
   if (input.kind === 'replay_end') {
-    const transcript = closeActive(s.transcript, input.at);
-    return transcript === s.transcript
-      ? { ...s, segment: initialSegment() }
-      : { ...s, transcript, segment: initialSegment() };
+    const settled = settleUnstatedChildren(s, input.at, deps);
+    const transcript = closeActive(settled.transcript, input.at);
+    const done = { segment: initialSegment(), replaying: false, replayUnstated: new Set<string>() };
+    return transcript === settled.transcript
+      ? { ...settled, ...done }
+      : { ...settled, transcript, ...done };
   }
 
   if (input.kind === 'turn_end') {
@@ -350,7 +600,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       : { ...s, transcript, segment: initialSegment() };
   }
 
-  const event =
+  let event =
     input.kind === 'event'
       ? input.event
       : deps.enrich
@@ -358,6 +608,12 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
             scope: deps.conversationId,
           })
         : decodeSessionUpdate(input.update);
+
+  if (event.kind === 'session_message') {
+    const message = directedMessage(event, deps.sessionId);
+    if (!message) return s;
+    event = message;
+  }
 
   switch (event.kind) {
     case 'notification': {
@@ -407,6 +663,44 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
     case 'mcp_startup_failure':
     case 'ignored':
       return s;
+    case 'subagent_session': {
+      // An agent that also reports the child as a launch tool call (its `agentId`) keeps
+      // that row; the announcement then only settles it.
+      const launchedBy = s.agents.find(
+        (agent) => agent.agentId === event.sessionId && s.toolOwners.has(agent.toolCallId)
+      );
+      const transcript = launchedBy
+        ? s.transcript
+        : upsertSubagent(s.transcript, event, input.at, deps, s.replaying);
+      const agents = updateSubagentAgent(s.agents, event, input.at);
+      const replayUnstated = trackReplayState(s, event);
+      if (
+        transcript === s.transcript &&
+        agents === s.agents &&
+        replayUnstated === s.replayUnstated
+      ) {
+        return s;
+      }
+      assertTranscriptInvariants(transcript);
+      const next = { ...s, transcript, agents, replayUnstated };
+      // A launch tool call that names this child as its agent settles with it.
+      const launchCallId = agents.find((agent) => agent.agentId === event.sessionId)?.toolCallId;
+      if (event.state !== 'idle' || !launchCallId || !s.toolOwners.has(launchCallId)) return next;
+      return reduce(
+        next,
+        {
+          kind: 'event',
+          at: input.at,
+          event: {
+            kind: 'tool_update',
+            toolCallId: launchCallId,
+            parentToolCallId: null,
+            status: subagentOutcome(event.stopReason) === 'completed' ? 'completed' : 'failed',
+          },
+        },
+        deps
+      );
+    }
     case 'subagent_update': {
       const agents = updateAgentSlice(s.agents, event, s.transcript.active?.id ?? null, input.at);
       const toolCallId =

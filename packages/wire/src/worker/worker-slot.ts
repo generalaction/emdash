@@ -212,6 +212,8 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
   ): Promise<ProcessExit> {
     const generationScope = this.options.scope.child(`generation:${generation}`);
     let process: WorkerProcess | undefined;
+    let exit: Promise<ProcessExit> | undefined;
+    let stopped = false;
     this.setState({ kind: 'starting', generation, attempt });
     try {
       try {
@@ -227,7 +229,7 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
         });
         throw new WorkerSpawnFailed(error);
       }
-      const exit = this.waitForExit(generation, process);
+      exit = this.waitForExit(generation, process);
       this.current = { generation, process, exit };
       this.link.attach(generation, process);
       generationScope.add(
@@ -238,12 +240,14 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       );
       await this.options.definition.setup?.({ generation, process, scope: generationScope });
 
+      // Releases the ready timer and listener as soon as either side settles.
+      const readyWait = new AbortController();
       await Promise.race([
-        this.waitForReady(generation, signal),
+        this.waitForReady(generation, AbortSignal.any([signal, readyWait.signal])),
         exit.then((value) => {
           throw new WorkerExitedBeforeReady(value);
         }),
-      ]);
+      ]).finally(() => readyWait.abort());
 
       this.link.markReady(generation);
       this.setState({ kind: 'ready', generation, attempt, pid: process.pid });
@@ -257,8 +261,16 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       ]);
       this.link.detach(generation, terminalExit);
       return terminalExit;
+    } catch (error) {
+      // A worker that missed its ready deadline is still running: stop it once.
+      if (isTimeout(error) && process && exit) {
+        stopped = true;
+        await this.stopProcess(process, generation, exit);
+        await exit;
+      }
+      throw error;
     } finally {
-      if (signal.aborted && process) await this.stopProcess(process, generation);
+      if (signal.aborted && process && !stopped) await this.stopProcess(process, generation, exit);
       if (this.current?.generation === generation) this.current = undefined;
       await generationScope.dispose();
     }
@@ -292,7 +304,10 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
         clock: this.clock,
         signal,
       }
-    );
+    ).catch((error: unknown) => {
+      if (isTimeout(error)) error.message = `Worker '${this.name}' was not ready: ${error.message}`;
+      throw error;
+    });
   }
 
   private waitForExit(generation: number, process: WorkerProcess): Promise<ProcessExit> {
@@ -332,14 +347,14 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       process.send(WORKER_SHUTDOWN_SIGNAL);
     } catch {}
 
+    const grace = new AbortController();
     await Promise.race([
       exit,
       this.clock
-        .sleep(this.shutdownGraceMs(), {
-          unref: true,
-        })
+        .sleep(this.shutdownGraceMs(), { unref: true, signal: grace.signal })
         .catch(() => undefined),
     ]);
+    grace.abort();
 
     if (this.current?.generation === generation) await process.kill();
     this.link.detach(generation);
@@ -397,6 +412,10 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
     );
     return next;
   }
+}
+
+function isTimeout(error: unknown): error is Error {
+  return error instanceof Error && error.name === 'TimeoutError';
 }
 
 function waitForAbort(signal: AbortSignal): Promise<unknown> {
