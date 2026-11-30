@@ -16,6 +16,8 @@ interface SubagentTranscript {
  */
 export class SubagentTranscripts {
   private readonly children = new Map<string, SubagentTranscript>();
+  /** While the conversation replays, so is every child, nested ones too. */
+  private replaying = false;
 
   constructor(
     private readonly conversationId: string,
@@ -56,7 +58,7 @@ export class SubagentTranscripts {
   /** Folds one update the child sent on its own session. */
   push(sessionId: string, event: NormalizedEvent, at = Date.now()): void {
     if (event.kind === 'ignored' || event.kind === 'mcp_startup_failure') return;
-    const child = this.child(sessionId);
+    const child = this.child(sessionId, at);
     // A child's call can name the parent's launching call as its parent; that call is
     // not part of the child's transcript.
     const own =
@@ -91,7 +93,18 @@ export class SubagentTranscripts {
     this.children.clear();
   }
 
-  private child(sessionId: string): SubagentTranscript {
+  /** The conversation replays: every child reports again and is folded as replayed. */
+  beginReplay(): void {
+    this.children.clear();
+    this.replaying = true;
+  }
+
+  endReplay(at = Date.now()): void {
+    this.replaying = false;
+    for (const { parser } of this.children.values()) parser.endReplay(at);
+  }
+
+  private child(sessionId: string, at: number): SubagentTranscript {
     let child = this.children.get(sessionId);
     if (!child) {
       child = {
@@ -101,6 +114,7 @@ export class SubagentTranscripts {
         }),
         tools: new Set(),
       };
+      if (this.replaying) child.parser.beginReplay(at);
       this.children.set(sessionId, child);
     }
     return child;

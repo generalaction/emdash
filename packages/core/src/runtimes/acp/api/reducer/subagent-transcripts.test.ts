@@ -213,6 +213,18 @@ describe('SubagentTranscripts', () => {
     expect(subagents.sessionIds()).toEqual(['child', 'grandchild']);
   });
 
+  it('folds nested children seen in a replay as replayed', () => {
+    const subagents = new SubagentTranscripts('conv', () => {});
+    subagents.beginReplay();
+    subagents.push('child', announce('grandchild', { state: 'running' }), 1);
+    subagents.push('child', announce('grandchild', { state: 'idle', stopReason: 'end_turn' }), 2);
+    subagents.endReplay(3);
+
+    expect(subagents.get('child')?.history.flatMap((turn) => turn.items)).toContainEqual(
+      expect.objectContaining({ sessionId: 'grandchild', replayed: true })
+    );
+  });
+
   it('forgets every child on clear', () => {
     const subagents = new SubagentTranscripts('conv', () => {});
     subagents.push('child', tool('t1', null), 1);

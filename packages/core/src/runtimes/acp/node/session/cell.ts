@@ -183,7 +183,7 @@ export class SessionCell {
     this.applyEvent({ type: 'ReplayStarted' });
     this.transcript.beginReplay(at);
     // A replay reports every child again.
-    this.subagents.clear();
+    this.subagents.beginReplay();
     this.lastRunningAgentCount = 0;
   }
 
@@ -212,6 +212,7 @@ export class SessionCell {
   endReplay(at = Date.now()): void {
     const previousRunningAgentCount = this.lastRunningAgentCount;
     this.transcript.endReplay(at);
+    this.subagents.endReplay(at);
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     this.applyEvent({ type: 'ReplayEnded', status: 'complete' });
     this.emitTranscriptChanged();
