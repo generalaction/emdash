@@ -1,5 +1,6 @@
 import type { Result, Unsubscribe } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { runWithTimeout } from '@emdash/shared/scheduling';
 import type { BlobSource } from '@emdash/wire/rpc';
 import { query, type ExposedMutationContext, type Query, type Revision } from '@emdash/wire/state';
 import type { PortableRelativePath } from '#primitives/path/api';
@@ -29,6 +30,7 @@ import type { GitCheckout } from './git-checkout';
 
 const WATCH_DEBOUNCE_MS = 100;
 const REVALIDATE_INTERVAL_MS = 5 * 60_000;
+const MUTATION_OBSERVATION_TIMEOUT_MS = 5_000;
 
 type CheckoutModel = typeof gitCheckoutContract.model;
 type CheckoutStateName = Extract<keyof CheckoutModel['states'], string>;
@@ -173,13 +175,17 @@ export class CheckoutResource {
 
   async revert(context: CheckoutMutationContext<'revert'>) {
     const result = await this.execute(() => this.commands.revert(context.input.paths));
+    this.fileContents.invalidate(context.input.paths, 'index');
     if (result.success) await this.settleContentChange(context);
+    else this.invalidate('status');
     return result;
   }
 
   async revertAll(context: CheckoutMutationContext<'revertAll'>) {
     const result = await this.execute(() => this.commands.revertAll());
+    this.fileContents.invalidate('all', 'index');
     if (result.success) await this.settleContentChange(context);
+    else this.invalidate('status');
     return result;
   }
 
@@ -255,21 +261,39 @@ export class CheckoutResource {
     this.fileContents.invalidate(paths, 'index');
   }
 
-  /** Resolves once the status read after the mutation has been published. */
-  private async settleContentChange(
+  private settleContentChange(
     context: CheckoutMutationContext<'revert' | 'revertAll'>
   ): Promise<void> {
-    await context.observed('status', this.refresh('status', context.mutationId));
+    return this.observeMutationState(context, 'status');
   }
 
-  /** Resolves once the status and head read after the mutation have been published. */
   private async settleHistoryChange(context: CheckoutMutationContext<'commit'>): Promise<void> {
     this.fileContents.invalidate('all', 'history');
     this.repository.invalidate('refs');
     await Promise.all([
-      context.observed('status', this.refresh('status', context.mutationId)),
-      context.observed('head', this.refresh('head', context.mutationId)),
+      this.observeMutationState(context, 'status'),
+      this.observeMutationState(context, 'head'),
     ]);
+  }
+
+  private async observeMutationState(
+    context: CheckoutMutationContext<'revert' | 'revertAll' | 'commit'>,
+    name: CheckoutStateName
+  ): Promise<void> {
+    try {
+      await runWithTimeout(
+        async (signal) => {
+          const revision = await this.refresh(name, context.mutationId);
+          signal.throwIfAborted();
+          await context.observed(name, revision);
+        },
+        { timeoutMs: MUTATION_OBSERVATION_TIMEOUT_MS }
+      );
+    } catch (error) {
+      // Git already applied the change. Report the refresh problem and return the
+      // mutation result with whatever state cursors could be observed.
+      this.onError(`observe ${name} after mutation in ${this.identity.checkoutRoot}`, error);
+    }
   }
 
   private historyChanged(): void {

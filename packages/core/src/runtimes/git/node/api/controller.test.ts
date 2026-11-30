@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ok, type Result } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import {
   client,
@@ -14,8 +15,9 @@ import {
   serve,
   type LiveUpdate,
 } from '@emdash/wire/rpc';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gitContract } from '#runtimes/git/api';
+import { GitCheckout } from '#runtimes/git/node/checkout/git-checkout';
 import { GitRuntime } from '#runtimes/git/node/git-runtime';
 import { gitPath, hostPath } from '#runtimes/git/node/testing/paths';
 import type { IWatchService, WatchEvent, WatchOptions } from '#services/fs-watch/api';
@@ -560,8 +562,11 @@ describe('createGitController', () => {
     const status = git.checkout.model.state(checkout, 'status');
 
     try {
-      await status.snapshot();
       await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
+      expect((await status.snapshot()).data).toMatchObject({
+        kind: 'ok',
+        summary: { unstaged: 1 },
+      });
 
       const reverted = await git.checkout.model.mutate('revert', {
         key: checkout,
@@ -588,11 +593,23 @@ describe('createGitController', () => {
     const { client: git, dispose } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const status = git.checkout.model.state(checkout, 'status');
+    const index = git.checkout.content.state(
+      { ...checkout, path: gitPath('tracked.txt'), source: { kind: 'index' } },
+      'content'
+    );
 
     try {
-      await status.snapshot();
+      await writeFile(path.join(repo, 'tracked.txt'), 'staged\n', 'utf8');
+      await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
       await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
       await writeFile(path.join(repo, 'untracked.txt'), 'untracked\n', 'utf8');
+      expect((await status.snapshot()).data).toMatchObject({
+        kind: 'ok',
+        summary: { staged: 1, unstaged: 1, untracked: 1 },
+      });
+      await expect(index.snapshot()).resolves.toMatchObject({
+        data: { kind: 'text', content: 'staged\n' },
+      });
 
       const reverted = await git.checkout.model.mutate('revertAll', {
         key: checkout,
@@ -606,6 +623,9 @@ describe('createGitController', () => {
       if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
       expect(after.data.entries[gitPath('tracked.txt')]).toBeUndefined();
       expect(after.data.entries[gitPath('untracked.txt')]).toBeUndefined();
+      await expect(index.snapshot()).resolves.toMatchObject({
+        data: { kind: 'text', content: 'before\n' },
+      });
       await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
       await expect(readFile(path.join(repo, 'untracked.txt'), 'utf8')).rejects.toThrow();
     } finally {
@@ -666,6 +686,77 @@ describe('createGitController', () => {
       await rm(repo, { recursive: true, force: true });
     }
   });
+
+  it('keeps a successful commit when its head refresh fails', async () => {
+    const repo = await makeRepo();
+    const error = new Error('head refresh failed');
+    const readHead = vi.spyOn(GitCheckout.prototype, 'getHead').mockRejectedValue(error);
+    const onError = vi.fn();
+    const runtime = new GitRuntime({ watcher: createNoopWatcher(), onError });
+    const { client: git, dispose } = makeClient(runtime);
+
+    try {
+      const committed = unwrap(
+        await git.checkout.model.mutate('commit', {
+          key: checkoutSelector(repo),
+          input: { message: 'second', options: { allowEmpty: true } },
+        })
+      );
+      expect(committed.cursors.map(({ model }) => model)).toEqual([
+        gitContract.checkout.model.states.status.id,
+      ]);
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining('observe head'), error);
+      const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo });
+      expect(committed.data.hash).toBe(stdout.trim());
+    } finally {
+      readHead.mockRestore();
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    'returns a successful commit before a stalled head refresh finishes',
+    { timeout: 10_000 },
+    async () => {
+      const repo = await makeRepo();
+      const releaseHead = deferred();
+      const getHead = GitCheckout.prototype.getHead;
+      const readHead = vi
+        .spyOn(GitCheckout.prototype, 'getHead')
+        .mockImplementation(async function (this: GitCheckout) {
+          await releaseHead.promise;
+          return getHead.call(this);
+        });
+      const onError = vi.fn();
+      const runtime = new GitRuntime({ watcher: createNoopWatcher(), onError });
+      const { client: git, dispose } = makeClient(runtime);
+
+      try {
+        const committed = unwrap(
+          await git.checkout.model.mutate('commit', {
+            key: checkoutSelector(repo),
+            input: { message: 'second', options: { allowEmpty: true } },
+          })
+        );
+        expect(readHead).toHaveBeenCalled();
+        expect(committed.cursors.map(({ model }) => model)).toEqual([
+          gitContract.checkout.model.states.status.id,
+        ]);
+        expect(onError).toHaveBeenCalledWith(
+          expect.stringContaining('observe head'),
+          expect.objectContaining({ name: 'TimeoutError' })
+        );
+      } finally {
+        releaseHead.resolve();
+        readHead.mockRestore();
+        dispose();
+        await runtime.dispose();
+        await rm(repo, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('fails checkout jobs fast when the selector cannot be resolved', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
