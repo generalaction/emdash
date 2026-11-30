@@ -7,6 +7,7 @@ import { FileSearchRuntime } from '#runtimes/file-search/node/file-search-runtim
 import { fsWatchContract } from '#services/fs-watch/api';
 import { createProcessWatchServiceFromDependency } from '#services/fs-watch/node/process-watch-service';
 import { userShellEnvContract } from '#services/shell-env/api';
+import { discardBloatedFileSearchCache } from './storage/oversized-cache';
 import { fileSearchStore } from './storage/store';
 
 export const fileSearchComponentConfigSchema = z.object({
@@ -32,6 +33,7 @@ export const fileSearchComponent = defineWireComponent({
   },
   configSchema: fileSearchComponentConfigSchema,
   create: ({ config, dependencies, instance, logger, scope }) => {
+    discardBloatedFileSearchCache(config.databasePath, logger);
     const handle = fileSearchStore.open(config.databasePath);
     scope.add(() => handle.close());
 

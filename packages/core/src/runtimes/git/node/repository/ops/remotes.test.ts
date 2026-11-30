@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BoundExec } from '#services/exec/api';
 import { computeRemotesState } from './remotes';
 
@@ -26,16 +26,81 @@ function createRemoteExec(stdout: string): BoundExec {
 }
 
 describe('computeRemotesState', () => {
+  it('retains local remotes whose path contains spaces', async () => {
+    const exec = createRemoteExec(
+      ['upstream\t/Users/me/my project (fetch)', 'upstream\t/Users/me/my project (push)'].join('\n')
+    );
+
+    await expect(computeRemotesState(exec)).resolves.toEqual({
+      remotes: [{ name: 'upstream', url: '/Users/me/my project' }],
+    });
+  });
+
   it('retains fetch remotes with partial-clone annotations', async () => {
     const exec = createRemoteExec(
       [
-        'origin https://github.com/generalaction/emdash (fetch) [blob:none]',
-        'origin https://github.com/generalaction/emdash (push)',
+        'origin\thttps://github.com/generalaction/emdash (fetch) [blob:none]',
+        'origin\thttps://github.com/generalaction/emdash (push)',
       ].join('\n')
     );
 
     await expect(computeRemotesState(exec)).resolves.toEqual({
       remotes: [{ name: 'origin', url: 'https://github.com/generalaction/emdash' }],
     });
+  });
+
+  it('keeps URLs verbatim, including edge spaces and marker-like text', async () => {
+    // Real `git remote -v` output (git 2.54) for remotes added with these exact paths.
+    const exec = createRemoteExec(
+      'ends_fetch\t/tmp/x (fetch) (fetch)\nends_fetch\t/tmp/x (fetch) (push)\n' +
+        'sp_lead\t /tmp/lead space (fetch)\nsp_lead\t /tmp/lead space (push)\n' +
+        'sp_trail\t/tmp/trail space  (fetch)\nsp_trail\t/tmp/trail space  (push)\n' +
+        'tricky\t/tmp/repo (fetch) [foo (fetch) [blob:none]\ntricky\t/tmp/repo (fetch) [foo (push)\n'
+    );
+
+    await expect(computeRemotesState(exec)).resolves.toEqual({
+      remotes: [
+        { name: 'ends_fetch', url: '/tmp/x (fetch)' },
+        { name: 'sp_lead', url: ' /tmp/lead space' },
+        { name: 'sp_trail', url: '/tmp/trail space ' },
+        { name: 'tricky', url: '/tmp/repo (fetch) [foo' },
+      ],
+    });
+  });
+
+  it('parses CRLF output', async () => {
+    const exec = createRemoteExec(
+      'origin\t/Users/me/my project (fetch)\r\norigin\t/Users/me/my project (push)\r\n'
+    );
+
+    await expect(computeRemotesState(exec)).resolves.toEqual({
+      remotes: [{ name: 'origin', url: '/Users/me/my project' }],
+    });
+  });
+
+  it('handles 50,000-character hostile lines without running any regex', async () => {
+    const spaces = ' '.repeat(50_000);
+    const stdout = [
+      `origin\t${spaces}x`,
+      `origin\thttp://x${spaces}(fetch) ${spaces}x`,
+      `other\t/${spaces} (fetch) [${spaces}`,
+      `wide\t/${spaces} (fetch)`,
+    ].join('\n');
+    const exec: BoundExec = {
+      ...createRemoteExec(stdout),
+      exec: async () => ({ stdout, stderr: '' }),
+    };
+    const regexExec = vi.spyOn(RegExp.prototype, 'exec');
+    let regexCalls: number;
+    let state: Awaited<ReturnType<typeof computeRemotesState>>;
+    try {
+      state = await computeRemotesState(exec);
+      regexCalls = regexExec.mock.calls.length;
+    } finally {
+      regexExec.mockRestore();
+    }
+
+    expect(regexCalls).toBe(0);
+    expect(state).toEqual({ remotes: [{ name: 'wide', url: `/${spaces}` }] });
   });
 });
