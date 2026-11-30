@@ -1,4 +1,5 @@
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import type { Clock } from '@emdash/shared/scheduling';
 import type { EnvSource } from '#primitives/exec/api';
 import { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
 import { GitCheckoutRuntime } from '#runtimes/git/node/checkout/checkout-runtime';
@@ -21,6 +22,7 @@ export type GitRuntimeOptions = Readonly<{
   maxFileContentStates?: number;
   /** Limits and a test seam for untracked line counts on checkout status. */
   untrackedStats?: UntrackedStatsOptions;
+  clock?: Clock;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -56,6 +58,7 @@ export class GitRuntime {
       aliasTtlMs: options.aliasTtlMs,
       maxFileContentStates: options.maxFileContentStates,
       untrackedStats: options.untrackedStats,
+      clock: options.clock,
       onError,
     });
     this.repository = new GitRepositoryRuntime(this.allocations);

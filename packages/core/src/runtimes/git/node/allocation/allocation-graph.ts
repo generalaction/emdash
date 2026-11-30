@@ -1,6 +1,7 @@
 import { toPendingLease, type Lease, type PendingLease, type Result } from '@emdash/shared';
 import { createResourceCache, type ResourceCache } from '@emdash/shared/concurrency';
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import type { Clock } from '@emdash/shared/scheduling';
 import type { CheckoutSelector, GitResolutionError, RepositorySelector } from '#runtimes/git/api';
 import { CheckoutResource } from '#runtimes/git/node/checkout/checkout-resource';
 import { GitCheckout } from '#runtimes/git/node/checkout/git-checkout';
@@ -30,6 +31,7 @@ export type GitAllocationGraphOptions = Readonly<{
   aliasTtlMs?: number;
   maxFileContentStates?: number;
   untrackedStats?: UntrackedStatsOptions;
+  clock?: Clock;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -99,6 +101,7 @@ export class GitAllocationGraph {
           watcher: options.watcher,
           watchIgnore: contentWatchIgnore,
           maxFileContentStates: options.maxFileContentStates,
+          clock: options.clock,
           onError,
         });
         scope.add(() => resource.dispose());
