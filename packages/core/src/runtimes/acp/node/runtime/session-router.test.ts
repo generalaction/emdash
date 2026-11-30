@@ -311,18 +311,19 @@ describe('SessionRouter', () => {
         expect(forwarded(target)[0]?.conversationId).toBe('conversation-a');
       });
 
-      it('keeps a child with its owner while another conversation loads, even if the load names it', async () => {
+      it('refuses a load that names a live child and keeps the child with its owner', async () => {
         const { target, router, connection } = launched();
         target.onCreateTerminal.mockResolvedValue({ terminalId: 't1' });
         target.onPermissionRequest.mockResolvedValue({
           outcome: { outcome: 'selected', optionId: 'allow' },
         });
-        const endLoad = router.beginLoad(owner, 'child', 'conversation-b');
+        expect(() => router.beginLoad(owner, 'child', 'conversation-b')).toThrow(
+          'belongs to a subagent'
+        );
 
         router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', null));
         await router.onPermissionRequest(connection, permission('child'));
         await router.onCreateTerminal(connection, { sessionId: 'child', command: 'ls' });
-        endLoad();
         router.unregister(owner, 'conversation-b');
         router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c2', null));
 

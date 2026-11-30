@@ -474,8 +474,10 @@ function runIndependentRouterSeed(
       } else if (c.alive) {
         const targetId =
           children.length > 0 && r.bool(0.5) ? r.pick(children).id : `load-sess-${seq++}`;
-        const end = router.beginLoad(owner, targetId, c.id);
-        activeLoad = { convId: c.id, end };
+        activeLoad = refusedIfChild(() => ({
+          convId: c.id,
+          end: router.beginLoad(owner, targetId, c.id),
+        }));
       }
     } else if (op === 9) {
       // Tear down or reopen conv c
@@ -745,3 +747,13 @@ describe("Router and Stop invariants under the second review's randomized scenar
     expect(failures).toEqual([]);
   });
 });
+
+/** A load that names a child session is refused; the child stays with its conversation. */
+function refusedIfChild<T>(load: () => T): T | null {
+  try {
+    return load();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('belongs to a subagent')) return null;
+    throw error;
+  }
+}

@@ -37,7 +37,8 @@ export interface SessionMaterializerCallbacks {
   onSubagentChanged(record: SessionRecord, sessionId: string): void;
   onRecordClosed(record: SessionRecord): void;
   discardRecord(record: SessionRecord): Promise<void>;
-  registerRoute(processOwner: string, acpSessionId: string, conversationId: string): void;
+  /** False when the id is already a subagent's session; the router keeps it with that. */
+  registerRoute(processOwner: string, acpSessionId: string, conversationId: string): boolean;
   beginLoad(processOwner: string, acpSessionId: string, conversationId: string): () => void;
 }
 
@@ -217,11 +218,17 @@ export class SessionMaterializer {
       if (!this.callbacks.isCurrent(entry, epoch) || record.disposed) {
         return acpErr.conversationNotFound(entry.conversationId);
       }
-      this.callbacks.registerRoute(
+      const routed = this.callbacks.registerRoute(
         routeOwnerId(connection.key, connection.generation),
         record.cell.acpSessionId,
         input.conversationId
       );
+      if (!routed) {
+        await this.callbacks.discardRecord(record);
+        return acpErr.invalidState(
+          'The agent gave this conversation the session of one of its subagents.'
+        );
+      }
       record.mcpServers = mcpServerSummary;
       record.resumeOutcome = resumeOutcome;
       return { success: true, data: { record, unstarted } };

@@ -29,6 +29,24 @@ describe('SessionMaterializer', () => {
     expect(setup.release).toHaveBeenCalledOnce();
   });
 
+  it('fails a new session that the agent gave a subagent session id', async () => {
+    const h = makeAcpHarness();
+    const setup = materializerHarness(h, {}, { sessionId: undefined });
+    setup.refusedSessionIds.add('session-1');
+
+    const result = await setup.materializer.materialize(
+      setup.entry,
+      setup.entry.descriptor,
+      1,
+      setup.scope,
+      setup.controller.signal
+    );
+
+    expect(result).toMatchObject({ success: false, error: { type: 'invalid_state' } });
+    expect(setup.discarded).toHaveLength(1);
+    await setup.scope.dispose();
+  });
+
   it('logs the sanitized provider explanation carried in JSON-RPC error data', async () => {
     const h = makeAcpHarness();
     const warn = vi.fn();
@@ -238,6 +256,7 @@ function materializerHarness(
   const current = { value: true };
   const discarded: SessionRecord[] = [];
   const loading: string[] = [];
+  const refusedSessionIds = new Set<string>();
   const routes: Array<{
     processOwner: string;
     sessionId: string;
@@ -255,6 +274,7 @@ function materializerHarness(
     },
     registerRoute: (processOwner, sessionId, conversationId) => {
       routes.push({ processOwner, sessionId, conversationId });
+      return !refusedSessionIds.has(sessionId);
     },
     beginLoad: (processOwner, sessionId, conversationId) => {
       routes.push({ processOwner, sessionId, conversationId });
@@ -284,6 +304,7 @@ function materializerHarness(
     discarded,
     loading,
     routes,
+    refusedSessionIds,
     release,
   };
 }

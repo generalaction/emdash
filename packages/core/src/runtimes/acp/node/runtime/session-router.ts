@@ -250,8 +250,11 @@ export class SessionRouter implements InboundRouter {
     if (this.loadingConversationByOwner.has(processOwner)) {
       throw new Error(`SessionManager: ACP load already active for process owner ${processOwner}`);
     }
+    // A load of a subagent's session would hand that subagent's traffic to this conversation.
+    if (!this.register(processOwner, acpSessionId, conversationId)) {
+      throw new Error(`SessionManager: ACP session ${acpSessionId} belongs to a subagent`);
+    }
     this.loadingConversationByOwner.set(processOwner, conversationId);
-    this.register(processOwner, acpSessionId, conversationId);
     let ended = false;
     return () => {
       if (ended) return;

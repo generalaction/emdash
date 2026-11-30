@@ -318,10 +318,10 @@ function runSeed(seed: number): void {
     } else if (action === 9 && !loading && r.chance(0.5)) {
       // Another conversation loads on owner 1, sometimes naming a child id.
       const name = children.length > 0 && r.chance(0.5) ? r.pick(children).id : `loaded-${ids++}`;
-      loading = {
+      loading = refusedIfChild(() => ({
         end: router.beginLoad(OWNERS[0], name, 'conv-loading'),
         conversation: 'conv-loading',
-      };
+      }));
     } else if (action === 9 && loading) {
       loading.end();
       router.unregister(OWNERS[0], 'conv-loading');
@@ -432,4 +432,14 @@ function permission(sessionId: string) {
     toolCall: { toolCallId: 'tool-1' },
     options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' as const }],
   };
+}
+
+/** A load that names a child session is refused; the child stays with its conversation. */
+function refusedIfChild<T>(load: () => T): T | null {
+  try {
+    return load();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('belongs to a subagent')) return null;
+    throw error;
+  }
 }
