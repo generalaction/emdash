@@ -3,7 +3,6 @@ import {
   localBranchRefSchema,
   remoteBranchRefSchema,
   toBranchRef,
-  type FetchPrForReviewOptions,
   type GitBranchRef,
   type GitRefsState,
   type GitRemote,
@@ -416,15 +415,6 @@ export class GitRepositoryStore {
     // Same catch-up as addRemote: `remotes` must no longer list the removed remote.
     if (invocation.result.data.settled === false) await catchUpRemotes(model);
     return invocation.result;
-  }
-
-  async fetchPrForReview(options: FetchPrForReviewOptions) {
-    const client = await getSourceControlClient();
-    return runDesktopLiveJob(
-      sourceControlContract.repository.fetchPrForReview,
-      client.repository.fetchPrForReview,
-      { ...repositorySelector(this.projectId), options }
-    );
   }
 
   /** Maps a resolved remote name back onto the live model's remote object. */

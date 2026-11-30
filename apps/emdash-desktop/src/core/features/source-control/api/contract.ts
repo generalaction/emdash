@@ -95,14 +95,6 @@ const sourceControlRepositoryContract = defineContract({
     result: repository.fetch.result,
     error: attachmentErrorUnion(repository.fetch.error),
   }),
-  fetchPrForReview: liveJob({
-    input: repository.fetchPrForReview.input
-      .omit({ repository: true })
-      .extend(projectKeySchema.shape),
-    progress: repository.fetchPrForReview.progress,
-    result: repository.fetchPrForReview.result,
-    error: attachmentErrorUnion(repository.fetchPrForReview.error),
-  }),
 });
 
 const sourceControlCheckoutContract = defineContract({
