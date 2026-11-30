@@ -229,6 +229,43 @@ describe('TuiAgentsRuntime', () => {
     }
   });
 
+  it('keeps the output generation when the first process spawns into an untouched log (#3498)', async () => {
+    const { runtime, spawner } = createRuntime();
+    const contract = defineContract({ output: tuiAgentsContract.output });
+    const wire = createTestWire(contract, { output: (key) => runtime.outputLog(key) });
+    const resyncs: unknown[] = [];
+    let screen = '';
+    // The renderer opens the conversation's output before its agent process exists.
+    const replica = new ReplicaLog(
+      wire.client.output.handle({ conversationId: 'conversation-1' }),
+      {
+        instrumentation: { resync: (event) => resyncs.push(event) },
+        store: {
+          reset(data) {
+            screen = data.text;
+          },
+          append(chunk) {
+            screen += chunk;
+          },
+        },
+      }
+    );
+    try {
+      await replica.ready;
+      const output = runtime.outputLog({ conversationId: 'conversation-1' });
+      const before = await output.snapshot();
+      await runtime.startSession(startInput());
+      expect((await output.snapshot()).generation).toBe(before.generation);
+      spawner.processes[0]!.emitData('Welcome');
+      await vi.waitFor(() => expect(screen).toBe('Welcome'));
+      expect(resyncs).toEqual([]);
+    } finally {
+      await replica.dispose();
+      wire.dispose();
+      await runtime.dispose();
+    }
+  });
+
   it('retains a silent session and its output beyond an hour with an attached client', async () => {
     const clock = createManualClock(0);
     const { runtime, spawner } = createRuntime({

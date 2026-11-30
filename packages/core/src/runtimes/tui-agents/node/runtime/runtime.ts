@@ -691,7 +691,11 @@ export class TuiAgentsRuntime {
           onProcess: () => {
             // Reset only after spawn succeeds, before new output is observed.
             // Reattaching a surviving process never enters spawnInto.
-            if (this.isCurrentGeneration(config.input.conversationId, generation)) {
+            // An untouched log holds nothing a client must drop (#3498).
+            if (
+              this.isCurrentGeneration(config.input.conversationId, generation) &&
+              !session.output.untouched
+            ) {
               session.output.reseed();
             }
           },

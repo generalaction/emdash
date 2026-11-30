@@ -40,6 +40,17 @@ describe('LiveLogSource', () => {
     }
   });
 
+  it('is untouched only until something is published or a truncated tail is restored', () => {
+    const server = new LiveLogSource({ generation: 1000 });
+    expect(server.untouched).toBe(true);
+    server.append('x');
+    expect(server.untouched).toBe(false);
+    server.reseed();
+    expect(server.untouched).toBe(true);
+    server.reseed({ baseOffset: 0, text: '', truncated: true });
+    expect(server.untouched).toBe(false);
+  });
+
   it('emits envelope-correct append updates', () => {
     const server = new LiveLogSource({ generation: 1000 });
     const updates: unknown[] = [];
