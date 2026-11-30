@@ -7,13 +7,13 @@ import { flushLogWrites, redactDiagnosticLog, writeRendererLogEntry } from './fi
 vi.mock('electron', () => ({
   app: {
     exit: vi.fn(),
-    getPath: vi.fn(() => '/tmp/emdash-test'),
+    getPath: vi.fn(() => tmpdir()),
     setAppLogsPath: vi.fn(),
   },
 }));
 
 describe('file transport output', () => {
-  it('writes redacted lines by default, with no explicit redact wiring', async () => {
+  it('redacts renderer messages and structured fields before writing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-file-logger-test-'));
     const logFile = join(dir, 'emdash.log');
     process.env.EMDASH_LOG_FILE = logFile;
@@ -29,6 +29,33 @@ describe('file transport output', () => {
     const written = await readFile(logFile, 'utf8');
     expect(written).not.toContain(token);
     expect(written).toContain('[REDACTED_GITHUB_TOKEN]');
+
+    const encode = (value: unknown) => JSON.stringify(JSON.stringify(JSON.stringify(value)));
+    const input = [
+      encode({ password: 'encoded-value' }),
+      {
+        error: { config: { sessionToken: 'deep-value', tokenCount: 4 } },
+        headers: [
+          { name: 'Authorization', comment: 'first', value: 'Digest first-value' },
+          [[{ value: 'Digest nested-value', comment: 'second', name: 'Proxy-Authorization' }]],
+        ],
+      },
+    ];
+    writeRendererLogEntry({ level: 'info', source: 'renderer', input });
+    await flushLogWrites();
+
+    const line = (await readFile(logFile, 'utf8')).trimEnd().split('\n').at(-1)!;
+    expect(line).not.toMatch(/encoded-value|deep-value|first-value|nested-value/);
+    expect(JSON.parse(line).data).toEqual([
+      encode({ password: '[REDACTED]' }),
+      {
+        error: { config: { sessionToken: '[REDACTED]', tokenCount: 4 } },
+        headers: [
+          { name: 'Authorization', comment: 'first', value: '[REDACTED]' },
+          [[{ value: '[REDACTED]', comment: 'second', name: 'Proxy-Authorization' }]],
+        ],
+      },
+    ]);
   });
 });
 

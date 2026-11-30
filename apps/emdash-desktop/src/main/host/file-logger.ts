@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { redactAll, serializeLogValue, stringifyLogValue } from '@emdash/shared/logger';
+import {
+  redactAll,
+  redactFields,
+  serializeLogValue,
+  stringifyLogValue,
+} from '@emdash/shared/logger';
 import { createFileTransport, trimToLineBoundary } from '@emdash/shared/logger/node';
 import { app } from 'electron';
 import type pinoLib from 'pino';
@@ -110,23 +115,21 @@ export function writeRendererLogEntry(entry: {
   source: 'renderer';
   input: unknown[];
 }) {
-  if (!isWithinPayloadLimit(entry)) return;
-  const payload = JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level: entry.level,
-    source: entry.source,
-    message: entry.input.map((v) => (typeof v === 'string' ? v : stringifyLogValue(v))).join(' '),
-    data: entry.input.map(serializeLogValue),
-  });
-
-  sharedTransport.write(payload);
-}
-
-function isWithinPayloadLimit(payload: unknown): boolean {
   try {
-    return JSON.stringify(payload).length <= RENDERER_LOG_PAYLOAD_LIMIT;
+    const input = redactFields(entry.input) as unknown[];
+    if (JSON.stringify({ ...entry, input }).length > RENDERER_LOG_PAYLOAD_LIMIT) return;
+
+    const payload = JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: entry.level,
+      source: entry.source,
+      message: input.map((v) => (typeof v === 'string' ? v : stringifyLogValue(v))).join(' '),
+      data: input.map(serializeLogValue),
+    });
+
+    sharedTransport.write(payload);
   } catch {
-    return false;
+    // Withhold the entire entry if preparation or serialization failed.
   }
 }
 

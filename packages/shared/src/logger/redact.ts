@@ -46,6 +46,19 @@ const QUOTED_SECRET_KEY_NAMES = `${CREDENTIAL_HEADER_FAMILY}|${SECRET_KEY_NAMES}
 /** Headers whose whole value is a credential, whatever scheme or format it uses. */
 const CREDENTIAL_HEADER_NAMES = '(?:proxy-)?authorization|(?:set-)?cookie';
 
+const CREDENTIAL_FIELD = new RegExp(
+  `^(?:${QUOTED_SECRET_KEY_NAMES}|auth|signature|credentials?|session-id)$`
+);
+
+export function isCredentialField(name: string): boolean {
+  const normalized = name
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/_/g, '-')
+    .toLowerCase();
+  return CREDENTIAL_FIELD.test(normalized);
+}
+
 /**
  * Header position, for the suffix families: the start of a line (raw or serialized, optionally
  * indented or after a one-word prefix such as Git's `remote:`), or just after a quote. Prose such as

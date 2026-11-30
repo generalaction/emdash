@@ -5,8 +5,8 @@
 
 import pinoLib from 'pino';
 import { resolveLogLevel } from '../level';
-import { prepareFields } from '../prepare';
 import { DEFAULT_REDACT_PATHS } from '../redact';
+import { redactFields } from '../redact-fields';
 import type { LogFields, LogLevel, Logger } from '../types';
 
 export interface PinoLoggerOptions {
@@ -25,6 +25,17 @@ export interface PinoLoggerOptions {
   extraRedactPaths?: string[];
 }
 
+const WITHHELD = '[REDACTED: log fields withheld because redaction failed]';
+
+function prepareBindings(bindings: LogFields): LogFields {
+  try {
+    // Pino expects its bindings to inherit Object.prototype.
+    return { ...(redactFields(bindings) as LogFields) };
+  } catch {
+    return { redaction: WITHHELD };
+  }
+}
+
 export function createPinoLogger(opts: PinoLoggerOptions = {}): Logger {
   const level = resolveLogLevel({ envLevel: opts.envLevel, debugFlag: opts.debugFlag });
 
@@ -32,7 +43,7 @@ export function createPinoLogger(opts: PinoLoggerOptions = {}): Logger {
 
   const pinoOpts: pinoLib.LoggerOptions = {
     level,
-    base: opts.bindings ?? {},
+    base: opts.bindings ? prepareBindings(opts.bindings) : {},
     timestamp: pinoLib.stdTimeFunctions.isoTime,
     redact: {
       paths: redactPaths,
@@ -49,8 +60,17 @@ export function createPinoLogger(opts: PinoLoggerOptions = {}): Logger {
 }
 
 function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
-  function emit(fn: pinoLib.LogFn, message: string, fields?: LogFields): void {
-    const prepared = fields ? (prepareFields(fields) as object) : undefined;
+  function emit(target: LogLevel, message: string, fields?: LogFields): void {
+    if (!pino.isLevelEnabled(target)) return;
+    const fn = pino[target];
+    let prepared: LogFields | undefined;
+    try {
+      prepared = fields ? (redactFields(fields) as LogFields) : undefined;
+      message = redactFields(message) as string;
+    } catch {
+      fn.call(pino, WITHHELD);
+      return;
+    }
     if (prepared) {
       fn.call(pino, prepared, message);
     } else {
@@ -60,13 +80,10 @@ function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
 
   return {
     level,
-    debug: (message, fields) => emit(pino.debug.bind(pino), message, fields),
-    info: (message, fields) => emit(pino.info.bind(pino), message, fields),
-    warn: (message, fields) => emit(pino.warn.bind(pino), message, fields),
-    error: (message, fields) => emit(pino.error.bind(pino), message, fields),
-    child: (bindings) => {
-      const prepared = prepareFields(bindings) as object;
-      return wrapPino(pino.child(prepared), level);
-    },
+    debug: (message, fields) => emit('debug', message, fields),
+    info: (message, fields) => emit('info', message, fields),
+    warn: (message, fields) => emit('warn', message, fields),
+    error: (message, fields) => emit('error', message, fields),
+    child: (bindings) => wrapPino(pino.child(prepareBindings(bindings)), level),
   };
 }
