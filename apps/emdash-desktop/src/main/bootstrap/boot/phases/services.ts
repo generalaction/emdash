@@ -371,10 +371,16 @@ export async function bootServices(
       previewServerAccess.forgetProject(projectId);
     })
   );
+  const workspaceRegistryBackfill = new WorkspaceRegistryBackfillService({
+    db,
+    runtimes,
+    onError: (context, error) => log.warn(context, { error }),
+  });
   const projectSettingsService = new ProjectSettingsService({
     db,
     projects: projectManager,
     workspaceIdentity,
+    isRegistryBackfilled: (host) => workspaceRegistryBackfill.isComplete(host),
   });
   const createConversationProvider = (options: TaskProviderOpts) =>
     new TuiConversationProvider(
@@ -754,11 +760,6 @@ export async function bootServices(
     db,
     runtimes,
     scope: appScope,
-    onError: (context, error) => log.warn(context, { error }),
-  });
-  const workspaceRegistryBackfill = new WorkspaceRegistryBackfillService({
-    db,
-    runtimes,
     onError: (context, error) => log.warn(context, { error }),
   });
   const conversationPreferences = getProviderSettingsService(db);

@@ -7,6 +7,7 @@ import {
 } from '@core/features/projects/api/browser/stores/project-selectors';
 import { ProjectSettingsForm } from '@core/features/projects/browser/components/settings-view/project-settings-form';
 import { getProjectLiveActionDisabledReason } from '@core/features/projects/contributions/browser/project-live-action-guard';
+import { useConfirmDeleteProject } from '@core/features/projects/contributions/browser/use-confirm-delete-project';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
 import type {
@@ -20,6 +21,7 @@ export const SettingsPanel = observer(function SettingsPanel() {
   } = useCurrentViewParams(projectViewDef);
   const context = asAvailableProject(getProjectStore(projectId));
   const store = getProjectSettingsStore(projectId);
+  const confirmDeleteProject = useConfirmDeleteProject();
   const hostDomains = store?.hostDomains;
   const domains =
     store?.domains ??
@@ -33,6 +35,35 @@ export const SettingsPanel = observer(function SettingsPanel() {
           } are unavailable until they finish loading.`
         : null))
     : null;
+
+  // Checked before cached domains: a failed refresh keeps the previous page data.
+  if (store?.loadError?.type === 'workspace-not-found' && context) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+        <div className="flex max-w-md flex-col gap-1">
+          <p className="text-sm font-medium">Project workspace record is missing</p>
+          <p className="text-sm text-foreground-muted">
+            Emdash can’t find this project’s record in the workspace registry, so its settings can’t
+            be loaded. To restore the project, remove it and add its folder again. Its tasks,
+            conversations and project settings are not kept. The project folder stays on disk, but
+            worktrees Emdash created for it may be deleted along with uncommitted changes.
+          </p>
+          <p className="font-mono text-xs break-all text-foreground-muted">
+            {context.project.path}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="destructive"
+          onClick={() =>
+            void confirmDeleteProject({ projectId, projectLabel: context.project.name })
+          }
+        >
+          Remove project
+        </Button>
+      </div>
+    );
+  }
 
   if ((!domains || !configMigrations) && store?.pageData.error) {
     return (

@@ -209,6 +209,60 @@ describe('ProjectSettingsStore project config live model', () => {
   });
 });
 
+describe('ProjectSettingsStore load errors', () => {
+  it('exposes a typed load error and clears it after a successful reload', async () => {
+    const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+    getProjectSettingsPage.mockResolvedValueOnce({
+      success: false as const,
+      error: { type: 'workspace-not-found' as const, workspaceId: 'repo-1' },
+    });
+    const store = new ProjectSettingsStore('project-1', access.host);
+
+    await store.load();
+    expect(store.loadError).toEqual({ type: 'workspace-not-found', workspaceId: 'repo-1' });
+    expect(store.pageData.error).toBe('Failed to load project settings');
+
+    await store.load();
+    expect(store.loadError).toBeNull();
+    expect(store.domains?.lifecycle.personal.scripts?.setup).toBe('first setup');
+    store.dispose();
+  });
+
+  it('clears a typed load error when a save returns a page', async () => {
+    const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+    getProjectSettingsPage.mockResolvedValueOnce({
+      success: false as const,
+      error: { type: 'workspace-not-found' as const, workspaceId: 'repo-1' },
+    });
+    const store = new ProjectSettingsStore('project-1', access.host);
+
+    await store.load();
+    expect(store.loadError).not.toBeNull();
+    await store.save({});
+
+    expect(store.loadError).toBeNull();
+    store.dispose();
+  });
+
+  it('leaves no typed load error when the request itself fails', async () => {
+    const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+    getProjectSettingsPage
+      .mockResolvedValueOnce({
+        success: false as const,
+        error: { type: 'workspace-not-found' as const, workspaceId: 'repo-1' },
+      })
+      .mockRejectedValueOnce(new Error('Wire call timed out'));
+    const store = new ProjectSettingsStore('project-1', access.host);
+
+    await store.load();
+    await store.load();
+
+    expect(store.loadError).toBeNull();
+    expect(store.pageData.error).toBeDefined();
+    store.dispose();
+  });
+});
+
 function createProjectsWire() {
   const events = createEventStreamHost(projectsWireContract.events);
   const projectConfigProvider = expose(projectsWireContract.projectConfig, {
@@ -230,6 +284,10 @@ function createProjectsWire() {
     attachments: attachmentsProvider,
     creation: creationProvider,
     getProjectSettingsPage,
+    updateProjectSettings: async () => ({
+      success: true as const,
+      data: settingsPage('saved setup'),
+    }),
     recoverAttachment: async () => ({ success: true as const, data: undefined }),
     create: {
       run: async () => ({

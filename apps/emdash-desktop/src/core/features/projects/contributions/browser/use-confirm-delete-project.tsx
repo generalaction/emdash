@@ -10,15 +10,14 @@ async function listProjectAutomations(projectId: string): Promise<Automation[]> 
 }
 
 function deleteProjectDescription(projectLabel: string, automations: Automation[]) {
+  const summary = `"${projectLabel}" will be deleted from Emdash. The project folder stays on disk. Worktrees Emdash created for this project's tasks are deleted, including any uncommitted changes in them.`;
   if (automations.length === 0) {
-    return `"${projectLabel}" will be deleted. The project folder and worktrees will stay on the filesystem.`;
+    return summary;
   }
 
   return (
     <div className="space-y-3">
-      <p>
-        {`"${projectLabel}" will be deleted. The project folder and worktrees will stay on the filesystem.`}
-      </p>
+      <p>{summary}</p>
       <div className="space-y-2">
         <p className="text-foreground-muted">
           {automations.length === 1 ? 'This automation' : 'These automations'} will be detached from

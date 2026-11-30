@@ -156,7 +156,10 @@ export type ProjectSettingsPage = {
   host: HostObservation<ProjectHostSettingsSnapshot>;
 };
 
-export type ProjectSettingsError = UpdateProjectSettingsError | ProjectAttachmentError;
+export type ProjectSettingsError =
+  | UpdateProjectSettingsError
+  | ProjectAttachmentError
+  | { type: 'workspace-not-found'; workspaceId: string };
 
 export type MigrateProjectConfigResult = {
   page: ProjectSettingsPage;

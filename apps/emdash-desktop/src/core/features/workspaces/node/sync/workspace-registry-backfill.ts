@@ -61,6 +61,11 @@ export class WorkspaceRegistryBackfillService {
     this.flags = new AppDbKeyValueStore<BackfillFlags>(options.db, 'workspace-registry-backfill');
   }
 
+  /** Until this is true, the Host's registry may still lack records the app database expects. */
+  async isComplete(host: HostRef): Promise<boolean> {
+    return isCurrentCompletion(await this.flags.get(hostRefKey(host)));
+  }
+
   async backfillHost(host: HostRef): Promise<WorkspaceRegistryBackfillResult> {
     const flagKey = hostRefKey(host);
     const completion = await this.flags.get(flagKey);
