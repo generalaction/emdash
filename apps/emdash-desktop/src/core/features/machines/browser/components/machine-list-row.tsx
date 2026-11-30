@@ -46,9 +46,13 @@ export const MachineListRow = observer(function MachineListRow({
         <span className="shrink-0 text-xs text-foreground-muted">{STATUS_TEXT[machineStatus]}</span>
       </div>
       {connectionError && (
-        <p className="mt-1 pl-11 text-xs wrap-anywhere whitespace-pre-wrap text-foreground-error select-text">
+        // Clicks stay here so the error text can be selected without opening the details.
+        <div
+          className="mt-1 ml-11 max-h-[5lh] overflow-y-auto text-xs wrap-anywhere whitespace-pre-wrap text-foreground-error select-text"
+          onClick={(event) => event.stopPropagation()}
+        >
           {connectionError}
-        </p>
+        </div>
       )}
     </div>
   );

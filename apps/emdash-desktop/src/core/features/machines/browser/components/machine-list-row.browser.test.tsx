@@ -20,7 +20,7 @@ const machine: SshConfig = {
   authType: 'agent',
 };
 
-it('shows the full SSH error until the machine connects', async () => {
+it('shows the SSH error, keeps its clicks from the row, and clears it on connect', async () => {
   const message = '192.0.2.1: Connection refused\n192.0.2.2: Connection timed out';
   const unavailable: HostAvailabilityState = {
     kind: 'unavailable',
@@ -40,9 +40,27 @@ it('shows the full SSH error until the machine connects', async () => {
   document.body.append(container);
   const root = createRoot(container);
 
+  // Stands in for the CollectionView row, which attaches the open handler to an ancestor.
+  const openDetail = vi.fn();
+  const byText = (text: string) =>
+    [...container.querySelectorAll<HTMLElement>('*')].find((el) => el.textContent === text);
+
   try {
-    await act(async () => root.render(<MachineListRow machine={machine} />));
-    expect(container.textContent).toContain(message);
+    await act(async () =>
+      root.render(
+        <div onClick={openDetail}>
+          <MachineListRow machine={machine} />
+        </div>
+      )
+    );
+    const error = byText(message);
+    expect(error).toBeDefined();
+
+    await act(async () => error?.click());
+    expect(openDetail).not.toHaveBeenCalled();
+
+    await act(async () => byText(machine.name)?.click());
+    expect(openDetail).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       runInAction(() => availability.set({ kind: 'ready', generation: 1 }));
