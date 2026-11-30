@@ -380,10 +380,7 @@ function createTerminalsConnector(
         void binding.dispose();
         throw error;
       }
-      let disposed = false;
       return () => {
-        if (disposed) return;
-        disposed = true;
         dropped.flush();
         void binding.dispose();
       };

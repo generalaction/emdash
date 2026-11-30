@@ -143,11 +143,6 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
     expect(firstBinding!.dispose).toHaveBeenCalledOnce();
     expect(secondBinding!.dispose).not.toHaveBeenCalled();
 
-    // Calling cleanupFirst again is a no-op and never touches secondBinding.
-    cleanupFirst();
-    expect(firstBinding!.dispose).toHaveBeenCalledOnce();
-    expect(secondBinding!.dispose).not.toHaveBeenCalled();
-
     cleanupSecond();
     expect(secondBinding!.dispose).toHaveBeenCalledOnce();
 

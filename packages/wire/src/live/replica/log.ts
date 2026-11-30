@@ -59,7 +59,6 @@ export class ReplicaLog implements LiveSource {
     this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
     });
-    void this.detachPromise.catch(() => {});
   }
 
   text(): string {

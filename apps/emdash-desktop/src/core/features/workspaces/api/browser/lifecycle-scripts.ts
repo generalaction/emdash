@@ -398,10 +398,7 @@ export function createScriptsConnector(
         void binding.dispose();
         throw error;
       }
-      let disposed = false;
       return () => {
-        if (disposed) return;
-        disposed = true;
         void binding.dispose();
       };
     },
