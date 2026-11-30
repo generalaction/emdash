@@ -11,15 +11,15 @@ const exactPaths = createPathSemantics({
 });
 
 // Image types by extension, used when the real target's name gives none (`logo.png -> blob`).
-const IMAGE_TYPES: Record<string, string> = {
-  avif: 'image/avif',
-  gif: 'image/gif',
-  jpeg: 'image/jpeg',
-  jpg: 'image/jpeg',
-  png: 'image/png',
-  svg: 'image/svg+xml',
-  webp: 'image/webp',
-};
+const IMAGE_TYPES = new Map([
+  ['avif', 'image/avif'],
+  ['gif', 'image/gif'],
+  ['jpeg', 'image/jpeg'],
+  ['jpg', 'image/jpeg'],
+  ['png', 'image/png'],
+  ['svg', 'image/svg+xml'],
+  ['webp', 'image/webp'],
+]);
 
 /**
  * Reads files that document content refers to (a preview's stylesheets, scripts and images).
@@ -75,7 +75,7 @@ export function createWorkspaceResourceReader(
         if (!ref) return null;
         const result = await readImageFile(ref);
         if (!result.success || result.data.truncated) return null;
-        const named = IMAGE_TYPES[filePath.split('.').pop()?.toLowerCase() ?? ''];
+        const named = IMAGE_TYPES.get(filePath.split('.').pop()?.toLowerCase() ?? '');
         return result.data.mimeType === 'application/octet-stream' && named
           ? result.data.dataUrl.replace(/^data:[^;,]*/u, `data:${named}`)
           : result.data.dataUrl;

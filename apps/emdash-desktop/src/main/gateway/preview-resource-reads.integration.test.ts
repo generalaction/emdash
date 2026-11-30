@@ -69,6 +69,9 @@ beforeAll(async () => {
   await symlink(project, path.join(base, 'project-link'), 'dir');
   await writeFile(path.join(project, 'real', 'blob'), Buffer.from(PNG_1PX, 'base64'));
   await symlink(path.join(project, 'real', 'blob'), path.join(project, 'logo.png'));
+  for (const name of ['x.constructor', 'x.__proto__']) {
+    await writeFile(path.join(project, name), Buffer.from(PNG_1PX, 'base64'));
+  }
 
   // Directories whose names differ from the workspace's only in Unicode form or by a
   // compatibility character: distinct directories on disk.
@@ -196,6 +199,11 @@ describe('workspace resource reader edge cases', () => {
     await expect(reader.readImage(path.join(project, 'logo.png'))).resolves.toBe(
       `data:image/png;base64,${PNG_1PX}`
     );
+    for (const name of ['x.constructor', 'x.__proto__']) {
+      await expect(reader.readImage(path.join(project, name))).resolves.toBe(
+        `data:application/octet-stream;base64,${PNG_1PX}`
+      );
+    }
   });
 });
 
