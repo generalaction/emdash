@@ -1,6 +1,6 @@
 import { err, ok } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
 import { PullRequestsRegistration, type ProjectHostReadiness } from './pull-requests-registration';
@@ -439,6 +439,73 @@ describe('PullRequestsRegistration', () => {
     }
   );
 
+  it('does not register a route that finishes resolving after its project closes', async () => {
+    const route = deferred<string[]>();
+    const client = createClient();
+    const registration = createRegistration(client, {
+      resolveProjectRepositoryUrls: () => route.promise,
+    });
+    const opening = registration.onProjectOpened('project');
+    await registration.onProjectClosed('project');
+    route.resolve(['https://github.com/acme/stale']);
+    await opening;
+
+    expect(client.registerRepository).not.toHaveBeenCalled();
+  });
+
+  it('uses the latest account routes even when the initial project open is still resolving', async () => {
+    const route = deferred<string[]>();
+    const repositoryUrl = 'https://gitlab.example.com/acme/repo';
+    const resolve = vi.fn(async () => [repositoryUrl]).mockImplementationOnce(() => route.promise);
+    const client = createClient();
+    let accountsChanged!: () => void;
+    const registration = createRegistration(client, {
+      resolveProjectRepositoryUrls: resolve,
+      onAccountsChanged: (handler) => {
+        accountsChanged = handler;
+        return () => {};
+      },
+    });
+    registration.initialize();
+    const opening = registration.onProjectOpened('project');
+    accountsChanged();
+    await vi.waitFor(() => {
+      expect(client.registerRepository).toHaveBeenCalledExactlyOnceWith({ repositoryUrl });
+    });
+    route.resolve(['https://github.com/acme/stale']);
+    await opening;
+    expect(client.registerRepository).toHaveBeenCalledExactlyOnceWith({ repositoryUrl });
+    expect(client.releaseRepository).not.toHaveBeenCalled();
+    registration.dispose();
+  });
+
+  it('refreshes a shared repository once when its URL stays the same after an account change', async () => {
+    const repositoryUrl = 'https://github.com/acme/repo';
+    mocks.projects.set('project-1', { remoteUrls: [repositoryUrl] });
+    mocks.projects.set('project-2', { remoteUrls: [repositoryUrl] });
+    const client = createClient();
+    let accountsChanged!: () => void;
+    const registration = createRegistration(client, {
+      onAccountsChanged: (handler) => {
+        accountsChanged = handler;
+        return () => {};
+      },
+    });
+    registration.initialize();
+    await registration.onProjectOpened('project-1');
+    await registration.onProjectOpened('project-2');
+    accountsChanged();
+
+    await vi.waitFor(() => {
+      expect(client.registerRepository).toHaveBeenCalledTimes(4);
+      expect(client.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+        repositoryUrl,
+        policy: 'force',
+      });
+    });
+    registration.dispose();
+  });
+
   it('does not block a different repository while a release is pending', async () => {
     const slow = 'https://github.com/acme/slow';
     const other = 'https://github.com/acme/other';
@@ -638,6 +705,33 @@ describe('PullRequestsRegistration', () => {
           hint: 'Connect a GitHub account from settings.',
         })
       );
+    });
+
+    it('re-resolves open projects and registers newly routable remotes when accounts change', async () => {
+      let notifyAccountsChanged: (() => void) | undefined;
+      const client = createClient();
+      const repositoryUrl = 'https://gitlab.example.com/acme/repo';
+      mocks.projects.set('project-1', { remoteUrls: [], subscribeRemotes: vi.fn() });
+      const registration = createRegistration(client, {
+        onAccountsChanged: (handler) => {
+          notifyAccountsChanged = handler;
+          return () => {
+            notifyAccountsChanged = undefined;
+          };
+        },
+      });
+      registration.initialize();
+      await registration.onProjectOpened('project-1');
+      expect(client.registerRepository).not.toHaveBeenCalled();
+
+      // Now an integration account is connected so the remote becomes routable.
+      mocks.projects.set('project-1', { remoteUrls: [repositoryUrl], subscribeRemotes: vi.fn() });
+      notifyAccountsChanged?.();
+      await vi.waitFor(() => {
+        expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl });
+      });
+
+      registration.dispose();
     });
 
     it('uses the first referencing project that resolves an account', async () => {

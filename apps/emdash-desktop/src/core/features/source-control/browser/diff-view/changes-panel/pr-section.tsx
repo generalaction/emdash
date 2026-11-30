@@ -85,6 +85,7 @@ function usePullRequestsSectionModel() {
     projectId,
     taskId,
     workspaceId,
+    repository,
     repositoryUrl,
     provider,
     providerRepositoryObservation,
@@ -115,6 +116,7 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
     projectId,
     taskId,
     workspaceId,
+    repository,
     repositoryUrl,
     provider,
     taskBranch,
@@ -174,12 +176,21 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
   const [selectedPrActionId, setSelectedPrActionId] = useState<string | undefined>(undefined);
 
   const handleRefresh = async () => {
-    if (hostActionDisabled || !repositoryUrl) return;
+    if (hostActionDisabled || isRefreshing) return;
     setIsRefreshing(true);
     onSyncError(null);
     try {
+      let targetRepositoryUrl = repositoryUrl;
+      if (!targetRepositoryUrl && repository) {
+        await repository.providerRepositoryInfo.load();
+        targetRepositoryUrl = repository.pullRequestRepositoryUrl ?? null;
+      }
+      if (!targetRepositoryUrl) return;
       const client = await getPullRequestsRuntimeClient();
-      const result = await client.refreshRepository({ repositoryUrl, policy: 'force' });
+      const result = await client.refreshRepository({
+        repositoryUrl: targetRepositoryUrl,
+        policy: 'force',
+      });
       if (!result.success) {
         const message = pullRequestErrorMessage(result.error);
         onSyncError(message);
@@ -257,6 +268,7 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
                   variant="secondary"
                   size="xs"
                   icon
+                  aria-label="Refresh pull requests"
                   onClick={() => void handleRefresh()}
                   disabled={isRefreshing}
                   aria-disabled={hostActionDisabled}

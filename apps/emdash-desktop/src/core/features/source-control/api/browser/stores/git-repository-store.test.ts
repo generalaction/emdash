@@ -19,7 +19,7 @@ import type { ProjectSettingsStore } from '@core/features/projects/api/browser/s
 import type * as SourceControlClientModule from '@core/features/source-control/api/browser/client';
 import type { StoredProjectGitSettings } from '@core/primitives/project-settings/api';
 import { sourceControlContract } from '../..';
-import { GitRepositoryStore } from './git-repository-store';
+import { GitRepositoryStore, invalidateAllProviderRepositories } from './git-repository-store';
 
 const mocks = vi.hoisted(() => ({
   getDefaultBranch: vi.fn(),
@@ -448,6 +448,20 @@ describe('GitRepositoryStore', () => {
       expect(store.remotes).toEqual([]);
       store.dispose();
     });
+  });
+  it('invalidates providerRepositoryInfo across active stores when accounts change', () => {
+    const store = new GitRepositoryStore(
+      'project-1',
+      settingsStore(null),
+      projectHostAccess({ kind: 'ready', hostGeneration: 1 }).host
+    );
+    const invalidateSpy = vi.spyOn(store.providerRepositoryInfo, 'invalidate');
+    invalidateAllProviderRepositories();
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+    store.dispose();
+    invalidateAllProviderRepositories();
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
   });
 });
 

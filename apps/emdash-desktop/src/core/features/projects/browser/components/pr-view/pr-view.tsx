@@ -214,30 +214,31 @@ export const PullRequestView = observer(function PullRequestView() {
       ? providerAccountReportingState(providerName, account.provenance, accounts.length > 0)
       : null;
 
-  if (
-    providerRepositoryObservation &&
-    providerRepositoryObservation.kind !== 'unavailable' &&
-    !providerRepositoryObservation.value.success &&
-    providerRepositoryObservation.value.error.type === 'account_lookup_failed'
-  ) {
-    return (
-      <div className="flex h-full min-h-0 w-full flex-col">
-        <p className="text-muted-foreground py-4 text-center text-sm">
-          {providerRepositoryErrorMessage(providerRepositoryObservation.value.error)}
-        </p>
-      </div>
-    );
-  }
-
   if (!repositoryUrl) {
+    const routeError =
+      providerRepositoryObservation &&
+      providerRepositoryObservation.kind !== 'unavailable' &&
+      !providerRepositoryObservation.value.success
+        ? providerRepositoryObservation.value.error
+        : null;
+    const repositoryInfo = repositoryStore?.providerRepositoryInfo;
     return (
-      <div className="flex h-full min-h-0 w-full flex-col">
-        <p className="text-muted-foreground py-4 text-center text-sm">
-          {provider === 'gitlab'
-            ? 'Merge requests are unavailable for this remote.'
-            : 'Pull requests are currently available only for configured GitHub remotes.'}{' '}
-          You can change the remote in the project settings.
+      <div className="flex h-full min-h-0 w-full flex-col items-center gap-2 py-4">
+        <p className="text-muted-foreground text-center text-sm">
+          {routeError?.type === 'account_lookup_failed'
+            ? providerRepositoryErrorMessage(routeError)
+            : 'Pull requests are unavailable for this remote. You can change the remote in Project Settings.'}
         </p>
+        {repositoryInfo && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={repositoryInfo.loading}
+            onClick={() => void repositoryInfo.load()}
+          >
+            Refresh
+          </Button>
+        )}
       </div>
     );
   }

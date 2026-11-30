@@ -4,9 +4,14 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '@core/primitives/logging/browser/logger';
-import { PullRequestsSectionBody } from './pr-section';
+import { PullRequestsSectionBody, PullRequestsSectionHeader } from './pr-section';
 
-const mocks = vi.hoisted(() => ({ getLog: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getLog: vi.fn(),
+  resolveProvider: vi.fn(),
+  refreshRepository: vi.fn(),
+  repositoryUrl: null as string | null,
+}));
 
 vi.mock('@core/features/source-control/api/browser/client', () => ({
   checkoutSelector: (workspaceId: string) => ({ workspaceId }),
@@ -26,8 +31,7 @@ vi.mock('@emdash/ui/react/primitives', () => ({
   Tooltip: {
     Root: ({ children }: { children?: React.ReactNode }) =>
       React.createElement('div', null, children),
-    Trigger: ({ children }: { children?: React.ReactNode }) =>
-      React.createElement('div', null, children),
+    Trigger: ({ render }: { render?: React.ReactNode }) => render,
     Content: ({ children }: { children?: React.ReactNode }) =>
       React.createElement('div', null, children),
   },
@@ -42,7 +46,10 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
 vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
   getGitRepositoryStore: () => ({
     defaultBranch: { oid: 'base' },
-    pullRequestRepositoryUrl: null,
+    get pullRequestRepositoryUrl() {
+      return mocks.repositoryUrl;
+    },
+    providerRepositoryInfo: { load: mocks.resolveProvider },
     providerRepository: { provider: 'github' },
     providerRepositoryObservation: { kind: 'available' },
   }),
@@ -55,6 +62,7 @@ vi.mock('@core/features/tasks/contributions/browser/task-view-context', () => ({
 }));
 vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
   useTaskComposition: () => ({
+    diffView: { changesView: { expandedSections: { pullRequests: true } } },
     prStore: {
       currentPr: null,
       pullRequests: [],
@@ -76,7 +84,7 @@ vi.mock('@core/manifests/browser/project-availability-ui', () => ({
   projectAvailabilityUi: { getLiveActionDisabledReason: () => null },
 }));
 vi.mock('@core/services/pull-requests/api/client', () => ({
-  getPullRequestsRuntimeClient: async () => ({ refreshRepository: vi.fn() }),
+  getPullRequestsRuntimeClient: async () => ({ refreshRepository: mocks.refreshRepository }),
 }));
 vi.mock('./components/changes-view-mode-toggle', () => ({
   ChangesViewModeToggle: () => null,
@@ -96,12 +104,14 @@ vi.mock('./hooks/use-prefetch-diff-models', () => ({
 vi.mock('./components/changes-list-item', () => ({ ChangesListItem: () => null }));
 vi.mock('./components/nested-changes-tree', () => ({ NestedChangesTree: () => null }));
 vi.mock('./components/pr-entry/use-commit-files', () => ({ useCommitFiles: () => ({ data: [] }) }));
-vi.mock('./components/section-header', () => ({ SectionHeader: () => null }));
+vi.mock('./components/section-header', () => ({
+  SectionHeader: ({ actions }: { actions: React.ReactNode }) => actions,
+}));
 vi.mock('./hooks/use-changes-view-mode', () => ({
   useChangesViewMode: () => ({ mode: 'flat', setMode: vi.fn() }),
 }));
 
-describe('PullRequestsSectionBody commit failures', () => {
+describe('Pull requests section', () => {
   let dom: JSDOM;
   let root: Root;
   let host: HTMLDivElement;
@@ -115,6 +125,7 @@ describe('PullRequestsSectionBody commit failures', () => {
     host = dom.window.document.getElementById('root') as HTMLDivElement;
     root = createRoot(host);
     queryClient = new QueryClient();
+    mocks.repositoryUrl = null;
     mocks.getLog.mockResolvedValue({
       success: false,
       error: { type: 'git_error', message: 'Invalid git log output: malformed record' },
@@ -128,6 +139,34 @@ describe('PullRequestsSectionBody commit failures', () => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     dom.window.close();
+  });
+
+  it('re-resolves the route and refreshes the repository when Refresh starts with no URL', async () => {
+    const repositoryUrl = 'https://gitlab.example.com/acme/repo';
+    mocks.resolveProvider.mockImplementationOnce(async () => {
+      mocks.repositoryUrl = repositoryUrl;
+    });
+    mocks.refreshRepository.mockResolvedValueOnce({ success: true });
+    await act(async () => {
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(PullRequestsSectionHeader, { onSyncError: vi.fn() })
+        )
+      );
+    });
+
+    const refresh = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Refresh pull requests"]'
+    );
+    expect(refresh).not.toBeNull();
+    await act(async () => refresh?.click());
+    expect(mocks.resolveProvider).toHaveBeenCalledOnce();
+    expect(mocks.refreshRepository).toHaveBeenCalledExactlyOnceWith({
+      repositoryUrl,
+      policy: 'force',
+    });
   });
 
   it('keeps the branch section mounted and shows the runtime error', async () => {

@@ -6,6 +6,7 @@ import {
 } from '@emdash/core/primitives/host/api';
 import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import { pullRequestsPluginRegistry } from '@emdash/plugins/pull-requests';
+import { repositoryPluginRegistry } from '@emdash/plugins/repository';
 import { createScope } from '@emdash/shared/concurrency';
 import { runWithTimeout } from '@emdash/shared/scheduling';
 import { observe, peek } from '@emdash/wire/state';
@@ -623,6 +624,13 @@ export async function bootServices(
       }),
     onProjectOpened: (handler) => projectManager.on('projectOpened', handler),
     onProjectClosed: (handler) => projectManager.on('projectClosed', handler),
+    onAccountsChanged: (handler) =>
+      integrationsEvents.resolve(undefined).subscribe(({ delta }) => {
+        const event = integrationsEvents.def.eventSchema.safeParse(
+          (delta as { event?: unknown })?.event
+        );
+        if (event.success && repositoryPluginRegistry.get(event.data.providerId)) handler();
+      }),
     subscribeToProjectRemotes: (projectId, handler) => {
       const attached = projectManager.requireAttached(projectId);
       if (!attached.success || !attached.data.hasRepository) return undefined;

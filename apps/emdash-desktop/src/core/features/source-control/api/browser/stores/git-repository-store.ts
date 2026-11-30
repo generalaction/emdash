@@ -46,6 +46,14 @@ type RepositoryRemote = RemoteModel<RepositoryModel>;
 type RepositoryRemoteMember = ReturnType<RepositoryRemote>;
 
 export class GitRepositoryStore {
+  private static readonly active = new Set<GitRepositoryStore>();
+
+  static invalidateAllProviderRepositories(): void {
+    for (const store of GitRepositoryStore.active) {
+      store.providerRepositoryInfo.invalidate();
+    }
+  }
+
   private remote: RepositoryRemote | null = null;
   private model: RepositoryRemoteMember | null = null;
   private remoteScope: Scope | null = null;
@@ -135,6 +143,7 @@ export class GitRepositoryStore {
       },
       { fireImmediately: true }
     );
+    GitRepositoryStore.active.add(this);
   }
 
   start(): void {
@@ -187,6 +196,7 @@ export class GitRepositoryStore {
   }
 
   dispose(): void {
+    GitRepositoryStore.active.delete(this);
     this.started = false;
     this.providerRepositoryInfo.dispose();
     this.gitDefaultBranchInfo.dispose();
@@ -604,4 +614,8 @@ function waitForRepositoryModel(
       { scope }
     );
   });
+}
+
+export function invalidateAllProviderRepositories(): void {
+  GitRepositoryStore.invalidateAllProviderRepositories();
 }
