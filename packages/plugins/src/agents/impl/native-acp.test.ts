@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { pluginRegistry } from '../registry';
 
@@ -46,7 +47,8 @@ const nativeAcpProviders: Array<{
   {
     id: 'mistral',
     cli: '/usr/local/bin/vibe',
-    command: '/usr/local/bin/vibe-acp',
+    // The adapter joins with the host separator, so Windows yields backslashes.
+    command: join('/usr/local/bin', 'vibe-acp'),
     args: [],
   },
   {
