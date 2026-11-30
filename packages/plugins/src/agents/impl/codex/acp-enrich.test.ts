@@ -5,7 +5,7 @@ import { enrichCodexUpdate } from './acp-enrich';
 
 const startupFailure = (server: string): SessionUpdate => ({
   sessionUpdate: 'tool_call',
-  toolCallId: `mcp_startup.${encodeURIComponent(server)}`,
+  toolCallId: `mcp_startup.${encodeURIComponent(server)}.2f1c6e0a-6b7d-4b8e-9d55-0c1f3a7e9b21`,
   title: `mcp__${server}__startup`,
   kind: 'other',
   status: 'failed',
@@ -25,6 +25,8 @@ describe('Codex MCP startup diagnostics', () => {
   it.each([
     { toolCallId: 'ordinary-tool-call' },
     { toolCallId: 'mcp_startup.%ZZ' },
+    { toolCallId: 'mcp_startup.other.2f1c6e0a' },
+    { toolCallId: 'mcp_startup.docs' },
     { title: 'mcp__docs__search' },
     { status: 'completed' as const },
     { kind: 'execute' as const },

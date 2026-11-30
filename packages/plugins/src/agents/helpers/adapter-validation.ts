@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { builtinModules } from 'node:module';
 import { join } from 'node:path';
+import { parseAst } from 'rolldown/parseAst';
 import type { AdapterAsset } from './adapter-assets';
 import { adapterAssetFileName } from './adapter-assets';
 
@@ -75,97 +76,68 @@ export function validateAdapterBundleSource(options: {
   return errors;
 }
 
+/**
+ * The module specifiers a bundle loads at runtime: static imports and re-exports, dynamic
+ * `import()` and `require()`/`__require()` calls with a string literal. The bundle is
+ * parsed, so text that only looks like an import (inside strings, template literals,
+ * regular expressions or comments) is never counted.
+ */
 export function collectModuleSpecifiers(source: string): Set<string> {
   const specifiers = new Set<string>();
-
-  for (const line of source.split('\n')) {
-    const trimmed = line.trimStart();
-    if (!trimmed.startsWith('import ') && !trimmed.startsWith('export ')) continue;
-    const match = /\bfrom\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]/.exec(trimmed);
-    const specifier = match?.[1] ?? match?.[2];
+  const program = parseAst(source, { sourceType: 'unambiguous' }) as unknown as AstNode;
+  visit(program, (node) => {
+    const specifier = moduleSpecifierOf(node);
     if (specifier !== undefined) specifiers.add(specifier);
-  }
-
-  collectCallSpecifiers(source, 'require', specifiers);
-  collectCallSpecifiers(source, '__require', specifiers);
-  collectCallSpecifiers(source, 'import', specifiers);
-
+  });
   return specifiers;
 }
 
-function collectCallSpecifiers(source: string, callee: string, specifiers: Set<string>): void {
-  let quote: '"' | "'" | '`' | undefined;
-  let inLineComment = false;
-  let inBlockComment = false;
+type AstNode = { readonly type: string; readonly [key: string]: unknown };
 
-  for (let index = 0; index < source.length; index += 1) {
-    const char = source[index];
-    const next = source[index + 1];
+const REQUIRE_CALLEES: ReadonlySet<string> = new Set(['require', '__require']);
 
-    if (inLineComment) {
-      if (char === '\n') inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (char === '*' && next === '/') {
-        inBlockComment = false;
-        index += 1;
+function moduleSpecifierOf(node: AstNode): string | undefined {
+  switch (node.type) {
+    case 'ImportDeclaration':
+    case 'ExportNamedDeclaration':
+    case 'ExportAllDeclaration':
+    case 'ImportExpression':
+      return stringLiteralValue(node.source);
+    case 'CallExpression': {
+      const callee = node.callee as AstNode | undefined;
+      if (callee?.type !== 'Identifier' || !REQUIRE_CALLEES.has(callee.name as string)) {
+        return undefined;
       }
-      continue;
+      return stringLiteralValue((node.arguments as unknown[] | undefined)?.[0]);
     }
-    if (quote !== undefined) {
-      if (char === '\\') {
-        index += 1;
-        continue;
-      }
-      if (char === quote) quote = undefined;
-      continue;
-    }
-
-    if (char === '/' && next === '/') {
-      inLineComment = true;
-      index += 1;
-      continue;
-    }
-    if (char === '/' && next === '*') {
-      inBlockComment = true;
-      index += 1;
-      continue;
-    }
-    if (char === '"' || char === "'" || char === '`') {
-      quote = char;
-      continue;
-    }
-
-    if (!source.startsWith(callee, index) || isIdentifierChar(source[index - 1])) continue;
-    let cursor = index + callee.length;
-    if (isIdentifierChar(source[cursor])) continue;
-    while (/\s/.test(source[cursor] ?? '')) cursor += 1;
-    if (source[cursor] !== '(') continue;
-    cursor += 1;
-    while (/\s/.test(source[cursor] ?? '')) cursor += 1;
-    const literalQuote = source[cursor];
-    if (literalQuote !== '"' && literalQuote !== "'") continue;
-    cursor += 1;
-    let specifier = '';
-    for (; cursor < source.length; cursor += 1) {
-      const literalChar = source[cursor];
-      if (literalChar === '\\') {
-        specifier += literalChar + (source[cursor + 1] ?? '');
-        cursor += 1;
-        continue;
-      }
-      if (literalChar === literalQuote) {
-        specifiers.add(specifier);
-        break;
-      }
-      specifier += literalChar;
-    }
+    default:
+      return undefined;
   }
 }
 
-function isIdentifierChar(char: string | undefined): boolean {
-  return char !== undefined && /[$\w]/.test(char);
+function stringLiteralValue(node: unknown): string | undefined {
+  if (!isAstNode(node) || node.type !== 'Literal') return undefined;
+  return typeof node.value === 'string' ? node.value : undefined;
+}
+
+function isAstNode(value: unknown): value is AstNode {
+  return typeof value === 'object' && value !== null && typeof (value as AstNode).type === 'string';
+}
+
+/** Visits every node depth-first without recursion, so a deeply nested bundle cannot overflow. */
+function visit(root: AstNode, onNode: (node: AstNode) => void): void {
+  const stack: AstNode[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as AstNode;
+    onNode(node);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) {
+        for (const item of value) if (isAstNode(item)) stack.push(item);
+      } else if (isAstNode(value)) {
+        stack.push(value);
+      }
+    }
+  }
 }
 
 export function isAllowedAdapterSpecifier(specifier: string): boolean {

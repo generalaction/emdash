@@ -19,6 +19,7 @@ import { messageFromItem, messageUnitDef } from '@components/rows/message/messag
 import { notificationUnitDef } from '@components/rows/notification/notification.def';
 import { planFromItem, planUnitDef } from '@components/rows/plan/plan.def';
 import { resourceLinkUnitDef } from '@components/rows/resource-link/resource-link.def';
+import { subagentSessionUnitDef } from '@components/rows/subagent-session/subagent-session.def';
 import { thinkingGroupUnitDef } from '@components/rows/thinking/thinking-group.def';
 import { thinkingUnitDef } from '@components/rows/thinking/thinking.def';
 import {
@@ -195,6 +196,11 @@ export const SEGMENTERS: Record<string, ItemSegmenter> = {
   diff: nativePassthrough<ChatItem>('diff', (item) => item, COMPOSITE_CHROME),
   plan: nativePassthrough<ChatItem>('plan', (item) => item, COMPOSITE_CHROME),
   subagent: nativePassthrough<ChatItem>('subagent', (item) => item, COMPOSITE_CHROME),
+  'subagent-session': nativePassthrough<ChatItem>(
+    'subagent-session',
+    (item) => item,
+    COMPOSITE_CHROME
+  ),
   'resource-link': nativePassthrough<ChatItem>('resource-link', (item) => item, COMPOSITE_CHROME),
   'execute-tool-call': toolNodeSegment('execute-tool-call'),
   'read-tool-call': toolNodeSegment('read-tool-call'),
@@ -235,6 +241,7 @@ export const UNIT_REGISTRY: Record<string, RegistryUnitDef> = {
   'thinking-group': thinkingGroupUnitDef as unknown as RegistryUnitDef,
   'file-op': fileOpUnitDef as unknown as RegistryUnitDef,
   subagent: subagentUnitDef as unknown as RegistryUnitDef,
+  'subagent-session': subagentSessionUnitDef as unknown as RegistryUnitDef,
   tool: toolUnitDef as unknown as RegistryUnitDef,
   execute: executeUnitDef as unknown as RegistryUnitDef,
   'resource-link': resourceLinkUnitDef as unknown as RegistryUnitDef,

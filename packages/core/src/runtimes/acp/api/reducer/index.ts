@@ -50,6 +50,7 @@ export {
 } from './ids';
 
 export { AcpTranscriptParser } from './parser';
+export { SubagentTranscripts } from './subagent-transcripts';
 export type { AcpTranscriptParserDeps, ReplayEntry, ReplayResult } from './parser';
 
 export type { SessionCommand, SessionConfigState, SessionUsage } from '../models/config';

@@ -239,6 +239,14 @@ export const tabDescriptorSchema = z.discriminatedUnion('kind', [
     isPreview: z.boolean(),
   }),
   z.object({
+    kind: z.literal('acp-subagent'),
+    tabId: z.string(),
+    conversationId: z.string(),
+    sessionId: z.string(),
+    title: z.string().optional(),
+    isPreview: z.boolean(),
+  }),
+  z.object({
     kind: z.literal('file'),
     tabId: z.string(),
     path: z.string(),

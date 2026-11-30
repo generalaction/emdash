@@ -169,7 +169,12 @@ describe('workspace-server package helpers', () => {
   it('parses adapter assets from the built plugins manifest', () => {
     expect(
       parseAdapterAssetInfos([
-        { name: 'claude-acp', format: 'esm', specifier: '@agentclientprotocol/claude-agent-acp' },
+        {
+          name: 'claude-acp',
+          format: 'esm',
+          package: '@agentclientprotocol/claude-agent-acp',
+          entry: 'dist/index.js',
+        },
         { name: 'codex-acp', format: 'cjs', external: ['@openai/codex'] },
       ])
     ).toEqual([

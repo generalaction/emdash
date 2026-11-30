@@ -21,6 +21,18 @@ describe('adapter bundle validation', () => {
     expect([...specifiers].sort()).toEqual(['node:crypto', 'node:fs', 'node:os', 'node:path']);
   });
 
+  it('ignores require text inside nested template literals', () => {
+    const specifiers = collectModuleSpecifiers(
+      [
+        'const code = _`${cond ? _`inner ${x}` : ""} require("ajv/dist/runtime/x")`;',
+        'const formats = _`require("ajv-formats/dist/formats").${name}`;',
+        'const live = `${require("node:fs")}`;',
+      ].join('\n')
+    );
+
+    expect([...specifiers]).toEqual(['node:fs']);
+  });
+
   it('allows only Node builtins as live specifiers', () => {
     expect(
       validateAdapterBundleSource({
@@ -56,8 +68,8 @@ describe('adapter bundle validation', () => {
   it('validates declared adapter files in a directory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'emdash-adapter-validation-'));
     const assets: AdapterAsset[] = [
-      { name: 'ok', specifier: '@example/ok', format: 'esm' },
-      { name: 'missing', specifier: '@example/missing', format: 'cjs' },
+      { name: 'ok', package: '@example/ok', entry: 'index.js', format: 'esm' },
+      { name: 'missing', package: '@example/missing', entry: 'index.js', format: 'cjs' },
     ];
 
     try {

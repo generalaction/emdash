@@ -799,6 +799,8 @@ export function finalizeItems(items: TranscriptItem[], at: number): TranscriptIt
     switch (item.kind) {
       case 'notification':
       case 'message':
+      // A subagent outlives the turn that announced it; its state comes from the parent.
+      case 'subagent-session':
         return item;
       case 'thinking':
         return item.status === 'thinking'

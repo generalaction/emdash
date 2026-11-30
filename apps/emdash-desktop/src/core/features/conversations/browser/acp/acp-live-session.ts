@@ -313,7 +313,7 @@ export class AcpLiveSession {
   }
 }
 
-function replicaValueState<T>(
+export function replicaValueState<T>(
   handle: LiveClientHandle<T>,
   schema: z.ZodType<T>,
   parentScope: Scope,

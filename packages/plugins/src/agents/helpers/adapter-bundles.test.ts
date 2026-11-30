@@ -12,11 +12,12 @@ const packageDirectory = dirname(fileURLToPath(new URL('../../../package.json', 
 const adapterDirectory = join(packageDirectory, 'dist/adapters');
 
 describe('built adapter bundles', () => {
+  // Parses every bundle (several MB), which takes seconds on a busy CI runner.
   it('passes size and dependency validation', async () => {
     await expect(
       validateAdapterBundleAssets({ adapterDirectory, assets: adapterAssets })
     ).resolves.toBeUndefined();
-  });
+  }, 30_000);
 
   it('boots each adapter from a directory without node_modules', async () => {
     for (const asset of adapterAssets) {

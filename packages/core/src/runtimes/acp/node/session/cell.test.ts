@@ -105,6 +105,68 @@ describe('SessionCell prompts', () => {
     }
   });
 
+  it('settles subagents a replay announced without a state once it ends', () => {
+    const { cell } = makePendingCell();
+    try {
+      // Codex announces a child cut off by a quit again on load, without `state`, and
+      // sends nothing more for it; the same holds for a child that child started.
+      cell.beginReplay();
+      cell.push({ kind: 'subagent_session', sessionId: 'child-1', title: 'Explore' });
+      cell.pushSubagent('child-1', { kind: 'subagent_session', sessionId: 'grandchild-1' });
+      cell.push({ kind: 'subagent_session', sessionId: 'child-2', state: 'running' });
+      cell.push({ kind: 'subagent_session', sessionId: 'child-2', title: 'Still going' });
+      cell.endReplay();
+
+      expect(cell.transcript.agents).toMatchObject([
+        { agentId: 'child-1', status: 'failed' },
+        { agentId: 'child-2', status: 'running' },
+      ]);
+      expect(cell.subagents.get('child-1')?.agents).toMatchObject([
+        { agentId: 'grandchild-1', status: 'failed' },
+      ]);
+      expect(cell.subagents.row(cell.transcript, 'child-1')).toMatchObject({
+        state: 'idle',
+        outcome: 'cancelled',
+      });
+      expect(cell.sessionState.backgroundAgentCount).toBe(1);
+    } finally {
+      cell.dispose();
+    }
+  });
+
+  it('publishes every subagent again once a replay ends', () => {
+    const changed: Array<{ sessionId: string; replaying: boolean }> = [];
+    const { cell } = makePendingCell(new FakeAcpAgent(), {
+      callbacks: {
+        onSubagentTranscriptChanged: (sessionId) =>
+          changed.push({ sessionId, replaying: cell.sessionState.transcript === null }),
+      },
+    });
+    try {
+      cell.beginReplay();
+      cell.push({
+        kind: 'subagent_session',
+        sessionId: 'child-1',
+        title: 'Explore',
+        state: 'running',
+      });
+      cell.pushSubagent('child-1', {
+        kind: 'message',
+        role: 'assistant',
+        messageId: 'm1',
+        text: 'Done.',
+      });
+      expect(changed.every((entry) => entry.replaying)).toBe(true);
+      changed.length = 0;
+
+      cell.endReplay();
+
+      expect(changed).toEqual([{ sessionId: 'child-1', replaying: false }]);
+    } finally {
+      cell.dispose();
+    }
+  });
+
   it('rejects notifications outside a usable session just like other transcript events', () => {
     const { cell } = makePendingCell();
     try {
@@ -225,25 +287,86 @@ describe('SessionCell prompts', () => {
       prompt: [{ type: 'text', text: 'queued' }],
     });
   });
-  it('settles a background agent left running by an unknown state when the process closes', () => {
+  it.each(['running', 'unknown'] as const)(
+    'stops a subagent left %s when the process closes, its row and its transcript',
+    (state) => {
+      const { cell } = makeCell();
+      cell.push({
+        kind: 'subagent_session',
+        sessionId: 'child-1',
+        title: 'Explore',
+        state: 'running',
+      });
+      cell.pushSubagent('child-1', {
+        kind: 'message',
+        role: 'assistant',
+        messageId: 'm1',
+        text: 'Working…',
+      });
+      if (state === 'unknown') cell.push({ kind: 'subagent_session', sessionId: 'child-1', state });
+      expect(cell.sessionState.backgroundAgentCount).toBe(1);
+
+      cell.processClosed(1);
+
+      expect(cell.transcript.agents).toMatchObject([{ agentId: 'child-1', status: 'failed' }]);
+      expect(cell.sessionState.backgroundAgentCount).toBe(0);
+      expect(cell.history().committed.flatMap((turn) => turn.items)).toEqual([
+        expect.objectContaining({
+          kind: 'subagent-session',
+          sessionId: 'child-1',
+          state: 'idle',
+          outcome: 'cancelled',
+        }),
+      ]);
+      expect(cell.subagents.get('child-1')?.activeTurn).toBeNull();
+    }
+  );
+  it('keeps working while a nested subagent runs and stops it with the rest', () => {
     const { cell } = makeCell();
-    cell.push({
-      kind: 'subagent',
-      toolCallId: 'tool-1',
-      agentId: 'agent-1',
-      title: 'Background agent',
-      status: 'in_progress',
-      parentToolCallId: null,
-      background: true,
+    cell.push({ kind: 'subagent_session', sessionId: 'child-1', state: 'running' });
+    cell.pushSubagent('child-1', {
+      kind: 'subagent_session',
+      sessionId: 'grandchild-1',
+      state: 'running',
     });
-    // The Claude transform maps a child's `unknown` state to `ignored`.
-    cell.push({ kind: 'ignored' });
+    cell.push({
+      kind: 'subagent_session',
+      sessionId: 'child-1',
+      state: 'idle',
+      stopReason: 'end_turn',
+    });
+
     expect(cell.sessionState.backgroundAgentCount).toBe(1);
+    expect(cell.sessionState.canCancel).toBe(true);
 
     cell.processClosed(1);
 
-    expect(cell.transcript.agents).toMatchObject([{ agentId: 'agent-1', status: 'failed' }]);
+    expect(cell.subagents.get('child-1')?.agents).toMatchObject([
+      { agentId: 'grandchild-1', status: 'failed' },
+    ]);
     expect(cell.sessionState.backgroundAgentCount).toBe(0);
+  });
+  it('keeps the last state of each subagent for views that outlive the cell', () => {
+    const { cell } = makeCell();
+    cell.push({
+      kind: 'subagent_session',
+      sessionId: 'child-1',
+      title: 'Explore',
+      state: 'running',
+    });
+    cell.pushSubagent('child-1', {
+      kind: 'message',
+      role: 'assistant',
+      messageId: 'm',
+      text: 'Hi',
+    });
+
+    expect(cell.subagentFinalSnapshots()).toEqual([
+      expect.objectContaining({
+        sessionId: 'child-1',
+        row: expect.objectContaining({ state: 'unknown', title: 'Explore' }),
+      }),
+    ]);
   });
   it('never lets a tool event with a parent open, end, or count work, in any phase', async () => {
     const { cell, agent } = makeCell();

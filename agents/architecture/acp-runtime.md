@@ -243,10 +243,12 @@ running agent as failed.
 
 ### Child sessions
 
-Providers may declare extra client capabilities (`IAcpBehavior.clientCapabilities`, merged under
-the shared `initialize` fields). A provider that declares `subagents` reports each subagent as a
-child ACP session, announced by a `subagent_update` on its parent. Every rule below is decided by
-identity (which conversation, which launching call), never by what was seen when.
+The shared `initialize` handshake declares `clientCapabilities.subagents: {}` for every agent
+(ACP subagents RFD; providers may add other capabilities through
+`IAcpBehavior.clientCapabilities` but cannot override `subagents`). An agent that exposes
+subagents reports each one as a child ACP session, announced by a `subagent_update` on its parent
+before any child traffic; exposing them is optional for agents. Every rule below is decided by
+identity (which conversation, which child session, which run), never by what was seen when.
 
 **Binding.** `SessionRouter` binds a child id to the announcing connection generation and parent
 conversation. Every entry point that receives a session id (session updates, permission requests,
@@ -261,23 +263,37 @@ retired ids are kept; beyond that the oldest is forgotten and becomes an unknown
 session updates may adopt an unknown id for a conversation being loaded; permission and terminal
 requests never do.
 
-**Launching call.** The adapter starts every run of a child with a `session_message` from the
-parent whose `messageId` is the call behind the run: the Agent call for a launch, the call that
-resumed it (such as SendMessage) for a resume. A launch result that names the child (`agentId`)
-links it too, in either order with the announcement. The first link is the child's launching
-call; the latest is its current run. A replay can send a child's tool calls before its link (a
-child transcript with no leading text): while the owning conversation is loading, a child's
-events are held until the link arrives (at most 256 per child) and dropped, with a log, if the
-load ends first.
+**Runs.** Claude Code starts every run of a child with a `session_message` from the parent whose
+`messageId` is the call behind the run: the Agent call for a launch, the call that resumed it
+(such as SendMessage) for a resume. A launch result that names the child (`agentId`) links it
+too. Links only serve Stop (below); a child's transcript never depends on them. Codex sends no
+launching call, so its children have no linked run.
 
-**Child traffic.** Only the child's `tool_call` and `tool_call_update` updates are routed, under
-the parent's session id. Each is attached under the child's launching call: a parent the event
-names is kept only when it is one of the child's own calls (deeper nesting, bounded per child).
-So a forwarded child event always has a parent, and the reducer never treats one as foreground:
-it cannot open or end a turn, or change usage or the background-agent count, in any phase. Child
-events before the launching call is known, a child's own Agent calls, and events whose id is a
-call of the parent or of another child of the conversation are dropped and logged. Everything
-else a child sends (messages, usage, config, commands, plans, `subagent_update`) is dropped.
+**Child traffic.** Everything a child sends on its own session id goes to that child's
+transcript (`SessionRouteTarget.onChildSessionUpdate`), unchanged and never to the parent's:
+`SessionCell.subagents` (`SubagentTranscripts`, `api/reducer/subagent-transcripts.ts`) folds one
+transcript per child with the same reducer as the conversation. A directed `session_message`
+becomes a user message when the child received it (its task) and an assistant message when the
+child sent it (its report). A parent a child's call names is kept only when it is one of the
+child's own calls. A child's own `subagent_update` announces a nested child, which gets its own
+route (parent: the child) and transcript. A child's open turn is committed when its parent
+reports it `idle`. Replay clears the subagent transcripts; the agent replays every child.
+
+**Parent row.** The parent's reducer turns each `subagent_update` into one `subagent-session`
+item (`api/models/turns/subagents.ts`), placed where the child was announced (the active turn, or
+the latest turn between turns) and patched in place by later updates: title, description, run
+state (`running`, `requires_action`, `idle`, `unknown`), the outcome of its last run (from the
+`idle` stop reason) and its start and end times. A running child counts as a running background
+agent until it reports `idle`. An agent that also reports the child as a launch tool call that
+names it (`agentId`) keeps that row instead, and the announcement only settles it.
+
+**Wire.** The `subagent` live model (key `{ conversationId, sessionId }`) serves a child as a
+read-only `SessionState` (its transcript position; generating while its run is open), its own
+config (`config`: model, thinking level) and its row in the announcing transcript (`info`), and
+`loadHistory` with `subagentSessionId` pages its committed turns. The desktop opens a child in a
+read-only `acp-subagent` tab from its row; where the composer would be, the tab shows the
+agent icon, model, thinking level and run time; closing the conversation's tab closes
+its subagent tabs. This changed the transcript item union, so it is protocol 13.0.
 
 **Permissions.** A child's permission request goes to the owning conversation's permission UI
 and is answered on the same request, even when the child last reported `idle` (a resumed child
@@ -302,9 +318,16 @@ announced before the Stop.
 
 **Teardown.** Unregistering a conversation removes its child routes, call numbers and marks.
 The provider's `forgetSession` hook is called with the session's ACP session id and conversation
-id, so the Claude transform drops that session's remembered agent titles. The parent's own settle
-of running agents as failed is unchanged; it also settles a row a provider left running with an
-unobservable (`unknown`) state, on Stop and when the process closes.
+id, so the Claude transform drops that session's remembered agent titles. On Stop and when the
+process closes, the parent settles every running agent as failed; a running child (including one
+left `unknown`) is ended as `idle` with stop reason `cancelled`, which settles its row (shown as
+stopped) and commits its transcript. Tearing a session down then publishes each open subagent
+view one last time: not generating, with its row's open run shown as `unknown`.
+
+Only `running` and `requires_action` count as a child's activity in the router; `unknown` (which
+codex-acp reports for children that already went idle) never makes a finished child active again,
+so a later Stop does not claim it. A row announced during a replay is marked `replayed`: its
+times are when it was replayed, so clients show no run time for it.
 The required session `transcript` field contains the coherent active turn and history position;
 it is explicitly `null` before activation, during replay, and while suspended. There is no separate
 active-turn stream or session-level history-revision notification. Available history pages always
