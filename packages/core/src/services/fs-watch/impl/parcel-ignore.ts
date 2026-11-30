@@ -1,5 +1,9 @@
-/** Glob syntax beyond `*`; a pattern using any of it is passed to Parcel unchanged. */
-const GLOB_SYNTAX = /[?[\]{}()!+@|\\]/;
+/** One path segment of plain characters, never `.` or `..`. */
+const NAME = String.raw`(?!\.\.?(?:/|$))[\w.-]+`;
+/** A relative path of plain segments: no glob syntax, quotes, empty segments, `.` or `..`. */
+const PLAIN_PATH = new RegExp(String.raw`^${NAME}(?:/${NAME})*$`);
+/** A plain segment followed by one trailing `*`, as in `.watchman-cookie-*`. */
+const NAME_PREFIX = new RegExp(String.raw`^${NAME}\*$`);
 
 /**
  * Rewrites watch ignore globs into fewer patterns with the same meaning that @parcel/watcher can
@@ -7,33 +11,31 @@ const GLOB_SYNTAX = /[?[\]{}()!+@|\\]/;
  * picomatch builds for `**\/x` runs a lookahead at every character. On a 300k-file tree the
  * workspace profile took 15 s to start and file-search's 302 s; rewritten, 3 s and 3.5 s.
  *
- * - `x` and `x/**` with a literal `x` become the plain path `x` (Parcel compares path prefixes).
- * - All `**\/x` become one `*(*\/)@(x|y)`, and all `**\/x/**` one `*(*\/)@(x|y)*(/*)`. These
- *   extglobs walk whole segments, so their regexes need no per-character lookahead. `x` may
- *   contain `/` and `*`.
- * - Anything else is passed through unchanged.
+ * Only these shapes are rewritten, `p` being a relative path of plain segments:
+ * - `p/**` becomes the plain path `p` (Parcel compares path prefixes);
+ * - every `**\/p` and `**\/name*` joins one `*(*\/)@(p|name*)`, and every `**\/p/**` one
+ *   `*(*\/)@(p|q)*(/*)`. These extglobs walk whole segments, so their regexes need no
+ *   per-character lookahead.
+ *
+ * Every other pattern is passed through unchanged.
  */
 export function parcelIgnore(globs: readonly string[]): string[] {
   const paths = new Set<string>();
-  const anywhere = new Set<string>();
-  const anywhereTree = new Set<string>();
+  const leaves = new Set<string>();
+  const trees = new Set<string>();
   const rest: string[] = [];
   for (const glob of globs) {
     const tree = glob.endsWith('/**');
     const body = tree ? glob.slice(0, -3) : glob;
-    if (!body || GLOB_SYNTAX.test(body) || body.includes('**', body.startsWith('**/') ? 3 : 0)) {
-      rest.push(glob);
-    } else if (body.startsWith('**/')) {
-      (tree ? anywhereTree : anywhere).add(body.slice(3));
-    } else if (!body.includes('*')) {
-      paths.add(body);
-    } else {
-      rest.push(glob);
-    }
+    const name = body.startsWith('**/') ? body.slice(3) : undefined;
+    if (name !== undefined && PLAIN_PATH.test(name)) (tree ? trees : leaves).add(name);
+    else if (name !== undefined && !tree && NAME_PREFIX.test(name)) leaves.add(name);
+    else if (tree && PLAIN_PATH.test(body)) paths.add(body);
+    else rest.push(glob);
   }
   const out = [...paths, ...rest];
-  const leaves = [...anywhere].filter((name) => !anywhereTree.has(name));
-  if (leaves.length > 0) out.push(`*(*/)@(${leaves.join('|')})`);
-  if (anywhereTree.size > 0) out.push(`*(*/)@(${[...anywhereTree].join('|')})*(/*)`);
+  const leafOnly = [...leaves].filter((name) => !trees.has(name));
+  if (leafOnly.length > 0) out.push(`*(*/)@(${leafOnly.join('|')})`);
+  if (trees.size > 0) out.push(`*(*/)@(${[...trees].join('|')})*(/*)`);
   return out;
 }

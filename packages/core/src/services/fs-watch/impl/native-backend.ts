@@ -232,7 +232,8 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
 
 function parcelOptions(key: WatchKey, platform: NodeJS.Platform): parcelWatcher.Options {
   const backend = parcelBackend(key.backend, platform);
-  const ignore = parcelIgnore(key.ignore);
+  // Only Linux crawls the root at start; elsewhere the list is passed as given.
+  const ignore = platform === 'linux' ? parcelIgnore(key.ignore) : key.ignore;
   return backend ? { ignore, backend } : { ignore };
 }
 
