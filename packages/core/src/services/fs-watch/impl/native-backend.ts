@@ -5,6 +5,7 @@ import {
   systemClock,
   TimeoutError,
   type Clock,
+  type TimerHandle,
 } from '@emdash/shared/scheduling';
 import parcelWatcher from '@parcel/watcher';
 import type { WatchBackendPreference } from '#services/fs-watch/api';
@@ -27,6 +28,9 @@ const NATIVE_START_TIMEOUT_MS = 10_000;
  * every other root's events.
  */
 const NATIVE_HANG_TIMEOUT_MS = 5 * 60_000;
+
+/** How long a start whose caller gave up is kept for the next request for the same root. */
+const UNCLAIMED_START_TTL_MS = 60_000;
 
 export type NativeWatchBackendOptions = {
   onError?: WatchOnError;
@@ -86,69 +90,102 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
     return error;
   };
 
-  const disposeLateSubscription = (
-    key: WatchKey,
-    pending: Promise<parcelWatcher.AsyncSubscription>
-  ): void => {
-    void pending.then(
-      (subscription) =>
-        subscription
-          .unsubscribe()
-          .catch((error) => reportError(`unsubscribe late watch ${key.root}`, error)),
-      () => {}
+  /** A native start, with the callback its events currently go to. */
+  type NativeStart = {
+    pending: Promise<parcelWatcher.AsyncSubscription>;
+    deliver: parcelWatcher.SubscribeCallback;
+    expiry?: TimerHandle;
+  };
+  // Starts whose callers gave up (timed out or cancelled), by watch key. The next request for the
+  // same key uses one instead of queueing another crawl; one nobody claims is dropped after a while.
+  const unclaimed = new Map<string, NativeStart>();
+  const park = (id: string, root: string, start: NativeStart): void => {
+    start.deliver = () => {};
+    unclaimed.set(id, start);
+    start.pending.then(
+      (subscription) => {
+        if (unclaimed.get(id) !== start) return;
+        const drop = (): void => {
+          if (unclaimed.get(id) !== start) return;
+          unclaimed.delete(id);
+          subscription.unsubscribe().catch((error) => reportError(`unsubscribe ${root}`, error));
+        };
+        start.expiry = clock.schedule(UNCLAIMED_START_TTL_MS, drop, { unref: true });
+      },
+      () => {
+        if (unclaimed.get(id) === start) unclaimed.delete(id);
+      }
     );
   };
 
   /**
-   * Runs one native subscribe in the start queue. The returned promise settles when the call
-   * returns, its scope is cancelled, or it misses the start timeout. The queue slot is held until
-   * the native call has actually returned (it cannot be cancelled, and Parcel holds its backend
-   * lock meanwhile), so the next start's timeout measures only its own work.
+   * Runs one native subscribe in the start queue, or takes over an unclaimed start for the same
+   * key. The returned promise settles when the call returns, its scope is cancelled, or it misses
+   * the start timeout. The queue slot is held until the native call has actually returned (it
+   * cannot be cancelled, and Parcel holds its backend lock meanwhile), so the next start's
+   * timeout measures only its own work.
    */
   const startNativeSubscription = (
     key: WatchKey,
     scope: Scope,
-    start: () => Promise<parcelWatcher.AsyncSubscription>
+    ...[dir, callback, nativeOptions]: Parameters<ParcelSubscribeFn>
   ): Promise<parcelWatcher.AsyncSubscription> =>
     new Promise((resolve, reject) => {
+      const id = JSON.stringify(key);
       let settled = false;
       const fail = (error: unknown): void => {
         if (settled) return;
         settled = true;
         reject(error);
       };
+      const follow = (start: NativeStart): (() => void) => {
+        start.deliver = callback;
+        const abandon = (error: unknown): void => {
+          if (settled) return;
+          fail(error);
+          park(id, key.root, start);
+        };
+        const startTimer = clock.schedule(
+          NATIVE_START_TIMEOUT_MS,
+          () => abandon(new NativeWatchStartupTimeoutError(key.root, NATIVE_START_TIMEOUT_MS)),
+          { unref: true }
+        );
+        const onAbort = (): void =>
+          abandon(new NativeWatchStartupCancelledError(key.root, abortReason(scope.signal)));
+        scope.signal.addEventListener('abort', onAbort, { once: true });
+        start.pending.then((subscription) => {
+          if (settled) return;
+          settled = true;
+          resolve(subscription);
+        }, fail);
+        return () => {
+          startTimer.dispose();
+          scope.signal.removeEventListener('abort', onAbort);
+        };
+      };
+      const claimed = unclaimed.get(id);
+      if (claimed) {
+        unclaimed.delete(id);
+        claimed.expiry?.dispose();
+        const cleanup = follow(claimed);
+        void claimed.pending.then(cleanup, cleanup);
+        return;
+      }
       startLimiter
         .run(scope.signal, async () => {
           if (poisoned) throw poisoned;
           if (scope.signal.aborted) {
             throw abortReason(scope.signal, 'Native watcher startup cancelled');
           }
-          const pending = start();
-          const abandon = (error: unknown): void => {
-            if (settled) return;
-            fail(error);
-            disposeLateSubscription(key, pending);
+          const start: NativeStart = {
+            deliver: callback,
+            pending: subscribe(dir, (error, events) => start.deliver(error, events), nativeOptions),
           };
-          const startTimer = clock.schedule(
-            NATIVE_START_TIMEOUT_MS,
-            () => abandon(new NativeWatchStartupTimeoutError(key.root, NATIVE_START_TIMEOUT_MS)),
-            { unref: true }
-          );
-          const onAbort = (): void =>
-            abandon(new NativeWatchStartupCancelledError(key.root, abortReason(scope.signal)));
-          scope.signal.addEventListener('abort', onAbort, { once: true });
-          pending.then(
-            (subscription) => {
-              if (settled) return;
-              settled = true;
-              resolve(subscription);
-            },
-            (error: unknown) => fail(error)
-          );
+          const cleanup = follow(start);
           try {
             await runWithTimeout(
               () =>
-                pending.then(
+                start.pending.then(
                   () => {},
                   () => {}
                 ),
@@ -159,8 +196,7 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
               throw poison(new NativeWatchHungError(key.root, error));
             throw error;
           } finally {
-            startTimer.dispose();
-            scope.signal.removeEventListener('abort', onAbort);
+            cleanup();
           }
         })
         .catch(fail);
@@ -176,7 +212,8 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
         sink.events,
         sink.resync,
         reportError,
-        (...args) => startNativeSubscription(key, scope, () => subscribe(...args))
+        (...args) => startNativeSubscription(key, scope, ...args),
+        clock
       );
       let ready = false;
       scope.add(() => {
@@ -184,7 +221,7 @@ export function nativeWatchBackend(options: NativeWatchBackendOptions = {}): Nat
           .dispose()
           .catch((error) => reportError(`dispose watch ${key.root}`, error));
         if (ready) return disposal;
-        // Parcel startup cannot be cancelled. The start queue disposes a late native result.
+        // Parcel startup cannot be cancelled. A late native result is kept for the next request.
         void disposal;
       });
       await native.ready();
