@@ -14,7 +14,6 @@ import { deleteProject, type ProjectDeletionDependencies } from './operations/de
 import { ensureDefaultRepositoriesRoot } from './operations/ensure-default-repositories-root';
 import { getProjects } from './operations/getProjects';
 import { initializeRepository } from './operations/initialize-repository';
-import { reattachProjectWorkspace } from './operations/reattach-project-workspace';
 import { renameProject } from './operations/renameProject';
 import { resolveRepositoryDestination } from './operations/resolve-repository-destination';
 import { trustProjectRepository } from './operations/trust-repository';
@@ -39,8 +38,6 @@ export function createProjectOperations(dependencies: ProjectOperationDependenci
     trustRepository: (host: HostRef, path: string, safeDirectory: string) =>
       trustProjectRepository(dependencies, host, path, safeDirectory),
     initializeRepository: (projectId: string) => initializeRepository(dependencies, projectId),
-    reattachProjectWorkspace: (projectId: string) =>
-      reattachProjectWorkspace(dependencies, projectId),
     resolveRepositoryDestination: (input: Parameters<typeof resolveRepositoryDestination>[1]) =>
       resolveRepositoryDestination(placement, input),
     getDefaultRepositoriesRoot: (host: HostRef) => placement.resolveRepositoriesRoot(host),

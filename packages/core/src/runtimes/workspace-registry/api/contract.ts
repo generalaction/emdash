@@ -116,13 +116,6 @@ export const workspaceRegistryContract = defineContract({
     error: createWorkspaceErrorSchema,
   }),
 
-  /** Restore a stored workspace binding only if the path still resolves to itself. */
-  restoreWorkspace: fallible({
-    input: createWorkspaceInputSchema,
-    data: workspaceRecordSchema,
-    error: createWorkspaceErrorSchema,
-  }),
-
   /**
    * Creates a worktree from a repository spec as one plain RPC: registers the record
    * immediately (outcome 'started'), executes the foreground pipeline inspect →

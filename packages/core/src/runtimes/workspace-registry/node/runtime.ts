@@ -507,12 +507,6 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(() => this.createWorkspaceLocked(input));
   }
 
-  restoreWorkspace(
-    input: CreateWorkspaceInput
-  ): Promise<Result<WorkspaceRecord, CreateWorkspaceError>> {
-    return this.enqueue(() => this.createWorkspaceLocked(input, { requireCanonicalPath: true }));
-  }
-
   /**
    * Deactivate-if-active + unregister. Preserves workspace files; cleans owned attachments. Idempotent on absent ids.
    * A failing teardown is a removal-stage failure: recorded durably on the record
@@ -1146,23 +1140,12 @@ export class WorkspaceRegistryRuntime {
   }
 
   private async createWorkspaceLocked(
-    input: CreateWorkspaceInput,
-    options?: { requireCanonicalPath: boolean }
+    input: CreateWorkspaceInput
   ): Promise<Result<WorkspaceRecord, CreateWorkspaceError>> {
     await this.bootConfigHydration;
     const canonical = await canonicalizeWorkspacePath(input.path);
     if (canonical === null) {
       return err({ type: 'path-not-found', path: input.path });
-    }
-    if (
-      options?.requireCanonicalPath &&
-      !this.store.pathsEqual(path.resolve(input.path), canonical)
-    ) {
-      return err({
-        type: 'immutable-field-mismatch',
-        workspaceId: input.workspaceId,
-        message: `The stored workspace folder now resolves to a different path: '${canonical}'`,
-      });
     }
 
     const existing = this.store.get(input.workspaceId);

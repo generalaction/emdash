@@ -1,8 +1,7 @@
-import { err, ok } from '@emdash/shared';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Project, ReattachProjectWorkspaceResult } from '@core/primitives/projects/api';
+import type { Project } from '@core/primitives/projects/api';
 import type { ProjectSettingsError } from '../../../api/project-settings-page';
 
 const mocks = vi.hoisted(() => ({
@@ -27,9 +26,6 @@ const mocks = vi.hoisted(() => ({
     hostDomains: { kind: 'unavailable' as const },
     configMigrations: null as unknown[] | null,
     load: vi.fn(async () => null),
-    reattachWorkspace: vi.fn(async (): Promise<ReattachProjectWorkspaceResult> =>
-      ok(mocks.project)
-    ),
     save: vi.fn(),
     writeConfigToRepo: vi.fn(),
     migrateProjectConfig: vi.fn(),
@@ -84,13 +80,11 @@ describe('SettingsPanel error and missing-workspace recovery', () => {
       updatedAt: '2026-08-13T00:00:00.000Z',
     };
     mocks.store.pageData.loading = false;
-    mocks.store.pageData.error =
-      'This project’s workspace record is missing from the workspace registry.';
+    mocks.store.pageData.error = 'Failed to load project settings';
     mocks.store.loadError = { type: 'workspace-not-found', workspaceId: 'repo-1' };
     mocks.store.domains = null;
     mocks.store.durableDomains = null;
     mocks.store.configMigrations = null;
-    mocks.store.reattachWorkspace.mockResolvedValue(ok(mocks.project));
 
     host = document.createElement('div');
     document.body.append(host);
@@ -108,40 +102,17 @@ describe('SettingsPanel error and missing-workspace recovery', () => {
     );
   }
 
-  it('explains the missing workspace record and offers re-attach and remove actions', async () => {
+  it('explains the missing workspace record, the way out and its cost', async () => {
     await act(async () => {
       root.render(<SettingsPanel />);
     });
 
     expect(host.textContent).toContain('Project workspace record is missing');
-    expect(host.textContent).toContain('workspace registry');
+    expect(host.textContent).toContain('remove it and add its folder again');
+    expect(host.textContent).toContain('worktree folders stay on disk');
     expect(host.textContent).toContain('/projects/alpha');
-    expect(findButton('Re-attach to folder')).toBeDefined();
     expect(findButton('Remove project')).toBeDefined();
     expect(findButton('Retry')).toBeUndefined();
-  });
-
-  it('re-attaches to the stored folder and shows an inline error if that folder is missing', async () => {
-    mocks.store.reattachWorkspace.mockResolvedValueOnce(
-      err({
-        type: 'path-not-found',
-        path: '/projects/alpha',
-        message: 'Folder not found: /projects/alpha',
-      })
-    );
-
-    await act(async () => {
-      root.render(<SettingsPanel />);
-    });
-
-    await act(async () => {
-      findButton('Re-attach to folder')!.click();
-    });
-
-    expect(mocks.store.reattachWorkspace).toHaveBeenCalledWith();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-      'Folder not found at /projects/alpha'
-    );
   });
 
   it('invokes the project removal confirmation flow from Remove project', async () => {
@@ -159,38 +130,6 @@ describe('SettingsPanel error and missing-workspace recovery', () => {
     });
   });
 
-  it('shows recovery when a refresh after a successful load fails with workspace-not-found, despite stale cached settings', async () => {
-    // Successful load: cached domains render the settings form.
-    mocks.store.loadError = null;
-    mocks.store.pageData.error = undefined;
-    mocks.store.domains = {};
-    mocks.store.configMigrations = [];
-
-    await act(async () => {
-      root.render(<SettingsPanel />);
-    });
-
-    expect(host.querySelector('[data-testid="project-settings-form"]')).not.toBeNull();
-    expect(host.textContent).not.toContain('Project workspace record is missing');
-
-    // Refresh fails: Resource.load() retains the stale cached domains while
-    // the store records the workspace-not-found error. The mock store is not
-    // MobX-observable, so remounting emulates the re-render the real store's
-    // observable loadError change triggers in the observer.
-    mocks.store.loadError = { type: 'workspace-not-found', workspaceId: 'repo-1' };
-    mocks.store.pageData.error =
-      'This project’s workspace record is missing from the workspace registry.';
-
-    await act(async () => {
-      root.render(<SettingsPanel key="after-failed-refresh" />);
-    });
-
-    expect(host.textContent).toContain('Project workspace record is missing');
-    expect(findButton('Re-attach to folder')).toBeDefined();
-    expect(findButton('Remove project')).toBeDefined();
-    expect(host.querySelector('[data-testid="project-settings-form"]')).toBeNull();
-  });
-
   it('preserves generic error display and Retry button for non-workspace-not-found errors', async () => {
     mocks.store.loadError = { type: 'error' };
     mocks.store.pageData.error = 'Failed to load project settings';
@@ -201,7 +140,7 @@ describe('SettingsPanel error and missing-workspace recovery', () => {
 
     expect(host.textContent).toContain('Could not load project settings');
     expect(host.textContent).toContain('Failed to load project settings');
-    expect(findButton('Re-attach to folder')).toBeUndefined();
+    expect(findButton('Remove project')).toBeUndefined();
 
     await act(async () => {
       findButton('Retry')!.click();

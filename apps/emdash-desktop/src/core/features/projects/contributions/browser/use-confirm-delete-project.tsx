@@ -9,22 +9,16 @@ async function listProjectAutomations(projectId: string): Promise<Automation[]> 
     .catch(() => []);
 }
 
-// Matches deleteProject's cascade: the repository folder is only untracked,
-// while provenance worktrees (created by Emdash) are deleted through the Host
-// verb, or queued behind a durable deletion tombstone when the host is
-// unavailable. Adopted worktrees are untracked and stay on disk.
-function deleteProjectSummary(projectLabel: string) {
-  return `"${projectLabel}" will be deleted. The project folder will stay on the filesystem, but worktrees that Emdash created for this project will be deleted, or queued for deletion if their host is unavailable.`;
-}
-
 function deleteProjectDescription(projectLabel: string, automations: Automation[]) {
   if (automations.length === 0) {
-    return deleteProjectSummary(projectLabel);
+    return `"${projectLabel}" will be deleted. The project folder and worktrees will stay on the filesystem.`;
   }
 
   return (
     <div className="space-y-3">
-      <p>{deleteProjectSummary(projectLabel)}</p>
+      <p>
+        {`"${projectLabel}" will be deleted. The project folder and worktrees will stay on the filesystem.`}
+      </p>
       <div className="space-y-2">
         <p className="text-foreground-muted">
           {automations.length === 1 ? 'This automation' : 'These automations'} will be detached from
