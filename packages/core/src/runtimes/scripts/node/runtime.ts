@@ -124,6 +124,22 @@ export class ScriptsRuntime {
 
   async start(input: StartScriptRunInput): Promise<Result<ScriptRunState, StartScriptRunError>> {
     const runKey = runKeyFor(input, this.pathProfile);
+    const runId = crypto.randomUUID();
+    const shutdownMessage = 'Scripts runtime shut down';
+    const cancelled = (message: string): Result<ScriptRunState, StartScriptRunError> => {
+      const now = this.now();
+      return ok({
+        runId,
+        script: input.script,
+        provenance: input.provenance,
+        status: 'cancelled',
+        startedAt: now,
+        finishedAt: now,
+        outputTail: '',
+        message,
+      });
+    };
+    if (this.disposed) return cancelled(shutdownMessage);
     if (this.active.has(runKey)) {
       return err({
         type: 'run-in-flight',
@@ -134,7 +150,6 @@ export class ScriptsRuntime {
     const log = this.logFor(input);
     log.reseed();
 
-    const runId = crypto.randomUUID();
     let outputTail = '';
     let resolveSettled: (state: ScriptRunState) => void;
     const settled = new Promise<ScriptRunState>((resolve) => {
@@ -151,6 +166,7 @@ export class ScriptsRuntime {
         platform: this.platform,
         env: baseEnv,
       });
+      if (this.disposed) return cancelled(shutdownMessage);
       const env = buildTerminalEnv({
         baseEnv,
         overrides: {
@@ -217,29 +233,18 @@ export class ScriptsRuntime {
         }
       );
     } catch (error) {
-      if (error instanceof PtyCreateCancelledError) {
-        // A newer start of this script claimed the run key while this one was spawning (that
-        // run is the one left running), or the runtime shut down. The registry records which
-        // cause cancelled the spawn, so a shutdown that follows a replacement does not
-        // rewrite it. This run never started; it is not a failure.
-        const now = this.now();
-        return ok({
-          runId,
-          script: input.script,
-          provenance: input.provenance,
-          status: 'cancelled',
-          startedAt: now,
-          finishedAt: now,
-          outputTail: '',
-          message:
-            error.reason === 'disposed' ? 'Scripts runtime shut down' : 'Replaced by a newer run',
-        });
+      if (error instanceof PtyCreateCancelledError && error.reason === 'replaced') {
+        return cancelled('Replaced by a newer run');
+      }
+      if (this.disposed || error instanceof PtyCreateCancelledError) {
+        return cancelled(shutdownMessage);
       }
       return err({
         type: 'spawn-failed',
         message: error instanceof Error ? error.message : String(error),
       });
     }
+    if (this.disposed) return cancelled(shutdownMessage);
 
     const activeRun: ActiveRun = {
       runId,

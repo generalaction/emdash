@@ -224,6 +224,38 @@ describe('PtyRegistry', () => {
     expect(spawner.processes).toHaveLength(1);
   });
 
+  it('keeps the cancellation reason when a cancelled spawn rejects', async () => {
+    const spawn = deferred<FakePtyProcess>();
+    const registry = new PtyRegistry({ spawn: () => spawn.promise });
+    const created = registry.create('session-1', spec);
+    registry.killAll();
+    spawn.reject(new Error('spawn failed'));
+
+    await expect(created).rejects.toMatchObject({
+      name: 'PtyCreateCancelledError',
+      reason: 'disposed',
+    });
+    expect(registry.get('session-1')).toBeUndefined();
+  });
+
+  it('lets a create from the disposal notification replace the pending create', async () => {
+    const spawner = new FakePtySpawner();
+    let newest: ReturnType<PtyRegistry['create']> | undefined;
+    const registry = new PtyRegistry(spawner, {
+      onSessionChanged: (key, session) => {
+        if (!session) newest = registry.create(key, spec);
+      },
+    });
+    await registry.create('session-1', spec);
+
+    await expect(registry.create('session-1', spec)).rejects.toMatchObject({
+      reason: 'replaced',
+    });
+    expect(newest).toBeDefined();
+    expect(registry.get('session-1')).toBe(await newest);
+    expect(spawner.processes).toHaveLength(2);
+  });
+
   it('does not report an exit emitted synchronously while disposing', async () => {
     const spawner = new FakePtySpawner();
     const onSessionChanged = vi.fn();

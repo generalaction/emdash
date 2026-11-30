@@ -27,10 +27,7 @@ export class PtyCreateCancelledError extends Error {
 export class PtyRegistry {
   private readonly sessions = new Map<string, PtySession>();
   /** Key -> claim of the newest create still spawning for it. */
-  private readonly claims = new Map<string, number>();
-  /** Claim -> why it was cancelled, recorded at cancellation time; dropped when it settles. */
-  private readonly cancellations = new Map<number, PtyCreateCancellationReason>();
-  private lastClaim = 0;
+  private readonly claims = new Map<string, { cancelled?: PtyCreateCancellationReason }>();
 
   constructor(
     private readonly spawner: PtySpawner,
@@ -42,36 +39,33 @@ export class PtyRegistry {
     spec: PtySpawnSpec,
     options: PtySessionOptions & { replaceExisting?: boolean } = {}
   ): Promise<PtySession> {
-    if (options.replaceExisting ?? true) {
-      // Disposes the registered session and cancels any create still spawning for the key,
-      // recorded as a replacement (this create is the newer one taking over).
-      this.dispose(key, 'replaced');
+    const replaceExisting = options.replaceExisting ?? true;
+    if (replaceExisting) {
+      this.cancelClaim(key, 'replaced');
     } else if (this.sessions.has(key) || this.claims.has(key)) {
       throw new Error(`PTY session '${key}' already exists`);
     }
 
     // The newest claim for a key wins, whatever order the spawns resolve in.
-    const claim = ++this.lastClaim;
+    const claim: { cancelled?: PtyCreateCancellationReason } = {};
     this.claims.set(key, claim);
     let proc: PtyProcess;
     try {
+      if (replaceExisting) this.disposeSession(key);
+      if (claim.cancelled) throw new PtyCreateCancelledError(key, claim.cancelled);
       proc = await this.spawner.spawn(spec);
     } catch (error) {
-      if (this.claims.get(key) === claim) this.claims.delete(key);
-      this.cancellations.delete(claim);
+      if (claim.cancelled) throw new PtyCreateCancelledError(key, claim.cancelled);
+      this.claims.delete(key);
       throw error;
     }
-    if (this.claims.get(key) !== claim) {
+    if (claim.cancelled) {
       // Superseded by a newer create, or disposed while spawning: the process never
       // becomes a session and never touches the key's entry.
-      const reason =
-        this.cancellations.get(claim) ?? (this.claims.has(key) ? 'replaced' : 'disposed');
-      this.cancellations.delete(claim);
       proc.kill();
-      throw new PtyCreateCancelledError(key, reason);
+      throw new PtyCreateCancelledError(key, claim.cancelled);
     }
     this.claims.delete(key);
-    this.cancellations.delete(claim);
     options.onProcess?.(proc);
     // Callbacks act only while their session is the registered one: a callback may itself
     // dispose the key (for example from `onExit`), and nothing must then report the disposed
@@ -125,8 +119,12 @@ export class PtyRegistry {
   }
 
   /** Disposes `key`'s session and cancels a create for it that is still spawning. */
-  dispose(key: string, reason: PtyCreateCancellationReason = 'disposed'): boolean {
-    this.cancelClaim(key, reason);
+  dispose(key: string): boolean {
+    this.cancelClaim(key, 'disposed');
+    return this.disposeSession(key);
+  }
+
+  private disposeSession(key: string): boolean {
     const session = this.sessions.get(key);
     if (!session) return false;
     session.dispose();
@@ -136,9 +134,8 @@ export class PtyRegistry {
   }
 
   killAll(): void {
-    for (const key of [...this.claims.keys()]) {
-      this.cancelClaim(key, 'disposed');
-    }
+    for (const claim of this.claims.values()) claim.cancelled = 'disposed';
+    this.claims.clear();
     for (const key of [...this.sessions.keys()]) {
       this.dispose(key);
     }
@@ -148,7 +145,7 @@ export class PtyRegistry {
   private cancelClaim(key: string, reason: PtyCreateCancellationReason): void {
     const claim = this.claims.get(key);
     if (claim === undefined) return;
+    claim.cancelled = reason;
     this.claims.delete(key);
-    if (!this.cancellations.has(claim)) this.cancellations.set(claim, reason);
   }
 }
