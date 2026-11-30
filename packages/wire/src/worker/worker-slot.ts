@@ -45,8 +45,23 @@ type CurrentGeneration = {
 };
 
 class WorkerExitedBeforeReady extends Error {
-  constructor(readonly exit: ProcessExit) {
-    super(`Worker exited before ready (code ${exit.code})`);
+  constructor(
+    readonly exit: ProcessExit,
+    message = `Worker exited before ready (code ${exit.code})`,
+    options?: ErrorOptions
+  ) {
+    super(message, options);
+  }
+}
+
+/** The process never started: retried like an exit before ready, reported with its cause. */
+class WorkerSpawnFailed extends WorkerExitedBeforeReady {
+  constructor(cause: unknown) {
+    super(
+      { code: null, signal: null },
+      `Worker failed to spawn: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause }
+    );
   }
 }
 
@@ -199,10 +214,19 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
     let process: WorkerProcess | undefined;
     this.setState({ kind: 'starting', generation, attempt });
     try {
-      process = await this.options.processSpawner.spawn(
-        this.options.definition.process(),
-        generationScope
-      );
+      try {
+        process = await this.options.processSpawner.spawn(
+          this.options.definition.process(),
+          generationScope
+        );
+      } catch (error) {
+        this.options.logger.warn('worker process failed to spawn', {
+          worker: this.name,
+          generation,
+          error,
+        });
+        throw new WorkerSpawnFailed(error);
+      }
       const exit = this.waitForExit(generation, process);
       this.current = { generation, process, exit };
       this.link.attach(generation, process);
