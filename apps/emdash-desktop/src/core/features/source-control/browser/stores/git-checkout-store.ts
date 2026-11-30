@@ -1,4 +1,3 @@
-import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import {
   shortName,
   type CheckoutHeadState,
@@ -21,15 +20,12 @@ import {
   type RemoteModel,
 } from '@emdash/wire/state';
 import { computed, makeObservable, observable, runInAction } from 'mobx';
-import { getFilesClient } from '@core/features/files/api/browser/client';
 import {
   checkoutSelector,
   getSourceControlClient,
   gitFilePath,
 } from '@core/features/source-control/api/browser/client';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
-import { resolveWorkspacePath } from '@core/features/workspaces/api/browser/workspace-path';
-import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
 import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
 import { getPullRequestsRuntimeClient } from '@core/services/pull-requests/api/client';
@@ -50,7 +46,6 @@ const TOO_MANY_FILES_MSG = 'Too many files changed to display';
 // this long means the Git runtime is wedged, so surface an error the panel can
 // show (with retry) instead of leaving the store in a permanent loading state.
 const CHECKOUT_MODEL_STARTUP_TIMEOUT_MS = 30_000;
-const MAX_UNTRACKED_STAT_BYTES = 2 * 1024 * 1024;
 type CheckoutModel = typeof sourceControlContract.checkout.model;
 type CheckoutRemote = RemoteModel<CheckoutModel>;
 type CheckoutRemoteMember = ReturnType<CheckoutRemote>;
@@ -79,8 +74,7 @@ export class GitCheckoutStore {
   constructor(
     private readonly projectId: string,
     private readonly workspaceId: string,
-    readonly workspacePath: string,
-    private readonly sshConnectionId?: string
+    readonly workspacePath: string
   ) {
     makeObservable<
       GitCheckoutStore,
@@ -561,7 +555,6 @@ export class GitCheckoutStore {
       staged: stagedResult.data.files,
       unstaged: unstagedResult.data.files,
     });
-    await addUntrackedLineCounts(enriched.unstaged, this.workspacePath, this.sshConnectionId);
     if (request !== this.changesRequest || !this.started) return;
     metadata.set(enriched);
     runInAction(() => {
@@ -629,30 +622,4 @@ function waitForCheckoutModel(
       { scope }
     );
   });
-}
-
-async function addUntrackedLineCounts(
-  changes: GitChange[],
-  workspacePath: string,
-  sshConnectionId: string | undefined
-): Promise<void> {
-  const untracked = changes.filter((change) => change.status === 'added' && change.additions === 0);
-  if (untracked.length === 0) return;
-  const client = await getFilesClient();
-  await Promise.all(
-    untracked.map(async (change) => {
-      const result = await client.fs.readText({
-        uri: encodeResourceUri(
-          hostFileRefFromNativePath(
-            resolveWorkspacePath(workspacePath, change.path),
-            sshConnectionId
-          )
-        ),
-        options: { maxBytes: MAX_UNTRACKED_STAT_BYTES },
-      });
-      if (result.success && !result.data.truncated) {
-        change.additions = result.data.content.split('\n').length - 1;
-      }
-    })
-  );
 }

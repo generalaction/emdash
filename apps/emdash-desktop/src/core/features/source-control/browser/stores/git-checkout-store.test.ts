@@ -120,6 +120,19 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('shows untracked files without counts and reads nothing when the host sends no stats', async () => {
+    // A workspace server before protocol 12.4 sends untracked entries without stats.
+    statusState.set(untrackedStatus(['notes.md', 'data.bin']));
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+
+    await waitFor(() => store.unstagedFileChanges.length === 2);
+
+    expect(store.unstagedFileChanges.map((change) => change.additions)).toEqual([0, 0]);
+    expect(mocks.readFileText).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
   it('uses checkout upstream state instead of repository branch inventory', async () => {
     headState.set(head('main', { kind: 'none' }));
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
@@ -606,6 +619,20 @@ function status(changedPath?: string): CheckoutStatusState {
       conflicted: 0,
       untracked: 0,
     },
+    operation: 'none',
+  };
+}
+
+function untrackedStatus(paths: string[]): CheckoutStatusState {
+  const entries: Extract<CheckoutStatusState, { kind: 'ok' }>['entries'] = {};
+  for (const changedPath of paths) {
+    const path = portablePath(changedPath);
+    entries[path] = { path, index: 'untracked', worktree: 'untracked', isConflicted: false };
+  }
+  return {
+    kind: 'ok',
+    entries,
+    summary: { staged: 0, unstaged: 0, conflicted: 0, untracked: paths.length },
     operation: 'none',
   };
 }

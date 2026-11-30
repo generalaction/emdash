@@ -15,12 +15,24 @@ export const gitStatusCodeSchema = z.enum([
 ]);
 export type GitStatusCode = z.infer<typeof gitStatusCodeSchema>;
 
+/**
+ * Line count and binary flag of an untracked file, computed on the host from a bounded
+ * prefix of the file. `lines` is null for binary files, files over the size limit and
+ * anything that is not a regular file. Added in protocol 12.4; older hosts omit it.
+ */
+export const untrackedFileStatsSchema = z.object({
+  lines: z.number().int().nonnegative().nullable(),
+  binary: z.boolean(),
+});
+export type UntrackedFileStats = z.infer<typeof untrackedFileStatsSchema>;
+
 export const fileGitStatusSchema = z.object({
   path: gitFilePathSchema,
   index: gitStatusCodeSchema,
   worktree: gitStatusCodeSchema,
   origPath: gitFilePathSchema.optional(),
   isConflicted: z.boolean(),
+  untrackedStats: untrackedFileStatsSchema.optional(),
 });
 export type FileGitStatus = z.infer<typeof fileGitStatusSchema>;
 
