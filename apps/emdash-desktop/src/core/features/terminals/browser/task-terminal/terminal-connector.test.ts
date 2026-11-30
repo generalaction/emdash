@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTuiAgentsConnector } from '@core/features/conversations/api/browser/conversation-manager';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import { TerminalManagerStore } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
+import { createScriptsConnector } from '@core/features/workspaces/api/browser/lifecycle-scripts';
 
 const createdBindings = vi.hoisted(
   () =>
@@ -63,6 +65,24 @@ vi.mock('@core/features/terminals/api/browser/client', () => ({
     output: { handle: () => ({}) },
     sendInput: async () => ({ success: true, data: undefined }),
     resize: async () => ({ success: true, data: undefined }),
+  }),
+}));
+
+vi.mock('@core/features/workspaces/api/browser/client', () => ({
+  getLifecycleScriptsClient: async () => ({
+    output: { handle: () => ({}) },
+    sendInput: async () => ({ success: true, data: undefined }),
+    resize: async () => ({ success: true, data: undefined }),
+  }),
+}));
+
+vi.mock('@core/features/conversations/api/browser/client', () => ({
+  getConversationsClient: async () => ({
+    tui: {
+      output: { handle: () => ({}) },
+      sendInput: async () => ({ success: true, data: undefined }),
+      resize: async () => ({ success: true, data: undefined }),
+    },
   }),
 }));
 
@@ -147,4 +167,47 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
 
     store.dispose();
   });
+
+  it.each([
+    {
+      name: 'scripts connector',
+      make: () => createScriptsConnector('ws-1', 'setup'),
+    },
+    {
+      name: 'TUI agents connector',
+      make: () => createTuiAgentsConnector('conv-1', () => 1),
+    },
+  ])(
+    'isolates overlapping connect() bindings and disposes on ready rejection for $name',
+    async ({ make }) => {
+      const connector = make();
+      const fakeTerminal = { reset: vi.fn(), write: vi.fn() } as never;
+
+      const firstPromise = connector.connect(fakeTerminal);
+      await vi.waitFor(() => expect(createdBindings).toHaveLength(1));
+
+      const secondPromise = connector.connect(fakeTerminal);
+      await vi.waitFor(() => expect(createdBindings).toHaveLength(2));
+
+      const [firstBinding, secondBinding] = createdBindings;
+      firstBinding!.resolveReady();
+      secondBinding!.resolveReady();
+
+      const cleanupFirst = await firstPromise;
+      const cleanupSecond = await secondPromise;
+
+      cleanupFirst();
+      expect(firstBinding!.dispose).toHaveBeenCalledOnce();
+      expect(secondBinding!.dispose).not.toHaveBeenCalled();
+
+      cleanupSecond();
+      expect(secondBinding!.dispose).toHaveBeenCalledOnce();
+
+      const failing = connector.connect(fakeTerminal);
+      await vi.waitFor(() => expect(createdBindings).toHaveLength(3));
+      createdBindings[2]!.rejectReady(new Error('snapshot failed'));
+      await expect(failing).rejects.toThrow('snapshot failed');
+      expect(createdBindings[2]!.dispose).toHaveBeenCalledOnce();
+    }
+  );
 });

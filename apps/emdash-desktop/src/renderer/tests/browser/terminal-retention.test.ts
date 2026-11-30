@@ -268,4 +268,25 @@ describe('terminal retention', () => {
 
     expect(cleanup).toHaveBeenCalledOnce();
   });
+
+  it('ignores late reset and write callbacks after connect() rejects', async () => {
+    let sink!: { reset: () => void; write: (data: string) => void };
+    const pty = new FrontendPty('failed-connect-output', undefined, undefined, undefined, {
+      connect(terminal) {
+        sink = terminal;
+        return Promise.reject(new Error('attach failed'));
+      },
+    });
+
+    const reset = vi.spyOn(pty.terminal, 'reset');
+    const write = vi.spyOn(pty.terminal, 'write');
+    await expect(pty.connect()).rejects.toThrow('attach failed');
+
+    sink.reset();
+    sink.write('stale output');
+    expect(reset).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+
+    pty.dispose();
+  });
 });

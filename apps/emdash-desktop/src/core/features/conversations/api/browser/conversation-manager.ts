@@ -589,7 +589,7 @@ function createNoopConnector(): FrontendPtyConnector {
   };
 }
 
-function createTuiAgentsConnector(
+export function createTuiAgentsConnector(
   conversationId: string,
   generation: () => number | undefined
 ): FrontendPtyConnector {

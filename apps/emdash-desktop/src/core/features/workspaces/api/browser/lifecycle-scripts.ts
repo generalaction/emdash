@@ -376,7 +376,10 @@ function toScriptStatus(status: ScriptRuns[string]['status']): LifecycleScriptSt
   }
 }
 
-function createScriptsConnector(workspaceId: string, script: ScriptType): FrontendPtyConnector {
+export function createScriptsConnector(
+  workspaceId: string,
+  script: ScriptType
+): FrontendPtyConnector {
   let clientPromise: ReturnType<typeof getLifecycleScriptsClient> | null = null;
   const client = () => {
     clientPromise ??= getLifecycleScriptsClient();

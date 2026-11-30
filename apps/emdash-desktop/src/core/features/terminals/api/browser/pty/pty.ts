@@ -346,14 +346,20 @@ export class FrontendPty {
     this.offData?.();
     this.offData = null;
     const isCurrent = () => !this.disposed && this.connectGeneration === generation;
-    const offData = await this.connector.connect({
-      reset: () => {
-        if (isCurrent()) this.terminal.reset();
-      },
-      write: (data, callback) => {
-        if (isCurrent()) this.terminal.write(data, callback);
-      },
-    });
+    let offData: () => void;
+    try {
+      offData = await this.connector.connect({
+        reset: () => {
+          if (isCurrent()) this.terminal.reset();
+        },
+        write: (data, callback) => {
+          if (isCurrent()) this.terminal.write(data, callback);
+        },
+      });
+    } catch (error) {
+      if (this.connectGeneration === generation) this.connectGeneration += 1;
+      throw error;
+    }
     if (!isCurrent()) {
       offData();
       return;

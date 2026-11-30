@@ -116,20 +116,45 @@ describe('createLiveLogReplicaCache', () => {
 });
 
 describe('ReplicaLog', () => {
-  it('reports an initial attachment failure after replaying the snapshot', async () => {
+  it('does not seed a disposed replica when firstSnapshot resolves after attach rejects', async () => {
     const log = new LiveLogSource();
-    log.append('initial output');
+    log.append('stale output');
     const { client } = createTestWire(api, { output: () => log });
-    const handle = client.output.handle({ id: 'session' });
+    const handle = client.output.handle({ id: 'session-late-snapshot' });
+    const firstSnapshot = deferred<Awaited<ReturnType<typeof handle.snapshot>>>();
     const attachment = deferred<() => void>();
     const store = { reset: vi.fn(), append: vi.fn() };
-    const replica = new ReplicaLog({ ...handle, attach: () => attachment.promise }, { store });
+    const replica = new ReplicaLog(
+      {
+        ...handle,
+        snapshot: () => firstSnapshot.promise,
+        attach: () => attachment.promise,
+      },
+      { store }
+    );
 
-    await waitFor(() => store.reset.mock.calls.length === 1);
-    const ready = expect(replica.ready).rejects.toThrow('attach failed');
     attachment.reject(new Error('attach failed'));
-
-    await ready;
     await replica.dispose();
+
+    firstSnapshot.resolve(await handle.snapshot());
+    await replica.ready;
+
+    expect(store.reset).not.toHaveBeenCalled();
+    expect(store.append).not.toHaveBeenCalled();
+  });
+
+  it('detaches when dispose() runs while attach is still pending', async () => {
+    const log = new LiveLogSource();
+    const { client } = createTestWire(api, { output: () => log });
+    const handle = client.output.handle({ id: 'session-pending-attach' });
+    const attachment = deferred<() => void>();
+    const detach = vi.fn();
+    const replica = new ReplicaLog({ ...handle, attach: () => attachment.promise });
+
+    const disposing = replica.dispose();
+    attachment.resolve(detach);
+    await disposing;
+
+    expect(detach).toHaveBeenCalledOnce();
   });
 });

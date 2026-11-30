@@ -53,13 +53,13 @@ export class ReplicaLog implements LiveSource {
     void firstSnapshot.catch(() => {
       if (!this.disposed) this.client.seedFailed();
     });
+    this.ready = firstSnapshot.then((snapshot) => {
+      if (!this.disposed) this.client.seed(snapshot);
+    });
     this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
     });
-    this.ready = Promise.all([
-      firstSnapshot.then((snapshot) => this.client.seed(snapshot)),
-      this.detachPromise,
-    ]).then(() => {});
+    void this.detachPromise.catch(() => {});
   }
 
   text(): string {
