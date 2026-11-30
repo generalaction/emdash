@@ -92,7 +92,7 @@ describe('GitCheckoutStore with untracked files', () => {
 
   it('shows host line counts without reading untracked files, and rereads nothing', async () => {
     store.start();
-    await waitFor(() => store.unstagedFileChanges.length === 7);
+    await waitFor(() => store.unstagedFileChanges.length === 6);
 
     const additions = Object.fromEntries(
       store.unstagedFileChanges.map((change) => [change.path, change.additions])
@@ -104,7 +104,6 @@ describe('GitCheckoutStore with untracked files', () => {
       'data.bin': 0,
       'mid.bin': 0,
       'huge.bin': 0,
-      'src/a.ts': 0,
     });
 
     // Bytes read on the host: the full small text files, one sniff for everything else.
@@ -118,8 +117,9 @@ describe('GitCheckoutStore with untracked files', () => {
     expect(mocks.readText).not.toHaveBeenCalled();
     expect(mocks.readBytes).not.toHaveBeenCalled();
 
-    // An agent touches a tracked file; then the watcher reports a gap.
+    // An agent touches a tracked file; then the watcher reports a gap. Status is unchanged.
     reads.clear();
+    const refreshes = mocks.getChangedFiles.mock.calls.length;
     for (const event of [touchEvent, resyncEvent]) {
       const revision = store.statusRevision;
       await event(repo, watcher);
@@ -128,6 +128,7 @@ describe('GitCheckoutStore with untracked files', () => {
     }
     expect(reads.size).toBe(0);
     expect(mocks.readText).not.toHaveBeenCalled();
+    expect(mocks.getChangedFiles).toHaveBeenCalledTimes(refreshes);
 
     // An untracked file changes: only that file is read again, and its count updates.
     await writeFile(path.join(repo, 'other.md'), 'one\ntwo\n');
@@ -163,8 +164,6 @@ async function makeRepo(): Promise<string> {
   await writeFile(path.join(repo, 'src', 'a.ts'), 'export const a = 1;\n');
   await git('add', '.');
   await git('commit', '-m', 'init');
-  // An unstaged edit, so the tracked side has a change too.
-  await writeFile(path.join(repo, 'src', 'a.ts'), 'export const a = 2;\n');
 
   await writeFile(path.join(repo, 'note.md'), 'one\ntwo\nthree\n');
   await writeFile(path.join(repo, 'other.md'), 'one\n');

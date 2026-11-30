@@ -4,7 +4,7 @@ import {
   type CheckoutStatusState,
   type GitChange,
 } from '@emdash/core/runtimes/git/api';
-import { err, ok } from '@emdash/shared';
+import { err, isDeepEqual, ok } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { runWithTimeout, TimeoutError } from '@emdash/shared/scheduling';
 import {
@@ -67,6 +67,11 @@ export class GitCheckoutStore {
   private changesMetadata: Cell<CheckoutChangesState> | null = null;
   private changesView: OptimisticView<CheckoutChangesState> | null = null;
   private changesRequest = 0;
+  private refreshInFlight: Promise<void> | null = null;
+  private refreshQueued: Promise<void> | null = null;
+  private queuedRefreshMetadata: Cell<CheckoutChangesState> | null = null;
+  /** Advanced by retry and dispose, so a refresh queued for an old binding never runs. */
+  private refreshEpoch = 0;
   private stagedChanges: GitChange[] = [];
   private unstagedChanges: GitChange[] = [];
   private revision = 0;
@@ -129,6 +134,7 @@ export class GitCheckoutStore {
 
   async retry(): Promise<void> {
     this.changesRequest += 1;
+    this.resetRefreshes();
     const scope = this.remoteScope;
     const remote = this.remote;
     runInAction(() => {
@@ -155,6 +161,7 @@ export class GitCheckoutStore {
   dispose(): void {
     this.started = false;
     this.changesRequest += 1;
+    this.resetRefreshes();
     const scope = this.remoteScope;
     const remote = this.remote;
     this.remoteScope = null;
@@ -489,9 +496,12 @@ export class GitCheckoutStore {
         () =>
           waitForCheckoutModel(model, scope, {
             setStatus: (status) => {
+              const previous = this.statusData;
               this.statusData = status;
               this.revision += 1;
-              void this.refreshDiffMetadata(changesMetadata);
+              if (statusNeedsDiffRefresh(previous, status)) {
+                void this.refreshDiffMetadata(changesMetadata);
+              }
             },
             setHead: (head) => {
               this.headData = head;
@@ -527,10 +537,49 @@ export class GitCheckoutStore {
     }
   }
 
-  private async refreshDiffMetadata(
+  /**
+   * One refresh at a time: while one runs, later requests share a single queued run that
+   * starts when it ends and reads the newest status then. A request never restarts the
+   * run in flight.
+   */
+  private refreshDiffMetadata(
     metadata: Cell<CheckoutChangesState> | null = this.changesMetadata
   ): Promise<void> {
-    if (!metadata) return;
+    if (this.refreshInFlight) {
+      this.queuedRefreshMetadata = metadata;
+      const epoch = this.refreshEpoch;
+      this.refreshQueued ??= this.refreshInFlight.then(() => {
+        if (epoch !== this.refreshEpoch) return;
+        this.refreshQueued = null;
+        const queued = this.queuedRefreshMetadata;
+        this.queuedRefreshMetadata = null;
+        return this.refreshDiffMetadata(queued);
+      });
+      return this.refreshQueued;
+    }
+    const run = this.runDiffMetadataRefresh(metadata)
+      .catch((error: unknown) => {
+        runInAction(() => {
+          this.syncError = error instanceof Error ? error.message : String(error);
+        });
+      })
+      .finally(() => {
+        if (this.refreshInFlight === run) this.refreshInFlight = null;
+      });
+    this.refreshInFlight = run;
+    return run;
+  }
+
+  /** Drops the run in flight and the queued one: a new binding starts its own. */
+  private resetRefreshes(): void {
+    this.refreshEpoch += 1;
+    this.refreshInFlight = null;
+    this.refreshQueued = null;
+    this.queuedRefreshMetadata = null;
+  }
+
+  private async runDiffMetadataRefresh(metadata: Cell<CheckoutChangesState> | null): Promise<void> {
+    if (!metadata || !this.started) return;
     const status = this.status;
     if (!status || status.kind !== 'ok') {
       metadata.set(emptyCheckoutChangesState());
@@ -561,6 +610,29 @@ export class GitCheckoutStore {
       this.syncError = null;
     });
   }
+}
+
+/**
+ * Whether a status snapshot can change the diff metadata. Tracked changes always refresh:
+ * their numstat counts can move while their status entry (still "modified") stays the
+ * same. Without tracked changes on either side there is nothing to refresh: untracked
+ * entries and their counts are projected from status itself. The summary answers both in
+ * O(1); the deep comparison only runs when tracked changes have just gone away.
+ */
+export function statusNeedsDiffRefresh(
+  previous: CheckoutStatusState | null,
+  next: CheckoutStatusState
+): boolean {
+  if (!previous) return true;
+  if (hasTrackedChanges(next)) return true;
+  if (!hasTrackedChanges(previous) && previous.kind === next.kind) return false;
+  return !isDeepEqual(previous, next);
+}
+
+function hasTrackedChanges(status: CheckoutStatusState): boolean {
+  if (status.kind !== 'ok') return false;
+  const { staged, unstaged, conflicted } = status.summary;
+  return staged + unstaged + conflicted > 0;
 }
 
 async function settleMutation<
