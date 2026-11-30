@@ -388,6 +388,51 @@ describe('RootIndex', () => {
     await build;
   });
 
+  it("hides a previous generation's paths that the current exclusions exclude", async () => {
+    const rootPath = await createRoot();
+    await mkdir(path.join(rootPath, 'src'));
+    await mkdir(path.join(rootPath, 'generated'));
+    await writeFile(path.join(rootPath, 'src', 'app.ts'), 'app');
+    await writeFile(path.join(rootPath, 'generated', 'client.ts'), 'client');
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath }).root;
+    const previous = createScope({ label: 'root-index-before-exclusion' });
+    await new RootIndex({
+      root,
+      store,
+      watcher: new FakeWatchService(),
+      scanner: new NodePathScanner(),
+      exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+      scope: previous,
+      runScan: async (_signal, operation) => operation(),
+      runWatchStart: async (_signal, operation) => operation(),
+    }).reconcile();
+    await previous.dispose();
+
+    const scanner = new BlockingFullScanner();
+    const scope = createScope({ label: 'root-index-after-exclusion' });
+    const index = new RootIndex({
+      root,
+      store,
+      watcher: new FakeWatchService(),
+      scanner,
+      exclusions: new DefaultFileSearchExclusions({ caseSensitive: true, patterns: ['generated'] }),
+      scope,
+      runScan: async (_signal, operation) => operation(),
+      runWatchStart: async (_signal, operation) => operation(),
+    });
+    cleanups.push(() => scope.dispose());
+    const build = index.reconcile();
+    await scanner.started.promise;
+
+    const registered = { record: root, index, scope, exclusionsFingerprint: '[]' };
+    expect(searchRootPaths(registered, searchInput(rootPath, '.ts'), store)).toEqual(
+      ok({ hits: [{ path: 'src/app.ts', kind: 'file' }] })
+    );
+    scanner.resume.resolve();
+    await build;
+  });
+
   it('answers index-not-ready while a first build runs with no earlier generation', async () => {
     const rootPath = await createRoot();
     const store = createStore();

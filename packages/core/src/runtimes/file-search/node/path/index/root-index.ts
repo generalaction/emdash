@@ -116,6 +116,10 @@ export class RootIndex {
     return this.currentStatus;
   }
 
+  get exclusions(): FileSearchExclusions {
+    return this.options.exclusions;
+  }
+
   get watcherHealth(): WatchSupervisorHealth {
     return this.supervisor.health;
   }
