@@ -45,7 +45,18 @@ export const MachinesSettingsPage = observer(function MachinesSettingsPage({
           renderRow={(machine) => <MachineListRow machine={machine} />}
           layout="grouped"
           toolbar={<MachinesToolbar view={view} onAdd={openCreateModal} />}
-          onItemClick={(machine) => openDetail(machine.id)}
+          onItemClick={(machine, _index, event) => {
+            const selection = window.getSelection();
+            if (
+              event.detail > 0 &&
+              selection &&
+              !selection.isCollapsed &&
+              event.currentTarget.contains(selection.anchorNode)
+            ) {
+              return;
+            }
+            openDetail(machine.id);
+          }}
           emptySlot={<MachinesEmptyState hasMachines={machinesStore.connections.length > 0} />}
         />
       </view.Root>
