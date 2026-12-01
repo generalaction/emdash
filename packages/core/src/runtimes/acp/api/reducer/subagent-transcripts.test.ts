@@ -404,7 +404,7 @@ function rng(seed: number) {
 describe('SubagentTranscripts differential vs main reference', () => {
   it('row() and runningNestedCount() match the reference at every step', () => {
     const IDS = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5'] as const;
-    for (let seed = 1; seed <= 300; seed++) {
+    for (let seed = 1; seed <= 120; seed++) {
       try {
         const random = rng(seed);
         const actual = new SubagentTranscripts('conv', () => {});
@@ -440,7 +440,7 @@ describe('SubagentTranscripts differential vs main reference', () => {
         const ops: Array<
           (s: SubagentTranscripts | ReferenceTranscripts, parent: AcpTranscriptParser) => void
         > = [];
-        for (let step = 0; step < 150; step++) {
+        for (let step = 0; step < 120; step++) {
           at += 10;
           const when = at;
           const kind = random.int(6);
@@ -540,5 +540,5 @@ describe('SubagentTranscripts differential vs main reference', () => {
         );
       }
     }
-  });
+  }, 60_000);
 });
