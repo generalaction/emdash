@@ -57,7 +57,9 @@ export function formatPushErrorDetail(error: PushLikeError, opts?: GitErrorMessa
 
   switch (error.type) {
     case 'no_remote':
-      return 'No Git remote is configured.';
+      // Only the main-process stale-pin refusal carries a user-facing detail;
+      // git's own multi-line fatal stays behind the generic message.
+      return message.startsWith('Pinned push remote "') ? message : 'No Git remote is configured.';
     case 'no_upstream':
       return 'No upstream branch is configured.';
     default:

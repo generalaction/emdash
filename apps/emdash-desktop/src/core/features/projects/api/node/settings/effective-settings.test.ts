@@ -59,6 +59,23 @@ describe('resolveProjectEffectiveSettings', () => {
     );
   });
 
+  it('logs no fallback for a stale pushRemote whose value resolves to null', async () => {
+    const effective = await resolveProjectEffectiveSettings({
+      settings: makeSettingsSource({ pushRemote: 'fork' }),
+      repoFacts: makeRepoFactsSource(FACTS),
+      projectId: 'project-1',
+    });
+
+    expect(effective.pushRemote).toEqual({
+      value: null,
+      provenance: { kind: 'broken-setting', staleValue: 'fork' },
+    });
+    expect(mocks.warn).toHaveBeenCalledWith(
+      'Stale pushRemote setting no longer matches the repository; no fallback available',
+      { projectId: 'project-1', staleValue: 'fork', fallback: null }
+    );
+  });
+
   it('resolves without warnings when unavailable facts leave nothing to check', async () => {
     const effective = await resolveProjectEffectiveSettings({
       settings: makeSettingsSource({}),

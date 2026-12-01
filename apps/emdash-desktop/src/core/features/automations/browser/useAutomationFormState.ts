@@ -199,7 +199,9 @@ export function useAutomationFormState(
   const saveBlockedReason = workspaceConfig.missingBranch
     ? MISSING_BRANCH_REASON
     : workspaceConfig.missingPushRemote
-      ? MISSING_PUSH_REMOTE_REASON
+      ? workspaceConfig.stalePushRemote
+        ? `Pinned push remote "${workspaceConfig.stalePushRemote}" no longer exists.`
+        : MISSING_PUSH_REMOTE_REASON
       : undefined;
 
   function buildTaskConfig(targetProjectId: string): StoredAutomationTaskConfig | null {

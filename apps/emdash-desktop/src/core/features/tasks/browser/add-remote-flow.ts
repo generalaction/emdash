@@ -82,7 +82,7 @@ export async function linkRemoteAndPublish({
 
   let fetchFailure: string | null = null;
   try {
-    const fetched = await repository.fetchRemote(credentialAccount);
+    const fetched = await repository.fetchRemote(credentialAccount, { remote: remoteName });
     if (!fetched.success) {
       fetchFailure = `Failed to fetch remote: ${formatFetchErrorDetail(fetched.error)}`;
     }

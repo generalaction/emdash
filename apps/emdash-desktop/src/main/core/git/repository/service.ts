@@ -41,6 +41,13 @@ export class GitRepositoryService {
     return (await this.resolveEffectiveSettings()).baseRemote.value;
   }
 
+  /** Live remote names from the repository model; throws when unavailable. */
+  async listRemoteNames(): Promise<string[]> {
+    const remotes = (await this.client.repository.model.state(this.selector, 'remotes').snapshot())
+      .data.remotes;
+    return remotes.map((remote) => remote.name);
+  }
+
   async getEffectiveRemotes(): Promise<{ baseRemote: string | null; pushRemote: string | null }> {
     const effective = await this.resolveEffectiveSettings();
     return {

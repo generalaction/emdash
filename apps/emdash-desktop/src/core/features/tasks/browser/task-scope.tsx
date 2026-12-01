@@ -259,12 +259,18 @@ const taskScopeImplementation = {
     },
   }),
   'task.gitPush': (params) => ({
-    availability: () =>
-      taskAvailability(
+    availability: () => {
+      const git = getTaskGitCheckoutStore(params.projectId, params.taskId);
+      return taskAvailability(
         params,
-        () => getTaskGitCheckoutStore(params.projectId, params.taskId)?.headKind === 'branch',
-        'No branch is checked out'
-      ),
+        () => git?.headKind === 'branch' && (git.isPublished || git.remotesKnown),
+        git?.headKind === 'branch'
+          ? git.remotesLoading
+            ? 'Checking remotes…'
+            : 'Could not load remotes'
+          : 'No branch is checked out'
+      );
+    },
     presentation: () => {
       const git = getTaskGitCheckoutStore(params.projectId, params.taskId);
       return git?.isPublished

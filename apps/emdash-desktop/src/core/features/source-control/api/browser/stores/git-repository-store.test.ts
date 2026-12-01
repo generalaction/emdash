@@ -208,6 +208,20 @@ describe('GitRepositoryStore', () => {
       store.dispose();
     });
 
+    it('fetches an explicitly selected remote', async () => {
+      remotesState.set({ remotes: [origin] });
+      mocks.fetchRun.mockResolvedValue(ok({ output: '' }));
+      const store = await startStore();
+
+      await store.fetchRemote(undefined, { remote: 'fork' });
+
+      expect(mocks.fetchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ remote: 'fork' }),
+        expect.anything()
+      );
+      store.dispose();
+    });
+
     it('still resolves a default branch from well-known local branches', async () => {
       refsState.set(refs({ branches: [localBranch('main', 'a')] }));
       const store = await startStore();
@@ -230,12 +244,26 @@ describe('GitRepositoryStore', () => {
     remotesState.set({ remotes: [origin] });
     const store = await startStore({ pushRemote: 'fork' });
 
-    expect(store.pushRemote).toEqual(origin);
+    expect(store.pushRemote).toBeNull();
     expect(store.effectiveGitSettings.pushRemote).toEqual({
-      value: 'origin',
+      value: null,
       provenance: { kind: 'broken-setting', staleValue: 'fork' },
     });
-    expect(store.canonicalPushRepositoryUrl).toBe('https://github.com/example/repo');
+    expect(store.canonicalPushRepositoryUrl).toBeNull();
+    store.dispose();
+  });
+
+  it('does not mark a pinned remote as deleted before remotes load', () => {
+    const store = new GitRepositoryStore(
+      'project-1',
+      settingsStore({ pushRemote: 'fork' }),
+      projectHostAccess({ kind: 'ready', hostGeneration: 1 }).host
+    );
+
+    expect(store.effectiveGitSettings.pushRemote).toEqual({
+      value: null,
+      provenance: { kind: 'unresolvable' },
+    });
     store.dispose();
   });
 

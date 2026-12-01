@@ -155,6 +155,11 @@ export const CreateAutomationView = observer(function CreateAutomationView({
         </Collapsible.Panel>
       </Collapsible.Root>
       <Sheet.Footer className="flex flex-row items-center justify-end gap-2">
+        {saveBlockedReason && (
+          <span role="status" className="mr-auto font-sans text-xs text-foreground-destructive">
+            {saveBlockedReason}
+          </span>
+        )}
         <Button variant="secondary" size="sm" onClick={onClose}>
           Cancel
         </Button>

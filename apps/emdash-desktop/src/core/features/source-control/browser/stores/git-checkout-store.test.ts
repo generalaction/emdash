@@ -318,6 +318,49 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('names the deleted pinned remote on publish', async () => {
+    mocks.getGitRepositoryStore.mockReturnValue({
+      pushRemote: null,
+      effectiveGitSettings: {
+        pushRemote: {
+          value: null,
+          provenance: { kind: 'broken-setting', staleValue: 'fork' },
+        },
+      },
+    });
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'main');
+
+    await expect(store.publishCurrentBranch()).resolves.toEqual(
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
+    );
+    expect(mocks.pushRun).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
+  it('delegates push to the main-process guard in every load state', async () => {
+    mocks.getGitRepositoryStore.mockReturnValue({
+      pushRemote: null,
+      remotesObservation: { kind: 'unavailable' },
+      effectiveGitSettings: {
+        pushRemote: { value: null, provenance: { kind: 'unresolvable' } },
+      },
+    });
+    mocks.pushRun.mockResolvedValue(
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
+    );
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+
+    // No renderer-side refusal: the wire controller decides, so a project
+    // with no pin pushes exactly as on main even while remotes load.
+    await expect(store.push()).resolves.toEqual(
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
+    );
+    expect(mocks.pushRun).toHaveBeenCalledOnce();
+    store.dispose();
+  });
+
   it.each(['push', 'publishCurrentBranch'] as const)(
     '%s refreshes only known open PRs for the exact pushed fork and branch',
     async (operation) => {

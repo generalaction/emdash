@@ -49,4 +49,28 @@ describe('GitRepositoryService', () => {
 
     await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
   });
+
+  it('lists live remote names from the repository model', async () => {
+    const service = new GitRepositoryService(
+      {
+        repository: {
+          model: {
+            state: () => ({
+              snapshot: async () => ({
+                data: {
+                  remotes: [
+                    { name: 'origin', url: 'git@example' },
+                    { name: 'fork', url: 'git@example' },
+                  ],
+                },
+              }),
+            }),
+          },
+        },
+      } as never,
+      { repository: { root: { kind: 'posix' }, segments: ['plain-folder'] } } as never,
+      vi.fn()
+    );
+    await expect(service.listRemoteNames()).resolves.toEqual(['origin', 'fork']);
+  });
 });

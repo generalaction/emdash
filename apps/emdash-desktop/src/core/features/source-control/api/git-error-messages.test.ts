@@ -75,6 +75,15 @@ describe('formatPushErrorDetail', () => {
     const message = 'Updates were rejected because the remote contains work.';
     expect(formatPushErrorDetail({ type: 'rejected', message })).toBe(message);
   });
+
+  it('preserves the detail for a named missing push remote', () => {
+    expect(
+      formatPushErrorDetail({
+        type: 'no_remote',
+        message: 'Pinned push remote "fork" no longer exists.',
+      })
+    ).toBe('Pinned push remote "fork" no longer exists.');
+  });
 });
 
 describe('formatPullErrorDetail', () => {

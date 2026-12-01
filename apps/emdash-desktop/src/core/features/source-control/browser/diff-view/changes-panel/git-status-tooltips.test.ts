@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { shouldOfferAddRemoteButton } from './git-status-section';
 import { getBranchTooltipText, getPublishTooltipText } from './git-status-tooltips';
 
 describe('git status tooltips', () => {
@@ -54,5 +55,12 @@ describe('git status tooltips', () => {
         shouldOfferAddRemote: false,
       })
     ).toBe('Publish branch');
+  });
+
+  it('offers Add Remote when the pinned push remote is missing', () => {
+    expect(shouldOfferAddRemoteButton(1, 'broken-setting')).toBe(true);
+    expect(shouldOfferAddRemoteButton(1, 'set')).toBe(false);
+    expect(shouldOfferAddRemoteButton(0, 'unresolvable')).toBe(true);
+    expect(shouldOfferAddRemoteButton(0, 'broken-setting', false)).toBe(false);
   });
 });

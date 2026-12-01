@@ -107,6 +107,8 @@ export class GitCheckoutStore {
       isLoading: computed,
       error: computed,
       isPublished: computed,
+      remotesKnown: computed,
+      remotesLoading: computed,
       aheadCount: computed,
       behindCount: computed,
       headTrackingSnapshot: computed,
@@ -254,6 +256,18 @@ export class GitCheckoutStore {
     return head.kind === 'detached' ? head.shortHash : shortName(head.ref);
   }
 
+  /** False until the repository's remote list has actually been observed. */
+  get remotesKnown(): boolean {
+    const repository = getGitRepositoryStore(this.projectId);
+    return repository !== undefined && repository.remotesObservation.kind !== 'unavailable';
+  }
+
+  /** True while the repository is still loading its initial remote snapshot. */
+  get remotesLoading(): boolean {
+    const repository = getGitRepositoryStore(this.projectId);
+    return repository !== undefined && repository.loading;
+  }
+
   get isPublished(): boolean {
     const head = this.head;
     if (!head || head.kind === 'detached') return false;
@@ -337,10 +351,11 @@ export class GitCheckoutStore {
   }
 
   async push() {
-    const client = await getSourceControlClient();
-    // Null push remote (no remotes) degrades to a push without an explicit
-    // remote — the same behavior as when the repository store is missing.
+    // No renderer-side pin decision: the main-process wire controller
+    // refuses a stale pinned push remote for push/publish, whatever this
+    // store has loaded. Here we only name the resolved remote, when known.
     const repository = getGitRepositoryStore(this.projectId);
+    const client = await getSourceControlClient();
     const remote = repository?.pushRemote?.name;
     const pushedHead = this.pullRequestHead(repository);
     const result = await runDesktopLiveJob(
@@ -359,7 +374,14 @@ export class GitCheckoutStore {
     const repository = getGitRepositoryStore(this.projectId);
     const pushRemote = repository?.pushRemote;
     if (pushRemote === null || pushRemote === undefined) {
-      return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
+      const resolution = repository?.effectiveGitSettings?.pushRemote;
+      return err({
+        type: 'no_remote' as const,
+        message:
+          resolution?.provenance.kind === 'broken-setting'
+            ? `Pinned push remote "${resolution.provenance.staleValue}" no longer exists.`
+            : 'This repository has no git remotes.',
+      });
     }
     const model = await this.requireModel();
     const client = await getSourceControlClient();
