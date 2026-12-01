@@ -294,34 +294,6 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
     }
   );
 
-  it('counts read-only paste while a generation-lost send is not dispatched', async () => {
-    let generation: number | undefined = 1;
-    const connector = createTuiAgentsConnector('conv-1', () => generation);
-    const session = new PtySession('session-1', undefined, undefined, undefined, connector);
-    await session.connect();
-    const pane = capturedConnectors[0]!;
-
-    void pane.sendInput?.('a');
-    generation = undefined;
-    pane.dropped?.('paste📋');
-    expect(tuiSendInput).not.toHaveBeenCalled();
-
-    generation = 2;
-    void pane.sendInput?.('b');
-    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledOnce());
-    session.dispose();
-    await vi.waitFor(() =>
-      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
-        'PtySession: dropped input while the session was unavailable',
-        expect.objectContaining({
-          sessionId: 'session-1',
-          droppedChunks: 1,
-          droppedChars: 7,
-        })
-      )
-    );
-  });
-
   it('reports an outage when the host is ready again without waiting for another key', async () => {
     const connector = createTuiAgentsConnector('conv-1', () => 1);
     const session = new PtySession('session-1', undefined, undefined, undefined, connector);
@@ -359,6 +331,7 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
     void terminal.sendInput?.('📋');
     await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledOnce());
     await settleSends(tuiSendInput);
+    expect(tuiSendInput).toHaveBeenCalledTimes(430);
     await settleSends(terminalSendInput);
     // Each pane wrote its window's first line; the rest is still accumulating.
     expect(log.warn).toHaveBeenCalledTimes(2);

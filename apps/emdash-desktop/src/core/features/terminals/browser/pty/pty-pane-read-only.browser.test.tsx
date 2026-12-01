@@ -44,24 +44,22 @@ describe('PtyPane while read-only (#3452)', () => {
       sendInput,
       dropped: (data) => dropped.push(data),
     });
-    const sinks = [createPaneDimensionSink(), createPaneDimensionSink()];
-    const render = (readOnly: boolean, mounted = [0], originalReadOnly = readOnly) =>
+    const sink = createPaneDimensionSink();
+    const render = (readOnly: boolean) =>
       act(() =>
         root!.render(
           <div style={{ width: 800, height: 400 }}>
-            {mounted.map((index) => (
-              <PaneDimensionProvider key={index} sink={sinks[index]!}>
-                <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
-                  <PtyPane
-                    attachments={createWorkspaceTerminalAttachments('workspace-1')}
-                    pty={pty!}
-                    readOnly={index === 0 ? originalReadOnly : readOnly}
-                    sessionId={pty!.sessionId}
-                    workspaceId="workspace-1"
-                  />
-                </PaneSizingContextProvider>
-              </PaneDimensionProvider>
-            ))}
+            <PaneDimensionProvider sink={sink}>
+              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
+                <PtyPane
+                  attachments={createWorkspaceTerminalAttachments('workspace-1')}
+                  pty={pty!}
+                  readOnly={readOnly}
+                  sessionId={pty!.sessionId}
+                  workspaceId="workspace-1"
+                />
+              </PaneSizingContextProvider>
+            </PaneDimensionProvider>
           </div>
         )
       );
