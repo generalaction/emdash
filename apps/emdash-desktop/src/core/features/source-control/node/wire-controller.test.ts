@@ -96,9 +96,12 @@ describe('createSourceControlWireController', () => {
   });
 
   it('translates mutation selectors and cursors back to project identities', async () => {
-    const mutate = vi.fn(async (_name, envelope) =>
+    const mutate = vi.fn(async (name, envelope) =>
       ok({
-        data: undefined,
+        data:
+          name === 'addRemote'
+            ? { remoteAdded: true as const, remoteListRefreshed: true }
+            : undefined,
         cursors: [
           {
             model: gitContract.repository.model.states.remotes.id,
@@ -142,7 +145,7 @@ describe('createSourceControlWireController', () => {
     });
     expect(result).toEqual(
       ok({
-        data: undefined,
+        data: { remoteAdded: true, remoteListRefreshed: true },
         cursors: [
           {
             model: sourceControlContract.repository.model.states.remotes.id,

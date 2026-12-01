@@ -1,6 +1,7 @@
-import type { Unsubscribe } from '@emdash/shared';
+import { ok, type Unsubscribe } from '@emdash/shared';
 import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrency';
 import type { KeyedMutex } from '@emdash/shared/concurrency';
+import { runWithTimeout } from '@emdash/shared/scheduling';
 import { query, type ExposedMutationContext, type Query } from '@emdash/wire/state';
 import {
   type gitRepositoryContract,
@@ -22,6 +23,7 @@ import { classifyGitWatchEvents, type WorktreeWatchEffects } from './watch-class
 
 const WATCH_DEBOUNCE_MS = 100;
 const REVALIDATE_INTERVAL_MS = 5 * 60_000;
+const REMOTE_REFRESH_TIMEOUT_MS = 5_000;
 
 type RepositoryModel = typeof gitRepositoryContract.model;
 type RepositoryStateName = Extract<keyof RepositoryModel['states'], string>;
@@ -66,7 +68,7 @@ export class RepositoryResource {
     this.onError = options.onError ?? (() => {});
     this.states = {
       refs: this.computed('refs', () => this.commands.getRefs()),
-      remotes: this.computed('remotes', () => this.commands.getRemotes()),
+      remotes: this.computed('remotes', (signal) => this.commands.getRemotes(signal)),
     };
     this.commonDirWatch = this.attachCommonDirWatch(options.watcher);
   }
@@ -93,15 +95,25 @@ export class RepositoryResource {
 
   async addRemote(context: RepositoryMutationContext<'addRemote'>) {
     const result = await this.execute(() =>
-      this.commands.addRemote(context.input.name, context.input.url)
+      this.commands.addRemote(context.input.name, context.input.url, context.signal)
     );
-    if (result.success) await this.observeRemotesChanged(context);
-    return result;
+    if (!result.success) return result;
+    const refresh = await this.observeRemotesChanged(context);
+    return ok({
+      remoteAdded: true as const,
+      remoteListRefreshed: refresh.success,
+      ...(refresh.success ? {} : { refreshError: refresh.error }),
+    });
   }
 
   async removeRemote(context: RepositoryMutationContext<'removeRemote'>) {
-    const result = await this.execute(() => this.commands.removeRemote(context.input.name));
-    if (result.success) await this.observeRemotesChanged(context);
+    const result = await this.execute(() =>
+      this.commands.removeRemote(context.input.name, context.signal)
+    );
+    if (result.success) {
+      const refresh = await this.observeRemotesChanged(context);
+      if (!refresh.success) throw new Error(refresh.error);
+    }
     return result;
   }
 
@@ -170,12 +182,27 @@ export class RepositoryResource {
   /** Resolves once the remote list read after the mutation has been published. */
   private async observeRemotesChanged(
     context: RepositoryMutationContext<'addRemote' | 'removeRemote'>
-  ): Promise<void> {
+  ): Promise<{ success: true } | { success: false; error: string }> {
     this.invalidate('refs');
-    await context.observed(
-      'remotes',
-      this.states.remotes.refresh({ mutationIds: [context.mutationId] })
-    );
+    try {
+      await runWithTimeout(
+        async (signal) => {
+          const revision = await this.states.remotes.refresh({
+            mutationIds: [context.mutationId],
+            signal,
+          });
+          signal.throwIfAborted();
+          await context.observed('remotes', revision);
+        },
+        { timeoutMs: REMOTE_REFRESH_TIMEOUT_MS, signal: context.signal }
+      );
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   private refsChanged(): void {
@@ -244,9 +271,13 @@ export class RepositoryResource {
     };
   }
 
-  private computed<T>(name: string, compute: () => Promise<T>): Query<T> {
+  private computed<T>(name: string, compute: (signal: AbortSignal) => Promise<T>): Query<T> {
     return query({
-      fetch: async () => this.lane.run(compute),
+      fetch: async ({ signal }) =>
+        this.lane.run(async () => {
+          signal.throwIfAborted();
+          return compute(signal);
+        }),
       debounceMs: WATCH_DEBOUNCE_MS,
       revalidateEveryMs: REVALIDATE_INTERVAL_MS,
       scope: this.statesScope,

@@ -265,9 +265,9 @@ function bindLiveModel(
     ),
     procedures: Object.keys(def.mutations).map((mutationName) => ({
       path: `${fullPath}.${mutationName}`,
-      handler: async (input: unknown) => {
+      handler: async (input: unknown, meta) => {
         const envelope = parseLiveModelMutationInput(input);
-        return await provider.runMutation(mutationName, envelope as never);
+        return await provider.runMutation(mutationName, envelope as never, meta);
       },
     })),
   };

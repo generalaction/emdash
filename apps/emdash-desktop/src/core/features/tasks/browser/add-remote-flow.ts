@@ -24,7 +24,7 @@ export type LinkRemoteOutcome =
    * was added and fetched and is kept on purpose; the publish was rejected or its outcome
    * is unknown.
    */
-  | { success: false; error: string; remoteKept: boolean; linked?: true };
+  | { success: false; error: string; remoteKept: boolean; remoteAdded?: true; linked?: true };
 
 const DISMISSED = 'Add Remote was closed before the remote was linked.';
 
@@ -75,6 +75,16 @@ export async function linkRemoteAndPublish({
       success: false,
       error: errorMessage(added.error, 'Failed to add remote'),
       remoteKept: false,
+    };
+  }
+  if (added.data?.data?.remoteListRefreshed === false) {
+    return {
+      success: false,
+      error:
+        `Remote "${remoteName}" was added, but the remote list could not be refreshed` +
+        (added.data.data.refreshError ? `: ${added.data.data.refreshError}` : '.'),
+      remoteKept: true,
+      remoteAdded: true,
     };
   }
 

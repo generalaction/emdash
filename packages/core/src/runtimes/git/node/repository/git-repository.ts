@@ -54,8 +54,8 @@ export class GitRepository {
     return computeRefsState(this.exec, remotes.remotes);
   }
 
-  getRemotes(): Promise<GitRemotesState> {
-    return computeRemotesState(this.exec);
+  getRemotes(signal?: AbortSignal): Promise<GitRemotesState> {
+    return computeRemotesState(this.exec, signal);
   }
 
   // -- Checkouts (worktrees) ------------------------------------------------------
@@ -66,15 +66,19 @@ export class GitRepository {
 
   // -- Remotes and network ----------------------------------------------------------
 
-  async addRemote(name: string, url: string): Promise<Result<void, GitCommandError>> {
+  async addRemote(
+    name: string,
+    url: string,
+    signal?: AbortSignal
+  ): Promise<Result<void, GitCommandError>> {
     assertSafeRevision(name);
     assertSafeGitRemoteUrl(url);
-    return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url]));
+    return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url], { signal }));
   }
 
-  async removeRemote(name: string): Promise<Result<void, GitCommandError>> {
+  async removeRemote(name: string, signal?: AbortSignal): Promise<Result<void, GitCommandError>> {
     assertSafeRevision(name);
-    return this.commandMutation(() => this.exec.exec(['remote', 'remove', name]));
+    return this.commandMutation(() => this.exec.exec(['remote', 'remove', name], { signal }));
   }
 
   /**

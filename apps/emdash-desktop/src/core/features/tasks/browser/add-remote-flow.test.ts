@@ -59,6 +59,34 @@ function fakeRepository(initial: Record<string, string> = {}) {
 }
 
 describe('linkRemoteAndPublish', () => {
+  it('reports a committed remote when the server could not refresh the remote list', async () => {
+    const repo = fakeRepository();
+    repo.repository.addRemote.mockResolvedValue(
+      ok({
+        data: {
+          remoteAdded: true,
+          remoteListRefreshed: false,
+          refreshError: 'Operation timed out after 5000ms',
+        },
+        cursors: [],
+        settled: true,
+      }) as never
+    );
+    repo.remotes.set('origin', GOOD_URL);
+
+    const result = await repo.link(GOOD_URL);
+
+    expect(result).toMatchObject({
+      success: false,
+      remoteKept: true,
+      remoteAdded: true,
+      error:
+        'Remote "origin" was added, but the remote list could not be refreshed: Operation timed out after 5000ms',
+    });
+    expect(repo.remotes.get('origin')).toBe(GOOD_URL);
+    expect(repo.repository.fetchRemote).not.toHaveBeenCalled();
+  });
+
   it('removes the remote it added when the fetch fails, so the repository has no remote', async () => {
     const repo = fakeRepository();
 
