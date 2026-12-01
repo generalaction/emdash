@@ -79,11 +79,80 @@ describe('PtyPane while read-only (#3452)', () => {
     await expect.poll(() => dropped.join(''), { timeout: 10_000 }).toBe('abc\r');
     expect(sendInput).not.toHaveBeenCalled();
 
+    // Native/browser paste into a read-only pane is counted together with discarded keys.
+    const pasteEvent = new ClipboardEvent('paste', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    });
+    pasteEvent.clipboardData?.setData('text/plain', 'pasted-text');
+    textarea.dispatchEvent(pasteEvent);
+    await expect.poll(() => dropped.join(''), { timeout: 10_000 }).toBe('abc\rpasted-text');
+    expect(sendInput).not.toHaveBeenCalled();
+
     // Writable again: keys are sent and no longer counted as dropped.
     render(false);
     textarea.focus();
     await userEvent.keyboard('d');
     await expect.poll(() => sendInput.mock.calls.flat().join(''), { timeout: 10_000 }).toBe('d');
-    expect(dropped.join('')).toBe('abc\r');
+    expect(dropped.join('')).toBe('abc\rpasted-text');
+  });
+
+  it('reports clipboard-shortcut pastes into a read-only pane as dropped, and sends them when writable', async () => {
+    const readTextSpy = vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue('clip-chunk');
+    const sendInput = vi.fn();
+    const dropped: string[] = [];
+    pty = new FrontendPty('read-only-paste-shortcut', undefined, undefined, undefined, {
+      connect: () => () => {},
+      sendInput,
+      dropped: (data) => dropped.push(data),
+    });
+    const sink = createPaneDimensionSink();
+    const render = (readOnly: boolean) =>
+      act(() =>
+        root!.render(
+          <div style={{ width: 800, height: 400 }}>
+            <PaneDimensionProvider sink={sink}>
+              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
+                <PtyPane
+                  attachments={createWorkspaceTerminalAttachments('workspace-1')}
+                  pty={pty!}
+                  readOnly={readOnly}
+                  sessionId={pty!.sessionId}
+                  workspaceId="workspace-1"
+                />
+              </PaneSizingContextProvider>
+            </PaneDimensionProvider>
+          </div>
+        )
+      );
+    try {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      render(true);
+      const textarea = await expect
+        .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'), {
+          timeout: 10_000,
+        })
+        .toBeTruthy()
+        .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
+      textarea.focus();
+
+      const isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+      await userEvent.keyboard(isMac ? '{Meta>}v{/Meta}' : '{Control>}{Shift>}v{/Shift}{/Control}');
+      await expect.poll(() => dropped, { timeout: 10_000 }).toEqual(['clip-chunk']);
+      expect(sendInput).not.toHaveBeenCalled();
+
+      render(false);
+      textarea.focus();
+      await userEvent.keyboard(isMac ? '{Meta>}v{/Meta}' : '{Control>}{Shift>}v{/Shift}{/Control}');
+      await expect
+        .poll(() => sendInput.mock.calls.flat(), { timeout: 10_000 })
+        .toEqual(['clip-chunk']);
+      expect(dropped).toEqual(['clip-chunk']);
+    } finally {
+      readTextSpy.mockRestore();
+    }
   });
 });

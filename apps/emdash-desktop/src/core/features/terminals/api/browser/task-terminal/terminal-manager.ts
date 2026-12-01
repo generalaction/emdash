@@ -15,7 +15,10 @@ import {
   getTerminalsClient,
   type TerminalsClient,
 } from '@core/features/terminals/api/browser/client';
-import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
+import {
+  DroppedInputLog,
+  FailedInputLog,
+} from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import {
   HELD_INPUT_MAX_AGE_MS,
@@ -308,6 +311,7 @@ export class TerminalManagerStore implements Disposable {
       handlers.onOpenFile,
       handlers.onOpenExternal,
       createTerminalsConnector(
+        terminal.id,
         () => this.ensureRuntimeKey(terminal.id),
         () => {
           const state = this.hostAccess?.state;
@@ -355,13 +359,18 @@ function terminalErrorMessage(error: { type: string; message?: string }): string
 }
 
 function createTerminalsConnector(
+  terminalId: string,
   key: () => Promise<TerminalRuntimeKey>,
   generation: () => number | undefined
 ): FrontendPtyConnector {
   let runtimePromise: Promise<TerminalsClient> | null = null;
   const dropped = new DroppedInputLog(
     'TerminalManagerStore: dropped terminal input while the host was unavailable',
-    {}
+    { terminalId }
+  );
+  const failedInput = new FailedInputLog(
+    'TerminalManagerStore: terminal input calls failed or could not be confirmed',
+    { terminalId }
   );
   const runtime = () => {
     runtimePromise ??= getTerminalsClient();
@@ -382,6 +391,7 @@ function createTerminalsConnector(
       }
       return () => {
         dropped.flush();
+        failedInput.flush();
         void binding.dispose();
       };
     },
@@ -400,14 +410,13 @@ function createTerminalsConnector(
           }
           const result = await terminalsRuntime.sendInput({ ...terminalKey, data });
           if (!result.success) {
-            log.warn('TerminalManagerStore: terminal input failed', {
-              terminalId: terminalKey.terminalId,
-              error: result.error,
-            });
+            failedInput.failed(data, result.error);
+          } else {
+            failedInput.flush();
           }
         })
         .catch((error) => {
-          log.warn('TerminalManagerStore: failed to send terminal input', { error });
+          failedInput.failed(data, error);
         });
     },
     resize(cols: number, rows: number) {

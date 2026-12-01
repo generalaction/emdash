@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { FrontendPty, SessionTheme } from '@core/features/terminals/api/browser/pty/pty';
 import { TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
 import { measureDimensions } from '@core/features/terminals/api/browser/pty/pty-dimensions';
+import { isTerminalGeneratedInput } from '@core/features/terminals/api/browser/pty/pty-session';
 import { buildTerminalFontFamily } from '@core/features/terminals/api/browser/pty/terminal-font';
 import { getCellMetrics } from '@core/features/terminals/api/browser/pty/xterm-cell-metrics';
 import { usePaneSizingContext } from '@core/features/terminals/contributions/browser/pty/pane-sizing-context';
@@ -232,7 +233,12 @@ export function usePty(
 
   const sendInput = useCallback(
     (data: string, options?: { track?: boolean }) => {
-      if (readOnlyRef.current) return;
+      if (readOnlyRef.current) {
+        if (data && !isTerminalGeneratedInput(data)) {
+          pty.reportDroppedInput(data);
+        }
+        return;
+      }
       const shouldTrack = options?.track ?? true;
       if (shouldTrack) {
         const submittedMessages = submittedInputBufferRef.current.feed(data);
@@ -254,13 +260,23 @@ export function usePty(
     };
   }, [pty, readOnly]);
 
-  // A read-only pane (Host unavailable) discards keys inside xterm, before any send. xterm still
-  // reports them through `onKey`; count them with the session's other dropped input.
+  // A read-only pane (Host unavailable) discards keys and pastes inside xterm, before any send.
+  // xterm still reports keys through `onKey`, and DOM `paste` fires for native/browser pastes;
+  // count both with the session's other dropped input.
   useEffect(() => {
     const subscription = pty.terminal.onKey(({ key }) => {
       if (readOnlyRef.current && key) pty.reportDroppedInput(key);
     });
-    return () => subscription.dispose();
+    const handlePaste = (event: ClipboardEvent) => {
+      if (!readOnlyRef.current) return;
+      const text = event.clipboardData?.getData('text');
+      if (text) pty.reportDroppedInput(text);
+    };
+    pty.ownedContainer.addEventListener('paste', handlePaste, true);
+    return () => {
+      subscription.dispose();
+      pty.ownedContainer.removeEventListener('paste', handlePaste, true);
+    };
   }, [pty]);
 
   const pasteFromClipboard = useCallback(() => {

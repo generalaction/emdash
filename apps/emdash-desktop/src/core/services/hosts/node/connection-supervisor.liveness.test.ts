@@ -622,7 +622,6 @@ describe('Host connection liveness budgets', () => {
             reason: 'silence',
             episodeSeconds: expect.any(Number),
             attempts: 1,
-            inputCallsRejected: 0,
           }),
         ],
       ]);
@@ -710,6 +709,93 @@ describe('Host connection liveness budgets', () => {
         );
       } finally {
         await model.dispose();
+      }
+    });
+  });
+
+  describe('half-open SSH transport', () => {
+    it('recovers when a half-open SSH link answers the initial probe from buffered data and drops re-init writes', async () => {
+      // Simulate a half-open SSH connection: writes to the Wire transport succeed locally without
+      // error or close but are never delivered to the peer. The first `true` probe completes from
+      // buffered data so SSH is initially kept while Wire attempts to re-initialize; once that
+      // initialize attempt times out on the half-open transport, the follow-up SSH probe fails,
+      // SSH is reset, and the next attempt recovers cleanly.
+      const halfOpenPeer = createFaultPeer();
+      let halfOpenSsh = false;
+      let localSshConnected = true;
+      const localReset = vi.fn(() => {
+        localSshConnected = false;
+        halfOpenSsh = false;
+      });
+      const localLogger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+      const target = {
+        kind: 'ssh' as const,
+        sshConnectionId: 'remote:half-open-host',
+        socketPath: '/workspace.sock',
+      };
+      const localDriver = createSupervisorDriver(halfOpenPeer, {
+        logger: localLogger,
+        ssh: {
+          connected: () => localSshConnected,
+          establish: async () => {
+            localSshConnected = true;
+          },
+          reset: localReset,
+          probe: async () => {
+            // While detaching the first channel, the `true` probe completes from buffered data so
+            // SSH is kept; once Wire re-init has been attempted and timed out on the half-open
+            // link, the follow-up SSH probe fails.
+            if (halfOpenSsh && halfOpenPeer.opens >= 2) {
+              throw new Error('SSH probe timed out on half-open link');
+            }
+          },
+        },
+        runtime: {
+          prepare: async () => target,
+          open: async () => {
+            const transport = await halfOpenPeer.openTransport();
+            // Any Wire channel opened over the still-half-open SSH accepts writes but never delivers.
+            if (halfOpenSsh) halfOpenPeer.current.dropRequests = true;
+            return transport;
+          },
+          cancel() {},
+        },
+      });
+      try {
+        await localDriver.connect();
+        expect(halfOpenPeer.opens).toBe(1);
+
+        // Link becomes half-open: current channel accepts writes without delivering them.
+        halfOpenSsh = true;
+        halfOpenPeer.current.dropRequests = true;
+
+        // 15 s health interval + 30 s silence budget: Wire detaches, but the first SSH probe
+        // completes from buffered data so SSH is kept for the first Wire re-init attempt.
+        await vi.advanceTimersByTimeAsync(45_001);
+        expect(halfOpenPeer.channels[0]?.closed).toBe(true);
+        expect(localReset).not.toHaveBeenCalled();
+        expect(localLogger.info).toHaveBeenCalledWith(
+          'Host connection detached',
+          expect.objectContaining({ reason: 'silence', resetSsh: false })
+        );
+        expect(halfOpenPeer.opens).toBe(2);
+
+        // Wire re-init on the kept half-open SSH accepts the initialize write and never delivers,
+        // timing out after 10 s; the post-failure SSH probe then fails, resetting SSH and allowing
+        // the next attempt to establish a fresh SSH connection and recover to ready.
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(localReset).toHaveBeenCalledOnce();
+        expect(localLogger.info).toHaveBeenCalledWith(
+          'Host SSH connection reset',
+          expect.objectContaining({ reason: 'channel-establishment-failed', phase: 'handshaking' })
+        );
+        expect(halfOpenPeer.opens).toBe(3);
+        expect(localDriver.state.kind).toBe('ready');
+      } finally {
+        const disposing = localDriver.dispose();
+        await halfOpenPeer.dispose();
+        await vi.advanceTimersByTimeAsync(0);
+        await disposing;
       }
     });
   });
