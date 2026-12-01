@@ -96,9 +96,12 @@ describe('createSourceControlWireController', () => {
   });
 
   it('translates mutation selectors and cursors back to project identities', async () => {
-    const mutate = vi.fn(async (_name, envelope) =>
+    const mutate = vi.fn(async (name, envelope) =>
       ok({
-        data: undefined,
+        data:
+          name === 'addRemote'
+            ? { remoteAdded: true as const, remoteListRefreshed: true }
+            : undefined,
         cursors: [
           {
             model: gitContract.repository.model.states.remotes.id,
@@ -142,7 +145,7 @@ describe('createSourceControlWireController', () => {
     });
     expect(result).toEqual(
       ok({
-        data: undefined,
+        data: { remoteAdded: true, remoteListRefreshed: true },
         cursors: [
           {
             model: sourceControlContract.repository.model.states.remotes.id,
@@ -165,6 +168,30 @@ describe('createSourceControlWireController', () => {
       input: { name: 'upstream' },
       mutationId: 'mutation-2',
     });
+  });
+
+  it('accepts void addRemote results from older workspace servers', async () => {
+    const mutate = vi.fn(async () => ok({ data: undefined, cursors: [] }));
+    const controller = createSourceControlWireController({
+      runtimes: { client: vi.fn() } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => checkoutIdentity),
+        resolveProject: vi.fn(async () => projectIdentity),
+      },
+      projects: attachedProjects({
+        git: { repository: { model: { def: gitContract.repository.model, mutate } } },
+        repository: { repository: hostPathFromNative(projectIdentity.path) },
+      }),
+      mintOperationCredentials: vi.fn(async () => undefined),
+    });
+
+    await expect(
+      controller.call('repository.model.addRemote', {
+        key: { projectId: projectIdentity.projectId },
+        input: { name: 'origin', url: 'https://github.com/generalaction/emdash.git' },
+        mutationId: 'mutation-legacy',
+      })
+    ).resolves.toEqual(ok({ data: undefined, cursors: [] }));
   });
 
   it('reports a mutation an older workspace server does not serve as a Git error', async () => {
