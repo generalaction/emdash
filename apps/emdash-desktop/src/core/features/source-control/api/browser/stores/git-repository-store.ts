@@ -65,6 +65,7 @@ export class GitRepositoryStore {
   readonly gitDefaultBranchInfo: Resource<Awaited<ReturnType<typeof loadDefaultBranch>>>;
   private settingsDisposer: (() => void) | null = null;
   private hostDisposer: (() => void) | null = null;
+  private readonly pendingPrRefDeletes = new Set<Promise<unknown>>();
 
   constructor(
     private readonly projectId: string,
@@ -200,6 +201,7 @@ export class GitRepositoryStore {
     this.hostDisposer = null;
     const scope = this.remoteScope;
     const remote = this.remote;
+    const pendingDeletes = [...this.pendingPrRefDeletes];
     this.remoteScope = null;
     this.remote = null;
     this.model = null;
@@ -207,6 +209,7 @@ export class GitRepositoryStore {
     this.remotesData = null;
     void (async () => {
       try {
+        if (pendingDeletes.length > 0) await Promise.allSettled(pendingDeletes);
         await remote?.dispose();
       } finally {
         await scope?.dispose();
@@ -423,11 +426,20 @@ export class GitRepositoryStore {
     });
   }
 
-  async deletePrRef(prNumber: number): Promise<boolean> {
-    const model = await this.requireModel();
-    const invocation = await model.mutations.deletePrRef({ prNumber });
-    await invocation.settled;
-    return invocation.result.success && invocation.result.data.data;
+  deletePrRef(prNumber: number) {
+    const model = this.model;
+    const pending = (async () => {
+      const activeModel = model ?? (await this.requireModel());
+      const invocation = await activeModel.mutations.deletePrRef({ prNumber });
+      if (!invocation.result.success) return invocation.result;
+      await invocation.settled;
+      return invocation.result;
+    })();
+    this.pendingPrRefDeletes.add(pending);
+    void pending.finally(() => {
+      this.pendingPrRefDeletes.delete(pending);
+    });
+    return pending;
   }
 
   async addRemote(name: string, url: string) {

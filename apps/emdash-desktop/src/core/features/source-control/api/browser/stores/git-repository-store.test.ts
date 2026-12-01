@@ -490,6 +490,15 @@ describe('GitRepositoryStore', () => {
       expect(store.remotes).toEqual([]);
       store.dispose();
     });
+
+    it('lets an in-flight deletePrRef finish when dispose runs synchronously afterward', async () => {
+      const store = await startStore();
+      const pending = store.deletePrRef(42);
+      store.dispose();
+
+      const result = await pending;
+      expect(result).toMatchObject({ success: true, data: { data: true } });
+    });
   });
   it('refreshes main registration, reloads routing, and forces PR sync in refreshPullRequests', async () => {
     const repositoryUrl = 'https://gitlab.example.com/acme/repo';
@@ -558,6 +567,7 @@ function createSourceControlWire() {
           await context.observed('remotes', revision);
           return ok(undefined);
         },
+        deletePrRef: async () => ok(true),
       },
     }
   );

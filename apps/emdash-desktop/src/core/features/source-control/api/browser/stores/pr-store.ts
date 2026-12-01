@@ -69,6 +69,7 @@ export class PrStore {
    */
   private readonly _prFilesFallbacks = new Map<string, PrFilesFallback>();
   private readonly _fetchedPrRefs = new Set<number>();
+  private readonly _cleaningPrRefs = new Set<number>();
   private readonly _cleanedPrRefs = new Set<number>();
   private _disposed = false;
 
@@ -86,6 +87,7 @@ export class PrStore {
       | '_prFiles'
       | '_prFilesFallbacks'
       | '_fetchedPrRefs'
+      | '_cleaningPrRefs'
       | '_cleanedPrRefs'
       | '_disposed'
     >(this, {
@@ -97,6 +99,7 @@ export class PrStore {
       _prFiles: false,
       _prFilesFallbacks: false,
       _fetchedPrRefs: false,
+      _cleaningPrRefs: false,
       _cleanedPrRefs: false,
       _disposed: false,
     });
@@ -504,13 +507,18 @@ export class PrStore {
   }
 
   private async _deletePrRef(prNumber: number): Promise<void> {
-    if (this._cleanedPrRefs.has(prNumber)) return;
-    this._cleanedPrRefs.add(prNumber);
+    if (this._cleanedPrRefs.has(prNumber) || this._cleaningPrRefs.has(prNumber)) return;
+    this._cleaningPrRefs.add(prNumber);
     try {
-      await this.gitRepositoryStore.deletePrRef(prNumber);
-      this._fetchedPrRefs.delete(prNumber);
+      const result = await this.gitRepositoryStore.deletePrRef(prNumber);
+      if (result.success) {
+        this._cleanedPrRefs.add(prNumber);
+        this._fetchedPrRefs.delete(prNumber);
+      }
     } catch {
-      // Cleanup is best-effort; a later fetch resets the cleaned marker.
+      // Cleanup is best-effort; leave uncleaned so a later transition or dispose can retry.
+    } finally {
+      this._cleaningPrRefs.delete(prNumber);
     }
   }
 }

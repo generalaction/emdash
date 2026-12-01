@@ -86,7 +86,7 @@ function harness() {
       return refs.branches;
     },
     fetchRemote: vi.fn().mockResolvedValue({ success: true, data: undefined }),
-    deletePrRef: vi.fn().mockResolvedValue(undefined),
+    deletePrRef: vi.fn().mockResolvedValue({ success: true, data: { data: true } }),
   };
   const checkout = observable({ headOid: 'checkout-head', branchName: 'task' });
   const store = new PrStore(
@@ -353,6 +353,37 @@ describe('PrStore missing review commits', () => {
     await h.store.getFiles(pr).load();
     h.store.dispose();
     await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+  });
+
+  it('retries hidden ref cleanup on dispose after an earlier cleanup error', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    await h.store.getFiles(pr).load();
+
+    h.gitRepository.deletePrRef
+      .mockResolvedValueOnce({
+        success: false,
+        error: { type: 'command_failed', message: 'lock contention' },
+      })
+      .mockResolvedValueOnce({ success: true, data: { data: true } });
+
+    h.association.updateAssociatedPr({ ...pr, status: 'merged' } as PullRequest);
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledTimes(1));
+
+    h.store.dispose();
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledTimes(2));
   });
 
   function missingHeadPr(h: ReturnType<typeof harness>): PullRequest {
