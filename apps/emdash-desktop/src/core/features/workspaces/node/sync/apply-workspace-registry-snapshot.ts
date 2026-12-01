@@ -4,13 +4,13 @@ import { getTableColumns, inArray, sql } from 'drizzle-orm';
 import {
   createWorkspaceRegistry,
   isAnnotatedWorkspace,
-  liveWorkspacesOnHost,
   workspaceObservationFromRecord,
   workspaceRegistryTable as workspaces,
   type WorkspaceHostIdentity,
   type WorkspaceObservation,
   type WorkspaceRegistry,
 } from '@core/features/workspaces/api/node/registry';
+import { liveWorkspacesOnHost } from '@core/features/workspaces/api/node/registry/workspace-registry';
 import {
   stableWorkspacePathDisplay,
   workspacePathIdentityKey,
