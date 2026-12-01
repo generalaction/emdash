@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   missingBranch: false,
   missingPushRemote: false,
   stalePushRemote: null as string | null,
+  pushRemotePending: false,
+  hostDisabled: false,
   canCreate: false,
   create: vi.fn(),
 }));
@@ -71,6 +73,7 @@ vi.mock('./use-create-task-state', async () => {
           missingBranch: mocks.missingBranch,
           missingPushRemote: mocks.missingPushRemote,
           stalePushRemote: mocks.stalePushRemote,
+          pushRemotePending: mocks.pushRemotePending,
         },
         linkedType,
         setLinkedType,
@@ -106,7 +109,7 @@ vi.mock(
   () => ({ WorkspaceSettingsSection: () => null })
 );
 vi.mock('@core/features/tasks/api/browser/task-state/task-selectors', () => ({
-  taskHostActionAvailability: () => ({ kind: 'enabled' }),
+  taskHostActionAvailability: () => ({ kind: mocks.hostDisabled ? 'disabled' : 'enabled' }),
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useModalController: () => ({}),
@@ -145,7 +148,12 @@ vi.mock('@core/services/pull-requests/api/client', () => ({
   getPullRequestsRuntimeClient: async () => ({ listPullRequests: mocks.list }),
 }));
 
-vi.mock('@core/manifests/browser/project-availability-ui', () => ({ projectAvailabilityUi: {} }));
+vi.mock('@core/manifests/browser/project-availability-ui', () => ({
+  projectAvailabilityUi: {
+    getLiveActionDisabledReason: () => 'Host is unavailable.',
+    defaultLiveActionDisabledReason: 'Host is unavailable.',
+  },
+}));
 vi.mock('@core/features/integrations/contributions/browser/account-state', () => ({
   ProviderAccountStateEmpty: () => null,
 }));
@@ -166,6 +174,8 @@ beforeEach(() => {
   mocks.missingBranch = false;
   mocks.missingPushRemote = false;
   mocks.stalePushRemote = null;
+  mocks.pushRemotePending = false;
+  mocks.hostDisabled = false,
   mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
@@ -281,4 +291,28 @@ it('leaves Create without a reason when a branch is selected', async () => {
   await render();
   const create = page.getByRole('button', { name: 'Create', exact: true });
   await expect.element(create).not.toHaveAttribute('title');
+});
+
+it('shows checking remotes before the missing branch reason while both load', async () => {
+  mocks.missingBranch = true;
+  mocks.pushRemotePending = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(page.getByRole('status').filter({ hasText: 'Checking repository remotes…' }))
+    .toBeVisible();
+  await expect.element(create).toHaveAccessibleName('Create. Checking repository remotes…');
+});
+
+it('keeps a non-push blocked reason out of the footer while remotes load', async () => {
+  mocks.hostDisabled = true;
+  mocks.pushRemotePending = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect.element(create).toHaveAccessibleName('Create. Host is unavailable.');
+  expect(page.getByRole('status').filter({ hasText: 'Host is unavailable.' }).query()).toBeNull();
 });
