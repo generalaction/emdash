@@ -43,6 +43,7 @@ function RemoteDirectorySelector({
   const [selectedPathOverride, setSelectedPathOverride] = useState<string | null>(null);
   const [isRequestingConnect, setIsRequestingConnect] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [retainedFailure, setRetainedFailure] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -67,14 +68,18 @@ function RemoteDirectorySelector({
       ?.name?.trim() || 'the remote machine';
 
   useEffect(() => {
-    if (availability?.kind === 'ready' || availability?.kind === 'preparing') {
+    if (availability?.kind === 'ready') {
       setConnectError(null);
+      setRetainedFailure(null);
+    } else if (availability?.kind === 'unavailable') {
+      setRetainedFailure(availability.issue?.message ?? null);
     }
-  }, [availability?.kind]);
+  }, [availability]);
 
   const requestConnect = async (cause: ExplicitRecoveryCause) => {
     setIsRequestingConnect(true);
     setConnectError(null);
+    setRetainedFailure(null);
     try {
       if (availabilityState.status === 'error') {
         await availabilityState.refresh();
@@ -85,7 +90,11 @@ function RemoteDirectorySelector({
         cause,
       });
     } catch (error) {
-      if (mountedRef.current) setConnectError(errorMessage(error));
+      if (mountedRef.current) {
+        const message = errorMessage(error);
+        setConnectError(message);
+        setRetainedFailure(message);
+      }
     } finally {
       if (mountedRef.current) setIsRequestingConnect(false);
     }
@@ -117,8 +126,14 @@ function RemoteDirectorySelector({
   const canSelect = isHostReady && selectedPath.trim().length > 0;
   const isPreparingPicker = isHostReady && ensureDefaultRoot && ensureDefaultRootQuery.isPending;
 
+  const isBackgroundRetrying =
+    !isHostReady &&
+    !isRequestingConnect &&
+    availability?.kind === 'preparing' &&
+    retainedFailure !== null;
   const isConnecting =
     !isHostReady &&
+    !isBackgroundRetrying &&
     (isRequestingConnect || availability?.kind === 'preparing' || availabilityState.isLoading);
 
   const handleOpenMachineSettings = () => {
@@ -156,22 +171,42 @@ function RemoteDirectorySelector({
     const issueMessage =
       connectError ??
       (availability?.kind === 'unavailable' ? availability.issue?.message : undefined) ??
+      (isBackgroundRetrying ? retainedFailure : undefined) ??
       (availabilityState.status === 'error' ? errorMessage(availabilityState.error) : undefined);
     const hasIssue = Boolean(issueMessage);
     const title = hasIssue
       ? `Could not connect to ${machineLabel}`
       : `${machineLabel} is not connected`;
-    const detail = hasIssue
-      ? `${issueMessage} Click Retry below, or open Settings → Machines to check the SSH configuration.`
-      : `Connect ${machineLabel} before browsing remote directories.`;
 
     return (
       <div className="flex flex-col gap-3 rounded-md border border-foreground-warning/30 bg-background-warning p-3 text-sm">
         <div className="flex items-start gap-3">
           <CloudOff aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-foreground-warning" />
           <div role={hasIssue ? 'alert' : 'status'} className="flex min-w-0 flex-1 flex-col gap-1">
-            <p className="font-medium text-foreground">{title}</p>
-            <p className="text-xs text-foreground-muted">{detail}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-medium text-foreground">{title}</p>
+              {isBackgroundRetrying && (
+                <span className="inline-flex items-center gap-1 text-xs text-foreground-muted">
+                  <Loader2
+                    aria-hidden="true"
+                    className="size-3 animate-spin motion-reduce:animate-none"
+                  />
+                  Retrying…
+                </span>
+              )}
+            </div>
+            {hasIssue ? (
+              <>
+                <p className="text-xs text-foreground-muted">{issueMessage}</p>
+                <p className="text-xs text-foreground-muted">
+                  Click Retry below, or open Settings → Machines to check the SSH configuration.
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-foreground-muted">
+                Connect {machineLabel} before browsing remote directories.
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 pl-7">

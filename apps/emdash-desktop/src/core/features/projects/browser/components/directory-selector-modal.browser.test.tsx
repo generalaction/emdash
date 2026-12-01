@@ -265,7 +265,7 @@ describe('DirectorySelectorModal', () => {
     }
   });
 
-  it('shows failure details and recovers via Retry to list directories', async () => {
+  it('keeps failure card stable during background retries and recovers via Retry', async () => {
     const hosts = createMockHostsRuntime({
       'box-1': {
         kind: 'unavailable',
@@ -273,7 +273,7 @@ describe('DirectorySelectorModal', () => {
         issue: runtimeHostUnavailable(
           hostRef('remote', 'box-1'),
           'runtime-unavailable',
-          'Connection refused.'
+          'Connection refused'
         ),
       },
     });
@@ -284,8 +284,25 @@ describe('DirectorySelectorModal', () => {
 
     try {
       await view.render();
-      await expect.element(page.getByRole('alert')).toHaveTextContent('Connection refused.');
+      await expect.element(page.getByText('Connection refused', { exact: true })).toBeVisible();
+      await expect
+        .element(
+          page.getByText(
+            'Click Retry below, or open Settings → Machines to check the SSH configuration.',
+            { exact: true }
+          )
+        )
+        .toBeVisible();
       expect(listDirectory).not.toHaveBeenCalled();
+
+      // Supervisor retrying in the background must not hide the error or action buttons.
+      await act(async () => {
+        hosts.setState('box-1', { kind: 'preparing', phase: 'connecting', attempt: 2 });
+      });
+      await expect.element(page.getByText('Connection refused', { exact: true })).toBeVisible();
+      await expect.element(page.getByText('Retrying…')).toBeVisible();
+      await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+      await expect.element(page.getByRole('button', { name: 'Open Machines' })).toBeVisible();
 
       await userEvent.click(page.getByRole('button', { name: 'Retry' }));
       expect(hosts.requestReady).toHaveBeenCalledWith(
@@ -295,6 +312,7 @@ describe('DirectorySelectorModal', () => {
         },
         expect.anything()
       );
+      await expect.element(page.getByText('Connecting to Dev Box...')).toBeVisible();
 
       await act(async () => {
         hosts.setState('box-1', { kind: 'ready', generation: 1 });
