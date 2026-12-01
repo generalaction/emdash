@@ -130,6 +130,7 @@ export class PtySession {
   }
 
   resumeIfRequested(): void {
+    if (this.status === 'ready') this.flushInputLogs();
     if (this.connectionRequested && this.status === 'disconnected') {
       // Failure remains observable and can be retried by the next Host wake or user action.
       void this.connect().catch(() => {});
@@ -187,6 +188,7 @@ export class PtySession {
               this.pendingSize = null;
               if (size) this.connector.resize?.(size.cols, size.rows);
               this.releaseHeld();
+              this.flushInputLogs();
               runInAction(() => {
                 this.status = 'ready';
               });
@@ -250,8 +252,9 @@ export class PtySession {
   }
 
   private send(data: string): void {
-    this.droppedInput.flush();
-    this.connector.sendInput?.(data);
+    const send = this.connector.sendInput?.(data);
+    if (send) void this.droppedInput.track(data, send);
+    else this.droppedInput.flush();
   }
 
   private hold(data: string): void {
@@ -318,10 +321,15 @@ export class PtySession {
     return this.options.now?.() ?? Date.now();
   }
 
+  private flushInputLogs(): void {
+    this.droppedInput.flush();
+    this.connector.flushInput?.();
+  }
+
   dispose() {
     this.discardHeldInput();
     this.pendingSize = null;
-    this.droppedInput.flush();
+    this.flushInputLogs();
     this.version++;
     this.lifetime++;
     this.connectPromise = null;

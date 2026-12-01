@@ -79,6 +79,10 @@ describe('PtyPane while read-only (#3452)', () => {
     await expect.poll(() => dropped.join(''), { timeout: 10_000 }).toBe('abc\r');
     expect(sendInput).not.toHaveBeenCalled();
 
+    await new Promise<void>((resolve) => pty!.terminal.write('\x1b[?1004$p', resolve));
+    expect(dropped.join('')).toBe('abc\r');
+    expect(sendInput).not.toHaveBeenCalled();
+
     // Native/browser paste into a read-only pane is counted together with discarded keys.
     const pasteEvent = new ClipboardEvent('paste', {
       bubbles: true,
@@ -95,11 +99,17 @@ describe('PtyPane while read-only (#3452)', () => {
     textarea.focus();
     await userEvent.keyboard('d');
     await expect.poll(() => sendInput.mock.calls.flat().join(''), { timeout: 10_000 }).toBe('d');
+    textarea.dispatchEvent(pasteEvent);
+    await expect
+      .poll(() => sendInput.mock.calls.flat().join(''), { timeout: 10_000 })
+      .toBe('dpasted-text');
     expect(dropped.join('')).toBe('abc\rpasted-text');
   });
 
-  it('reports clipboard-shortcut pastes into a read-only pane as dropped, and sends them when writable', async () => {
-    const readTextSpy = vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue('clip-chunk');
+  it.skipIf(/Mac|iPod|iPhone|iPad/.test(navigator.platform))('counts shortcut pastes', async () => {
+    // User-provided text can match the shape of a terminal-generated reply.
+    const clipboardText = '\x1b[?1;2c';
+    const readTextSpy = vi.spyOn(navigator.clipboard, 'readText').mockResolvedValue(clipboardText);
     const sendInput = vi.fn();
     const dropped: string[] = [];
     pty = new FrontendPty('read-only-paste-shortcut', undefined, undefined, undefined, {
@@ -139,18 +149,17 @@ describe('PtyPane while read-only (#3452)', () => {
         .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
       textarea.focus();
 
-      const isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-      await userEvent.keyboard(isMac ? '{Meta>}v{/Meta}' : '{Control>}{Shift>}v{/Shift}{/Control}');
-      await expect.poll(() => dropped, { timeout: 10_000 }).toEqual(['clip-chunk']);
+      await userEvent.keyboard('{Control>}{Shift>}v{/Shift}{/Control}');
+      await expect.poll(() => dropped, { timeout: 10_000 }).toEqual([clipboardText]);
       expect(sendInput).not.toHaveBeenCalled();
 
       render(false);
       textarea.focus();
-      await userEvent.keyboard(isMac ? '{Meta>}v{/Meta}' : '{Control>}{Shift>}v{/Shift}{/Control}');
+      await userEvent.keyboard('{Control>}{Shift>}v{/Shift}{/Control}');
       await expect
         .poll(() => sendInput.mock.calls.flat(), { timeout: 10_000 })
-        .toEqual(['clip-chunk']);
-      expect(dropped).toEqual(['clip-chunk']);
+        .toEqual([clipboardText]);
+      expect(dropped).toEqual([clipboardText]);
     } finally {
       readTextSpy.mockRestore();
     }

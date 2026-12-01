@@ -15,7 +15,7 @@ vi.mock('../../api/browser/pty/pty', () => ({
     ) {}
     connect = vi.fn(async () => {});
     sendInput(data: string) {
-      this.connector.sendInput?.(data);
+      void this.connector.sendInput?.(data);
     }
     reportDroppedInput(data: string) {
       this.connector.dropped?.(data);

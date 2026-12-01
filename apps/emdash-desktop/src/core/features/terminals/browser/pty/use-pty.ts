@@ -234,7 +234,7 @@ export function usePty(
   const sendInput = useCallback(
     (data: string, options?: { track?: boolean }) => {
       if (readOnlyRef.current) {
-        if (data && !isTerminalGeneratedInput(data)) {
+        if (data && !(options?.track === false && isTerminalGeneratedInput(data))) {
           pty.reportDroppedInput(data);
         }
         return;
@@ -269,8 +269,11 @@ export function usePty(
     });
     const handlePaste = (event: ClipboardEvent) => {
       if (!readOnlyRef.current) return;
-      const text = event.clipboardData?.getData('text');
-      if (text) pty.reportDroppedInput(text);
+      const text = event.clipboardData?.getData('text/plain');
+      if (!text) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pty.reportDroppedInput(text);
     };
     pty.ownedContainer.addEventListener('paste', handlePaste, true);
     return () => {

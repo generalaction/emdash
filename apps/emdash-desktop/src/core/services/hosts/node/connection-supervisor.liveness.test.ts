@@ -722,6 +722,13 @@ describe('Host connection liveness budgets', () => {
       // SSH is reset, and the next attempt recovers cleanly.
       const halfOpenPeer = createFaultPeer();
       let halfOpenSsh = false;
+      const pendingProbe = vi.fn(
+        (signal: AbortSignal) =>
+          new Promise<void>((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          })
+      );
+      const droppedInitialize = vi.fn();
       let localSshConnected = true;
       const localReset = vi.fn(() => {
         localSshConnected = false;
@@ -741,13 +748,9 @@ describe('Host connection liveness budgets', () => {
             localSshConnected = true;
           },
           reset: localReset,
-          probe: async () => {
-            // While detaching the first channel, the `true` probe completes from buffered data so
-            // SSH is kept; once Wire re-init has been attempted and timed out on the half-open
-            // link, the follow-up SSH probe fails.
-            if (halfOpenSsh && halfOpenPeer.opens >= 2) {
-              throw new Error('SSH probe timed out on half-open link');
-            }
+          probe: async (signal) => {
+            // Probes can still drain buffered success replies before Wire opens a fresh channel.
+            if (halfOpenSsh && halfOpenPeer.opens > 1) await pendingProbe(signal);
           },
         },
         runtime: {
@@ -755,14 +758,23 @@ describe('Host connection liveness budgets', () => {
           open: async () => {
             const transport = await halfOpenPeer.openTransport();
             // Any Wire channel opened over the still-half-open SSH accepts writes but never delivers.
-            if (halfOpenSsh) halfOpenPeer.current.dropRequests = true;
-            return transport;
+            if (!halfOpenSsh) return transport;
+            halfOpenPeer.current.dropRequests = true;
+            return {
+              ...transport,
+              post(message) {
+                if (message.kind === 'call' && message.path === 'initialize') {
+                  droppedInitialize();
+                }
+                transport.post(message);
+              },
+            };
           },
           cancel() {},
         },
       });
       try {
-        await localDriver.connect();
+        await expect(localDriver.connect()).resolves.toMatchObject({ success: true });
         expect(halfOpenPeer.opens).toBe(1);
 
         // Link becomes half-open: current channel accepts writes without delivering them.
@@ -779,17 +791,27 @@ describe('Host connection liveness budgets', () => {
           expect.objectContaining({ reason: 'silence', resetSsh: false })
         );
         expect(halfOpenPeer.opens).toBe(2);
+        expect(halfOpenPeer.initializations).toBe(1);
+        expect(droppedInitialize).toHaveBeenCalledOnce();
+        expect(pendingProbe).not.toHaveBeenCalled();
 
-        // Wire re-init on the kept half-open SSH accepts the initialize write and never delivers,
-        // timing out after 10 s; the post-failure SSH probe then fails, resetting SSH and allowing
-        // the next attempt to establish a fresh SSH connection and recover to ready.
-        await vi.advanceTimersByTimeAsync(15_000);
+        // Wire has to wait out its own 10 s deadline before opening a fresh SSH probe.
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(halfOpenPeer.channels[1]?.closed).toBe(true);
+        expect(pendingProbe).toHaveBeenCalledOnce();
+        expect(localReset).not.toHaveBeenCalled();
+
+        // The second probe receives no buffered reply, so only its 5 s deadline can reset SSH.
+        await vi.advanceTimersByTimeAsync(4_998);
+        expect(localReset).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1_002);
         expect(localReset).toHaveBeenCalledOnce();
         expect(localLogger.info).toHaveBeenCalledWith(
           'Host SSH connection reset',
           expect.objectContaining({ reason: 'channel-establishment-failed', phase: 'handshaking' })
         );
         expect(halfOpenPeer.opens).toBe(3);
+        expect(halfOpenPeer.initializations).toBe(2);
         expect(localDriver.state.kind).toBe('ready');
       } finally {
         const disposing = localDriver.dispose();

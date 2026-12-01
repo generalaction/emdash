@@ -1,6 +1,8 @@
+import { deferred } from '@emdash/shared/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTuiAgentsConnector } from '@core/features/conversations/api/browser/conversation-manager';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
+import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
 import { TerminalManagerStore } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
 import { createScriptsConnector } from '@core/features/workspaces/api/browser/lifecycle-scripts';
 import { log } from '@core/primitives/logging/browser/logger';
@@ -246,19 +248,19 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
       .mockResolvedValueOnce({ success: false, error: { type: 'unavailable' } })
       .mockResolvedValueOnce({ success: true, data: undefined });
 
-    connector.sendInput?.('a');
+    void connector.sendInput?.('a');
     await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(1));
     await Promise.resolve();
-    connector.sendInput?.('bc');
-    connector.sendInput?.('def');
+    void connector.sendInput?.('bc');
+    void connector.sendInput?.('def');
 
     await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(3));
     // Still in the outage burst: no per-keystroke warnings yet.
     expect(log.warn).not.toHaveBeenCalled();
 
     // Input succeeds again: one summary warning for the whole burst.
-    connector.sendInput?.('g');
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce());
+    void connector.sendInput?.('g');
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce(), { timeout: 2_000 });
     expect(log.warn).toHaveBeenCalledWith(
       'ConversationManagerStore: TUI input calls failed or could not be confirmed',
       expect.objectContaining({
@@ -271,22 +273,161 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
 
     // Another failure burst flushed when the binding cleans up (reconnect/dispose).
     vi.mocked(log.warn).mockClear();
-    tuiSendInput.mockRejectedValue(new Error('disconnected'));
-    connector.sendInput?.('x');
-    connector.sendInput?.('y');
+    const late = deferred<never>();
+    tuiSendInput.mockRejectedValueOnce(new Error('disconnected')).mockReturnValueOnce(late.promise);
+    void connector.sendInput?.('x');
+    void connector.sendInput?.('y');
     await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(6));
     expect(log.warn).not.toHaveBeenCalled();
 
     cleanup();
-    expect(log.warn).toHaveBeenCalledOnce();
+    late.reject(new Error('timed out after disposal'));
+    await vi.waitFor(() =>
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+        expect.objectContaining({
+          conversationId: 'conv-1',
+          failedCalls: 2,
+          failedChars: 2,
+        })
+      )
+    );
+  });
+
+  it('counts input lost at the connector generation check together with read-only paste', async () => {
+    let generation: number | undefined = 1;
+    const connector = createTuiAgentsConnector('conv-1', () => generation);
+    const session = new PtySession('session-1', undefined, undefined, undefined, connector);
+    await session.connect();
+    const pane = capturedConnectors[0]!;
+
+    void pane.sendInput?.('a');
+    generation = undefined;
+    pane.dropped?.('paste📋');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tuiSendInput).not.toHaveBeenCalled();
+
+    generation = 2;
+    void pane.sendInput?.('b');
+    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledOnce());
+    session.dispose();
+    await vi.waitFor(() =>
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        'PtySession: dropped input while the session was unavailable',
+        expect.objectContaining({
+          sessionId: 'session-1',
+          droppedChunks: 2,
+          droppedChars: 8,
+        })
+      )
+    );
+  });
+
+  it('keeps overlapping failures together when an older input succeeds out of order', async () => {
+    const connector = createTuiAgentsConnector('conv-1', () => 1);
+    const older = deferred<{ success: true; data: undefined }>();
+    const later = deferred<never>();
+    tuiSendInput
+      .mockReturnValueOnce(older.promise)
+      .mockRejectedValueOnce(new Error('disconnected'))
+      .mockReturnValueOnce(later.promise);
+    const olderSend = connector.sendInput?.('older');
+    void connector.sendInput?.('first failure');
+    const laterSend = connector.sendInput?.('later failure');
+    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(3));
+
+    older.resolve({ success: true, data: undefined });
+    await olderSend;
+    later.reject(new Error('timed out'));
+    await laterSend;
+    expect(log.warn).not.toHaveBeenCalled();
+
+    void connector.sendInput?.('recovered');
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce(), { timeout: 2_000 });
     expect(log.warn).toHaveBeenCalledWith(
       'ConversationManagerStore: TUI input calls failed or could not be confirmed',
       expect.objectContaining({
         conversationId: 'conv-1',
         failedCalls: 2,
-        failedChars: 2,
+        failedChars: 26,
       })
     );
+  });
+
+  it('reports an outage when the host is ready again without waiting for another key', async () => {
+    const connector = createTuiAgentsConnector('conv-1', () => 1);
+    const session = new PtySession('session-1', undefined, undefined, undefined, connector);
+    await session.connect();
+    const pane = capturedConnectors[0]!;
+    tuiSendInput.mockRejectedValueOnce(new Error('disconnected'));
+    void pane.sendInput?.('a');
+    pane.dropped?.('paste');
+    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledOnce());
+    expect(log.warn).not.toHaveBeenCalled();
+
+    session.resumeIfRequested();
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledTimes(2));
+    expect(log.warn).toHaveBeenCalledWith(
+      'PtySession: dropped input while the session was unavailable',
+      expect.objectContaining({ droppedChunks: 1, droppedChars: 5 })
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+      expect.objectContaining({ failedCalls: 1, failedChars: 1 })
+    );
+    session.dispose();
+    expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesces alternating failures and successes until input stays healthy', async () => {
+    vi.useFakeTimers();
+    try {
+      const connector = createTuiAgentsConnector('conv-1', () => 1);
+      const error = new Error('disconnected');
+      for (let index = 0; index < 3; index += 1) {
+        tuiSendInput.mockRejectedValueOnce(error);
+        await connector.sendInput?.('a');
+        await connector.sendInput?.('b');
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(log.warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(899);
+      expect(log.warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+        expect.objectContaining({ failedCalls: 3, failedChars: 3 })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('summarizes a 430-write failure burst independently for panes with matching IDs', async () => {
+    const { store, connector: terminal } = await getConnector();
+    const tui = createTuiAgentsConnector('term-1', () => 1);
+    const error = new Error('disconnected');
+    tuiSendInput.mockRejectedValue(error);
+    terminalSendInput.mockRejectedValue(error);
+
+    await Promise.all(Array.from({ length: 430 }, () => Promise.resolve(tui.sendInput?.('a'))));
+    void terminal.sendInput?.('📋');
+    await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledOnce());
+    expect(log.warn).not.toHaveBeenCalled();
+
+    tui.flushInput?.();
+    store.sessions.get('term-1')!.resumeIfRequested();
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledTimes(2));
+    expect(log.warn).toHaveBeenCalledWith(
+      'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+      expect.objectContaining({ conversationId: 'term-1', failedCalls: 430, failedChars: 430 })
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      'TerminalManagerStore: terminal input calls failed or could not be confirmed',
+      expect.objectContaining({ terminalId: 'term-1', failedCalls: 1, failedChars: 2 })
+    );
+    store.dispose();
   });
 
   it('rate-limits failed terminal input warnings to one summary line per outage per pane', async () => {
@@ -303,16 +444,16 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
       .mockResolvedValueOnce({ success: false, error: { type: 'unavailable' } })
       .mockResolvedValueOnce({ success: true, data: undefined });
 
-    connector.sendInput?.('ls');
+    void connector.sendInput?.('ls');
     await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(1));
     await Promise.resolve();
-    connector.sendInput?.('\r');
+    void connector.sendInput?.('\r');
 
     await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(2));
     expect(log.warn).not.toHaveBeenCalled();
 
-    connector.sendInput?.('pwd\r');
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce());
+    void connector.sendInput?.('pwd\r');
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce(), { timeout: 2_000 });
     expect(log.warn).toHaveBeenCalledWith(
       'TerminalManagerStore: terminal input calls failed or could not be confirmed',
       expect.objectContaining({

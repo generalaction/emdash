@@ -15,10 +15,7 @@ import {
   getTerminalsClient,
   type TerminalsClient,
 } from '@core/features/terminals/api/browser/client';
-import {
-  DroppedInputLog,
-  FailedInputLog,
-} from '@core/features/terminals/api/browser/pty/dropped-input-log';
+import { FailedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import {
   HELD_INPUT_MAX_AGE_MS,
@@ -364,10 +361,6 @@ function createTerminalsConnector(
   generation: () => number | undefined
 ): FrontendPtyConnector {
   let runtimePromise: Promise<TerminalsClient> | null = null;
-  const dropped = new DroppedInputLog(
-    'TerminalManagerStore: dropped terminal input while the host was unavailable',
-    { terminalId }
-  );
   const failedInput = new FailedInputLog(
     'TerminalManagerStore: terminal input calls failed or could not be confirmed',
     { terminalId }
@@ -390,34 +383,21 @@ function createTerminalsConnector(
         throw error;
       }
       return () => {
-        dropped.flush();
         failedInput.flush();
         void binding.dispose();
       };
     },
     sendInput(data: string) {
       const sentGeneration = generation();
-      if (sentGeneration === undefined) {
-        dropped.dropped(data);
-        return;
-      }
-      dropped.flush();
-      void Promise.all([runtime(), key()])
-        .then(async ([terminalsRuntime, terminalKey]) => {
-          if (generation() !== sentGeneration) {
-            dropped.dropped(data);
-            return;
-          }
-          const result = await terminalsRuntime.sendInput({ ...terminalKey, data });
-          if (!result.success) {
-            failedInput.failed(data, result.error);
-          } else {
-            failedInput.flush();
-          }
-        })
-        .catch((error) => {
-          failedInput.failed(data, error);
-        });
+      return failedInput.track(data, async () => {
+        if (sentGeneration === undefined) return;
+        const [terminalsRuntime, terminalKey] = await Promise.all([runtime(), key()]);
+        if (generation() !== sentGeneration) return;
+        return terminalsRuntime.sendInput({ ...terminalKey, data });
+      });
+    },
+    flushInput() {
+      failedInput.flush();
     },
     resize(cols: number, rows: number) {
       void Promise.all([runtime(), key()])
