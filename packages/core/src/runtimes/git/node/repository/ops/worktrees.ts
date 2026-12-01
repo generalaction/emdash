@@ -1,3 +1,4 @@
+import type { GitWorktreeListEntry } from '#primitives/git/api';
 import type { HostAbsolutePath } from '#primitives/path/api';
 import {
   localBranchRefSchema,
@@ -7,53 +8,23 @@ import {
 
 const UNBORN_OID = /^0+$/;
 
-export function parseWorktreeList(
-  stdout: string,
+/** Maps parsed worktree records onto summaries; the first record is the main worktree. */
+export function toWorktreeSummaries(
+  entries: readonly GitWorktreeListEntry[],
   parsePath: (filePath: string) => HostAbsolutePath
 ): WorktreeSummary[] {
-  const worktrees: WorktreeSummary[] = [];
-  let current: Partial<{
-    path: string;
-    oid: string;
-    branch: string;
-    detached: boolean;
-    locked: boolean;
-    prunable: boolean;
-    prunableReason: string;
-  }> = {};
-
-  const flush = () => {
-    if (!current.path) return;
-    worktrees.push({
-      worktreePath: parsePath(current.path),
-      isMain: worktrees.length === 0,
-      head: toWorktreeHead(current),
-      ...(current.locked ? { locked: true } : {}),
-      ...(current.prunable ? { prunable: true } : {}),
-      ...(current.prunableReason ? { prunableReason: current.prunableReason } : {}),
-    });
-    current = {};
-  };
-
-  for (const line of stdout.split('\n')) {
-    if (line === '') {
-      flush();
-      continue;
-    }
-    if (line.startsWith('worktree ')) current.path = line.slice('worktree '.length);
-    else if (line.startsWith('HEAD ')) current.oid = line.slice('HEAD '.length);
-    else if (line.startsWith('branch ')) current.branch = line.slice('branch '.length);
-    else if (line === 'detached') current.detached = true;
-    else if (line === 'locked' || line.startsWith('locked ')) current.locked = true;
-    else if (line === 'prunable' || line.startsWith('prunable ')) {
-      current.prunable = true;
-      const reason = line.slice('prunable'.length).trim();
-      if (reason) current.prunableReason = reason;
-    }
-  }
-  flush();
-
-  return worktrees;
+  return entries.map((entry, index) => ({
+    worktreePath: parsePath(entry.path),
+    isMain: index === 0,
+    head: toWorktreeHead({
+      ...(entry.head !== null ? { oid: entry.head } : {}),
+      ...(entry.branch !== null ? { branch: entry.branch } : {}),
+      detached: entry.detached,
+    }),
+    ...(entry.locked ? { locked: true } : {}),
+    ...(entry.prunable ? { prunable: true } : {}),
+    ...(entry.prunableReason !== null ? { prunableReason: entry.prunableReason } : {}),
+  }));
 }
 
 export function toWorktreeHead(entry: {

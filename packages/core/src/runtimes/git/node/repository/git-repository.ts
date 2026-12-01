@@ -1,4 +1,5 @@
 import { ok, type Result } from '@emdash/shared';
+import { listGitWorktrees } from '#primitives/git/api';
 import {
   type FetchError,
   type FetchPrForReviewError,
@@ -22,7 +23,7 @@ import {
   computeRemotesState,
   remoteNameForRepositoryUrl,
 } from '#runtimes/git/node/repository/ops/remotes';
-import { parseWorktreeList } from '#runtimes/git/node/repository/ops/worktrees';
+import { toWorktreeSummaries } from '#runtimes/git/node/repository/ops/worktrees';
 import { type BoundExec } from '#services/exec/api';
 import { repositoryFailures } from './errors';
 
@@ -60,8 +61,7 @@ export class GitRepository {
   // -- Checkouts (worktrees) ------------------------------------------------------
 
   async listWorktrees(): Promise<GitWorktreesState> {
-    const { stdout } = await this.exec.exec(['worktree', 'list', '--porcelain']);
-    return parseWorktreeList(stdout, toHostAbsolutePath);
+    return toWorktreeSummaries(await listGitWorktrees(this.exec), toHostAbsolutePath);
   }
 
   // -- Remotes and network ----------------------------------------------------------

@@ -1,3 +1,4 @@
+import { GitWorktreeListParseError } from '#primitives/git/api';
 import { gitErr, type GitCommandError } from '#runtimes/git/api';
 import { GitResolutionException } from '#runtimes/git/node/allocation/allocation-graph';
 import {
@@ -18,6 +19,9 @@ export function expectedGitCommandError(error: unknown): GitCommandError | undef
     return gitErr.commandFailed(error.message).error;
   }
   if (error instanceof GitLogParseError) {
+    return gitErr.commandFailed(error.message).error;
+  }
+  if (error instanceof GitWorktreeListParseError) {
     return gitErr.commandFailed(error.message).error;
   }
   if (error instanceof GitRevisionValidationError) {

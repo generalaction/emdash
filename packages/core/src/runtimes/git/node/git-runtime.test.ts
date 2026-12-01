@@ -9,6 +9,8 @@ import { gitContract } from '#runtimes/git/api';
 import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
 import { GitCheckoutRuntime } from '#runtimes/git/node/checkout/checkout-runtime';
 import { GitLogParseError, GitRevisionValidationError } from '#runtimes/git/node/checkout/errors';
+import { GitRepository } from '#runtimes/git/node/repository/git-repository';
+import { GitRepositoryRuntime } from '#runtimes/git/node/repository/repository-runtime';
 import { hostPath } from '#runtimes/git/node/testing/paths';
 import { ExecError, type BoundExec } from '#services/exec/api';
 import type { IWatchService } from '#services/fs-watch/api';
@@ -118,6 +120,24 @@ describe('GitRuntime', () => {
         message: "Invalid git revision: unsafe revision '--unsafe'",
       },
     });
+  });
+
+  it('maps truncated worktree list output to a git_error result', async () => {
+    const exec = {
+      file: 'git-truncated-worktree-list',
+      exec: async () => ({ stdout: 'worktree /repo\0HEAD 123\0branch refs/heads/main' }),
+    } as unknown as BoundExec;
+    const repository = new GitRepository({ identity: {} as never, exec });
+    const repositoryRuntime = new GitRepositoryRuntime({
+      useRepository: async (_selector: unknown, run: (repository: unknown) => Promise<unknown>) =>
+        run(repository),
+    } as unknown as GitAllocationGraph);
+
+    const result = await repositoryRuntime.listWorktrees(
+      repositorySelector(path.join(tmpdir(), 'emdash-repo'))
+    );
+
+    expect(result).toMatchObject({ success: false, error: { type: 'git_error' } });
   });
 
   it('owns the live-model hosts served by the standard Git contract', async () => {

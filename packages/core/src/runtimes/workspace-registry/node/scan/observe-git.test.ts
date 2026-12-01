@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,6 +8,7 @@ import { createRegistryGitContext } from '../git-context';
 import {
   createRemoteUrlCache,
   createUntrackedLinesCache,
+  listRepositoryWorktrees,
   observeWorkspaceGit,
   observeWorkspaceGitRefs,
 } from './observe-git';
@@ -300,5 +301,49 @@ describe('observeWorkspaceGitRefs', () => {
     // Carried forward from the previous full observation, not re-probed.
     expect(observed?.dirty).toBe(true);
     expect(observed?.diffStats).toEqual(previous?.diffStats);
+  });
+});
+
+describe('listRepositoryWorktrees', () => {
+  it('lists linked worktrees whose paths contain spaces and non-ASCII characters', async () => {
+    const worktreesRoot = await realpath(await mkdtemp(join(tmpdir(), 'emdash-wt-list-')));
+    const spaced = join(worktreesRoot, 'feature with spaces café');
+    const unicode = join(worktreesRoot, '作業 ツリー');
+    try {
+      await git('worktree', 'add', '-q', '-b', 'feature/spaced', spaced);
+      await git('worktree', 'add', '-q', '-b', 'feature/unicode', unicode);
+      await git('worktree', 'lock', '--reason', 'offline drive', spaced);
+
+      const listings = await listRepositoryWorktrees(gitContext, repo);
+      const byPath = new Map(
+        await Promise.all(
+          listings.map(async (listing) => [await realpath(listing.path), listing] as const)
+        )
+      );
+
+      expect(byPath.get(await realpath(repo))).toMatchObject({
+        isMain: true,
+        locked: false,
+        prunable: false,
+        adminName: undefined,
+      });
+      const spacedListing = byPath.get(await realpath(spaced));
+      expect(spacedListing).toMatchObject({
+        isMain: false,
+        branch: 'feature/spaced',
+        locked: true,
+        prunable: false,
+      });
+      // The admin name is the relink anchor for a linked worktree.
+      expect(spacedListing?.adminName).toEqual(expect.any(String));
+      expect(byPath.get(await realpath(unicode))).toMatchObject({
+        isMain: false,
+        branch: 'feature/unicode',
+        locked: false,
+        prunable: false,
+      });
+    } finally {
+      await rm(worktreesRoot, { recursive: true, force: true });
+    }
   });
 });
