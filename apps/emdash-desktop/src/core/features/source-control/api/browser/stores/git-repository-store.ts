@@ -54,6 +54,8 @@ export class GitRepositoryStore {
   private model: RepositoryRemoteMember | null = null;
   private remoteScope: Scope | null = null;
   private startPromise: Promise<void> | null = null;
+  /** Advanced by retry() and dispose(); a bind attempt from an older generation is superseded. */
+  private bindGeneration = 0;
   private started = false;
   private loadError: string | null = null;
   private refsState: GitRefsState | null = null;
@@ -159,6 +161,7 @@ export class GitRepositoryStore {
   async retry(): Promise<void> {
     const scope = this.remoteScope;
     const remote = this.remote;
+    this.bindGeneration += 1;
     runInAction(() => {
       this.remoteScope = null;
       this.remote = null;
@@ -192,6 +195,7 @@ export class GitRepositoryStore {
 
   dispose(): void {
     this.started = false;
+    this.bindGeneration += 1;
     this.providerRepositoryInfo.dispose();
     this.gitDefaultBranchInfo.dispose();
     this.settingsDisposer?.();
@@ -408,6 +412,14 @@ export class GitRepositoryStore {
     credentialAccount?: ProviderAccountRef,
     options: { refspec?: string; force?: boolean; noTags?: boolean; remote?: string } = {}
   ) {
+    // Without a model the remotes are unknown, not absent: try loading them first, and report
+    // a failed load as such rather than as a missing remote.
+    if (options.remote === undefined && !this.model) {
+      if (this.started && this.host.state.kind === 'ready') await this.ensureStarted();
+      if (!this.model && this.loadError) {
+        return err({ type: 'git_error' as const, message: this.loadError });
+      }
+    }
     const remote = options.remote ?? this.baseRemote?.name;
     if (!remote) {
       return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
@@ -493,8 +505,13 @@ export class GitRepositoryStore {
   }
 
   private ensureStarted(): Promise<void> {
-    this.startPromise ??= this.bindRuntime();
-    return this.startPromise;
+    if (this.startPromise) return this.startPromise;
+    const attempt: Promise<void> = this.bindRuntime(this.bindGeneration).finally(() => {
+      // A failed start is not kept: the next resync, refresh or fetch binds again.
+      if (this.startPromise === attempt && !this.model) this.startPromise = null;
+    });
+    this.startPromise = attempt;
+    return attempt;
   }
 
   private async requireModel(): Promise<RepositoryRemoteMember> {
@@ -503,7 +520,9 @@ export class GitRepositoryStore {
     return this.model;
   }
 
-  private async bindRuntime(): Promise<void> {
+  private async bindRuntime(generation: number): Promise<void> {
+    // retry() and dispose() supersede an attempt in flight: it then writes nothing.
+    const superseded = () => generation !== this.bindGeneration || !this.started;
     const scope = createScope({ label: `git-repository-store:${this.projectId}` });
     try {
       const client = await getSourceControlClient();
@@ -514,12 +533,13 @@ export class GitRepositoryStore {
       const model = gitRemote(repositorySelector(this.projectId));
       pin(scope, Object.values(model.states));
       await waitForRepositoryModel(model, scope, this.clock, (refs, remotes, refsAt, remotesAt) => {
+        if (superseded()) return;
         this.refsState = refs;
         this.remotesData = remotes;
         this.refsObservedAt = refsAt;
         this.remotesObservedAt = remotesAt;
       });
-      if (!this.started) {
+      if (superseded()) {
         await gitRemote.dispose();
         await scope.dispose();
         return;
@@ -532,6 +552,7 @@ export class GitRepositoryStore {
       });
     } catch (error) {
       await scope.dispose();
+      if (superseded()) return;
       runInAction(() => {
         this.loadError = error instanceof Error ? error.message : String(error);
       });
