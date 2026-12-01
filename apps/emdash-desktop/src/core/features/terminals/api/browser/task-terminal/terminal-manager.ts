@@ -15,7 +15,7 @@ import {
   getTerminalsClient,
   type TerminalsClient,
 } from '@core/features/terminals/api/browser/client';
-import { InputEpisodeLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
+import { FailedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import {
   HELD_INPUT_MAX_AGE_MS,
@@ -361,8 +361,8 @@ function createTerminalsConnector(
   generation: () => number | undefined
 ): FrontendPtyConnector {
   let runtimePromise: Promise<TerminalsClient> | null = null;
-  const failedInput = new InputEpisodeLog(
-    { failed: 'TerminalManagerStore: terminal input calls failed or could not be confirmed' },
+  const failedInput = new FailedInputLog(
+    'TerminalManagerStore: terminal input calls failed or could not be confirmed',
     { terminalId }
   );
   const runtime = () => {
@@ -387,18 +387,14 @@ function createTerminalsConnector(
         void binding.dispose();
       };
     },
-    sendInput(data: string, onNotDispatched?: () => void) {
+    sendInput(data: string) {
       const sentGeneration = generation();
-      void failedInput.track(
-        data,
-        async () => {
-          if (sentGeneration === undefined) return;
-          const [terminalsRuntime, terminalKey] = await Promise.all([runtime(), key()]);
-          if (generation() !== sentGeneration) return;
-          return terminalsRuntime.sendInput({ ...terminalKey, data });
-        },
-        onNotDispatched
-      );
+      void failedInput.track(data, async () => {
+        if (sentGeneration === undefined) return;
+        const [terminalsRuntime, terminalKey] = await Promise.all([runtime(), key()]);
+        if (generation() !== sentGeneration) return;
+        return terminalsRuntime.sendInput({ ...terminalKey, data });
+      });
     },
     flushInput() {
       failedInput.flush();

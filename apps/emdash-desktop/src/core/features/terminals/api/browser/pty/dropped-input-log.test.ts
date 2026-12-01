@@ -1,19 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '@core/primitives/logging/browser/logger';
-import { InputEpisodeLog } from './dropped-input-log';
+import { DroppedInputLog, FailedInputLog } from './dropped-input-log';
 
 vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { warn: vi.fn() } }));
 
-describe('InputEpisodeLog dropped input', () => {
+describe('DroppedInputLog', () => {
   beforeEach(() => vi.mocked(log.warn).mockClear());
 
   it('reports one warning per episode with totals, and nothing without drops', () => {
     let now = 1_000;
-    const dropped = new InputEpisodeLog(
-      { dropped: 'dropped input' },
-      { conversationId: 'c1' },
-      () => now
-    );
+    const dropped = new DroppedInputLog('dropped input', { conversationId: 'c1' }, () => now);
     dropped.flush();
     expect(log.warn).not.toHaveBeenCalled();
 
@@ -33,134 +29,95 @@ describe('InputEpisodeLog dropped input', () => {
   });
 });
 
-describe('InputEpisodeLog failed input', () => {
+describe('FailedInputLog', () => {
   beforeEach(() => vi.mocked(log.warn).mockClear());
-  afterEach(() => vi.useRealTimers());
 
-  it('reports one warning per outage with failed call count and first error', () => {
-    let now = 2_000;
-    const failed = new InputEpisodeLog(
-      { failed: 'unconfirmed input' },
-      { terminalId: 't1' },
-      () => now
+  it('writes one line per 30s window and the remainder on flush', async () => {
+    let now = 100_000;
+    const failed = new FailedInputLog('unconfirmed input', { terminalId: 't1' }, () => now);
+    const failing = async () => ({ success: false as const, error: new Error('down') });
+
+    await failed.track('a', failing);
+    await failed.track('bc', failing);
+    await failed.track('def', failing);
+    expect(log.warn).toHaveBeenCalledOnce();
+    expect(log.warn).toHaveBeenCalledWith(
+      'unconfirmed input',
+      expect.objectContaining({ failedCalls: 1, failedChars: 1 })
     );
+
+    now += 29_999;
+    await failed.track('g', failing);
+    expect(log.warn).toHaveBeenCalledOnce();
+
+    now += 1;
+    await failed.track('h', failing);
+    expect(log.warn).toHaveBeenCalledTimes(2);
+    expect(log.warn).toHaveBeenLastCalledWith(
+      'unconfirmed input',
+      expect.objectContaining({ failedCalls: 4, failedChars: 7 })
+    );
+
+    failed.flush();
+    expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('flush writes the remainder once and nothing when the count is zero', async () => {
+    const failed = new FailedInputLog('unconfirmed input', { terminalId: 't1' }, () => 5_000);
     failed.flush();
     expect(log.warn).not.toHaveBeenCalled();
 
     const first = new Error('transport closed');
-    const second = new Error('host unavailable');
     failed.failed('a', first);
-    now = 5_500;
-    failed.failed('bcde', second);
-    failed.flush();
-    failed.flush();
+    expect(log.warn).toHaveBeenCalledOnce();
+    vi.mocked(log.warn).mockClear();
 
+    failed.failed('bcde', new Error('host unavailable'));
+    expect(log.warn).not.toHaveBeenCalled();
+    failed.flush();
+    failed.flush();
     expect(log.warn).toHaveBeenCalledOnce();
     expect(log.warn).toHaveBeenCalledWith('unconfirmed input', {
       terminalId: 't1',
-      failedCalls: 2,
-      failedChars: 5,
-      durationMs: 3_500,
-      error: first,
+      failedCalls: 1,
+      failedChars: 4,
+      durationMs: 0,
+      error: expect.any(Error),
     });
   });
 
-  it('does not let a flush on an empty log report the next failure immediately', async () => {
-    const failed = new InputEpisodeLog(
-      { failed: 'unconfirmed input' },
-      { terminalId: 't1' },
-      () => 1_000
-    );
-    let rejectSend: ((reason: unknown) => void) | undefined;
-    const held = failed.track(
-      'held',
-      () =>
-        new Promise((_resolve, reject) => {
-          rejectSend = reject;
-        })
-    );
-    // Recovery flush while the held send is pending and nothing has failed yet.
-    failed.flush();
-    rejectSend!(new Error('still down'));
-    await held;
-    expect(log.warn).not.toHaveBeenCalled();
-
-    // Further failures join the same episode instead of warning per keystroke.
-    await failed.track('x', async () => ({ success: false, error: new Error('down again') }));
-    expect(log.warn).not.toHaveBeenCalled();
-
-    failed.flush();
-    expect(log.warn).toHaveBeenCalledOnce();
-    expect(log.warn).toHaveBeenCalledWith(
-      'unconfirmed input',
-      expect.objectContaining({ failedCalls: 2 })
-    );
-  });
-
-  it('reports sends that were never dispatched through the callback, not as failures', async () => {
-    const failed = new InputEpisodeLog(
-      { failed: 'unconfirmed input' },
-      { terminalId: 't1' },
-      () => 1_000
-    );
-    const onNotDispatched = vi.fn();
-    await failed.track('abc', async () => undefined, onNotDispatched);
-    expect(onNotDispatched).toHaveBeenCalledOnce();
+  it('ignores sends that were never dispatched', async () => {
+    const failed = new FailedInputLog('unconfirmed input', { terminalId: 't1' }, () => 1_000);
+    await failed.track('abc', async () => undefined);
     failed.flush();
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it('arms the quiet period from a success newer than the last failure', async () => {
-    vi.useFakeTimers();
-    const failed = new InputEpisodeLog(
-      { failed: 'unconfirmed input' },
-      { terminalId: 't1' },
-      () => 1_000
-    );
-    const hang = () => new Promise<never>(() => {});
-    void failed.track('old', hang);
-    await failed.track('a', async () => {
-      throw new Error('down');
-    });
-    await failed.track('b', async () => ({ success: true }));
-    expect(log.warn).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(999);
-    expect(log.warn).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(log.warn).not.toHaveBeenCalled();
-    // The hung old send is still pending, so the report waits for idle too.
+  it('reported counts sum to the failure count over a seeded random sequence', async () => {
+    let state = 42;
+    const random = () => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return state / 2_147_483_648;
+    };
+    let now = 0;
+    const failed = new FailedInputLog('unconfirmed input', { terminalId: 't1' }, () => now);
+    let failures = 0;
+    for (let i = 0; i < 500; i++) {
+      now += Math.floor(random() * 20_000);
+      if (random() < 0.2) {
+        failed.flush();
+      } else {
+        failures += 1;
+        await failed.track('x', async () => ({ success: false as const, error: new Error('x') }));
+      }
+    }
     failed.flush();
-    expect(log.warn).not.toHaveBeenCalled();
-  });
-
-  it('keeps the summary coming when an older send rejects after a newer success', async () => {
-    vi.useFakeTimers();
-    const failed = new InputEpisodeLog(
-      { failed: 'unconfirmed input' },
-      { terminalId: 't1' },
-      () => 1_000
-    );
-    let rejectOld: ((reason: unknown) => void) | undefined;
-    const old = failed.track(
-      'old',
-      () =>
-        new Promise((_resolve, reject) => {
-          rejectOld = reject;
-        })
-    );
-    await failed.track('a', async () => {
-      throw new Error('down');
-    });
-    await failed.track('b', async () => ({ success: true }));
-    // The first send now rejects late; dispatched before the success, it must
-    // not cancel the quiet period that success armed.
-    rejectOld!(new Error('late failure'));
-    await old;
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(log.warn).toHaveBeenCalledOnce();
-    expect(log.warn).toHaveBeenCalledWith(
-      'unconfirmed input',
-      expect.objectContaining({ failedCalls: 2 })
-    );
+    const reported = vi
+      .mocked(log.warn)
+      .mock.calls.reduce(
+        (sum, [, fields]) => sum + (fields as { failedCalls: number }).failedCalls,
+        0
+      );
+    expect(reported).toBe(failures);
   });
 });

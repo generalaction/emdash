@@ -57,8 +57,7 @@ export interface SessionTheme {
 
 export type FrontendPtyConnector = {
   connect(terminal: Pick<Terminal, 'reset' | 'write'>): Promise<() => void> | (() => void);
-  /** `onNotDispatched` fires when async dispatch finds nothing to send through. */
-  sendInput?(data: string, onNotDispatched?: () => void): void;
+  sendInput?(data: string): void;
   /** Finish reporting input for a recovered or closing pane. */
   flushInput?(): void;
   resize?(cols: number, rows: number): void;

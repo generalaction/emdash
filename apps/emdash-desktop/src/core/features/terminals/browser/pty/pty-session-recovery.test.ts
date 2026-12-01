@@ -49,7 +49,7 @@ describe('input while the session cannot send', () => {
 
     hostReady = true;
     pty.sendInput('f');
-    expect(sendInput).toHaveBeenCalledWith('f', expect.any(Function));
+    expect(sendInput).toHaveBeenCalledWith('f');
     expect(log.warn).toHaveBeenCalledOnce();
     expect(log.warn).toHaveBeenCalledWith(
       'PtySession: dropped input while the session was unavailable',
@@ -173,12 +173,9 @@ describe('retained terminal attachment recovery', () => {
     await session.refreshAttachment();
     expect(session.pty).toBe(display);
     expect(prepare).toHaveBeenCalledTimes(2);
-    expect(sendInput.mock.calls).toEqual([['before', expect.any(Function)]]);
+    expect(sendInput.mock.calls).toEqual([['before']]);
     display?.sendInput('after');
-    expect(sendInput.mock.calls).toEqual([
-      ['before', expect.any(Function)],
-      ['after', expect.any(Function)],
-    ]);
+    expect(sendInput.mock.calls).toEqual([['before'], ['after']]);
     session.dispose();
   });
 });

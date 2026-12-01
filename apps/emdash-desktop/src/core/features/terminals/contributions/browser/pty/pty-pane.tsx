@@ -310,7 +310,11 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
     const handlePaste = useCallback(
       (event: React.ClipboardEvent<HTMLDivElement>) => {
         if (readOnly) {
-          // The pane discards this paste before any send; count it as dropped.
+          // The pane discards this paste before any send; count it as dropped
+          // and stop the paste reaching xterm, which would count it again.
+          event.preventDefault();
+          event.stopPropagation();
+          event.nativeEvent.stopImmediatePropagation();
           const text = event.clipboardData?.getData('text/plain') ?? '';
           if (text) pty.reportDroppedInput(text);
           return;

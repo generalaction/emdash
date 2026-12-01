@@ -106,25 +106,6 @@ describe('PtyPane while read-only (#3452)', () => {
       .poll(() => sendInput.mock.calls.flat().join(''), { timeout: 10_000 })
       .toBe('dpasted-text');
     expect(dropped.join('')).toBe('abc\rpasted-text');
-
-    // The previous view can remain mounted while a new view takes ownership of the same xterm.
-    const previousHost = pty.ownedContainer.parentElement;
-    render(true, [0, 1]);
-    expect(pty.ownedContainer.parentElement).not.toBe(previousHost);
-    textarea.dispatchEvent(pasteEvent);
-    textarea.focus();
-    await userEvent.keyboard('e');
-    expect(dropped.join('')).toBe('abc\rpasted-textpasted-texte');
-    render(true, [0, 1], false);
-    expect(pty.terminal.options.disableStdin).toBe(true);
-    render(false, [0, 1], true);
-    textarea.dispatchEvent(pasteEvent);
-    expect(sendInput.mock.calls.flat().join('')).toBe('dpasted-textpasted-text');
-    expect(dropped.join('')).toBe('abc\rpasted-textpasted-texte');
-
-    render(true, [0, 1], false);
-    render(true, [1]);
-    expect(pty.terminal.options.disableStdin).toBe(true);
   });
 
   it.skipIf(/Mac|iPod|iPhone|iPad/.test(navigator.platform))('counts shortcut pastes', async () => {

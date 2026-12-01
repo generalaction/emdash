@@ -254,24 +254,20 @@ export function usePty(
   );
 
   useEffect(() => {
-    if (containerRef.current?.contains(pty.ownedContainer)) {
-      pty.terminal.options.disableStdin = readOnly;
-    }
-  }, [containerRef, pty, readOnly]);
+    pty.terminal.options.disableStdin = readOnly;
+    return () => {
+      pty.terminal.options.disableStdin = false;
+    };
+  }, [pty, readOnly]);
 
-  // A read-only pane (Host unavailable) discards keys inside xterm, before any send.
-  // xterm still reports keys through `onKey`; count them with the session's other
-  // dropped input. (Discarded pastes are counted by PtyPane's onPasteCapture.)
+  // A read-only pane (Host unavailable) discards keys inside xterm, before any send. xterm still
+  // reports them through `onKey`; count them with the session's other dropped input.
   useEffect(() => {
     const subscription = pty.terminal.onKey(({ key }) => {
-      if (key && readOnlyRef.current && containerRef.current?.contains(pty.ownedContainer)) {
-        pty.reportDroppedInput(key);
-      }
+      if (readOnlyRef.current && key) pty.reportDroppedInput(key);
     });
-    return () => {
-      subscription.dispose();
-    };
-  }, [containerRef, pty]);
+    return () => subscription.dispose();
+  }, [pty]);
 
   const pasteFromClipboard = useCallback(() => {
     const customPasteFromClipboard = onPasteFromClipboardRef.current;
@@ -340,7 +336,6 @@ export function usePty(
 
       // Mount: pre-resize then appendChild (flash-free).
       frontendPty.mount(container as HTMLElement, targetDims);
-      frontendPty.terminal.options.disableStdin = readOnlyRef.current;
 
       // Always sync after mounting — targetDims may be stale if the pane was
       // resized while this session was off-screen.
@@ -496,7 +491,6 @@ export function usePty(
 
       // ── Handle terminal input ──────────────────────────────────────────────
       const handleTerminalInput = (data: string) => {
-        if (!container.contains(frontendPty.ownedContainer)) return;
         onActivityRef.current?.();
 
         if (!data) return;
@@ -674,7 +668,6 @@ export function usePty(
       // different surface before this cleanup runs; in that case, unmounting
       // here would steal the xterm DOM back from the new owner.
       if (container.contains(pty.ownedContainer)) {
-        pty.terminal.options.disableStdin = false;
         pty.unmount();
       }
       termRef.current = null;
