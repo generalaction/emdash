@@ -6,6 +6,7 @@ import {
 } from '@emdash/core/primitives/path/api';
 import type { HostRuntimesClient, RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, ok, type Result } from '@emdash/shared';
+import { KeyedMutex } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { ConversationProvider } from '@core/features/conversations/api/node/types';
@@ -90,6 +91,7 @@ export type TaskLifecycleHooks = {
 };
 
 export class TaskService implements Hookable<TaskLifecycleHooks> {
+  private readonly taskCreations = new KeyedMutex();
   private readonly _hooks = new HookCore<TaskLifecycleHooks>((name, e) =>
     log.error(`TaskService: ${String(name)} hook error`, { error: e })
   );
@@ -115,18 +117,37 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
   }
 
   async createTask(params: CreateTaskParams): Promise<Result<CreateTaskSuccess, CreateTaskError>> {
-    const result = await createTask(
-      this.dependencies.db,
-      this.dependencies.projects,
-      this.dependencies.workspacePlacement,
-      this.dependencies.runtimes,
-      this.dependencies.creations,
-      params
-    );
-    if (result.success) {
-      this.notifyTaskCreated(result.data.task, params);
-    }
-    return result;
+    return this.taskCreations.runExclusive(params.id, async () => {
+      // A retry may follow a lost response. Check before touching the Host or
+      // starting workspace work again, and serialize concurrent attempts with the same ID.
+      const existing = this.dependencies.db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, params.id))
+        .get();
+      if (existing) {
+        if (
+          existing.projectId !== params.projectId ||
+          existing.deletedAt ||
+          existing.type !== 'task'
+        ) {
+          return err({ type: 'provision-failed', message: 'This task ID is already in use.' });
+        }
+        return ok({ task: mapTaskRowToTask(existing) });
+      }
+      const result = await createTask(
+        this.dependencies.db,
+        this.dependencies.projects,
+        this.dependencies.workspacePlacement,
+        this.dependencies.runtimes,
+        this.dependencies.creations,
+        params
+      );
+      if (result.success) {
+        this.notifyTaskCreated(result.data.task, params);
+      }
+      return result;
+    });
   }
 
   /** Fires the task:created hook. Call this after committing a task insert
