@@ -57,7 +57,7 @@ export function formatPushErrorDetail(error: PushLikeError, opts?: GitErrorMessa
 
   switch (error.type) {
     case 'no_remote':
-      return 'No Git remote is configured.';
+      return message === error.type ? 'No Git remote is configured.' : message;
     case 'no_upstream':
       return 'No upstream branch is configured.';
     default:

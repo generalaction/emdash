@@ -15,6 +15,13 @@ import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { getBranchTooltipText, getPublishTooltipText } from './git-status-tooltips';
 
+export function shouldOfferAddRemoteButton(
+  remoteCount: number,
+  pushRemoteProvenanceKind: string | undefined
+): boolean {
+  return remoteCount === 0 || pushRemoteProvenanceKind === 'broken-setting';
+}
+
 export const GitStatusSection = observer(function GitStatusSection() {
   const { projectId, taskId } = useTaskViewContext();
   const workspaceId = getTaskStore(projectId, taskId)?.workspaceId;
@@ -45,7 +52,10 @@ export const GitStatusSection = observer(function GitStatusSection() {
     isPulling,
     isPushing,
   } = useGitActions(projectId, taskId);
-  const shouldOfferAddRemote = (repositoryStore?.remotes.length ?? 0) === 0;
+  const shouldOfferAddRemote = shouldOfferAddRemoteButton(
+    repositoryStore?.remotes.length ?? 0,
+    repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind
+  );
 
   const handlePublishClick = () => {
     if (hostActionDisabled || !headDisplay || headKind !== 'branch' || !workspaceId) return;

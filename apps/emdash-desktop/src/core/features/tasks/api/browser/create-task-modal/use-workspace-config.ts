@@ -78,6 +78,8 @@ export type WorkspaceConfigState = {
    * `isValid` is false; surfaces show `MISSING_PUSH_REMOTE_REASON`.
    */
   missingPushRemote: boolean;
+  /** Pinned push remote name when that setting points at a deleted remote. */
+  stalePushRemote: string | null;
   /**
    * When the user picks "Checkout branch" in the new-worktree preset and the
    * chosen branch is already checked out in another worktree, this holds the
@@ -262,12 +264,21 @@ export function useWorkspaceConfig(opts: {
   const pushRemote = repo?.pushRemote?.name ?? null;
   // Until the remote list has loaded, "no push remote" is not yet known.
   const remotesKnown = repo !== undefined && repo.remotesObservation.kind !== 'unavailable';
+  const pushRemoteProvenance = repo?.effectiveGitSettings?.pushRemote.provenance;
+  const stalePushRemote =
+    remotesKnown && pushRemoteProvenance?.kind === 'broken-setting'
+      ? pushRemoteProvenance.staleValue
+      : null;
   const branchSelection = useBranchSelection(
     projectId,
     defaultBranch,
     currentBranch,
     isUnborn,
-    remotesKnown ? pushRemote !== null : undefined,
+    // A stale pin counts as available for the push default and switch
+    // visibility, so the missing-remote block below surfaces by name instead
+    // of silently creating the task unpublished; turning the switch off
+    // then explicitly unblocks creation.
+    remotesKnown ? pushRemote !== null || stalePushRemote !== null : undefined,
     initial?.branchSelection,
     createBranchAndWorktreeDefault
   );
@@ -448,6 +459,7 @@ export function useWorkspaceConfig(opts: {
     isValid,
     missingBranch,
     missingPushRemote,
+    stalePushRemote,
     branchConflict,
   };
 }

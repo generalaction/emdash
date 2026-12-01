@@ -50,6 +50,6 @@ export function provenanceSourceText(provenance: Provenance): string | null {
 
 export function brokenSettingText(staleValue: string, effectiveValue: string | null): string {
   return effectiveValue === null
-    ? `Set to '${staleValue}' — not found, and no fallback could be inferred.`
+    ? `Set to '${staleValue}' — not found.`
     : `Set to '${staleValue}' — not found, using '${effectiveValue}'.`;
 }

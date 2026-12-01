@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   missingBranch: false,
   missingPushRemote: false,
+  stalePushRemote: null as string | null,
   canCreate: false,
   create: vi.fn(),
 }));
@@ -69,6 +70,7 @@ vi.mock('./use-create-task-state', async () => {
         workspaceConfig: {
           missingBranch: mocks.missingBranch,
           missingPushRemote: mocks.missingPushRemote,
+          stalePushRemote: mocks.stalePushRemote,
         },
         linkedType,
         setLinkedType,
@@ -163,6 +165,7 @@ beforeEach(() => {
   mocks.supported = true;
   mocks.missingBranch = false;
   mocks.missingPushRemote = false;
+  mocks.stalePushRemote = null;
   mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
@@ -248,6 +251,20 @@ it('shows why Create is blocked by a missing push remote and refuses to submit',
   await expect.element(reason).toBeVisible();
   await expect.element(create).toHaveAccessibleDescription(MISSING_PUSH_REMOTE_REASON);
 
+  pressConfirmShortcut();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+it('names a deleted pinned push remote when Create is blocked', async () => {
+  mocks.missingPushRemote = true;
+  mocks.stalePushRemote = 'fork';
+  mocks.canCreate = true;
+  await render();
+  const reason =
+    'Pinned push remote "fork" no longer exists. Turn off "Push branch to remote" or update Project Settings.';
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect.element(create).toHaveAccessibleName(`Create. ${reason}`);
+  await expect.element(page.getByRole('status').filter({ hasText: reason })).toBeVisible();
   pressConfirmShortcut();
   expect(mocks.create).not.toHaveBeenCalled();
 });

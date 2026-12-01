@@ -18,6 +18,7 @@ type DeploymentProjectSettings = {
   baseRemote: string | null;
   preservePatterns: string[];
   pushRemote: string | null;
+  stalePushRemote: string | null;
 };
 
 export async function buildAutomationDeployment(
@@ -82,6 +83,21 @@ async function buildAutomationDeploymentOnce(
 
   let workspace: AutomationDeployment['workspace'];
   if (taskWorkspace.workspace.kind === 'new-worktree') {
+    if (taskWorkspace.git.kind === 'create-branch' && taskWorkspace.git.pushBranch) {
+      if (settings.stalePushRemote) {
+        return err({
+          type: 'workspace-not-supported',
+          message: `Pinned push remote "${settings.stalePushRemote}" no longer exists.`,
+        });
+      }
+      if (settings.pushRemote === null) {
+        return err({
+          type: 'workspace-not-supported',
+          message:
+            'This project has no Git remote to push to. Add a remote, or turn off publishing.',
+        });
+      }
+    }
     // Effective values through the blessed resolver (spec: github-git-settings
     // §2); a repository without remotes cannot run worktree automations.
     const baseRemote = settings.baseRemote;
@@ -239,5 +255,9 @@ async function loadDeploymentProjectSettings(
     baseRemote: effective.baseRemote.value,
     preservePatterns,
     pushRemote: effective.pushRemote.value,
+    stalePushRemote:
+      effective.pushRemote.provenance.kind === 'broken-setting'
+        ? effective.pushRemote.provenance.staleValue
+        : null,
   };
 }

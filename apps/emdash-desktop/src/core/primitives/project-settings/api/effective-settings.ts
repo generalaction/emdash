@@ -4,7 +4,7 @@ import { normalizeWorktreeRootPath } from './worktree-root';
 
 /**
  * Shared Git and placement resolution for renderer previews and node execution.
- * Stale remote/branch settings fall back with broken-setting provenance.
+ * Stale remote/branch settings report broken-setting provenance.
  * Integration account selection has its own provider-parameterized seam.
  */
 
@@ -168,7 +168,7 @@ function resolveBaseRemote(
 }
 
 // ---------------------------------------------------------------------------
-// Push remote: the effective base remote
+// Push remote: a valid pin, or the effective base remote when unset
 // ---------------------------------------------------------------------------
 
 function resolvePushRemote(
@@ -181,7 +181,7 @@ function resolvePushRemote(
       return { value: storedPushRemote, provenance: { kind: 'set' } };
     }
     return {
-      value: baseRemote.value,
+      value: null,
       provenance: { kind: 'broken-setting', staleValue: storedPushRemote },
     };
   }

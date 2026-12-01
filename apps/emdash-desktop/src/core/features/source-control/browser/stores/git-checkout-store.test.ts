@@ -318,6 +318,42 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('does not delegate to Git default push when a pinned remote is deleted', async () => {
+    mocks.getGitRepositoryStore.mockReturnValue({
+      pushRemote: null,
+      effectiveGitSettings: {
+        pushRemote: {
+          value: null,
+          provenance: { kind: 'broken-setting', staleValue: 'fork' },
+        },
+      },
+    });
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+
+    await expect(store.push()).resolves.toEqual(
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
+    );
+    expect(mocks.pushRun).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
+  it('does not push with Git defaults while repository remotes are not loaded', async () => {
+    mocks.getGitRepositoryStore.mockReturnValue({
+      pushRemote: null,
+      remotesObservation: { kind: 'unavailable' },
+      effectiveGitSettings: {
+        pushRemote: { value: null, provenance: { kind: 'unresolvable' } },
+      },
+    });
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+
+    await expect(store.push()).resolves.toEqual(
+      err({ type: 'no_remote', message: 'Git remotes are still loading.' })
+    );
+    expect(mocks.pushRun).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
   it.each(['push', 'publishCurrentBranch'] as const)(
     '%s refreshes only known open PRs for the exact pushed fork and branch',
     async (operation) => {

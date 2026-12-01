@@ -200,6 +200,52 @@ describe('buildAutomationDeployment', () => {
       error: { type: 'workspace-not-supported' },
     });
   });
+  it('refuses publishing when a pinned push remote has been deleted', async () => {
+    mocks.rows.push([
+      {
+        base: JSON.stringify({ baseRemote: 'origin', pushRemote: 'fork' }),
+        shareable: JSON.stringify({}),
+      },
+    ]);
+    mocks.getRepoFacts.mockResolvedValue({
+      remotes: [{ name: 'origin', host: 'github.com', headBranch: 'main', branches: ['main'] }],
+      localBranches: ['main'],
+    });
+
+    await expect(
+      buildAutomationDeployment(dependencies, automationFixture())
+    ).resolves.toMatchObject({
+      success: false,
+      error: {
+        type: 'workspace-not-supported',
+        message: 'Pinned push remote "fork" no longer exists.',
+      },
+    });
+    expect(mocks.resolveWorktreePool).not.toHaveBeenCalled();
+  });
+  it('refuses a worktree automation when its pinned push remote is deleted', async () => {
+    mocks.rows.push([
+      {
+        base: JSON.stringify({ baseRemote: 'origin', pushRemote: 'fork' }),
+        shareable: JSON.stringify({}),
+      },
+    ]);
+    mocks.getRepoFacts.mockResolvedValue({
+      remotes: [{ name: 'origin', host: 'github.com', headBranch: 'main', branches: ['main'] }],
+      localBranches: ['main'],
+    });
+
+    await expect(
+      buildAutomationDeployment(dependencies, automationFixture())
+    ).resolves.toMatchObject({
+      success: false,
+      error: {
+        type: 'workspace-not-supported',
+        message: 'Pinned push remote "fork" no longer exists.',
+      },
+    });
+    expect(mocks.resolveWorktreePool).not.toHaveBeenCalled();
+  });
   it('uses the resolved workspace host for repository-instance deployments', async () => {
     const remote = hostRef('remote', 'ssh-1');
     const automation = automationFixture();

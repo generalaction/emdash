@@ -23,6 +23,9 @@ const repositoryStoreMock = vi.hoisted(() => ({
   } as {
     baseRemote: { name: string; url: string } | null;
     pushRemote: { name: string; url: string } | null;
+    effectiveGitSettings?: {
+      pushRemote: { provenance: { kind: string; staleValue?: string } };
+    };
   } | null,
 }));
 
@@ -32,6 +35,7 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
   getGitRepositoryStore: () =>
     repositoryStoreMock.current && {
       ...repositoryStoreMock.current,
+      effectiveGitSettings: repositoryStoreMock.current.effectiveGitSettings,
       remotesObservation: { kind: remotesLoadedMock.current ? 'fresh' : 'unavailable' },
     },
 }));
@@ -244,6 +248,27 @@ describe('useWorkspaceConfig branch selection', () => {
     expect(latestState?.isValid).toBe(false);
 
     act(() => latestState?.branchSelection.setPushBranch(false));
+    expect(latestState?.isValid).toBe(true);
+  });
+
+  it('names a deleted pinned push remote and blocks until publishing is turned off', async () => {
+    repositoryStoreMock.current = {
+      baseRemote: { name: 'origin', url: 'https://github.com/acme/repo.git' },
+      pushRemote: null,
+      effectiveGitSettings: {
+        pushRemote: { provenance: { kind: 'broken-setting', staleValue: 'fork' } },
+      },
+    };
+    await renderProbe(undefined);
+
+    expect(latestState?.stalePushRemote).toBe('fork');
+    expect(latestState?.branchSelection.pushBranch).toBe(true);
+    expect(latestState?.branchSelection.hasPushRemote).toBe(true);
+    expect(latestState?.missingPushRemote).toBe(true);
+    expect(latestState?.isValid).toBe(false);
+
+    act(() => latestState?.branchSelection.setPushBranch(false));
+    expect(latestState?.missingPushRemote).toBe(false);
     expect(latestState?.isValid).toBe(true);
   });
 
