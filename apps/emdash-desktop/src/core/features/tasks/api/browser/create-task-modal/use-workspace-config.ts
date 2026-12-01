@@ -34,6 +34,7 @@ import { useProjectWorkspaceOptions } from './use-project-workspace-options';
 export const MISSING_BRANCH_REASON = 'Select a branch in Workspace Settings.';
 export const MISSING_PUSH_REMOTE_REASON =
   'This project has no Git remote to push to. Add a remote, or turn off publishing in Workspace Settings.';
+export const CHECKING_PUSH_REMOTE_REASON = 'Checking repository remotes…';
 
 /** Top-level workspace creation mode — drives which detail panel is shown. */
 export type WorkspaceMode = 'new-worktree' | 'existing';
@@ -394,10 +395,7 @@ export function useWorkspaceConfig(opts: {
   const publishingPreset =
     presetId === 'pr-new-branch' ||
     (presetId === 'new-worktree' && branchSelection.createBranchAndWorktree);
-  const pushRemotePending =
-    remotesLoading &&
-    publishingPreset &&
-    (branchSelection.pushBranch || !branchSelection.pushBranchChosen);
+  const pushRemotePending = remotesLoading && publishingPreset && branchSelection.pushBranch;
 
   const presetValid = useMemo((): boolean => {
     if (mode === 'existing') {

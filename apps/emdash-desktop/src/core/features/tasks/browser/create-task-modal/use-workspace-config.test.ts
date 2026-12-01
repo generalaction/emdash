@@ -10,8 +10,9 @@ import type { WorkspaceConfigState } from '@core/features/tasks/api/browser/crea
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+const pushOnCreateMock = vi.hoisted(() => ({ current: true }));
 vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
-  useAppSettingsKey: () => ({ value: { pushOnCreate: true } }),
+  useAppSettingsKey: () => ({ value: { pushOnCreate: pushOnCreateMock.current } }),
 }));
 
 // The hook reads the resolved base and push remotes from the repository store;
@@ -145,6 +146,7 @@ describe('useWorkspaceConfig branch selection', () => {
     branchNameMock.current = 'generated-task-branch';
     workspaceOptionsMock.current = [];
     projectConfigMock.preservePatterns = ['.env'];
+    pushOnCreateMock.current = true;
     remotesLoadedMock.current = true;
     repositoryStoreMock.current = {
       baseRemote: { name: 'origin', url: 'https://github.com/acme/repo.git' },
@@ -276,6 +278,18 @@ describe('useWorkspaceConfig branch selection', () => {
     expect(latestState?.remotesLoading).toBe(true);
     expect(latestState?.pushRemotePending).toBe(false);
     expect(latestState?.branchSelection.pushBranch).toBe(false);
+    expect(latestState?.isValid).toBe(true);
+  });
+
+  it('does not wait for remotes when auto-push on create is off', async () => {
+    pushOnCreateMock.current = false;
+    remotesLoadedMock.current = false;
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe(undefined);
+
+    expect(latestState?.branchSelection.pushBranch).toBe(false);
+    expect(latestState?.remotesLoading).toBe(true);
+    expect(latestState?.pushRemotePending).toBe(false);
     expect(latestState?.isValid).toBe(true);
   });
 
