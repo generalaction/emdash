@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   GitWorktreeListParseError,
-  isGitWorktreeListZUnsupported,
   listGitWorktrees,
   parseGitWorktreeListNewline,
 } from './worktree-list';
 
-const UNKNOWN_Z =
-  "error: unknown switch `z'\nusage: git worktree list [-v | --porcelain]\n\n    -v, --verbose         show extended annotations and reasons, if available\n";
+const UNKNOWN_Z = "error: unknown switch `z'\nusage: git worktree list [-v | --porcelain]\n";
 
 /** Mirrors the fields of the exec service's `ExecError` that the detection reads. */
 class FakeExecError extends Error {
@@ -24,16 +22,20 @@ describe('parseGitWorktreeListNewline', () => {
     expect(parseGitWorktreeListNewline('')).toEqual([]);
   });
 
-  it('parses main and linked worktrees in Git order', () => {
+  it('parses worktrees with every field, in Git order', () => {
     const stdout = [
       'worktree /repo',
       'HEAD 1111',
       'branch refs/heads/main',
       '',
-      'worktree /repo-wt/feature',
+      'worktree /repo wt/feature with spaces',
       'HEAD 2222',
-      'branch refs/heads/feature/one',
+      'detached',
+      'locked offline drive',
+      'prunable gitdir file points to non-existent location',
       '',
+      'worktree /srv/repo.git',
+      'bare',
       '',
     ].join('\n');
 
@@ -43,82 +45,29 @@ describe('parseGitWorktreeListNewline', () => {
         head: '1111',
         branch: 'refs/heads/main',
         detached: false,
-        bare: false,
         locked: false,
-        lockedReason: null,
         prunable: false,
         prunableReason: null,
       },
       {
-        path: '/repo-wt/feature',
+        path: '/repo wt/feature with spaces',
         head: '2222',
-        branch: 'refs/heads/feature/one',
+        branch: null,
+        detached: true,
+        locked: true,
+        prunable: true,
+        prunableReason: 'gitdir file points to non-existent location',
+      },
+      {
+        path: '/srv/repo.git',
+        head: null,
+        branch: null,
         detached: false,
-        bare: false,
         locked: false,
-        lockedReason: null,
         prunable: false,
         prunableReason: null,
       },
     ]);
-  });
-
-  it('parses a detached worktree', () => {
-    expect(parseGitWorktreeListNewline('worktree /wt\nHEAD 3333\ndetached\n\n')).toEqual([
-      expect.objectContaining({ path: '/wt', head: '3333', branch: null, detached: true }),
-    ]);
-  });
-
-  it('parses a bare repository entry', () => {
-    expect(parseGitWorktreeListNewline('worktree /srv/repo.git\nbare\n\n')).toEqual([
-      expect.objectContaining({ path: '/srv/repo.git', head: null, branch: null, bare: true }),
-    ]);
-  });
-
-  it('parses locked worktrees with and without a reason', () => {
-    const stdout = [
-      'worktree /a',
-      'HEAD 1',
-      'locked',
-      '',
-      'worktree /b',
-      'HEAD 2',
-      'locked offline drive',
-      '',
-    ].join('\n');
-
-    expect(parseGitWorktreeListNewline(stdout)).toEqual([
-      expect.objectContaining({ path: '/a', locked: true, lockedReason: null }),
-      expect.objectContaining({ path: '/b', locked: true, lockedReason: 'offline drive' }),
-    ]);
-  });
-
-  it('parses prunable worktrees with and without a reason', () => {
-    const stdout = [
-      'worktree /a',
-      'HEAD 1',
-      'prunable',
-      '',
-      'worktree /b',
-      'HEAD 2',
-      'prunable gitdir file points to non-existent location',
-      '',
-    ].join('\n');
-
-    expect(parseGitWorktreeListNewline(stdout)).toEqual([
-      expect.objectContaining({ path: '/a', prunable: true, prunableReason: null }),
-      expect.objectContaining({
-        path: '/b',
-        prunable: true,
-        prunableReason: 'gitdir file points to non-existent location',
-      }),
-    ]);
-  });
-
-  it('keeps a path with spaces whole', () => {
-    expect(
-      parseGitWorktreeListNewline('worktree /repo wt/feature with spaces\nHEAD 1\n\n')
-    ).toEqual([expect.objectContaining({ path: '/repo wt/feature with spaces' })]);
   });
 
   it('is lenient: no trailing blank line, CRLF, a missing separator, unknown lines', () => {
@@ -131,45 +80,28 @@ describe('parseGitWorktreeListNewline', () => {
   });
 });
 
-describe('isGitWorktreeListZUnsupported', () => {
-  it('matches exit 129 with the unknown switch diagnostic', () => {
-    expect(isGitWorktreeListZUnsupported({ exitCode: 129, stderr: UNKNOWN_Z })).toBe(true);
-    expect(
-      isGitWorktreeListZUnsupported({ exitCode: 129, stderr: "error: unknown option `z'" })
-    ).toBe(true);
-  });
-
-  it.each([
-    { name: 'a different exit code', exitCode: 128, stderr: UNKNOWN_Z },
-    { name: 'a null exit code (killed or timed out)', exitCode: null, stderr: UNKNOWN_Z },
-    { name: 'a different unknown switch', exitCode: 129, stderr: "error: unknown switch `q'" },
-    { name: 'a usage error without the diagnostic', exitCode: 129, stderr: 'usage: git worktree' },
-    {
-      name: 'a missing repository',
-      exitCode: 128,
-      stderr: 'fatal: not a git repository (or any of the parent directories): .git',
-    },
-  ])('rejects $name', ({ exitCode, stderr }) => {
-    expect(isGitWorktreeListZUnsupported({ exitCode, stderr })).toBe(false);
-  });
-});
-
 describe('listGitWorktrees', () => {
-  function makeExec(handler: (args: string[]) => Promise<{ stdout: string }>): {
-    exec: Parameters<typeof listGitWorktrees>[0];
-    calls: string[][];
-  } {
+  // The unsupported-`-z` memory is keyed by git binary, so each test uses its own `file`.
+  let nextFile = 0;
+
+  function makeExec(handler: (args: string[]) => Promise<{ stdout: string }>) {
     const calls: string[][] = [];
-    return {
-      calls,
-      exec: {
-        exec: async (args) => {
-          calls.push(args);
-          return await handler(args);
-        },
+    const seen: Array<{ timeoutMs?: number } | undefined> = [];
+    const exec = {
+      file: `git-${nextFile++}`,
+      exec: async (args: string[], options?: { timeoutMs?: number }) => {
+        calls.push(args);
+        seen.push(options);
+        return await handler(args);
       },
     };
+    return { exec, calls, seen };
   }
+
+  const legacyGit = async (args: string[]) => {
+    if (args.includes('-z')) throw new FakeExecError(129, UNKNOWN_Z);
+    return { stdout: 'worktree /repo\nHEAD 1\nbranch refs/heads/main\n\n' };
+  };
 
   it('uses -z when git supports it', async () => {
     const { exec, calls } = makeExec(async () => ({
@@ -182,11 +114,8 @@ describe('listGitWorktrees', () => {
     expect(calls).toEqual([['worktree', 'list', '--porcelain', '-z']]);
   });
 
-  it('retries once without -z and parses the newline format when -z is unknown', async () => {
-    const { exec, calls } = makeExec(async (args) => {
-      if (args.includes('-z')) throw new FakeExecError(129, UNKNOWN_Z);
-      return { stdout: 'worktree /repo\nHEAD 1\nbranch refs/heads/main\n\n' };
-    });
+  it('falls back to the newline format when -z is unknown, forwarding options', async () => {
+    const { exec, calls, seen } = makeExec(legacyGit);
 
     await expect(listGitWorktrees(exec, { timeoutMs: 5_000 })).resolves.toEqual([
       expect.objectContaining({ path: '/repo', branch: 'refs/heads/main' }),
@@ -195,40 +124,44 @@ describe('listGitWorktrees', () => {
       ['worktree', 'list', '--porcelain', '-z'],
       ['worktree', 'list', '--porcelain'],
     ]);
+    expect(seen).toEqual([{ timeoutMs: 5_000 }, { timeoutMs: 5_000 }]);
   });
 
-  it('forwards exec options to both attempts', async () => {
-    const seen: Array<{ timeoutMs?: number } | undefined> = [];
-    const exec: Parameters<typeof listGitWorktrees>[0] = {
-      exec: async (args, options) => {
-        seen.push(options);
-        if (args.includes('-z')) throw new FakeExecError(129, UNKNOWN_Z);
-        return { stdout: '' };
-      },
-    };
+  it('spawns once on later listings after -z was rejected', async () => {
+    const { exec, calls } = makeExec(legacyGit);
 
-    await listGitWorktrees(exec, { timeoutMs: 7 });
+    await listGitWorktrees(exec);
+    await listGitWorktrees(exec);
+    await listGitWorktrees(exec);
 
-    expect(seen).toEqual([{ timeoutMs: 7 }, { timeoutMs: 7 }]);
+    expect(calls.filter((args) => args.includes('-z'))).toHaveLength(1);
+    expect(calls.filter((args) => !args.includes('-z'))).toHaveLength(3);
+  });
+
+  it('does not share the memory between git binaries', async () => {
+    const legacy = makeExec(legacyGit);
+    const modern = makeExec(async () => ({ stdout: 'worktree /repo\0\0' }));
+
+    await listGitWorktrees(legacy.exec);
+    await listGitWorktrees(modern.exec);
+
+    expect(modern.calls).toEqual([['worktree', 'list', '--porcelain', '-z']]);
   });
 
   it.each([
-    {
-      name: 'a missing repository',
-      error: new FakeExecError(
-        128,
-        'fatal: not a git repository (or any of the parent directories): .git'
-      ),
-    },
-    { name: 'a timeout', error: new FakeExecError(null, '') },
+    { name: 'a different exit code', error: new FakeExecError(128, UNKNOWN_Z) },
+    { name: 'a null exit code (timeout)', error: new FakeExecError(null, UNKNOWN_Z) },
+    { name: 'a different unknown switch', error: new FakeExecError(129, "unknown switch `q'") },
+    { name: 'a usage error without the diagnostic', error: new FakeExecError(129, 'usage: git') },
     { name: 'a non-exec failure', error: new TypeError('boom') },
-  ])('does not retry for $name', async ({ error }) => {
+  ])('does not fall back for $name', async ({ error }) => {
     const { exec, calls } = makeExec(async () => {
       throw error;
     });
 
     await expect(listGitWorktrees(exec)).rejects.toBe(error);
-    expect(calls).toHaveLength(1);
+    await expect(listGitWorktrees(exec)).rejects.toBe(error);
+    expect(calls).toHaveLength(2);
   });
 
   it('propagates a failure of the fallback attempt without a third try', async () => {

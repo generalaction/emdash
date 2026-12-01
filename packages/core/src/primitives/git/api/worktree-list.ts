@@ -3,40 +3,24 @@
  *
  * With `-z` (Git 2.36+) Git writes each field NUL-terminated instead of
  * newline-terminated, and terminates a record with an additional empty field (a double
- * NUL). Paths are reported verbatim — never quoted — so a path containing a newline
- * survives, which the newline-delimited porcelain output cannot represent.
+ * NUL). Git never quotes a worktree path in porcelain output, so with `-z` a path that
+ * contains a newline survives; the newline-delimited output cannot represent it.
  *
  * Older Git rejects `-z` as an unknown switch (exit 129). {@link listGitWorktrees} then
- * retries once without it and reads the newline format with {@link parseGitWorktreeListNewline}.
+ * reads the newline format with {@link parseGitWorktreeListNewline}, and remembers the
+ * rejection so later listings skip the failing spawn.
  */
 
-const FIELD_SEPARATOR = '\0';
-const RECORD_TERMINATOR = '\0\0';
-
-const LOCAL_BRANCH_PREFIX = 'refs/heads/';
-const WORKTREE_PREFIX = 'worktree ';
-const HEAD_PREFIX = 'HEAD ';
-const BRANCH_PREFIX = 'branch ';
-const LOCKED_PREFIX = 'locked ';
-const PRUNABLE_PREFIX = 'prunable ';
-const DETACHED_FIELD = 'detached';
-const BARE_FIELD = 'bare';
-const LOCKED_FIELD = 'locked';
-const PRUNABLE_FIELD = 'prunable';
-
-/** One record from `git worktree list --porcelain -z`. */
+/** One record from `git worktree list --porcelain`. */
 export type GitWorktreeListEntry = {
-  /** The worktree path exactly as Git reported it (unquoted, unescaped). */
+  /** The worktree path exactly as Git reported it. */
   path: string;
   /** Full HEAD commit OID; null when Git omitted it (bare entries). */
   head: string | null;
   /** Full branch ref (`refs/heads/...`); null for detached and bare entries. */
   branch: string | null;
   detached: boolean;
-  bare: boolean;
   locked: boolean;
-  /** Text after `locked`; null when the field carries no reason. */
-  lockedReason: string | null;
   prunable: boolean;
   /** Text after `prunable`; null when the field carries no reason. */
   prunableReason: string | null;
@@ -60,7 +44,7 @@ export class GitWorktreeListParseError extends Error {
  */
 export function parseGitWorktreeList(stdout: string): GitWorktreeListEntry[] {
   if (stdout.length === 0) return [];
-  if (!stdout.endsWith(RECORD_TERMINATOR)) {
+  if (!stdout.endsWith('\0\0')) {
     throw new GitWorktreeListParseError('the output does not end with a record terminator');
   }
 
@@ -68,36 +52,29 @@ export function parseGitWorktreeList(stdout: string): GitWorktreeListEntry[] {
   let current: GitWorktreeListEntry | null = null;
 
   // Dropping the last field terminator leaves the empty field that closes the last record.
-  const fields = stdout.slice(0, -FIELD_SEPARATOR.length).split(FIELD_SEPARATOR);
-  for (const field of fields) {
+  for (const field of stdout.slice(0, -1).split('\0')) {
     if (field.length === 0) {
       if (current === null) {
         throw new GitWorktreeListParseError('found an empty field outside a worktree record');
       }
       entries.push(current);
       current = null;
-      continue;
-    }
-
-    if (field.startsWith(WORKTREE_PREFIX)) {
+    } else if (field.startsWith('worktree ')) {
       if (current !== null) {
         throw new GitWorktreeListParseError(
-          `the record for '${fieldPreview(current.path)}' has no record terminator`
+          `the record for '${preview(current.path)}' has no record terminator`
         );
       }
-      const path = field.slice(WORKTREE_PREFIX.length);
+      const path = field.slice('worktree '.length);
       if (path.length === 0) throw new GitWorktreeListParseError('found a worktree without a path');
       current = newEntry(path);
-      continue;
-    }
-
-    if (current === null) {
+    } else if (current === null) {
       throw new GitWorktreeListParseError(
-        `found the field '${fieldPreview(field)}' outside a worktree record`
+        `found the field '${preview(field)}' outside a worktree record`
       );
+    } else {
+      applyField(current, field);
     }
-
-    applyField(current, field);
   }
 
   return entries;
@@ -105,10 +82,10 @@ export function parseGitWorktreeList(stdout: string): GitWorktreeListEntry[] {
 
 /** Short name of a branch ref as Git reports it: `refs/heads/main` becomes `main`. */
 export function shortBranchName(ref: string): string {
-  return ref.startsWith(LOCAL_BRANCH_PREFIX) ? ref.slice(LOCAL_BRANCH_PREFIX.length) : ref;
+  return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
 }
 
-function fieldPreview(field: string): string {
+function preview(field: string): string {
   return field.length > 120 ? `${field.slice(0, 120)}...` : field;
 }
 
@@ -118,9 +95,7 @@ function newEntry(path: string): GitWorktreeListEntry {
     head: null,
     branch: null,
     detached: false,
-    bare: false,
     locked: false,
-    lockedReason: null,
     prunable: false,
     prunableReason: null,
   };
@@ -128,21 +103,17 @@ function newEntry(path: string): GitWorktreeListEntry {
 
 /** Applies one non-`worktree` field to its record; unknown fields are ignored. */
 function applyField(entry: GitWorktreeListEntry, field: string): void {
-  if (field.startsWith(HEAD_PREFIX)) {
-    entry.head = field.slice(HEAD_PREFIX.length);
-  } else if (field.startsWith(BRANCH_PREFIX)) {
-    entry.branch = field.slice(BRANCH_PREFIX.length);
-  } else if (field === DETACHED_FIELD) {
+  if (field.startsWith('HEAD ')) {
+    entry.head = field.slice('HEAD '.length);
+  } else if (field.startsWith('branch ')) {
+    entry.branch = field.slice('branch '.length);
+  } else if (field === 'detached') {
     entry.detached = true;
-  } else if (field === BARE_FIELD) {
-    entry.bare = true;
-  } else if (field === LOCKED_FIELD || field.startsWith(LOCKED_PREFIX)) {
+  } else if (field === 'locked' || field.startsWith('locked ')) {
     entry.locked = true;
-    const reason = field.slice(LOCKED_FIELD.length).trim();
-    if (reason.length > 0) entry.lockedReason = reason;
-  } else if (field === PRUNABLE_FIELD || field.startsWith(PRUNABLE_PREFIX)) {
+  } else if (field === 'prunable' || field.startsWith('prunable ')) {
     entry.prunable = true;
-    const reason = field.slice(PRUNABLE_FIELD.length).trim();
+    const reason = field.slice('prunable'.length).trim();
     if (reason.length > 0) entry.prunableReason = reason;
   }
 }
@@ -150,9 +121,8 @@ function applyField(entry: GitWorktreeListEntry, field: string): void {
 /**
  * Parses newline-delimited `git worktree list --porcelain` output (no `-z`), for Git
  * before 2.36. Lenient, as the pre-`-z` parsers were: a blank line or the next
- * `worktree` line ends a record, and unknown lines are ignored. Git c-quotes paths with
- * unsafe bytes in this format and cannot represent a newline in a path; paths are
- * returned as Git printed them.
+ * `worktree` line ends a record, and unknown lines are ignored. Git prints paths
+ * verbatim here, so a path containing a newline cannot be framed and is split.
  */
 export function parseGitWorktreeListNewline(stdout: string): GitWorktreeListEntry[] {
   const entries: GitWorktreeListEntry[] = [];
@@ -166,9 +136,9 @@ export function parseGitWorktreeListNewline(stdout: string): GitWorktreeListEntr
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (line === '') {
       flush();
-    } else if (line.startsWith(WORKTREE_PREFIX)) {
+    } else if (line.startsWith('worktree ')) {
       flush();
-      const path = line.slice(WORKTREE_PREFIX.length);
+      const path = line.slice('worktree '.length);
       if (path.length > 0) current = newEntry(path);
     } else if (current !== null) {
       applyField(current, line);
@@ -178,50 +148,47 @@ export function parseGitWorktreeListNewline(stdout: string): GitWorktreeListEntr
   return entries;
 }
 
-/** The part of a failed exec result that identifies Git's rejection of `-z`. */
-export type GitExecFailureShape = { exitCode: number | null; stderr: string };
-
-const GIT_USAGE_EXIT_CODE = 129;
-const UNKNOWN_Z_SWITCH = /unknown (?:switch|option)\s*[`'"]?z['"]?/i;
-
-/**
- * True when Git rejected `-z` as an unknown switch: exit 129 (usage error) and the
- * diagnostic naming `z`. Call with Git's diagnostic locale fixed to C. Any other failure
- * — a missing repository, a timeout, a different bad switch — is not a match.
- */
-export function isGitWorktreeListZUnsupported(failure: GitExecFailureShape): boolean {
-  return failure.exitCode === GIT_USAGE_EXIT_CODE && UNKNOWN_Z_SWITCH.test(failure.stderr);
-}
-
 /** The slice of `BoundExec` that {@link listGitWorktrees} needs. */
 export type GitWorktreeListExec = {
+  /** The git binary; identifies which installation rejected `-z`. */
+  readonly file: string;
   exec(args: string[], options?: { timeoutMs?: number }): Promise<{ stdout: string }>;
 };
 
+/** Git binaries known to reject `-z`. Execs are short-lived, so the binary is the key. */
+const zUnsupported = new Set<string>();
+
 /**
- * Runs `git worktree list --porcelain -z` and parses it; when Git predates `-z`
- * (before 2.36), retries once without it and parses the newline format. Every other
- * failure propagates unchanged, and the retry's own failure is not retried again.
- * Malformed `-z` output throws {@link GitWorktreeListParseError}.
+ * Runs `git worktree list --porcelain -z` and parses it. When Git predates `-z`
+ * (before 2.36) it reads the newline format instead, and later calls on the same git
+ * binary go straight there. Every other failure propagates unchanged, and malformed `-z`
+ * output throws {@link GitWorktreeListParseError}.
  */
 export async function listGitWorktrees(
   exec: GitWorktreeListExec,
   options: { timeoutMs?: number } = {}
 ): Promise<GitWorktreeListEntry[]> {
-  let result: { stdout: string };
-  try {
-    result = await exec.exec(['worktree', 'list', '--porcelain', '-z'], options);
-  } catch (error) {
-    if (!isUnsupportedZFailure(error)) throw error;
-    const fallback = await exec.exec(['worktree', 'list', '--porcelain'], options);
-    return parseGitWorktreeListNewline(fallback.stdout);
+  if (!zUnsupported.has(exec.file)) {
+    try {
+      return parseGitWorktreeList(
+        (await exec.exec(['worktree', 'list', '--porcelain', '-z'], options)).stdout
+      );
+    } catch (error) {
+      if (!rejectedZ(error)) throw error;
+      zUnsupported.add(exec.file);
+    }
   }
-  return parseGitWorktreeList(result.stdout);
+  const fallback = await exec.exec(['worktree', 'list', '--porcelain'], options);
+  return parseGitWorktreeListNewline(fallback.stdout);
 }
 
-function isUnsupportedZFailure(error: unknown): boolean {
+/** Exit 129 (usage error) with the diagnostic naming `z`; Git runs with `LC_ALL=C`. */
+function rejectedZ(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const { exitCode, stderr } = error as { exitCode?: unknown; stderr?: unknown };
-  if (typeof exitCode !== 'number' || typeof stderr !== 'string') return false;
-  return isGitWorktreeListZUnsupported({ exitCode, stderr });
+  return (
+    exitCode === 129 &&
+    typeof stderr === 'string' &&
+    /unknown (?:switch|option)\s*[`'"]?z['"]?/i.test(stderr)
+  );
 }

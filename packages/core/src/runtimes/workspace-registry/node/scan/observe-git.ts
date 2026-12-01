@@ -88,7 +88,7 @@ export async function listRepositoryWorktrees(
 export type WorktreeListEntry = Pick<WorktreeListing, 'path' | 'branch' | 'locked' | 'prunable'>;
 
 /** Narrows one shared parser record to the registry's listing shape. */
-function toWorktreeListEntry(entry: GitWorktreeListEntry): WorktreeListEntry {
+export function toWorktreeListEntry(entry: GitWorktreeListEntry): WorktreeListEntry {
   return {
     path: entry.path,
     branch: entry.branch === null ? null : shortBranchName(entry.branch),

@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ExecError } from '#services/exec/api';
-import { createRegistryGitContext, type RegistryGitContext } from '../git-context';
+import { createRegistryGitContext } from '../git-context';
 import {
   createRemoteUrlCache,
   createUntrackedLinesCache,
@@ -39,9 +38,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // A listing that rejects early leaves its sibling `git rev-parse` running in `repo`;
-  // Windows holds the directory until it exits.
-  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await rm(repo, { recursive: true, force: true });
 });
 
 describe('observeWorkspaceGit and the index', () => {
@@ -348,90 +345,5 @@ describe('listRepositoryWorktrees', () => {
     } finally {
       await rm(worktreesRoot, { recursive: true, force: true });
     }
-  });
-});
-
-describe('listRepositoryWorktrees -z fallback', () => {
-  const unknownZ = "error: unknown switch `z'\nusage: git worktree list [-v | --porcelain]\n";
-
-  /** A context whose `worktree list ... -z` fails with `failWith` (old Git rejects `-z`). */
-  function contextRejectingZ(failWith: ExecError, calls: string[][]): RegistryGitContext {
-    return {
-      ...gitContext,
-      exec: (cwd, options) => {
-        const inner = gitContext.exec(cwd, options);
-        return {
-          ...inner,
-          exec: async (args, execOptions) => {
-            calls.push(args);
-            if (args[0] === 'worktree' && args.includes('-z')) throw failWith;
-            return await inner.exec(args, execOptions);
-          },
-        };
-      },
-    };
-  }
-
-  it('falls back to the newline format when git rejects -z', async () => {
-    const worktreesRoot = await realpath(await mkdtemp(join(tmpdir(), 'emdash-wt-legacy-')));
-    const linked = join(worktreesRoot, 'feature with spaces');
-    const calls: string[][] = [];
-    try {
-      await git('worktree', 'add', '-q', '-b', 'feature/legacy', linked);
-      await git('worktree', 'lock', '--reason', 'offline drive', linked);
-      const context = contextRejectingZ(
-        new ExecError('git', ['worktree', 'list', '--porcelain', '-z'], 129, '', unknownZ),
-        calls
-      );
-
-      const listings = await listRepositoryWorktrees(context, repo);
-
-      expect(calls.filter((args) => args[0] === 'worktree')).toEqual([
-        ['worktree', 'list', '--porcelain', '-z'],
-        ['worktree', 'list', '--porcelain'],
-      ]);
-      const byPath = new Map(
-        await Promise.all(
-          listings.map(async (listing) => [await realpath(listing.path), listing] as const)
-        )
-      );
-      expect(byPath.get(await realpath(repo))).toMatchObject({ isMain: true, locked: false });
-      expect(byPath.get(await realpath(linked))).toMatchObject({
-        isMain: false,
-        branch: 'feature/legacy',
-        locked: true,
-        prunable: false,
-      });
-      expect(byPath.get(await realpath(linked))?.adminName).toEqual(expect.any(String));
-    } finally {
-      await rm(worktreesRoot, { recursive: true, force: true });
-    }
-  });
-
-  it.each([
-    {
-      name: 'a missing repository',
-      error: new ExecError(
-        'git',
-        ['worktree', 'list', '--porcelain', '-z'],
-        128,
-        '',
-        'fatal: not a git repository (or any of the parent directories): .git'
-      ),
-    },
-    {
-      name: 'a timeout',
-      error: new ExecError('git', ['worktree', 'list', '--porcelain', '-z'], null, '', ''),
-    },
-  ])('does not fall back for $name', async ({ error }) => {
-    const calls: string[][] = [];
-
-    await expect(listRepositoryWorktrees(contextRejectingZ(error, calls), repo)).rejects.toBe(
-      error
-    );
-
-    expect(calls.filter((args) => args[0] === 'worktree')).toEqual([
-      ['worktree', 'list', '--porcelain', '-z'],
-    ]);
   });
 });

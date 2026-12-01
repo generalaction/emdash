@@ -24,9 +24,7 @@ describe('parseGitWorktreeList', () => {
         head: '1234abcd',
         branch: 'refs/heads/main',
         detached: false,
-        bare: false,
         locked: false,
-        lockedReason: null,
         prunable: false,
         prunableReason: null,
       },
@@ -60,38 +58,13 @@ describe('parseGitWorktreeList', () => {
   it('records a bare main worktree without HEAD or branch fields', () => {
     const [entry] = parseGitWorktreeList(record(['worktree /repo/bare.git', 'bare']));
 
-    expect(entry).toEqual({
-      path: '/repo/bare.git',
-      head: null,
-      branch: null,
-      detached: false,
-      bare: true,
-      locked: false,
-      lockedReason: null,
-      prunable: false,
-      prunableReason: null,
-    });
+    expect(entry).toMatchObject({ path: '/repo/bare.git', head: null, branch: null });
   });
 
-  it('records a lock with its reason', () => {
-    const [entry] = parseGitWorktreeList(
-      record([
-        'worktree /repo/locked',
-        'HEAD 1234',
-        'branch refs/heads/locked',
-        'locked offline drive',
-      ])
-    );
+  it.each(['locked', 'locked offline drive'])('records the lock field %j', (field) => {
+    const [entry] = parseGitWorktreeList(record(['worktree /repo/locked', 'HEAD 1234', field]));
 
-    expect(entry).toMatchObject({ locked: true, lockedReason: 'offline drive' });
-  });
-
-  it('records a lock without a reason', () => {
-    const [entry] = parseGitWorktreeList(
-      record(['worktree /repo/locked', 'HEAD 1234', 'branch refs/heads/locked', 'locked'])
-    );
-
-    expect(entry).toMatchObject({ locked: true, lockedReason: null });
+    expect(entry).toMatchObject({ locked: true });
   });
 
   it('records a prune reason', () => {
@@ -157,7 +130,6 @@ describe('parseGitWorktreeList', () => {
         'HEAD abcdef',
         'branch refs/heads/topic',
         'detached',
-        'bare',
         'locked maintenance window',
         'prunable gitdir file points to non-existent location',
       ])
@@ -168,9 +140,7 @@ describe('parseGitWorktreeList', () => {
       head: 'abcdef',
       branch: 'refs/heads/topic',
       detached: true,
-      bare: true,
       locked: true,
-      lockedReason: 'maintenance window',
       prunable: true,
       prunableReason: 'gitdir file points to non-existent location',
     });
