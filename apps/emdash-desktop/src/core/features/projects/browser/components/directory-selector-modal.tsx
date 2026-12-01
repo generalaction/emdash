@@ -3,36 +3,29 @@ import { Button, Dialog, Field, Input } from '@emdash/ui/react/primitives';
 import { useQuery } from '@tanstack/react-query';
 import { CloudOff, Loader2, PlugIcon, SettingsIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getMachinesStore } from '@core/features/machines/contributions/app-stores';
 import { settingsViewDef } from '@core/features/settings/contributions/views';
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
 import { useNavigate } from '@core/primitives/navigation/browser/navigation-hooks';
-import type {
-  ExplicitRecoveryCause,
-  HostAvailabilityState,
-  HostPreparingPhase,
+import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
+import {
+  hostsContract,
+  type ExplicitRecoveryCause,
+  type HostPreparingPhase,
 } from '@core/services/hosts/api';
-import { getHostsClient as getDefaultHostsClient } from '@core/services/hosts/api/client';
+import { getHostAvailabilityRemote, getHostsClient } from '@core/services/hosts/api/client';
 import {
   ProjectDirectoryPicker,
   type ProjectDirectoryPickerClient,
 } from './add-project-modal/project-directory-picker';
-import {
-  useRemoteHostAvailability,
-  type DirectoryHostsClient,
-} from './add-project-modal/use-remote-host-availability';
-
-const CONNECTION_START_TIMEOUT_MS = 3_000;
 
 export interface DirectorySelectorModalProps {
   connectionId: string;
-  machineName?: string;
   initialPath?: string;
   ensureDefaultRoot?: boolean;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
-  getHostsClient?: () => Promise<DirectoryHostsClient>;
-  onOpenMachineSettings?: () => void;
 }
 
 export function DirectorySelectorModal(props: DirectorySelectorModalProps) {
@@ -41,18 +34,14 @@ export function DirectorySelectorModal(props: DirectorySelectorModalProps) {
 
 function RemoteDirectorySelector({
   connectionId,
-  machineName,
   initialPath = '',
   ensureDefaultRoot = false,
   getProjectsClient,
-  getHostsClient,
-  onOpenMachineSettings,
 }: DirectorySelectorModalProps) {
   const modal = useModalController('directorySelectorModal');
   const { navigate } = useNavigate();
   const [selectedPathOverride, setSelectedPathOverride] = useState<string | null>(null);
   const [isRequestingConnect, setIsRequestingConnect] = useState(false);
-  const [awaitingConnectionStart, setAwaitingConnectionStart] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
@@ -63,51 +52,44 @@ function RemoteDirectorySelector({
     };
   }, []);
 
-  const availabilityState = useRemoteHostAvailability(connectionId, getHostsClient);
+  const availabilityState = useRemoteModelState(
+    hostsContract.availability,
+    getHostAvailabilityRemote,
+    { host: hostRef('remote', connectionId) },
+    'state'
+  );
   const availability = availabilityState.status === 'live' ? availabilityState.value : undefined;
-  const availabilityRef = useRef(availability);
-  availabilityRef.current = availability;
   const isHostReady = availability?.kind === 'ready';
   const readyGeneration = availability?.kind === 'ready' ? availability.generation : null;
-  const machineLabel = machineName?.trim() || 'the remote machine';
+  const machineLabel =
+    getMachinesStore()
+      .connections.find((connection) => connection.id === connectionId)
+      ?.name?.trim() || 'the remote machine';
+
+  useEffect(() => {
+    if (availability?.kind === 'ready' || availability?.kind === 'preparing') {
+      setConnectError(null);
+    }
+  }, [availability?.kind]);
 
   const requestConnect = async (cause: ExplicitRecoveryCause) => {
     setIsRequestingConnect(true);
     setConnectError(null);
     try {
-      const client = await (getHostsClient ?? getDefaultHostsClient)();
+      if (availabilityState.status === 'error') {
+        await availabilityState.refresh();
+      }
+      const client = await getHostsClient();
       await client.requestReady({
         host: hostRef('remote', connectionId),
         cause,
       });
-      if (mountedRef.current && isIdle(availabilityRef.current)) {
-        setAwaitingConnectionStart(true);
-      }
     } catch (error) {
-      if (mountedRef.current) {
-        setAwaitingConnectionStart(false);
-        setConnectError(errorMessage(error));
-      }
+      if (mountedRef.current) setConnectError(errorMessage(error));
     } finally {
-      if (mountedRef.current) {
-        setIsRequestingConnect(false);
-      }
+      if (mountedRef.current) setIsRequestingConnect(false);
     }
   };
-
-  useEffect(() => {
-    if (availability?.kind === 'ready') setConnectError(null);
-    if (!isIdle(availability)) setAwaitingConnectionStart(false);
-  }, [availability]);
-
-  useEffect(() => {
-    if (!awaitingConnectionStart) return;
-    const timeout = window.setTimeout(() => {
-      setAwaitingConnectionStart(false);
-      setConnectError('The machine has not started connecting.');
-    }, CONNECTION_START_TIMEOUT_MS);
-    return () => window.clearTimeout(timeout);
-  }, [awaitingConnectionStart]);
 
   const homeQuery = useQuery({
     queryKey: ['projectHostHomeDir', { type: 'ssh', connectionId, readyGeneration }],
@@ -137,18 +119,10 @@ function RemoteDirectorySelector({
 
   const isConnecting =
     !isHostReady &&
-    !connectError &&
-    (availabilityState.isLoading ||
-      isRequestingConnect ||
-      awaitingConnectionStart ||
-      availability?.kind === 'preparing');
+    (isRequestingConnect || availability?.kind === 'preparing' || availabilityState.isLoading);
 
   const handleOpenMachineSettings = () => {
     modal.dismiss();
-    if (onOpenMachineSettings) {
-      onOpenMachineSettings();
-      return;
-    }
     navigate(settingsViewDef({ tab: 'connections', detail: [connectionId] }));
   };
 
@@ -157,7 +131,7 @@ function RemoteDirectorySelector({
       const progressTitle =
         availability?.kind === 'preparing'
           ? preparingTitle(availability.phase, machineLabel)
-          : availabilityState.isLoading && !isRequestingConnect && !awaitingConnectionStart
+          : availabilityState.isLoading && !isRequestingConnect
             ? `Checking connection to ${machineLabel}...`
             : `Connecting to ${machineLabel}...`;
       return (
@@ -188,8 +162,8 @@ function RemoteDirectorySelector({
       ? `Could not connect to ${machineLabel}`
       : `${machineLabel} is not connected`;
     const detail = hasIssue
-      ? `${issueMessage} Click Retry below, or open Settings → Machines to press Connect or check the SSH configuration.`
-      : `Connect ${machineLabel} before browsing remote directories. Click Connect below, or press Connect in Settings → Machines.`;
+      ? `${issueMessage} Click Retry below, or open Settings → Machines to check the SSH configuration.`
+      : `Connect ${machineLabel} before browsing remote directories.`;
 
     return (
       <div className="flex flex-col gap-3 rounded-md border border-foreground-warning/30 bg-background-warning p-3 text-sm">
@@ -238,9 +212,7 @@ function RemoteDirectorySelector({
               key={readyGeneration}
               strategy="ssh"
               connectionId={connectionId}
-              // Remounts start where the user left off, not at the initial
-              // folder: selectedPath tracks every navigation/selection.
-              initialPath={selectedPath}
+              initialPath={pickerInitialPath}
               homePath={homeQuery.data ?? ''}
               homePending={homeQuery.isPending}
               homeError={homeQuery.error}
@@ -274,15 +246,6 @@ function RemoteDirectorySelector({
         </ConfirmButton>
       </Dialog.Footer>
     </>
-  );
-}
-
-function isIdle(availability: HostAvailabilityState | undefined): boolean {
-  return (
-    availability?.kind === 'suspended' ||
-    (availability?.kind === 'unavailable' &&
-      availability.recovery === 'eligible' &&
-      !availability.issue)
   );
 }
 

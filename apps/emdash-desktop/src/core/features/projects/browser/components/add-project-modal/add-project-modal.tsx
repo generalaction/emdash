@@ -1,8 +1,9 @@
+import { hostRef } from '@emdash/core/primitives/host/api';
 import { Dialog, Input, ModalLayout, SelectableCard, toast } from '@emdash/ui/react/primitives';
 import { useQuery } from '@tanstack/react-query';
 import { DownloadIcon, FolderOpenIcon, PlusIcon } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
 import { deriveConnectionMachineStatusKind } from '@core/features/machines/api/browser/machine-status-kind';
 import { getMachinesStore } from '@core/features/machines/contributions/app-stores';
@@ -27,12 +28,14 @@ import { useNavigate } from '@core/primitives/navigation/browser/navigation-hook
 import { basenameFromAnyPath } from '@core/primitives/path-name/api';
 import { createRequiredProviderAccountSelectState } from '@core/primitives/provider-accounts/api/account-select-state';
 import type { SshConfig } from '@core/primitives/ssh/api';
+import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
+import { hostsContract, type HostAvailabilityState } from '@core/services/hosts/api';
+import { getHostAvailabilityRemote } from '@core/services/hosts/api/client';
 import { ClonePanel, CreateRepositoryPanel, PickExistingPanel } from './content';
 import { LocationSelector } from './location-selector';
 import { extractRepoName, useCloneMode, useCreateRepositoryMode, usePickMode } from './modes';
 import { UntrustedRepositoryNotice } from './untrusted-repository-notice';
 import { useProjectName } from './use-project-name';
-import { useRemoteHostAvailability } from './use-remote-host-availability';
 
 export type Strategy = 'local' | 'ssh';
 
@@ -67,14 +70,16 @@ export const AddProjectModal = observer(function AddProjectModal({
   );
   const selectedConnectionId =
     strategy === 'ssh' ? (connectionId ?? availableConnectionIds[0]) : connectionId;
-  const selectedMachineName = selectedConnectionId
-    ? availableConnections.find((connection) => connection.id === selectedConnectionId)?.name
-    : undefined;
-  const remoteHostAvailability = useRemoteHostAvailability(
-    strategy === 'ssh' ? selectedConnectionId : undefined
-  );
+  const [observedAvailability, setObservedAvailability] = useState<{
+    connectionId: string;
+    state: HostAvailabilityState | undefined;
+  } | null>(null);
   const remoteHostState =
-    remoteHostAvailability.status === 'live' ? remoteHostAvailability.value : undefined;
+    strategy === 'ssh' &&
+    selectedConnectionId &&
+    observedAvailability?.connectionId === selectedConnectionId
+      ? observedAvailability.state
+      : undefined;
   const isRemoteHostReady = strategy === 'local' || remoteHostState?.kind === 'ready';
   const remoteHostGeneration =
     remoteHostState?.kind === 'ready' ? remoteHostState.generation : null;
@@ -342,16 +347,6 @@ export const AddProjectModal = observer(function AddProjectModal({
     }
   };
 
-  const openSelectedMachineSettings = () => {
-    modal.dismiss();
-    navigate(
-      settingsViewDef({
-        tab: 'connections',
-        ...(selectedConnectionId ? { detail: [selectedConnectionId] } : {}),
-      })
-    );
-  };
-
   return (
     <ModalLayout
       header={
@@ -427,14 +422,21 @@ export const AddProjectModal = observer(function AddProjectModal({
               onSelect={setMode}
             />
           </div>
+          {strategy === 'ssh' && selectedConnectionId && (
+            <RemoteHostAvailabilityWatcher
+              key={selectedConnectionId}
+              connectionId={selectedConnectionId}
+              onStateChange={(state) =>
+                setObservedAvailability({ connectionId: selectedConnectionId, state })
+              }
+            />
+          )}
           {mode === 'pick' && (
             <PickExistingPanel
               strategy={strategy}
               connectionId={selectedConnectionId}
-              machineName={selectedMachineName}
               state={pickState}
               getProjectsClient={getProjectsClient}
-              onOpenMachineSettings={openSelectedMachineSettings}
               inspectionError={pickPathInspectionError?.message}
               untrustedRepositoryNotice={renderUntrustedRepositoryNotice()}
               showInitializeGitPrompt={requiresGitInitialization}
@@ -444,10 +446,8 @@ export const AddProjectModal = observer(function AddProjectModal({
             <CreateRepositoryPanel
               strategy={strategy}
               connectionId={selectedConnectionId}
-              machineName={selectedMachineName}
               state={createRepositoryState}
               getProjectsClient={getProjectsClient}
-              onOpenMachineSettings={openSelectedMachineSettings}
               accounts={repositoryAccountSelect.accounts}
               selectedAccount={repositoryAccountSelect.selectedAccount}
               defaultAccount={defaultRepositoryAccountSelect.selectedAccount}
@@ -471,19 +471,17 @@ export const AddProjectModal = observer(function AddProjectModal({
             <ClonePanel
               strategy={strategy}
               connectionId={selectedConnectionId}
-              machineName={selectedMachineName}
               state={cloneState}
               getProjectsClient={getProjectsClient}
-              onOpenMachineSettings={openSelectedMachineSettings}
               ensureDefaultRoot={
                 defaultRepositoriesRootQuery.data !== undefined &&
                 cloneState.path === defaultRepositoriesRootQuery.data
               }
             />
           )}
-          {strategy === 'ssh' && selectedConnectionId && !isRemoteHostReady && (
+          {strategy === 'ssh' && selectedConnectionId && remoteHostState && !isRemoteHostReady && (
             <p role="status" className="text-xs text-foreground-muted">
-              {remoteHostState?.kind === 'preparing'
+              {remoteHostState.kind === 'preparing'
                 ? 'Connecting to the machine. Click Choose to see progress.'
                 : 'Click Choose in the directory field to connect the machine before creating the project.'}
             </p>
@@ -498,6 +496,30 @@ export const addProjectModal = defineModal<void>()({
   id: 'addProjectModal',
   component: AddProjectModal,
 });
+
+function RemoteHostAvailabilityWatcher({
+  connectionId,
+  onStateChange,
+}: {
+  connectionId: string;
+  onStateChange: (state: HostAvailabilityState | undefined) => void;
+}) {
+  const availability = useRemoteModelState(
+    hostsContract.availability,
+    getHostAvailabilityRemote,
+    { host: hostRef('remote', connectionId) },
+    'state'
+  );
+  const state = availability.status === 'live' ? availability.value : undefined;
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+
+  useEffect(() => {
+    onStateChangeRef.current(state);
+  }, [state]);
+
+  return null;
+}
 
 function ModeCard({
   mode,

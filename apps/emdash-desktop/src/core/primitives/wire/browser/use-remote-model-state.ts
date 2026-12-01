@@ -7,7 +7,7 @@ import {
   type LiveStateData,
 } from '@emdash/wire/rpc';
 import { observe, type RemoteModel, type Snapshot, type StateStatus } from '@emdash/wire/state';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 type StateName<Group extends LiveModelDef> = Extract<keyof LiveModelStates<Group>, string>;
 type StateValue<Group extends LiveModelDef, Name extends StateName<Group>> = LiveStateData<
@@ -43,47 +43,45 @@ export function useRemoteModelState<Group extends LiveModelDef, Name extends Sta
   getRemoteRef.current = getRemote;
   keyRef.current = key;
 
-  const enabled = options.enabled ?? true;
-  const contractId = contract.id;
-  const subscription = useMemo(
-    () => ({ contractId, enabled, keyId, stateName }),
-    [contractId, enabled, keyId, stateName]
+  const [state, setState] = useState<UseRemoteModelStateResult<StateValue<Group, Name>>>(() =>
+    loadingState(initialValueRef.current)
   );
-  const [observed, setObserved] = useState<{
-    subscription: typeof subscription;
-    state: UseRemoteModelStateResult<StateValue<Group, Name>>;
-  }>();
+  const enabled = options.enabled ?? true;
 
   useEffect(() => {
-    if (!subscription.enabled) return;
+    if (!enabled) {
+      setState(loadingState(initialValueRef.current));
+      return;
+    }
 
-    const scope = createScope({
-      label: `remote-model-state:${subscription.contractId}.${subscription.stateName}`,
-    });
+    const scope = createScope({ label: `remote-model-state:${contract.id}.${String(stateName)}` });
     let disposed = false;
-    const memberKey = keyRef.current;
+    setState((current) => ({
+      ...current,
+      status: 'loading',
+      ready: false,
+      isLoading: true,
+      error: undefined,
+    }));
 
     void getRemoteRef
       .current()
       .then((remoteModel) => {
         if (disposed) return;
-        const member = remoteModel(memberKey);
-        const remoteState = member.states[subscription.stateName];
+        const member = remoteModel(keyRef.current);
+        const remoteState = member.states[stateName];
         observe(
           remoteState,
           (snapshot) => {
             if (disposed) return;
-            setObserved({
-              subscription,
-              state: {
-                value: snapshot.value as StateValue<Group, Name> | undefined,
-                snapshot: snapshot as Snapshot<StateValue<Group, Name> | undefined>,
-                status: snapshot.status,
-                ready: snapshot.status !== 'loading',
-                isLoading: snapshot.status === 'loading',
-                error: snapshot.error,
-                refresh: () => remoteState.refresh(),
-              },
+            setState({
+              value: snapshot.value as StateValue<Group, Name> | undefined,
+              snapshot: snapshot as Snapshot<StateValue<Group, Name> | undefined>,
+              status: snapshot.status,
+              ready: snapshot.status !== 'loading',
+              isLoading: snapshot.status === 'loading',
+              error: snapshot.error,
+              refresh: () => remoteState.refresh(),
             });
           },
           { scope }
@@ -91,17 +89,14 @@ export function useRemoteModelState<Group extends LiveModelDef, Name extends Sta
       })
       .catch((error: unknown) => {
         if (disposed) return;
-        setObserved({
-          subscription,
-          state: {
-            value: initialValueRef.current,
-            snapshot: undefined,
-            status: 'error',
-            ready: true,
-            isLoading: false,
-            error,
-            refresh: async () => {},
-          },
+        setState({
+          value: initialValueRef.current,
+          snapshot: undefined,
+          status: 'error',
+          ready: true,
+          isLoading: false,
+          error,
+          refresh: async () => {},
         });
       });
 
@@ -109,12 +104,9 @@ export function useRemoteModelState<Group extends LiveModelDef, Name extends Sta
       disposed = true;
       void scope.dispose();
     };
-  }, [subscription]);
+  }, [contract.id, enabled, keyId, stateName]);
 
-  // A render with a different key must never consume the previous member's snapshot.
-  return observed?.subscription === subscription
-    ? observed.state
-    : loadingState(initialValueRef.current);
+  return state;
 }
 
 function loadingState<T>(initialValue: T | undefined): UseRemoteModelStateResult<T> {

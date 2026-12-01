@@ -7,13 +7,11 @@ import { type ProjectDirectoryPickerClient } from './project-directory-picker';
 interface DirectoryFieldProps {
   strategy: Strategy;
   connectionId?: string;
-  machineName?: string;
   title: string;
   message: string;
   path?: string;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
   onPathChange: (path: string) => void;
-  onOpenMachineSettings?: () => void;
   placeholder?: string;
   ensureDefaultRoot?: boolean;
 }
@@ -21,11 +19,9 @@ interface DirectoryFieldProps {
 export function DirectoryField({
   strategy,
   connectionId,
-  machineName,
   title,
   message,
   onPathChange,
-  onOpenMachineSettings,
   path = '',
   getProjectsClient,
   placeholder = 'Select a directory',
@@ -39,11 +35,9 @@ export function DirectoryField({
       if (!connectionId) return;
       const outcome = await openDirectorySelectorModal({
         connectionId,
-        machineName,
         initialPath: path || undefined,
         ensureDefaultRoot,
         getProjectsClient,
-        onOpenMachineSettings,
       });
       if (outcome.success) onPathChange(outcome.data.path);
       return;
