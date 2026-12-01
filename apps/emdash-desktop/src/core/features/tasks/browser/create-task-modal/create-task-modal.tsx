@@ -16,6 +16,7 @@ import {
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useProjectGitContext } from '@core/features/tasks/api/browser/create-task-modal/use-project-git-context';
 import {
+  CHECKING_PUSH_REMOTE_REASON,
   MISSING_BRANCH_REASON,
   MISSING_PUSH_REMOTE_REASON,
 } from '@core/features/tasks/api/browser/create-task-modal/use-workspace-config';
@@ -133,14 +134,19 @@ export const CreateTaskModal = observer(function CreateTaskModal({
     : createAvailability.kind === 'disabled'
       ? (projectAvailabilityUi.getLiveActionDisabledReason(selectedProjectId) ??
         projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : state.workspaceConfig.missingBranch
-        ? MISSING_BRANCH_REASON
-        : state.workspaceConfig.missingPushRemote
-          ? MISSING_PUSH_REMOTE_REASON
-          : undefined;
+      : state.workspaceConfig.pushRemotePending
+        ? CHECKING_PUSH_REMOTE_REASON
+        : state.workspaceConfig.missingBranch
+          ? MISSING_BRANCH_REASON
+          : state.workspaceConfig.missingPushRemote
+            ? MISSING_PUSH_REMOTE_REASON
+            : undefined;
   // A disabled button shows no tooltip, so this reason is also rendered in the footer.
   const visibleBlockedReason =
-    createDisabledReason === MISSING_PUSH_REMOTE_REASON ? createDisabledReason : undefined;
+    createDisabledReason === MISSING_PUSH_REMOTE_REASON ||
+    createDisabledReason === CHECKING_PUSH_REMOTE_REASON
+      ? createDisabledReason
+      : undefined;
 
   return (
     <>
