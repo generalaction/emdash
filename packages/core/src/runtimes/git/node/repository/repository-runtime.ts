@@ -45,6 +45,8 @@ export class GitRepositoryRuntime {
           addRemote: (context) => this.run(context.key, (resource) => resource.addRemote(context)),
           removeRemote: (context) =>
             this.run(context.key, (resource) => resource.removeRemote(context)),
+          deletePrRef: (context) =>
+            this.run(context.key, (resource) => resource.deletePrRef(context)),
         },
       }
     );

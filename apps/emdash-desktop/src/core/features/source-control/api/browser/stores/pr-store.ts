@@ -106,6 +106,22 @@ export class PrStore {
         { equals: comparer.structural }
       )
     );
+    this._scope.add(
+      reaction(
+        () => this.pullRequests.map((pr) => ({ pr, status: pr.status })),
+        (current, previous) => {
+          const cleanup = new Map<string, PullRequest>();
+          for (const { pr, status } of current) {
+            if (status === 'merged' || status === 'closed') cleanup.set(pr.url, pr);
+          }
+          for (const { pr } of previous ?? []) {
+            if (!current.some((entry) => entry.pr.url === pr.url)) cleanup.set(pr.url, pr);
+          }
+          for (const pr of cleanup.values()) void this._deletePrRef(pr);
+        },
+        { fireImmediately: true, equals: comparer.structural }
+      )
+    );
   }
 
   bindDetails(interest: () => { visible: boolean; comments: boolean }): void {
@@ -443,6 +459,12 @@ export class PrStore {
       if (this._prFilesFallbacks.size <= MAX_FALLBACK_RECORDS) break;
       this._prFilesFallbacks.delete(oldest);
     }
+  }
+
+  private async _deletePrRef(pr: PullRequest): Promise<void> {
+    const prNumber = getPrNumber(pr);
+    if (prNumber === null || prNumber <= 0) return;
+    await this.gitRepositoryStore.deletePrRef(prNumber).catch(() => undefined);
   }
 }
 

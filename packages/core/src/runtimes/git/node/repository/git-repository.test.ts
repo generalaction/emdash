@@ -3,12 +3,13 @@ import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { hostPath } from '#runtimes/git/node/testing/paths';
 import { createBoundExec } from '#services/exec/api';
 import { GitRepository } from './git-repository';
+import { deleteHiddenPrRef } from './ops/hidden-pr-ref';
 
 const execFileAsync = promisify(execFile);
 
@@ -62,6 +63,41 @@ async function makeRepository() {
 }
 
 describe('GitRepository', () => {
+  it.each([
+    'refs/heads/main',
+    'refs/emdash/pr/0/head',
+    'refs/emdash/pr/-1/head',
+    'refs/emdash/pr/1/head/extra',
+    'refs/emdash/pr/1/other',
+  ])('rejects unsafe hidden PR ref %s', async (ref) => {
+    const run = vi.fn();
+    const exec = { exec: run } as never;
+    await expect(deleteHiddenPrRef(exec, ref)).rejects.toThrow('Invalid hidden PR ref');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('deletes a missing hidden PR ref idempotently', async () => {
+    const run = vi.fn().mockResolvedValue({ stdout: '', stderr: '' });
+    const exec = { exec: run } as never;
+    await expect(deleteHiddenPrRef(exec, 'refs/emdash/pr/42/head')).resolves.toBeUndefined();
+    expect(run).toHaveBeenCalledWith(['update-ref', '-d', 'refs/emdash/pr/42/head']);
+  });
+
+  it('deletes a hidden PR ref from a real repository', async () => {
+    const { repo, repository, cleanup } = await makeRepository();
+    try {
+      const head = (await git(repo, ['rev-parse', 'HEAD'])).trim();
+      await git(repo, ['update-ref', 'refs/emdash/pr/42/head', head]);
+      await expect(repository.deletePrRef(42)).resolves.toMatchObject({ success: true });
+      await expect(
+        git(repo, ['rev-parse', '--verify', 'refs/emdash/pr/42/head'])
+      ).rejects.toThrow();
+      await expect(repository.deletePrRef(42)).resolves.toMatchObject({ success: true });
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each([
     { name: 'GitHub default', sourceRef: undefined, remoteRef: 'refs/pull/42/head', isFork: false },
     {

@@ -86,6 +86,7 @@ function harness() {
       return refs.branches;
     },
     fetchRemote: vi.fn().mockResolvedValue({ success: true, data: undefined }),
+    deletePrRef: vi.fn().mockResolvedValue(undefined),
   };
   const checkout = observable({ headOid: 'checkout-head', branchName: 'task' });
   const store = new PrStore(
@@ -115,6 +116,22 @@ function harness() {
 }
 
 describe('PrStore scoped detail interest', () => {
+  it('deletes hidden refs when an associated PR is closed or removed', async () => {
+    const h = harness();
+    const closed = { ...h.pr, status: 'closed' } as PullRequest;
+    h.association.updateAssociatedPr(closed);
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+    h.gitRepository.deletePrRef.mockClear();
+    h.association.setAssociation([], { kind: 'unknown' });
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+  });
+
+  it('deletes hidden refs when an associated PR is merged', async () => {
+    const h = harness();
+    h.association.updateAssociatedPr({ ...h.pr, status: 'merged' } as PullRequest);
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+  });
+
   it('observes pushed snapshots through MobX and releases when hidden or disposed', async () => {
     const h = harness();
     h.bind();
