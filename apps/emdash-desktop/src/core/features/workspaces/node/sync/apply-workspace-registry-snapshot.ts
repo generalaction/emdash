@@ -1,10 +1,10 @@
 import type { WorkspaceRecords } from '@emdash/core/runtimes/workspace-registry/api';
 import { isDeepEqual } from '@emdash/shared';
-import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
+import { getTableColumns, inArray, sql } from 'drizzle-orm';
 import {
   createWorkspaceRegistry,
   isAnnotatedWorkspace,
-  liveWorkspaces,
+  liveWorkspacesOnHost,
   workspaceObservationFromRecord,
   workspaceRegistryTable as workspaces,
   type WorkspaceHostIdentity,
@@ -231,8 +231,8 @@ const storedObservedJsonMask = sql<number>`(${sql.join(
 /** True when refreshing `existing` with `observation` would persist nothing new. */
 function observationUnchanged(existing: HostRow, observation: WorkspaceObservation): boolean {
   return Object.entries(observation).every(([key, value]) => {
-    // `observedAt` is stamped with the desktop clock on writes; once a row has
-    // been observed, wall-clock advance alone must not trigger a rewrite.
+    // `hostObservedAt` detects new scans. Desktop wall-clock advance alone must
+    // not trigger a rewrite of an already-observed row.
     if (key === 'observedAt') return existing.observedAt !== null;
     const stored = existing[key as keyof WorkspaceRow];
     if (!isDeepEqual(stored, value)) return false;
@@ -247,14 +247,10 @@ function observationUnchanged(existing: HostRow, observation: WorkspaceObservati
 }
 
 function loadLiveHostRows(tx: DrizzleTx, host: WorkspaceHostIdentity): HostRow[] {
-  const hostIdentity =
-    host.sshConnectionId === null
-      ? isNull(workspaces.sshConnectionId)
-      : eq(workspaces.sshConnectionId, host.sshConnectionId);
   return tx
     .select({ ...getTableColumns(workspaces), storedObservedJson: storedObservedJsonMask })
     .from(workspaces)
-    .where(and(liveWorkspaces(), eq(workspaces.location, host.location), hostIdentity))
+    .where(liveWorkspacesOnHost(host))
     .all();
 }
 

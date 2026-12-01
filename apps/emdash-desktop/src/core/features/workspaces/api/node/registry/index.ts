@@ -2,6 +2,7 @@ export {
   createWorkspaceRegistry,
   isAnnotatedWorkspace,
   liveWorkspaces,
+  liveWorkspacesOnHost,
   WorkspaceRegistry,
   workspaceObservationFromRecord,
   workspaceRegistryTable,

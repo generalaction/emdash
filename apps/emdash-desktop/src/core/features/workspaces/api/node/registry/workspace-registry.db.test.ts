@@ -231,6 +231,7 @@ describe('WorkspaceRegistry', () => {
     expect(() =>
       registry.refresh('remote-ws', { location: 'local', sshConnectionId: null })
     ).toThrow('collision');
+    expect(() => registry.refresh('remote-ws', { location: 'local' })).toThrow('collision');
     expect(registry.getLive('remote-ws')).toMatchObject({
       location: 'remote',
       sshConnectionId: 'ssh-1',

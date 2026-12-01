@@ -81,6 +81,14 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       .run(taskId, projectId, `task-${taskId}`, workspaceId);
   }
 
+  function seedSshHost(id: string) {
+    fixture.sqlite
+      .prepare(`INSERT INTO ssh_connections (id, name, host, username, auth_type)
+                VALUES (?, ?, ?, 'dev', 'agent')`)
+      .run(id, id, `${id}.example`);
+    return { location: 'remote', sshConnectionId: id } as const;
+  }
+
   it('adopts unknown host records with observations populated (wiped-client reconvergence)', async () => {
     const result = await applyWorkspaceRegistrySnapshot({
       db: fixture.db,
@@ -229,7 +237,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       .map(([sql]) => sql)
       .filter((sql) => /^select /i.test(sql));
     // Only loadLiveHostRows + loadUnknownRecords (no per-row getLive/findLiveByPath or annotations).
-    expect(adoptSelects.length).toBeLessThanOrEqual(2);
+    expect(adoptSelects.length).toBe(2);
     expect(
       adoptSelects.some((sql) => /from ["`]?tasks["`]?|from ["`]?projects["`]?/i.test(sql))
     ).toBe(false);
@@ -298,6 +306,63 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     record.path = 'c:\\REPO';
     expect(await applyWorkspaceRegistrySnapshot(input)).toMatchObject({ refreshed: 0 });
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace')?.path).toBe('C:\\Repo');
+  });
+
+  it('stamps an unchanged remote workspace again only when the host observes it again', async () => {
+    const host = seedSshHost('ssh-1');
+    const desktopNow = Date.parse('2026-06-01T12:00:00.000Z');
+    const record = hostRecord({ id: 'repo', lastObservedAt: desktopNow - 7_200_000 });
+    const input = { db: fixture.db, host, records: { repo: record } };
+    const registry = createWorkspaceRegistry(fixture.db);
+
+    await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow });
+    expect(registry.getLive('repo')?.observedAt).toBe(desktopNow);
+    record.lastObservedAt += 60_000;
+
+    expect(
+      await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow + 60_000 })
+    ).toMatchObject({ refreshed: 1 });
+    expect(
+      await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow + 120_000 })
+    ).toMatchObject({ refreshed: 0 });
+    expect(registry.getLive('repo')?.observedAt).toBe(desktopNow + 60_000);
+  });
+
+  it('replaces a legacy host-clock stamp on the first unchanged delivery after upgrade', async () => {
+    const desktopNow = Date.parse('2026-06-01T12:00:00.000Z');
+    const hostStamp = desktopNow + 7_200_000;
+    const record = hostRecord({ id: 'legacy', lastObservedAt: hostStamp });
+    const input = { db: fixture.db, host: seedSshHost('ssh-1'), records: { legacy: record } };
+    await applyWorkspaceRegistrySnapshot({ ...input, observedAt: hostStamp });
+    fixture.sqlite
+      .prepare(`UPDATE workspaces SET host_observed_at = NULL WHERE id = 'legacy'`)
+      .run();
+
+    expect(
+      await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow })
+    ).toMatchObject({ refreshed: 1 });
+    expect(createWorkspaceRegistry(fixture.db).getLive('legacy')?.observedAt).toBe(desktopNow);
+  });
+
+  it('replays a remote snapshot without writes after a desktop retrack', async () => {
+    const host = seedSshHost('ssh-1');
+    const registry = createWorkspaceRegistry(fixture.db);
+    const record = hostRecord({ id: 'retracked' });
+    const observedAt = record.lastObservedAt + 7_200_000;
+    expect(registry.claim({ host: LOCAL_HOST, record })).toMatchObject({ success: true });
+    expect(registry.retrack({ host, record, observedAt }, LOCAL_HOST)).toMatchObject({
+      success: true,
+    });
+
+    expect(
+      await applyWorkspaceRegistrySnapshot({
+        db: fixture.db,
+        host,
+        records: { retracked: record },
+        observedAt: observedAt + 5_000,
+      })
+    ).toMatchObject({ refreshed: 0 });
+    expect(registry.getLive(record.id)?.observedAt).toBe(observedAt);
   });
 
   it('treats a stored v1 observedGit payload as not yet observed and rewrites it as v2', async () => {
@@ -708,18 +773,12 @@ describe('applyWorkspaceRegistrySnapshot', () => {
 
   it('scopes the sweep to the snapshot host; other hosts are untouched', async () => {
     const registry = createWorkspaceRegistry(fixture.db);
-    fixture.sqlite
-      .prepare(
-        `INSERT INTO ssh_connections (id, name, host, port, username, auth_type)
-         VALUES ('ssh-1', 'box', 'box.example', 22, 'dev', 'agent')`
-      )
-      .run();
+    const otherRemote = seedSshHost('ssh-2');
     registry.adopt({
       id: 'wt-remote',
       type: 'project-ssh',
       kind: 'worktree',
-      location: 'remote',
-      sshConnectionId: 'ssh-1',
+      ...seedSshHost('ssh-1'),
       path: '/remote/worktree',
       observedStatus: 'present',
     });
@@ -727,17 +786,46 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     const result = await applyWorkspaceRegistrySnapshot({
       db: fixture.db,
       host: LOCAL_HOST,
-      records: {},
+      records: { local: hostRecord({ id: 'local', path: '/remote/worktree' }) },
     });
 
     expect(result).toEqual({
-      adopted: 0,
+      adopted: 1,
       refreshed: 0,
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 0,
     });
     expect(registry.getLive('wt-remote')).toMatchObject({ observedStatus: 'present' });
+
+    expect(
+      await applyWorkspaceRegistrySnapshot({
+        db: fixture.db,
+        host: otherRemote,
+        records: { remote: hostRecord({ id: 'remote', path: '/remote/worktree' }) },
+      })
+    ).toMatchObject({ adopted: 1, untracked: 0 });
+    expect(registry.getLive('local')).toMatchObject({ path: '/remote/worktree' });
+    expect(registry.getLive('wt-remote')).toMatchObject({ path: '/remote/worktree' });
+  });
+
+  it('skips a delivered untracked id and lets a new record take its path after it is gone', async () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    const old = hostRecord({ id: 'old', path: '/worktrees/reused' });
+    const input = { db: fixture.db, host: LOCAL_HOST };
+    await applyWorkspaceRegistrySnapshot({ ...input, records: { old } });
+    registry.untrack(['old'], '2026-01-06T00:00:00.000Z');
+
+    expect(await applyWorkspaceRegistrySnapshot({ ...input, records: { old } })).toMatchObject({
+      adopted: 0,
+      refreshed: 0,
+    });
+    const replacement = hostRecord({ id: 'replacement', path: old.path });
+    expect(
+      await applyWorkspaceRegistrySnapshot({ ...input, records: { replacement } })
+    ).toMatchObject({ adopted: 1 });
+    expect(registry.getLive('old')).toBeUndefined();
+    expect(registry.getLive('replacement')?.path).toBe(old.path);
   });
 
   it('rejects an id/path collision before adopting, refreshing, or sweeping anything', async () => {
@@ -822,6 +910,29 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     expect(registry.getLive('host-id')).toBeUndefined();
   });
 
+  it('checks legacy local path owners even if they carry an SSH connection id', async () => {
+    const { sshConnectionId } = seedSshHost('ssh-1');
+    fixture.db
+      .insert(workspaceRegistryTable)
+      .values({
+        id: 'legacy',
+        type: 'local',
+        location: 'local',
+        sshConnectionId,
+        path: '/repo/../repo',
+      })
+      .run();
+
+    await expect(
+      applyWorkspaceRegistrySnapshot({
+        db: fixture.db,
+        host: LOCAL_HOST,
+        records: { incoming: hostRecord({ id: 'incoming', path: '/repo' }) },
+      })
+    ).rejects.toMatchObject({ name: 'WorkspaceIdentityConflictError', conflictingId: 'legacy' });
+    expect(createWorkspaceRegistry(fixture.db).getLive('incoming')).toBeUndefined();
+  });
+
   it('rejects duplicate Host path ownership even when neither id exists locally', async () => {
     await expect(
       applyWorkspaceRegistrySnapshot({
@@ -866,5 +977,24 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     ).resolves.toMatchObject({ refreshed: 2 });
     expect(registry.getLive('first')).toMatchObject({ path: '/second' });
     expect(registry.getLive('second')).toMatchObject({ path: '/first' });
+  });
+
+  it('releases a moved path before an earlier record takes it', async () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    const existing = hostRecord({ id: 'existing', path: '/before' });
+    const input = { db: fixture.db, host: LOCAL_HOST };
+    await applyWorkspaceRegistrySnapshot({ ...input, records: { existing } });
+
+    expect(
+      await applyWorkspaceRegistrySnapshot({
+        ...input,
+        records: {
+          incoming: hostRecord({ id: 'incoming', path: '/before' }),
+          existing: { ...existing, path: '/after' },
+        },
+      })
+    ).toMatchObject({ adopted: 1, refreshed: 1 });
+    expect(registry.getLive('existing')?.path).toBe('/after');
+    expect(registry.getLive('incoming')?.path).toBe('/before');
   });
 });

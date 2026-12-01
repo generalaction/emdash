@@ -40,6 +40,7 @@ export type WorkspaceObservation = Readonly<{
   runtimeOverlay?: WorkspaceRow['runtimeOverlay'];
   lastActivatedAt?: number | null;
   observedAt?: number | null;
+  hostObservedAt?: number | null;
 }>;
 
 export type WorkspaceClaimInput = Readonly<{
@@ -122,15 +123,11 @@ export class WorkspaceRegistry {
     tx?: DrizzleTx,
     excludingId?: string
   ): WorkspaceRow | undefined {
-    const hostIdentity =
-      sshConnectionId === null
-        ? isNull(workspaces.sshConnectionId)
-        : eq(workspaces.sshConnectionId, sshConnectionId);
     const key = workspacePathIdentityKey(path);
     return this.source(tx)
       .select()
       .from(workspaces)
-      .where(and(eq(workspaces.location, location), hostIdentity, liveWorkspaces()))
+      .where(liveWorkspacesOnHost({ location, sshConnectionId }))
       .all()
       .filter(
         (row) =>
@@ -284,6 +281,7 @@ export class WorkspaceRegistry {
     options?: WorkspaceWriteOptions
   ): number {
     const { path, ...observed } = observation;
+    if (observed.location === 'local') observed.sshConnectionId = null;
     let persistedPath = path;
     const hostChanging = observed.location !== undefined || observed.sshConnectionId !== undefined;
     if (!options?.pathChecked && ((path !== undefined && path !== null) || hostChanging)) {
@@ -296,7 +294,7 @@ export class WorkspaceRegistry {
               : path
             : current.path;
         if (path !== undefined) persistedPath = nextPath;
-        const location = observed.location ?? current.location;
+        const location = observed.location !== undefined ? observed.location : current.location;
         const sshConnectionId =
           observed.sshConnectionId !== undefined
             ? observed.sshConnectionId
@@ -501,6 +499,7 @@ export function workspaceObservationFromRecord(
     runtimeOverlay: record.runtime === null ? null : { version: '1', ...record.runtime },
     lastActivatedAt: record.lastActivatedAt,
     observedAt,
+    hostObservedAt: record.lastObservedAt,
     location: host.location,
     sshConnectionId: host.sshConnectionId,
   };
@@ -522,6 +521,19 @@ export function createWorkspaceRegistry(
 
 export function liveWorkspaces(): SQL {
   return isNull(workspaces.untrackedAt);
+}
+
+export function liveWorkspacesOnHost(host: WorkspaceHostIdentity): SQL | undefined {
+  return and(
+    liveWorkspaces(),
+    eq(workspaces.location, host.location),
+    // Local paths are unique regardless of any legacy SSH connection id on the row.
+    host.location === 'local'
+      ? undefined
+      : host.sshConnectionId === null
+        ? isNull(workspaces.sshConnectionId)
+        : eq(workspaces.sshConnectionId, host.sshConnectionId)
+  );
 }
 
 export function isAnnotatedWorkspace(row: {
