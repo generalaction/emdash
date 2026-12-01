@@ -84,7 +84,66 @@ describe('measureGrowth on a coarse CPU clock', () => {
     }
   );
 
+  // The bound the redaction guards use with a factor of 4: linear reads about 4, quadratic 16.
+  it(
+    'still reports quadratic work above the redaction bound',
+    { timeout: GROWTH_TEST_TIMEOUT_MS },
+    async () => {
+      useCoarseClock();
+      vi.resetModules();
+      const fresh = await import('./measure-growth');
+      expect(fresh.cpuClockTickMs()).toBeGreaterThan(10);
+      const growth = fresh.measureGrowth(quadratic, {
+        size: 1_000,
+        factor: 4,
+        samples: 3,
+        minSampleMs: 1,
+      });
+      expect(growth.ratio, JSON.stringify(growth)).toBeGreaterThan(9);
+      expect(growth.smallMs).toBeGreaterThanOrEqual(4 * fresh.cpuClockTickMs());
+      expect(growth.largeMs).toBeGreaterThanOrEqual(4 * fresh.cpuClockTickMs());
+      expect(sink).toBeGreaterThan(0);
+    }
+  );
+
   it('reports a positive tick on this platform', () => {
     expect(cpuClockTickMs()).toBeGreaterThan(0);
   });
+});
+
+describe('measureGrowth with few repetitions', () => {
+  const spin = (ms: number) => {
+    const end = performance.now() + ms;
+    while (performance.now() < end) sink += 1;
+  };
+
+  // A call that is a third of a sample calibrates to a few repetitions, fewer than
+  // 2 * factor: the larger input used to round down to a single timed call.
+  it(
+    'times the larger input as at least two calls, each sample as long as the smaller',
+    { timeout: GROWTH_TEST_TIMEOUT_MS },
+    () => {
+      const factor = 4;
+      const sampleMs = Math.max(6, 4 * cpuClockTickMs());
+      const callMs = sampleMs / 3;
+      const sizes: number[] = [];
+      const growth = measureGrowth(
+        (size) => {
+          sizes.push(size);
+          spin((callMs * size) / 100);
+        },
+        { size: 100, factor, samples: 3, minSampleMs: sampleMs }
+      );
+      expect(growth.repetitions, JSON.stringify(growth)).toBeLessThan(2 * factor);
+      expect(growth.largeRepetitions, JSON.stringify(growth)).toBeGreaterThanOrEqual(2);
+      expect(growth.smallMs).toBeGreaterThanOrEqual(sampleMs);
+      expect(growth.largeMs).toBeGreaterThanOrEqual(sampleMs);
+      // Linear work: about the factor, not the 3x to 10x one slow call could add.
+      expect(growth.ratio, JSON.stringify(growth)).toBeGreaterThan(factor * 0.7);
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(factor * 1.5);
+      // Every timed sample of the larger input made at least two calls.
+      const largeCalls = sizes.filter((size) => size === 100 * factor).length;
+      expect(largeCalls).toBeGreaterThanOrEqual(1 + 2 * 3);
+    }
+  );
 });

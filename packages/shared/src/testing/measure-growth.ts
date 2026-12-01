@@ -19,8 +19,8 @@ export type GrowthOptions = {
   /** Timed samples per size; the fastest is kept. Defaults to 5. */
   samples?: number;
   /**
-   * Repeat the call until one sample of the small size takes at least this long. Raised to
-   * four ticks of the CPU clock when the clock is coarser than that.
+   * Repeat the call until one sample of each size takes at least this long. Raised to four
+   * ticks of the CPU clock when the clock is coarser than that.
    */
   minSampleMs?: number;
 };
@@ -32,6 +32,8 @@ export type Growth = {
   largeMs: number;
   /** How many times the call was repeated per sample of the smaller size. */
   repetitions: number;
+  /** How many times the call was repeated per sample of the larger size. */
+  largeRepetitions: number;
 };
 
 /**
@@ -42,15 +44,19 @@ export type Growth = {
  * Times are CPU times (see {@link measureCpuMs}) and are never compared to a fixed bound, so
  * a slow or busy runner shifts both measurements together.
  *
- * A sample repeats the call until it lasts `minSampleMs`, or four ticks of the CPU clock if
- * that is longer (see {@link cpuClockTickMs}): the CPU clock reads in whole ticks, so a
- * sample must span several of them for one tick to be a small error. The larger input is
- * repeated `factor` times less often, so both samples take about as long.
+ * Both samples repeat the call until they last `minSampleMs`, or four ticks of the CPU clock
+ * if that is longer (see {@link cpuClockTickMs}): the CPU clock reads in whole ticks, so a
+ * sample must span several of them for one tick to be a small error. The larger input starts
+ * at `factor` times fewer calls, so both samples take about as long, but never fewer than two
+ * calls, and it is lengthened on its own if its sample is too short: one slow call must not
+ * decide the ratio.
  */
 export function measureGrowth(run: (size: number) => unknown, options: GrowthOptions): Growth {
   const factor = options.factor ?? 8;
   const samples = options.samples ?? 5;
   const minSampleMs = Math.max(options.minSampleMs ?? 20, TICKS_PER_SAMPLE * cpuClockTickMs());
+  // Aim above the minimum, so a sample that reads a little low still passes it.
+  const targetMs = minSampleMs * HEADROOM;
   const large = options.size * factor;
   const timeRuns = (size: number, repetitions: number) =>
     measureCpuMs(() => {
@@ -69,12 +75,12 @@ export function measureGrowth(run: (size: number) => unknown, options: GrowthOpt
     const start = performance.now();
     for (let index = 0; index < repetitions; index += 1) run(options.size);
     const wallMs = performance.now() - start;
-    if (wallMs >= minSampleMs || repetitions >= MAX_REPETITIONS) break;
-    repetitions = Math.min(MAX_REPETITIONS, repetitions * scaleFor(minSampleMs, wallMs));
+    if (wallMs >= targetMs || repetitions >= MAX_REPETITIONS) break;
+    repetitions = scaleRepetitions(repetitions, targetMs, wallMs);
   }
+  let largeRepetitions = Math.max(MIN_LARGE_REPETITIONS, Math.ceil(repetitions / factor));
 
   for (;;) {
-    const largeRepetitions = Math.max(1, Math.floor(repetitions / factor));
     // Alternate the two sizes so that load from other processes, which comes and goes,
     // affects both measurements alike instead of only the later one.
     let smallMs = Number.POSITIVE_INFINITY;
@@ -84,12 +90,17 @@ export function measureGrowth(run: (size: number) => unknown, options: GrowthOpt
       largeMs = Math.min(largeMs, timeRuns(large, largeRepetitions));
     }
     // CPU time can fall far short of wall time when the process was preempted throughout
-    // calibration. Add repetitions until the samples are long enough.
-    if (smallMs >= minSampleMs / 2 || repetitions >= MAX_REPETITIONS) {
+    // calibration, and the larger input can cost less than `factor` times the smaller one.
+    // Add repetitions to whichever sample is too short. The CPU clock reads in whole ticks,
+    // so a sample under four of them can be off by a quarter or more.
+    const smallLong = smallMs >= minSampleMs || repetitions >= MAX_REPETITIONS;
+    const largeLong = largeMs >= minSampleMs || largeRepetitions >= MAX_REPETITIONS;
+    if (smallLong && largeLong) {
       const ratio = largeMs / largeRepetitions / (smallMs / repetitions);
-      return { ratio, smallMs, largeMs, repetitions };
+      return { ratio, smallMs, largeMs, repetitions, largeRepetitions };
     }
-    repetitions = Math.min(MAX_REPETITIONS, repetitions * scaleFor(minSampleMs, smallMs));
+    if (!smallLong) repetitions = scaleRepetitions(repetitions, targetMs, smallMs);
+    if (!largeLong) largeRepetitions = scaleRepetitions(largeRepetitions, targetMs, largeMs);
   }
 }
 
@@ -97,10 +108,15 @@ export function measureGrowth(run: (size: number) => unknown, options: GrowthOpt
 const MAX_REPETITIONS = 1 << 24;
 /** CPU clock ticks a sample must span, so that one tick of rounding is at most a quarter. */
 const TICKS_PER_SAMPLE = 4;
+/** Calls in a sample of the larger input, at least: one slow call must not decide it. */
+const MIN_LARGE_REPETITIONS = 2;
+/** How far above the minimum sample length to aim. */
+const HEADROOM = 1.15;
 
-/** How many times to multiply the repetitions to reach `targetMs`, within 2 to 16 times. */
-function scaleFor(targetMs: number, measuredMs: number): number {
-  return measuredMs > 0 ? Math.min(Math.max(Math.ceil(targetMs / measuredMs), 2), 16) : 16;
+/** `count` scaled to reach `targetMs`, by 1.25 to 16 times, so a count reached from 0 ms is bounded. */
+function scaleRepetitions(count: number, targetMs: number, measuredMs: number): number {
+  const scale = measuredMs > 0 ? Math.min(Math.max(targetMs / measuredMs, 1.25), 16) : 16;
+  return Math.min(MAX_REPETITIONS, Math.ceil(count * scale));
 }
 
 let cpuTickMs: number | undefined;

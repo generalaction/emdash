@@ -996,15 +996,18 @@ describe('redaction time on adversarial input', () => {
       };
       make(SMALL);
       make(SMALL * GROWTH);
-      for (const redact of [redactSecrets, redactPii]) {
-        const growth = measureGrowth((size) => redact(inputs.get(size) ?? make(size)), {
-          size: SMALL,
-          factor: GROWTH,
-          samples: SAMPLES,
-          minSampleMs: MIN_SAMPLE_MS,
-        });
-        expect(growth.ratio, `${redact.name}: ${JSON.stringify(growth)}`).toBeLessThan(MAX_RATIO);
-      }
+      // One measurement runs both redactors on each input, so a shape is calibrated and sampled
+      // once, not twice. A scan that turns quadratic in either shows in the sum: at 64,000
+      // characters it takes seconds, far more than the other's linear time.
+      const growth = measureGrowth(
+        (size) => {
+          const input = inputs.get(size) ?? make(size);
+          redactSecrets(input);
+          redactPii(input);
+        },
+        { size: SMALL, factor: GROWTH, samples: SAMPLES, minSampleMs: MIN_SAMPLE_MS }
+      );
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(MAX_RATIO);
     },
     // A regression fails on the ratio; the timeout only stops one that is far slower.
     60_000
