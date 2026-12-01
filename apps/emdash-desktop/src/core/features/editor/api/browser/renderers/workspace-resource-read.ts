@@ -21,6 +21,16 @@ const IMAGE_TYPES = new Map([
   ['webp', 'image/webp'],
 ]);
 
+export type WorkspaceTextResource =
+  | { kind: 'loaded'; content: string; totalSize: number }
+  | { kind: 'too-large'; totalSize: number }
+  | { kind: 'unavailable' };
+
+export type WorkspaceReadTextOptions = Readonly<{
+  maxBytes?: number;
+  signal?: AbortSignal;
+}>;
+
 /**
  * Reads files that document content refers to (a preview's stylesheets, scripts and images).
  * After symlinks are followed such a file must still be inside the workspace: its real path is
@@ -32,14 +42,17 @@ export function createWorkspaceResourceReader(
   workspacePath: string,
   sshConnectionId: string | undefined
 ) {
-  const realRefOf = async (nativePath: string) => {
+  const realRefOf = async (nativePath: string, signal?: AbortSignal) => {
+    if (signal?.aborted) return null;
     const ref = hostFileRefFromNativePath(nativePath, sshConnectionId);
-    const result = await (await getFilesClient()).fs.realPath({ uri: encodeResourceUri(ref) });
+    const result = await (
+      await getFilesClient()
+    ).fs.realPath({ uri: encodeResourceUri(ref) }, { signal });
     return result.success ? { ...ref, path: result.data.path } : null;
   };
   // A failed lookup is not kept, so a transient failure does not outlast the next read.
   let rootRef: ReturnType<typeof realRefOf> | undefined;
-  const realRoot = () => {
+  const realRoot = (signal?: AbortSignal) => {
     if (!rootRef) {
       const pending = realRefOf(workspacePath).catch(() => null);
       rootRef = pending;
@@ -47,10 +60,12 @@ export function createWorkspaceResourceReader(
         if (!root && rootRef === pending) rootRef = undefined;
       });
     }
-    return rootRef;
+    if (!signal) return rootRef;
+    return raceAbort(rootRef, signal);
   };
-  const containedRef = async (filePath: string) => {
-    const [root, target] = await Promise.all([realRoot(), realRefOf(filePath)]);
+  const containedRef = async (filePath: string, signal?: AbortSignal) => {
+    if (signal?.aborted) return null;
+    const [root, target] = await Promise.all([realRoot(signal), realRefOf(filePath, signal)]);
     return root && target && exactPaths.contains(root.path, target.path) ? target : null;
   };
   const orNull = async <T>(read: () => Promise<T | null>): Promise<T | null> => {
@@ -62,18 +77,47 @@ export function createWorkspaceResourceReader(
   };
 
   return {
-    readText: (filePath: string) =>
+    readText: (filePath: string, signal?: AbortSignal) =>
       orNull(async () => {
-        const ref = await containedRef(filePath);
-        if (!ref) return null;
-        const result = await (await getFilesClient()).fs.readText({ uri: encodeResourceUri(ref) });
+        const ref = await containedRef(filePath, signal);
+        if (!ref || signal?.aborted) return null;
+        const result = await (
+          await getFilesClient()
+        ).fs.readText({ uri: encodeResourceUri(ref) }, { signal });
         return result.success ? result.data.content : null;
       }),
-    readImage: (filePath: string) =>
+    readTextResource: async (
+      filePath: string,
+      options: WorkspaceReadTextOptions = {}
+    ): Promise<WorkspaceTextResource> => {
+      const { maxBytes, signal } = options;
+      try {
+        const ref = await containedRef(filePath, signal);
+        if (!ref || signal?.aborted) return { kind: 'unavailable' };
+        const result = await (
+          await getFilesClient()
+        ).fs.readText(
+          maxBytes === undefined
+            ? { uri: encodeResourceUri(ref) }
+            : { uri: encodeResourceUri(ref), options: { maxBytes } },
+          { signal }
+        );
+        if (signal?.aborted || !result.success || result.data.binary) {
+          return { kind: 'unavailable' };
+        }
+        if (result.data.truncated) {
+          return { kind: 'too-large', totalSize: result.data.totalSize };
+        }
+        return { kind: 'loaded', content: result.data.content, totalSize: result.data.totalSize };
+      } catch {
+        return { kind: 'unavailable' };
+      }
+    },
+    readImage: (filePath: string, signal?: AbortSignal) =>
       orNull(async () => {
-        const ref = await containedRef(filePath);
-        if (!ref) return null;
-        const result = await readImageFile(ref);
+        const ref = await containedRef(filePath, signal);
+        if (!ref || signal?.aborted) return null;
+        const result = await readImageFile(ref, { signal });
         if (!result.success || result.data.truncated) return null;
         const named = IMAGE_TYPES.get(filePath.split('.').pop()?.toLowerCase() ?? '');
         return result.data.mimeType === 'application/octet-stream' && named
@@ -81,4 +125,22 @@ export function createWorkspaceResourceReader(
           : result.data.dataUrl;
       }),
   };
+}
+
+function raceAbort<T>(promise: Promise<T | null>, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener('abort', onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(null);
+      }
+    );
+  });
 }

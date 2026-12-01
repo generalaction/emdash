@@ -1,3 +1,4 @@
+import { Alert } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 import { HTML_EXTS } from '@core/features/editor/api/browser/renderers/fileKind';
@@ -6,7 +7,7 @@ import { createWorkspaceResourceReader } from '@core/features/editor/api/browser
 import type { FileTabResource } from '@core/features/editor/api/browser/task-editor/stores/file-tab-resource';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import { pointAtPreviewSource } from './preview-source-url';
+import { previewSourceUrl } from './preview-source-url';
 
 interface HtmlRendererProps {
   tab: FileTabResource;
@@ -17,7 +18,16 @@ interface HtmlContentRendererProps {
   rawContent: string;
 }
 
+type ProcessedPreview = {
+  html: string;
+  warnings: string[];
+};
+
 const LINK_INTERCEPT_MESSAGE_TYPE = 'emdash-html-link';
+export const MAX_HTML_PREVIEW_RESOURCE_BYTES = 2 * 1024 * 1024;
+export const MAX_HTML_PREVIEW_TOTAL_BYTES = 8 * 1024 * 1024;
+export const HTML_PREVIEW_DEBOUNCE_MS = 150;
+const RESOURCE_BATCH_SIZE = 4;
 
 const LINK_INTERCEPT_SCRIPT = `
 (function(){
@@ -34,6 +44,16 @@ const LINK_INTERCEPT_SCRIPT = `
   document.addEventListener('submit', function(e){ e.preventDefault(); }, true);
 })();
 `;
+
+function previewResourceWarning(path: string, totalSize: number): string {
+  const limit = MAX_HTML_PREVIEW_RESOURCE_BYTES / (1024 * 1024);
+  return `Skipped “${path}” because it exceeds the ${limit} MiB limit (${totalSize.toLocaleString()} bytes). Updates on the next HTML change.`;
+}
+
+function previewBudgetWarning(path: string): string {
+  const limit = MAX_HTML_PREVIEW_TOTAL_BYTES / (1024 * 1024);
+  return `Skipped “${path}” because the preview exceeded the ${limit} MiB total resource limit. Updates on the next HTML change.`;
+}
 
 /**
  * Renders an HTML file in a sandboxed iframe preview.
@@ -57,32 +77,67 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   const { pane } = usePaneContext();
   const fileName = filePath.split('/').pop() ?? filePath;
 
-  const [processedHtml, setProcessedHtml] = useState<string | null>(null);
+  const [preview, setPreview] = useState<ProcessedPreview | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const lastRunRef = useRef<{
+    filePath: string;
+    workspacePath: string;
+    sshConnectionId: string | undefined;
+  } | null>(null);
 
   // Keep the previous processed HTML visible while reprocessing so the iframe
-  // doesn't flash to "Loading…" on every keystroke.
+  // doesn't flash to "Loading…" on every keystroke. Debounce repeated edits to
+  // the same file and cancel superseded reads on change and unmount.
   useEffect(() => {
     if (!rawContent) {
-      setProcessedHtml(null);
+      setPreview(null);
       setIsProcessing(false);
+      lastRunRef.current = null;
       return;
     }
-    let cancelled = false;
-    setIsProcessing(true);
-    void processHtmlForPreview(rawContent, filePath, workspacePath, workspace.sshConnectionId)
-      .then((html) => {
-        if (!cancelled) setProcessedHtml(html);
-      })
-      .catch(() => {
-        if (!cancelled) setProcessedHtml(rawContent);
-      })
-      .finally(() => {
-        if (!cancelled) setIsProcessing(false);
-      });
+
+    const previous = lastRunRef.current;
+    const shouldDebounce =
+      previous !== null &&
+      previous.filePath === filePath &&
+      previous.workspacePath === workspacePath &&
+      previous.sshConnectionId === workspace.sshConnectionId;
+
+    lastRunRef.current = {
+      filePath,
+      workspacePath,
+      sshConnectionId: workspace.sshConnectionId,
+    };
+
+    const controller = new AbortController();
+    const run = () => {
+      if (controller.signal.aborted) return;
+      setIsProcessing(true);
+      void buildHtmlPreview(
+        rawContent,
+        filePath,
+        workspacePath,
+        workspace.sshConnectionId,
+        controller.signal
+      )
+        .then((nextPreview) => {
+          if (!controller.signal.aborted) setPreview(nextPreview);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setPreview({ html: rawContent, warnings: [] });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIsProcessing(false);
+        });
+    };
+
+    const timer = shouldDebounce ? window.setTimeout(run, HTML_PREVIEW_DEBOUNCE_MS) : undefined;
+    if (!shouldDebounce) run();
+
     return () => {
-      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      controller.abort();
     };
   }, [rawContent, filePath, workspace.sshConnectionId, workspacePath]);
 
@@ -110,17 +165,30 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   }, [filePath, workspacePath, pane]);
 
   return (
-    <div className="h-full w-full overflow-hidden bg-(--em-surface)">
-      {processedHtml !== null ? (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-(--em-surface)">
+      {preview && preview.warnings.length > 0 && (
+        <Alert.Root
+          status="warning"
+          role="note"
+          className="max-h-[40%] shrink-0 overflow-auto rounded-none border-x-0 border-t-0 py-2.5 pr-4"
+        >
+          <ul className="space-y-1 text-xs leading-relaxed wrap-anywhere">
+            {preview.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </Alert.Root>
+      )}
+      {preview !== null ? (
         <iframe
           ref={iframeRef}
           title={fileName}
-          srcDoc={processedHtml}
+          srcDoc={preview.html}
           // allow-scripts: lets the link-intercept script and the page's own JS run.
           // No allow-same-origin: keeps the iframe an opaque origin so it can't read
           // host cookies / localStorage. Resources are inlined, so no network needed.
           sandbox="allow-scripts"
-          className="h-full w-full border-0 bg-white"
+          className="min-h-0 w-full flex-1 border-0 bg-white"
         />
       ) : (
         <div className="flex h-full items-center justify-center text-xs text-foreground-passive">
@@ -148,66 +216,86 @@ export async function processHtmlForPreview(
   workspacePath: string,
   sshConnectionId: string | undefined
 ): Promise<string> {
+  const { html } = await buildHtmlPreview(
+    rawHtml,
+    containingFilePath,
+    workspacePath,
+    sshConnectionId
+  );
+  return html;
+}
+
+type ResolvedTextOutcome =
+  | { kind: 'loaded'; dataUrl: string }
+  | { kind: 'too-large'; totalSize: number }
+  | { kind: 'budget-exceeded' }
+  | { kind: 'unavailable' };
+
+type TextResourceRef = {
+  el: Element;
+  kind: 'stylesheet' | 'script';
+  attrName: 'href' | 'src';
+  rawRef: string;
+  resolved: string;
+  cacheKey: string;
+};
+
+async function buildHtmlPreview(
+  rawHtml: string,
+  containingFilePath: string,
+  workspacePath: string,
+  sshConnectionId: string | undefined,
+  signal?: AbortSignal
+): Promise<ProcessedPreview> {
   const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-  if (!doc.documentElement) return rawHtml;
+  if (!doc.documentElement) return { html: rawHtml, warnings: [] };
 
   const reader = createWorkspaceResourceReader(workspacePath, sshConnectionId);
-  const textCache = new Map<string, Promise<string | null>>();
   const imageCache = new Map<string, Promise<string | null>>();
-  const fetchText = (path: string) => {
-    let p = textCache.get(path);
-    if (!p) {
-      p = reader.readText(path);
-      textCache.set(path, p);
-    }
-    return p;
-  };
   const fetchImage = (path: string) => {
     let p = imageCache.get(path);
     if (!p) {
-      p = reader.readImage(path);
+      p = reader.readImage(path, signal);
       imageCache.set(path, p);
     }
     return p;
   };
 
-  const linkEls = Array.from(doc.querySelectorAll('link[rel~="stylesheet"][href]'));
-  const scriptEls = Array.from(doc.querySelectorAll('script[src]'));
+  // Query stylesheets and scripts together in DOM order so budget enforcement
+  // and warning ordering are deterministic regardless of async completion order.
+  const textResourceEls = Array.from(
+    doc.querySelectorAll('link[rel~="stylesheet"][href], script[src]')
+  );
+  const textRefs: TextResourceRef[] = [];
+  const uniqueTextResources: Array<{
+    cacheKey: string;
+    kind: 'stylesheet' | 'script';
+    resolved: string;
+  }> = [];
+  const seenUnique = new Set<string>();
+  for (const el of textResourceEls) {
+    const kind = el.tagName.toLowerCase() === 'link' ? 'stylesheet' : 'script';
+    const attrName = kind === 'stylesheet' ? 'href' : 'src';
+    const rawRef = el.getAttribute(attrName);
+    if (!rawRef) continue;
+    const resolved = resolveWorkspaceResourcePath({
+      workspacePath,
+      containingFilePath,
+      resourcePath: rawRef,
+    });
+    if (!resolved) continue;
+    const cacheKey = `${kind}\0${resolved}`;
+    textRefs.push({ el, kind, attrName, rawRef, resolved, cacheKey });
+    if (!seenUnique.has(cacheKey)) {
+      seenUnique.add(cacheKey);
+      uniqueTextResources.push({ cacheKey, kind, resolved });
+    }
+  }
+
   // readImage only supports image formats, so don't claim video/audio support here.
   const mediaEls = Array.from(doc.querySelectorAll('img[src], picture source[src]'));
-
-  await Promise.all([
-    // <link rel="stylesheet" href="..."> → data: URL stylesheet
-    ...linkEls.map(async (el) => {
-      const href = el.getAttribute('href');
-      if (!href) return;
-      const resolved = resolveWorkspaceResourcePath({
-        workspacePath,
-        containingFilePath,
-        resourcePath: href,
-      });
-      if (!resolved) return;
-      const css = await fetchText(resolved);
-      if (css == null) return;
-      const inlined = await inlineCssUrls(css, resolved, workspacePath, fetchImage);
-      pointAtPreviewSource(el, 'stylesheet', inlined);
-    }),
-    // <script src="..."> → data: URL script (keeps type, async, defer and other attributes)
-    ...scriptEls.map(async (el) => {
-      const src = el.getAttribute('src');
-      if (!src) return;
-      const resolved = resolveWorkspaceResourcePath({
-        workspacePath,
-        containingFilePath,
-        resourcePath: src,
-      });
-      if (!resolved) return;
-      const js = await fetchText(resolved);
-      if (js == null) return;
-      pointAtPreviewSource(el, 'script', js);
-    }),
-    // <img src="...">, <picture><source src="..."> → data URL.
-    ...mediaEls.map(async (el) => {
+  const mediaPromise = Promise.all(
+    mediaEls.map(async (el) => {
       const src = el.getAttribute('src');
       if (!src) return;
       const resolved = resolveWorkspaceResourcePath({
@@ -217,16 +305,99 @@ export async function processHtmlForPreview(
       });
       if (!resolved) return;
       const dataUrl = await fetchImage(resolved);
-      if (dataUrl) el.setAttribute('src', dataUrl);
-    }),
-  ]);
+      if (!signal?.aborted && dataUrl) el.setAttribute('src', dataUrl);
+    })
+  );
+
+  // Read and encode each unique text resource at most once per render, latching
+  // once a resource would cross the per-render total budget so nothing after it
+  // is read, inlined, or run.
+  const outcomes = new Map<string, ResolvedTextOutcome>();
+  let acceptedBytes = 0;
+  let budgetExceeded = false;
+  for (let i = 0; i < uniqueTextResources.length; i += RESOURCE_BATCH_SIZE) {
+    if (signal?.aborted) break;
+    const batch = uniqueTextResources.slice(i, i + RESOURCE_BATCH_SIZE);
+    if (budgetExceeded || acceptedBytes >= MAX_HTML_PREVIEW_TOTAL_BYTES) {
+      budgetExceeded = true;
+      for (const item of batch) outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
+      continue;
+    }
+    const fetched = await Promise.all(
+      batch.map((item) =>
+        reader.readTextResource(item.resolved, {
+          maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES,
+          signal,
+        })
+      )
+    );
+    if (signal?.aborted) break;
+    for (let j = 0; j < batch.length; j += 1) {
+      const item = batch[j]!;
+      if (budgetExceeded) {
+        outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
+        continue;
+      }
+      const resource = fetched[j]!;
+      if (resource.kind === 'too-large') {
+        outcomes.set(item.cacheKey, resource);
+        continue;
+      }
+      if (resource.kind !== 'loaded') {
+        outcomes.set(item.cacheKey, { kind: 'unavailable' });
+        continue;
+      }
+      if (acceptedBytes + resource.totalSize > MAX_HTML_PREVIEW_TOTAL_BYTES) {
+        budgetExceeded = true;
+        outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
+        continue;
+      }
+      acceptedBytes += resource.totalSize;
+      const source =
+        item.kind === 'stylesheet'
+          ? await inlineCssUrls(resource.content, item.resolved, workspacePath, fetchImage)
+          : resource.content;
+      if (signal?.aborted) break;
+      const dataUrl = previewSourceUrl(
+        item.kind === 'stylesheet' ? 'text/css' : 'text/javascript',
+        source
+      );
+      outcomes.set(item.cacheKey, { kind: 'loaded', dataUrl });
+    }
+  }
+
+  await mediaPromise;
+  if (signal?.aborted) return { html: rawHtml, warnings: [] };
+
+  const warnings: string[] = [];
+  const seenSkipped = new Set<string>();
+  for (const ref of textRefs) {
+    const outcome = outcomes.get(ref.cacheKey);
+    if (!outcome || outcome.kind === 'unavailable') continue;
+    if (outcome.kind === 'loaded') {
+      ref.el.setAttribute(ref.attrName, outcome.dataUrl);
+      ref.el.removeAttribute('integrity');
+      continue;
+    }
+    ref.el.remove();
+    if (seenSkipped.has(ref.resolved)) continue;
+    seenSkipped.add(ref.resolved);
+    warnings.push(
+      outcome.kind === 'too-large'
+        ? previewResourceWarning(ref.rawRef, outcome.totalSize)
+        : previewBudgetWarning(ref.rawRef)
+    );
+  }
 
   // Inject the link-intercept script at the end of <body>.
   const interceptor = doc.createElement('script');
   interceptor.textContent = LINK_INTERCEPT_SCRIPT;
   (doc.body ?? doc.documentElement).appendChild(interceptor);
 
-  return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+  return {
+    html: '<!DOCTYPE html>\n' + doc.documentElement.outerHTML,
+    warnings,
+  };
 }
 
 async function inlineCssUrls(

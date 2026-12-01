@@ -2,18 +2,29 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files/node';
 import type { IWatchService } from '@emdash/core/services/fs-watch/api';
 import { ok } from '@emdash/shared';
-import { client, connect, encodeTopic, memoryTransportPair, serve } from '@emdash/wire/rpc';
+import {
+  client,
+  connect,
+  encodeTopic,
+  memoryTransportPair,
+  serve,
+  streamTransport,
+} from '@emdash/wire/rpc';
 import { render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
-import { processHtmlForPreview } from '@core/features/editor/contributions/browser/renderers/html-renderer';
+import {
+  MAX_HTML_PREVIEW_RESOURCE_BYTES,
+  processHtmlForPreview,
+} from '@core/features/editor/contributions/browser/renderers/html-renderer';
 import { filesWireContract } from '@core/features/files/api';
 import type { FilesClient } from '@core/features/files/api/browser/client';
 import { createFilesWireController } from '@core/features/files/node/wire-controller';
@@ -267,6 +278,58 @@ describe('HTML preview resource inlining', () => {
       .map((el) => decodeDataUrl(el.getAttribute('href') ?? el.getAttribute('src') ?? ''))
       .join('\n');
     expect(`${output}\n${decoded}`).not.toContain(SECRET);
+  });
+
+  it('reads a backslash-heavy 2 MiB file over streamTransport and rejects one byte over the limit', async () => {
+    const exactFile = path.join(project, 'bundle-2mib.js');
+    const oversizedFile = path.join(project, 'bundle-over.js');
+    const exactContent = '\\'.repeat(MAX_HTML_PREVIEW_RESOURCE_BYTES);
+    await writeFile(exactFile, exactContent, 'utf8');
+    await writeFile(oversizedFile, `${exactContent}x`, 'utf8');
+
+    const runtime = new FilesRuntime({ watcher: new NoopWatcher(), idleTtlMs: 10_000 });
+    const clientToServer = new PassThrough();
+    const serverToClient = new PassThrough();
+    const clientTransport = streamTransport(serverToClient, clientToServer);
+    const serverTransport = streamTransport(clientToServer, serverToClient);
+    const controller = createFilesController(runtime);
+    const stop = serve(serverTransport, controller);
+    const hostClient = { files: client(filesContract, connect(clientTransport)) };
+    const streamedWireController = createFilesWireController({
+      runtimes: { client: async () => ok(hostClient as never) },
+    });
+    const rendererPair = memoryTransportPair();
+    const stopWire = serve(rendererPair.right, streamedWireController);
+    const previousClient = filesClient.current;
+    filesClient.current = client(filesWireContract, connect(rendererPair.left)) as FilesClient;
+
+    try {
+      const reader = createWorkspaceResourceReader(project, undefined);
+      await expect(
+        reader.readTextResource(exactFile, { maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES })
+      ).resolves.toEqual({
+        kind: 'loaded',
+        content: exactContent,
+        totalSize: MAX_HTML_PREVIEW_RESOURCE_BYTES,
+      });
+      await expect(
+        reader.readTextResource(oversizedFile, { maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES })
+      ).resolves.toEqual({
+        kind: 'too-large',
+        totalSize: MAX_HTML_PREVIEW_RESOURCE_BYTES + 1,
+      });
+    } finally {
+      filesClient.current = previousClient;
+      stopWire();
+      stop();
+      await streamedWireController.dispose?.();
+      await controller.dispose?.();
+      clientTransport.close?.();
+      serverTransport.close?.();
+      clientToServer.destroy();
+      serverToClient.destroy();
+      await runtime.dispose();
+    }
   });
 });
 
