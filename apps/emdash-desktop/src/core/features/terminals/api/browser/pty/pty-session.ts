@@ -1,5 +1,5 @@
 import { makeAutoObservable, onBecomeObserved, runInAction } from 'mobx';
-import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
+import { InputEpisodeLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import {
   FrontendPty,
   type FrontendPtyConnector,
@@ -71,7 +71,7 @@ export class PtySession {
   private lifetime = 0;
   private connectionRequested = false;
   /** Input typed while the session cannot send (Host unavailable, re-attaching), per episode. */
-  private readonly droppedInput: DroppedInputLog;
+  private readonly droppedInput: InputEpisodeLog;
   /** Type-ahead held while connecting (in memory only; never logged). */
   private held: string[] = [];
   private heldChars = 0;
@@ -90,8 +90,8 @@ export class PtySession {
     private readonly canConnect: () => boolean = () => true,
     private readonly options: PtySessionOptions = {}
   ) {
-    this.droppedInput = new DroppedInputLog(
-      'PtySession: dropped input while the session was unavailable',
+    this.droppedInput = new InputEpisodeLog(
+      { dropped: 'PtySession: dropped input while the session was unavailable' },
       { sessionId }
     );
     makeAutoObservable<
@@ -253,9 +253,8 @@ export class PtySession {
   }
 
   private send(data: string): void {
-    const send = this.connector.sendInput?.(data);
-    if (send) void this.droppedInput.track(data, send);
-    else this.droppedInput.flush();
+    this.droppedInput.flush();
+    this.connector.sendInput?.(data, () => this.droppedInput.dropped(data));
   }
 
   private hold(data: string): void {

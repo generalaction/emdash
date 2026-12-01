@@ -55,12 +55,10 @@ export interface SessionTheme {
   paddingBottom?: number;
 }
 
-export type PtyInputOutcome = 'dropped' | 'sent' | 'unconfirmed';
-
 export type FrontendPtyConnector = {
   connect(terminal: Pick<Terminal, 'reset' | 'write'>): Promise<() => void> | (() => void);
-  /** Async connectors distinguish input discarded before dispatch from an unconfirmed send. */
-  sendInput?(data: string): void | Promise<PtyInputOutcome>;
+  /** `onNotDispatched` fires when async dispatch finds nothing to send through. */
+  sendInput?(data: string, onNotDispatched?: () => void): void;
   /** Finish reporting input for a recovered or closing pane. */
   flushInput?(): void;
   resize?(cols: number, rows: number): void;
@@ -373,7 +371,7 @@ export class FrontendPty {
   }
 
   sendInput(data: string): void {
-    void this.connector.sendInput?.(data);
+    this.connector.sendInput?.(data);
   }
 
   /** Records input the view discarded without sending, so it counts as lost. */

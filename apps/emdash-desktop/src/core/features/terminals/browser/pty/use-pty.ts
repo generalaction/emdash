@@ -259,27 +259,17 @@ export function usePty(
     }
   }, [containerRef, pty, readOnly]);
 
-  // A read-only pane (Host unavailable) discards keys and pastes inside xterm, before any send.
-  // xterm still reports keys through `onKey`, and DOM `paste` fires for native/browser pastes;
-  // count both with the session's other dropped input.
+  // A read-only pane (Host unavailable) discards keys inside xterm, before any send.
+  // xterm still reports keys through `onKey`; count them with the session's other
+  // dropped input. (Discarded pastes are counted by PtyPane's onPasteCapture.)
   useEffect(() => {
-    const ownsReadOnlyTerminal = () =>
-      readOnlyRef.current && containerRef.current?.contains(pty.ownedContainer);
     const subscription = pty.terminal.onKey(({ key }) => {
-      if (key && ownsReadOnlyTerminal()) pty.reportDroppedInput(key);
+      if (key && readOnlyRef.current && containerRef.current?.contains(pty.ownedContainer)) {
+        pty.reportDroppedInput(key);
+      }
     });
-    const handlePaste = (event: ClipboardEvent) => {
-      if (!ownsReadOnlyTerminal()) return;
-      const text = event.clipboardData?.getData('text/plain');
-      if (!text) return;
-      event.preventDefault();
-      event.stopPropagation();
-      pty.reportDroppedInput(text);
-    };
-    pty.ownedContainer.addEventListener('paste', handlePaste, true);
     return () => {
       subscription.dispose();
-      pty.ownedContainer.removeEventListener('paste', handlePaste, true);
     };
   }, [containerRef, pty]);
 

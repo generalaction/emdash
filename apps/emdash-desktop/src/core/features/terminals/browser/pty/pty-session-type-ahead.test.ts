@@ -25,7 +25,7 @@ vi.mock('../../api/browser/pty/pty', () => ({
       await this.connector.connect(this.terminal as never);
     }
     sendInput(data: string) {
-      void this.connector.sendInput?.(data);
+      this.connector.sendInput?.(data);
     }
     resizeBackend(cols: number, rows: number) {
       this.connector.resize?.(cols, rows);
@@ -56,9 +56,7 @@ function harness(
         await gate.promise;
         return () => {};
       },
-      sendInput: (data) => {
-        sent.push(data);
-      },
+      sendInput: (data) => sent.push(data),
       resize: (cols, rows) => resized.push([cols, rows]),
     },
     canConnect,

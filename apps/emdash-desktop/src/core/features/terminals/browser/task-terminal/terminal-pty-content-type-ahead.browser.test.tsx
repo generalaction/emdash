@@ -53,9 +53,7 @@ function createSession() {
           createXtermLogSink(terminal).reset({ baseOffset: 0, text: replay, truncated: false });
         return () => {};
       },
-      sendInput: (data) => {
-        sent.push(data);
-      },
+      sendInput: (data) => sent.push(data),
     },
     () => true,
     { holdInputWhileConnecting: true }

@@ -13,7 +13,7 @@ import {
   type LiveRuntimeObservation,
 } from '@core/features/projects/api/browser/live-runtime-observation';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
-import { FailedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
+import { InputEpisodeLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
@@ -593,8 +593,8 @@ export function createTuiAgentsConnector(
   generation: () => number | undefined
 ): FrontendPtyConnector {
   let clientPromise: ReturnType<typeof getConversationsClient> | null = null;
-  const failedInput = new FailedInputLog(
-    'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+  const failedInput = new InputEpisodeLog(
+    { failed: 'ConversationManagerStore: TUI input calls failed or could not be confirmed' },
     { conversationId }
   );
   const client = () => {
@@ -618,14 +618,18 @@ export function createTuiAgentsConnector(
         void binding.dispose();
       };
     },
-    sendInput(data: string) {
+    sendInput(data: string, onNotDispatched?: () => void) {
       const sentGeneration = generation();
-      return failedInput.track(data, async () => {
-        if (sentGeneration === undefined) return;
-        const runtime = await client();
-        if (generation() !== sentGeneration) return;
-        return runtime.tui.sendInput({ conversationId, data });
-      });
+      void failedInput.track(
+        data,
+        async () => {
+          if (sentGeneration === undefined) return;
+          const runtime = await client();
+          if (generation() !== sentGeneration) return;
+          return runtime.tui.sendInput({ conversationId, data });
+        },
+        onNotDispatched
+      );
     },
     flushInput() {
       failedInput.flush();

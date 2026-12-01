@@ -35,6 +35,17 @@ const createdBindings = vi.hoisted(
 );
 const capturedConnectors = vi.hoisted(() => [] as FrontendPtyConnector[]);
 
+// sendInput is void; the settled RPC promises are the deterministic settle point
+// (the connector's tracker continuation registered on them first).
+async function settleSends(
+  mock: { mock: { results: Array<{ value: unknown }> } },
+  count = mock.mock.results.length
+): Promise<void> {
+  await Promise.allSettled(
+    mock.mock.results.slice(0, count).map((r) => r.value as Promise<unknown>)
+  );
+}
+
 vi.mock('@emdash/wire/live', () => ({
   ReplicaLog: class {
     readonly ready: Promise<void>;
@@ -241,48 +252,57 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
     createdBindings[0]!.resolveReady();
     const cleanup = await connectPromise;
 
-    const firstError = new Error('transport closed');
-    tuiSendInput
-      .mockRejectedValueOnce(firstError)
-      .mockRejectedValueOnce(new Error('timeout'))
-      .mockResolvedValueOnce({ success: false, error: { type: 'unavailable' } })
-      .mockResolvedValueOnce({ success: true, data: undefined });
+    vi.useFakeTimers();
+    try {
+      const firstError = new Error('transport closed');
+      tuiSendInput
+        .mockRejectedValueOnce(firstError)
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({ success: false, error: { type: 'unavailable' } })
+        .mockResolvedValueOnce({ success: true, data: undefined });
 
-    void connector.sendInput?.('a');
-    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
-    void connector.sendInput?.('bc');
-    void connector.sendInput?.('def');
+      void connector.sendInput?.('a');
+      await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(1));
+      await settleSends(tuiSendInput);
+      void connector.sendInput?.('bc');
+      void connector.sendInput?.('def');
+      await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(3));
+      await settleSends(tuiSendInput);
+      // Still in the outage burst: no per-keystroke warnings yet.
+      expect(log.warn).not.toHaveBeenCalled();
 
-    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(3));
-    // Still in the outage burst: no per-keystroke warnings yet.
-    expect(log.warn).not.toHaveBeenCalled();
+      // Input succeeds again: one summary warning after the quiet period.
+      void connector.sendInput?.('g');
+      await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(4));
+      await settleSends(tuiSendInput);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(log.warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+        expect.objectContaining({
+          conversationId: 'conv-1',
+          failedCalls: 3,
+          failedChars: 6,
+          error: firstError,
+        })
+      );
 
-    // Input succeeds again: one summary warning for the whole burst.
-    void connector.sendInput?.('g');
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce(), { timeout: 2_000 });
-    expect(log.warn).toHaveBeenCalledWith(
-      'ConversationManagerStore: TUI input calls failed or could not be confirmed',
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        failedCalls: 3,
-        failedChars: 6,
-        error: firstError,
-      })
-    );
+      // Another failure burst flushed when the binding cleans up (reconnect/dispose).
+      vi.mocked(log.warn).mockClear();
+      const late = deferred<never>();
+      tuiSendInput
+        .mockRejectedValueOnce(new Error('disconnected'))
+        .mockReturnValueOnce(late.promise);
+      void connector.sendInput?.('x');
+      void connector.sendInput?.('y');
+      await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(6));
+      await Promise.allSettled([tuiSendInput.mock.results.at(-2)?.value as Promise<unknown>]);
+      expect(log.warn).not.toHaveBeenCalled();
 
-    // Another failure burst flushed when the binding cleans up (reconnect/dispose).
-    vi.mocked(log.warn).mockClear();
-    const late = deferred<never>();
-    tuiSendInput.mockRejectedValueOnce(new Error('disconnected')).mockReturnValueOnce(late.promise);
-    void connector.sendInput?.('x');
-    void connector.sendInput?.('y');
-    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(6));
-    expect(log.warn).not.toHaveBeenCalled();
-
-    cleanup();
-    late.reject(new Error('timed out after disposal'));
-    await vi.waitFor(() =>
+      cleanup();
+      late.reject(new Error('timed out after disposal'));
+      await settleSends(tuiSendInput);
       expect(log.warn).toHaveBeenCalledExactlyOnceWith(
         'ConversationManagerStore: TUI input calls failed or could not be confirmed',
         expect.objectContaining({
@@ -290,8 +310,10 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
           failedCalls: 2,
           failedChars: 2,
         })
-      )
-    );
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('counts input lost at the connector generation check together with read-only paste', async () => {
@@ -304,55 +326,64 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
     void pane.sendInput?.('a');
     generation = undefined;
     pane.dropped?.('paste📋');
-    await Promise.resolve();
-    await Promise.resolve();
     expect(tuiSendInput).not.toHaveBeenCalled();
 
     generation = 2;
     void pane.sendInput?.('b');
     await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledOnce());
     session.dispose();
-    await vi.waitFor(() =>
-      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
-        'PtySession: dropped input while the session was unavailable',
-        expect.objectContaining({
-          sessionId: 'session-1',
-          droppedChunks: 2,
-          droppedChars: 8,
-        })
-      )
-    );
+    // The generation-lost send reports back asynchronously, so its drop can
+    // land in the paste's episode or the next one; the totals are what count.
+    await vi.waitFor(() => {
+      const dropped = vi
+        .mocked(log.warn)
+        .mock.calls.filter(
+          ([message]) => message === 'PtySession: dropped input while the session was unavailable'
+        )
+        .map(([, fields]) => fields as { droppedChunks: number; droppedChars: number });
+      expect(dropped.reduce((sum, f) => sum + f.droppedChunks, 0)).toBe(2);
+      expect(dropped.reduce((sum, f) => sum + f.droppedChars, 0)).toBe(8);
+    });
   });
 
   it('keeps overlapping failures together when an older input succeeds out of order', async () => {
-    const connector = createTuiAgentsConnector('conv-1', () => 1);
-    const older = deferred<{ success: true; data: undefined }>();
-    const later = deferred<never>();
-    tuiSendInput
-      .mockReturnValueOnce(older.promise)
-      .mockRejectedValueOnce(new Error('disconnected'))
-      .mockReturnValueOnce(later.promise);
-    const olderSend = connector.sendInput?.('older');
-    void connector.sendInput?.('first failure');
-    const laterSend = connector.sendInput?.('later failure');
-    await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(3));
+    vi.useFakeTimers();
+    try {
+      const connector = createTuiAgentsConnector('conv-1', () => 1);
+      const older = deferred<{ success: true; data: undefined }>();
+      const later = deferred<never>();
+      tuiSendInput
+        .mockReturnValueOnce(older.promise)
+        .mockRejectedValueOnce(new Error('disconnected'))
+        .mockReturnValueOnce(later.promise);
+      void connector.sendInput?.('older');
+      void connector.sendInput?.('first failure');
+      void connector.sendInput?.('later failure');
+      await vi.waitFor(() => expect(tuiSendInput).toHaveBeenCalledTimes(3));
+      await Promise.allSettled([tuiSendInput.mock.results[1]?.value as Promise<unknown>]);
 
-    older.resolve({ success: true, data: undefined });
-    await olderSend;
-    later.reject(new Error('timed out'));
-    await laterSend;
-    expect(log.warn).not.toHaveBeenCalled();
+      older.resolve({ success: true, data: undefined });
+      await older.promise;
+      later.reject(new Error('timed out'));
+      await settleSends(tuiSendInput);
+      expect(log.warn).not.toHaveBeenCalled();
 
-    void connector.sendInput?.('recovered');
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce(), { timeout: 2_000 });
-    expect(log.warn).toHaveBeenCalledWith(
-      'ConversationManagerStore: TUI input calls failed or could not be confirmed',
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        failedCalls: 2,
-        failedChars: 26,
-      })
-    );
+      void connector.sendInput?.('recovered');
+      await settleSends(tuiSendInput);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(log.warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        'ConversationManagerStore: TUI input calls failed or could not be confirmed',
+        expect.objectContaining({
+          conversationId: 'conv-1',
+          failedCalls: 2,
+          failedChars: 26,
+        })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reports an outage when the host is ready again without waiting for another key', async () => {
@@ -387,8 +418,10 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
       const error = new Error('disconnected');
       for (let index = 0; index < 3; index += 1) {
         tuiSendInput.mockRejectedValueOnce(error);
-        await connector.sendInput?.('a');
-        await connector.sendInput?.('b');
+        void connector.sendInput?.('a');
+        await settleSends(tuiSendInput);
+        void connector.sendInput?.('b');
+        await settleSends(tuiSendInput);
         await vi.advanceTimersByTimeAsync(100);
       }
       expect(log.warn).not.toHaveBeenCalled();
@@ -438,31 +471,40 @@ describe('createTerminalsConnector ReplicaLog binding ownership', () => {
     createdBindings[0]!.resolveReady();
     const cleanup = await connectPromise;
 
-    const firstError = new Error('transport closed');
-    terminalSendInput
-      .mockRejectedValueOnce(firstError)
-      .mockResolvedValueOnce({ success: false, error: { type: 'unavailable' } })
-      .mockResolvedValueOnce({ success: true, data: undefined });
+    vi.useFakeTimers();
+    try {
+      const firstError = new Error('transport closed');
+      terminalSendInput
+        .mockRejectedValueOnce(firstError)
+        .mockResolvedValueOnce({ success: false, error: { type: 'unavailable' } })
+        .mockResolvedValueOnce({ success: true, data: undefined });
 
-    void connector.sendInput?.('ls');
-    await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
-    void connector.sendInput?.('\r');
+      void connector.sendInput?.('ls');
+      await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(1));
+      await settleSends(terminalSendInput);
+      void connector.sendInput?.('\r');
+      await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(2));
+      await settleSends(terminalSendInput);
+      expect(log.warn).not.toHaveBeenCalled();
 
-    await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(2));
-    expect(log.warn).not.toHaveBeenCalled();
-
-    void connector.sendInput?.('pwd\r');
-    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledOnce(), { timeout: 2_000 });
-    expect(log.warn).toHaveBeenCalledWith(
-      'TerminalManagerStore: terminal input calls failed or could not be confirmed',
-      expect.objectContaining({
-        terminalId: 'term-1',
-        failedCalls: 2,
-        failedChars: 3,
-        error: firstError,
-      })
-    );
+      void connector.sendInput?.('pwd\r');
+      await vi.waitFor(() => expect(terminalSendInput).toHaveBeenCalledTimes(3));
+      await settleSends(terminalSendInput);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(log.warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        'TerminalManagerStore: terminal input calls failed or could not be confirmed',
+        expect.objectContaining({
+          terminalId: 'term-1',
+          failedCalls: 2,
+          failedChars: 3,
+          error: firstError,
+        })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
 
     cleanup();
     store.dispose();

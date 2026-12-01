@@ -185,9 +185,7 @@ describe('terminal attachments through PtyPane and real xterm', () => {
     input = [];
     pty = new FrontendPty('terminal-attachments', undefined, undefined, undefined, {
       connect: () => () => {},
-      sendInput: (data) => {
-        input.push(data);
-      },
+      sendInput: (data) => input.push(data),
     });
     ptys = [pty];
     host = document.createElement('div');
@@ -249,9 +247,7 @@ describe('terminal attachments through PtyPane and real xterm', () => {
       } else if (change === 'replace') {
         const replacement = new FrontendPty('replacement', undefined, undefined, undefined, {
           connect: () => () => {},
-          sendInput: (data) => {
-            input.push(data);
-          },
+          sendInput: (data) => input.push(data),
         });
         ptys.push(replacement);
         await act(async () => root.render(<Harness pty={replacement} conversationId="other" />));

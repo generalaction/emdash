@@ -625,6 +625,7 @@ describe('Host connection liveness budgets', () => {
           }),
         ],
       ]);
+      expect(logger.warn.mock.calls[1]?.[1]).not.toHaveProperty('inputCallsRejected');
     });
 
     it('logs a recovered doubt without a detach', async () => {
