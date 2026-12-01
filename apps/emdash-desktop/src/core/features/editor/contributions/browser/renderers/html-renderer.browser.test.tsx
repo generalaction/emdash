@@ -266,3 +266,79 @@ it('encodes duplicate resources once per render and caps total inlined bytes at 
     host.remove();
   }
 });
+
+it('latches the 8 MiB budget on non-dividing sizes and skips trailing small scripts', async () => {
+  const mib19 = Math.floor(1.9 * 1024 * 1024);
+  const mib1 = 1024 * 1024;
+  const kib10 = 10 * 1024;
+  const readPaths: string[] = [];
+
+  readText.mockImplementation(async ({ uri }: { uri: string }) => {
+    const raw = nativePathFromUri(uri);
+    readPaths.push(raw);
+    if (raw.endsWith('vendor.js')) {
+      return {
+        success: true,
+        data: { content: 'window.vendor = true;', truncated: false, totalSize: mib1 },
+      };
+    }
+    if (raw.endsWith('app.js') || raw.endsWith('later.js')) {
+      return {
+        success: true,
+        data: { content: 'window.trailingRan = true;', truncated: false, totalSize: kib10 },
+      };
+    }
+    return { success: true, data: { content: '/* chunk */', truncated: false, totalSize: mib19 } };
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const messages: unknown[] = [];
+  const onMessage = (event: MessageEvent) => {
+    if (event.source === host.querySelector('iframe')?.contentWindow) messages.push(event.data);
+  };
+  window.addEventListener('message', onMessage);
+
+  try {
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html>
+            <script src="c1.js"></script>
+            <script src="c2.js"></script>
+            <script src="c3.js"></script>
+            <script src="c4.js"></script>
+            <script src="vendor.js"></script>
+            <script src="app.js"></script>
+            <script src="s7.js"></script>
+            <script src="s8.js"></script>
+            <script src="later.js"></script>
+            <script>
+              parent.postMessage({ trailingRan: Boolean(window.trailingRan) }, '*');
+            </script>`}
+        />
+      );
+    });
+
+    await expect.element(page.getByRole('note')).toHaveTextContent('Skipped “vendor.js”');
+    const items = Array.from(host.querySelectorAll('[role="note"] li')).map(
+      (el) => el.textContent ?? ''
+    );
+    expect(items).toEqual([
+      expect.stringContaining('Skipped “vendor.js” because the preview exceeded the 8 MiB total'),
+      expect.stringContaining('Skipped “app.js” because the preview exceeded the 8 MiB total'),
+      expect.stringContaining('Skipped “s7.js” because the preview exceeded the 8 MiB total'),
+      expect.stringContaining('Skipped “s8.js” because the preview exceeded the 8 MiB total'),
+      expect.stringContaining('Skipped “later.js” because the preview exceeded the 8 MiB total'),
+    ]);
+    await expect.poll(() => messages).toContainEqual({ trailingRan: false });
+    // Batch 3 (later.js) is never read once batch 2 latches the budget.
+    expect(readPaths).not.toContain('/workspace/later.js');
+  } finally {
+    window.removeEventListener('message', onMessage);
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

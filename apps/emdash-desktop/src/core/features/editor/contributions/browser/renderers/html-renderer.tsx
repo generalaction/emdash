@@ -309,14 +309,17 @@ async function buildHtmlPreview(
     })
   );
 
-  // Read and encode each unique text resource at most once per render, stopping
-  // once accepted resources reach the per-render total budget.
+  // Read and encode each unique text resource at most once per render, latching
+  // once a resource would cross the per-render total budget so nothing after it
+  // is read, inlined, or run.
   const outcomes = new Map<string, ResolvedTextOutcome>();
   let acceptedBytes = 0;
+  let budgetExceeded = false;
   for (let i = 0; i < uniqueTextResources.length; i += RESOURCE_BATCH_SIZE) {
     if (signal?.aborted) break;
     const batch = uniqueTextResources.slice(i, i + RESOURCE_BATCH_SIZE);
-    if (acceptedBytes >= MAX_HTML_PREVIEW_TOTAL_BYTES) {
+    if (budgetExceeded || acceptedBytes >= MAX_HTML_PREVIEW_TOTAL_BYTES) {
+      budgetExceeded = true;
       for (const item of batch) outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
       continue;
     }
@@ -331,6 +334,10 @@ async function buildHtmlPreview(
     if (signal?.aborted) break;
     for (let j = 0; j < batch.length; j += 1) {
       const item = batch[j]!;
+      if (budgetExceeded) {
+        outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
+        continue;
+      }
       const resource = fetched[j]!;
       if (resource.kind === 'too-large') {
         outcomes.set(item.cacheKey, resource);
@@ -341,6 +348,7 @@ async function buildHtmlPreview(
         continue;
       }
       if (acceptedBytes + resource.totalSize > MAX_HTML_PREVIEW_TOTAL_BYTES) {
+        budgetExceeded = true;
         outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
         continue;
       }
