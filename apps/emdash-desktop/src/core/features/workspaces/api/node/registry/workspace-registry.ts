@@ -122,11 +122,15 @@ export class WorkspaceRegistry {
     tx?: DrizzleTx,
     excludingId?: string
   ): WorkspaceRow | undefined {
+    const hostIdentity =
+      sshConnectionId === null
+        ? isNull(workspaces.sshConnectionId)
+        : eq(workspaces.sshConnectionId, sshConnectionId);
     const key = workspacePathIdentityKey(path);
     return this.source(tx)
       .select()
       .from(workspaces)
-      .where(liveWorkspacesOnHost({ location, sshConnectionId }))
+      .where(and(eq(workspaces.location, location), hostIdentity, liveWorkspaces()))
       .all()
       .filter(
         (row) =>
@@ -519,19 +523,6 @@ export function createWorkspaceRegistry(
 
 export function liveWorkspaces(): SQL {
   return isNull(workspaces.untrackedAt);
-}
-
-export function liveWorkspacesOnHost(host: WorkspaceHostIdentity): SQL | undefined {
-  return and(
-    liveWorkspaces(),
-    eq(workspaces.location, host.location),
-    // Local paths are unique regardless of any legacy SSH connection id on the row.
-    host.location === 'local'
-      ? undefined
-      : host.sshConnectionId === null
-        ? isNull(workspaces.sshConnectionId)
-        : eq(workspaces.sshConnectionId, host.sshConnectionId)
-  );
 }
 
 export function isAnnotatedWorkspace(row: {

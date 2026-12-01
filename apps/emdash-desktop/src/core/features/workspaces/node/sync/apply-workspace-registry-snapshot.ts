@@ -1,16 +1,16 @@
 import type { WorkspaceRecords } from '@emdash/core/runtimes/workspace-registry/api';
 import { isDeepEqual } from '@emdash/shared';
-import { getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import {
   createWorkspaceRegistry,
   isAnnotatedWorkspace,
+  liveWorkspaces,
   workspaceObservationFromRecord,
   workspaceRegistryTable as workspaces,
   type WorkspaceHostIdentity,
   type WorkspaceObservation,
   type WorkspaceRegistry,
 } from '@core/features/workspaces/api/node/registry';
-import { liveWorkspacesOnHost } from '@core/features/workspaces/api/node/registry/workspace-registry';
 import {
   stableWorkspacePathDisplay,
   workspacePathIdentityKey,
@@ -126,7 +126,7 @@ function applyWorkspaceRegistrySnapshotTx(
           : record.path,
     };
     if (existing === undefined) {
-      registry.adopt(
+      const adopted = registry.adopt(
         {
           id: record.id,
           type: input.host.location === 'remote' ? 'project-ssh' : 'local',
@@ -137,6 +137,14 @@ function applyWorkspaceRegistrySnapshotTx(
         { pathChecked: true }
       );
       counts.adopted += 1;
+      hostRowsById.set(record.id, {
+        ...adopted,
+        storedObservedJson: OBSERVED_JSON_COLUMNS.reduce(
+          (mask, column, index) =>
+            adopted[column] === null || adopted[column] === undefined ? mask : mask | (1 << index),
+          0
+        ),
+      });
       continue;
     }
     if (observationUnchanged(existing, observation)) continue;
@@ -248,12 +256,18 @@ function observationUnchanged(existing: HostRow, observation: WorkspaceObservati
 }
 
 function loadLiveHostRows(tx: DrizzleTx, host: WorkspaceHostIdentity): HostRow[] {
+  const hostIdentity =
+    host.sshConnectionId === null
+      ? isNull(workspaces.sshConnectionId)
+      : eq(workspaces.sshConnectionId, host.sshConnectionId);
   return tx
     .select({ ...getTableColumns(workspaces), storedObservedJson: storedObservedJsonMask })
     .from(workspaces)
-    .where(liveWorkspacesOnHost(host))
+    .where(and(liveWorkspaces(), eq(workspaces.location, host.location), hostIdentity))
     .all();
 }
+
+const UNKNOWN_ID_CHUNK_SIZE = 500;
 
 function loadUnknownRecords(
   tx: DrizzleTx,
@@ -261,12 +275,17 @@ function loadUnknownRecords(
 ): { tombstoned: Set<string>; otherLiveById: Map<string, HostRow> } {
   const tombstoned = new Set<string>();
   const otherLiveById = new Map<string, HostRow>();
-  if (unknownIds.length === 0) return { tombstoned, otherLiveById };
-  const rows = tx
-    .select({ ...getTableColumns(workspaces), storedObservedJson: storedObservedJsonMask })
-    .from(workspaces)
-    .where(inArray(workspaces.id, unknownIds))
-    .all();
+  // SQLite caps bound parameters per statement; query in chunks.
+  const rows: HostRow[] = [];
+  for (let start = 0; start < unknownIds.length; start += UNKNOWN_ID_CHUNK_SIZE) {
+    rows.push(
+      ...tx
+        .select({ ...getTableColumns(workspaces), storedObservedJson: storedObservedJsonMask })
+        .from(workspaces)
+        .where(inArray(workspaces.id, unknownIds.slice(start, start + UNKNOWN_ID_CHUNK_SIZE)))
+        .all()
+    );
+  }
   for (const row of rows) {
     if (row.untrackedAt !== null) {
       tombstoned.add(row.id);
