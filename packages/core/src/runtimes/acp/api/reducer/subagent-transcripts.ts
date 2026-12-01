@@ -73,8 +73,14 @@ export class SubagentTranscripts {
     if (isToolEvent(own)) child.tools.add(own.toolCallId);
     this.onChanged(sessionId);
     if (event.kind === 'subagent_session') {
-      // Record parentage for row lookup; a child's announcing parent never changes.
-      if (event.sessionId !== sessionId && !this.parentByChild.has(event.sessionId)) {
+      // Record parentage only when this announcement actually created the
+      // child's row here; a suppressed (Agent-launched) row must not claim
+      // parentage a later real row under another parent would need.
+      if (
+        event.sessionId !== sessionId &&
+        !this.parentByChild.has(event.sessionId) &&
+        child.parser.subagentRow(event.sessionId) !== null
+      ) {
         this.parentByChild.set(event.sessionId, sessionId);
       }
       // A nested child's row changed.

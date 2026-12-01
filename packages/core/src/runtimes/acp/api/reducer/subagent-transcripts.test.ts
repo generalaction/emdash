@@ -251,6 +251,21 @@ describe('SubagentTranscripts row lookup', () => {
     subagents.push('child', announce('grandchild', { state: 'idle', stopReason: 'end_turn' }), 2);
     expect(subagents.row(parent, 'grandchild')).toMatchObject({ state: 'idle' });
   });
+  it('reparents a child after clear() and after beginReplay() on the same instance', () => {
+    const parent = new AcpTranscriptParser({ conversationId: 'conv' });
+    const subagents = new SubagentTranscripts('conv', () => {});
+    subagents.push('c0', announce('kid', { state: 'running' }, { title: 'Kid' }), 1);
+    expect(subagents.row(parent, 'kid')).toMatchObject({ sessionId: 'kid' });
+
+    subagents.clear();
+    subagents.push('c1', announce('kid', { state: 'running' }, { title: 'Kid' }), 2);
+    expect(subagents.row(parent, 'kid')).toMatchObject({ sessionId: 'kid', title: 'Kid' });
+
+    subagents.beginReplay();
+    subagents.push('c2', announce('kid', { state: 'running' }, { title: 'Kid2' }), 3);
+    subagents.endReplay(4);
+    expect(subagents.row(parent, 'kid')).toMatchObject({ sessionId: 'kid', title: 'Kid2' });
+  });
 });
 
 // --- Reference implementation: SubagentTranscripts exactly as on main (scan lookup) ---

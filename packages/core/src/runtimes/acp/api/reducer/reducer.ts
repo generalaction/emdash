@@ -74,7 +74,7 @@ export interface ParserState {
   replaying: boolean;
   /** Children announced in this replay that have not reported a state since. */
   replayUnstated: ReadonlySet<string>;
-  /** Latest subagent row per child session id, for O(1) row lookup by id. */
+  /** Owner turn seq per announced child session id, for row lookup by id. */
   subagentRowTurns: ReadonlyMap<string, number>;
 }
 
@@ -376,7 +376,7 @@ function upsertSubagent(
   at: number,
   deps: ReducerDeps,
   replaying: boolean
-): { slice: TranscriptSlice; row: TranscriptSubagent; turnSeq: number } {
+): { slice: TranscriptSlice; turnSeq: number } {
   const turns = t.active ? [...t.committed, t.active] : t.committed;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const turn = turns[i];
@@ -386,10 +386,9 @@ function upsertSubagent(
     if (idx < 0) continue;
     const item = turn.items[idx] as TranscriptSubagent;
     const next = patchSubagent(item, event, at, replaying);
-    if (next === item) return { slice: t, row: item, turnSeq: turn.seq };
+    if (next === item) return { slice: t, turnSeq: turn.seq };
     return {
       slice: replaceTurn(t, { ...turn, items: turn.items.map((it, j) => (j === idx ? next : it)) }),
-      row: next,
       turnSeq: turn.seq,
     };
   }
@@ -416,10 +415,9 @@ function upsertSubagent(
     at
   );
   const turn = { ...owner, items: [...owner.items, announced] };
-  if (t.active) return { slice: { ...t, active: turn }, row: announced, turnSeq: turn.seq };
+  if (t.active) return { slice: { ...t, active: turn }, turnSeq: turn.seq };
   return {
     slice: { committed: [...t.committed.slice(0, -1), turn], active: null },
-    row: announced,
     turnSeq: turn.seq,
   };
 }
