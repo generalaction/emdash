@@ -64,6 +64,10 @@ export class GitRepositoryRuntime {
     }));
   }
 
+  deletePrRef(input: RepositorySelector & { prNumber: number }) {
+    return this.run(input, (repository) => repository.deletePrRef(input.prNumber));
+  }
+
   fetch(input: FetchJobInput, context: LiveJobContext<GitTransferProgress>) {
     return this.run(input, (repository) =>
       repository.fetch(

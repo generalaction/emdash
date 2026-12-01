@@ -307,3 +307,117 @@ describe('TaskPrSyncCoordinator association preservation', () => {
     expect(prs(tasks, task.id)).toHaveLength(1);
   });
 });
+
+describe('TaskPrSyncCoordinator hidden PR ref cleanup', () => {
+  function makePr(number: number, status: 'open' | 'merged' | 'closed' = 'open') {
+    return {
+      url: `https://github.com/emdash/emdash/pull/${number}`,
+      repositoryUrl: 'https://github.com/emdash/emdash',
+      identifier: `#${number}`,
+      status,
+    } as Task['prs'][number];
+  }
+
+  function makeRepoWithDelete() {
+    const deletePrRef = vi.fn().mockResolvedValue({ success: true, data: undefined });
+    const repository = observable({
+      pullRequestRepositoryUrl: null,
+      canonicalPushRepositoryUrl: null,
+      providerRepositoryObservation: { kind: 'unavailable' as const },
+      deletePrRef,
+    });
+    return { repository: repository as unknown as GitRepositoryStore, deletePrRef };
+  }
+
+  it('keeps the hidden ref while another task still shows the same PR, and deletes once the last viewer is removed', async () => {
+    const pr = makePr(42, 'open');
+    const task1 = createUnprovisionedTask(makeTask({ id: 'task-1', prs: [pr] }));
+    const task2 = createUnprovisionedTask(makeTask({ id: 'task-2', prs: [pr] }));
+    getTaskPrAssociationStore(task1).setAssociation([pr], { kind: 'unknown' });
+    getTaskPrAssociationStore(task2).setAssociation([pr], { kind: 'unknown' });
+    const tasks = {
+      tasks: observable.map([
+        ['task-1', task1],
+        ['task-2', task2],
+      ]),
+    } as unknown as TaskManagerStore;
+    const { repository, deletePrRef } = makeRepoWithDelete();
+
+    start(tasks, repository);
+    expect(deletePrRef).not.toHaveBeenCalled();
+
+    runInAction(() => {
+      tasks.tasks.delete('task-1');
+    });
+    await Promise.resolve();
+    expect(deletePrRef).not.toHaveBeenCalled();
+
+    runInAction(() => {
+      tasks.tasks.delete('task-2');
+    });
+    await vi.waitFor(() => expect(deletePrRef).toHaveBeenCalledExactlyOnceWith(42));
+  });
+
+  it('deletes on merged/closed, deduplicates refreshes, and clears cleaned state if reopened', async () => {
+    const pr = makePr(42, 'open');
+    const task = createUnprovisionedTask(makeTask({ id: 'task-1', prs: [pr] }));
+    const association = getTaskPrAssociationStore(task);
+    association.setAssociation([pr], { kind: 'unknown' });
+    const tasks = { tasks: observable.map([['task-1', task]]) } as unknown as TaskManagerStore;
+    const { repository, deletePrRef } = makeRepoWithDelete();
+
+    start(tasks, repository);
+
+    association.updateAssociatedPr({ ...pr, status: 'closed' });
+    await vi.waitFor(() => expect(deletePrRef).toHaveBeenCalledTimes(1));
+
+    association.updateAssociatedPr({
+      ...pr,
+      status: 'closed',
+      title: 'Refreshed',
+    } as Task['prs'][number]);
+    await Promise.resolve();
+    expect(deletePrRef).toHaveBeenCalledTimes(1);
+
+    // Reopening allows cleanup to fire again when it later closes.
+    association.updateAssociatedPr({ ...pr, status: 'open' });
+    await Promise.resolve();
+    association.updateAssociatedPr({ ...pr, status: 'merged' });
+    await vi.waitFor(() => expect(deletePrRef).toHaveBeenCalledTimes(2));
+  });
+
+  it('catches rejecting deletePrRef calls and retries on a later transition', async () => {
+    const pr = makePr(42, 'open');
+    const task = createUnprovisionedTask(makeTask({ id: 'task-1', prs: [pr] }));
+    const association = getTaskPrAssociationStore(task);
+    association.setAssociation([pr], { kind: 'unknown' });
+    const tasks = { tasks: observable.map([['task-1', task]]) } as unknown as TaskManagerStore;
+    const { repository, deletePrRef } = makeRepoWithDelete();
+    deletePrRef
+      .mockRejectedValueOnce(new Error('host offline'))
+      .mockResolvedValueOnce({ success: true, data: undefined });
+
+    start(tasks, repository);
+
+    association.updateAssociatedPr({ ...pr, status: 'merged' });
+    await vi.waitFor(() => expect(deletePrRef).toHaveBeenCalledTimes(1));
+
+    runInAction(() => {
+      tasks.tasks.delete('task-1');
+    });
+    await vi.waitFor(() => expect(deletePrRef).toHaveBeenCalledTimes(2));
+  });
+
+  it('does not delete hidden refs when the coordinator is disposed', async () => {
+    const pr = makePr(42, 'open');
+    const task = createUnprovisionedTask(makeTask({ id: 'task-1', prs: [pr] }));
+    getTaskPrAssociationStore(task).setAssociation([pr], { kind: 'unknown' });
+    const tasks = { tasks: observable.map([['task-1', task]]) } as unknown as TaskManagerStore;
+    const { repository, deletePrRef } = makeRepoWithDelete();
+
+    const coordinator = start(tasks, repository);
+    coordinator.dispose();
+    await Promise.resolve();
+    expect(deletePrRef).not.toHaveBeenCalled();
+  });
+});
