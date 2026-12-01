@@ -199,6 +199,7 @@ export class SubagentTranscripts {
       if (this.children.size <= SUBAGENT_CHILD_LIMIT) break;
       if (protectedIds.has(sessionId)) continue;
       this.children.delete(sessionId);
+      this.rowOwners.delete(sessionId);
       for (const rowId of parser.subagentRowIds()) {
         if (this.rowOwners.get(rowId) === sessionId) this.rowOwners.delete(rowId);
       }
@@ -220,7 +221,14 @@ export class SubagentTranscripts {
     for (const turn of previous) {
       if (turn.seq >= first.seq) break;
       for (const item of turn.items) {
-        if (item.kind === 'subagent-session' && this.rowOwners.get(item.sessionId) === sessionId) {
+        if (
+          item.kind === 'subagent-session' &&
+          this.rowOwners.get(item.sessionId) === sessionId &&
+          // A live child's owner link is also the ancestor chain eviction
+          // walks to protect running descendants; keep it while that child
+          // still has a transcript (its row lookup just resolves to null).
+          !this.children.has(item.sessionId)
+        ) {
           this.rowOwners.delete(item.sessionId);
         }
       }

@@ -356,6 +356,40 @@ describe('SubagentTranscripts', () => {
     );
   });
 
+  it('keeps ancestors of a running descendant after the announcing turn is trimmed', () => {
+    const subagents = new SubagentTranscripts('conv', () => {});
+    // a launches b, b launches c; a and b go idle while c keeps running.
+    subagents.push('a', task('a', 'root', 'delegate'), 1);
+    subagents.push('a', announce('b', { state: 'running' }, { title: 'B' }), 2);
+    subagents.push('b', task('b', 'a', 'mid'), 3);
+    subagents.push('b', announce('c', { state: 'running' }, { title: 'C' }), 4);
+    subagents.push('c', task('c', 'b', 'leaf work'), 5);
+    subagents.push('a', announce('b', { state: 'idle', stopReason: 'end_turn' }), 6);
+    subagents.settle(announce('a', { state: 'idle', stopReason: 'end_turn' }) as never, 7);
+
+    // Push a past the turn cap so the turn announcing b is trimmed away.
+    for (let i = 0; i < SUBAGENT_TURN_LIMIT + 2; i++) {
+      subagents.push('a', task('a', 'root', `later-${i}`), 100 + i * 10);
+      subagents.settle(
+        announce('a', { state: 'idle', stopReason: 'end_turn' }) as never,
+        100 + i * 10 + 1
+      );
+    }
+
+    // Fill past the child cap; the chain c -> b -> a must survive eviction.
+    for (let i = 0; i < SUBAGENT_CHILD_LIMIT; i++) {
+      subagents.push(`filler-${i}`, task(`filler-${i}`, 'root', 'work'), 2000 + i * 10);
+      subagents.settle(
+        announce(`filler-${i}`, { state: 'idle', stopReason: 'end_turn' }) as never,
+        2000 + i * 10 + 1
+      );
+    }
+
+    expect(subagents.get('a')).toBeDefined();
+    expect(subagents.get('b')).toBeDefined();
+    expect(subagents.get('c')).toBeDefined();
+  });
+
   it('protects a reported-running child with no active turn', () => {
     const subagents = new SubagentTranscripts('conv', () => {});
     subagents.settle({ kind: 'subagent_session', sessionId: 'streaming', state: 'running' }, 1);

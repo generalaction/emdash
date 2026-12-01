@@ -380,7 +380,7 @@ export class SessionRouter implements InboundRouter {
     if (
       !route.active &&
       !replaying &&
-      (event.kind === 'message' || event.kind === 'thinking' || event.kind === 'tool_call')
+      (event.kind === 'message' || event.kind === 'thinking' || isToolEvent(event))
     ) {
       route.activityBeforeState = true;
     }

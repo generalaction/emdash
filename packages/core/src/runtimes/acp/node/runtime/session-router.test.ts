@@ -847,7 +847,7 @@ describe('SessionRouter', () => {
         );
       });
 
-      it.each(['new task', 'foreground chunk'] as const)(
+      it.each(['new task', 'foreground chunk', 'subagent tool start'] as const)(
         'protects a child after a %s arrives before its running announcement',
         (activity) => {
           const target = targetSpy();
@@ -872,6 +872,15 @@ describe('SessionRouter', () => {
               message('child', 'new-task', 'parent'),
               event('task')
             );
+          } else if (activity === 'subagent tool start') {
+            // Claude Agent calls reach the router as subagent tool events.
+            router.onSessionUpdate(connection, notification('child', 'tool_call'), {
+              kind: 'subagent',
+              toolCallId: 'agent-call',
+              title: 'Agent',
+              status: 'pending',
+              parentToolCallId: null,
+            });
           } else {
             router.onSessionUpdate(connection, notification('child', 'agent_message_chunk'), {
               kind: 'message',
