@@ -71,7 +71,7 @@ export const agentConfigContract = defineContract({
     data: agentAuthStatusSchema,
     error: agentConfigAuthErrorSchema,
   }),
-  /** Drops the cached auth status and publishes `unknown`, without probing (protocol 13.2). */
+  /** Drops the cached auth status and publishes `unknown`, without probing (protocol 13.3). */
   invalidateAuthStatus: fallible({
     input: providerCommandSchema,
     data: z.void(),

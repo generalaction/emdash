@@ -449,7 +449,11 @@ describe('GitRepositoryStore', () => {
       // The replica timed out waiting for the mutation's cursor (for example while
       // reconnecting): the remote exists on the host but no update has arrived yet.
       vi.spyOn(model.mutations, 'addRemote').mockImplementation(async () => ({
-        result: ok({ data: undefined, cursors: [], settled: false }),
+        result: ok({
+          data: { remoteAdded: true, remoteListRefreshed: true },
+          cursors: [],
+          settled: false,
+        }),
         settled: Promise.resolve(),
       }));
       const refreshRemotes = model.states.remotes.refresh.bind(model.states.remotes);
@@ -476,10 +480,16 @@ describe('GitRepositoryStore', () => {
       const store = await startStore();
       const model = store['model'];
       if (!model) throw new Error('repository model is not bound');
-      vi.spyOn(model.mutations, name).mockImplementation(async () => ({
-        result: ok({ data: undefined, cursors: [], settled: false }),
-        settled: Promise.resolve(),
-      }));
+      vi.spyOn(model.mutations, name).mockImplementation(async () => {
+        const data =
+          name === 'addRemote'
+            ? { remoteAdded: true as const, remoteListRefreshed: true }
+            : undefined;
+        return {
+          result: ok({ data, cursors: [], settled: false }),
+          settled: Promise.resolve(),
+        } as never;
+      });
       vi.spyOn(model.states.remotes, 'refresh').mockRejectedValue(new Error('disconnected'));
 
       const result =
@@ -814,7 +824,7 @@ function createSourceControlWire() {
             );
           });
           await context.observed('remotes', revision);
-          return ok(undefined);
+          return ok({ remoteAdded: true, remoteListRefreshed: true });
         },
         removeRemote: async (context) => {
           const revision = remotesState.update(

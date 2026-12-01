@@ -304,10 +304,10 @@ describe('project account persistence in GitHub actions', () => {
       { providerId: 'github', accountId: 'work' },
       { remote: 'origin' }
     );
-    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith({
-      providerId: 'github',
-      accountId: 'work',
-    });
+    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith(
+      { providerId: 'github', accountId: 'work' },
+      { remote: 'origin' }
+    );
   });
 
   it('shows the Git error when fetching a linked remote fails', async () => {
@@ -486,10 +486,10 @@ describe('project account persistence in GitHub actions', () => {
       { providerId: 'gitlab', accountId: 'gitlab-work' },
       { remote: 'origin' }
     );
-    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith({
-      providerId: 'gitlab',
-      accountId: 'gitlab-work',
-    });
+    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith(
+      { providerId: 'gitlab', accountId: 'gitlab-work' },
+      { remote: 'origin' }
+    );
   });
 
   it('retains Add Remote action credentials when remembering the account fails', async () => {
