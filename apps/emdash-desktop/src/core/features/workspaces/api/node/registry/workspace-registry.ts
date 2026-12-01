@@ -40,7 +40,6 @@ export type WorkspaceObservation = Readonly<{
   runtimeOverlay?: WorkspaceRow['runtimeOverlay'];
   lastActivatedAt?: number | null;
   observedAt?: number | null;
-  hostObservedAt?: number | null;
 }>;
 
 export type WorkspaceClaimInput = Readonly<{
@@ -499,7 +498,6 @@ export function workspaceObservationFromRecord(
     runtimeOverlay: record.runtime === null ? null : { version: '1', ...record.runtime },
     lastActivatedAt: record.lastActivatedAt,
     observedAt,
-    hostObservedAt: record.lastObservedAt,
     location: host.location,
     sshConnectionId: host.sshConnectionId,
   };

@@ -1,1 +1,0 @@
-ALTER TABLE `workspaces` ADD `host_observed_at` integer;

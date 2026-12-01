@@ -194,15 +194,12 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       count: number;
     };
     const prepare = vi.spyOn(fixture.sqlite, 'prepare');
-    const updatedAt = Date.parse('2026-01-04T00:00:00.000Z');
 
     records['workspace-0'] = {
       ...records['workspace-0'],
-      git: { ...records['workspace-0'].git!, dirty: false },
+      lastObservedAt: records['workspace-0'].lastObservedAt + 1,
     };
-    expect(await applyWorkspaceRegistrySnapshot({ ...input, observedAt: updatedAt })).toMatchObject(
-      { refreshed: 1 }
-    );
+    expect(await applyWorkspaceRegistrySnapshot(input)).toMatchObject({ refreshed: 1 });
 
     const selects = prepare.mock.calls.map(([sql]) => sql).filter((sql) => /^select /i.test(sql));
     expect(selects.length).toBeLessThanOrEqual(2);
@@ -213,10 +210,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       count: number;
     };
     expect(after.count - before.count).toBe(1);
-    expect(registry.getLive('workspace-0')).toMatchObject({
-      observedAt: updatedAt,
-      observedGit: { dirty: false },
-    });
+    expect(registry.getLive('workspace-0')?.observedAt).toBe(records['workspace-0'].lastObservedAt);
     expect(registry.getLive('workspace-1')).toEqual(unchanged);
   });
 
@@ -269,35 +263,6 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     );
   });
 
-  it('stamps desktop clock on adopt/refresh and avoids rewrites after claim with skewed host clock', async () => {
-    const desktopNow = Date.parse('2026-06-01T12:00:00.000Z');
-    const skewedHostStamp = desktopNow - 2 * 60 * 60 * 1000;
-    const record = hostRecord({ id: 'wt-claimed', lastObservedAt: skewedHostStamp });
-    const registry = createWorkspaceRegistry(fixture.db);
-    const claimed = registry.claim({
-      host: LOCAL_HOST,
-      record,
-      observedAt: desktopNow,
-    });
-    expect(claimed.success).toBe(true);
-
-    const before = fixture.sqlite.prepare('SELECT total_changes() AS count').get();
-    const poke = vi.spyOn(appDbPokes.workspaces, 'poke');
-
-    expect(
-      await applyWorkspaceRegistrySnapshot({
-        db: fixture.db,
-        host: LOCAL_HOST,
-        records: { 'wt-claimed': record },
-        observedAt: desktopNow + 5_000,
-      })
-    ).toMatchObject({ adopted: 0, refreshed: 0 });
-
-    expect(fixture.sqlite.prepare('SELECT total_changes() AS count').get()).toEqual(before);
-    expect(poke).not.toHaveBeenCalled();
-    expect(registry.getLive('wt-claimed')?.observedAt).toBe(desktopNow);
-  });
-
   it('does not rewrite a canonical path just because its Windows casing differs', async () => {
     const record = hostRecord({ id: 'workspace', path: 'C:\\Repo' });
     const input = { db: fixture.db, host: LOCAL_HOST, records: { workspace: record } };
@@ -306,63 +271,6 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     record.path = 'c:\\REPO';
     expect(await applyWorkspaceRegistrySnapshot(input)).toMatchObject({ refreshed: 0 });
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace')?.path).toBe('C:\\Repo');
-  });
-
-  it('stamps an unchanged remote workspace again only when the host observes it again', async () => {
-    const host = seedSshHost('ssh-1');
-    const desktopNow = Date.parse('2026-06-01T12:00:00.000Z');
-    const record = hostRecord({ id: 'repo', lastObservedAt: desktopNow - 7_200_000 });
-    const input = { db: fixture.db, host, records: { repo: record } };
-    const registry = createWorkspaceRegistry(fixture.db);
-
-    await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow });
-    expect(registry.getLive('repo')?.observedAt).toBe(desktopNow);
-    record.lastObservedAt += 60_000;
-
-    expect(
-      await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow + 60_000 })
-    ).toMatchObject({ refreshed: 1 });
-    expect(
-      await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow + 120_000 })
-    ).toMatchObject({ refreshed: 0 });
-    expect(registry.getLive('repo')?.observedAt).toBe(desktopNow + 60_000);
-  });
-
-  it('replaces a legacy host-clock stamp on the first unchanged delivery after upgrade', async () => {
-    const desktopNow = Date.parse('2026-06-01T12:00:00.000Z');
-    const hostStamp = desktopNow + 7_200_000;
-    const record = hostRecord({ id: 'legacy', lastObservedAt: hostStamp });
-    const input = { db: fixture.db, host: seedSshHost('ssh-1'), records: { legacy: record } };
-    await applyWorkspaceRegistrySnapshot({ ...input, observedAt: hostStamp });
-    fixture.sqlite
-      .prepare(`UPDATE workspaces SET host_observed_at = NULL WHERE id = 'legacy'`)
-      .run();
-
-    expect(
-      await applyWorkspaceRegistrySnapshot({ ...input, observedAt: desktopNow })
-    ).toMatchObject({ refreshed: 1 });
-    expect(createWorkspaceRegistry(fixture.db).getLive('legacy')?.observedAt).toBe(desktopNow);
-  });
-
-  it('replays a remote snapshot without writes after a desktop retrack', async () => {
-    const host = seedSshHost('ssh-1');
-    const registry = createWorkspaceRegistry(fixture.db);
-    const record = hostRecord({ id: 'retracked' });
-    const observedAt = record.lastObservedAt + 7_200_000;
-    expect(registry.claim({ host: LOCAL_HOST, record })).toMatchObject({ success: true });
-    expect(registry.retrack({ host, record, observedAt }, LOCAL_HOST)).toMatchObject({
-      success: true,
-    });
-
-    expect(
-      await applyWorkspaceRegistrySnapshot({
-        db: fixture.db,
-        host,
-        records: { retracked: record },
-        observedAt: observedAt + 5_000,
-      })
-    ).toMatchObject({ refreshed: 0 });
-    expect(registry.getLive(record.id)?.observedAt).toBe(observedAt);
   });
 
   it('treats a stored v1 observedGit payload as not yet observed and rewrites it as v2', async () => {
@@ -604,12 +512,11 @@ describe('applyWorkspaceRegistrySnapshot', () => {
   describe('change detection', () => {
     const STAMP = Date.parse('2026-01-02T00:00:00.000Z');
 
-    async function applyOne(record: WorkspaceRecord, observedAt: number = STAMP) {
+    async function applyOne(record: WorkspaceRecord) {
       return applyWorkspaceRegistrySnapshot({
         db: fixture.db,
         host: LOCAL_HOST,
         records: { [record.id]: record },
-        observedAt,
       });
     }
 
@@ -625,13 +532,13 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       expect(poke).toHaveBeenCalledTimes(1);
     });
 
-    it('applies an observation stamped earlier than the stored one (clock moved back)', async () => {
-      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }), STAMP);
+    it('applies an observation stamped earlier than the stored one (Host clock moved back)', async () => {
+      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }));
       const base = hostRecord({ id: 'wt', lastObservedAt: STAMP - 60_000 });
 
-      expect(
-        await applyOne({ ...base, git: { ...base.git!, branch: 'feature/y' } }, STAMP - 60_000)
-      ).toMatchObject({ refreshed: 1 });
+      expect(await applyOne({ ...base, git: { ...base.git!, branch: 'feature/y' } })).toMatchObject(
+        { refreshed: 1 }
+      );
       expect(createWorkspaceRegistry(fixture.db).getLive('wt')).toMatchObject({
         observedAt: STAMP - 60_000,
         observedGit: { branch: 'feature/y' },
@@ -639,10 +546,10 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     });
 
     it('stamps a first observation whose other fields already match', async () => {
-      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }), STAMP);
+      await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }));
       fixture.sqlite.prepare(`UPDATE workspaces SET observed_at = NULL WHERE id = 'wt'`).run();
 
-      expect(await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }), STAMP)).toMatchObject({
+      expect(await applyOne(hostRecord({ id: 'wt', lastObservedAt: STAMP }))).toMatchObject({
         refreshed: 1,
       });
       expect(createWorkspaceRegistry(fixture.db).getLive('wt')?.observedAt).toBe(STAMP);

@@ -24,7 +24,7 @@ export interface ApplyWorkspaceRegistrySnapshotInput {
   db: AppDb;
   host: WorkspaceHostIdentity;
   records: WorkspaceRecords;
-  /** Epoch-ms desktop observation stamp override; defaults to now. */
+  /** Epoch-ms observation override; otherwise each record retains its Host observation stamp. */
   observedAt?: number;
 }
 
@@ -115,7 +115,11 @@ function applyWorkspaceRegistrySnapshotTx(
     // already resolved moves and adoptions; no path or admin-name matching here.
     const existing = hostRowsById.get(record.id) ?? otherLiveById.get(record.id);
     const observation = {
-      ...workspaceObservationFromRecord(record, input.host, observedAt),
+      ...workspaceObservationFromRecord(
+        record,
+        input.host,
+        input.observedAt ?? record.lastObservedAt
+      ),
       path:
         existing?.path !== undefined && existing.path !== null
           ? stableWorkspacePathDisplay(existing.path, record.path)
@@ -231,9 +235,6 @@ const storedObservedJsonMask = sql<number>`(${sql.join(
 /** True when refreshing `existing` with `observation` would persist nothing new. */
 function observationUnchanged(existing: HostRow, observation: WorkspaceObservation): boolean {
   return Object.entries(observation).every(([key, value]) => {
-    // `hostObservedAt` detects new scans. Desktop wall-clock advance alone must
-    // not trigger a rewrite of an already-observed row.
-    if (key === 'observedAt') return existing.observedAt !== null;
     const stored = existing[key as keyof WorkspaceRow];
     if (!isDeepEqual(stored, value)) return false;
     const jsonIndex = (OBSERVED_JSON_COLUMNS as readonly string[]).indexOf(key);
