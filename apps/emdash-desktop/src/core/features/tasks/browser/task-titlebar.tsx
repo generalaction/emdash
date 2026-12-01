@@ -286,6 +286,11 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                     </Tooltip.Root>
                   )}
                 </div>
+                {!isPublished && gitCheckout.headKind === 'branch' && !remotesKnown ? (
+                  <p role="status" className="text-xs text-foreground-muted">
+                    {remotesLoading ? 'Checking remotes…' : 'Could not load remotes'}
+                  </p>
+                ) : null}
               </div>
               <IssueSelector
                 value={taskPayload.linkedIssue ?? null}
