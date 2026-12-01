@@ -155,7 +155,7 @@ export class HostConnectionSupervisor {
   /** When the channel was first found suspect in the current doubt episode. */
   private suspectSince: number | undefined;
   /** The current outage, from detach or loss until the next ready. */
-  private episode: { startedAt: number; reason: string; inputRejected: number } | undefined;
+  private episode: { startedAt: number; reason: string } | undefined;
   private lastSampleLog = { at: -Infinity, kind: '' };
   private lastFocusAt = -Infinity;
   private lastOnlineAt = -Infinity;
@@ -191,9 +191,6 @@ export class HostConnectionSupervisor {
         this.setSlow(false);
         // Requests may still be outstanding: notice the next silent stretch too.
         this.watchForSlow();
-      },
-      onInputRejected: () => {
-        if (this.episode) this.episode.inputRejected += 1;
       },
       onStreakStarted: () => this.watchForSlow(),
       onDisconnect: () => {
@@ -571,7 +568,7 @@ export class HostConnectionSupervisor {
   private beginEpisode(reason: string, detail: { resetSsh?: boolean; silentForMs?: number } = {}) {
     if (this.episode) return;
     const now = this.clock.now();
-    this.episode = { startedAt: now, reason, inputRejected: 0 };
+    this.episode = { startedAt: now, reason };
     const lastAnsweredAt = this.runtimeConnection.lastAnsweredAt;
     this.options.logger?.warn?.('Host connection lost', {
       host: this.options.host,
@@ -904,7 +901,6 @@ export class HostConnectionSupervisor {
               reason: episode.reason,
               episodeSeconds: seconds(this.clock.now() - episode.startedAt),
               attempts: attempt,
-              inputCallsRejected: episode.inputRejected,
             });
           this.info('Host connection ready', {
             generation: this.generation,

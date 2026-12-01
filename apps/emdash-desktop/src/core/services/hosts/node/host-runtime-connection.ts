@@ -31,8 +31,6 @@ export type HostRuntimeConnectionOptions = {
   onRequestTimeout(): void;
   /** Called on every inbound message or byte of the current channel; keep it cheap. */
   onInbound?(): void;
-  /** A terminal or TUI input call on this connection failed (rejected or timed out). */
-  onInputRejected?(): void;
   /** A request on the current channel started waiting with nothing else unanswered. */
   onStreakStarted?(): void;
 };
@@ -75,9 +73,8 @@ export class HostRuntimeConnection {
       clock: options.clock,
       maxHeldCalls: 0,
       instrumentation: {
-        callEnd: ({ errorCode, ok, path }) => {
+        callEnd: ({ errorCode }) => {
           if (errorCode === 'TIMEOUT') options.onRequestTimeout();
-          if (!ok && path.endsWith('sendInput')) options.onInputRejected?.();
         },
         snapshot: ({ errorCode }) => {
           if (errorCode === 'TIMEOUT') options.onRequestTimeout();

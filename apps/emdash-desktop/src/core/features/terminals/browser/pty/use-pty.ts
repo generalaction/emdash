@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { FrontendPty, SessionTheme } from '@core/features/terminals/api/browser/pty/pty';
 import { TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
 import { measureDimensions } from '@core/features/terminals/api/browser/pty/pty-dimensions';
+import { isTerminalGeneratedInput } from '@core/features/terminals/api/browser/pty/pty-session';
 import { buildTerminalFontFamily } from '@core/features/terminals/api/browser/pty/terminal-font';
 import { getCellMetrics } from '@core/features/terminals/api/browser/pty/xterm-cell-metrics';
 import { usePaneSizingContext } from '@core/features/terminals/contributions/browser/pty/pane-sizing-context';
@@ -232,7 +233,12 @@ export function usePty(
 
   const sendInput = useCallback(
     (data: string, options?: { track?: boolean }) => {
-      if (readOnlyRef.current) return;
+      if (readOnlyRef.current) {
+        if (data && !(options?.track === false && isTerminalGeneratedInput(data))) {
+          pty.reportDroppedInput(data);
+        }
+        return;
+      }
       const shouldTrack = options?.track ?? true;
       if (shouldTrack) {
         const submittedMessages = submittedInputBufferRef.current.feed(data);

@@ -13,7 +13,7 @@ import {
   type LiveRuntimeObservation,
 } from '@core/features/projects/api/browser/live-runtime-observation';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
-import { DroppedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
+import { FailedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
 import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
@@ -24,7 +24,6 @@ import {
   type ConversationEvent,
   type CreateConversationParams,
 } from '@core/primitives/conversations/api';
-import { log } from '@core/primitives/logging/browser/logger';
 import { makePtySessionId } from '@core/primitives/pty/api';
 import { getConversationsClient } from './client';
 
@@ -594,8 +593,8 @@ export function createTuiAgentsConnector(
   generation: () => number | undefined
 ): FrontendPtyConnector {
   let clientPromise: ReturnType<typeof getConversationsClient> | null = null;
-  const dropped = new DroppedInputLog(
-    'ConversationManagerStore: dropped TUI input while the host was unavailable',
+  const failedInput = new FailedInputLog(
+    'ConversationManagerStore: TUI input calls failed or could not be confirmed',
     { conversationId }
   );
   const client = () => {
@@ -615,37 +614,21 @@ export function createTuiAgentsConnector(
         throw error;
       }
       return () => {
-        dropped.flush();
+        failedInput.flush();
         void binding.dispose();
       };
     },
     sendInput(data: string) {
       const sentGeneration = generation();
-      if (sentGeneration === undefined) {
-        dropped.dropped(data);
-        return;
-      }
-      dropped.flush();
-      void client()
-        .then(async (runtime) => {
-          if (generation() !== sentGeneration) {
-            dropped.dropped(data);
-            return;
-          }
-          const result = await runtime.tui.sendInput({ conversationId, data });
-          if (!result.success) {
-            log.warn('ConversationManagerStore: TUI input failed', {
-              conversationId,
-              error: result.error,
-            });
-          }
-        })
-        .catch((error) => {
-          log.warn('ConversationManagerStore: failed to send TUI input', {
-            conversationId,
-            error,
-          });
-        });
+      void failedInput.track(data, async () => {
+        if (sentGeneration === undefined) return;
+        const runtime = await client();
+        if (generation() !== sentGeneration) return;
+        return runtime.tui.sendInput({ conversationId, data });
+      });
+    },
+    flushInput() {
+      failedInput.flush();
     },
     resize(cols: number, rows: number) {
       void client().then((runtime) => runtime.tui.resize({ conversationId, cols, rows }));
