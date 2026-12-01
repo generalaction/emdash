@@ -73,10 +73,6 @@ export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
         <div className="absolute inset-0 flex items-center justify-center text-sm text-foreground-muted">
           {store.loading ? (
             'Loading subagent…'
-          ) : store.info?.state === 'idle' ? (
-            // A settled subagent whose transcript was dropped will not come
-            // back on retry; only a not-yet-loaded one can.
-            <span>This subagent’s transcript is no longer available.</span>
           ) : (
             <span>
               This subagent isn’t available.{' '}

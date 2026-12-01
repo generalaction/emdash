@@ -172,7 +172,18 @@ export class AcpTranscriptParser {
 
   /** The subagent row announced on this transcript for `sessionId`, or null. */
   subagentRow(sessionId: string): TranscriptSubagent | null {
-    return this.state.subagentRows.get(sessionId) ?? null;
+    const seq = this.state.subagentRowTurns.get(sessionId);
+    if (seq === undefined) return null;
+    const turn =
+      this.state.transcript.active?.seq === seq
+        ? this.state.transcript.active
+        : turnBySeq(this.state.transcript.committed, seq);
+    return (
+      turn?.items.find(
+        (item): item is TranscriptSubagent =>
+          item.kind === 'subagent-session' && item.sessionId === sessionId
+      ) ?? null
+    );
   }
 
   get plan(): PlanState | null {
@@ -213,4 +224,18 @@ export class AcpTranscriptParser {
       plan: parser.plan,
     };
   }
+}
+
+/** Turns are sorted by seq (asserted by the reducer invariants). */
+function turnBySeq(turns: readonly TranscriptTurn[], seq: number): TranscriptTurn | null {
+  let lo = 0;
+  let hi = turns.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const turn = turns[mid]!;
+    if (turn.seq === seq) return turn;
+    if (turn.seq < seq) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return null;
 }

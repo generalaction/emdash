@@ -1,6 +1,8 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { describe, expect, it, vi } from 'vitest';
+import type { TranscriptSubagent } from '../models/turns';
 import { decodeSessionUpdate } from './decode';
+import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
 import { AcpTranscriptParser } from './parser';
 import { SubagentTranscripts } from './subagent-transcripts';
@@ -233,55 +235,7 @@ describe('SubagentTranscripts', () => {
   });
 });
 
-describe('SubagentTranscripts child cap', () => {
-  const settleChild = (subagents: SubagentTranscripts, id: string, parent: string, at: number) => {
-    subagents.push(id, task(id, parent, `work ${id}`), at);
-    subagents.settle(announce(id, { state: 'idle', stopReason: 'end_turn' }) as never, at + 1);
-  };
-
-  it('evicts the oldest settled child first beyond the cap', () => {
-    const subagents = new SubagentTranscripts('conv', () => {}, 3);
-    settleChild(subagents, 'c0', 'root', 1);
-    settleChild(subagents, 'c1', 'root', 10);
-    settleChild(subagents, 'c2', 'root', 20);
-    settleChild(subagents, 'c3', 'root', 30);
-
-    expect(subagents.sessionIds()).toEqual(['c1', 'c2', 'c3']);
-  });
-
-  it('never drops a running child or an ancestor of a held descendant', () => {
-    const subagents = new SubagentTranscripts('conv', () => {}, 3);
-    subagents.push('a', task('a', 'root', 'delegate'), 1);
-    subagents.push('a', announce('b', { state: 'running' }, { title: 'B' }), 2);
-    subagents.push('b', task('b', 'a', 'mid'), 3);
-    subagents.push('b', announce('c', { state: 'running' }, { title: 'C' }), 4);
-    subagents.push('c', task('c', 'b', 'leaf'), 5);
-    subagents.push('a', announce('b', { state: 'idle', stopReason: 'end_turn' }), 6);
-    subagents.settle(announce('a', { state: 'idle', stopReason: 'end_turn' }) as never, 7);
-
-    for (let i = 0; i < 5; i++) settleChild(subagents, `filler-${i}`, 'root', 10 + i * 10);
-
-    expect(subagents.get('a')).toBeDefined();
-    expect(subagents.get('b')).toBeDefined();
-    expect(subagents.get('c')).toBeDefined();
-    expect(subagents.runningNestedCount()).toBeGreaterThan(0);
-  });
-
-  it('gives a dropped child a fresh transcript when it resumes', () => {
-    const subagents = new SubagentTranscripts('conv', () => {}, 2);
-    settleChild(subagents, 'x', 'root', 1);
-    settleChild(subagents, 'y', 'root', 10);
-    settleChild(subagents, 'z', 'root', 20);
-    expect(subagents.get('x')).toBeUndefined();
-
-    subagents.push('x', task('x', 'root', 'again'), 100);
-    const parser = subagents.get('x')!;
-    expect(parser.history).toHaveLength(0);
-    expect(parser.activeTurn?.items).toContainEqual(
-      expect.objectContaining({ kind: 'message', text: 'again' })
-    );
-  });
-
+describe('SubagentTranscripts row lookup', () => {
   it('finds a nested row by id through the announcing child', () => {
     const parent = new AcpTranscriptParser({ conversationId: 'conv' });
     const subagents = new SubagentTranscripts('conv', () => {});
@@ -293,8 +247,143 @@ describe('SubagentTranscripts child cap', () => {
       state: 'running',
     });
     expect(subagents.row(parent, 'missing')).toBeNull();
+
+    subagents.push('child', announce('grandchild', { state: 'idle', stopReason: 'end_turn' }), 2);
+    expect(subagents.row(parent, 'grandchild')).toMatchObject({ state: 'idle' });
   });
 });
+
+// --- Reference implementation: SubagentTranscripts exactly as on main (scan lookup) ---
+
+interface ReferenceTranscript {
+  readonly parser: AcpTranscriptParser;
+  /** Tool calls the child reported itself; any other parent belongs to another session. */
+  readonly tools: Set<string>;
+}
+
+/**
+ * The transcripts of a conversation's subagents (ACP child sessions), one per child
+ * session id, including nested children. Each is folded by the same reducer as the
+ * conversation's own transcript.
+ */
+class ReferenceTranscripts {
+  private readonly children = new Map<string, ReferenceTranscript>();
+  /** While the conversation replays, so is every child, nested ones too. */
+  private replaying = false;
+
+  constructor(
+    private readonly conversationId: string,
+    private readonly onChanged: (sessionId: string) => void
+  ) {}
+
+  get(sessionId: string): AcpTranscriptParser | undefined {
+    return this.children.get(sessionId)?.parser;
+  }
+
+  sessionIds(): string[] {
+    return [...this.children.keys()];
+  }
+
+  /** The row of subagent `sessionId` in `parent` or in one of these transcripts (nested). */
+  row(parent: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
+    for (const parser of [parent, ...[...this.children.values()].map((child) => child.parser)]) {
+      const row = referenceRowIn(parser, sessionId);
+      if (row) return row;
+    }
+    return null;
+  }
+
+  /**
+   * How many subagents the children started (nested child sessions) are still running.
+   * Other agents a child reports only as tool calls are its own work, not this conversation's.
+   */
+  runningNestedCount(): number {
+    let count = 0;
+    for (const { parser } of this.children.values()) {
+      count += parser.agents.filter(
+        (agent) => agent.status === 'running' && referenceRowIn(parser, agent.agentId) !== null
+      ).length;
+    }
+    return count;
+  }
+
+  /** Folds one update the child sent on its own session. */
+  push(sessionId: string, event: NormalizedEvent, at = Date.now()): void {
+    if (event.kind === 'ignored' || event.kind === 'mcp_startup_failure') return;
+    const child = this.child(sessionId, at);
+    // A child's call can name the parent's launching call as its parent; that call is
+    // not part of the child's transcript.
+    const own =
+      isToolEvent(event) &&
+      event.parentToolCallId !== null &&
+      !child.tools.has(event.parentToolCallId)
+        ? { ...event, parentToolCallId: null }
+        : event;
+    child.parser.pushEvent(own, at);
+    if (isToolEvent(own)) child.tools.add(own.toolCallId);
+    this.onChanged(sessionId);
+    if (event.kind === 'subagent_session') {
+      // A nested child's row changed.
+      this.onChanged(event.sessionId);
+      this.settle(event, at);
+    }
+  }
+
+  /**
+   * Applies a parent's report on a child: a child that went idle ended its run, so its
+   * open turn is committed.
+   */
+  settle(event: Extract<NormalizedEvent, { kind: 'subagent_session' }>, at = Date.now()): void {
+    if (event.state !== 'idle') return;
+    const child = this.children.get(event.sessionId);
+    if (!child?.parser.activeTurn) return;
+    child.parser.endTurn(at);
+    this.onChanged(event.sessionId);
+  }
+
+  clear(): void {
+    this.children.clear();
+  }
+
+  /** The conversation replays: every child reports again and is folded as replayed. */
+  beginReplay(): void {
+    this.children.clear();
+    this.replaying = true;
+  }
+
+  endReplay(at = Date.now()): void {
+    this.replaying = false;
+    for (const { parser } of this.children.values()) parser.endReplay(at);
+  }
+
+  private child(sessionId: string, at: number): ReferenceTranscript {
+    let child = this.children.get(sessionId);
+    if (!child) {
+      child = {
+        parser: new AcpTranscriptParser({
+          conversationId: `${this.conversationId}:subagent:${sessionId}`,
+          sessionId,
+        }),
+        tools: new Set(),
+      };
+      if (this.replaying) child.parser.beginReplay(at);
+      this.children.set(sessionId, child);
+    }
+    return child;
+  }
+}
+
+function referenceRowIn(parser: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
+  const turns = parser.activeTurn ? [...parser.history, parser.activeTurn] : parser.history;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const row = turns[i]?.items.find(
+      (item): item is TranscriptSubagent =>
+        item.kind === 'subagent-session' && item.sessionId === sessionId
+    );
+    if (row) return row;
+  }
+  return null;
+}
 
 /** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
 function rng(seed: number) {
@@ -309,129 +398,145 @@ function rng(seed: number) {
   return {
     int: (n: number) => Math.floor(next() * n),
     pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
-    chance: (p: number) => next() < p,
   };
 }
 
-describe('SubagentTranscripts under seeded random interleavings', () => {
-  it('holds its invariants at a small child limit', () => {
+describe('SubagentTranscripts differential vs main reference', () => {
+  it('row() and runningNestedCount() match the reference at every step', () => {
     const IDS = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5'] as const;
-    for (let seed = 1; seed <= 200; seed++) {
-      const random = rng(seed);
-      const capped = new SubagentTranscripts('conv', () => {}, 3);
-      const uncapped = new SubagentTranscripts('conv', () => {}, 10_000);
-      const cappedParent = new AcpTranscriptParser({ conversationId: 'conv' });
-      const uncappedParent = new AcpTranscriptParser({ conversationId: 'conv' });
-      const parents = new Map<string, string>([['c0', 'root']]);
-      const ops: Array<(s: SubagentTranscripts, parent: AcpTranscriptParser) => void> = [];
-      let at = 0;
-      const announceTo = (
-        s: SubagentTranscripts,
-        parent: AcpTranscriptParser,
-        from: string,
-        child: string,
-        state: 'running' | 'idle',
-        at: number
-      ) => {
-        const event = announce(child, { state, stopReason: 'end_turn' });
-        if (from === 'root') {
-          parent.pushEvent(event, at);
-          s.settle(event as never, at);
-        } else {
-          s.push(from, event, at);
-        }
-      };
-      for (let step = 0; step < 120; step++) {
-        at += 10;
-        const when = at;
-        const kind = random.int(5);
-        if (kind === 0) {
-          // Launch (or resume) a child under a known parent.
-          const child = random.pick(IDS);
-          const from = parents.get(child) ?? 'root';
-          ops.push((s, parent) => announceTo(s, parent, from, child, 'running', when));
-          if (!parents.has(child))
-            parents.set(child, random.pick(['root', ...IDS.filter((id) => id !== child)]));
-        } else if (kind === 1) {
-          // Nested launch: a child is announced by its one recorded parent.
-          const child = random.pick(IDS);
-          if (!parents.has(child)) {
-            parents.set(child, random.pick(IDS.filter((id) => id !== child)));
-          }
-          const from = parents.get(child)!;
-          if (from === 'root') {
-            ops.push((s, parent) => announceTo(s, parent, 'root', child, 'running', when));
-          } else {
-            ops.push((s) => s.push(from, announce(child, { state: 'running' }), when));
-          }
-        } else if (kind === 2) {
-          const id = random.pick(IDS);
-          ops.push((s) => s.push(id, task(id, parents.get(id) ?? 'root', `work ${when}`), when));
-        } else if (kind === 3) {
-          const id = random.pick(IDS);
-          const from = parents.get(id) ?? 'root';
-          ops.push((s, parent) => announceTo(s, parent, from, id, 'idle', when));
-        } else {
-          // Late tool update for a possibly-dropped child.
-          const id = random.pick(IDS);
-          ops.push((s) =>
-            s.push(
-              id,
-              {
-                kind: 'tool_update',
-                toolCallId: `late-${when}`,
-                parentToolCallId: null,
-                status: 'completed',
-              },
-              when
-            )
-          );
-        }
-      }
-      const settleAll = (s: SubagentTranscripts, parent: AcpTranscriptParser) => {
-        for (const id of IDS) announceTo(s, parent, parents.get(id) ?? 'root', id, 'idle', 99_999);
-      };
-
+    for (let seed = 1; seed <= 300; seed++) {
       try {
-        for (const op of ops) {
-          op(capped, cappedParent);
-          op(uncapped, uncappedParent);
-          expect(capped.sessionIds().length).toBeLessThanOrEqual(
-            3 + capped.runningNestedCount() + IDS.length
-          );
-        }
-        // Rows for held children agree with the uncapped run on identity and
-        // outcome (a dropped owner's recreated row restarts its timestamps).
-        for (const id of capped.sessionIds()) {
-          // The conversation's own rows (top-level children) are never capped,
-          // so they must match the uncapped run exactly; a nested row lives in
-          // its owner's transcript, which may itself have been dropped.
-          if ((parents.get(id) ?? 'root') === 'root') {
-            expect(capped.row(cappedParent, id)).toEqual(uncapped.row(uncappedParent, id));
+        const random = rng(seed);
+        const actual = new SubagentTranscripts('conv', () => {});
+        const reference = new ReferenceTranscripts('conv', () => {});
+        const actualParent = new AcpTranscriptParser({ conversationId: 'conv' });
+        const referenceParent = new AcpTranscriptParser({ conversationId: 'conv' });
+        const parents = new Map<string, string>([['c0', 'root']]);
+        let at = 0;
+        const announceTo = (
+          s: SubagentTranscripts | ReferenceTranscripts,
+          parent: AcpTranscriptParser,
+          from: string,
+          child: string,
+          state: 'running' | 'idle',
+          when: number,
+          extra: Record<string, unknown> = {}
+        ) => {
+          const event = announce(child, { state, stopReason: 'end_turn' }, extra);
+          if (from === 'root') {
+            parent.pushEvent(event, when);
+            s.settle(event as never, when);
+          } else {
+            s.push(from, event, when);
           }
+        };
+        const check = () => {
+          expect(actual.runningNestedCount()).toBe(reference.runningNestedCount());
+          expect(actual.sessionIds().sort()).toEqual(reference.sessionIds().sort());
+          for (const id of IDS) {
+            expect(actual.row(actualParent, id)).toEqual(reference.row(referenceParent, id));
+          }
+        };
+        const ops: Array<
+          (s: SubagentTranscripts | ReferenceTranscripts, parent: AcpTranscriptParser) => void
+        > = [];
+        for (let step = 0; step < 150; step++) {
+          at += 10;
+          const when = at;
+          const kind = random.int(6);
+          const child = random.pick(IDS);
+          let op: (typeof ops)[number];
+          if (kind === 0) {
+            const from = parents.get(child) ?? 'root';
+            op = (s, parent) => announceTo(s, parent, from, child, 'running', when);
+          } else if (kind === 1) {
+            if (!parents.has(child)) {
+              parents.set(child, random.pick(IDS.filter((id) => id !== child)));
+            }
+            const from = parents.get(child)!;
+            op =
+              from === 'root'
+                ? (s, parent) => announceTo(s, parent, from, child, 'running', when)
+                : (s) => s.push(from, announce(child, { state: 'running' }), when);
+          } else if (kind === 2) {
+            const event: NormalizedEvent =
+              random.int(2) === 0
+                ? task(child, parents.get(child) ?? 'root', `work ${when}`)
+                : {
+                    kind: 'subagent',
+                    toolCallId: `agent-${when}`,
+                    title: 'Agent',
+                    status: 'pending',
+                    parentToolCallId: null,
+                    agentId: random.pick(IDS),
+                  };
+            op = (s) => s.push(child, event, when);
+            if (event.kind === 'subagent' && event.agentId && !parents.has(event.agentId)) {
+              parents.set(event.agentId, child);
+            }
+          } else if (kind === 3) {
+            const from = parents.get(child) ?? 'root';
+            op = (s, parent) => announceTo(s, parent, from, child, 'idle', when);
+          } else if (kind === 4) {
+            // Late metadata patch for an announced child.
+            const from = parents.get(child) ?? 'root';
+            const event = announce(child, undefined, { title: `renamed ${when}` });
+            op =
+              from === 'root'
+                ? (s, parent) => {
+                    parent.pushEvent(event, when);
+                    s.settle(event as never, when);
+                  }
+                : (s) => s.push(from, event, when);
+          } else {
+            op = (s) =>
+              s.push(
+                child,
+                {
+                  kind: 'tool_update',
+                  toolCallId: `late-${when}`,
+                  parentToolCallId: null,
+                  status: 'completed',
+                },
+                when
+              );
+          }
+          ops.push(op);
+          op(actual, actualParent);
+          op(reference, referenceParent);
+          check();
         }
-        settleAll(capped, cappedParent);
-        settleAll(uncapped, uncappedParent);
-        expect(capped.runningNestedCount()).toBe(0);
-        expect(uncapped.runningNestedCount()).toBe(0);
-
-        // Live and replayed state agree for what is held.
-        const replayed = new SubagentTranscripts('conv', () => {}, 3);
+        // Replay of the same stream on a fresh instance agrees with live.
+        const replayed = new SubagentTranscripts('conv', () => {});
         const replayParent = new AcpTranscriptParser({ conversationId: 'conv' });
         replayed.beginReplay();
         for (const op of ops) op(replayed, replayParent);
         replayed.endReplay(99_998);
-        settleAll(replayed, replayParent);
+        for (const id of IDS) {
+          announceTo(replayed, replayParent, parents.get(id) ?? 'root', id, 'idle', 99_999);
+          announceTo(actual, actualParent, parents.get(id) ?? 'root', id, 'idle', 99_999);
+          announceTo(reference, referenceParent, parents.get(id) ?? 'root', id, 'idle', 99_999);
+        }
         expect(replayed.runningNestedCount()).toBe(0);
         for (const id of replayed.sessionIds()) {
-          if (capped.get(id) && (parents.get(id) ?? 'root') === 'root') {
-            expect(replayed.row(replayParent, id)).toEqual(capped.row(cappedParent, id));
+          if (actual.get(id) && (parents.get(id) ?? 'root') === 'root') {
+            // Replayed rows carry the replayed marker; identity/state must agree.
+            const summarize = (row: ReturnType<SubagentTranscripts['row']>) =>
+              row && { sessionId: row.sessionId, state: row.state, outcome: row.outcome };
+            expect(summarize(replayed.row(replayParent, id))).toEqual(
+              summarize(actual.row(actualParent, id))
+            );
           }
         }
+        expect(actual.runningNestedCount()).toBe(0);
+        expect(reference.runningNestedCount()).toBe(0);
+        check();
       } catch (error) {
         throw new Error(
           `seed ${seed} failed: ${error instanceof Error ? error.message : String(error)}`,
-          { cause: error }
+          {
+            cause: error,
+          }
         );
       }
     }
