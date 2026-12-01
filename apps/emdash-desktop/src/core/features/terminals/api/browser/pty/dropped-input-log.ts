@@ -39,7 +39,9 @@ export class DroppedInputLog {
 
   /** Input can be sent again (or the session is closing): report the episode, if any. */
   flush(): void {
-    this.flushWhenIdle = this.pending > 0;
+    // Only an existing episode may defer its report until sends settle; arming
+    // on an empty log would report the NEXT failure the moment it lands.
+    this.flushWhenIdle = this.pending > 0 && this.chunks > 0;
     if (this.flushWhenIdle) return;
     if (this.chunks === 0) return;
     log.warn(this.message, {
@@ -130,7 +132,9 @@ export class FailedInputLog {
   /** The pane recovered or is closing: report the failure episode after outstanding sends. */
   flush(): void {
     this.cancelRecovery();
-    this.flushWhenIdle = this.pending > 0;
+    // Only an existing episode may defer its report until sends settle; arming
+    // on an empty log would report the NEXT failure the moment it lands.
+    this.flushWhenIdle = this.pending > 0 && this.calls > 0;
     if (this.flushWhenIdle) return;
     if (this.calls === 0) return;
     log.warn(this.message, {

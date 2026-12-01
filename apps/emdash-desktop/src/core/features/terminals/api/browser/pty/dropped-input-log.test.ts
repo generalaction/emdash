@@ -55,4 +55,32 @@ describe('FailedInputLog', () => {
       error: first,
     });
   });
+
+  it('does not let a flush on an empty log report the next failure immediately', async () => {
+    const failed = new FailedInputLog('unconfirmed input', { terminalId: 't1' }, () => 1_000);
+    let rejectSend: ((reason: unknown) => void) | undefined;
+    const held = failed.track(
+      'held',
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSend = reject;
+        })
+    );
+    // Recovery flush while the held send is pending and nothing has failed yet.
+    failed.flush();
+    rejectSend!(new Error('still down'));
+    await expect(held).resolves.toBe('unconfirmed');
+    expect(log.warn).not.toHaveBeenCalled();
+
+    // Further failures join the same episode instead of warning per keystroke.
+    await failed.track('x', async () => ({ success: false, error: new Error('down again') }));
+    expect(log.warn).not.toHaveBeenCalled();
+
+    failed.flush();
+    expect(log.warn).toHaveBeenCalledOnce();
+    expect(log.warn).toHaveBeenCalledWith(
+      'unconfirmed input',
+      expect.objectContaining({ failedCalls: 2 })
+    );
+  });
 });

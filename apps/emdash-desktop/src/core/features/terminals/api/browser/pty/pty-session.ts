@@ -187,8 +187,9 @@ export class PtySession {
               const size = this.pendingSize;
               this.pendingSize = null;
               if (size) this.connector.resize?.(size.cols, size.rows);
-              this.releaseHeld();
+              // Report the previous episode before held sends start a new one.
               this.flushInputLogs();
+              this.releaseHeld();
               runInAction(() => {
                 this.status = 'ready';
               });
