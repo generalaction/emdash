@@ -219,7 +219,7 @@ export const workspaces = sqliteTable(
     /** Persisted overlay for one renderer read path; a daemon-restart delivery clears it. */
     runtimeOverlay: versionedJsonColumn(workspaceRuntimeOverlay)('runtime_overlay'),
     lastActivatedAt: integer('last_activated_at'),
-    /** Epoch-ms host observation stamp for the registry sync path. */
+    /** Epoch-ms desktop observation stamp for the registry sync path. */
     observedAt: integer('observed_at'),
     /**
      * Durable deletion intent (ADR 0006): frozen options + the target record UUID,

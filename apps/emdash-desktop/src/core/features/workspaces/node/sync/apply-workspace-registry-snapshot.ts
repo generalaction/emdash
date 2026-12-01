@@ -1,6 +1,6 @@
 import type { WorkspaceRecords } from '@emdash/core/runtimes/workspace-registry/api';
 import { isDeepEqual } from '@emdash/shared';
-import { and, eq, getTableColumns, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import {
   createWorkspaceRegistry,
   isAnnotatedWorkspace,
@@ -24,7 +24,7 @@ export interface ApplyWorkspaceRegistrySnapshotInput {
   db: AppDb;
   host: WorkspaceHostIdentity;
   records: WorkspaceRecords;
-  /** Epoch-ms observation override; otherwise each record retains its Host observation stamp. */
+  /** Epoch-ms desktop observation stamp override; defaults to now. */
   observedAt?: number;
 }
 
@@ -91,10 +91,6 @@ function applyWorkspaceRegistrySnapshotTx(
   const observedAt = input.observedAt ?? Date.now();
   const hostRows = loadLiveHostRows(tx, input.host);
   const hostRowsById = new Map(hostRows.map((row) => [row.id, row]));
-  const annotations = loadWorkspaceAnnotations(
-    tx,
-    hostRows.map((row) => row.id)
-  );
   assertNoIdentityConflicts(input.host, hostRows, input.records);
   releaseMovedPaths(tx, hostRows, input.records);
   const counts: ApplyWorkspaceRegistrySnapshotResult = {
@@ -105,24 +101,21 @@ function applyWorkspaceRegistrySnapshotTx(
     purgedTombstones: 0,
   };
 
-  const tombstoned = loadTombstonedIds(
-    tx,
-    Object.values(input.records).map((record) => record.id)
+  const recordList = Object.values(input.records);
+  const unknownIds = recordList.flatMap((record) =>
+    hostRowsById.has(record.id) ? [] : [record.id]
   );
+  const { tombstoned, otherLiveById } = loadUnknownRecords(tx, unknownIds);
   const seen = new Set<string>();
-  for (const record of Object.values(input.records)) {
+  for (const record of recordList) {
     seen.add(record.id);
     // Desktop untracking is durable: a delivery never resurrects a tombstoned row.
     if (tombstoned.has(record.id)) continue;
     // Matching is a primary-key lookup on the preserved workspace UUID — the host
     // already resolved moves and adoptions; no path or admin-name matching here.
-    const existing = hostRowsById.get(record.id) ?? registry.getLive(record.id, tx);
+    const existing = hostRowsById.get(record.id) ?? otherLiveById.get(record.id);
     const observation = {
-      ...workspaceObservationFromRecord(
-        record,
-        input.host,
-        input.observedAt ?? record.lastObservedAt
-      ),
+      ...workspaceObservationFromRecord(record, input.host, observedAt),
       path:
         existing?.path !== undefined && existing.path !== null
           ? stableWorkspacePathDisplay(existing.path, record.path)
@@ -136,18 +129,24 @@ function applyWorkspaceRegistrySnapshotTx(
           ...observation,
           createdAt: new Date(record.createdAt).toISOString(),
         },
-        tx
+        tx,
+        { pathChecked: true }
       );
       counts.adopted += 1;
       continue;
     }
     if (observationUnchanged(existing, observation)) continue;
-    registry.refresh(record.id, observation, tx);
+    registry.refresh(record.id, observation, tx, { pathChecked: true });
     counts.refreshed += 1;
   }
 
-  for (const row of hostRows) {
-    if (seen.has(row.id)) continue;
+  const unmatchedRows = hostRows.filter((row) => !seen.has(row.id));
+  const annotationCandidateIds = unmatchedRows.flatMap((row) =>
+    row.deletionTombstone === null && row.config === null ? [row.id] : []
+  );
+  const annotations = loadWorkspaceAnnotations(tx, annotationCandidateIds);
+
+  for (const row of unmatchedRows) {
     // Purge-on-mirror-confirmed-gone (ADR 0006): the delivery is the host's full
     // snapshot, so a live tombstoned row absent from it has converged — the pending
     // deletion completed (or the record never existed). The untrack is the purge;
@@ -232,6 +231,9 @@ const storedObservedJsonMask = sql<number>`(${sql.join(
 /** True when refreshing `existing` with `observation` would persist nothing new. */
 function observationUnchanged(existing: HostRow, observation: WorkspaceObservation): boolean {
   return Object.entries(observation).every(([key, value]) => {
+    // `observedAt` is stamped with the desktop clock on writes; once a row has
+    // been observed, wall-clock advance alone must not trigger a rewrite.
+    if (key === 'observedAt') return existing.observedAt !== null;
     const stored = existing[key as keyof WorkspaceRow];
     if (!isDeepEqual(stored, value)) return false;
     const jsonIndex = (OBSERVED_JSON_COLUMNS as readonly string[]).indexOf(key);
@@ -256,14 +258,26 @@ function loadLiveHostRows(tx: DrizzleTx, host: WorkspaceHostIdentity): HostRow[]
     .all();
 }
 
-function loadTombstonedIds(tx: DrizzleTx, recordIds: string[]): Set<string> {
-  if (recordIds.length === 0) return new Set();
+function loadUnknownRecords(
+  tx: DrizzleTx,
+  unknownIds: string[]
+): { tombstoned: Set<string>; otherLiveById: Map<string, HostRow> } {
+  const tombstoned = new Set<string>();
+  const otherLiveById = new Map<string, HostRow>();
+  if (unknownIds.length === 0) return { tombstoned, otherLiveById };
   const rows = tx
-    .select({ id: workspaces.id })
+    .select({ ...getTableColumns(workspaces), storedObservedJson: storedObservedJsonMask })
     .from(workspaces)
-    .where(and(inArray(workspaces.id, recordIds), isNotNull(workspaces.untrackedAt)))
+    .where(inArray(workspaces.id, unknownIds))
     .all();
-  return new Set(rows.map((row) => row.id));
+  for (const row of rows) {
+    if (row.untrackedAt !== null) {
+      tombstoned.add(row.id);
+    } else {
+      otherLiveById.set(row.id, row);
+    }
+  }
+  return { tombstoned, otherLiveById };
 }
 
 function assertNoIdentityConflicts(
@@ -271,26 +285,48 @@ function assertNoIdentityConflicts(
   rows: readonly WorkspaceRow[],
   records: WorkspaceRecords
 ): void {
-  const ownerByPath = new Map<string, string>();
+  const ownersByPath = new Map<string, Set<string>>();
   const rowById = new Map(rows.map((row) => [row.id, row]));
   for (const row of rows) {
-    if (row.path !== null) ownerByPath.set(workspacePathIdentityKey(row.path), row.id);
+    if (row.path === null) continue;
+    const key = workspacePathIdentityKey(row.path);
+    let owners = ownersByPath.get(key);
+    if (!owners) {
+      owners = new Set();
+      ownersByPath.set(key, owners);
+    }
+    owners.add(row.id);
   }
   // A known id may legitimately move. Release its old observed path in the
   // preflight model before checking the full incoming assignment.
   for (const record of Object.values(records)) {
     const previous = rowById.get(record.id);
     if (previous?.path) {
-      const previousKey = workspacePathIdentityKey(previous.path);
-      if (ownerByPath.get(previousKey) === record.id) ownerByPath.delete(previousKey);
+      ownersByPath.get(workspacePathIdentityKey(previous.path))?.delete(record.id);
     }
   }
+  const incomingOwnerByPath = new Map<string, string>();
   for (const record of Object.values(records)) {
     const pathKey = workspacePathIdentityKey(record.path);
-    const conflictingId = ownerByPath.get(pathKey);
-    if (conflictingId !== undefined && conflictingId !== record.id) {
-      throw new WorkspaceIdentityConflictError(host, record.path, record.id, conflictingId);
+    const incomingConflict = incomingOwnerByPath.get(pathKey);
+    if (incomingConflict !== undefined && incomingConflict !== record.id) {
+      throw new WorkspaceIdentityConflictError(host, record.path, record.id, incomingConflict);
     }
-    ownerByPath.set(pathKey, record.id);
+    const previous = rowById.get(record.id);
+    const inPlaceUnchanged =
+      previous?.path !== null &&
+      previous?.path !== undefined &&
+      stableWorkspacePathDisplay(previous.path, record.path) === previous.path;
+    if (!inPlaceUnchanged) {
+      const existingOwners = ownersByPath.get(pathKey);
+      if (existingOwners) {
+        for (const conflictingId of existingOwners) {
+          if (conflictingId !== record.id) {
+            throw new WorkspaceIdentityConflictError(host, record.path, record.id, conflictingId);
+          }
+        }
+      }
+    }
+    incomingOwnerByPath.set(pathKey, record.id);
   }
 }
