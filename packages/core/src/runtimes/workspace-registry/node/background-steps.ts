@@ -363,7 +363,8 @@ export async function executePushBranch(input: {
     if (!remote) {
       return { status: 'failed', message: 'Repository has no remote to push to' };
     }
-    await exec.exec(['push', '-u', remote, input.branch]);
+    // Stop option parsing so the remote and branch stay positional arguments.
+    await exec.exec(['push', '-u', '--end-of-options', remote, input.branch]);
     return { status: 'succeeded' };
   } catch (error) {
     return { status: 'failed', message: describe(error) };

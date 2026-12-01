@@ -63,15 +63,27 @@ export const createWorkspaceInputSchema = z.object({
 });
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceInputSchema>;
 
+export const LEADING_DASH_REF_MESSAGE = 'Branch names cannot start with "-"';
+
+/** True for a branch or ref that git would read as an option. */
+export function isLeadingDashRef(ref: string | null | undefined): boolean {
+  return ref?.startsWith('-') ?? false;
+}
+
+const refArgumentSchema = z
+  .string()
+  .min(1)
+  .refine((ref) => !isLeadingDashRef(ref), { message: LEADING_DASH_REF_MESSAGE });
+
 export const createWorktreeInputSchema = z
   .object({
     /** Desktop-minted UUID for the new worktree record. */
     workspaceId: z.string().min(1),
     /** The registered repository record to create from. */
     repositoryId: z.string().min(1),
-    branch: z.string().min(1),
+    branch: refArgumentSchema,
     /** Optional when gitSetup.fetchBranch materializes the branch instead. */
-    baseRef: z.string().min(1).optional(),
+    baseRef: refArgumentSchema.optional(),
     path: z.string().min(1),
     preservePatterns: z.array(z.string()).default([]),
     publish: workspacePublishTargetSchema.optional(),

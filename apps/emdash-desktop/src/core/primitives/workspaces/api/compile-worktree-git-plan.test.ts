@@ -318,3 +318,54 @@ describe('compileWorktreeGitPlan — GitLab merge requests', () => {
     );
   });
 });
+
+describe('compileWorktreeGitPlan — leading-dash branch names', () => {
+  const refusal = 'Branch names cannot start with "-".';
+
+  it('refuses a new branch name starting with "-"', () => {
+    const git: GitHalf = {
+      kind: 'create-branch',
+      branchName: '-foo',
+      fromBranch: { type: 'local', branch: 'main' },
+    };
+    expect(() => compileWorktreeGitPlan(git, context)).toThrow(refusal);
+  });
+
+  it('refuses a local base branch starting with "-"', () => {
+    const git: GitHalf = {
+      kind: 'create-branch',
+      branchName: 'feature/x',
+      fromBranch: { type: 'local', branch: '-foo' },
+    };
+    expect(() => compileWorktreeGitPlan(git, context)).toThrow(refusal);
+  });
+
+  it('refuses an existing branch starting with "-"', () => {
+    expect(() =>
+      compileWorktreeGitPlan({ kind: 'use-branch', branchName: '-foo' }, context)
+    ).toThrow(refusal);
+  });
+
+  it('refuses a same-repository pull request head starting with "-"', () => {
+    expect(() => compileWorktreeGitPlan(prBranch({ headBranch: '-foo' }), context)).toThrow(
+      refusal
+    );
+  });
+
+  it('accepts a fork pull request head starting with "-" under its pr/<n>/ prefix', () => {
+    const plan = compileWorktreeGitPlan(prBranch({ headBranch: '-foo', isFork: true }), context);
+    expect(plan.branch).toBe('pr/42/-foo');
+  });
+
+  it('accepts a remote base branch whose name starts with "-"', () => {
+    const plan = compileWorktreeGitPlan(
+      {
+        kind: 'create-branch',
+        branchName: 'feature/x',
+        fromBranch: { type: 'remote', branch: '-foo', remote: { name: 'origin', url: 'u' } },
+      },
+      context
+    );
+    expect(plan.baseRef).toBe('origin/-foo');
+  });
+});

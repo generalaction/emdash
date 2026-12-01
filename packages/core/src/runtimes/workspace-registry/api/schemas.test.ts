@@ -130,4 +130,42 @@ describe('createWorktreeInputSchema', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  it('rejects a branch name starting with "-"', () => {
+    const result = createWorktreeInputSchema.safeParse({
+      ...base,
+      branch: '-foo',
+      baseRef: 'main',
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]).toMatchObject({
+      path: ['branch'],
+      message: 'Branch names cannot start with "-"',
+    });
+  });
+
+  it('rejects a base ref starting with "-"', () => {
+    const result = createWorktreeInputSchema.safeParse({ ...base, baseRef: '-foo' });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]).toMatchObject({
+      path: ['baseRef'],
+      message: 'Branch names cannot start with "-"',
+    });
+  });
+
+  it.each(['main', 'origin/main', 'upstream/feature/x', 'a1b2c3d4e5f6'])(
+    'accepts the ordinary base ref %s',
+    (baseRef) => {
+      expect(createWorktreeInputSchema.safeParse({ ...base, baseRef }).success).toBe(true);
+    }
+  );
+
+  it('still accepts a dash inside a branch name', () => {
+    const result = createWorktreeInputSchema.safeParse({
+      ...base,
+      branch: 'fix-x',
+      baseRef: 'main',
+    });
+    expect(result.success).toBe(true);
+  });
 });
