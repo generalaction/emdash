@@ -202,18 +202,7 @@ function RemoteDirectorySelector({
         <div className="flex items-start gap-3">
           <CloudOff aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-foreground-warning" />
           <div role={hasIssue ? 'alert' : 'status'} className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="font-medium text-foreground">{title}</p>
-              {isBackgroundRetrying && (
-                <span className="inline-flex items-center gap-1 text-xs text-foreground-muted">
-                  <Loader2
-                    aria-hidden="true"
-                    className="size-3 animate-spin motion-reduce:animate-none"
-                  />
-                  Retrying…
-                </span>
-              )}
-            </div>
+            <p className="font-medium text-foreground">{title}</p>
             {hasIssue ? (
               <>
                 <p className="text-xs text-foreground-muted">{issueMessage}</p>

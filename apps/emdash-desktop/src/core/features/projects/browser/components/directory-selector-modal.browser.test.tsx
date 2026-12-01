@@ -323,7 +323,6 @@ describe('DirectorySelectorModal', () => {
         hosts.setState('box-1', { kind: 'preparing', phase: 'connecting', attempt: 2 });
       });
       await expect.element(page.getByText('Connection refused', { exact: true })).toBeVisible();
-      await expect.element(page.getByText('Retrying…')).toBeVisible();
       await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
       await expect.element(page.getByRole('button', { name: 'Open Machines' })).toBeVisible();
 
