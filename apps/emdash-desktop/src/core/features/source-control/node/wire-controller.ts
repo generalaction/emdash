@@ -198,7 +198,7 @@ function createRepositoryModelProvider({
       resolveProjectSource(projects, key.projectId, (project) =>
         project.git.repository.model.state(project.repository, name).asLiveSource()
       ),
-    async runMutation(name, envelope, callOptions) {
+    async runMutation(name, envelope) {
       return withAttachedProject(projects, envelope.key.projectId, async (project) => {
         try {
           return await forwardModelMutation(
@@ -206,8 +206,7 @@ function createRepositoryModelProvider({
             sourceControlContract.repository.model,
             name,
             envelope,
-            project.repository,
-            callOptions
+            project.repository
           );
         } catch (error) {
           // Workspace servers before protocol 12.3 do not serve removeRemote.
@@ -244,7 +243,7 @@ function createCheckoutModelProvider({
             .state({ checkout: hostPathFromNative(identity.path) }, name)
             .asLiveSource()
       ),
-    async runMutation(name, envelope, callOptions) {
+    async runMutation(name, envelope) {
       return withIdentityRuntime(
         runtimes,
         workspaceIdentity.resolve(envelope.key.workspaceId),
@@ -254,8 +253,7 @@ function createCheckoutModelProvider({
             sourceControlContract.checkout.model,
             name,
             envelope,
-            { checkout: hostPathFromNative(identity.path) },
-            callOptions
+            { checkout: hostPathFromNative(identity.path) }
           )
       ) as ReturnType<LiveModelProvider<typeof contract>['runMutation']>;
     },

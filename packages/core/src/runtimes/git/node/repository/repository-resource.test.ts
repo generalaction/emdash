@@ -1,5 +1,6 @@
 import { err, ok } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import { snapshot } from '@emdash/wire/state';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import type { GitRepository } from './git-repository';
@@ -27,59 +28,63 @@ async function createResource(commands: Partial<GitRepository>) {
   });
 }
 
-function mutationContext(signal = new AbortController().signal) {
+function mutationContext(
+  input: { name: string; url?: string } = {
+    name: 'origin',
+    url: 'https://example.com/repo.git',
+  }
+) {
   return {
     key: { repository: '/repo' },
-    input: { name: 'origin', url: 'https://example.com/repo.git' },
+    input,
     mutationId: 'mutation-1',
-    signal,
-    observed: async () => {},
+    observed: async (_name: string, revision: Promise<unknown>) => {
+      await revision;
+    },
   } as never;
 }
 
-describe('RepositoryResource.addRemote', () => {
+describe('RepositoryResource remote mutations', () => {
   afterEach(() => vi.useRealTimers());
 
   it('returns success when adding and refreshing the remote both succeed', async () => {
     const commands = {
       addRemote: vi.fn(async () => ok(undefined)),
-      getRemotes: vi.fn(async () => ({ remotes: [] })),
+      getRemotes: vi.fn(async () => ({
+        remotes: [{ name: 'origin', url: 'https://example.com/repo.git' }],
+      })),
     };
     const resource = await createResource(commands);
 
-    await expect(resource.addRemote(mutationContext())).resolves.toEqual({
-      success: true,
-      data: { remoteAdded: true, remoteListRefreshed: true },
-    });
-    expect(commands.getRemotes).toHaveBeenCalledOnce();
+    await expect(resource.addRemote(mutationContext())).resolves.toEqual(
+      ok({ remoteAdded: true, remoteListRefreshed: true })
+    );
     await resource.dispose();
   });
 
-  it('returns the git error when adding the remote fails', async () => {
+  it('returns an error without refreshing when git remote add fails', async () => {
     const commands = {
       addRemote: vi.fn(async () => err({ type: 'git_error' as const, message: 'already exists' })),
       getRemotes: vi.fn(async () => ({ remotes: [] })),
     };
     const resource = await createResource(commands);
 
-    await expect(resource.addRemote(mutationContext())).resolves.toMatchObject({
-      success: false,
-      error: { message: 'already exists' },
-    });
+    await expect(resource.addRemote(mutationContext())).resolves.toEqual(
+      err({ type: 'git_error', message: 'already exists' })
+    );
     expect(commands.getRemotes).not.toHaveBeenCalled();
     await resource.dispose();
   });
 
-  it('reports an added remote when the remote-list query times out and aborts it', async () => {
+  it('stops waiting after 5s when the remote list refresh hangs after add, and catches up when git answers', async () => {
     vi.useFakeTimers();
-    let querySignal: AbortSignal | undefined;
+    let resolveRemotes!: (value: { remotes: { name: string; url: string }[] }) => void;
     const commands = {
       addRemote: vi.fn(async () => ok(undefined)),
       getRemotes: vi.fn(
-        (_signal?: AbortSignal) =>
-          new Promise<{ remotes: [] }>((_resolve, reject) => {
-            querySignal = _signal;
-            _signal?.addEventListener('abort', () => reject(_signal.reason), { once: true });
+        () =>
+          new Promise<{ remotes: { name: string; url: string }[] }>((resolve) => {
+            resolveRemotes = resolve;
           })
       ),
     };
@@ -92,65 +97,70 @@ describe('RepositoryResource.addRemote', () => {
       data: {
         remoteAdded: true,
         remoteListRefreshed: false,
-        refreshError: expect.stringContaining('timed out'),
+        refreshError: expect.stringContaining('Timed out'),
       },
     });
-    expect(querySignal?.aborted).toBe(true);
+
+    // The underlying read is not aborted: when git answers later, the live list catches up.
+    resolveRemotes({ remotes: [{ name: 'origin', url: 'https://example.com/repo.git' }] });
+    await vi.waitFor(() =>
+      expect(snapshot(resource.state('remotes')).value).toEqual({
+        remotes: [{ name: 'origin', url: 'https://example.com/repo.git' }],
+      })
+    );
     await resource.dispose();
   });
 
-  it('passes mutation cancellation through to the remote-list query', async () => {
-    let querySignal: AbortSignal | undefined;
-    const commands = {
-      addRemote: vi.fn(async () => ok(undefined)),
-      getRemotes: vi.fn(
-        (_signal?: AbortSignal) =>
-          new Promise<{ remotes: [] }>((_resolve, reject) => {
-            querySignal = _signal;
-            _signal?.addEventListener('abort', () => reject(_signal.reason), { once: true });
-          })
-      ),
-    };
-    const resource = await createResource(commands);
-    const controller = new AbortController();
-    const adding = resource.addRemote(mutationContext(controller.signal));
-
-    await vi.waitFor(() => expect(querySignal).toBeDefined());
-    controller.abort(new Error('caller cancelled'));
-    await expect(adding).resolves.toMatchObject({
-      success: true,
-      data: {
-        remoteAdded: true,
-        remoteListRefreshed: false,
-        refreshError: 'caller cancelled',
-      },
-    });
-    expect(querySignal?.aborted).toBe(true);
-    await resource.dispose();
-  });
-
-  it('bounds a hanging background remotes read so it cannot wedge later operations or dispose', async () => {
+  it('treats removeRemote as successful when the post-remove remote list refresh hangs', async () => {
     vi.useFakeTimers();
-    let backgroundSignal: AbortSignal | undefined;
+    let resolveRemotes!: (value: { remotes: [] }) => void;
     const commands = {
-      addRemote: vi.fn(async () => ok(undefined)),
+      removeRemote: vi.fn(async () => ok(undefined)),
       getRemotes: vi.fn(
-        (signal?: AbortSignal) =>
-          new Promise<{ remotes: [] }>((_resolve, reject) => {
-            backgroundSignal = signal;
-            signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        () =>
+          new Promise<{ remotes: [] }>((resolve) => {
+            resolveRemotes = resolve;
           })
       ),
     };
     const resource = await createResource(commands);
 
-    // Trigger an unbounded background refresh (as a file watcher would) without a caller signal.
-    const backgroundRefresh = resource.state('remotes').refresh();
-    backgroundRefresh.catch(() => {});
-
+    const removing = resource.removeRemote(mutationContext({ name: 'origin' }));
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(backgroundRefresh).rejects.toThrow(/timed out/i);
-    expect(backgroundSignal?.aborted).toBe(true);
+    await expect(removing).resolves.toEqual(ok(undefined));
+
+    resolveRemotes({ remotes: [] });
+    await vi.waitFor(() =>
+      expect(snapshot(resource.state('remotes')).value).toEqual({ remotes: [] })
+    );
+    await resource.dispose();
+  });
+
+  it('lets a slow remote list read (over 5s) finish without aborting or losing remotes', async () => {
+    vi.useFakeTimers();
+    const commands = {
+      getRemotes: vi.fn(
+        () =>
+          new Promise<{ remotes: { name: string; url: string }[] }>((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  remotes: [{ name: 'origin', url: 'https://example.com/repo.git' }],
+                }),
+              8_000
+            );
+          })
+      ),
+    };
+    const resource = await createResource(commands);
+
+    const reading = resource.state('remotes').refresh();
+    await vi.advanceTimersByTimeAsync(8_000);
+    await reading;
+
+    expect(snapshot(resource.state('remotes')).value).toEqual({
+      remotes: [{ name: 'origin', url: 'https://example.com/repo.git' }],
+    });
     await resource.dispose();
   });
 });

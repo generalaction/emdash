@@ -1,7 +1,6 @@
 import { ok, type Unsubscribe } from '@emdash/shared';
 import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrency';
 import type { KeyedMutex } from '@emdash/shared/concurrency';
-import { runWithTimeout } from '@emdash/shared/scheduling';
 import { query, type ExposedMutationContext, type Query } from '@emdash/wire/state';
 import {
   type gitRepositoryContract,
@@ -23,7 +22,7 @@ import { classifyGitWatchEvents, type WorktreeWatchEffects } from './watch-class
 
 const WATCH_DEBOUNCE_MS = 100;
 const REVALIDATE_INTERVAL_MS = 5 * 60_000;
-const REMOTE_REFRESH_TIMEOUT_MS = 5_000;
+const REMOTE_REFRESH_WAIT_MS = 5_000;
 
 type RepositoryModel = typeof gitRepositoryContract.model;
 type RepositoryStateName = Extract<keyof RepositoryModel['states'], string>;
@@ -68,12 +67,7 @@ export class RepositoryResource {
     this.onError = options.onError ?? (() => {});
     this.states = {
       refs: this.computed('refs', () => this.commands.getRefs()),
-      remotes: this.computed('remotes', (signal) =>
-        runWithTimeout((readSignal) => this.commands.getRemotes(readSignal), {
-          timeoutMs: REMOTE_REFRESH_TIMEOUT_MS,
-          signal,
-        })
-      ),
+      remotes: this.computed('remotes', () => this.commands.getRemotes()),
     };
     this.commonDirWatch = this.attachCommonDirWatch(options.watcher);
   }
@@ -100,7 +94,7 @@ export class RepositoryResource {
 
   async addRemote(context: RepositoryMutationContext<'addRemote'>) {
     const result = await this.execute(() =>
-      this.commands.addRemote(context.input.name, context.input.url, context.signal)
+      this.commands.addRemote(context.input.name, context.input.url)
     );
     if (!result.success) return result;
     const refresh = await this.observeRemotesChanged(context);
@@ -112,13 +106,8 @@ export class RepositoryResource {
   }
 
   async removeRemote(context: RepositoryMutationContext<'removeRemote'>) {
-    const result = await this.execute(() =>
-      this.commands.removeRemote(context.input.name, context.signal)
-    );
-    if (result.success) {
-      const refresh = await this.observeRemotesChanged(context);
-      if (!refresh.success) throw new Error(refresh.error);
-    }
+    const result = await this.execute(() => this.commands.removeRemote(context.input.name));
+    if (result.success) await this.observeRemotesChanged(context);
     return result;
   }
 
@@ -188,29 +177,45 @@ export class RepositoryResource {
     this.checkouts.clear();
   }
 
-  /** Resolves once the remote list read after the mutation has been published. */
+  /**
+   * Waits up to REMOTE_REFRESH_WAIT_MS for the refreshed remote list to publish.
+   * Does not abort the underlying read: if git is slow, the read finishes when git
+   * answers and the live list catches up then.
+   */
   private async observeRemotesChanged(
     context: RepositoryMutationContext<'addRemote' | 'removeRemote'>
   ): Promise<{ success: true } | { success: false; error: string }> {
     this.invalidate('refs');
+    const observed = context.observed(
+      'remotes',
+      this.states.remotes.refresh({ mutationIds: [context.mutationId] })
+    );
+    // Keep any late rejection from turning into an unhandled rejection after we stop waiting.
+    observed.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await runWithTimeout(
-        async (signal) => {
-          const revision = await this.states.remotes.refresh({
-            mutationIds: [context.mutationId],
-            signal,
-          });
-          signal.throwIfAborted();
-          await context.observed('remotes', revision, { signal });
-        },
-        { timeoutMs: REMOTE_REFRESH_TIMEOUT_MS, signal: context.signal }
-      );
+      await Promise.race([
+        observed,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `Timed out after ${REMOTE_REFRESH_WAIT_MS}ms waiting for remote list refresh`
+                )
+              ),
+            REMOTE_REFRESH_WAIT_MS
+          );
+        }),
+      ]);
       return { success: true };
     } catch (error) {
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
       };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -280,13 +285,9 @@ export class RepositoryResource {
     };
   }
 
-  private computed<T>(name: string, compute: (signal: AbortSignal) => Promise<T>): Query<T> {
+  private computed<T>(name: string, compute: () => Promise<T>): Query<T> {
     return query({
-      fetch: async ({ signal }) =>
-        this.lane.run(async () => {
-          signal.throwIfAborted();
-          return compute(signal);
-        }),
+      fetch: async () => this.lane.run(compute),
       debounceMs: WATCH_DEBOUNCE_MS,
       revalidateEveryMs: REVALIDATE_INTERVAL_MS,
       scope: this.statesScope,

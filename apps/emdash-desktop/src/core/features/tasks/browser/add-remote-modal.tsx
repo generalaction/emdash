@@ -79,7 +79,6 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   // Set once the remote was linked and kept but the publish was rejected: the only
   // remaining action is Done, since another attempt would fail on the existing remote.
   const [linkedWithoutPublish, setLinkedWithoutPublish] = useState(false);
-  const [remoteAddedWithoutRefresh, setRemoteAddedWithoutRefresh] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -222,7 +221,6 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       });
       if (!linked.success) {
         if (linked.linked) setLinkedWithoutPublish(true);
-        if (linked.remoteAdded) setRemoteAddedWithoutRefresh(true);
         setError(
           tab === 'create' && !linked.remoteKept
             ? `${linked.error} The repository ${remoteUrl} was created; trying again reuses it.`
@@ -248,7 +246,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       }
       footer={
         <Dialog.Footer>
-          {linkedWithoutPublish || remoteAddedWithoutRefresh ? (
+          {linkedWithoutPublish ? (
             <ConfirmButton variant="primary" onClick={() => complete()}>
               Done
             </ConfirmButton>

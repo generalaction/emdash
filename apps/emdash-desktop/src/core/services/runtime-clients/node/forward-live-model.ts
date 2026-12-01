@@ -96,7 +96,6 @@ export async function forwardModelMutation<
   name: Name,
   envelope: LiveModelMutationEnvelope<Local, Name>,
   upstreamKey: LiveModelKey<NoInfer<Upstream>>,
-  callOptions?: { signal?: AbortSignal },
   ..._witness: ForwardableWitness<NoInfer<Local>, NoInfer<Upstream>>
 ): Promise<
   LiveMutationResult<
@@ -110,8 +109,7 @@ export async function forwardModelMutation<
       key: upstreamKey,
       input: envelope.input,
       mutationId: envelope.mutationId,
-    } as never,
-    callOptions
+    } as never
   )) as LiveMutationResult<
     MutationData<LiveModelMutations<Local>[Name]>,
     MutationError<LiveModelMutations<Local>[Name]>

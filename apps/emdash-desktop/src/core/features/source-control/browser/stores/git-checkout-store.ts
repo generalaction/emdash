@@ -370,10 +370,13 @@ export class GitCheckoutStore {
     return result;
   }
 
-  async publishCurrentBranch(credentialAccount?: ProviderAccountRef) {
+  async publishCurrentBranch(
+    credentialAccount?: ProviderAccountRef,
+    options: { remote?: string } = {}
+  ) {
     const repository = getGitRepositoryStore(this.projectId);
-    const pushRemote = repository?.pushRemote;
-    if (pushRemote === null || pushRemote === undefined) {
+    const remote = options.remote ?? repository?.pushRemote?.name;
+    if (!remote) {
       const resolution = repository?.effectiveGitSettings?.pushRemote;
       return err({
         type: 'no_remote' as const,
@@ -391,7 +394,7 @@ export class GitCheckoutStore {
       client.checkout.publish,
       {
         ...checkoutSelector(this.workspaceId),
-        remote: pushRemote.name,
+        remote,
         credentialAccount,
       }
     );

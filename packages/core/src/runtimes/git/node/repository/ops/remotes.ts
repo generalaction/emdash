@@ -20,11 +20,8 @@ function parseRemoteVerboseLine(
   return { name: head.slice(0, delimiter), url: head.slice(delimiter + 1), kind };
 }
 
-export async function computeRemotesState(
-  exec: BoundExec,
-  signal?: AbortSignal
-): Promise<GitRemotesState> {
-  const { stdout } = await exec.exec(['remote', '-v'], { signal });
+export async function computeRemotesState(exec: BoundExec): Promise<GitRemotesState> {
+  const { stdout } = await exec.exec(['remote', '-v']);
   const seen = new Set<string>();
   const remotes: GitRemote[] = [];
 

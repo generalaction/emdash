@@ -26,8 +26,7 @@ export type LiveModelProvider<Group extends LiveModelDef = LiveModelDef> = {
   ): LiveSource | Promise<LiveSource | null | undefined> | null | undefined;
   runMutation<Name extends Extract<keyof LiveModelMutations<Group>, string>>(
     name: Name,
-    envelope: LiveModelMutationEnvelope<Group, Name>,
-    options?: { signal?: AbortSignal }
+    envelope: LiveModelMutationEnvelope<Group, Name>
   ): Promise<
     LiveMutationResult<
       MutationData<LiveModelMutations<Group>[Name]>,

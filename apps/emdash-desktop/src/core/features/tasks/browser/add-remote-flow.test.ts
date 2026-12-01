@@ -59,31 +59,78 @@ function fakeRepository(initial: Record<string, string> = {}) {
 }
 
 describe('linkRemoteAndPublish', () => {
-  it('reports a committed remote when the server could not refresh the remote list', async () => {
+  it('continues to fetch and publish when addRemote succeeded but the remote list refresh timed out', async () => {
     const repo = fakeRepository();
-    repo.repository.addRemote.mockResolvedValue(
-      ok({
+    repo.repository.addRemote.mockImplementationOnce(async (name, url) => {
+      repo.remotes.set(name, url);
+      return ok({
         data: {
           remoteAdded: true,
           remoteListRefreshed: false,
-          refreshError: 'Operation timed out after 5000ms',
+          refreshError: 'Timed out after 5000ms waiting for remote list refresh',
         },
         cursors: [],
         settled: true,
-      }) as never
-    );
-    repo.remotes.set('origin', GOOD_URL);
+      }) as never;
+    });
 
     const result = await repo.link(GOOD_URL);
 
-    expect(result).toMatchObject({
-      success: false,
-      remoteKept: true,
-      remoteAdded: true,
-      error:
-        'Remote "origin" was added, but the remote list could not be refreshed: Operation timed out after 5000ms',
+    expect(result).toEqual({ success: true });
+    expect(repo.repository.fetchRemote).toHaveBeenCalledWith(undefined, { remote: 'origin' });
+    expect(repo.checkout.publishCurrentBranch).toHaveBeenCalledWith(undefined, {
+      remote: 'origin',
     });
     expect(repo.remotes.get('origin')).toBe(GOOD_URL);
+  });
+
+  it('still rolls back the added remote when fetch fails after a timed-out remote list refresh', async () => {
+    const repo = fakeRepository();
+    repo.repository.addRemote.mockImplementationOnce(async (name, url) => {
+      repo.remotes.set(name, url);
+      return ok({
+        data: {
+          remoteAdded: true,
+          remoteListRefreshed: false,
+          refreshError: 'Timed out after 5000ms waiting for remote list refresh',
+        },
+        cursors: [],
+        settled: true,
+      }) as never;
+    });
+
+    const result = await repo.link(BAD_URL);
+
+    expect(result).toMatchObject({ success: false, remoteKept: false });
+    expect(repo.repository.removeRemote).toHaveBeenCalledWith('origin');
+    expect([...repo.remotes]).toEqual([]);
+  });
+
+  it('continues to fetch and publish when an older workspace server returns an empty addRemote result', async () => {
+    const repo = fakeRepository();
+    repo.repository.addRemote.mockImplementationOnce(async (name, url) => {
+      repo.remotes.set(name, url);
+      return ok({ data: undefined, cursors: [], settled: true }) as never;
+    });
+
+    const result = await repo.link(GOOD_URL);
+
+    expect(result).toEqual({ success: true });
+    expect(repo.repository.fetchRemote).toHaveBeenCalledWith(undefined, { remote: 'origin' });
+    expect(repo.checkout.publishCurrentBranch).toHaveBeenCalledWith(undefined, {
+      remote: 'origin',
+    });
+  });
+
+  it('reports an unknown remote state when addRemote rejects (e.g. wire timeout)', async () => {
+    const repo = fakeRepository();
+    repo.repository.addRemote.mockRejectedValueOnce(new Error('Request timed out'));
+
+    const result = await repo.link(GOOD_URL);
+
+    expect(result).toMatchObject({ success: false, remoteKept: true });
+    if (result.success) return;
+    expect(result.error).toContain('unknown whether it was added');
     expect(repo.repository.fetchRemote).not.toHaveBeenCalled();
   });
 

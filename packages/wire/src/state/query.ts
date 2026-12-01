@@ -35,7 +35,7 @@ export type QueryOptions<T> = {
 
 export interface Query<T> extends Readable<T | undefined> {
   invalidate(): void;
-  refresh(options?: { mutationIds?: readonly string[]; signal?: AbortSignal }): Promise<Revision>;
+  refresh(options?: { mutationIds?: readonly string[] }): Promise<Revision>;
   settle(
     update: T | ((previous: T | undefined) => T),
     options?: { mutationIds?: readonly string[] }
@@ -86,9 +86,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
     if (this.observed) this.scheduleDebounced();
   }
 
-  refresh(
-    options: { mutationIds?: readonly string[]; signal?: AbortSignal } = {}
-  ): Promise<Revision> {
+  refresh(options: { mutationIds?: readonly string[] } = {}): Promise<Revision> {
     this.assertActive();
     for (const id of options.mutationIds ?? []) this.pendingAckIds.add(id);
     this.clearDebounce();
@@ -97,12 +95,12 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
       // Coalesced callers share one queued run; their ids accumulate in
       // pendingAckIds and ride the queued run's commit.
       this.queued ??= this.inFlight.then(
-        () => this.runNow(options.signal),
-        () => this.runNow(options.signal)
+        () => this.runNow(),
+        () => this.runNow()
       );
       return this.queued;
     }
-    return this.runNow(options.signal);
+    return this.runNow();
   }
 
   settle(
@@ -154,7 +152,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
     this.clearTimers();
   }
 
-  private runNow(signal?: AbortSignal): Promise<Revision> {
+  private runNow(): Promise<Revision> {
     this.queued = undefined;
     this.clearDebounce();
     const startedAtSettleVersion = this.settleVersion;
@@ -165,9 +163,6 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
       this.dirty = false;
       const controller = new AbortController();
       this.controller = controller;
-      const abort = () => controller.abort(signal?.reason);
-      if (signal?.aborted) abort();
-      else signal?.addEventListener('abort', abort, { once: true });
       try {
         const fresh = await this.withLane(() =>
           this.queryOptions.fetch({ signal: controller.signal })
@@ -195,7 +190,6 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
         this.queryOptions.onError?.(error);
         throw error;
       } finally {
-        signal?.removeEventListener('abort', abort);
         if (this.controller === controller) this.controller = undefined;
         this.inFlight = undefined;
         this.armRevalidation();

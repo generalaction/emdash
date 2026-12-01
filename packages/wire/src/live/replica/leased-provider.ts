@@ -19,8 +19,7 @@ export type LeasedLiveModelProvider<Group extends LiveModelDef = LiveModelDef> =
   ): PendingLease<LiveSource>;
   runMutation<Name extends Extract<keyof LiveModelMutations<Group>, string>>(
     name: Name,
-    envelope: LiveModelMutationEnvelope<Group, Name>,
-    options?: { signal?: AbortSignal }
+    envelope: LiveModelMutationEnvelope<Group, Name>
   ): Promise<
     LiveMutationResult<
       MutationData<LiveModelMutations<Group>[Name]>,

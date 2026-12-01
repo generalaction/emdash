@@ -64,11 +64,9 @@ export type ExposedMutationContext<
   key: LiveModelKey<Group>;
   input: MutationInput<LiveModelMutations<Group>[Name]>;
   mutationId: string;
-  signal: AbortSignal;
   observed<State extends StateName<Group>>(
     name: State,
-    revision: Revision | Promise<Revision>,
-    options?: { signal?: AbortSignal }
+    revision: Revision | Promise<Revision>
   ): Promise<void>;
 }>;
 
@@ -176,9 +174,9 @@ export function expose<Group extends LiveModelDef>(
       assertActive();
       return acquireStateRecord(key, name);
     },
-    runMutation(name, envelope, callOptions = {}) {
+    runMutation(name, envelope) {
       assertActive();
-      const execute = () => runMutation(name, envelope, callOptions.signal);
+      const execute = () => runMutation(name, envelope);
       if (!mutationCache) return execute();
       return mutationCache.run(envelope.mutationId, execute, {
         onDedupe: () =>
@@ -236,8 +234,7 @@ export function expose<Group extends LiveModelDef>(
       key: LiveModelKey<Group>;
       input: MutationInput<LiveModelMutations<Group>[Name]>;
       mutationId: string;
-    },
-    signal?: AbortSignal
+    }
   ): Promise<
     LiveMutationResult<
       MutationData<LiveModelMutations<Group>[Name]>,
@@ -251,16 +248,9 @@ export function expose<Group extends LiveModelDef>(
       key: envelope.key,
       input: envelope.input,
       mutationId: envelope.mutationId,
-      signal: signal ?? new AbortController().signal,
-      observed(stateName, revision, observedOptions) {
+      observed(stateName, revision) {
         return Promise.resolve(revision).then((resolved) =>
-          waitForRevision(
-            envelope.key,
-            stateName,
-            resolved,
-            envelope.mutationId,
-            observedOptions?.signal
-          ).then((cursor) => {
+          waitForRevision(envelope.key, stateName, resolved, envelope.mutationId).then((cursor) => {
             const state = contract.states[stateName];
             cursors.set(state.id, {
               model: state.id,
@@ -283,39 +273,14 @@ export function expose<Group extends LiveModelDef>(
     key: LiveModelKey<Group>,
     name: Name,
     revision: Revision,
-    mutationId: string,
-    signal?: AbortSignal
+    mutationId: string
   ): Promise<LiveCursor> {
     const record = records.ensure({ key, name }).value;
     const published = record.published;
     if (published && matchesWaiter(published.revision, revision, mutationId))
       return Promise.resolve(published.cursor);
     return new Promise((resolve, reject) => {
-      if (!signal) {
-        record.waiters.push({ revision, mutationId, resolve, reject });
-        return;
-      }
-      const cleanup = () => signal.removeEventListener('abort', remove);
-      const waiter = {
-        revision,
-        mutationId,
-        resolve: (cursor: LiveCursor) => {
-          cleanup();
-          resolve(cursor);
-        },
-        reject: (error: unknown) => {
-          cleanup();
-          reject(error);
-        },
-      };
-      const remove = () => {
-        const index = record.waiters.indexOf(waiter);
-        if (index >= 0) record.waiters.splice(index, 1);
-        waiter.reject(signal.reason ?? new Error('Revision wait aborted'));
-      };
-      record.waiters.push(waiter);
-      if (signal.aborted) remove();
-      else signal.addEventListener('abort', remove, { once: true });
+      record.waiters.push({ revision, mutationId, resolve, reject });
     });
   }
 

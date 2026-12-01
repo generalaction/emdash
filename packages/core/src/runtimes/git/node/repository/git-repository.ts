@@ -55,8 +55,8 @@ export class GitRepository {
     return computeRefsState(this.exec, remotes.remotes);
   }
 
-  getRemotes(signal?: AbortSignal): Promise<GitRemotesState> {
-    return computeRemotesState(this.exec, signal);
+  getRemotes(): Promise<GitRemotesState> {
+    return computeRemotesState(this.exec);
   }
 
   // -- Checkouts (worktrees) ------------------------------------------------------
@@ -67,19 +67,15 @@ export class GitRepository {
 
   // -- Remotes and network ----------------------------------------------------------
 
-  async addRemote(
-    name: string,
-    url: string,
-    signal?: AbortSignal
-  ): Promise<Result<void, GitCommandError>> {
+  async addRemote(name: string, url: string): Promise<Result<void, GitCommandError>> {
     assertSafeRevision(name);
     assertSafeGitRemoteUrl(url);
-    return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url], { signal }));
+    return this.commandMutation(() => this.exec.exec(['remote', 'add', name, url]));
   }
 
-  async removeRemote(name: string, signal?: AbortSignal): Promise<Result<void, GitCommandError>> {
+  async removeRemote(name: string): Promise<Result<void, GitCommandError>> {
     assertSafeRevision(name);
-    return this.commandMutation(() => this.exec.exec(['remote', 'remove', name], { signal }));
+    return this.commandMutation(() => this.exec.exec(['remote', 'remove', name]));
   }
 
   async deletePrRef(prNumber: number): Promise<Result<void, GitCommandError>> {

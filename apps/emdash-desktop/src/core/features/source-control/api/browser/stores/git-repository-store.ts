@@ -445,7 +445,7 @@ export class GitRepositoryStore {
 
   async addRemote(name: string, url: string) {
     const model = await this.requireModel();
-    const invocation = await model.mutations.addRemote({ name, url }, { timeoutMs: 10_000 });
+    const invocation = await model.mutations.addRemote({ name, url });
     if (!invocation.result.success) return invocation.result;
     await invocation.settled;
     if (invocation.result.data.data?.remoteListRefreshed === false) return invocation.result;

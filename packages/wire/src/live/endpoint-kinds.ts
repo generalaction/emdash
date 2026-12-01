@@ -265,9 +265,9 @@ function bindLiveModel(
     ),
     procedures: Object.keys(def.mutations).map((mutationName) => ({
       path: `${fullPath}.${mutationName}`,
-      handler: async (input: unknown, meta) => {
+      handler: async (input: unknown) => {
         const envelope = parseLiveModelMutationInput(input);
-        return await provider.runMutation(mutationName, envelope as never, meta);
+        return await provider.runMutation(mutationName, envelope as never);
       },
     })),
   };
@@ -309,7 +309,7 @@ function resolveLiveModelProvider(
       kind: 'liveModelProvider',
       contract: def,
       resolveState: (key, name) => entryImpl.state(key, name).asLiveSource(),
-      runMutation: (name, envelope, options) => entryImpl.mutate(name, envelope, options),
+      runMutation: (name, envelope) => entryImpl.mutate(name, envelope),
     };
   }
 

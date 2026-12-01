@@ -13,7 +13,8 @@ export type LinkRemoteRepository = Pick<
 /** The checkout store's publish, typed structurally (tasks may only use source-control's api). */
 export type LinkRemoteCheckout = {
   publishCurrentBranch(
-    credentialAccount?: ProviderAccountRef
+    credentialAccount?: ProviderAccountRef,
+    options?: { remote?: string }
   ): Promise<Result<unknown, Parameters<typeof formatPushErrorDetail>[0]>>;
 };
 
@@ -24,7 +25,7 @@ export type LinkRemoteOutcome =
    * was added and fetched and is kept on purpose; the publish was rejected or its outcome
    * is unknown.
    */
-  | { success: false; error: string; remoteKept: boolean; remoteAdded?: true; linked?: true };
+  | { success: false; error: string; remoteKept: boolean; linked?: true };
 
 const DISMISSED = 'Add Remote was closed before the remote was linked.';
 
@@ -69,22 +70,24 @@ export async function linkRemoteAndPublish({
   isActive?: () => boolean;
 }): Promise<LinkRemoteOutcome> {
   if (!isActive()) return { success: false, error: DISMISSED, remoteKept: false };
-  const added = await repository.addRemote(remoteName, url);
+  let added: Awaited<ReturnType<LinkRemoteRepository['addRemote']>>;
+  try {
+    added = await repository.addRemote(remoteName, url);
+  } catch (error) {
+    repository.refreshRemote();
+    return {
+      success: false,
+      error:
+        `Adding remote "${remoteName}" did not report a result (${errorMessage(error, 'unknown error')}), ` +
+        'so it is unknown whether it was added. Check your repository remotes before trying again.',
+      remoteKept: true,
+    };
+  }
   if (!added.success) {
     return {
       success: false,
       error: errorMessage(added.error, 'Failed to add remote'),
       remoteKept: false,
-    };
-  }
-  if (added.data?.data?.remoteListRefreshed === false) {
-    return {
-      success: false,
-      error:
-        `Remote "${remoteName}" was added, but the remote list could not be refreshed` +
-        (added.data.data.refreshError ? `: ${added.data.data.refreshError}` : '.'),
-      remoteKept: true,
-      remoteAdded: true,
     };
   }
 
@@ -104,7 +107,7 @@ export async function linkRemoteAndPublish({
 
   let published: Awaited<ReturnType<LinkRemoteCheckout['publishCurrentBranch']>>;
   try {
-    published = await checkout.publishCurrentBranch(credentialAccount);
+    published = await checkout.publishCurrentBranch(credentialAccount, { remote: remoteName });
   } catch (error) {
     // No result: the push may or may not have reached the remote, so the remote stays.
     repository.refreshLocal();
