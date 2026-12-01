@@ -43,7 +43,10 @@ function RemoteDirectorySelector({
   const [selectedPathOverride, setSelectedPathOverride] = useState<string | null>(null);
   const [isRequestingConnect, setIsRequestingConnect] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
-  const [retainedFailure, setRetainedFailure] = useState<string | null>(null);
+  const [retainedFailure, setRetainedFailure] = useState<{
+    message: string;
+    waiting: boolean;
+  } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -68,11 +71,16 @@ function RemoteDirectorySelector({
       ?.name?.trim() || 'the remote machine';
 
   useEffect(() => {
-    if (availability?.kind === 'ready') {
+    if (availability?.kind === 'ready' || availability?.kind === 'suspended') {
       setConnectError(null);
       setRetainedFailure(null);
     } else if (availability?.kind === 'unavailable') {
-      setRetainedFailure(availability.issue?.message ?? null);
+      setConnectError(null);
+      setRetainedFailure(
+        availability.issue?.message
+          ? { message: availability.issue.message, waiting: availability.recovery === 'waiting' }
+          : null
+      );
     }
   }, [availability]);
 
@@ -91,9 +99,7 @@ function RemoteDirectorySelector({
       });
     } catch (error) {
       if (mountedRef.current) {
-        const message = errorMessage(error);
-        setConnectError(message);
-        setRetainedFailure(message);
+        setConnectError(errorMessage(error));
       }
     } finally {
       if (mountedRef.current) setIsRequestingConnect(false);
@@ -130,7 +136,8 @@ function RemoteDirectorySelector({
     !isHostReady &&
     !isRequestingConnect &&
     availability?.kind === 'preparing' &&
-    retainedFailure !== null;
+    retainedFailure !== null &&
+    (retainedFailure.waiting || availability.attempt > 1);
   const isConnecting =
     !isHostReady &&
     !isBackgroundRetrying &&
@@ -171,7 +178,7 @@ function RemoteDirectorySelector({
     const issueMessage =
       connectError ??
       (availability?.kind === 'unavailable' ? availability.issue?.message : undefined) ??
-      (isBackgroundRetrying ? retainedFailure : undefined) ??
+      (isBackgroundRetrying ? retainedFailure?.message : undefined) ??
       (availabilityState.status === 'error' ? errorMessage(availabilityState.error) : undefined);
     const hasIssue = Boolean(issueMessage);
     const title = hasIssue

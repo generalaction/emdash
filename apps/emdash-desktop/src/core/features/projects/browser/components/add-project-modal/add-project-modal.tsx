@@ -388,7 +388,10 @@ export const AddProjectModal = observer(function AddProjectModal({
                   ? deriveConnectionMachineStatusKind(getMachinesStore().stateFor(machineId))
                   : 'idle'
               }
-              onSelectLocal={() => setStrategy('local')}
+              onSelectLocal={() => {
+                setStrategy('local');
+                setObservedAvailability(null);
+              }}
               onSelectMachine={(nextConnectionId) => {
                 setStrategy('ssh');
                 setConnectionId(nextConnectionId);

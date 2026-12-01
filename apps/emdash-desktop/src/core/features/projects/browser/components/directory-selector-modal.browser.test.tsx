@@ -1,3 +1,4 @@
+import '../../../../../renderer/index.css';
 import { hostRef, type HostRef } from '@emdash/core/primitives/host/api';
 import { runtimeHostUnavailable } from '@emdash/core/primitives/runtime-resolution/api';
 import { Dialog } from '@emdash/ui/react/primitives';
@@ -61,7 +62,12 @@ vi.mock('@core/manifests/browser/modal-api', () => ({
     complete: mocks.modalComplete,
     setCloseGuard: mocks.modalSetCloseGuard,
   }),
-  useOpenModal: () => vi.fn(async () => ({ success: false })),
+  useOpenModal: (id: string) =>
+    vi.fn(async () =>
+      id === 'directorySelectorModal'
+        ? { success: true, data: { path: '/home/dev/projects/emdash' } }
+        : { success: false }
+    ),
 }));
 
 vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
@@ -192,7 +198,9 @@ function mount(element: React.ReactNode) {
         root.render(
           <QueryClientProvider client={queryClient}>
             <Dialog.Root open modal={false}>
-              <Dialog.Content style={{ animation: 'none' }}>{next}</Dialog.Content>
+              <Dialog.Content style={{ animation: 'none', height: '600px', maxHeight: '80vh' }}>
+                {next}
+              </Dialog.Content>
             </Dialog.Root>
           </QueryClientProvider>
         );
@@ -304,6 +312,28 @@ describe('DirectorySelectorModal', () => {
       await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
       await expect.element(page.getByRole('button', { name: 'Open Machines' })).toBeVisible();
 
+      // Suspending (disconnecting) clears the retained failure so a fresh Connect isn't stuck on Retrying.
+      await act(async () => {
+        hosts.setState('box-1', { kind: 'suspended', reason: 'user-disconnected' });
+      });
+      await expect.element(page.getByText('Dev Box is not connected')).toBeVisible();
+      await act(async () => {
+        hosts.setState('box-1', { kind: 'preparing', phase: 'connecting', attempt: 1 });
+      });
+      await expect.element(page.getByText('Connecting to Dev Box...')).toBeVisible();
+
+      // Returning to a failure and clicking Retry transitions back to connecting and then ready.
+      await act(async () => {
+        hosts.setState('box-1', {
+          kind: 'unavailable',
+          recovery: 'waiting',
+          issue: runtimeHostUnavailable(
+            hostRef('remote', 'box-1'),
+            'runtime-unavailable',
+            'Connection refused'
+          ),
+        });
+      });
       await userEvent.click(page.getByRole('button', { name: 'Retry' }));
       expect(hosts.requestReady).toHaveBeenCalledWith(
         {
@@ -312,6 +342,9 @@ describe('DirectorySelectorModal', () => {
         },
         expect.anything()
       );
+      await act(async () => {
+        hosts.setState('box-1', { kind: 'preparing', phase: 'connecting', attempt: 1 });
+      });
       await expect.element(page.getByText('Connecting to Dev Box...')).toBeVisible();
 
       await act(async () => {
@@ -370,7 +403,7 @@ describe('DirectorySelectorModal', () => {
 });
 
 describe('AddProjectModal', () => {
-  it('disables Create immediately when switching to an offline machine and hides hint until availability is known', async () => {
+  it('enables Create on a ready machine, disables it immediately on switch to an offline machine, and hides hint until availability is known', async () => {
     const hosts = createMockHostsRuntime({
       'box-1': { kind: 'ready', generation: 1 },
       'box-2': { kind: 'unavailable', recovery: 'eligible' },
@@ -379,17 +412,21 @@ describe('AddProjectModal', () => {
 
     try {
       await view.render();
-      // Already connected machine shows no connect-hint banner.
+      const createButton = page.getByRole('button', { name: /^Create(?! Repository)/ });
+      // Pick a valid remote directory so Create is enabled on the ready machine.
+      await userEvent.click(page.getByRole('button', { name: /Select a directory/i }));
+      await expect.element(createButton).toBeEnabled();
+
+      // Already connected machine shows no connect-hint banner in the rendered dialog.
       expect(
-        view.host.textContent?.includes('Click Choose in the directory field to connect')
+        document.body.textContent?.includes('Click Choose in the directory field to connect')
       ).toBe(false);
 
       // Switch to offline machine via LocationSelector.
       await userEvent.click(page.getByRole('button', { name: 'Project location' }));
       await userEvent.hover(page.getByRole('menuitem', { name: /Dev Box/i }));
-      await userEvent.click(page.getByText('Offline Box'));
+      await userEvent.click(page.getByRole('menuitem', { name: /Offline Box/i }));
 
-      const createButton = page.getByRole('button', { name: /^Create(?! Repository)/ });
       await expect.element(createButton).toBeDisabled();
       await expect
         .element(page.getByRole('status'))
