@@ -8,6 +8,7 @@ import { settingsViewDef } from '@core/features/settings/contributions/views';
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
+import { modalStore } from '@core/primitives/modals/react/modal-store';
 import { useNavigate } from '@core/primitives/navigation/browser/navigation-hooks';
 import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
 import {
@@ -42,6 +43,7 @@ function RemoteDirectorySelector({
   const { navigate } = useNavigate();
   const [selectedPathOverride, setSelectedPathOverride] = useState<string | null>(null);
   const [isRequestingConnect, setIsRequestingConnect] = useState(false);
+  const [hasRequestedConnect, setHasRequestedConnect] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [retainedFailure, setRetainedFailure] = useState<{
     message: string;
@@ -72,6 +74,7 @@ function RemoteDirectorySelector({
 
   useEffect(() => {
     if (availability?.kind === 'ready' || availability?.kind === 'suspended') {
+      setHasRequestedConnect(false);
       setConnectError(null);
       setRetainedFailure(null);
     } else if (availability?.kind === 'unavailable') {
@@ -86,6 +89,7 @@ function RemoteDirectorySelector({
 
   const requestConnect = async (cause: ExplicitRecoveryCause) => {
     setIsRequestingConnect(true);
+    setHasRequestedConnect(true);
     setConnectError(null);
     setRetainedFailure(null);
     try {
@@ -138,13 +142,21 @@ function RemoteDirectorySelector({
     availability?.kind === 'preparing' &&
     retainedFailure !== null &&
     (retainedFailure.waiting || availability.attempt > 1);
+  const isIdleBackgroundCheck =
+    !isRequestingConnect &&
+    !hasRequestedConnect &&
+    availability?.kind === 'preparing' &&
+    availability.phase === 'checking';
   const isConnecting =
     !isHostReady &&
     !isBackgroundRetrying &&
-    (isRequestingConnect || availability?.kind === 'preparing' || availabilityState.isLoading);
+    !isIdleBackgroundCheck &&
+    (isRequestingConnect ||
+      availability?.kind === 'preparing' ||
+      (availability === undefined && availabilityState.isLoading));
 
   const handleOpenMachineSettings = () => {
-    modal.dismiss();
+    modalStore.dismissAll('navigation');
     navigate(settingsViewDef({ tab: 'connections', detail: [connectionId] }));
   };
 

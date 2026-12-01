@@ -9,6 +9,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { modalStore } from '@core/primitives/modals/react/modal-store';
 import {
   hostsContract,
   type ExplicitRecoveryCause,
@@ -247,6 +248,20 @@ describe('DirectorySelectorModal', () => {
       expect(hosts.requestReady).not.toHaveBeenCalled();
       expect(listDirectory).not.toHaveBeenCalled();
       expect(getHostHomeDir).not.toHaveBeenCalled();
+
+      // Background availability check on an idle machine must not hide Connect.
+      await act(async () => {
+        hosts.setState('box-1', { kind: 'preparing', phase: 'checking', attempt: 1 });
+      });
+      await expect.element(page.getByText('Dev Box is not connected')).toBeVisible();
+      await expect.element(page.getByRole('button', { name: 'Connect' })).toBeVisible();
+
+      // Open Machines dismisses all open modals (including Add Project) and navigates.
+      const dismissAllSpy = vi.spyOn(modalStore, 'dismissAll').mockImplementation(() => {});
+      await userEvent.click(page.getByRole('button', { name: 'Open Machines' }));
+      expect(dismissAllSpy).toHaveBeenCalledWith('navigation');
+      expect(mocks.navigate).toHaveBeenCalled();
+      dismissAllSpy.mockRestore();
 
       await userEvent.click(page.getByRole('button', { name: 'Connect' }));
       expect(hosts.requestReady).toHaveBeenCalledWith(
