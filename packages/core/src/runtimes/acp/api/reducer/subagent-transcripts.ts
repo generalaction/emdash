@@ -16,6 +16,8 @@ interface SubagentTranscript {
  */
 export class SubagentTranscripts {
   private readonly children = new Map<string, SubagentTranscript>();
+  /** Nested child session id → the child session that announced it. */
+  private readonly parentByChild = new Map<string, string>();
   /** While the conversation replays, so is every child, nested ones too. */
   private replaying = false;
 
@@ -34,11 +36,11 @@ export class SubagentTranscripts {
 
   /** The row of subagent `sessionId` in `parent` or in one of these transcripts (nested). */
   row(parent: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
-    for (const parser of [parent, ...[...this.children.values()].map((child) => child.parser)]) {
-      const row = rowIn(parser, sessionId);
-      if (row) return row;
-    }
-    return null;
+    const direct = parent.subagentRow(sessionId);
+    if (direct) return direct;
+    const ownerId = this.parentByChild.get(sessionId);
+    if (ownerId === undefined) return null;
+    return this.children.get(ownerId)?.parser.subagentRow(sessionId) ?? null;
   }
 
   /**
@@ -49,7 +51,7 @@ export class SubagentTranscripts {
     let count = 0;
     for (const { parser } of this.children.values()) {
       count += parser.agents.filter(
-        (agent) => agent.status === 'running' && rowIn(parser, agent.agentId) !== null
+        (agent) => agent.status === 'running' && parser.subagentRow(agent.agentId) !== null
       ).length;
     }
     return count;
@@ -71,6 +73,16 @@ export class SubagentTranscripts {
     if (isToolEvent(own)) child.tools.add(own.toolCallId);
     this.onChanged(sessionId);
     if (event.kind === 'subagent_session') {
+      // Record parentage only when this announcement actually created the
+      // child's row here; a suppressed (Agent-launched) row must not claim
+      // parentage a later real row under another parent would need.
+      if (
+        event.sessionId !== sessionId &&
+        !this.parentByChild.has(event.sessionId) &&
+        child.parser.subagentRow(event.sessionId) !== null
+      ) {
+        this.parentByChild.set(event.sessionId, sessionId);
+      }
       // A nested child's row changed.
       this.onChanged(event.sessionId);
       this.settle(event, at);
@@ -91,11 +103,12 @@ export class SubagentTranscripts {
 
   clear(): void {
     this.children.clear();
+    this.parentByChild.clear();
   }
 
   /** The conversation replays: every child reports again and is folded as replayed. */
   beginReplay(): void {
-    this.children.clear();
+    this.clear();
     this.replaying = true;
   }
 
@@ -119,16 +132,4 @@ export class SubagentTranscripts {
     }
     return child;
   }
-}
-
-function rowIn(parser: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
-  const turns = parser.activeTurn ? [...parser.history, parser.activeTurn] : parser.history;
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    const row = turns[i]?.items.find(
-      (item): item is TranscriptSubagent =>
-        item.kind === 'subagent-session' && item.sessionId === sessionId
-    );
-    if (row) return row;
-  }
-  return null;
 }

@@ -74,6 +74,8 @@ export interface ParserState {
   replaying: boolean;
   /** Children announced in this replay that have not reported a state since. */
   replayUnstated: ReadonlySet<string>;
+  /** Owner turn seq per announced child session id, for row lookup by id. */
+  subagentRowTurns: ReadonlyMap<string, number>;
 }
 
 export type ReducerInput =
@@ -109,6 +111,7 @@ export function initialState(): ParserState {
     historyRevision: 0,
     replaying: false,
     replayUnstated: new Set(),
+    subagentRowTurns: new Map(),
   };
 }
 
@@ -373,7 +376,7 @@ function upsertSubagent(
   at: number,
   deps: ReducerDeps,
   replaying: boolean
-): TranscriptSlice {
+): { slice: TranscriptSlice; turnSeq: number } {
   const turns = t.active ? [...t.committed, t.active] : t.committed;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const turn = turns[i];
@@ -383,8 +386,11 @@ function upsertSubagent(
     if (idx < 0) continue;
     const item = turn.items[idx] as TranscriptSubagent;
     const next = patchSubagent(item, event, at, replaying);
-    if (next === item) return t;
-    return replaceTurn(t, { ...turn, items: turn.items.map((it, j) => (j === idx ? next : it)) });
+    if (next === item) return { slice: t, turnSeq: turn.seq };
+    return {
+      slice: replaceTurn(t, { ...turn, items: turn.items.map((it, j) => (j === idx ? next : it)) }),
+      turnSeq: turn.seq,
+    };
   }
 
   const owner: TranscriptTurn = t.active ??
@@ -409,8 +415,11 @@ function upsertSubagent(
     at
   );
   const turn = { ...owner, items: [...owner.items, announced] };
-  if (t.active) return { ...t, active: turn };
-  return { committed: [...t.committed.slice(0, -1), turn], active: null };
+  if (t.active) return { slice: { ...t, active: turn }, turnSeq: turn.seq };
+  return {
+    slice: { committed: [...t.committed.slice(0, -1), turn], active: null },
+    turnSeq: turn.seq,
+  };
 }
 
 /**
@@ -669,9 +678,10 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       const launchedBy = s.agents.find(
         (agent) => agent.agentId === event.sessionId && s.toolOwners.has(agent.toolCallId)
       );
-      const transcript = launchedBy
-        ? s.transcript
+      const upserted = launchedBy
+        ? null
         : upsertSubagent(s.transcript, event, input.at, deps, s.replaying);
+      const transcript = upserted?.slice ?? s.transcript;
       const agents = updateSubagentAgent(s.agents, event, input.at);
       const replayUnstated = trackReplayState(s, event);
       if (
@@ -682,7 +692,11 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
         return s;
       }
       assertTranscriptInvariants(transcript);
-      const next = { ...s, transcript, agents, replayUnstated };
+      const subagentRowTurns =
+        upserted && s.subagentRowTurns.get(event.sessionId) !== upserted.turnSeq
+          ? new Map(s.subagentRowTurns).set(event.sessionId, upserted.turnSeq)
+          : s.subagentRowTurns;
+      const next = { ...s, transcript, agents, replayUnstated, subagentRowTurns };
       // A launch tool call that names this child as its agent settles with it.
       const launchCallId = agents.find((agent) => agent.agentId === event.sessionId)?.toolCallId;
       if (event.state !== 'idle' || !launchCallId || !s.toolOwners.has(launchCallId)) return next;

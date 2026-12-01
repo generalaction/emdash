@@ -36,7 +36,7 @@ import type { AgentState } from '../models/agents';
 import type { SessionConfigState, SessionUsage } from '../models/config';
 import type { PlanState } from '../models/plan';
 import type { TranscriptSnapshot, TranscriptPosition } from '../models/transcript';
-import type { TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
+import type { TranscriptSubagent, TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
 import { routeEvent } from './event-routing';
 import type { EnrichHook, NormalizedEvent } from './normalized-event';
 import { initialState, reduce, type ParserState, type ReducerDeps } from './reducer';
@@ -170,6 +170,22 @@ export class AcpTranscriptParser {
     return this.state.agents;
   }
 
+  /** The subagent row announced on this transcript for `sessionId`, or null. */
+  subagentRow(sessionId: string): TranscriptSubagent | null {
+    const seq = this.state.subagentRowTurns.get(sessionId);
+    if (seq === undefined) return null;
+    const turn =
+      this.state.transcript.active?.seq === seq
+        ? this.state.transcript.active
+        : turnBySeq(this.state.transcript.committed, seq);
+    return (
+      turn?.items.find(
+        (item): item is TranscriptSubagent =>
+          item.kind === 'subagent-session' && item.sessionId === sessionId
+      ) ?? null
+    );
+  }
+
   get plan(): PlanState | null {
     return this.state.plan;
   }
@@ -208,4 +224,18 @@ export class AcpTranscriptParser {
       plan: parser.plan,
     };
   }
+}
+
+/** Turns are sorted by seq (asserted by the reducer invariants). */
+function turnBySeq(turns: readonly TranscriptTurn[], seq: number): TranscriptTurn | null {
+  let lo = 0;
+  let hi = turns.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const turn = turns[mid]!;
+    if (turn.seq === seq) return turn;
+    if (turn.seq < seq) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return null;
 }
