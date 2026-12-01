@@ -199,6 +199,38 @@ describe('createSourceControlWireController', () => {
     );
   });
 
+  it('treats deletePrRef on an older workspace server without the procedure as a quiet no-op', async () => {
+    const deletePrRef = vi.fn(async () => {
+      throw new WireError('UNKNOWN_PROCEDURE', "Unknown procedure 'git.repository.deletePrRef'");
+    });
+    const controller = createSourceControlWireController({
+      runtimes: { client: vi.fn() } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => checkoutIdentity),
+        resolveProject: vi.fn(async () => projectIdentity),
+      },
+      projects: attachedProjects({
+        git: { repository: { deletePrRef } },
+        repository: { repository: hostPathFromNative(projectIdentity.path) },
+      }),
+      mintOperationCredentials: vi.fn(async () => undefined),
+    });
+
+    await expect(
+      controller.call('repository.deletePrRef', {
+        projectId: projectIdentity.projectId,
+        prNumber: 42,
+      })
+    ).resolves.toEqual(ok(undefined));
+    expect(deletePrRef).toHaveBeenCalledWith(
+      {
+        repository: hostPathFromNative(projectIdentity.path),
+        prNumber: 42,
+      },
+      expect.anything()
+    );
+  });
+
   it('returns RuntimeResolveError from fallible procedures and mutations', async () => {
     const resolveError: RuntimeResolveError = {
       type: 'host-unavailable',

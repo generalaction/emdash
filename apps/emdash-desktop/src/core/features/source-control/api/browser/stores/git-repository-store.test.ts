@@ -491,13 +491,11 @@ describe('GitRepositoryStore', () => {
       store.dispose();
     });
 
-    it('lets an in-flight deletePrRef finish when dispose runs synchronously afterward', async () => {
+    it('forwards deletePrRef through the repository procedure', async () => {
       const store = await startStore();
-      const pending = store.deletePrRef(42);
+      const result = await store.deletePrRef(42);
+      expect(result).toEqual(ok(undefined));
       store.dispose();
-
-      const result = await pending;
-      expect(result).toMatchObject({ success: true, data: { data: true } });
     });
   });
   it('refreshes main registration, reloads routing, and forces PR sync in refreshPullRequests', async () => {
@@ -567,7 +565,6 @@ function createSourceControlWire() {
           await context.observed('remotes', revision);
           return ok(undefined);
         },
-        deletePrRef: async () => ok(true),
       },
     }
   );
@@ -591,6 +588,7 @@ function createSourceControlWire() {
       model: repositoryProvider,
       listWorktrees: vi.fn(),
       getDefaultBranch: mocks.getDefaultBranch,
+      deletePrRef: vi.fn(async () => ok(undefined)),
       fetch: { run: mocks.fetchRun },
     },
     checkout: {

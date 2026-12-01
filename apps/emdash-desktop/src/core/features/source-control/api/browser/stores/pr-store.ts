@@ -68,10 +68,6 @@ export class PrStore {
    * and dispose() clear it.
    */
   private readonly _prFilesFallbacks = new Map<string, PrFilesFallback>();
-  private readonly _fetchedPrRefs = new Set<number>();
-  private readonly _cleaningPrRefs = new Set<number>();
-  private readonly _cleanedPrRefs = new Set<number>();
-  private _disposed = false;
 
   constructor(
     private readonly projectId: string,
@@ -80,17 +76,7 @@ export class PrStore {
     private readonly gitCheckoutStore: GitCheckoutStore,
     private readonly associationStore: TaskPrAssociationStore
   ) {
-    makeAutoObservable<
-      this,
-      | '_scope'
-      | '_detailsScope'
-      | '_prFiles'
-      | '_prFilesFallbacks'
-      | '_fetchedPrRefs'
-      | '_cleaningPrRefs'
-      | '_cleanedPrRefs'
-      | '_disposed'
-    >(this, {
+    makeAutoObservable<this, '_scope' | '_detailsScope' | '_prFiles' | '_prFilesFallbacks'>(this, {
       details: observable.ref,
       _scope: false,
       _detailsScope: false,
@@ -98,10 +84,6 @@ export class PrStore {
       // Kept plain so MobX does not clone their entries.
       _prFiles: false,
       _prFilesFallbacks: false,
-      _fetchedPrRefs: false,
-      _cleaningPrRefs: false,
-      _cleanedPrRefs: false,
-      _disposed: false,
     });
     // Unobserved file lists stop polling but their ref-event reaction stays live, so
     // drop the lists of PRs the task no longer shows. Skipped while the association
@@ -124,31 +106,26 @@ export class PrStore {
         { equals: comparer.structural }
       )
     );
+    // Forget cached fallback-fetch markers when a PR changes state (e.g. closed then
+    // reopened) or is disassociated so a reopened PR refetches after hidden-ref cleanup.
     this._scope.add(
       reaction(
-        () =>
-          this.pullRequests.map((pr) => ({
-            url: pr.url,
-            prNumber: getPrNumber(pr),
-            status: pr.status,
-          })),
+        () => this.pullRequests.map((pr) => ({ url: pr.url, status: pr.status })),
         (current, previous) => {
-          for (const { prNumber, status } of current) {
-            if (prNumber !== null && (status === 'merged' || status === 'closed')) {
-              void this._deletePrRef(prNumber);
+          const prevStatus = new Map((previous ?? []).map((entry) => [entry.url, entry.status]));
+          for (const { url, status } of current) {
+            const before = prevStatus.get(url);
+            if (before !== undefined && before !== status) {
+              this._forgetFallbacksForUrl(url);
             }
           }
-          for (const { url, prNumber } of previous ?? []) {
-            if (
-              prNumber !== null &&
-              this._fetchedPrRefs.has(prNumber) &&
-              !current.some((entry) => entry.url === url)
-            ) {
-              void this._deletePrRef(prNumber);
+          for (const { url } of previous ?? []) {
+            if (!current.some((entry) => entry.url === url)) {
+              this._forgetFallbacksForUrl(url);
             }
           }
         },
-        { fireImmediately: true, equals: comparer.structural }
+        { equals: comparer.structural }
       )
     );
   }
@@ -410,14 +387,11 @@ export class PrStore {
   }
 
   dispose(): void {
-    this._disposed = true;
     void this._scope.dispose();
     this.details = null;
     for (const entry of this._prFiles.values()) entry.resource.dispose();
     this._prFiles.clear();
     this._prFilesFallbacks.clear();
-    for (const prNumber of this._fetchedPrRefs) void this._deletePrRef(prNumber);
-    this._fetchedPrRefs.clear();
   }
 
   private async _fetchPrFiles(pr: PullRequest, key: string): Promise<GitChange[]> {
@@ -464,6 +438,7 @@ export class PrStore {
 
     const prNumber = getPrNumber(pr);
     let fetched = await this.gitRepositoryStore.fetchRemote();
+    let fetchedHiddenRef = false;
     if (fetched.success && prNumber !== null && prNumber > 0) {
       // The forge's PR ref lives on the base remote for fork PRs too. Fetch it into a
       // ref nobody checks out: git refuses to fetch into a checked-out branch, and a
@@ -473,22 +448,17 @@ export class PrStore {
         refspec: `+${prHeadRef(prNumber, pr.provider)}:refs/emdash/pr/${prNumber}/head`,
         noTags: true,
       });
-      if (fetched.success) {
-        this._cleanedPrRefs.delete(prNumber);
-        this._fetchedPrRefs.add(prNumber);
-        const currentPr = this.pullRequests.find((candidate) => candidate.url === pr.url);
-        if (
-          this._disposed ||
-          !currentPr ||
-          currentPr.status === 'merged' ||
-          currentPr.status === 'closed'
-        ) {
-          void this._deletePrRef(prNumber);
-        }
-      }
+      fetchedHiddenRef = fetched.success;
     }
 
     const retry = await tryRange();
+    if (fetchedHiddenRef && prNumber !== null && prNumber > 0) {
+      const currentPr = this.pullRequests.find((candidate) => candidate.url === pr.url);
+      if (!currentPr || currentPr.status === 'merged' || currentPr.status === 'closed') {
+        this._forgetFallbacksForUrl(pr.url);
+        void this.gitRepositoryStore.deletePrRef(prNumber).catch(() => {});
+      }
+    }
     if (retry) return retry;
     if (!fetched.success) {
       const kind = pr.provider === 'gitlab' ? 'merge request' : 'pull request';
@@ -506,19 +476,10 @@ export class PrStore {
     }
   }
 
-  private async _deletePrRef(prNumber: number): Promise<void> {
-    if (this._cleanedPrRefs.has(prNumber) || this._cleaningPrRefs.has(prNumber)) return;
-    this._cleaningPrRefs.add(prNumber);
-    try {
-      const result = await this.gitRepositoryStore.deletePrRef(prNumber);
-      if (result.success) {
-        this._cleanedPrRefs.add(prNumber);
-        this._fetchedPrRefs.delete(prNumber);
-      }
-    } catch {
-      // Cleanup is best-effort; leave uncleaned so a later transition or dispose can retry.
-    } finally {
-      this._cleaningPrRefs.delete(prNumber);
+  private _forgetFallbacksForUrl(url: string): void {
+    const prefix = `${url}\0`;
+    for (const key of this._prFilesFallbacks.keys()) {
+      if (key.startsWith(prefix)) this._prFilesFallbacks.delete(key);
     }
   }
 }

@@ -105,10 +105,8 @@ export class RepositoryResource {
     return result;
   }
 
-  async deletePrRef(context: RepositoryMutationContext<'deletePrRef'>) {
-    const result = await this.execute(() => this.commands.deletePrRef(context.input.prNumber));
-    if (result.success && result.data) this.invalidate('refs');
-    return result;
+  deletePrRef(prNumber: number) {
+    return this.execute(() => this.commands.deletePrRef(prNumber));
   }
 
   async fetch(

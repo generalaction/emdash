@@ -39,11 +39,6 @@ export const gitRepositoryContract = defineContract({
         data: z.void(),
         error: gitCommandErrorSchema,
       }),
-      deletePrRef: mutation({
-        input: z.object({ prNumber: z.number().int().positive() }),
-        data: z.boolean(),
-        error: gitCommandErrorSchema,
-      }),
     },
   }),
 
@@ -57,6 +52,11 @@ export const gitRepositoryContract = defineContract({
     // Null when neither the local symbolic ref nor `remote show` knows the
     // remote HEAD — the caller's resolver owns any further inference.
     data: z.object({ branch: z.string().nullable() }),
+    error: gitCommandErrorSchema,
+  }),
+  deletePrRef: fallible({
+    input: repositorySelectorSchema.extend({ prNumber: z.number().int().positive() }),
+    data: z.void(),
     error: gitCommandErrorSchema,
   }),
 

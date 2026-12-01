@@ -45,8 +45,6 @@ export class GitRepositoryRuntime {
           addRemote: (context) => this.run(context.key, (resource) => resource.addRemote(context)),
           removeRemote: (context) =>
             this.run(context.key, (resource) => resource.removeRemote(context)),
-          deletePrRef: (context) =>
-            this.run(context.key, (resource) => resource.deletePrRef(context)),
         },
       }
     );
@@ -64,6 +62,10 @@ export class GitRepositoryRuntime {
     return this.read(input, async (repository) => ({
       branch: await repository.getDefaultBranch(input.remote),
     }));
+  }
+
+  deletePrRef(input: RepositorySelector & { prNumber: number }) {
+    return this.run(input, (repository) => repository.deletePrRef(input.prNumber));
   }
 
   fetch(input: FetchJobInput, context: LiveJobContext<GitTransferProgress>) {
