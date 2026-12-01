@@ -254,21 +254,22 @@ export function usePty(
   );
 
   useEffect(() => {
-    pty.terminal.options.disableStdin = readOnly;
-    return () => {
-      pty.terminal.options.disableStdin = false;
-    };
-  }, [pty, readOnly]);
+    if (containerRef.current?.contains(pty.ownedContainer)) {
+      pty.terminal.options.disableStdin = readOnly;
+    }
+  }, [containerRef, pty, readOnly]);
 
   // A read-only pane (Host unavailable) discards keys and pastes inside xterm, before any send.
   // xterm still reports keys through `onKey`, and DOM `paste` fires for native/browser pastes;
   // count both with the session's other dropped input.
   useEffect(() => {
+    const ownsReadOnlyTerminal = () =>
+      readOnlyRef.current && containerRef.current?.contains(pty.ownedContainer);
     const subscription = pty.terminal.onKey(({ key }) => {
-      if (readOnlyRef.current && key) pty.reportDroppedInput(key);
+      if (key && ownsReadOnlyTerminal()) pty.reportDroppedInput(key);
     });
     const handlePaste = (event: ClipboardEvent) => {
-      if (!readOnlyRef.current) return;
+      if (!ownsReadOnlyTerminal()) return;
       const text = event.clipboardData?.getData('text/plain');
       if (!text) return;
       event.preventDefault();
@@ -280,7 +281,7 @@ export function usePty(
       subscription.dispose();
       pty.ownedContainer.removeEventListener('paste', handlePaste, true);
     };
-  }, [pty]);
+  }, [containerRef, pty]);
 
   const pasteFromClipboard = useCallback(() => {
     const customPasteFromClipboard = onPasteFromClipboardRef.current;
@@ -349,6 +350,7 @@ export function usePty(
 
       // Mount: pre-resize then appendChild (flash-free).
       frontendPty.mount(container as HTMLElement, targetDims);
+      frontendPty.terminal.options.disableStdin = readOnlyRef.current;
 
       // Always sync after mounting — targetDims may be stale if the pane was
       // resized while this session was off-screen.
@@ -504,6 +506,7 @@ export function usePty(
 
       // ── Handle terminal input ──────────────────────────────────────────────
       const handleTerminalInput = (data: string) => {
+        if (!container.contains(frontendPty.ownedContainer)) return;
         onActivityRef.current?.();
 
         if (!data) return;
@@ -681,6 +684,7 @@ export function usePty(
       // different surface before this cleanup runs; in that case, unmounting
       // here would steal the xterm DOM back from the new owner.
       if (container.contains(pty.ownedContainer)) {
+        pty.terminal.options.disableStdin = false;
         pty.unmount();
       }
       termRef.current = null;
