@@ -70,11 +70,12 @@ export async function executeUpdateWorktree(
         // Same hygiene flags as the creation-path fetches.
         await exec.exec([
           'fetch',
-          execution.remote,
-          `+${execution.sourceRef}:${tempRef}`,
           '--no-tags',
           '--no-write-fetch-head',
           '--no-auto-maintenance',
+          '--end-of-options',
+          execution.remote,
+          `+${execution.sourceRef}:${tempRef}`,
         ]);
         fetchedOid = await resolveCommit(exec, tempRef);
         headOid = await resolveCommit(exec, 'HEAD');

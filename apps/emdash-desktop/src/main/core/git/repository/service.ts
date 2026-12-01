@@ -57,16 +57,22 @@ export class GitRepositoryService {
   }
 
   async getRemoteState(): Promise<ProjectRemoteState> {
+    let remotes: GitRemotesState['remotes'];
+    let remoteName: string | null;
     try {
-      const remotes = (
-        await this.client.repository.model.state(this.selector, 'remotes').snapshot()
-      ).data.remotes;
-      const remoteName = await this.getBaseRemote();
-      const remoteUrl =
-        remoteName !== null ? remotes.find((r) => r.name === remoteName)?.url : undefined;
-      return { hasRemote: remotes.length > 0, selectedRemoteUrl: remoteUrl ?? null };
+      remotes = (await this.client.repository.model.state(this.selector, 'remotes').snapshot()).data
+        .remotes;
+      remoteName = await this.getBaseRemote();
     } catch {
       return { hasRemote: false, selectedRemoteUrl: null };
     }
+    // With any remote the resolver always names a base remote, so none means the repository
+    // facts could not be read. That is temporary: report it, not an invalid remote.
+    if (remotes.length > 0 && remoteName === null) {
+      throw new Error('Repository facts are temporarily unavailable. Try again.');
+    }
+    const remoteUrl =
+      remoteName !== null ? remotes.find((r) => r.name === remoteName)?.url : undefined;
+    return { hasRemote: remotes.length > 0, selectedRemoteUrl: remoteUrl ?? null };
   }
 }
