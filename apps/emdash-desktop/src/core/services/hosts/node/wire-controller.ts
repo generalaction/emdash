@@ -1,4 +1,5 @@
 import { hostRef, sshConnectionIdOf } from '@emdash/core/primitives/host/api';
+import { runtimeResolveErrorAsError } from '@emdash/core/primitives/runtime-resolution/api';
 import { createController, type Controller } from '@emdash/wire/rpc';
 import type { SshService } from '@core/primitives/ssh/api';
 import { hostsContract } from '../api';
@@ -28,7 +29,7 @@ export function createHostsWireController(
         const current = service.get(host);
         if (!current) throw new Error(`Host '${id}' is not managed`);
         const result = await current.connection.pin();
-        if (!result.success) throw result.error;
+        if (!result.success) throw runtimeResolveErrorAsError(result.error);
       } else availability.requestReady(host, cause);
     },
     wake: ({ cause }) => availability.wakeDemanded(cause),
