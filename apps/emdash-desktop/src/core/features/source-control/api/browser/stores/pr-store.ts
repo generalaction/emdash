@@ -68,6 +68,9 @@ export class PrStore {
    * and dispose() clear it.
    */
   private readonly _prFilesFallbacks = new Map<string, PrFilesFallback>();
+  private readonly _fetchedPrRefs = new Set<number>();
+  private readonly _cleanedPrRefs = new Set<number>();
+  private _disposed = false;
 
   constructor(
     private readonly projectId: string,
@@ -76,7 +79,16 @@ export class PrStore {
     private readonly gitCheckoutStore: GitCheckoutStore,
     private readonly associationStore: TaskPrAssociationStore
   ) {
-    makeAutoObservable<this, '_scope' | '_detailsScope' | '_prFiles' | '_prFilesFallbacks'>(this, {
+    makeAutoObservable<
+      this,
+      | '_scope'
+      | '_detailsScope'
+      | '_prFiles'
+      | '_prFilesFallbacks'
+      | '_fetchedPrRefs'
+      | '_cleanedPrRefs'
+      | '_disposed'
+    >(this, {
       details: observable.ref,
       _scope: false,
       _detailsScope: false,
@@ -84,6 +96,9 @@ export class PrStore {
       // Kept plain so MobX does not clone their entries.
       _prFiles: false,
       _prFilesFallbacks: false,
+      _fetchedPrRefs: false,
+      _cleanedPrRefs: false,
+      _disposed: false,
     });
     // Unobserved file lists stop polling but their ref-event reaction stays live, so
     // drop the lists of PRs the task no longer shows. Skipped while the association
@@ -108,16 +123,27 @@ export class PrStore {
     );
     this._scope.add(
       reaction(
-        () => this.pullRequests.map((pr) => ({ pr, status: pr.status })),
+        () =>
+          this.pullRequests.map((pr) => ({
+            url: pr.url,
+            prNumber: getPrNumber(pr),
+            status: pr.status,
+          })),
         (current, previous) => {
-          const cleanup = new Map<string, PullRequest>();
-          for (const { pr, status } of current) {
-            if (status === 'merged' || status === 'closed') cleanup.set(pr.url, pr);
+          for (const { prNumber, status } of current) {
+            if (prNumber !== null && (status === 'merged' || status === 'closed')) {
+              void this._deletePrRef(prNumber);
+            }
           }
-          for (const { pr } of previous ?? []) {
-            if (!current.some((entry) => entry.pr.url === pr.url)) cleanup.set(pr.url, pr);
+          for (const { url, prNumber } of previous ?? []) {
+            if (
+              prNumber !== null &&
+              this._fetchedPrRefs.has(prNumber) &&
+              !current.some((entry) => entry.url === url)
+            ) {
+              void this._deletePrRef(prNumber);
+            }
           }
-          for (const pr of cleanup.values()) void this._deletePrRef(pr);
         },
         { fireImmediately: true, equals: comparer.structural }
       )
@@ -381,11 +407,14 @@ export class PrStore {
   }
 
   dispose(): void {
+    this._disposed = true;
     void this._scope.dispose();
     this.details = null;
     for (const entry of this._prFiles.values()) entry.resource.dispose();
     this._prFiles.clear();
     this._prFilesFallbacks.clear();
+    for (const prNumber of this._fetchedPrRefs) void this._deletePrRef(prNumber);
+    this._fetchedPrRefs.clear();
   }
 
   private async _fetchPrFiles(pr: PullRequest, key: string): Promise<GitChange[]> {
@@ -441,6 +470,19 @@ export class PrStore {
         refspec: `+${prHeadRef(prNumber, pr.provider)}:refs/emdash/pr/${prNumber}/head`,
         noTags: true,
       });
+      if (fetched.success) {
+        this._cleanedPrRefs.delete(prNumber);
+        this._fetchedPrRefs.add(prNumber);
+        const currentPr = this.pullRequests.find((candidate) => candidate.url === pr.url);
+        if (
+          this._disposed ||
+          !currentPr ||
+          currentPr.status === 'merged' ||
+          currentPr.status === 'closed'
+        ) {
+          void this._deletePrRef(prNumber);
+        }
+      }
     }
 
     const retry = await tryRange();
@@ -461,10 +503,15 @@ export class PrStore {
     }
   }
 
-  private async _deletePrRef(pr: PullRequest): Promise<void> {
-    const prNumber = getPrNumber(pr);
-    if (prNumber === null || prNumber <= 0) return;
-    await this.gitRepositoryStore.deletePrRef(prNumber).catch(() => undefined);
+  private async _deletePrRef(prNumber: number): Promise<void> {
+    if (this._cleanedPrRefs.has(prNumber)) return;
+    this._cleanedPrRefs.add(prNumber);
+    try {
+      await this.gitRepositoryStore.deletePrRef(prNumber);
+      this._fetchedPrRefs.delete(prNumber);
+    } catch {
+      // Cleanup is best-effort; a later fetch resets the cleaned marker.
+    }
   }
 }
 

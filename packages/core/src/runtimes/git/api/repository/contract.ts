@@ -41,7 +41,7 @@ export const gitRepositoryContract = defineContract({
       }),
       deletePrRef: mutation({
         input: z.object({ prNumber: z.number().int().positive() }),
-        data: z.void(),
+        data: z.boolean(),
         error: gitCommandErrorSchema,
       }),
     },

@@ -423,10 +423,11 @@ export class GitRepositoryStore {
     });
   }
 
-  async deletePrRef(prNumber: number): Promise<void> {
+  async deletePrRef(prNumber: number): Promise<boolean> {
     const model = await this.requireModel();
     const invocation = await model.mutations.deletePrRef({ prNumber });
     await invocation.settled;
+    return invocation.result.success && invocation.result.data.data;
   }
 
   async addRemote(name: string, url: string) {

@@ -123,13 +123,21 @@ describe('PrStore scoped detail interest', () => {
     await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
     h.gitRepository.deletePrRef.mockClear();
     h.association.setAssociation([], { kind: 'unknown' });
-    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+    await Promise.resolve();
+    expect(h.gitRepository.deletePrRef).not.toHaveBeenCalled();
   });
 
   it('deletes hidden refs when an associated PR is merged', async () => {
     const h = harness();
     h.association.updateAssociatedPr({ ...h.pr, status: 'merged' } as PullRequest);
     await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+    h.association.updateAssociatedPr({
+      ...h.pr,
+      status: 'merged',
+      title: 'Refreshed',
+    } as PullRequest);
+    await Promise.resolve();
+    expect(h.gitRepository.deletePrRef).toHaveBeenCalledTimes(1);
   });
 
   it('observes pushed snapshots through MobX and releases when hidden or disposed', async () => {
@@ -324,6 +332,27 @@ describe('PrStore missing review commits', () => {
     });
     expect(getChangedFiles).toHaveBeenCalledTimes(3);
     expect(resource.data).toEqual([]);
+  });
+
+  it('deletes a hidden ref fetched by the task when the store is disposed', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    await h.store.getFiles(pr).load();
+    h.store.dispose();
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
   });
 
   function missingHeadPr(h: ReturnType<typeof harness>): PullRequest {

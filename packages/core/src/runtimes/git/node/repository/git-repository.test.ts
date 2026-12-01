@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { hostPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, ExecError } from '#services/exec/api';
 import { GitRepository } from './git-repository';
 import { deleteHiddenPrRef } from './ops/hidden-pr-ref';
 
@@ -77,10 +77,15 @@ describe('GitRepository', () => {
   });
 
   it('deletes a missing hidden PR ref idempotently', async () => {
-    const run = vi.fn().mockResolvedValue({ stdout: '', stderr: '' });
+    const run = vi.fn().mockRejectedValueOnce(new ExecError('git', [], 1, '', ''));
     const exec = { exec: run } as never;
-    await expect(deleteHiddenPrRef(exec, 'refs/emdash/pr/42/head')).resolves.toBeUndefined();
-    expect(run).toHaveBeenCalledWith(['update-ref', '-d', 'refs/emdash/pr/42/head']);
+    await expect(deleteHiddenPrRef(exec, 'refs/emdash/pr/42/head')).resolves.toBe(false);
+    expect(run).toHaveBeenCalledExactlyOnceWith([
+      'show-ref',
+      '--verify',
+      '--quiet',
+      'refs/emdash/pr/42/head',
+    ]);
   });
 
   it('deletes a hidden PR ref from a real repository', async () => {
@@ -88,11 +93,17 @@ describe('GitRepository', () => {
     try {
       const head = (await git(repo, ['rev-parse', 'HEAD'])).trim();
       await git(repo, ['update-ref', 'refs/emdash/pr/42/head', head]);
-      await expect(repository.deletePrRef(42)).resolves.toMatchObject({ success: true });
+      await expect(repository.deletePrRef(42)).resolves.toEqual({
+        success: true,
+        data: true,
+      });
       await expect(
         git(repo, ['rev-parse', '--verify', 'refs/emdash/pr/42/head'])
       ).rejects.toThrow();
-      await expect(repository.deletePrRef(42)).resolves.toMatchObject({ success: true });
+      await expect(repository.deletePrRef(42)).resolves.toEqual({
+        success: true,
+        data: false,
+      });
     } finally {
       await cleanup();
     }

@@ -78,10 +78,12 @@ export class GitRepository {
     return this.commandMutation(() => this.exec.exec(['remote', 'remove', name]));
   }
 
-  async deletePrRef(prNumber: number): Promise<Result<void, GitCommandError>> {
-    return this.commandMutation(() =>
-      deleteHiddenPrRef(this.exec, `refs/emdash/pr/${prNumber}/head`)
-    );
+  async deletePrRef(prNumber: number): Promise<Result<boolean, GitCommandError>> {
+    try {
+      return ok(await deleteHiddenPrRef(this.exec, `refs/emdash/pr/${prNumber}/head`));
+    } catch (error) {
+      return commandFailed(error);
+    }
   }
 
   /**
