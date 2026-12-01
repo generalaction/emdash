@@ -90,13 +90,6 @@ async function buildAutomationDeploymentOnce(
           message: `Pinned push remote "${settings.stalePushRemote}" no longer exists.`,
         });
       }
-      if (settings.pushRemote === null) {
-        return err({
-          type: 'workspace-not-supported',
-          message:
-            'This project has no Git remote to push to. Add a remote, or turn off publishing.',
-        });
-      }
     }
     // Effective values through the blessed resolver (spec: github-git-settings
     // §2); a repository without remotes cannot run worktree automations.

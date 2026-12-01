@@ -49,4 +49,53 @@ describe('GitRepositoryService', () => {
 
     await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
   });
+
+  it('reports a stale push pin only when the live remote list lacks it', async () => {
+    const state = vi.fn(() => ({
+      snapshot: async () => ({ data: { remotes: [{ name: 'origin', url: 'git@example' }] } }),
+    }));
+    const staleEffective = {
+      pushRemote: { value: null, provenance: { kind: 'broken-setting', staleValue: 'fork' } },
+    };
+    const service = new GitRepositoryService(
+      { repository: { model: { state } } } as never,
+      { repository: { root: { kind: 'posix' }, segments: ['plain-folder'] } } as never,
+      (async () => staleEffective) as never
+    );
+    await expect(service.getStalePushRemote()).resolves.toBe('fork');
+
+    const listedService = new GitRepositoryService(
+      {
+        repository: {
+          model: {
+            state: () => ({
+              snapshot: async () => ({
+                data: { remotes: [{ name: 'fork', url: 'git@example' }] },
+              }),
+            }),
+          },
+        },
+      } as never,
+      { repository: { root: { kind: 'posix' }, segments: ['plain-folder'] } } as never,
+      (async () => staleEffective) as never
+    );
+    await expect(listedService.getStalePushRemote()).resolves.toBeNull();
+
+    const failingService = new GitRepositoryService(
+      {
+        repository: {
+          model: {
+            state: () => ({
+              snapshot: async () => {
+                throw new Error('not loaded');
+              },
+            }),
+          },
+        },
+      } as never,
+      { repository: { root: { kind: 'posix' }, segments: ['plain-folder'] } } as never,
+      (async () => staleEffective) as never
+    );
+    await expect(failingService.getStalePushRemote()).resolves.toBeNull();
+  });
 });

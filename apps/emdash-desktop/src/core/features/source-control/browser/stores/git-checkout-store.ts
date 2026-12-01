@@ -337,17 +337,10 @@ export class GitCheckoutStore {
   }
 
   async push() {
+    // No renderer-side pin decision: the main-process wire controller
+    // refuses a stale pinned push remote for push/publish, whatever this
+    // store has loaded. Here we only name the resolved remote, when known.
     const repository = getGitRepositoryStore(this.projectId);
-    if (repository?.remotesObservation?.kind === 'unavailable') {
-      return err({ type: 'no_remote' as const, message: 'Git remotes are still loading.' });
-    }
-    const pushRemote = repository?.effectiveGitSettings?.pushRemote;
-    if (pushRemote?.provenance.kind === 'broken-setting') {
-      return err({
-        type: 'no_remote' as const,
-        message: `Pinned push remote "${pushRemote.provenance.staleValue}" no longer exists.`,
-      });
-    }
     const client = await getSourceControlClient();
     const remote = repository?.pushRemote?.name;
     const pushedHead = this.pullRequestHead(repository);
@@ -367,7 +360,14 @@ export class GitCheckoutStore {
     const repository = getGitRepositoryStore(this.projectId);
     const pushRemote = repository?.pushRemote;
     if (pushRemote === null || pushRemote === undefined) {
-      return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
+      const resolution = repository?.effectiveGitSettings?.pushRemote;
+      return err({
+        type: 'no_remote' as const,
+        message:
+          resolution?.provenance.kind === 'broken-setting'
+            ? `Pinned push remote "${resolution.provenance.staleValue}" no longer exists.`
+            : 'This repository has no git remotes.',
+      });
     }
     const model = await this.requireModel();
     const client = await getSourceControlClient();

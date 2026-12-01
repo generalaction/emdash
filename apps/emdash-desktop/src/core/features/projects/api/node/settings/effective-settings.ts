@@ -70,11 +70,16 @@ function warnAboutBrokenSettings(effective: EffectiveSettings, projectId?: strin
   for (const field of ['baseRemote', 'pushRemote', 'defaultBranch', 'worktreeRoot'] as const) {
     const resolved = effective[field];
     if (resolved.provenance.kind !== 'broken-setting') continue;
-    log.warn(`Stale ${field} setting no longer matches the repository; using inferred fallback`, {
-      projectId,
-      staleValue: resolved.provenance.staleValue,
-      fallback: resolved.value,
-    });
+    log.warn(
+      resolved.value === null
+        ? `Stale ${field} setting no longer matches the repository; no fallback available`
+        : `Stale ${field} setting no longer matches the repository; using inferred fallback`,
+      {
+        projectId,
+        staleValue: resolved.provenance.staleValue,
+        fallback: resolved.value,
+      }
+    );
   }
 }
 

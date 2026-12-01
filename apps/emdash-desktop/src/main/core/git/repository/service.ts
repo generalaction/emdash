@@ -41,6 +41,26 @@ export class GitRepositoryService {
     return (await this.resolveEffectiveSettings()).baseRemote.value;
   }
 
+  /**
+   * The stored push-remote pin when it names a remote the repository no
+   * longer has, verified against the live remote list so unloaded repo
+   * facts alone never condemn a valid pin. `null` when there is no pin,
+   * the pin resolves, or the live list cannot be read right now.
+   */
+  async getStalePushRemote(): Promise<string | null> {
+    const effective = await this.resolveEffectiveSettings();
+    if (effective.pushRemote.provenance.kind !== 'broken-setting') return null;
+    const stale = effective.pushRemote.provenance.staleValue;
+    try {
+      const remotes = (
+        await this.client.repository.model.state(this.selector, 'remotes').snapshot()
+      ).data.remotes;
+      return remotes.some((remote) => remote.name === stale) ? null : stale;
+    } catch {
+      return null;
+    }
+  }
+
   async getEffectiveRemotes(): Promise<{ baseRemote: string | null; pushRemote: string | null }> {
     const effective = await this.resolveEffectiveSettings();
     return {

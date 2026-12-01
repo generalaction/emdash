@@ -61,5 +61,6 @@ describe('git status tooltips', () => {
     expect(shouldOfferAddRemoteButton(1, 'broken-setting')).toBe(true);
     expect(shouldOfferAddRemoteButton(1, 'set')).toBe(false);
     expect(shouldOfferAddRemoteButton(0, 'unresolvable')).toBe(true);
+    expect(shouldOfferAddRemoteButton(0, 'broken-setting', false)).toBe(false);
   });
 });

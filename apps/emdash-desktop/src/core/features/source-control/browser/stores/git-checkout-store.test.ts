@@ -318,7 +318,7 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
-  it('does not delegate to Git default push when a pinned remote is deleted', async () => {
+  it('names the deleted pinned remote on publish', async () => {
     mocks.getGitRepositoryStore.mockReturnValue({
       pushRemote: null,
       effectiveGitSettings: {
@@ -329,15 +329,17 @@ describe('GitCheckoutStore', () => {
       },
     });
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'main');
 
-    await expect(store.push()).resolves.toEqual(
+    await expect(store.publishCurrentBranch()).resolves.toEqual(
       err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
     );
     expect(mocks.pushRun).not.toHaveBeenCalled();
     store.dispose();
   });
 
-  it('does not push with Git defaults while repository remotes are not loaded', async () => {
+  it('delegates push to the main-process guard in every load state', async () => {
     mocks.getGitRepositoryStore.mockReturnValue({
       pushRemote: null,
       remotesObservation: { kind: 'unavailable' },
@@ -345,12 +347,17 @@ describe('GitCheckoutStore', () => {
         pushRemote: { value: null, provenance: { kind: 'unresolvable' } },
       },
     });
+    mocks.pushRun.mockResolvedValue(
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
+    );
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
 
+    // No renderer-side refusal: the wire controller decides, so a project
+    // with no pin pushes exactly as on main even while remotes load.
     await expect(store.push()).resolves.toEqual(
-      err({ type: 'no_remote', message: 'Git remotes are still loading.' })
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
     );
-    expect(mocks.pushRun).not.toHaveBeenCalled();
+    expect(mocks.pushRun).toHaveBeenCalledOnce();
     store.dispose();
   });
 

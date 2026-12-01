@@ -118,7 +118,8 @@ export function createSourceControlWireController(
           gitContract.checkout.push,
           input,
           context,
-          (git) => git.checkout.push
+          (git) => git.checkout.push,
+          { refuseStalePushRemote: true }
         )
       ),
       publish: job<typeof sourceControlContract.checkout.publish>((input, context) =>
@@ -127,7 +128,8 @@ export function createSourceControlWireController(
           gitContract.checkout.publish,
           input,
           context,
-          (git) => git.checkout.publish
+          (git) => git.checkout.publish,
+          { refuseStalePushRemote: true }
         )
       ),
       pull: job<typeof sourceControlContract.checkout.pull>((input, context) =>
@@ -346,14 +348,31 @@ async function runCheckoutJob<
   definition: Def,
   input: Input,
   context: LiveJobContext<JobProgress<Def>>,
-  handle: (git: HostRuntimesClient['git']) => LiveJobClientHandle<Def>
+  handle: (git: HostRuntimesClient['git']) => LiveJobClientHandle<Def>,
+  guard?: { refuseStalePushRemote: boolean }
 ): Promise<Result<JobResult<Def>, JobError<Def> | RuntimeResolveError>> {
   const { workspaceId, credentialAccount, ...rest } = input;
   return withIdentityRuntime(
     options.runtimes,
     options.workspaceIdentity.resolve(workspaceId),
-    (client, identity) =>
-      withOperationCredentials(options, identity, credentialAccount, (credentials) =>
+    async (client, identity) => {
+      // The push destination decision belongs here, not in the renderer: a
+      // stored pin naming a deleted remote refuses whatever the renderer
+      // has (or has not) loaded. Unattached/unverifiable projects keep the
+      // previous behavior rather than gaining a new failure mode.
+      if (guard?.refuseStalePushRemote) {
+        const attached = options.projects.requireAttached(identity.projectId);
+        const stale = attached.success
+          ? await attached.data.gitRepository.getStalePushRemote().catch(() => null)
+          : null;
+        if (stale !== null) {
+          return err({
+            type: 'no_remote',
+            message: `Pinned push remote "${stale}" no longer exists.`,
+          } as JobError<Def>);
+        }
+      }
+      return withOperationCredentials(options, identity, credentialAccount, (credentials) =>
         runUpstreamJob(
           definition,
           handle(client.git),
@@ -364,7 +383,8 @@ async function runCheckoutJob<
           } as JobInput<Def>,
           context
         )
-      )
+      );
+    }
   );
 }
 

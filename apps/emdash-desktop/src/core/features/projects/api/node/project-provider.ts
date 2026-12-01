@@ -32,6 +32,8 @@ export type GitRepositoryPort = {
   getBaseRemote(): Promise<string | null>;
   /** Resolver-backed base and push remotes from one settings snapshot. */
   getEffectiveRemotes(): Promise<{ baseRemote: string | null; pushRemote: string | null }>;
+  /** Stored push pin naming a since-deleted remote, verified live; else null. */
+  getStalePushRemote(): Promise<string | null>;
   getRemoteState(): Promise<ProjectRemoteState>;
 };
 

@@ -66,6 +66,7 @@ function setup() {
     subscribeRemotes: vi.fn(() => () => {}),
     getBaseRemote: vi.fn(async () => 'origin'),
     getEffectiveRemotes: vi.fn(async () => ({ baseRemote: 'origin', pushRemote: 'origin' })),
+    getStalePushRemote: vi.fn(async () => null),
     getRemoteState: vi.fn(),
   }));
   // Only external runtime and persistence boundaries are substituted. Provider

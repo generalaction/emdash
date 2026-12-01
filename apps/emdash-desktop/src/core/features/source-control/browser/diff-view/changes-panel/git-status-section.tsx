@@ -17,9 +17,10 @@ import { getBranchTooltipText, getPublishTooltipText } from './git-status-toolti
 
 export function shouldOfferAddRemoteButton(
   remoteCount: number,
-  pushRemoteProvenanceKind: string | undefined
+  pushRemoteProvenanceKind: string | undefined,
+  remotesKnown = true
 ): boolean {
-  return remoteCount === 0 || pushRemoteProvenanceKind === 'broken-setting';
+  return remotesKnown && (remoteCount === 0 || pushRemoteProvenanceKind === 'broken-setting');
 }
 
 export const GitStatusSection = observer(function GitStatusSection() {
@@ -54,7 +55,10 @@ export const GitStatusSection = observer(function GitStatusSection() {
   } = useGitActions(projectId, taskId);
   const shouldOfferAddRemote = shouldOfferAddRemoteButton(
     repositoryStore?.remotes.length ?? 0,
-    repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind
+    repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind,
+    repositoryStore !== undefined && repositoryStore !== null
+      ? repositoryStore.remotesObservation.kind !== 'unavailable'
+      : false
   );
 
   const handlePublishClick = () => {

@@ -223,7 +223,7 @@ describe('buildAutomationDeployment', () => {
     });
     expect(mocks.resolveWorktreePool).not.toHaveBeenCalled();
   });
-  it('refuses a worktree automation when its pinned push remote is deleted', async () => {
+  it('allows a stale pinned push remote when publishing is off', async () => {
     mocks.rows.push([
       {
         base: JSON.stringify({ baseRemote: 'origin', pushRemote: 'fork' }),
@@ -234,17 +234,16 @@ describe('buildAutomationDeployment', () => {
       remotes: [{ name: 'origin', host: 'github.com', headBranch: 'main', branches: ['main'] }],
       localBranches: ['main'],
     });
+    const automation = automationFixture();
+    const git = automation.taskConfig!.workspaceConfig.git;
+    if (git.kind !== 'create-branch') throw new Error('fixture git kind changed');
+    git.pushBranch = false;
 
-    await expect(
-      buildAutomationDeployment(dependencies, automationFixture())
-    ).resolves.toMatchObject({
-      success: false,
-      error: {
-        type: 'workspace-not-supported',
-        message: 'Pinned push remote "fork" no longer exists.',
-      },
+    await expect(buildAutomationDeployment(dependencies, automation)).resolves.toMatchObject({
+      success: true,
+      data: { workspace: { baseRemote: 'origin' } },
     });
-    expect(mocks.resolveWorktreePool).not.toHaveBeenCalled();
+    expect(mocks.resolveWorktreePool).toHaveBeenCalled();
   });
   it('uses the resolved workspace host for repository-instance deployments', async () => {
     const remote = hostRef('remote', 'ssh-1');
