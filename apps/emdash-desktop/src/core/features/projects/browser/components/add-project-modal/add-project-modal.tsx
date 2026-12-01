@@ -73,9 +73,11 @@ export const AddProjectModal = observer(function AddProjectModal({
   const remoteHostAvailability = useRemoteHostAvailability(
     strategy === 'ssh' ? selectedConnectionId : undefined
   );
-  const isRemoteHostReady = strategy !== 'ssh' || remoteHostAvailability.value?.kind === 'ready';
+  const remoteHostState =
+    remoteHostAvailability.status === 'live' ? remoteHostAvailability.value : undefined;
+  const isRemoteHostReady = strategy === 'local' || remoteHostState?.kind === 'ready';
   const remoteHostGeneration =
-    remoteHostAvailability.value?.kind === 'ready' ? remoteHostAvailability.value.generation : null;
+    remoteHostState?.kind === 'ready' ? remoteHostState.generation : null;
 
   const { navigate } = useNavigate();
 
@@ -247,7 +249,7 @@ export const AddProjectModal = observer(function AddProjectModal({
   const canSubmit =
     activeMode.isValid &&
     projectName.effectiveName.length > 0 &&
-    (strategy === 'local' || !!selectedConnectionId) &&
+    isRemoteHostReady &&
     !isCheckingPickPathStatus &&
     !pickPathInspectionError &&
     (mode !== 'create' ||
@@ -395,16 +397,6 @@ export const AddProjectModal = observer(function AddProjectModal({
               onSelectMachine={(nextConnectionId) => {
                 setStrategy('ssh');
                 setConnectionId(nextConnectionId);
-                if (getMachinesStore().stateFor(nextConnectionId) === 'disconnected') {
-                  void getMachinesStore()
-                    .connect(nextConnectionId)
-                    .catch((error) => {
-                      log.error('Failed to connect selected machine', {
-                        connectionId: nextConnectionId,
-                        error,
-                      });
-                    });
-                }
               }}
               onManageMachines={() => {
                 modal.dismiss();
@@ -488,6 +480,13 @@ export const AddProjectModal = observer(function AddProjectModal({
                 cloneState.path === defaultRepositoriesRootQuery.data
               }
             />
+          )}
+          {strategy === 'ssh' && selectedConnectionId && !isRemoteHostReady && (
+            <p role="status" className="text-xs text-foreground-muted">
+              {remoteHostState?.kind === 'preparing'
+                ? 'Connecting to the machine. Click Choose to see progress.'
+                : 'Click Choose in the directory field to connect the machine before creating the project.'}
+            </p>
           )}
         </div>
       </Dialog.Body>

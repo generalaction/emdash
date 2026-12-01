@@ -198,7 +198,7 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
               : runtimeHostUnavailable(
                   options.host,
                   'runtime-unavailable',
-                  'Host runtime is not currently usable'
+                  'The remote machine is not ready. Open Settings → Machines and click Connect if it is disconnected.'
                 );
         } else await managed.supervisor.awaitUsable(request?.signal);
         return managed.supervisor.attachment;

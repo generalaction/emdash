@@ -1,5 +1,6 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
-import { ok } from '@emdash/shared';
+import { runtimeHostUnavailable } from '@emdash/core/primitives/runtime-resolution/api';
+import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import { waitFor } from '@emdash/shared/testing';
 import { cell, expose, remote, snapshot, whenReady } from '@emdash/wire/state';
@@ -41,7 +42,16 @@ describe('Hosts Wire availability', () => {
     });
     const wakeDemanded = vi.spyOn(availability, 'wakeDemanded');
     const serverStates = expose(hostsContract.serverStates, { runtime: cell({}) });
-    const service = { stateModel: { host: serverStates } } as Hosts;
+    const pinIssue = runtimeHostUnavailable(
+      host,
+      'runtime-unavailable',
+      'Could not save Connect intent'
+    );
+    const pin = vi.fn(async () => err(pinIssue));
+    const service = {
+      stateModel: { host: serverStates },
+      get: () => ({ connection: { pin } }),
+    } as unknown as Hosts;
     const disconnect = vi.fn(async () => {
       availability.suspend(host);
     });
@@ -56,6 +66,11 @@ describe('Hosts Wire availability', () => {
       kind: 'unavailable',
       recovery: 'eligible',
     });
+
+    await expect(wire.client.requestReady({ host, cause: 'connect' })).rejects.toThrow(
+      pinIssue.message
+    );
+    expect(pin).toHaveBeenCalledOnce();
 
     await availability.ensureReady(host, 'demand');
     await waitFor(() => snapshot(state).value?.kind === 'ready');
