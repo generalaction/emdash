@@ -238,7 +238,9 @@ function RemoteDirectorySelector({
               key={readyGeneration}
               strategy="ssh"
               connectionId={connectionId}
-              initialPath={pickerInitialPath}
+              // Remounts start where the user left off, not at the initial
+              // folder: selectedPath tracks every navigation/selection.
+              initialPath={selectedPath}
               homePath={homeQuery.data ?? ''}
               homePending={homeQuery.isPending}
               homeError={homeQuery.error}

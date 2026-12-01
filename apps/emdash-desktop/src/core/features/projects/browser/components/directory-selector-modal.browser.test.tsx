@@ -430,6 +430,59 @@ describe('DirectorySelectorModal', () => {
     expect(projects.getHostHomeDir).not.toHaveBeenCalled();
   }, 10_000);
 
+  it('reopens at the browsed folder after a reconnect', async () => {
+    const hosts = createHostsFixture({ kind: 'ready', generation: 1 });
+    disposers.push(() => hosts.dispose());
+    const projects = createProjectsFixture();
+
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <QueryClientProvider client={queryClient}>
+            <Dialog.Root open>
+              <DirectorySelectorModal
+                connectionId="ssh-new"
+                machineName="Dev Box"
+                getProjectsClient={projects.getProjectsClient}
+                getHostsClient={hosts.getHostsClient}
+              />
+            </Dialog.Root>
+          </QueryClientProvider>
+        </StrictMode>
+      );
+    });
+
+    await waitFor(() => document.body.textContent?.includes('docs') ?? false);
+    await act(async () => {
+      await page.getByRole('textbox', { name: 'Directory location' }).fill('/home/dev/docs');
+      await page.getByRole('button', { name: 'Go', exact: true }).click();
+    });
+    await waitFor(() =>
+      (projects.listHostDirectory.mock.calls as unknown as unknown[][]).some(([arg]) =>
+        JSON.stringify(arg).includes('"docs"')
+      )
+    );
+
+    await act(async () => {
+      hosts.availabilityCell.set({ kind: 'suspended', reason: 'user-disconnected' });
+    });
+    await expect.element(page.getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
+    projects.listHostDirectory.mockClear();
+
+    await act(async () => {
+      hosts.availabilityCell.set({ kind: 'ready', generation: 2 });
+    });
+    await waitFor(() => projects.listHostDirectory.mock.calls.length > 0);
+    const lastCall = JSON.stringify(
+      (projects.listHostDirectory.mock.calls as unknown as unknown[][]).at(-1)?.[0]
+    );
+    expect(lastCall).toContain('"docs"');
+    expect(page.getByPlaceholder('/home/user/project').element()).toHaveProperty(
+      'value',
+      '/home/dev/docs'
+    );
+  });
+
   it.each(['local', 'ssh'] as const)(
     'requires readiness on submit for remote projects and preserves the local chooser (%s)',
     async (strategy) => {
