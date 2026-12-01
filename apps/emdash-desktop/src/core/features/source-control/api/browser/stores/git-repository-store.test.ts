@@ -654,6 +654,33 @@ describe('GitRepositoryStore', () => {
 
     const liveScopes = () => mocks.storeScopes.filter((scope) => !scope.disposed).length;
 
+    it('asks for the provider again once the store loads after a failed start', async () => {
+      remotesState.set({ remotes: [origin] });
+      const repository = {
+        provider: 'github',
+        host: 'github.com',
+        repositoryUrl: 'https://github.com/example/repo',
+        nameWithOwner: 'example/repo',
+        capabilities: { pullRequests: true, issues: true },
+      };
+      mocks.resolveProvider
+        .mockRejectedValueOnce(new Error('Repository facts are temporarily unavailable.'))
+        .mockResolvedValue(ok(repository));
+      mocks.sourceControlClient.mockRejectedValueOnce(new Error('git branch -a failed'));
+      const { store } = newStore();
+      store.start();
+      await store.providerRepositoryInfo.load();
+      await waitFor(() => !store.loading);
+      expect(store.providerRepository).toBeNull();
+
+      await store.resync();
+      await waitFor(() => store.providerRepository !== null);
+
+      expect(mocks.resolveProvider).toHaveBeenCalledTimes(2);
+      expect(store.pullRequestRepositoryUrl).toBe('https://github.com/example/repo');
+      store.dispose();
+    });
+
     it('keeps the retry attempt when the attempt it superseded fails later', async () => {
       remotesState.set({ remotes: [origin] });
       const settleFirst = holdNextBind();
