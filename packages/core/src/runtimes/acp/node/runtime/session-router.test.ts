@@ -3,7 +3,7 @@ import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
 import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source';
-import { SessionRouter, type SessionRouteTarget } from './session-router';
+import { CHILD_SESSION_LIMIT, SessionRouter, type SessionRouteTarget } from './session-router';
 
 describe('SessionRouter', () => {
   it('drops unknown updates instead of retaining them for a later registration', () => {
@@ -743,6 +743,117 @@ describe('SessionRouter', () => {
         router.onSessionUpdate(connection, message('child-b', 'agent-b', 'parent-b'), event('mb'));
 
         expect(ids(router.requestStop(owner, 'conversation-a'))).toEqual(['child']);
+      });
+    });
+
+    describe('child route cap', () => {
+      it('evicts the oldest settled child first and retires its id', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+
+        // Announce two children running, then settle child-1 before child-0 so child-1 is oldest settled.
+        router.onSessionUpdate(connection, announcement('parent', 'child-0'), event('a0'));
+        router.onSessionUpdate(connection, announcement('parent', 'child-1'), event('a1'));
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child-1', { state: 'idle' }),
+          event('i1')
+        );
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child-0', { state: 'idle' }),
+          event('i0')
+        );
+
+        // Fill the remaining slots up to the cap with settled children.
+        for (let i = 2; i < CHILD_SESSION_LIMIT; i++) {
+          router.onSessionUpdate(
+            connection,
+            announcement('parent', `child-${i}`, { state: 'idle' }),
+            event(`i${i}`)
+          );
+        }
+
+        // One more child pushes over the cap and evicts child-1 (oldest settled), keeping child-0.
+        router.onSessionUpdate(connection, announcement('parent', 'child-extra'), event('extra'));
+        target.onChildSessionUpdate.mockClear();
+
+        router.onSessionUpdate(connection, notification('child-1', 'chunk'), event('u1'));
+        router.onSessionUpdate(connection, notification('child-0', 'chunk'), event('u0'));
+        expect(target.onChildSessionUpdate).toHaveBeenCalledTimes(1);
+        expect(target.onChildSessionUpdate.mock.calls[0]?.[1]).toBe('child-0');
+
+        // Evicted child-1 is retired: another conversation cannot register it, same conversation can reclaim it.
+        expect(router.register(owner, 'child-1', 'conversation-b')).toBe(false);
+        router.onSessionUpdate(connection, announcement('parent', 'child-1'), event('reclaim'));
+        router.onSessionUpdate(connection, notification('child-1', 'chunk'), event('u1-reclaimed'));
+        expect(target.onChildSessionUpdate).toHaveBeenCalledTimes(2);
+        expect(target.onChildSessionUpdate.mock.calls[1]?.[1]).toBe('child-1');
+      });
+
+      it('never evicts running children and trims once a child settles', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+
+        for (let i = 0; i <= CHILD_SESSION_LIMIT; i++) {
+          router.onSessionUpdate(connection, announcement('parent', `run-${i}`), event(`r${i}`));
+        }
+        expect(router.activeChildSessionIds(owner, 'conversation-a')).toHaveLength(
+          CHILD_SESSION_LIMIT + 1
+        );
+
+        // Settling run-0 brings the count back to the cap by evicting run-0 without dropping any running child.
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'run-0', { state: 'idle' }),
+          event('idle-0')
+        );
+        expect(router.activeChildSessionIds(owner, 'conversation-a')).toHaveLength(
+          CHILD_SESSION_LIMIT
+        );
+        target.onChildSessionUpdate.mockClear();
+        router.onSessionUpdate(connection, notification('run-0', 'chunk'), event('late-0'));
+        router.onSessionUpdate(connection, notification('run-1', 'chunk'), event('live-1'));
+        expect(target.onChildSessionUpdate).toHaveBeenCalledTimes(1);
+        expect(target.onChildSessionUpdate.mock.calls[0]?.[1]).toBe('run-1');
+      });
+
+      it('counts nested children toward their conversation cap without affecting other conversations', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent-a', 'conversation-a');
+        router.register(owner, 'parent-b', 'conversation-b');
+
+        router.onSessionUpdate(
+          connection,
+          announcement('parent-b', 'other-settled', { state: 'idle' }),
+          event('ob')
+        );
+        router.onSessionUpdate(connection, announcement('parent-a', 'root-child'), event('rc'));
+        for (let i = 0; i < CHILD_SESSION_LIMIT - 1; i++) {
+          router.onSessionUpdate(
+            connection,
+            announcement('root-child', `nested-${i}`, { state: 'idle' }),
+            event(`n${i}`)
+          );
+        }
+        // One more nested child exceeds conversation-a's cap and evicts nested-0, not other-settled.
+        router.onSessionUpdate(
+          connection,
+          announcement('root-child', 'nested-extra'),
+          event('n-extra')
+        );
+        target.onChildSessionUpdate.mockClear();
+
+        router.onSessionUpdate(connection, notification('nested-0', 'chunk'), event('un0'));
+        router.onSessionUpdate(connection, notification('other-settled', 'chunk'), event('uob'));
+        expect(target.onChildSessionUpdate).toHaveBeenCalledTimes(1);
+        expect(target.onChildSessionUpdate.mock.calls[0]?.[1]).toBe('other-settled');
       });
     });
   });

@@ -36,7 +36,7 @@ import type { AgentState } from '../models/agents';
 import type { SessionConfigState, SessionUsage } from '../models/config';
 import type { PlanState } from '../models/plan';
 import type { TranscriptSnapshot, TranscriptPosition } from '../models/transcript';
-import type { TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
+import type { TranscriptSubagent, TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
 import { routeEvent } from './event-routing';
 import type { EnrichHook, NormalizedEvent } from './normalized-event';
 import { initialState, reduce, type ParserState, type ReducerDeps } from './reducer';
@@ -46,6 +46,8 @@ export interface AcpTranscriptParserDeps {
   enrich?: EnrichHook;
   /** The ACP session this transcript belongs to; see `ReducerDeps.sessionId`. */
   sessionId?: string;
+  /** Maximum committed turns kept in history; oldest committed turns are dropped beyond this. */
+  maxCommittedTurns?: number;
 }
 
 export type ReplayResult = {
@@ -168,6 +170,11 @@ export class AcpTranscriptParser {
 
   get agents(): readonly AgentState[] {
     return this.state.agents;
+  }
+
+  /** The subagent row announced on this transcript for `sessionId`, or null. */
+  subagentRow(sessionId: string): TranscriptSubagent | null {
+    return this.state.subagentRows.get(sessionId) ?? null;
   }
 
   get plan(): PlanState | null {

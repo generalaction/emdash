@@ -103,6 +103,8 @@ function callKey(sessionId: string, toolCallId: string): string {
 }
 
 const CANCELLED_PERMISSION: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } };
+/** Child sessions routed per conversation; the oldest settled child is dropped beyond this. */
+export const CHILD_SESSION_LIMIT = 256;
 /** Parent calls numbered per conversation; the oldest number is dropped beyond this. */
 const CALL_NUMBER_LIMIT = 4096;
 /** Launch results remembered per conversation for children not announced yet. */
@@ -454,6 +456,11 @@ export class SessionRouter implements InboundRouter {
         existing.active = false;
         existing.runEnded = true;
         existing.claim = null;
+        // Move to the back so eviction drops the oldest settled children first.
+        const byChild = this.childRoutes.get(processOwner)!;
+        byChild.delete(childSessionId);
+        byChild.set(childSessionId, existing);
+        this.evictSettledChildren(processOwner, conversationId);
       } else if (state === 'running' || state === 'requires_action') {
         // `unknown` is no activity: agents report it for children that already went idle.
         const resumed = !existing.active;
@@ -502,6 +509,36 @@ export class SessionRouter implements InboundRouter {
       ?.get(conversationId)
       ?.launchByChild.get(childSessionId);
     if (launchCall) this.linkRun(processOwner, childSessionId, route, launchCall, connection);
+    this.evictSettledChildren(processOwner, conversationId, childSessionId);
+  }
+
+  private evictSettledChildren(
+    processOwner: string,
+    conversationId: string,
+    keepSessionId?: string
+  ): void {
+    const byChild = this.childRoutes.get(processOwner);
+    if (!byChild) return;
+    let count = 0;
+    for (const route of byChild.values()) {
+      if (route.conversationId === conversationId) count += 1;
+    }
+    if (count <= CHILD_SESSION_LIMIT) return;
+    const launchByChild = this.calls.get(processOwner)?.get(conversationId)?.launchByChild;
+    for (const [childSessionId, route] of byChild) {
+      if (count <= CHILD_SESSION_LIMIT) break;
+      if (
+        route.conversationId !== conversationId ||
+        childSessionId === keepSessionId ||
+        route.active
+      ) {
+        continue;
+      }
+      byChild.delete(childSessionId);
+      launchByChild?.delete(childSessionId);
+      this.retire(childSessionId, processOwner, conversationId);
+      count -= 1;
+    }
   }
 
   /**
