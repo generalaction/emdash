@@ -6,7 +6,9 @@ import type {
 } from '@emdash/core/runtimes/git/api';
 import { localBranchRefSchema, remoteBranchRefSchema } from '@emdash/core/runtimes/git/api';
 import { ok } from '@emdash/shared';
+import type * as ConcurrencyModule from '@emdash/shared/concurrency';
 import { createManualClock, type ManualClock } from '@emdash/shared/testing';
+import type * as WireStateModule from '@emdash/wire/state';
 import { cell, expose, flushStateTurn, type Revision } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { observable } from 'mobx';
@@ -27,7 +29,41 @@ const mocks = vi.hoisted(() => ({
   resolveProvider: vi.fn(),
   refreshPullRequestsRegistration: vi.fn(),
   refreshRepository: vi.fn(),
+  sourceControlClient: vi.fn(),
+  storeScopes: [] as Array<{ disposed: boolean }>,
+  storeRemotes: [] as Array<{ disposed: boolean }>,
 }));
+
+// Records the scopes and remotes the store creates, so tests can tell live ones from disposed.
+vi.mock('@emdash/shared/concurrency', async (importOriginal) => {
+  const actual = await importOriginal<typeof ConcurrencyModule>();
+  return {
+    ...actual,
+    createScope: (...args: Parameters<typeof actual.createScope>) => {
+      const scope = actual.createScope(...args);
+      if (args[0]?.label?.startsWith('git-repository-store:')) mocks.storeScopes.push(scope);
+      return scope;
+    },
+  };
+});
+
+vi.mock('@emdash/wire/state', async (importOriginal) => {
+  const actual = await importOriginal<typeof WireStateModule>();
+  return {
+    ...actual,
+    remote: ((...args: Parameters<typeof actual.remote>) => {
+      const created = actual.remote(...args);
+      const record = { disposed: false };
+      mocks.storeRemotes.push(record);
+      const dispose = created.dispose.bind(created);
+      created.dispose = async () => {
+        record.disposed = true;
+        await dispose();
+      };
+      return created;
+    }) as typeof actual.remote,
+  };
+});
 
 vi.mock('@core/features/projects/api/browser/client', () => ({
   getProjectsWireClient: async () => ({
@@ -49,7 +85,7 @@ vi.mock('@core/features/source-control/api/browser/client', async (importOrigina
   const actual = await importOriginal<typeof SourceControlClientModule>();
   return {
     ...actual,
-    getSourceControlClient: async () => wire!.client,
+    getSourceControlClient: () => mocks.sourceControlClient(),
   };
 });
 
@@ -127,6 +163,9 @@ describe('GitRepositoryStore', () => {
     mocks.getDefaultBranch.mockResolvedValue(ok({ branch: null }));
     mocks.resolveProvider.mockResolvedValue({ success: false, error: { type: 'no_remote' } });
     wire = createSourceControlWire();
+    mocks.sourceControlClient.mockImplementation(async () => wire!.client);
+    mocks.storeScopes.length = 0;
+    mocks.storeRemotes.length = 0;
   });
 
   afterEach(async () => {
@@ -500,6 +539,13 @@ describe('GitRepositoryStore', () => {
       expect(store.remotes).toEqual([]);
       store.dispose();
     });
+
+    it('forwards deletePrRef through the repository procedure', async () => {
+      const store = await startStore();
+      const result = await store.deletePrRef(42);
+      expect(result).toEqual(ok(undefined));
+      store.dispose();
+    });
   });
   it('refreshes main registration, reloads routing, and forces PR sync in refreshPullRequests', async () => {
     const repositoryUrl = 'https://gitlab.example.com/acme/repo';
@@ -533,6 +579,228 @@ describe('GitRepositoryStore', () => {
       policy: 'force',
     });
     store.dispose();
+  });
+
+  describe('after a failed start', () => {
+    function newStore() {
+      const store = new GitRepositoryStore(
+        'project-1',
+        settingsStore(null),
+        projectHostAccess({ kind: 'ready', hostGeneration: 1 }).host
+      );
+      const bind = vi.spyOn(store as unknown as { bindRuntime(): Promise<void> }, 'bindRuntime');
+      return { store, bind };
+    }
+
+    it('loads on a later refresh instead of keeping the failure', async () => {
+      remotesState.set({ remotes: [origin] });
+      mocks.sourceControlClient.mockRejectedValueOnce(new Error('git branch -a failed'));
+      const { store, bind } = newStore();
+      store.start();
+      await waitFor(() => !store.loading);
+      expect(store.remotes).toEqual([]);
+      expect(bind).toHaveBeenCalledOnce();
+
+      store.refresh();
+      await waitFor(() => store.remotes.length === 1);
+
+      expect(bind).toHaveBeenCalledTimes(2);
+      expect(store.baseRemote?.name).toBe('origin');
+      store.dispose();
+    });
+
+    it('lets fetchRemote load the remotes before deciding there is none', async () => {
+      remotesState.set({ remotes: [origin] });
+      mocks.fetchRun.mockResolvedValue(ok({ output: '' }));
+      mocks.sourceControlClient.mockRejectedValueOnce(new Error('git branch -a failed'));
+      const { store } = newStore();
+      store.start();
+      await waitFor(() => !store.loading);
+
+      const result = await store.fetchRemote();
+
+      expect(result.success).toBe(true);
+      expect(mocks.fetchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ remote: 'origin' }),
+        expect.anything()
+      );
+      store.dispose();
+    });
+
+    it('shares one attempt between concurrent callers and starts one new attempt after it', async () => {
+      remotesState.set({ remotes: [origin] });
+      let failFirst!: (error: Error) => void;
+      mocks.sourceControlClient.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (failFirst = reject))
+      );
+      const { store, bind } = newStore();
+      store.start();
+      const first = store.resync();
+      const second = store.resync();
+      expect(bind).toHaveBeenCalledOnce();
+
+      failFirst(new Error('git branch -a failed'));
+      await Promise.all([first, second]);
+      expect(bind).toHaveBeenCalledOnce();
+      expect(store.remotes).toEqual([]);
+
+      const third = store.resync();
+      const fourth = store.resync();
+      expect(bind).toHaveBeenCalledTimes(2);
+      await Promise.all([third, fourth]);
+
+      expect(bind).toHaveBeenCalledTimes(2);
+      expect(store.remotes.map((remote) => remote.name)).toEqual(['origin']);
+      store.dispose();
+    });
+
+    /** Makes the next client lookup wait until the test settles it. */
+    function holdNextBind() {
+      let settle!: (outcome: 'fail' | 'succeed') => void;
+      mocks.sourceControlClient.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = (outcome) =>
+              outcome === 'fail'
+                ? reject(new Error('git branch -a failed'))
+                : resolve(wire!.client);
+          })
+      );
+      return (outcome: 'fail' | 'succeed') => settle(outcome);
+    }
+
+    const liveScopes = () => mocks.storeScopes.filter((scope) => !scope.disposed).length;
+
+    it('asks for the provider again once the store loads after a failed start', async () => {
+      remotesState.set({ remotes: [origin] });
+      const repository = {
+        provider: 'github',
+        host: 'github.com',
+        repositoryUrl: 'https://github.com/example/repo',
+        nameWithOwner: 'example/repo',
+        capabilities: { pullRequests: true, issues: true },
+      };
+      mocks.resolveProvider
+        .mockRejectedValueOnce(new Error('Repository facts are temporarily unavailable.'))
+        .mockResolvedValue(ok(repository));
+      mocks.sourceControlClient.mockRejectedValueOnce(new Error('git branch -a failed'));
+      const { store } = newStore();
+      store.start();
+      await store.providerRepositoryInfo.load();
+      await waitFor(() => !store.loading);
+      expect(store.providerRepository).toBeNull();
+
+      await store.resync();
+      await waitFor(() => store.providerRepository !== null);
+
+      expect(mocks.resolveProvider).toHaveBeenCalledTimes(2);
+      expect(store.pullRequestRepositoryUrl).toBe('https://github.com/example/repo');
+      store.dispose();
+    });
+
+    it('keeps the retry attempt when the attempt it superseded fails later', async () => {
+      remotesState.set({ remotes: [origin] });
+      const settleFirst = holdNextBind();
+      const settleSecond = holdNextBind();
+      const { store, bind } = newStore();
+      store.start();
+      const retrying = store.retry();
+      await waitFor(() => bind.mock.calls.length === 2);
+
+      settleFirst('fail');
+      await waitFor(() => mocks.storeScopes[0]?.disposed === true);
+      // The superseded failure neither reports an error nor frees a new bind.
+      expect(store.loading).toBe(true);
+      void store.resync();
+      expect(bind).toHaveBeenCalledTimes(2);
+
+      settleSecond('succeed');
+      await retrying;
+      await waitFor(() => store.remotes.length === 1);
+      expect(bind).toHaveBeenCalledTimes(2);
+      expect(liveScopes()).toBe(1);
+      store.dispose();
+    });
+
+    it('disposes the superseded attempt when both attempts succeed', async () => {
+      remotesState.set({ remotes: [origin] });
+      const settleFirst = holdNextBind();
+      const { store, bind } = newStore();
+      store.start();
+      const retrying = store.retry();
+      await retrying;
+      expect(store.remotes.map((remote) => remote.name)).toEqual(['origin']);
+
+      settleFirst('succeed');
+      await waitFor(() => mocks.storeScopes[0]?.disposed === true);
+
+      expect(bind).toHaveBeenCalledTimes(2);
+      expect(liveScopes()).toBe(1);
+      expect(mocks.storeRemotes.filter((remote) => !remote.disposed)).toHaveLength(1);
+      expect(store.remotes.map((remote) => remote.name)).toEqual(['origin']);
+      store.dispose();
+    });
+
+    it('writes nothing and disposes everything when disposed during a start', async () => {
+      remotesState.set({ remotes: [origin] });
+      const settleFirst = holdNextBind();
+      const { store } = newStore();
+      store.start();
+      await waitFor(() => mocks.storeScopes.length === 1);
+      store.dispose();
+
+      settleFirst('succeed');
+      await waitFor(() => mocks.storeScopes[0]?.disposed === true);
+
+      expect(liveScopes()).toBe(0);
+      expect(mocks.storeRemotes.every((remote) => remote.disposed)).toBe(true);
+      expect(store.remotes).toEqual([]);
+    });
+
+    it('reports a failed load from fetchRemote instead of a missing remote', async () => {
+      remotesState.set({ remotes: [origin] });
+      mocks.sourceControlClient
+        .mockRejectedValueOnce(new Error('git branch -a failed'))
+        .mockRejectedValueOnce(new Error('git branch -a failed again'));
+      const { store, bind } = newStore();
+      store.start();
+      await waitFor(() => !store.loading);
+
+      const result = await store.fetchRemote();
+
+      expect(bind).toHaveBeenCalledTimes(2);
+      expect(result).toEqual({
+        success: false,
+        error: { type: 'git_error', message: 'git branch -a failed again' },
+      });
+      expect(mocks.fetchRun).not.toHaveBeenCalled();
+      store.dispose();
+    });
+
+    it('does not bind from fetchRemote before start or while the host is not ready', async () => {
+      const { store: unstarted, bind: unstartedBind } = newStore();
+      const notStarted = await unstarted.fetchRemote();
+      expect(unstartedBind).not.toHaveBeenCalled();
+      expect(notStarted.success).toBe(false);
+      unstarted.dispose();
+
+      mocks.sourceControlClient.mockRejectedValueOnce(new Error('host went away'));
+      const access = projectHostAccess({ kind: 'ready', hostGeneration: 1 });
+      const store = new GitRepositoryStore('project-1', settingsStore(null), access.host);
+      const bind = vi.spyOn(store as unknown as { bindRuntime(): Promise<void> }, 'bindRuntime');
+      store.start();
+      await waitFor(() => !store.loading);
+      access.state.set({ kind: 'degraded', situation: 'offline' } as ProjectHostAccessState);
+
+      const result = await store.fetchRemote();
+
+      expect(bind).toHaveBeenCalledOnce();
+      expect(result).toEqual({
+        success: false,
+        error: { type: 'git_error', message: 'host went away' },
+      });
+      store.dispose();
+    });
   });
 });
 
@@ -591,6 +859,7 @@ function createSourceControlWire() {
       model: repositoryProvider,
       listWorktrees: vi.fn(),
       getDefaultBranch: mocks.getDefaultBranch,
+      deletePrRef: vi.fn(async () => ok(undefined)),
       fetch: { run: mocks.fetchRun },
     },
     checkout: {

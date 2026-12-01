@@ -1,7 +1,7 @@
 import { isDeepEqual } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { observe, remote, type RemoteModel } from '@emdash/wire/state';
-import { reaction, toJS } from 'mobx';
+import { comparer, reaction, toJS } from 'mobx';
 import type { GitRepositoryStore } from '@core/features/source-control/api/browser/stores/git-repository-store';
 import { getTaskPrAssociationStore } from '@core/features/source-control/api/browser/stores/task-source-control-selectors';
 import { gitCheckoutStoreToken } from '@core/features/source-control/contributions/browser/workspace-store-tokens';
@@ -9,7 +9,11 @@ import type { TaskManagerStore } from '@core/features/tasks/api/browser/stores/t
 import type { TaskStore } from '@core/features/tasks/api/browser/stores/task-store';
 import { workspaceRegistry } from '@core/features/workspaces/api/browser/stores/workspace-registry';
 import type { Task, WorkspaceObservedPrFacts } from '@core/primitives/tasks/api';
-import { pullRequestsContract, selectCurrentPr } from '@core/services/pull-requests/api';
+import {
+  getPrNumber,
+  pullRequestsContract,
+  selectCurrentPr,
+} from '@core/services/pull-requests/api';
 import {
   getPullRequestsRuntimeClient,
   type PullRequestsRuntimeClient,
@@ -28,6 +32,9 @@ export class TaskPrSyncCoordinator {
   private lastSyncedAt: number | null = null;
   private readonly disposeGitHeadReaction: () => void;
   private readonly disposeRepositoryReaction: () => void;
+  private readonly disposeHiddenPrRefCleanupReaction: () => void;
+  private readonly cleaningPrRefs = new Set<number>();
+  private readonly cleanedPrRefs = new Set<number>();
 
   constructor(
     private readonly tasks: TaskManagerStore,
@@ -70,6 +77,42 @@ export class TaskPrSyncCoordinator {
       },
       { fireImmediately: true }
     );
+    // Clean up hidden refs/emdash/pr/<n>/head refs when a PR merges or closes, or
+    // when no task in the project still associates with a previously shown PR.
+    // Deliberately does not run on project/app dispose.
+    this.disposeHiddenPrRefCleanupReaction = reaction(
+      () => {
+        const statuses = new Map<number, string>();
+        for (const store of tasks.tasks.values()) {
+          for (const pr of getTaskPrAssociationStore(store).pullRequests) {
+            const prNumber = getPrNumber(pr);
+            if (prNumber === null) continue;
+            const existing = statuses.get(prNumber);
+            if (!existing || pr.status === 'merged' || pr.status === 'closed') {
+              statuses.set(prNumber, pr.status);
+            }
+          }
+        }
+        return [...statuses.entries()].sort((a, b) => a[0] - b[0]);
+      },
+      (current, previous) => {
+        const currentNumbers = new Set<number>();
+        for (const [prNumber, status] of current) {
+          currentNumbers.add(prNumber);
+          if (status === 'merged' || status === 'closed') {
+            void this.deleteHiddenPrRef(prNumber);
+          } else {
+            this.cleanedPrRefs.delete(prNumber);
+          }
+        }
+        for (const [prNumber] of previous ?? []) {
+          if (!currentNumbers.has(prNumber)) {
+            void this.deleteHiddenPrRef(prNumber);
+          }
+        }
+      },
+      { fireImmediately: true, equals: comparer.structural }
+    );
   }
 
   dispose(): void {
@@ -79,6 +122,23 @@ export class TaskPrSyncCoordinator {
     void this.scope.dispose();
     this.disposeGitHeadReaction();
     this.disposeRepositoryReaction();
+    this.disposeHiddenPrRefCleanupReaction();
+  }
+
+  private async deleteHiddenPrRef(prNumber: number): Promise<void> {
+    if (this.cleanedPrRefs.has(prNumber) || this.cleaningPrRefs.has(prNumber)) return;
+    if (typeof this.repository.deletePrRef !== 'function') return;
+    this.cleaningPrRefs.add(prNumber);
+    try {
+      const result = await this.repository.deletePrRef(prNumber);
+      if (result.success) {
+        this.cleanedPrRefs.add(prNumber);
+      }
+    } catch {
+      // Cleanup is best-effort; leave uncleaned so a later transition can retry.
+    } finally {
+      this.cleaningPrRefs.delete(prNumber);
+    }
   }
 
   private reloadAll(): void {

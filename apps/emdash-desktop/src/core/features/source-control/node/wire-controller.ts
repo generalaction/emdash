@@ -96,6 +96,19 @@ export function createSourceControlWireController(
         withRepositoryRuntime(options, input, (git, mapped) =>
           git.repository.getDefaultBranch(mapped, callOptions(meta))
         ),
+      deletePrRef: (input, meta) =>
+        withRepositoryRuntime(options, input, async (git, mapped) => {
+          try {
+            return await git.repository.deletePrRef(mapped, callOptions(meta));
+          } catch (error) {
+            // Workspace servers before protocol 13.1 do not serve deletePrRef;
+            // best-effort cleanup treats an older server as a quiet no-op.
+            if (error instanceof WireError && error.code === 'UNKNOWN_PROCEDURE') {
+              return ok();
+            }
+            throw error;
+          }
+        }),
       fetch: job<typeof sourceControlContract.repository.fetch>((input, context) =>
         runRepositoryJob(
           options,

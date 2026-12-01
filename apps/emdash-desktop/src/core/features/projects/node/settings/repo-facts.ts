@@ -7,10 +7,19 @@ import type {
 import { branchNameOnRemote, gitContract, shortName } from '@emdash/core/runtimes/git/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
+import { monotonicClock, type Clock } from '@emdash/shared/scheduling';
 import { observe, remote, type Snapshot } from '@emdash/wire/state';
 import type { RepoFactsSource } from '@core/features/projects/api/node/settings/effective-settings';
 import type { RepoFacts, RepoRemoteFacts } from '@core/primitives/project-settings/api';
 import type { GitRuntimeClient } from '@core/services/runtime-broker/api/clients';
+
+/**
+ * How long reads answer `null` after a failed subscription before subscribing again. Reads that
+ * arrive together (the github and gitlab lookups of one push) share one failure, and a caller in
+ * a loop, such as the git credential helper answering a retrying agent, subscribes at most once
+ * per interval; a user's next action a few seconds later reads fresh facts.
+ */
+const FAILURE_COOLDOWN_MS = 2_000;
 
 /**
  * The declared node-side repo-facts cache (spec: github-git-settings §2): one
@@ -22,13 +31,15 @@ import type { GitRuntimeClient } from '@core/services/runtime-broker/api/clients
  *
  * The subscription starts lazily on the first read and lives until `dispose`
  * (the project provider's release). A failed subscription answers `null`
- * ("facts unavailable — degrade/skip") and is torn down so the next read
- * retries instead of pinning the failure for the provider's lifetime.
+ * ("facts unavailable — degrade/skip") to every read waiting on it and is torn
+ * down, so a read after the cooldown retries instead of pinning the failure for
+ * the provider's lifetime.
  */
 export function createRepoFactsCache(
   git: GitRuntimeClient,
   repository: RepositorySelector,
-  hasRepository: boolean
+  hasRepository: boolean,
+  clock: Clock = monotonicClock
 ): RepoFactsSource {
   if (!hasRepository) {
     return { get: () => Promise.resolve(null), dispose: () => Promise.resolve() };
@@ -39,6 +50,7 @@ export function createRepoFactsCache(
   let refsSnapshot: Snapshot<GitRefsState | undefined> | undefined;
   let waiters: Array<() => void> = [];
   let disposed = false;
+  let failedAt: number | undefined;
 
   const notify = () => {
     const pending = waiters;
@@ -88,18 +100,30 @@ export function createRepoFactsCache(
   return {
     async get() {
       if (disposed) return null;
-      if (!scope) start();
+      if (!scope) {
+        // Cooldown after a failed subscription: answer null without subscribing again.
+        if (failedAt !== undefined && clock.now() - failedAt < FAILURE_COOLDOWN_MS) return null;
+        start();
+      }
+      const attempt = scope;
       for (;;) {
+        // Torn down while this read waited (the subscription failed or the cache was disposed).
+        if (scope !== attempt) return null;
         const facts = current();
         if (facts === null) {
-          log.warn('Repo-facts cache subscription failed; retrying on the next read', {
+          log.warn('Repo-facts cache subscription failed; retrying on a later read', {
             repository,
             error: remotesSnapshot?.error ?? refsSnapshot?.error,
           });
+          failedAt = clock.now();
           reset();
+          notify();
           return null;
         }
-        if (facts !== undefined) return facts;
+        if (facts !== undefined) {
+          failedAt = undefined;
+          return facts;
+        }
         if (disposed) return null;
         await new Promise<void>((resolve) => waiters.push(resolve));
       }

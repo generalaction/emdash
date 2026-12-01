@@ -54,6 +54,7 @@ export class BrowserTabResource implements TabResource {
   }
 
   dispose(): void {
+    if (this._disposed) return;
     this._disposed = true;
     this._unsubscribeOpenInNewTab();
     this._disposeSessionSync();

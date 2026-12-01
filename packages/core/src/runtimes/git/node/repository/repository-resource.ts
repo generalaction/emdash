@@ -117,6 +117,10 @@ export class RepositoryResource {
     return result;
   }
 
+  deletePrRef(prNumber: number) {
+    return this.execute(() => this.commands.deletePrRef(prNumber));
+  }
+
   async fetch(
     remote: string | undefined,
     context: GitOperationContext,

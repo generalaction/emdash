@@ -92,6 +92,7 @@ export const ChangesPanel = observer(function ChangesPanel() {
     mutationFn: async () => {
       await Promise.all([
         gitCheckout.retry(),
+        getGitRepositoryStore(projectId)?.retry(),
         queryClient.invalidateQueries({ queryKey: noRepositoryQueryKey }),
       ]);
     },

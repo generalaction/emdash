@@ -58,6 +58,11 @@ export const gitRepositoryContract = defineContract({
     data: z.object({ branch: z.string().nullable() }),
     error: gitCommandErrorSchema,
   }),
+  deletePrRef: fallible({
+    input: repositorySelectorSchema.extend({ prNumber: z.number().int().positive() }),
+    data: z.void(),
+    error: gitCommandErrorSchema,
+  }),
 
   fetch: liveJob({
     input: fetchJobInputSchema,

@@ -26,6 +26,7 @@ import {
 import { toWorktreeSummaries } from '#runtimes/git/node/repository/ops/worktrees';
 import { type BoundExec } from '#services/exec/api';
 import { repositoryFailures } from './errors';
+import { deleteHiddenPrRef } from './ops/hidden-pr-ref';
 
 type GitRepositoryOptions = {
   identity: RepositoryIdentity;
@@ -79,6 +80,10 @@ export class GitRepository {
   async removeRemote(name: string, signal?: AbortSignal): Promise<Result<void, GitCommandError>> {
     assertSafeRevision(name);
     return this.commandMutation(() => this.exec.exec(['remote', 'remove', name], { signal }));
+  }
+
+  async deletePrRef(prNumber: number): Promise<Result<void, GitCommandError>> {
+    return this.commandMutation(() => deleteHiddenPrRef(this.exec, prNumber));
   }
 
   /**
