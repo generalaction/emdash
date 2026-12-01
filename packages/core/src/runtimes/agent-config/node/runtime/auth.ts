@@ -10,7 +10,12 @@ import {
 import { isOneOf, trimEndWhile } from '@emdash/shared/util';
 import type { LiveLogSource } from '@emdash/wire/live';
 import type { AgentConfigAuthError, AuthStatusModelState } from '#runtimes/agent-config/api';
-import type { AgentAuthStatus, AgentHostError } from '#services/agent-plugins/api/plugins';
+import {
+  agentEnvFingerprint,
+  type AgentAuthStatus,
+  type AgentEnv,
+  type AgentHostError,
+} from '#services/agent-plugins/api/plugins';
 import {
   PtyRegistry,
   resolveLocalPtySpawn,
@@ -35,7 +40,11 @@ type LoginKey = {
   methodId: string;
   generation: string;
   dimensions?: LoginDimensions;
+  env?: AgentEnv;
 };
+
+/** Auth status is per provider and effective env: two envs may be two accounts. */
+type StatusKey = { providerId: string; env?: AgentEnv };
 
 type LoginSession = {
   providerId: string;
@@ -52,8 +61,11 @@ type LoginLease = {
 
 export class AgentAuthManager {
   private readonly scope: Scope;
-  private readonly statusCache: AsyncCache<string, AgentAuthStatus>;
+  private readonly statusCache: AsyncCache<StatusKey, AgentAuthStatus>;
   private readonly statusGenerations = new Map<string, number>();
+  /** Bumped by `invalidateStatus`: older cache entries for the provider become unreachable. */
+  private readonly statusEpochs = new Map<string, number>();
+  private readonly publishedEnvs = new Map<string, string>();
   private readonly ptys: PtyRegistry;
   private readonly loginSource: ResourceCache<LoginKey, LoginSession>;
   private readonly loginLeases = new Map<string, LoginLease>();
@@ -77,14 +89,15 @@ export class AgentAuthManager {
       },
     });
     this.statusCache = createAsyncCache({
-      key: (providerId: string) => providerId,
+      key: ({ providerId, env }: StatusKey) =>
+        `${providerId}\0${this.statusEpochs.get(providerId) ?? 0}\0${agentEnvFingerprint(env)}`,
       scope: this.scope,
       label: 'auth-status',
       ttlMs: CACHE_TTL_MS,
-      load: (providerId) => this.probeAndPublish(providerId),
-      onError: (error, providerId) => {
+      load: (key) => this.probe(key.providerId, key.env),
+      onError: (error, keyId) => {
         deps.logger.warn('AgentAuthManager: status probe failed', {
-          providerId,
+          providerId: keyId.split('\0')[0],
           error: errorMessage(error),
         });
       },
@@ -92,41 +105,61 @@ export class AgentAuthManager {
     this.scope.add(() => {
       this.loginLeases.clear();
       this.statusGenerations.clear();
+      this.publishedEnvs.clear();
+      this.statusEpochs.clear();
     });
   }
 
   async getStatus(
     providerId: string,
-    options: { refresh?: boolean } = {}
+    options: { refresh?: boolean; env?: AgentEnv } = {}
   ): Promise<AgentAuthStatus> {
-    return options.refresh
-      ? this.statusCache.refresh(providerId)
-      : this.statusCache.get(providerId);
+    const key = { providerId, env: options.env };
+    // Taken before joining any in-flight probe, so only the newest request publishes.
+    const generation = this.enterEnv(providerId, options.env);
+    const status = await (options.refresh
+      ? this.statusCache.refresh(key)
+      : this.statusCache.get(key));
+    if (!this.scope.disposed && this.statusGenerations.get(providerId) === generation) {
+      this.publishStatus(providerId, status);
+    }
+    return status;
+  }
+
+  /** Forget the provider's status without probing: the next reader probes under its own env. */
+  invalidateStatus(providerId: string): void {
+    this.statusEpochs.set(providerId, (this.statusEpochs.get(providerId) ?? 0) + 1);
+    this.nextStatusGeneration(providerId);
+    this.publishedEnvs.delete(providerId);
+    this.publishStatus(providerId, { kind: 'unknown' });
   }
 
   markUnauthenticated(providerId: string, message?: string): AgentAuthStatus {
     const status: AgentAuthStatus = { kind: 'unauthenticated', message };
     this.nextStatusGeneration(providerId);
-    this.updateStatus(providerId, status);
+    this.statusCache.set({ providerId }, status);
+    this.publishStatus(providerId, status);
     return status;
   }
 
   async refreshAuthStatus(
-    providerId: string
+    providerId: string,
+    env?: AgentEnv
   ): Promise<Result<AgentAuthStatus, AgentConfigAuthError>> {
     if (!this.hasProvider(providerId)) return err({ type: 'unknown-provider', providerId });
-    return ok(await this.getStatus(providerId, { refresh: true }));
+    return ok(await this.getStatus(providerId, { refresh: true, env }));
   }
 
   async startLogin(
     providerId: string,
     methodId: string,
-    dimensions?: LoginDimensions
+    dimensions?: LoginDimensions,
+    env?: AgentEnv
   ): Promise<Result<void, AgentConfigAuthError>> {
     if (!this.hasProvider(providerId)) return err({ type: 'unknown-provider', providerId });
     await this.releaseLogin(providerId, undefined, { force: true });
     const generation = randomUUID();
-    const key = { providerId, methodId, generation, dimensions };
+    const key = { providerId, methodId, generation, dimensions, env };
     const lease = this.loginSource.acquire(key);
     this.loginLeases.set(providerId, { generation, key, lease });
     try {
@@ -190,7 +223,7 @@ export class AgentAuthManager {
 
   private async createLoginSession(key: LoginKey, scope: Scope): Promise<LoginSession> {
     const { providerId, methodId, generation, dimensions } = key;
-    const loginCommand = await this.deps.agentHost.buildLoginCommand(providerId, methodId);
+    const loginCommand = await this.deps.agentHost.buildLoginCommand(providerId, methodId, key.env);
     if (!loginCommand.success) throw new Error(agentConfigAuthErrorMessage(loginCommand.error));
     const { command, args, env } = loginCommand.data;
     if (!this.isCurrentLogin(providerId, generation)) {
@@ -198,6 +231,10 @@ export class AgentAuthManager {
     }
     const startedAt = Date.now();
     const seenUrls = new Set<string>();
+    // A login under another env must not inherit that env's status (e.g. `authenticated`).
+    if (this.publishedEnvs.get(providerId) !== agentEnvFingerprint(key.env)) {
+      this.enterEnv(providerId, key.env);
+    }
     this.publish(providerId, (current) => ({
       ...current,
       login: {
@@ -231,7 +268,7 @@ export class AgentAuthManager {
         replaceExisting: false,
         onData: (chunk) => this.detectUrl(providerId, generation, seenUrls, chunk),
         onExit: (info) => {
-          void this.handleLoginExit(providerId, generation, info);
+          void this.handleLoginExit(providerId, generation, info, key.env);
         },
       }
     );
@@ -244,13 +281,14 @@ export class AgentAuthManager {
   private async handleLoginExit(
     providerId: string,
     generation: string,
-    info: PtyExitInfo
+    info: PtyExitInfo,
+    env: AgentEnv | undefined
   ): Promise<void> {
     if (!this.isCurrentLogin(providerId, generation)) return;
     this.publishLoginExit(providerId, generation, info);
     await this.releaseLogin(providerId, generation);
     if (this.scope.disposed) return;
-    await this.getStatus(providerId, { refresh: true }).catch((error) => {
+    await this.getStatus(providerId, { refresh: true, env }).catch((error) => {
       this.deps.logger.warn('AgentAuthManager: failed to refresh auth after login exit', {
         providerId,
         error: error instanceof Error ? error.message : String(error),
@@ -273,18 +311,20 @@ export class AgentAuthManager {
     }
   }
 
-  private async probeAndPublish(providerId: string): Promise<AgentAuthStatus> {
-    const generation = this.nextStatusGeneration(providerId);
-    const status = await this.probe(providerId);
-    if (!this.scope.disposed && this.statusGenerations.get(providerId) === generation) {
-      this.publishStatus(providerId, status);
+  /** Starts a status generation for `env`; another env's status is cleared, not kept showing. */
+  private enterEnv(providerId: string, env: AgentEnv | undefined): number {
+    const fingerprint = agentEnvFingerprint(env);
+    const previous = this.publishedEnvs.get(providerId);
+    this.publishedEnvs.set(providerId, fingerprint);
+    if (previous !== undefined && previous !== fingerprint) {
+      this.publishStatus(providerId, { kind: 'unknown' });
     }
-    return status;
+    return this.nextStatusGeneration(providerId);
   }
 
-  private async probe(providerId: string): Promise<AgentAuthStatus> {
+  private async probe(providerId: string, env: AgentEnv | undefined): Promise<AgentAuthStatus> {
     try {
-      const status = await this.deps.agentHost.checkAuthStatus(providerId);
+      const status = await this.deps.agentHost.checkAuthStatus(providerId, env);
       if (!status.success) {
         this.deps.logger.warn('AgentAuthManager: spawn context resolution failed', {
           providerId,
@@ -340,11 +380,6 @@ export class AgentAuthManager {
         },
       };
     });
-  }
-
-  private updateStatus(providerId: string, status: AgentAuthStatus): void {
-    this.statusCache.set(providerId, status);
-    this.publishStatus(providerId, status);
   }
 
   private publishStatus(providerId: string, status: AgentAuthStatus): void {

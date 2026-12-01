@@ -20,6 +20,9 @@ import {
   mcpServerListSchema,
   mcpServerSchema,
   providerCommandSchema,
+  providerEnvCommandSchema,
+  providerEnvsSchema,
+  agentEnvSchema,
   resizeLoginCommandSchema,
   sendLoginInputCommandSchema,
   skillInstallPayloadSchema,
@@ -34,12 +37,12 @@ export const agentConfigContract = defineContract({
     },
   }),
   hooksStatus: procedure({
-    input: providerCommandSchema,
+    input: providerEnvCommandSchema,
     output: hooksStatusSchema,
   }),
 
   startLogin: fallible({
-    input: startLoginCommandSchema,
+    input: startLoginCommandSchema.extend({ env: agentEnvSchema.optional() }),
     data: z.void(),
     error: agentConfigAuthErrorSchema,
   }),
@@ -64,8 +67,14 @@ export const agentConfigContract = defineContract({
     error: agentConfigAuthErrorSchema,
   }),
   refreshAuthStatus: fallible({
-    input: providerCommandSchema,
+    input: providerEnvCommandSchema,
     data: agentAuthStatusSchema,
+    error: agentConfigAuthErrorSchema,
+  }),
+  /** Drops the cached auth status and publishes `unknown`, without probing (protocol 13.1). */
+  invalidateAuthStatus: fallible({
+    input: providerCommandSchema,
+    data: z.void(),
     error: agentConfigAuthErrorSchema,
   }),
   loginOutput: liveLog({ key: providerCommandSchema }),
@@ -76,24 +85,33 @@ export const agentConfigContract = defineContract({
       list: liveState({ data: mcpServerListSchema }),
     },
   }),
+  /** Re-reads every provider's MCP config under `providerEnvs` and republishes `mcpServers`. */
+  refreshMcpServers: procedure({
+    input: z.object({ providerEnvs: providerEnvsSchema.optional() }),
+    output: z.void(),
+  }),
   saveMcpServer: fallible({
-    input: z.object({ server: mcpServerSchema }),
+    input: z.object({ server: mcpServerSchema, providerEnvs: providerEnvsSchema.optional() }),
     data: z.void(),
     error: agentConfigMcpErrorSchema,
   }),
   removeMcpServer: fallible({
-    input: z.object({ name: z.string() }),
+    input: z.object({ name: z.string(), providerEnvs: providerEnvsSchema.optional() }),
     data: z.void(),
     error: agentConfigMcpErrorSchema,
   }),
   removeMcpForAgent: fallible({
-    input: providerCommandSchema.extend({ name: z.string() }),
+    input: providerCommandSchema.extend({
+      name: z.string(),
+      providerEnvs: providerEnvsSchema.optional(),
+      expectedConfigRoot: z.string().optional(),
+    }),
     data: z.void(),
     error: agentConfigMcpErrorSchema,
   }),
   listMcpForAgent: fallible({
-    input: providerCommandSchema,
-    data: z.object({ servers: mcpServerListSchema }),
+    input: providerEnvCommandSchema,
+    data: z.object({ servers: mcpServerListSchema, configRoot: z.string().optional() }),
     error: agentConfigMcpErrorSchema,
   }),
 

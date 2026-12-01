@@ -8,7 +8,11 @@ import {
 import type { AgentConfigMcpError } from '#runtimes/agent-config/api';
 import type { AgentConfigMcpModel } from '#runtimes/agent-config/node/state/live-models';
 import { publishLiveModelState } from '#runtimes/agent-config/node/state/live-models';
+import type { AgentEnv } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
+
+/** Provider id → env, resolved per call by the desktop main process. */
+export type ProviderEnvs = Record<string, AgentEnv>;
 
 export class AgentMcpConfigManager {
   private writeLock = Promise.resolve();
@@ -23,13 +27,20 @@ export class AgentMcpConfigManager {
     await this.refresh();
   }
 
-  async refresh(): Promise<McpServer[]> {
-    const installed = await this.readAll();
+  refresh(providerEnvs?: ProviderEnvs): Promise<McpServer[]> {
+    return this.withWriteLock(() => this.readAndPublish(providerEnvs));
+  }
+
+  private async readAndPublish(providerEnvs?: ProviderEnvs): Promise<McpServer[]> {
+    const installed = await this.readAll(providerEnvs);
     this.publish(installed);
     return installed;
   }
 
-  async saveServer(server: McpServer): Promise<Result<void, AgentConfigMcpError>> {
+  async saveServer(
+    server: McpServer,
+    providerEnvs?: ProviderEnvs
+  ): Promise<Result<void, AgentConfigMcpError>> {
     if (!server.name || !/^[\w\-._]+$/.test(server.name)) {
       return err({ type: 'invalid-state', message: `Invalid server name: "${server.name}"` });
     }
@@ -42,7 +53,8 @@ export class AgentMcpConfigManager {
         const selectedProviders = new Set(server.providers);
         for (const provider of this.getMcpProviders()) {
           const agentId = provider.metadata.id;
-          const read = await this.deps.agentHost.readMcpServers(agentId);
+          const env = providerEnvs?.[agentId];
+          const read = await this.deps.agentHost.readMcpServers(agentId, env);
           let regs = read.success ? read.data : [];
           const idx = regs.findIndex((reg) => reg.name === server.name);
           if (selectedProviders.has(agentId)) {
@@ -52,10 +64,10 @@ export class AgentMcpConfigManager {
           } else if (idx >= 0) {
             regs.splice(idx, 1);
           }
-          const write = await this.deps.agentHost.writeMcpServers(agentId, regs);
+          const write = await this.deps.agentHost.writeMcpServers(agentId, regs, env);
           if (!write.success) throw new Error(agentHostErrorMessage(write.error));
         }
-        await this.refresh();
+        await this.readAndPublish(providerEnvs);
         return ok();
       });
     } catch (error) {
@@ -63,14 +75,19 @@ export class AgentMcpConfigManager {
     }
   }
 
-  async removeServer(name: string): Promise<Result<void, AgentConfigMcpError>> {
+  async removeServer(
+    name: string,
+    providerEnvs?: ProviderEnvs
+  ): Promise<Result<void, AgentConfigMcpError>> {
     try {
       return await this.withWriteLock(async () => {
         for (const provider of this.getMcpProviders()) {
-          const result = await this.deps.agentHost.removeMcpServer(provider.metadata.id, name);
+          const agentId = provider.metadata.id;
+          const env = providerEnvs?.[agentId];
+          const result = await this.deps.agentHost.removeMcpServer(agentId, name, env);
           if (!result.success) throw new Error(agentHostErrorMessage(result.error));
         }
-        await this.refresh();
+        await this.readAndPublish(providerEnvs);
         return ok();
       });
     } catch (error) {
@@ -78,10 +95,14 @@ export class AgentMcpConfigManager {
     }
   }
 
+  /** `expectedConfigRoot` is only compared with the env's root: a mismatch refuses, never redirects. */
   async removeServerForAgent(
     providerId: string,
-    name: string
+    name: string,
+    providerEnvs?: ProviderEnvs,
+    expectedConfigRoot?: string
   ): Promise<Result<void, AgentConfigMcpError>> {
+    const env = providerEnvs?.[providerId];
     const provider = this.deps.agentHost.get(providerId);
     if (!provider) return err({ type: 'unknown-provider', providerId });
     if (provider.capabilities.mcp.kind !== 'supported' || !provider.behavior.mcp) {
@@ -93,9 +114,18 @@ export class AgentMcpConfigManager {
 
     try {
       return await this.withWriteLock(async () => {
-        const result = await this.deps.agentHost.removeMcpServer(providerId, name);
+        if (expectedConfigRoot !== undefined) {
+          const root = await this.deps.agentHost.mcpConfigRoot(providerId, env);
+          if (!root.success) throw new Error(agentHostErrorMessage(root.error));
+          if (root.data !== expectedConfigRoot) {
+            const message =
+              'The MCP configuration changed since it was listed. Reload and try again.';
+            return err({ type: 'invalid-state', message });
+          }
+        }
+        const result = await this.deps.agentHost.removeMcpServer(providerId, name, env);
         if (!result.success) throw new Error(agentHostErrorMessage(result.error));
-        await this.refresh();
+        await this.readAndPublish(providerEnvs);
         return ok();
       });
     } catch (error) {
@@ -103,25 +133,32 @@ export class AgentMcpConfigManager {
     }
   }
 
-  async listForAgent(providerId: string): Promise<Result<McpServer[], AgentConfigMcpError>> {
+  async listForAgent(
+    providerId: string,
+    env?: AgentEnv
+  ): Promise<Result<{ servers: McpServer[]; configRoot?: string }, AgentConfigMcpError>> {
     const provider = this.deps.agentHost.get(providerId);
     if (!provider) return err({ type: 'unknown-provider', providerId });
-    if (provider.capabilities.mcp.kind !== 'supported' || !provider.behavior.mcp) return ok([]);
+    if (provider.capabilities.mcp.kind !== 'supported' || !provider.behavior.mcp) {
+      return ok({ servers: [] });
+    }
     try {
-      const result = await this.deps.agentHost.readMcpServers(providerId);
+      const root = await this.deps.agentHost.mcpConfigRoot(providerId, env);
+      const result = await this.deps.agentHost.readMcpServers(providerId, env);
       if (!result.success) return err(toIoError(agentHostErrorMessage(result.error)));
-      const regs = result.data;
-      return ok(regs.map((reg) => registrationToMcpServer(reg, [providerId])));
+      if (!root.success) return err(toIoError(agentHostErrorMessage(root.error)));
+      const servers = result.data.map((reg) => registrationToMcpServer(reg, [providerId]));
+      return ok({ servers, configRoot: root.data });
     } catch (error) {
       return err(toIoError(error));
     }
   }
 
-  private async readAll(): Promise<McpServer[]> {
+  private async readAll(providerEnvs?: ProviderEnvs): Promise<McpServer[]> {
     const serversByName = new Map<string, { server: McpServer; providers: Set<string> }>();
     for (const provider of this.getMcpProviders()) {
       const agentId = provider.metadata.id;
-      const result = await this.deps.agentHost.readMcpServers(agentId);
+      const result = await this.deps.agentHost.readMcpServers(agentId, providerEnvs?.[agentId]);
       if (!result.success) {
         this.deps.logger.warn(`Failed to read MCP config for ${agentId}:`, {
           error: agentHostErrorMessage(result.error),
