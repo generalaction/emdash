@@ -134,25 +134,6 @@ describe('SessionCell prompts', () => {
     }
   });
 
-  it('does not walk the root agent list on ordinary child transcript chunks', () => {
-    const { cell } = makeCell();
-    try {
-      cell.push({ kind: 'subagent_session', sessionId: 'child', state: 'running' });
-      const agents = vi.spyOn(cell.transcript, 'agents', 'get');
-      cell.pushSubagent('child', {
-        kind: 'message',
-        role: 'assistant',
-        messageId: 'chunk',
-        text: 'Working',
-      });
-
-      expect(agents).not.toHaveBeenCalled();
-      expect(cell.sessionState.backgroundAgentCount).toBe(1);
-    } finally {
-      cell.dispose();
-    }
-  });
-
   it('publishes every subagent again once a replay ends', () => {
     const changed: Array<{ sessionId: string; replaying: boolean }> = [];
     const { cell } = makePendingCell(new FakeAcpAgent(), {

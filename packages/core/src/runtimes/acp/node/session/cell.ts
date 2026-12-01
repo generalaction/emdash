@@ -670,7 +670,9 @@ export class SessionCell {
 
   private dispatchAgentsChangedIfNeeded(previousRunningAgentCount: number): void {
     const nextRunningAgentCount =
-      this.transcript.runningBackgroundAgentCount + this.subagents.runningNestedCount();
+      this.transcript.agents.filter(
+        (agent) => agent.background === true && agent.status === 'running'
+      ).length + this.subagents.runningNestedCount();
     if (nextRunningAgentCount === previousRunningAgentCount) return;
     this.lastRunningAgentCount = nextRunningAgentCount;
     this.applyEvent({ type: 'AgentsChanged', runningCount: nextRunningAgentCount });
@@ -701,10 +703,7 @@ export class SessionCell {
       owner === null ? this.push(event) : this.pushSubagent(owner, event);
 
     for (const agent of runningAgents) {
-      if (
-        parser.runningSubagentIds.has(agent.agentId) ||
-        this.subagents.row(this.transcript, agent.agentId)
-      ) {
+      if (this.subagents.row(this.transcript, agent.agentId)) {
         // A child session: end its run as stopped, which also settles its row and transcript.
         push({
           kind: 'subagent_session',

@@ -46,8 +46,6 @@ export interface AcpTranscriptParserDeps {
   enrich?: EnrichHook;
   /** The ACP session this transcript belongs to; see `ReducerDeps.sessionId`. */
   sessionId?: string;
-  /** Maximum committed turns kept in history; oldest committed turns are dropped beyond this. */
-  maxCommittedTurns?: number;
 }
 
 export type ReplayResult = {
@@ -66,7 +64,6 @@ export class AcpTranscriptParser {
   private generation = crypto.randomUUID();
   private state: ParserState;
   private readonly deps: ReducerDeps;
-  private backgroundAgents?: { agents: readonly AgentState[]; count: number };
 
   constructor(deps: AcpTranscriptParserDeps) {
     this.state = initialState();
@@ -130,7 +127,6 @@ export class AcpTranscriptParser {
   beginReplay(at = Date.now()): void {
     this.generation = crypto.randomUUID();
     this.state = reduce(this.state, { kind: 'replay_start', at }, this.deps);
-    this.backgroundAgents = undefined;
   }
 
   endReplay(at = Date.now()): void {
@@ -143,7 +139,6 @@ export class AcpTranscriptParser {
   reset(): void {
     this.generation = crypto.randomUUID();
     this.state = initialState();
-    this.backgroundAgents = undefined;
   }
 
   /** All finalized, committed turns in chronological order. */
@@ -175,37 +170,9 @@ export class AcpTranscriptParser {
     return this.state.agents;
   }
 
-  get runningBackgroundAgentCount(): number {
-    const { agents } = this.state;
-    if (this.backgroundAgents?.agents !== agents) {
-      let count = 0;
-      for (const agent of agents) {
-        if (agent.background === true && agent.status === 'running') count += 1;
-      }
-      this.backgroundAgents = { agents, count };
-    }
-    return this.backgroundAgents.count;
-  }
-
   /** The subagent row announced on this transcript for `sessionId`, or null. */
   subagentRow(sessionId: string): TranscriptSubagent | null {
-    return this.state.subagentRows.get(sessionId)?.row ?? null;
-  }
-
-  get runningSubagentIds(): ReadonlySet<string> {
-    return this.state.runningSubagents;
-  }
-
-  hasTool(toolCallId: string): boolean {
-    return this.state.toolOwners.has(toolCallId);
-  }
-
-  wasToolPruned(toolCallId: string): boolean {
-    return this.state.prunedTools.has(toolCallId);
-  }
-
-  subagentRowIds(): IterableIterator<string> {
-    return this.state.subagentRows.keys();
+    return this.state.subagentRows.get(sessionId) ?? null;
   }
 
   get plan(): PlanState | null {

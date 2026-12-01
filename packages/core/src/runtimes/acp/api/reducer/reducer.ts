@@ -43,7 +43,7 @@ import {
   type SegmentState,
 } from './content-stream';
 import { decodeSessionUpdate } from './decode';
-import { isToolEvent, routeEvent, type ToolEvent, type ToolOwner } from './event-routing';
+import { routeEvent, type ToolEvent, type ToolOwner } from './event-routing';
 import { makeMessageId, makeTurnId } from './ids';
 import { foldItem, finalizeItems, type FoldEvent } from './item-fold';
 import type { EnrichHook, NormalizedEvent } from './normalized-event';
@@ -58,11 +58,6 @@ export interface TranscriptSlice {
   active: TranscriptTurn | null;
 }
 
-interface SubagentRowOwner {
-  row: TranscriptSubagent;
-  turnSeq: number;
-}
-
 export interface ParserState {
   transcript: TranscriptSlice;
   config: SessionConfigState;
@@ -72,10 +67,6 @@ export interface ParserState {
   agents: AgentState[];
   plan: PlanState | null;
   toolOwners: ReadonlyMap<string, ToolOwner>;
-  subagentRows: ReadonlyMap<string, SubagentRowOwner>;
-  runningSubagents: ReadonlySet<string>;
-  prunedTools: ReadonlySet<string>;
-  prunedSubagents: ReadonlySet<string>;
   pendingTools: readonly ToolEvent[];
   planTurnId: string | null;
   historyRevision: number;
@@ -83,6 +74,8 @@ export interface ParserState {
   replaying: boolean;
   /** Children announced in this replay that have not reported a state since. */
   replayUnstated: ReadonlySet<string>;
+  /** Latest subagent row per child session id, for O(1) row lookup by id. */
+  subagentRows: ReadonlyMap<string, TranscriptSubagent>;
 }
 
 export type ReducerInput =
@@ -101,8 +94,6 @@ export interface ReducerDeps {
    * Without it, directed messages are not part of the transcript.
    */
   sessionId?: string;
-  /** Maximum committed turns kept in history; oldest committed turns are dropped beyond this. */
-  maxCommittedTurns?: number;
 }
 
 export function initialState(): ParserState {
@@ -115,16 +106,17 @@ export function initialState(): ParserState {
     agents: [],
     plan: null,
     toolOwners: new Map(),
-    subagentRows: new Map(),
-    runningSubagents: new Set(),
-    prunedTools: new Set(),
-    prunedSubagents: new Set(),
     pendingTools: [],
     planTurnId: null,
     historyRevision: 0,
     replaying: false,
     replayUnstated: new Set(),
+    subagentRows: new Map(),
   };
+}
+
+function nextTurnIndex(t: TranscriptSlice): number {
+  return t.committed.length + (t.active ? 1 : 0);
 }
 
 function nextTurnSeq(t: TranscriptSlice): number {
@@ -136,9 +128,8 @@ function openTurn(
   deps: ReducerDeps,
   initiator: TranscriptTurnInitiator
 ): TranscriptSlice {
-  const seq = nextTurnSeq(t);
-  const id = makeTurnId(deps.conversationId, seq);
-  const turn: TranscriptTurn = { id, seq, initiator, items: [] };
+  const id = makeTurnId(deps.conversationId, nextTurnIndex(t));
+  const turn: TranscriptTurn = { id, seq: nextTurnSeq(t), initiator, items: [] };
   return { ...t, active: turn };
 }
 
@@ -366,6 +357,14 @@ function maxItemSeq(items: ReadonlyArray<TranscriptItem | ToolNode>): number {
   return max;
 }
 
+function replaceTurn(t: TranscriptSlice, turn: TranscriptTurn): TranscriptSlice {
+  if (t.active?.id === turn.id) return { ...t, active: turn };
+  return {
+    ...t,
+    committed: t.committed.map((candidate) => (candidate.id === turn.id ? turn : candidate)),
+  };
+}
+
 /**
  * Announce or patch the subagent item for `event.sessionId`. The first announcement places
  * it in the active turn (or the latest turn, for a child announced between turns); later
@@ -373,34 +372,24 @@ function maxItemSeq(items: ReadonlyArray<TranscriptItem | ToolNode>): number {
  */
 function upsertSubagent(
   t: TranscriptSlice,
-  subagentRows: ReadonlyMap<string, SubagentRowOwner>,
   event: SubagentSessionEvent,
   at: number,
   deps: ReducerDeps,
   replaying: boolean
-): { transcript: TranscriptSlice; subagentRows: ReadonlyMap<string, SubagentRowOwner> } {
-  const existing = subagentRows.get(event.sessionId);
-  if (existing) {
-    const { row, turnSeq } = existing;
-    const next = patchSubagent(row, event, at, replaying);
-    if (next === row) return { transcript: t, subagentRows };
-    const active = t.active?.seq === turnSeq ? t.active : null;
-    const index = turnSeq - (t.committed[0]?.seq ?? 0);
-    const turn = active ?? t.committed[index];
-    const updated = {
-      ...turn,
-      items: turn.items.map((item) => (item.id === row.id ? next : item)),
-    };
-    const transcript = { ...t };
-    if (active) {
-      transcript.active = updated;
-    } else {
-      transcript.committed = t.committed.slice();
-      transcript.committed[index] = updated;
-    }
+): { slice: TranscriptSlice; row: TranscriptSubagent } {
+  const turns = t.active ? [...t.committed, t.active] : t.committed;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i];
+    const idx = turn.items.findIndex(
+      (item) => item.kind === 'subagent-session' && item.sessionId === event.sessionId
+    );
+    if (idx < 0) continue;
+    const item = turn.items[idx] as TranscriptSubagent;
+    const next = patchSubagent(item, event, at, replaying);
+    if (next === item) return { slice: t, row: item };
     return {
-      transcript,
-      subagentRows: new Map(subagentRows).set(event.sessionId, { row: next, turnSeq }),
+      slice: replaceTurn(t, { ...turn, items: turn.items.map((it, j) => (j === idx ? next : it)) }),
+      row: next,
     };
   }
 
@@ -426,14 +415,10 @@ function upsertSubagent(
     at
   );
   const turn = { ...owner, items: [...owner.items, announced] };
-  const nextRows = new Map(subagentRows).set(event.sessionId, {
-    row: announced,
-    turnSeq: turn.seq,
-  });
-  if (t.active) return { transcript: { ...t, active: turn }, subagentRows: nextRows };
+  if (t.active) return { slice: { ...t, active: turn }, row: announced };
   return {
-    transcript: { committed: [...t.committed.slice(0, -1), turn], active: null },
-    subagentRows: nextRows,
+    slice: { committed: [...t.committed.slice(0, -1), turn], active: null },
+    row: announced,
   };
 }
 
@@ -591,97 +576,16 @@ function assertTranscriptInvariants(transcript: TranscriptSlice): void {
   if (transcript.active) assertTurnInvariants(transcript.active);
 }
 
-function capCommittedTurns(s: ParserState, maxCommittedTurns: number | undefined): ParserState {
-  if (maxCommittedTurns === undefined || s.transcript.committed.length <= maxCommittedTurns) {
-    return s;
-  }
-  const dropCount = s.transcript.committed.length - maxCommittedTurns;
-  const dropped = s.transcript.committed.slice(0, dropCount);
-  const droppedIds = new Set(dropped.map((turn) => turn.id));
-  const committed = s.transcript.committed.slice(dropCount);
-
-  const droppedTools: string[] = [];
-  let toolOwners: Map<string, ToolOwner> | undefined;
-  for (const [toolId, owner] of s.toolOwners) {
-    if (!droppedIds.has(owner.turnId)) continue;
-    toolOwners ??= new Map(s.toolOwners);
-    toolOwners.delete(toolId);
-    droppedTools.push(toolId);
-  }
-
-  const droppedSubagents: string[] = [];
-  let subagentRows: Map<string, SubagentRowOwner> | undefined;
-  for (const turn of dropped) {
-    for (const item of turn.items) {
-      if (item.kind !== 'subagent-session') continue;
-      subagentRows ??= new Map(s.subagentRows);
-      subagentRows.delete(item.sessionId);
-      droppedSubagents.push(item.sessionId);
-    }
-  }
-
-  const droppedSubagentIds = new Set(droppedSubagents);
-  const agents = s.agents.filter(
-    (agent) =>
-      agent.status === 'running' ||
-      (!droppedSubagentIds.has(agent.agentId) &&
-        (agent.launchTurnId === null || !droppedIds.has(agent.launchTurnId)))
-  );
-  const planTurnId = s.planTurnId !== null && droppedIds.has(s.planTurnId) ? null : s.planTurnId;
-  return {
-    ...s,
-    transcript: { ...s.transcript, committed },
-    agents,
-    toolOwners: toolOwners ?? s.toolOwners,
-    subagentRows: subagentRows ?? s.subagentRows,
-    prunedTools: rememberPrunedIds(s.prunedTools, droppedTools),
-    prunedSubagents: rememberPrunedIds(s.prunedSubagents, droppedSubagents),
-    planTurnId,
-  };
-}
-
-/** Ignore trailing updates to recently trimmed items without retaining their contents. */
-function rememberPrunedIds(previous: ReadonlySet<string>, ids: string[]): ReadonlySet<string> {
-  if (ids.length === 0) return previous;
-  const next = new Set(previous);
-  for (const id of ids) {
-    next.delete(id);
-    next.add(id);
-    if (next.size > 512) next.delete(next.values().next().value!);
-  }
-  return next;
-}
-
 /**
  * Pure reducer: (ParserState, ReducerInput, ReducerDeps) → ParserState.
  * All state changes return a new ParserState; no mutation occurs.
  */
 export function reduce(s: ParserState, input: ReducerInput, deps: ReducerDeps): ParserState {
-  const next = capCommittedTurns(reduceInput(s, input, deps), deps.maxCommittedTurns);
+  const next = reduceInput(s, input, deps);
   if (input.kind === 'replay_start') return next;
   return next.transcript.committed === s.transcript.committed
     ? next
     : { ...next, historyRevision: s.historyRevision + 1 };
-}
-
-function isToolUpdate(event: NormalizedEvent): boolean {
-  return event.kind === 'tool_update' || ('operation' in event && event.operation === 'update');
-}
-
-/** An agent can outlive its launch turn, then settle independently of the transcript. */
-function releaseDetachedAgent(
-  s: ParserState,
-  event: Extract<NormalizedEvent, { kind: 'subagent' | 'subagent_update' }>
-): ParserState {
-  if (event.status !== 'completed' && event.status !== 'failed') return s;
-  const agents = s.agents.filter(
-    (agent) =>
-      (agent.agentId !== event.agentId && agent.toolCallId !== event.toolCallId) ||
-      s.toolOwners.has(agent.toolCallId) ||
-      s.subagentRows.has(agent.agentId) ||
-      s.runningSubagents.has(agent.agentId)
-  );
-  return agents.length === s.agents.length ? s : { ...s, agents };
 }
 
 function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): ParserState {
@@ -720,7 +624,6 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
     event = message;
   }
 
-  const historyTrimmed = (s.transcript.committed[0]?.seq ?? 0) > 0;
   switch (event.kind) {
     case 'notification': {
       const { active, committed } = s.transcript;
@@ -775,46 +678,25 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       const launchedBy = s.agents.find(
         (agent) => agent.agentId === event.sessionId && s.toolOwners.has(agent.toolCallId)
       );
-      const startsRun = event.state === 'running' || event.state === 'requires_action';
-      const withoutRow =
-        !s.subagentRows.has(event.sessionId) &&
-        (s.prunedSubagents.has(event.sessionId) || s.runningSubagents.has(event.sessionId));
-      if (withoutRow && !startsRun && !s.runningSubagents.has(event.sessionId)) return s;
-      const skipRow = launchedBy || (withoutRow && !startsRun);
-      const { transcript, subagentRows } = skipRow
-        ? s
-        : upsertSubagent(s.transcript, s.subagentRows, event, input.at, deps, s.replaying);
-      let agents = updateSubagentAgent(s.agents, event, input.at);
-      let runningSubagents = s.runningSubagents;
-      const running =
-        startsRun ||
-        (event.state !== 'idle' &&
-          (runningSubagents.has(event.sessionId) ||
-            (!withoutRow &&
-              event.state === undefined &&
-              (subagentRows.get(event.sessionId)?.row.state === 'running' ||
-                launchedBy?.status === 'running'))));
-      if (running !== runningSubagents.has(event.sessionId)) {
-        const next = new Set(runningSubagents);
-        if (running) next.add(event.sessionId);
-        else next.delete(event.sessionId);
-        runningSubagents = next;
-      }
-      if (withoutRow && !launchedBy && event.state === 'idle') {
-        agents = agents.filter((agent) => agent.agentId !== event.sessionId);
-      }
+      const upserted = launchedBy
+        ? null
+        : upsertSubagent(s.transcript, event, input.at, deps, s.replaying);
+      const transcript = upserted?.slice ?? s.transcript;
+      const agents = updateSubagentAgent(s.agents, event, input.at);
       const replayUnstated = trackReplayState(s, event);
       if (
         transcript === s.transcript &&
-        subagentRows === s.subagentRows &&
         agents === s.agents &&
-        runningSubagents === s.runningSubagents &&
         replayUnstated === s.replayUnstated
       ) {
         return s;
       }
       assertTranscriptInvariants(transcript);
-      const next = { ...s, transcript, subagentRows, agents, runningSubagents, replayUnstated };
+      const subagentRows =
+        upserted && s.subagentRows.get(event.sessionId) !== upserted.row
+          ? new Map(s.subagentRows).set(event.sessionId, upserted.row)
+          : s.subagentRows;
+      const next = { ...s, transcript, agents, replayUnstated, subagentRows };
       // A launch tool call that names this child as its agent settles with it.
       const launchCallId = agents.find((agent) => agent.agentId === event.sessionId)?.toolCallId;
       if (event.state !== 'idle' || !launchCallId || !s.toolOwners.has(launchCallId)) return next;
@@ -834,19 +716,6 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       );
     }
     case 'subagent_update': {
-      if (historyTrimmed) {
-        const released = releaseDetachedAgent(s, event);
-        if (released !== s) return released;
-      }
-      if (
-        historyTrimmed &&
-        !(event.toolCallId && s.toolOwners.has(event.toolCallId)) &&
-        !s.agents.some(
-          (agent) => agent.agentId === event.agentId || agent.toolCallId === event.toolCallId
-        )
-      ) {
-        return s;
-      }
       const agents = updateAgentSlice(s.agents, event, s.transcript.active?.id ?? null, input.at);
       const toolCallId =
         event.toolCallId ?? agents.find((agent) => agent.agentId === event.agentId)?.toolCallId;
@@ -863,25 +732,6 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
     }
     default:
       break; // falls through to transcript handling below
-  }
-
-  if (isToolEvent(event)) {
-    const knownCall = s.toolOwners.has(event.toolCallId);
-    if (historyTrimmed && !knownCall && event.kind === 'subagent' && isToolUpdate(event)) {
-      const released = releaseDetachedAgent(s, event);
-      if (released !== s) return released;
-    }
-    if (
-      s.prunedTools.has(event.toolCallId) ||
-      (!knownCall && event.parentToolCallId !== null && s.prunedTools.has(event.parentToolCallId))
-    ) {
-      return s;
-    }
-    // After a trim, an unknown update cannot establish its own turn. An out-of-order
-    // update can still apply when its start arrives, within the existing pending limit.
-    if (isToolUpdate(event) && !knownCall && historyTrimmed) {
-      return { ...s, pendingTools: [...s.pendingTools, event].slice(-128) };
-    }
   }
 
   let t = s.transcript;
@@ -939,7 +789,10 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   let items = materialized.turn.items;
   // An update observed before its start contains newer tool state than that
   // start's initial fields. For update-only recovery, the arriving patch wins.
-  const operations = isToolUpdate(routedEvent)
+  const isUpdate =
+    routedEvent.kind === 'tool_update' ||
+    ('operation' in routedEvent && routedEvent.operation === 'update');
+  const operations = isUpdate
     ? [...pendingForCall, materialized.event]
     : [materialized.event, ...pendingForCall];
   let agents = s.agents;
@@ -970,9 +823,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   const ready = result.pendingTools.filter(
     (pending) =>
       toolOwners.has(pending.toolCallId) ||
-      ((!historyTrimmed || !isToolUpdate(pending)) &&
-        pending.parentToolCallId !== null &&
-        toolOwners.has(pending.parentToolCallId))
+      (pending.parentToolCallId !== null && toolOwners.has(pending.parentToolCallId))
   );
   if (ready.length) {
     result = {

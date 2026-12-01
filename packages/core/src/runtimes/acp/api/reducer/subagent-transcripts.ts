@@ -1,14 +1,10 @@
-import type { TranscriptSubagent, TranscriptTurn } from '../models/turns';
+import type { TranscriptSubagent } from '../models/turns';
 import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
 import { AcpTranscriptParser } from './parser';
 
 /** Subagent transcripts kept per conversation; the oldest settled child is dropped beyond this. */
 export const SUBAGENT_CHILD_LIMIT = 256;
-/** Committed turns kept per subagent transcript; the oldest turns are dropped beyond this. */
-export const SUBAGENT_TURN_LIMIT = 64;
-/** Tool call ids remembered per subagent to strip parent-session links; the oldest id is dropped beyond this. */
-export const SUBAGENT_TOOL_LIMIT = 512;
 
 interface SubagentTranscript {
   readonly parser: AcpTranscriptParser;
@@ -21,20 +17,24 @@ interface SubagentTranscript {
  * The transcripts of a conversation's subagents (ACP child sessions), one per child
  * session id, including nested children. Each is folded by the same reducer as the
  * conversation's own transcript.
+ *
+ * At most `childLimit` transcripts are kept: beyond it the oldest settled child is
+ * dropped, but never a running child and never an ancestor of a child still held.
+ * A dropped child that resumes simply gets a fresh transcript — the router still
+ * routes every child regardless of what is held here.
  */
 export class SubagentTranscripts {
   private readonly children = new Map<string, SubagentTranscript>();
-  /** Nested subagent session id → the child session id whose transcript holds its row. */
-  private readonly rowOwners = new Map<string, string>();
+  /** Nested child session id → the child session that announced it. */
+  private readonly parentByChild = new Map<string, string>();
   private readonly reportedRunning = new Map<string, 'running' | 'unstated'>();
-  private readonly evicted = new Set<string>();
-  private nestedCount = 0;
   /** While the conversation replays, so is every child, nested ones too. */
   private replaying = false;
 
   constructor(
     private readonly conversationId: string,
-    private readonly onChanged: (sessionId: string) => void
+    private readonly onChanged: (sessionId: string) => void,
+    private readonly childLimit: number = SUBAGENT_CHILD_LIMIT
   ) {}
 
   get(sessionId: string): AcpTranscriptParser | undefined {
@@ -49,7 +49,7 @@ export class SubagentTranscripts {
   row(parent: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
     const direct = parent.subagentRow(sessionId);
     if (direct) return direct;
-    const ownerId = this.rowOwners.get(sessionId);
+    const ownerId = this.parentByChild.get(sessionId);
     if (ownerId === undefined) return null;
     return this.children.get(ownerId)?.parser.subagentRow(sessionId) ?? null;
   }
@@ -59,86 +59,77 @@ export class SubagentTranscripts {
    * Other agents a child reports only as tool calls are its own work, not this conversation's.
    */
   runningNestedCount(): number {
-    return this.nestedCount;
+    let count = 0;
+    for (const { parser } of this.children.values()) {
+      count += parser.agents.filter(
+        (agent) => agent.status === 'running' && parser.subagentRow(agent.agentId) !== null
+      ).length;
+    }
+    return count;
   }
 
   /** Folds one update the child sent on its own session. */
   push(sessionId: string, event: NormalizedEvent, at = Date.now()): void {
     if (event.kind === 'ignored' || event.kind === 'mcp_startup_failure') return;
-    if (this.evicted.has(sessionId)) return;
-    const existing = this.children.get(sessionId);
-    const child = existing ?? this.createChild(sessionId, at);
-    const previous = child.parser.history;
-    const agents = child.parser.agents;
-    const running = child.parser.runningSubagentIds.size;
+    const existing = this.children.has(sessionId);
+    const child = this.child(sessionId, at);
     // A child's call can name the parent's launching call as its parent; that call is
     // not part of the child's transcript.
     const own =
       isToolEvent(event) &&
       event.parentToolCallId !== null &&
-      !child.tools.has(event.parentToolCallId) &&
-      !child.parser.wasToolPruned(event.parentToolCallId)
+      !child.tools.has(event.parentToolCallId)
         ? { ...event, parentToolCallId: null }
         : event;
     child.parser.pushEvent(own, at);
     if (child.parser.activeTurn) child.settled = false;
-    this.nestedCount += child.parser.runningSubagentIds.size - running;
-    this.pruneDroppedRows(sessionId, child, previous);
-    if (isToolEvent(own) && child.parser.hasTool(own.toolCallId)) {
-      child.tools.add(own.toolCallId);
-      if (child.tools.size > SUBAGENT_TOOL_LIMIT) {
-        const oldest = child.tools.values().next().value;
-        if (oldest !== undefined) child.tools.delete(oldest);
-      }
-    }
+    if (isToolEvent(own)) child.tools.add(own.toolCallId);
+    this.onChanged(sessionId);
     if (event.kind === 'subagent_session') {
-      if (child.parser.subagentRow(event.sessionId)) {
-        this.rowOwners.set(event.sessionId, sessionId);
-      }
-      this.settle(event, at);
+      // Record parentage for every nested announcement, row or not: row lookup
+      // and ancestor protection both walk this map.
+      this.parentByChild.set(event.sessionId, sessionId);
+      // A nested child's row changed.
       this.onChanged(event.sessionId);
+      this.settle(event, at);
     }
-    if (!existing || child.parser.agents !== agents) this.evictSettledChildren();
-    if (this.children.has(sessionId)) this.onChanged(sessionId);
+    if (!existing) this.evictSettledChildren();
   }
 
-  /** Applies a parent's activity report and commits the child's turn when it goes idle. */
+  /**
+   * Applies a parent's report on a child: a child that went idle ended its run, so its
+   * open turn is committed and it becomes evictable.
+   */
   settle(event: Extract<NormalizedEvent, { kind: 'subagent_session' }>, at = Date.now()): void {
     const { sessionId, state } = event;
     const child = this.children.get(sessionId);
     if (state === 'running' || state === 'requires_action') {
-      this.evicted.delete(sessionId);
       this.reportedRunning.set(sessionId, 'running');
       if (child) child.settled = false;
       return;
     }
     if (state !== 'idle') {
-      if (state === undefined && !child?.settled && !this.evicted.has(sessionId)) {
-        if (!this.reportedRunning.has(sessionId)) this.reportedRunning.set(sessionId, 'unstated');
+      if (state === undefined && !child?.settled && !this.reportedRunning.has(sessionId)) {
+        this.reportedRunning.set(sessionId, 'unstated');
       }
       return;
     }
     this.reportedRunning.delete(sessionId);
     if (!child || child.settled) return;
-    const previous = child.parser.history;
     const hadActiveTurn = child.parser.activeTurn !== null;
     if (hadActiveTurn) child.parser.endTurn(at);
-    this.pruneDroppedRows(sessionId, child, previous);
     child.settled = true;
-    // Move to the back when the run settles, keeping duplicate idle reports in place.
+    // Most-recently-settled last, so eviction drops the oldest settled first.
     this.children.delete(sessionId);
     this.children.set(sessionId, child);
+    if (hadActiveTurn) this.onChanged(sessionId);
     this.evictSettledChildren();
-    if (hadActiveTurn && this.children.has(sessionId)) this.onChanged(sessionId);
   }
 
   clear(): void {
     this.children.clear();
-    this.rowOwners.clear();
+    this.parentByChild.clear();
     this.reportedRunning.clear();
-    this.evicted.clear();
-    this.nestedCount = 0;
-    this.replaying = false;
   }
 
   /** The conversation replays: every child reports again and is folded as replayed. */
@@ -149,92 +140,70 @@ export class SubagentTranscripts {
 
   endReplay(at = Date.now()): void {
     this.replaying = false;
+    for (const { parser } of this.children.values()) parser.endReplay(at);
+    // Children announced in the replay that never reported a state are settled:
+    // nothing since has marked them running.
     for (const [sessionId, state] of this.reportedRunning) {
-      if (state === 'unstated') this.reportedRunning.delete(sessionId);
-    }
-    for (const [sessionId, child] of this.children) {
-      const previous = child.parser.history;
-      const running = child.parser.runningSubagentIds.size;
-      child.parser.endReplay(at);
-      this.nestedCount += child.parser.runningSubagentIds.size - running;
-      this.pruneDroppedRows(sessionId, child, previous);
+      if (state !== 'unstated') continue;
+      this.reportedRunning.delete(sessionId);
+      const child = this.children.get(sessionId);
+      if (child) child.settled = true;
     }
     this.evictSettledChildren();
   }
 
-  private createChild(sessionId: string, at: number): SubagentTranscript {
-    const child = {
-      parser: new AcpTranscriptParser({
-        conversationId: `${this.conversationId}:subagent:${sessionId}`,
-        sessionId,
-        maxCommittedTurns: SUBAGENT_TURN_LIMIT,
-      }),
-      tools: new Set<string>(),
-      settled: false,
-    };
-    if (this.replaying) child.parser.beginReplay(at);
-    this.children.set(sessionId, child);
+  private child(sessionId: string, at: number): SubagentTranscript {
+    let child = this.children.get(sessionId);
+    if (!child) {
+      child = {
+        parser: new AcpTranscriptParser({
+          conversationId: `${this.conversationId}:subagent:${sessionId}`,
+          sessionId,
+        }),
+        tools: new Set(),
+        settled: false,
+      };
+      if (this.replaying) child.parser.beginReplay(at);
+      this.children.set(sessionId, child);
+    }
     return child;
   }
 
   private evictSettledChildren(): void {
-    if (this.children.size <= SUBAGENT_CHILD_LIMIT) return;
-    const protectedIds = new Set<string>();
-    for (const [sessionId, { parser }] of this.children) {
-      if (
-        !this.reportedRunning.has(sessionId) &&
-        parser.activeTurn === null &&
-        parser.runningSubagentIds.size === 0 &&
-        !parser.agents.some((agent) => agent.status === 'running')
-      ) {
-        continue;
+    while (this.children.size > this.childLimit) {
+      const candidate = this.oldestEvictable();
+      if (candidate === undefined) return;
+      this.children.delete(candidate);
+      this.parentByChild.delete(candidate);
+      for (const [childId, parentId] of this.parentByChild) {
+        if (parentId === candidate && !this.children.has(childId)) {
+          this.parentByChild.delete(childId);
+        }
       }
-      let childId: string | undefined = sessionId;
-      while (childId !== undefined && !protectedIds.has(childId)) {
-        protectedIds.add(childId);
-        childId = this.rowOwners.get(childId);
-      }
-    }
-    for (const [sessionId, { parser }] of this.children) {
-      if (this.children.size <= SUBAGENT_CHILD_LIMIT) break;
-      if (protectedIds.has(sessionId)) continue;
-      this.children.delete(sessionId);
-      this.rowOwners.delete(sessionId);
-      for (const rowId of parser.subagentRowIds()) {
-        if (this.rowOwners.get(rowId) === sessionId) this.rowOwners.delete(rowId);
-      }
-      this.evicted.add(sessionId);
-      if (this.evicted.size > SUBAGENT_CHILD_LIMIT) {
-        this.evicted.delete(this.evicted.values().next().value!);
-      }
-      this.onChanged(sessionId);
+      this.reportedRunning.delete(candidate);
+      this.onChanged(candidate);
     }
   }
 
-  private pruneDroppedRows(
-    sessionId: string,
-    child: SubagentTranscript,
-    previous: readonly TranscriptTurn[]
-  ): void {
-    const first = child.parser.history[0];
-    if (!first || !previous[0] || first.seq <= previous[0].seq) return;
-    for (const turn of previous) {
-      if (turn.seq >= first.seq) break;
-      for (const item of turn.items) {
-        if (
-          item.kind === 'subagent-session' &&
-          this.rowOwners.get(item.sessionId) === sessionId &&
-          // A live child's owner link is also the ancestor chain eviction
-          // walks to protect running descendants; keep it while that child
-          // still has a transcript (its row lookup just resolves to null).
-          !this.children.has(item.sessionId)
-        ) {
-          this.rowOwners.delete(item.sessionId);
-        }
+  private oldestEvictable(): string | undefined {
+    // Ancestors of any held child are kept: dropping one would orphan the
+    // descendant's row lookup and its place in the conversation.
+    const withHeldDescendant = new Set<string>();
+    for (const sessionId of this.children.keys()) {
+      let parentId = this.parentByChild.get(sessionId);
+      while (parentId !== undefined && !withHeldDescendant.has(parentId)) {
+        withHeldDescendant.add(parentId);
+        parentId = this.parentByChild.get(parentId);
       }
     }
-    for (const id of child.tools) {
-      if (!child.parser.hasTool(id)) child.tools.delete(id);
+    for (const [sessionId, child] of this.children) {
+      if (withHeldDescendant.has(sessionId)) continue;
+      if (this.reportedRunning.get(sessionId) === 'running') continue;
+      if (child.parser.activeTurn !== null) continue;
+      if (child.parser.agents.some((agent) => agent.status === 'running')) continue;
+      if (!child.settled) continue;
+      return sessionId;
     }
+    return undefined;
   }
 }
