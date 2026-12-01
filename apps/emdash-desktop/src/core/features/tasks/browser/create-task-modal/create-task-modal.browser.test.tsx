@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   missingBranch: false,
   missingPushRemote: false,
+  pushRemotePending: false,
   canCreate: false,
   create: vi.fn(),
 }));
@@ -69,6 +70,7 @@ vi.mock('./use-create-task-state', async () => {
         workspaceConfig: {
           missingBranch: mocks.missingBranch,
           missingPushRemote: mocks.missingPushRemote,
+          pushRemotePending: mocks.pushRemotePending,
         },
         linkedType,
         setLinkedType,
@@ -163,6 +165,7 @@ beforeEach(() => {
   mocks.supported = true;
   mocks.missingBranch = false;
   mocks.missingPushRemote = false;
+  mocks.pushRemotePending = false;
   mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
@@ -264,4 +267,17 @@ it('leaves Create without a reason when a branch is selected', async () => {
   await render();
   const create = page.getByRole('button', { name: 'Create', exact: true });
   await expect.element(create).not.toHaveAttribute('title');
+});
+
+it('shows checking remotes before the missing branch reason while both load', async () => {
+  mocks.missingBranch = true;
+  mocks.pushRemotePending = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(page.getByRole('status').filter({ hasText: 'Checking repository remotes…' }))
+    .toBeVisible();
+  await expect.element(create).toHaveAccessibleName('Create. Checking repository remotes…');
 });

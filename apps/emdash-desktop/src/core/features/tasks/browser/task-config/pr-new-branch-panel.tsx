@@ -10,10 +10,13 @@ export function PrNewBranchPanel({ workspaceConfig }: WorkspacePanelProps) {
   return (
     <div className="flex flex-col gap-3">
       <BranchNameField state={branchNameState} />
-      {(hasPushRemote || pushBranch) && (
+      {(hasPushRemote || pushBranch || workspaceConfig.remotesLoading) && (
         <Field.Root orientation="horizontal">
           <Switch checked={pushBranch} onCheckedChange={setPushBranch} />
           <Field.Label>Push branch to remote</Field.Label>
+          {workspaceConfig.pushRemotePending && (
+            <span className="text-xs text-foreground-muted">Checking remotes…</span>
+          )}
         </Field.Root>
       )}
       <SetupStepPreview steps={setupSteps} />

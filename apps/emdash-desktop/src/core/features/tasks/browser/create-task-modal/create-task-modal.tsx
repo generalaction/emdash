@@ -133,14 +133,18 @@ export const CreateTaskModal = observer(function CreateTaskModal({
     : createAvailability.kind === 'disabled'
       ? (projectAvailabilityUi.getLiveActionDisabledReason(selectedProjectId) ??
         projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : state.workspaceConfig.missingBranch
-        ? MISSING_BRANCH_REASON
-        : state.workspaceConfig.missingPushRemote
-          ? MISSING_PUSH_REMOTE_REASON
-          : undefined;
+      : state.workspaceConfig.pushRemotePending
+        ? 'Checking repository remotes…'
+        : state.workspaceConfig.missingBranch
+          ? MISSING_BRANCH_REASON
+          : state.workspaceConfig.missingPushRemote
+            ? MISSING_PUSH_REMOTE_REASON
+            : undefined;
   // A disabled button shows no tooltip, so this reason is also rendered in the footer.
   const visibleBlockedReason =
-    createDisabledReason === MISSING_PUSH_REMOTE_REASON ? createDisabledReason : undefined;
+    state.workspaceConfig.missingPushRemote || state.workspaceConfig.pushRemotePending
+      ? createDisabledReason
+      : undefined;
 
   return (
     <>

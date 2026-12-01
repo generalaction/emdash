@@ -252,7 +252,9 @@ describe('useWorkspaceConfig branch selection', () => {
     repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
     await renderProbe(undefined);
 
-    expect(latestState?.branchSelection.pushBranch).toBe(false);
+    expect(latestState?.branchSelection.pushBranch).toBe(true);
+    expect(latestState?.remotesLoading).toBe(true);
+    expect(latestState?.pushRemotePending).toBe(true);
     expect(latestState?.missingPushRemote).toBe(false);
     expect(latestState?.isValid).toBe(false);
 
@@ -262,6 +264,30 @@ describe('useWorkspaceConfig branch selection', () => {
     await renderProbe(undefined);
     expect(latestState?.branchSelection.pushBranch).toBe(true);
     expect(latestState?.isValid).toBe(true);
+  });
+
+  it('keeps the publishing switch available after opting out while remotes load', async () => {
+    remotesLoadedMock.current = false;
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe(undefined);
+
+    act(() => latestState?.branchSelection.setPushBranch(false));
+
+    expect(latestState?.remotesLoading).toBe(true);
+    expect(latestState?.pushRemotePending).toBe(false);
+    expect(latestState?.branchSelection.pushBranch).toBe(false);
+    expect(latestState?.isValid).toBe(true);
+  });
+
+  it('reports pending remotes before the source branch resolves', async () => {
+    defaultBranch = undefined;
+    remotesLoadedMock.current = false;
+    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
+    await renderProbe(undefined);
+
+    expect(latestState?.missingBranch).toBe(true);
+    expect(latestState?.pushRemotePending).toBe(true);
+    expect(latestState?.isValid).toBe(false);
   });
 
   it('settles to a local branch once an empty remote list loads', async () => {

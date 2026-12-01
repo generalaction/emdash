@@ -41,7 +41,7 @@ export function useBranchSelection(
       : undefined;
   const hasPushRemote = pushRemoteAvailable === true;
   // Derived rather than stored, so the default settles once the remote list loads.
-  const pushBranch = pushBranchChoice ?? (hasPushRemote && pushOnCreateByDefault);
+  const pushBranch = pushBranchChoice ?? (pushRemoteAvailable !== false && pushOnCreateByDefault);
   const createBranchAndWorktreePreference =
     createBranchAndWorktreeOverride ?? createBranchAndWorktreeByDefault;
   const createBranchAndWorktree = isUnborn ? false : createBranchAndWorktreePreference;
