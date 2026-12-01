@@ -124,6 +124,7 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
     publish,
     isPublishing,
     remotesKnown,
+    remotesLoading,
     isFetching,
     isPulling,
     isPushing,
@@ -277,7 +278,9 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                           : gitCheckout.headKind === 'unborn'
                             ? 'Create an initial commit first'
                             : !remotesKnown
-                              ? 'Checking remotes…'
+                              ? remotesLoading
+                                ? 'Checking remotes…'
+                                : 'Could not load remotes'
                               : 'Publish branch'}
                       </Tooltip.Content>
                     </Tooltip.Root>

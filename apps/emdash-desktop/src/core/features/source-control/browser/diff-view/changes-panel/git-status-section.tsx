@@ -49,14 +49,13 @@ export const GitStatusSection = observer(function GitStatusSection() {
     push,
     publish,
     isPublishing,
+    remotesKnown,
+    remotesLoading,
     isFetching,
     isPulling,
     isPushing,
   } = useGitActions(projectId, taskId);
-  const remotesKnown =
-    repositoryStore !== undefined &&
-    repositoryStore !== null &&
-    repositoryStore.remotesObservation.kind !== 'unavailable';
+  const remotesUnavailableLabel = remotesLoading ? 'Checking remotes…' : 'Could not load remotes';
   const shouldOfferAddRemote = shouldOfferAddRemoteButton(
     repositoryStore?.remotes.length ?? 0,
     repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind,
@@ -91,7 +90,7 @@ export const GitStatusSection = observer(function GitStatusSection() {
           </Tooltip.Root>
           {!isPublished && !isDetached && !remotesKnown ? (
             <span role="status" className="truncate text-xs text-foreground-muted">
-              Checking remotes…
+              {remotesUnavailableLabel}
             </span>
           ) : null}
           <div className="flex items-center gap-1">
@@ -201,7 +200,7 @@ export const GitStatusSection = observer(function GitStatusSection() {
                   <Tooltip.Content>
                     {hostActionReason ??
                       (!remotesKnown
-                        ? 'Checking remotes…'
+                        ? remotesUnavailableLabel
                         : getPublishTooltipText({
                             isPublishing,
                             headDisplay,

@@ -108,6 +108,7 @@ export class GitCheckoutStore {
       error: computed,
       isPublished: computed,
       remotesKnown: computed,
+      remotesLoading: computed,
       aheadCount: computed,
       behindCount: computed,
       headTrackingSnapshot: computed,
@@ -259,6 +260,12 @@ export class GitCheckoutStore {
   get remotesKnown(): boolean {
     const repository = getGitRepositoryStore(this.projectId);
     return repository !== undefined && repository.remotesObservation.kind !== 'unavailable';
+  }
+
+  /** True while the repository is still loading its initial remote snapshot. */
+  get remotesLoading(): boolean {
+    const repository = getGitRepositoryStore(this.projectId);
+    return repository !== undefined && repository.loading;
   }
 
   get isPublished(): boolean {

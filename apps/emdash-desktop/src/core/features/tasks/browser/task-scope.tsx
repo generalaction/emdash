@@ -264,7 +264,11 @@ const taskScopeImplementation = {
       return taskAvailability(
         params,
         () => git?.headKind === 'branch' && (git.isPublished || git.remotesKnown),
-        git?.headKind === 'branch' ? 'Checking remotes…' : 'No branch is checked out'
+        git?.headKind === 'branch'
+          ? git.remotesLoading
+            ? 'Checking remotes…'
+            : 'Could not load remotes'
+          : 'No branch is checked out'
       );
     },
     presentation: () => {

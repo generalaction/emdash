@@ -447,7 +447,7 @@ describe('pinned push remote decision', () => {
       });
       expect(h.upstreamInputs).toEqual([]);
       expect(h.mintOperationCredentials).not.toHaveBeenCalled();
-      h.wire.dispose();
+      await h.wire.dispose();
     }
   );
 
@@ -459,14 +459,14 @@ describe('pinned push remote decision', () => {
     });
     expect(h.upstreamInputs).toHaveLength(1);
     expect(h.upstreamInputs[0]?.input).toMatchObject({ options: { remote: 'fork', force: true } });
-    h.wire.dispose();
+    await h.wire.dispose();
   });
 
   it('through the controller, publish forces a valid pin', async () => {
     const h = controllerHarness({ pin: 'fork', remoteNames: ['origin', 'fork'] });
     await h.runJob('publish', { workspaceId: checkoutIdentity.workspaceId, remote: 'origin' });
     expect(h.upstreamInputs[0]?.input).toMatchObject({ remote: 'fork' });
-    h.wire.dispose();
+    await h.wire.dispose();
   });
 
   it('through the controller, pull never reads the stored pin', async () => {
@@ -474,7 +474,7 @@ describe('pinned push remote decision', () => {
     await h.runJob('pull', { workspaceId: checkoutIdentity.workspaceId });
     expect(h.loadStoredPushRemote).not.toHaveBeenCalled();
     expect(h.upstreamInputs).toHaveLength(1);
-    h.wire.dispose();
+    await h.wire.dispose();
   });
 
   it('through the controller, a push cancelled during the pin read never starts', async () => {
@@ -493,7 +493,7 @@ describe('pinned push remote decision', () => {
     expect(snapshot.data.status).not.toBe('succeeded');
     expect(h.upstreamInputs).toEqual([]);
     expect(h.mintOperationCredentials).not.toHaveBeenCalled();
-    h.wire.dispose();
+    await h.wire.dispose();
   });
 });
 

@@ -31,7 +31,8 @@ export function useGitActions(projectId: string, taskId: string) {
 
   return {
     isPublished,
-    remotesKnown: repository.remotesObservation.kind !== 'unavailable',
+    remotesKnown: git.remotesKnown,
+    remotesLoading: git.remotesLoading,
     aheadCount: git.aheadCount,
     behindCount: git.behindCount,
     publish: () => gitPublishMutation.mutate(),
