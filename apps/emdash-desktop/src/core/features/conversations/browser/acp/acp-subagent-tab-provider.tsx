@@ -34,6 +34,8 @@ export interface AcpSubagentState {
  * way the chat's own tab does, for a tab restored or opened without its chat.
  */
 export class AcpSubagentTabResource implements TabResource {
+  private disposed = false;
+
   constructor(
     readonly store: AcpSubagentStore,
     readonly title: string | undefined,
@@ -41,7 +43,10 @@ export class AcpSubagentTabResource implements TabResource {
     private readonly releaseParent: () => void
   ) {}
 
+  /** Idempotent, as the tab engine disposes through the provider and then directly. */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.store.dispose();
     this.releaseParent();
   }
