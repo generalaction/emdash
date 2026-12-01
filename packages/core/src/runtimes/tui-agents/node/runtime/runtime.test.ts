@@ -119,6 +119,35 @@ function startInput(overrides: Partial<TuiAgentStartInput> = {}): TuiAgentStartI
 }
 
 describe('TuiAgentsRuntime', () => {
+  it('cancels a queued start when disposed while the preceding launch is in flight', async () => {
+    const spillStarted = deferred<void>();
+    const finishSpill = deferred<PromptSpillResult>();
+    const { runtime, spawner } = createRuntime({
+      spillPrompt: async () => {
+        spillStarted.resolve();
+        return finishSpill.promise;
+      },
+    });
+
+    const firstStart = runtime.startSession(startInput());
+    await spillStarted.promise;
+    const queuedStart = runtime.startSession(startInput());
+
+    await runtime.dispose();
+    finishSpill.resolve({ spilled: false, prompt: 'hello', cleanup: async () => {} });
+
+    const [firstResult, queuedResult] = await Promise.all([firstStart, queuedStart]);
+    expect(firstResult).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('cancelled') },
+    });
+    expect(queuedResult).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('cancelled') },
+    });
+    expect(spawner.processes).toHaveLength(0);
+  });
+
   it.each(['fresh', 'resume'] as const)(
     'recovers a %s launch using the session id captured after switching sessions',
     async (mode) => {
