@@ -128,4 +128,29 @@ describe('RepositoryResource.addRemote', () => {
     expect(querySignal?.aborted).toBe(true);
     await resource.dispose();
   });
+
+  it('bounds a hanging background remotes read so it cannot wedge later operations or dispose', async () => {
+    vi.useFakeTimers();
+    let backgroundSignal: AbortSignal | undefined;
+    const commands = {
+      addRemote: vi.fn(async () => ok(undefined)),
+      getRemotes: vi.fn(
+        (signal?: AbortSignal) =>
+          new Promise<{ remotes: [] }>((_resolve, reject) => {
+            backgroundSignal = signal;
+            signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+          })
+      ),
+    };
+    const resource = await createResource(commands);
+
+    // Trigger an unbounded background refresh (as a file watcher would) without a caller signal.
+    const backgroundRefresh = resource.state('remotes').refresh();
+    backgroundRefresh.catch(() => {});
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(backgroundRefresh).rejects.toThrow(/timed out/i);
+    expect(backgroundSignal?.aborted).toBe(true);
+    await resource.dispose();
+  });
 });

@@ -309,7 +309,7 @@ function resolveLiveModelProvider(
       kind: 'liveModelProvider',
       contract: def,
       resolveState: (key, name) => entryImpl.state(key, name).asLiveSource(),
-      runMutation: (name, envelope) => entryImpl.mutate(name, envelope),
+      runMutation: (name, envelope, options) => entryImpl.mutate(name, envelope, options),
     };
   }
 

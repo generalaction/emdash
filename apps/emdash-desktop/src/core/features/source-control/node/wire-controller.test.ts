@@ -138,11 +138,15 @@ describe('createSourceControlWireController', () => {
       mutationId: 'mutation-1',
     });
 
-    expect(mutate).toHaveBeenCalledWith('addRemote', {
-      key: { repository: hostPathFromNative(projectIdentity.path) },
-      input: { name: 'upstream', url: 'git@example.com:org/repo.git' },
-      mutationId: 'mutation-1',
-    });
+    expect(mutate).toHaveBeenCalledWith(
+      'addRemote',
+      {
+        key: { repository: hostPathFromNative(projectIdentity.path) },
+        input: { name: 'upstream', url: 'git@example.com:org/repo.git' },
+        mutationId: 'mutation-1',
+      },
+      {}
+    );
     expect(result).toEqual(
       ok({
         data: { remoteAdded: true, remoteListRefreshed: true },
@@ -163,11 +167,53 @@ describe('createSourceControlWireController', () => {
         mutationId: 'mutation-2',
       })
     ).resolves.toMatchObject({ success: true });
-    expect(mutate).toHaveBeenLastCalledWith('removeRemote', {
-      key: { repository: hostPathFromNative(projectIdentity.path) },
-      input: { name: 'upstream' },
-      mutationId: 'mutation-2',
+    expect(mutate).toHaveBeenLastCalledWith(
+      'removeRemote',
+      {
+        key: { repository: hostPathFromNative(projectIdentity.path) },
+        input: { name: 'upstream' },
+        mutationId: 'mutation-2',
+      },
+      {}
+    );
+  });
+
+  it('forwards cancellation signals and accepts void addRemote results from older servers', async () => {
+    const mutate = vi.fn(async () => ok({ data: undefined, cursors: [] }));
+    const controller = createSourceControlWireController({
+      runtimes: { client: vi.fn() } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => checkoutIdentity),
+        resolveProject: vi.fn(async () => projectIdentity),
+      },
+      projects: attachedProjects({
+        git: { repository: { model: { def: gitContract.repository.model, mutate } } },
+        repository: { repository: hostPathFromNative(projectIdentity.path) },
+      }),
+      mintOperationCredentials: vi.fn(async () => undefined),
     });
+    const abortController = new AbortController();
+
+    await expect(
+      controller.call(
+        'repository.model.addRemote',
+        {
+          key: { projectId: projectIdentity.projectId },
+          input: { name: 'origin', url: 'https://github.com/generalaction/emdash.git' },
+          mutationId: 'mutation-legacy',
+        },
+        { signal: abortController.signal }
+      )
+    ).resolves.toEqual(ok({ data: undefined, cursors: [] }));
+    expect(mutate).toHaveBeenCalledWith(
+      'addRemote',
+      {
+        key: { repository: hostPathFromNative(projectIdentity.path) },
+        input: { name: 'origin', url: 'https://github.com/generalaction/emdash.git' },
+        mutationId: 'mutation-legacy',
+      },
+      expect.objectContaining({ signal: abortController.signal })
+    );
   });
 
   it('reports a mutation an older workspace server does not serve as a Git error', async () => {

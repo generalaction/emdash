@@ -448,7 +448,7 @@ export class GitRepositoryStore {
     const invocation = await model.mutations.addRemote({ name, url }, { timeoutMs: 10_000 });
     if (!invocation.result.success) return invocation.result;
     await invocation.settled;
-    if (!invocation.result.data.data.remoteListRefreshed) return invocation.result;
+    if (invocation.result.data.data?.remoteListRefreshed === false) return invocation.result;
     // `settled: false` means the replica did not catch up within the timeout (for
     // example while reconnecting). Read the remotes again so callers such as
     // fetchRemote() see the remote that was just added.

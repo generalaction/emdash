@@ -68,7 +68,12 @@ export class RepositoryResource {
     this.onError = options.onError ?? (() => {});
     this.states = {
       refs: this.computed('refs', () => this.commands.getRefs()),
-      remotes: this.computed('remotes', (signal) => this.commands.getRemotes(signal)),
+      remotes: this.computed('remotes', (signal) =>
+        runWithTimeout((readSignal) => this.commands.getRemotes(readSignal), {
+          timeoutMs: REMOTE_REFRESH_TIMEOUT_MS,
+          signal,
+        })
+      ),
     };
     this.commonDirWatch = this.attachCommonDirWatch(options.watcher);
   }
@@ -196,7 +201,7 @@ export class RepositoryResource {
             signal,
           });
           signal.throwIfAborted();
-          await context.observed('remotes', revision);
+          await context.observed('remotes', revision, { signal });
         },
         { timeoutMs: REMOTE_REFRESH_TIMEOUT_MS, signal: context.signal }
       );

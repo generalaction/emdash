@@ -1,6 +1,6 @@
 import { ok, toPendingLease, type Lease, type PendingLease, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { runWithTimeout, systemClock, type Clock } from '@emdash/shared/scheduling';
+import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { stableStringify } from '@emdash/shared/util';
 import type {
   LiveCursor,
@@ -67,7 +67,8 @@ export type ExposedMutationContext<
   signal: AbortSignal;
   observed<State extends StateName<Group>>(
     name: State,
-    revision: Revision | Promise<Revision>
+    revision: Revision | Promise<Revision>,
+    options?: { signal?: AbortSignal }
   ): Promise<void>;
 }>;
 
@@ -118,8 +119,6 @@ type RevisionWaiter = {
   resolve(cursor: LiveCursor): void;
   reject(error: unknown): void;
 };
-
-const REVISION_WAIT_TIMEOUT_MS = 5_000;
 
 export function expose<Group extends LiveModelDef>(
   contract: Group,
@@ -253,12 +252,14 @@ export function expose<Group extends LiveModelDef>(
       input: envelope.input,
       mutationId: envelope.mutationId,
       signal: signal ?? new AbortController().signal,
-      observed(stateName, revision) {
+      observed(stateName, revision, observedOptions) {
         return Promise.resolve(revision).then((resolved) =>
-          runWithTimeout(
-            (waitSignal) =>
-              waitForRevision(envelope.key, stateName, resolved, envelope.mutationId, waitSignal),
-            { timeoutMs: REVISION_WAIT_TIMEOUT_MS, signal }
+          waitForRevision(
+            envelope.key,
+            stateName,
+            resolved,
+            envelope.mutationId,
+            observedOptions?.signal
           ).then((cursor) => {
             const state = contract.states[stateName];
             cursors.set(state.id, {
@@ -283,14 +284,18 @@ export function expose<Group extends LiveModelDef>(
     name: Name,
     revision: Revision,
     mutationId: string,
-    signal: AbortSignal
+    signal?: AbortSignal
   ): Promise<LiveCursor> {
     const record = records.ensure({ key, name }).value;
     const published = record.published;
     if (published && matchesWaiter(published.revision, revision, mutationId))
       return Promise.resolve(published.cursor);
     return new Promise((resolve, reject) => {
-      const cleanup = () => signal.removeEventListener('abort', abort);
+      if (!signal) {
+        record.waiters.push({ revision, mutationId, resolve, reject });
+        return;
+      }
+      const cleanup = () => signal.removeEventListener('abort', remove);
       const waiter = {
         revision,
         mutationId,
@@ -308,7 +313,6 @@ export function expose<Group extends LiveModelDef>(
         if (index >= 0) record.waiters.splice(index, 1);
         waiter.reject(signal.reason ?? new Error('Revision wait aborted'));
       };
-      const abort = () => remove();
       record.waiters.push(waiter);
       if (signal.aborted) remove();
       else signal.addEventListener('abort', remove, { once: true });
