@@ -89,6 +89,11 @@ export const GitStatusSection = observer(function GitStatusSection() {
               {getBranchTooltipText(headDisplay, headKind)}
             </Tooltip.Content>
           </Tooltip.Root>
+          {!isPublished && !isDetached && !remotesKnown ? (
+            <span role="status" className="truncate text-xs text-foreground-muted">
+              Checking remotes…
+            </span>
+          ) : null}
           <div className="flex items-center gap-1">
             {isPublished && !isDetached ? (
               <>

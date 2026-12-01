@@ -430,6 +430,12 @@ async function runCheckoutJob<
         const patched = await pinnedPushRemotePatch(options, identity.projectId, guard, rest);
         if (!patched.success) return err(patched.error as JobError<Def>);
         jobInput = patched.data;
+        if (context.signal.aborted) {
+          return err({
+            type: 'git_error',
+            message: 'Push cancelled before it started.',
+          } as JobError<Def>);
+        }
       }
       return withOperationCredentials(options, identity, credentialAccount, (credentials) =>
         runUpstreamJob(

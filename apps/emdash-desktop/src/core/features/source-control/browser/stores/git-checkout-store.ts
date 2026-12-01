@@ -107,6 +107,7 @@ export class GitCheckoutStore {
       isLoading: computed,
       error: computed,
       isPublished: computed,
+      remotesKnown: computed,
       aheadCount: computed,
       behindCount: computed,
       headTrackingSnapshot: computed,
@@ -252,6 +253,12 @@ export class GitCheckoutStore {
     const head = this.head;
     if (!head) return null;
     return head.kind === 'detached' ? head.shortHash : shortName(head.ref);
+  }
+
+  /** False until the repository's remote list has actually been observed. */
+  get remotesKnown(): boolean {
+    const repository = getGitRepositoryStore(this.projectId);
+    return repository !== undefined && repository.remotesObservation.kind !== 'unavailable';
   }
 
   get isPublished(): boolean {

@@ -123,6 +123,7 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
     push,
     publish,
     isPublishing,
+    remotesKnown,
     isFetching,
     isPulling,
     isPushing,
@@ -260,7 +261,9 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                         <Button
                           className="w-full"
                           variant="secondary"
-                          disabled={isPublishing || gitCheckout.headKind !== 'branch'}
+                          disabled={
+                            isPublishing || gitCheckout.headKind !== 'branch' || !remotesKnown
+                          }
                           size="xs"
                           onClick={() => publish()}
                         >
@@ -273,7 +276,9 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                           ? 'Publishing...'
                           : gitCheckout.headKind === 'unborn'
                             ? 'Create an initial commit first'
-                            : 'Publish branch'}
+                            : !remotesKnown
+                              ? 'Checking remotes…'
+                              : 'Publish branch'}
                       </Tooltip.Content>
                     </Tooltip.Root>
                   )}
