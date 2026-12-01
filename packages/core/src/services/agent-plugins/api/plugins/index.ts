@@ -120,9 +120,10 @@ export type {
   ITrustBehavior,
   TrustContext,
 } from '#services/agent-plugins/api/plugins/capabilities/trust';
-export { AgentPluginHost } from './plugin-host';
+export { AgentPluginHost, agentEnvFingerprint } from './plugin-host';
 export { buildDescriptorFromProvider } from './host-dependency-descriptor';
 export type {
+  AgentEnv,
   AgentHostAcpSpawn,
   AgentHostDeps,
   AgentHostError,
