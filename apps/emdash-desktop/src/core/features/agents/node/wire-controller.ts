@@ -1,10 +1,17 @@
 import { sshConnectionIdOf, type HostRef } from '@emdash/core/primitives/host/api';
+import { agentEnvFingerprint } from '@emdash/core/services/agent-plugins/api/plugins';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { err, ok, type Result } from '@emdash/shared';
+import type { Logger } from '@emdash/shared/logger';
 import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
 import type { AgentOperations } from '@core/features/agents/node/controller';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
+import {
+  readMcpProviderEnvs,
+  readProviderEnv,
+  type ProviderOverrideSettings,
+} from '@core/services/settings/node/provider-settings-service';
 import { agentsContract } from '../api';
 import {
   throwAgentsRuntimeResolveError,
@@ -17,10 +24,24 @@ import {
 export type CreateAgentsWireControllerOptions = Readonly<{
   operations: AgentOperations;
   runtimes: AgentsRuntimeBroker;
+  providerSettings: ProviderOverrideSettings;
+  logger: Logger;
 }>;
 
 export function createAgentsWireController(options: CreateAgentsWireControllerOptions): Controller {
   const agentOperations = options.operations;
+  const { providerSettings: settings, logger } = options;
+  const envOf = (providerId: string) => readProviderEnv(settings, providerId);
+  const warn = (what: string) => (error: unknown) =>
+    logger.warn(`agents: ${what} after a settings change failed`, { error: errorKind(error) });
+  // Queued, and each refresh reads Settings when it runs: an older one cannot land last.
+  let mcpRefresh = Promise.resolve();
+  const refreshMcpList = (client: HostRuntimesClient['agentConfig']) =>
+    (mcpRefresh = mcpRefresh
+      .then(async () => {
+        await client.refreshMcpServers({ providerEnvs: await readMcpProviderEnvs(settings) });
+      })
+      .catch(warn('MCP list refresh')));
   return createController(agentsContract, {
     listMetadata: () => agentOperations.listMetadata(),
     list: ({ host }) =>
@@ -77,7 +98,16 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
     getSettings: ({ host, id }) =>
       withHostRuntime(options.runtimes, host, () => agentOperations.getSettings(id)),
     updateSettings: ({ host, id, config }) =>
-      withHostRuntime(options.runtimes, host, () => agentOperations.updateSettings(id, config)),
+      withHostRuntime(options.runtimes, host, async (runtime) => {
+        const before = await envOf(id);
+        await agentOperations.updateSettings(id, config);
+        if (agentEnvFingerprint(before) === agentEnvFingerprint(await envOf(id))) return;
+        // Invalidate only: saving must never run the agent CLI (half-typed values, its own files).
+        await runtime.agentConfig
+          .invalidateAuthStatus({ providerId: id })
+          .catch(warn('auth invalidation'));
+        await refreshMcpList(runtime.agentConfig);
+      }),
     setUsedInstallation: ({ host, id, selection }) =>
       withHostResult(options.runtimes, host, (runtime) =>
         agentOperations.setUsedInstallation(
@@ -107,12 +137,18 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
 
     auth: createAuthModelProvider(options.runtimes),
     hooksStatus: ({ host, providerId }, meta) =>
-      withHostRuntime(options.runtimes, host, (runtime) =>
-        runtime.agentConfig.hooksStatus({ providerId }, callOptions(meta))
+      withHostRuntime(options.runtimes, host, async (runtime) =>
+        runtime.agentConfig.hooksStatus(
+          { providerId, env: await envOf(providerId) },
+          callOptions(meta)
+        )
       ),
-    startLogin: (input, meta) =>
-      withAgentConfigResult(options.runtimes, input.host, (client) =>
-        client.startLogin(withoutHost(input), callOptions(meta))
+    startLogin: ({ host, providerId, methodId, cols, rows }, meta) =>
+      withAgentConfigResult(options.runtimes, host, async (client) =>
+        client.startLogin(
+          { providerId, methodId, cols, rows, env: await envOf(providerId) },
+          callOptions(meta)
+        )
       ),
     cancelLogin: (input, meta) =>
       withAgentConfigResult(options.runtimes, input.host, (client) =>
@@ -130,9 +166,9 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
       withAgentConfigResult(options.runtimes, input.host, (client) =>
         client.markUrlHandled(withoutHost(input), callOptions(meta))
       ),
-    refreshAuthStatus: (input, meta) =>
-      withAgentConfigResult(options.runtimes, input.host, (client) =>
-        client.refreshAuthStatus(withoutHost(input), callOptions(meta))
+    refreshAuthStatus: ({ host, providerId }, meta) =>
+      withAgentConfigResult(options.runtimes, host, async (client) =>
+        client.refreshAuthStatus({ providerId, env: await envOf(providerId) }, callOptions(meta))
       ),
     loginOutput: async ({ host, providerId }) =>
       resolveRuntimeSource(options.runtimes, host, (runtime) =>
@@ -198,6 +234,12 @@ function withoutHost<T extends { host: HostRef }>(input: T): Omit<T, 'host'> {
 
 function callOptions(meta: CallMeta): { signal?: AbortSignal } {
   return meta.signal ? { signal: meta.signal } : {};
+}
+
+/** The error's code or class name only: messages may carry paths or values. */
+function errorKind(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : error instanceof Error ? error.name : 'unknown';
 }
 
 function toAgentOperationError(error: unknown) {

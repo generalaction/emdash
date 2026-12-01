@@ -1,8 +1,8 @@
 import { hostRefSchema } from '@emdash/core/primitives/host/api';
 import {
-  agentConfigContract,
   agentConfigMcpErrorSchema,
   mcpServerListSchema,
+  mcpServerSchema,
 } from '@emdash/core/runtimes/agent-config/api';
 import { runtimeResolveErrorSchema } from '@emdash/core/services/runtime-broker/api';
 import { defineContract, fallible, liveModel, liveState } from '@emdash/wire/rpc';
@@ -21,24 +21,29 @@ export const mcpContract = defineContract({
       list: liveState({ data: mcpServerListSchema }),
     },
   }),
+  // No env fields: main reads them from Settings; zod strips any the renderer sends.
   saveServer: fallible({
-    input: agentConfigContract.saveMcpServer.input.extend(hostInputSchema.shape),
+    input: hostInputSchema.extend({ server: mcpServerSchema }),
     data: z.void(),
     error: mcpErrorSchema,
   }),
   removeServer: fallible({
-    input: agentConfigContract.removeMcpServer.input.extend(hostInputSchema.shape),
+    input: hostInputSchema.extend({ name: z.string() }),
     data: z.void(),
     error: mcpErrorSchema,
   }),
   removeForAgent: fallible({
-    input: agentConfigContract.removeMcpForAgent.input.extend(hostInputSchema.shape),
+    // `expectedConfigRoot` (from listForAgent) can only make the host refuse, never pick a root.
+    input: providerInputSchema.extend({
+      name: z.string(),
+      expectedConfigRoot: z.string().optional(),
+    }),
     data: z.void(),
     error: mcpErrorSchema,
   }),
   listForAgent: fallible({
     input: providerInputSchema,
-    data: z.object({ servers: mcpServerListSchema }),
+    data: z.object({ servers: mcpServerListSchema, configRoot: z.string().optional() }),
     error: mcpErrorSchema,
   }),
 });

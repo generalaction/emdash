@@ -270,6 +270,14 @@ if (session.agreedMinor >= 1) {
 The desktop forwards the read-only agent hook-status procedure to the selected host's
 `agent-config` runtime. Local and remote runtimes expose the same procedure from the same build.
 
+Protocol 13.1 adds optional provider environments to `agent-config`: `env` on hook status, auth
+refresh, login and the per-agent MCP list, `providerEnvs` on MCP save and both MCP removals, and
+the `refreshMcpServers` and `invalidateAuthStatus` procedures (a settings change only invalidates auth
+status; it never runs the agent CLI). Only the desktop main process fills them, from Settings; the
+renderer-facing `agents` and `mcp` contracts have no such fields. A 13.0 server ignores the
+optional fields, but the two procedures require 13.1: against a 13.0 server (development builds
+only; no release shipped 13.0) the Settings → MCP list fails to load.
+
 ## Key Files
 
 | Path | Role |

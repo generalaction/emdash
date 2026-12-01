@@ -7,12 +7,16 @@ import { mcpContract } from '../api';
 import { createMcpWireController } from './wire-controller';
 
 const remoteHost = hostRef('remote', 'ssh-2');
+const noSettings = { getItem: async () => undefined, getAll: async () => ({}) } as never;
 
 describe('createMcpWireController', () => {
   it('forwards MCP procedures to the selected host', async () => {
     const saveMcpServer = vi.fn(async () => ok(undefined));
     const client = vi.fn(async () => ok({ agentConfig: { saveMcpServer } }));
-    const controller = createMcpWireController({ runtimes: { client } as never });
+    const controller = createMcpWireController({
+      runtimes: { client } as never,
+      providerSettings: noSettings,
+    });
     const server = {
       name: 'context7',
       transport: 'stdio' as const,
@@ -27,22 +31,25 @@ describe('createMcpWireController', () => {
     );
 
     expect(client).toHaveBeenCalledWith(remoteHost);
-    expect(saveMcpServer).toHaveBeenCalledWith({ server }, {});
+    expect(saveMcpServer).toHaveBeenCalledWith({ server, providerEnvs: {} }, {});
   });
 
   it('resolves the host for the MCP live model', async () => {
     const source = liveSource([]);
     const state = vi.fn(() => ({ asLiveSource: () => source }));
+    const refreshMcpServers = vi.fn(async () => {});
     const controller = createMcpWireController({
       runtimes: {
-        client: async () => ok({ agentConfig: { mcpServers: { state } } }),
+        client: async () => ok({ agentConfig: { mcpServers: { state }, refreshMcpServers } }),
       } as never,
+      providerSettings: noSettings,
     });
     const topic = encodeTopic(mcpContract.servers.states.list.id, { host: remoteHost });
 
     const lease = controller.acquireLive(topic);
     await expect(lease?.ready()).resolves.toBe(source);
     expect(state).toHaveBeenCalledWith(undefined, 'list');
+    expect(refreshMcpServers).toHaveBeenCalledWith({ providerEnvs: {} });
 
     await lease?.release();
   });
