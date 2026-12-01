@@ -307,7 +307,11 @@ describe('HTML preview resource inlining', () => {
       const reader = createWorkspaceResourceReader(project, undefined);
       await expect(
         reader.readTextResource(exactFile, { maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES })
-      ).resolves.toEqual({ kind: 'loaded', content: exactContent });
+      ).resolves.toEqual({
+        kind: 'loaded',
+        content: exactContent,
+        totalSize: MAX_HTML_PREVIEW_RESOURCE_BYTES,
+      });
       await expect(
         reader.readTextResource(oversizedFile, { maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES })
       ).resolves.toEqual({

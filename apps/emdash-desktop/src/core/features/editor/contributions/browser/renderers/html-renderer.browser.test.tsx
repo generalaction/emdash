@@ -113,9 +113,9 @@ it('runs scripts up to 2 MiB, warns only for oversized resources in DOM order, a
       );
     });
 
-    await expect.element(page.getByRole('alert')).toHaveTextContent('first-oversized.css');
+    await expect.element(page.getByRole('note')).toHaveTextContent('first-oversized.css');
     expect(secondOversizedDone).toBe(true);
-    const items = Array.from(host.querySelectorAll('[role="alert"] li')).map(
+    const items = Array.from(host.querySelectorAll('[role="note"] li')).map(
       (el) => el.textContent ?? ''
     );
     expect(items).toEqual([
@@ -209,6 +209,60 @@ it('debounces rapid HTML edits and aborts superseded reads on edit and unmount',
     for (const gate of pendingReads) {
       gate.resolve({ success: true, data: { content: '', truncated: false, totalSize: 0 } });
     }
+    host.remove();
+  }
+});
+
+it('encodes duplicate resources once per render and caps total inlined bytes at 8 MiB', async () => {
+  const btoaSpy = vi.spyOn(window, 'btoa');
+  readText.mockImplementation(async ({ uri }: { uri: string }) => {
+    const raw = nativePathFromUri(uri);
+    return {
+      success: true,
+      data: {
+        content: `/* ${raw} */`,
+        truncated: false,
+        totalSize: MAX_HTML_PREVIEW_RESOURCE_BYTES,
+      },
+    };
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  try {
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html>
+            <script src="a.js"></script>
+            <script src="a.js"></script>
+            <script src="b.js"></script>
+            <script src="c.js"></script>
+            <script src="d.js"></script>
+            <script src="e.js"></script>
+            <script src="f.js"></script>`}
+        />
+      );
+    });
+
+    await expect.element(page.getByRole('note')).toHaveTextContent('Skipped “e.js”');
+    const items = Array.from(host.querySelectorAll('[role="note"] li')).map(
+      (el) => el.textContent ?? ''
+    );
+    expect(items).toEqual([
+      expect.stringContaining('Skipped “e.js” because the preview exceeded the 8 MiB total'),
+      expect.stringContaining('Skipped “f.js” because the preview exceeded the 8 MiB total'),
+    ]);
+    // 4 unique 2 MiB scripts fit the 8 MiB budget; a.js is only read and encoded once,
+    // and e.js/f.js are never read once the budget is reached.
+    expect(readText).toHaveBeenCalledTimes(4);
+    expect(btoaSpy).toHaveBeenCalledTimes(4);
+  } finally {
+    btoaSpy.mockRestore();
+    await act(async () => root.unmount());
     host.remove();
   }
 });

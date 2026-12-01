@@ -3,14 +3,11 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 import { HTML_EXTS } from '@core/features/editor/api/browser/renderers/fileKind';
 import { resolveWorkspaceResourcePath } from '@core/features/editor/api/browser/renderers/workspace-resource-path';
-import {
-  createWorkspaceResourceReader,
-  type WorkspaceTextResource,
-} from '@core/features/editor/api/browser/renderers/workspace-resource-read';
+import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import type { FileTabResource } from '@core/features/editor/api/browser/task-editor/stores/file-tab-resource';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import { pointAtPreviewSource } from './preview-source-url';
+import { previewSourceUrl } from './preview-source-url';
 
 interface HtmlRendererProps {
   tab: FileTabResource;
@@ -28,7 +25,9 @@ type ProcessedPreview = {
 
 const LINK_INTERCEPT_MESSAGE_TYPE = 'emdash-html-link';
 export const MAX_HTML_PREVIEW_RESOURCE_BYTES = 2 * 1024 * 1024;
+export const MAX_HTML_PREVIEW_TOTAL_BYTES = 8 * 1024 * 1024;
 export const HTML_PREVIEW_DEBOUNCE_MS = 150;
+const RESOURCE_BATCH_SIZE = 4;
 
 const LINK_INTERCEPT_SCRIPT = `
 (function(){
@@ -49,6 +48,11 @@ const LINK_INTERCEPT_SCRIPT = `
 function previewResourceWarning(path: string, totalSize: number): string {
   const limit = MAX_HTML_PREVIEW_RESOURCE_BYTES / (1024 * 1024);
   return `Skipped “${path}” because it exceeds the ${limit} MiB limit (${totalSize.toLocaleString()} bytes). Updates on the next HTML change.`;
+}
+
+function previewBudgetWarning(path: string): string {
+  const limit = MAX_HTML_PREVIEW_TOTAL_BYTES / (1024 * 1024);
+  return `Skipped “${path}” because the preview exceeded the ${limit} MiB total resource limit. Updates on the next HTML change.`;
 }
 
 /**
@@ -165,6 +169,7 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
       {preview && preview.warnings.length > 0 && (
         <Alert.Root
           status="warning"
+          role="note"
           className="max-h-[40%] shrink-0 overflow-auto rounded-none border-x-0 border-t-0 py-2.5 pr-4"
         >
           <ul className="space-y-1 text-xs leading-relaxed wrap-anywhere">
@@ -220,9 +225,19 @@ export async function processHtmlForPreview(
   return html;
 }
 
-type WarningEntry = {
-  resolvedPath: string;
-  message: string;
+type ResolvedTextOutcome =
+  | { kind: 'loaded'; dataUrl: string }
+  | { kind: 'too-large'; totalSize: number }
+  | { kind: 'budget-exceeded' }
+  | { kind: 'unavailable' };
+
+type TextResourceRef = {
+  el: Element;
+  kind: 'stylesheet' | 'script';
+  attrName: 'href' | 'src';
+  rawRef: string;
+  resolved: string;
+  cacheKey: string;
 };
 
 async function buildHtmlPreview(
@@ -236,19 +251,7 @@ async function buildHtmlPreview(
   if (!doc.documentElement) return { html: rawHtml, warnings: [] };
 
   const reader = createWorkspaceResourceReader(workspacePath, sshConnectionId);
-  const textCache = new Map<string, Promise<WorkspaceTextResource>>();
   const imageCache = new Map<string, Promise<string | null>>();
-  const fetchText = (path: string) => {
-    let p = textCache.get(path);
-    if (!p) {
-      p = reader.readTextResource(path, {
-        maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES,
-        signal,
-      });
-      textCache.set(path, p);
-    }
-    return p;
-  };
   const fetchImage = (path: string) => {
     let p = imageCache.get(path);
     if (!p) {
@@ -258,76 +261,124 @@ async function buildHtmlPreview(
     return p;
   };
 
-  // Query stylesheets and scripts together in DOM order so warning ordering is
-  // deterministic regardless of which async read finishes first.
+  // Query stylesheets and scripts together in DOM order so budget enforcement
+  // and warning ordering are deterministic regardless of async completion order.
   const textResourceEls = Array.from(
     doc.querySelectorAll('link[rel~="stylesheet"][href], script[src]')
   );
+  const textRefs: TextResourceRef[] = [];
+  const uniqueTextResources: Array<{
+    cacheKey: string;
+    kind: 'stylesheet' | 'script';
+    resolved: string;
+  }> = [];
+  const seenUnique = new Set<string>();
+  for (const el of textResourceEls) {
+    const kind = el.tagName.toLowerCase() === 'link' ? 'stylesheet' : 'script';
+    const attrName = kind === 'stylesheet' ? 'href' : 'src';
+    const rawRef = el.getAttribute(attrName);
+    if (!rawRef) continue;
+    const resolved = resolveWorkspaceResourcePath({
+      workspacePath,
+      containingFilePath,
+      resourcePath: rawRef,
+    });
+    if (!resolved) continue;
+    const cacheKey = `${kind}\0${resolved}`;
+    textRefs.push({ el, kind, attrName, rawRef, resolved, cacheKey });
+    if (!seenUnique.has(cacheKey)) {
+      seenUnique.add(cacheKey);
+      uniqueTextResources.push({ cacheKey, kind, resolved });
+    }
+  }
+
   // readImage only supports image formats, so don't claim video/audio support here.
   const mediaEls = Array.from(doc.querySelectorAll('img[src], picture source[src]'));
+  const mediaPromise = Promise.all(
+    mediaEls.map(async (el) => {
+      const src = el.getAttribute('src');
+      if (!src) return;
+      const resolved = resolveWorkspaceResourcePath({
+        workspacePath,
+        containingFilePath,
+        resourcePath: src,
+      });
+      if (!resolved) return;
+      const dataUrl = await fetchImage(resolved);
+      if (!signal?.aborted && dataUrl) el.setAttribute('src', dataUrl);
+    })
+  );
 
-  const [warningEntries] = await Promise.all([
-    Promise.all(
-      textResourceEls.map(async (el): Promise<WarningEntry | null> => {
-        const isStylesheet = el.tagName.toLowerCase() === 'link';
-        const attrName = isStylesheet ? 'href' : 'src';
-        const rawRef = el.getAttribute(attrName);
-        if (!rawRef) return null;
-        const resolved = resolveWorkspaceResourcePath({
-          workspacePath,
-          containingFilePath,
-          resourcePath: rawRef,
-        });
-        if (!resolved) return null;
+  // Read and encode each unique text resource at most once per render, stopping
+  // once accepted resources reach the per-render total budget.
+  const outcomes = new Map<string, ResolvedTextOutcome>();
+  let acceptedBytes = 0;
+  for (let i = 0; i < uniqueTextResources.length; i += RESOURCE_BATCH_SIZE) {
+    if (signal?.aborted) break;
+    const batch = uniqueTextResources.slice(i, i + RESOURCE_BATCH_SIZE);
+    if (acceptedBytes >= MAX_HTML_PREVIEW_TOTAL_BYTES) {
+      for (const item of batch) outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
+      continue;
+    }
+    const fetched = await Promise.all(
+      batch.map((item) =>
+        reader.readTextResource(item.resolved, {
+          maxBytes: MAX_HTML_PREVIEW_RESOURCE_BYTES,
+          signal,
+        })
+      )
+    );
+    if (signal?.aborted) break;
+    for (let j = 0; j < batch.length; j += 1) {
+      const item = batch[j]!;
+      const resource = fetched[j]!;
+      if (resource.kind === 'too-large') {
+        outcomes.set(item.cacheKey, resource);
+        continue;
+      }
+      if (resource.kind !== 'loaded') {
+        outcomes.set(item.cacheKey, { kind: 'unavailable' });
+        continue;
+      }
+      if (acceptedBytes + resource.totalSize > MAX_HTML_PREVIEW_TOTAL_BYTES) {
+        outcomes.set(item.cacheKey, { kind: 'budget-exceeded' });
+        continue;
+      }
+      acceptedBytes += resource.totalSize;
+      const source =
+        item.kind === 'stylesheet'
+          ? await inlineCssUrls(resource.content, item.resolved, workspacePath, fetchImage)
+          : resource.content;
+      if (signal?.aborted) break;
+      const dataUrl = previewSourceUrl(
+        item.kind === 'stylesheet' ? 'text/css' : 'text/javascript',
+        source
+      );
+      outcomes.set(item.cacheKey, { kind: 'loaded', dataUrl });
+    }
+  }
 
-        const resource = await fetchText(resolved);
-        if (signal?.aborted) return null;
-        if (resource.kind === 'too-large') {
-          el.remove();
-          return {
-            resolvedPath: resolved,
-            message: previewResourceWarning(rawRef, resource.totalSize),
-          };
-        }
-        if (resource.kind !== 'loaded') return null;
-
-        if (isStylesheet) {
-          const inlined = await inlineCssUrls(
-            resource.content,
-            resolved,
-            workspacePath,
-            fetchImage
-          );
-          if (signal?.aborted) return null;
-          pointAtPreviewSource(el, 'stylesheet', inlined);
-        } else {
-          pointAtPreviewSource(el, 'script', resource.content);
-        }
-        return null;
-      })
-    ),
-    Promise.all(
-      mediaEls.map(async (el) => {
-        const src = el.getAttribute('src');
-        if (!src) return;
-        const resolved = resolveWorkspaceResourcePath({
-          workspacePath,
-          containingFilePath,
-          resourcePath: src,
-        });
-        if (!resolved) return;
-        const dataUrl = await fetchImage(resolved);
-        if (!signal?.aborted && dataUrl) el.setAttribute('src', dataUrl);
-      })
-    ),
-  ]);
+  await mediaPromise;
+  if (signal?.aborted) return { html: rawHtml, warnings: [] };
 
   const warnings: string[] = [];
   const seenSkipped = new Set<string>();
-  for (const entry of warningEntries) {
-    if (!entry || seenSkipped.has(entry.resolvedPath)) continue;
-    seenSkipped.add(entry.resolvedPath);
-    warnings.push(entry.message);
+  for (const ref of textRefs) {
+    const outcome = outcomes.get(ref.cacheKey);
+    if (!outcome || outcome.kind === 'unavailable') continue;
+    if (outcome.kind === 'loaded') {
+      ref.el.setAttribute(ref.attrName, outcome.dataUrl);
+      ref.el.removeAttribute('integrity');
+      continue;
+    }
+    ref.el.remove();
+    if (seenSkipped.has(ref.resolved)) continue;
+    seenSkipped.add(ref.resolved);
+    warnings.push(
+      outcome.kind === 'too-large'
+        ? previewResourceWarning(ref.rawRef, outcome.totalSize)
+        : previewBudgetWarning(ref.rawRef)
+    );
   }
 
   // Inject the link-intercept script at the end of <body>.

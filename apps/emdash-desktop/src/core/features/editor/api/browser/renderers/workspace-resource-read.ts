@@ -22,7 +22,7 @@ const IMAGE_TYPES = new Map([
 ]);
 
 export type WorkspaceTextResource =
-  | { kind: 'loaded'; content: string }
+  | { kind: 'loaded'; content: string; totalSize: number }
   | { kind: 'too-large'; totalSize: number }
   | { kind: 'unavailable' };
 
@@ -108,7 +108,7 @@ export function createWorkspaceResourceReader(
         if (result.data.truncated) {
           return { kind: 'too-large', totalSize: result.data.totalSize };
         }
-        return { kind: 'loaded', content: result.data.content };
+        return { kind: 'loaded', content: result.data.content, totalSize: result.data.totalSize };
       } catch {
         return { kind: 'unavailable' };
       }
