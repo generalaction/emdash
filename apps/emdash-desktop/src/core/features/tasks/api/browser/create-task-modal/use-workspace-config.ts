@@ -283,11 +283,7 @@ export function useWorkspaceConfig(opts: {
     // visibility, so the missing-remote block below surfaces by name instead
     // of silently creating the task unpublished; turning the switch off
     // then explicitly unblocks creation.
-    remotesKnown
-      ? pushRemote !== null || stalePushRemote !== null
-      : projectId
-        ? undefined
-        : false,
+    remotesKnown ? pushRemote !== null || stalePushRemote !== null : projectId ? undefined : false,
     initial?.branchSelection,
     createBranchAndWorktreeDefault
   );

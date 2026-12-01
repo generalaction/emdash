@@ -50,7 +50,34 @@ export type CreateSourceControlWireControllerOptions = Readonly<{
    * authenticate as the project's effective account on its host.
    */
   mintOperationCredentials: GitCredentialsService['mintOperationCredentials'];
+  /**
+   * The stored push-remote pin from a plain settings read (no repo facts, no
+   * placement context). When absent, push/publish keep main's behavior.
+   */
+  loadStoredPushRemote?: (projectId: string) => Promise<string | undefined>;
 }>;
+
+export type PushRemoteDecision =
+  | { kind: 'pass' }
+  | { kind: 'force'; remote: string }
+  | { kind: 'refuse'; remote: string };
+
+/**
+ * When a pin is stored, the main process chooses the push remote: a listed pin
+ * is forced; an unlisted pin is refused by name; when the list cannot be read
+ * the pinned name still goes to git, which fails by itself if it is gone. No
+ * pin never reaches any of this.
+ */
+export function decidePushRemote(
+  storedPin: string | undefined,
+  remoteNames: readonly string[] | null
+): PushRemoteDecision {
+  if (!storedPin) return { kind: 'pass' };
+  if (remoteNames === null) return { kind: 'force', remote: storedPin };
+  return remoteNames.includes(storedPin)
+    ? { kind: 'force', remote: storedPin }
+    : { kind: 'refuse', remote: storedPin };
+}
 
 export function createSourceControlWireController(
   options: CreateSourceControlWireControllerOptions
@@ -119,7 +146,7 @@ export function createSourceControlWireController(
           input,
           context,
           (git) => git.checkout.push,
-          { refuseStalePushRemote: true }
+          'push'
         )
       ),
       publish: job<typeof sourceControlContract.checkout.publish>((input, context) =>
@@ -129,7 +156,7 @@ export function createSourceControlWireController(
           input,
           context,
           (git) => git.checkout.publish,
-          { refuseStalePushRemote: true }
+          'publish'
         )
       ),
       pull: job<typeof sourceControlContract.checkout.pull>((input, context) =>
@@ -340,6 +367,48 @@ async function runRepositoryJob<
   );
 }
 
+/**
+ * The push destination decision for checkout.push/publish, made here rather
+ * than in the renderer. Reads the stored pin first (a plain settings read):
+ * no pin costs nothing beyond that. With a pin, reads the live remote list
+ * when the project is attached; when it cannot be read (or the project is
+ * not attached), the pinned name still goes to git, which fails by itself
+ * if it is gone.
+ */
+export async function pinnedPushRemotePatch<Rest extends object>(
+  options: Pick<CreateSourceControlWireControllerOptions, 'projects' | 'loadStoredPushRemote'>,
+  projectId: string,
+  guard: 'push' | 'publish',
+  rest: Rest
+): Promise<Result<Rest, { type: 'no_remote'; message: string }>> {
+  if (!options.loadStoredPushRemote) return ok(rest);
+  const pin = await options.loadStoredPushRemote(projectId).catch(() => undefined);
+  if (!pin) return ok(rest);
+  const attached = options.projects.requireAttached(projectId);
+  const remoteNames = attached.success
+    ? await attached.data.gitRepository.listRemoteNames().catch(() => null)
+    : null;
+  const decision = decidePushRemote(pin, remoteNames);
+  if (decision.kind === 'refuse') {
+    return err({
+      type: 'no_remote',
+      message: `Pinned push remote "${decision.remote}" no longer exists.`,
+    });
+  }
+  if (decision.kind === 'pass') return ok(rest);
+  return ok(
+    guard === 'publish'
+      ? { ...rest, remote: decision.remote }
+      : {
+          ...rest,
+          options: {
+            ...((rest as { options?: object }).options ?? {}),
+            remote: decision.remote,
+          },
+        }
+  );
+}
+
 async function runCheckoutJob<
   Def extends LiveJobEndpointDef,
   Input extends { workspaceId: string; credentialAccount?: ProviderAccountRef },
@@ -349,35 +418,25 @@ async function runCheckoutJob<
   input: Input,
   context: LiveJobContext<JobProgress<Def>>,
   handle: (git: HostRuntimesClient['git']) => LiveJobClientHandle<Def>,
-  guard?: { refuseStalePushRemote: boolean }
+  guard?: 'push' | 'publish'
 ): Promise<Result<JobResult<Def>, JobError<Def> | RuntimeResolveError>> {
   const { workspaceId, credentialAccount, ...rest } = input;
   return withIdentityRuntime(
     options.runtimes,
     options.workspaceIdentity.resolve(workspaceId),
     async (client, identity) => {
-      // The push destination decision belongs here, not in the renderer: a
-      // stored pin naming a deleted remote refuses whatever the renderer
-      // has (or has not) loaded. Unattached/unverifiable projects keep the
-      // previous behavior rather than gaining a new failure mode.
-      if (guard?.refuseStalePushRemote) {
-        const attached = options.projects.requireAttached(identity.projectId);
-        const stale = attached.success
-          ? await attached.data.gitRepository.getStalePushRemote().catch(() => null)
-          : null;
-        if (stale !== null) {
-          return err({
-            type: 'no_remote',
-            message: `Pinned push remote "${stale}" no longer exists.`,
-          } as JobError<Def>);
-        }
+      let jobInput = rest;
+      if (guard !== undefined) {
+        const patched = await pinnedPushRemotePatch(options, identity.projectId, guard, rest);
+        if (!patched.success) return err(patched.error as JobError<Def>);
+        jobInput = patched.data;
       }
       return withOperationCredentials(options, identity, credentialAccount, (credentials) =>
         runUpstreamJob(
           definition,
           handle(client.git),
           {
-            ...rest,
+            ...jobInput,
             checkout: hostPathFromNative(identity.path),
             credentials,
           } as JobInput<Def>,

@@ -45,6 +45,7 @@ import { createMcpWireController } from '@core/features/mcp/node/wire-controller
 import type { PreviewServerAccessOperations } from '@core/features/preview-servers/node/preview-server-access-service';
 import { createPreviewServersWireController } from '@core/features/preview-servers/node/wire-controller';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
+import { loadStoredGitSettings } from '@core/features/projects/api/node/settings/effective-settings';
 import type { ProjectSettingsService } from '@core/features/projects/api/node/settings/project-settings-service';
 import type { ProjectDeletionDependencies } from '@core/features/projects/node/operations/deleteProject';
 import { getProjectById } from '@core/features/projects/node/operations/getProjects';
@@ -269,12 +270,14 @@ export const desktopNodeControllers = {
     create: ({ telemetry }) => createTelemetryWireController(telemetry),
   },
   sourceControl: {
-    create: ({ gitCredentials, runtimes, workspaceIdentity, projects }) =>
+    create: ({ db, gitCredentials, runtimes, workspaceIdentity, projects }) =>
       createSourceControlWireController({
         runtimes,
         workspaceIdentity,
         projects,
         mintOperationCredentials: gitCredentials.mintOperationCredentials,
+        loadStoredPushRemote: async (projectId) =>
+          (await loadStoredGitSettings(db, projectId)).pushRemote,
       }),
   },
   mcp: {

@@ -175,8 +175,7 @@ beforeEach(() => {
   mocks.missingPushRemote = false;
   mocks.stalePushRemote = null;
   mocks.pushRemotePending = false;
-  mocks.hostDisabled = false,
-  mocks.canCreate = false;
+  ((mocks.hostDisabled = false), (mocks.canCreate = false));
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
   document.body.appendChild(host);

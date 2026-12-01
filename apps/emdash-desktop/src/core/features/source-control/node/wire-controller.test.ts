@@ -9,7 +9,11 @@ import {
   sourceControlGitRuntimeContract as gitContract,
   type SourceControlRuntimeResolveError as RuntimeResolveError,
 } from '../api/runtime-adapter';
-import { createSourceControlWireController } from './wire-controller';
+import {
+  createSourceControlWireController,
+  decidePushRemote,
+  pinnedPushRemotePatch,
+} from './wire-controller';
 
 const projectIdentity = {
   projectId: 'project-1',
@@ -251,6 +255,86 @@ describe('createSourceControlWireController', () => {
         mutationId: 'mutation-1',
       })
     ).resolves.toEqual(err(unavailable));
+  });
+});
+
+describe('pinned push remote decision', () => {
+  it('decides pass/force/refuse from the stored pin and live list', () => {
+    expect(decidePushRemote(undefined, ['origin'])).toEqual({ kind: 'pass' });
+    expect(decidePushRemote('fork', ['origin', 'fork'])).toEqual({
+      kind: 'force',
+      remote: 'fork',
+    });
+    expect(decidePushRemote('fork', ['origin'])).toEqual({ kind: 'refuse', remote: 'fork' });
+    expect(decidePushRemote('fork', null)).toEqual({ kind: 'force', remote: 'fork' });
+  });
+
+  function guardOptions(options: {
+    pin?: string;
+    remoteNames?: string[] | Error;
+    attached?: boolean;
+  }) {
+    const listRemoteNames = vi.fn(async () => {
+      if (options.remoteNames instanceof Error) throw options.remoteNames;
+      return options.remoteNames ?? [];
+    });
+    return {
+      listRemoteNames,
+      options: {
+        loadStoredPushRemote: vi.fn(async () => options.pin),
+        projects: {
+          requireAttached: vi.fn(() =>
+            options.attached === false
+              ? err({ type: 'attachment-unavailable' } as never)
+              : ok({ gitRepository: { listRemoteNames } } as never)
+          ),
+        },
+      },
+    };
+  }
+
+  it.each(['push', 'publish'] as const)('%s refuses a stale pin naming it', async (guard) => {
+    const h = guardOptions({ pin: 'fork', remoteNames: ['origin'] });
+    const rest = guard === 'publish' ? { remote: 'origin' } : { options: { remote: 'origin' } };
+    await expect(pinnedPushRemotePatch(h.options, 'project-1', guard, rest)).resolves.toEqual(
+      err({ type: 'no_remote', message: 'Pinned push remote "fork" no longer exists.' })
+    );
+  });
+
+  it.each(['push', 'publish'] as const)(
+    '%s forces a valid pin over the renderer-sent remote',
+    async (guard) => {
+      const h = guardOptions({ pin: 'fork', remoteNames: ['origin', 'fork'] });
+      const rest = guard === 'publish' ? { remote: 'origin' } : { options: { remote: 'origin' } };
+      await expect(pinnedPushRemotePatch(h.options, 'project-1', guard, rest)).resolves.toEqual(
+        ok(guard === 'publish' ? { remote: 'fork' } : { options: { remote: 'fork' } })
+      );
+    }
+  );
+
+  it('passes through untouched with no pin and never reads the remote list', async () => {
+    const h = guardOptions({ pin: undefined, remoteNames: ['origin'] });
+    const rest = { options: { remote: 'origin' } };
+    await expect(pinnedPushRemotePatch(h.options, 'project-1', 'push', rest)).resolves.toEqual(
+      ok(rest)
+    );
+    expect(h.listRemoteNames).not.toHaveBeenCalled();
+    expect(h.options.projects.requireAttached).not.toHaveBeenCalled();
+  });
+
+  it('forces the pinned name when the remote list cannot be read', async () => {
+    const h = guardOptions({ pin: 'fork', remoteNames: new Error('unavailable') });
+    await expect(
+      pinnedPushRemotePatch(h.options, 'project-1', 'push', { options: { remote: 'origin' } })
+    ).resolves.toEqual(ok({ options: { remote: 'fork' } }));
+  });
+
+  it('forces the pinned name when the project is not attached', async () => {
+    const h = guardOptions({ pin: 'fork', attached: false });
+    await expect(
+      pinnedPushRemotePatch(h.options, 'project-1', 'publish', { remote: 'origin' })
+    ).resolves.toEqual(ok({ remote: 'fork' }));
+    expect(h.listRemoteNames).not.toHaveBeenCalled();
   });
 });
 

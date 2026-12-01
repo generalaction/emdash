@@ -53,12 +53,14 @@ export const GitStatusSection = observer(function GitStatusSection() {
     isPulling,
     isPushing,
   } = useGitActions(projectId, taskId);
+  const remotesKnown =
+    repositoryStore !== undefined &&
+    repositoryStore !== null &&
+    repositoryStore.remotesObservation.kind !== 'unavailable';
   const shouldOfferAddRemote = shouldOfferAddRemoteButton(
     repositoryStore?.remotes.length ?? 0,
     repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind,
-    repositoryStore !== undefined && repositoryStore !== null
-      ? repositoryStore.remotesObservation.kind !== 'unavailable'
-      : false
+    remotesKnown
   );
 
   const handlePublishClick = () => {
@@ -175,7 +177,9 @@ export const GitStatusSection = observer(function GitStatusSection() {
                       <Button
                         variant="secondary"
                         size="xs"
-                        disabled={isPublishing || !headDisplay || headKind !== 'branch'}
+                        disabled={
+                          isPublishing || !headDisplay || headKind !== 'branch' || !remotesKnown
+                        }
                         aria-disabled={hostActionDisabled}
                         aria-description={hostActionReason ?? undefined}
                         onClick={handlePublishClick}
@@ -191,12 +195,14 @@ export const GitStatusSection = observer(function GitStatusSection() {
                   />
                   <Tooltip.Content>
                     {hostActionReason ??
-                      getPublishTooltipText({
-                        isPublishing,
-                        headDisplay,
-                        headKind,
-                        shouldOfferAddRemote,
-                      })}
+                      (!remotesKnown
+                        ? 'Checking remotes…'
+                        : getPublishTooltipText({
+                            isPublishing,
+                            headDisplay,
+                            headKind,
+                            shouldOfferAddRemote,
+                          }))}
                   </Tooltip.Content>
                 </Tooltip.Root>
               )
