@@ -128,7 +128,7 @@ The wire contract is versioned with a single [semver](https://semver.org) string
 [`packages/core/src/workspace-server/versions/index.ts`](../../packages/core/src/workspace-server/versions/index.ts):
 
 ```ts
-export const PROTOCOL_VERSION = '13.1.0';
+export const PROTOCOL_VERSION = '13.2.0';
 ```
 
 ### What each component means
@@ -270,13 +270,18 @@ if (session.agreedMinor >= 1) {
 The desktop forwards the read-only agent hook-status procedure to the selected host's
 `agent-config` runtime. Local and remote runtimes expose the same procedure from the same build.
 
-Protocol 13.1 adds optional provider environments to `agent-config`: `env` on hook status, auth
-refresh, login and the per-agent MCP list, `providerEnvs` on MCP save and both MCP removals, and
-the `refreshMcpServers` and `invalidateAuthStatus` procedures (a settings change only invalidates auth
-status; it never runs the agent CLI). Only the desktop main process fills them, from Settings; the
-renderer-facing `agents` and `mcp` contracts have no such fields. A 13.0 server ignores the
-optional fields, but the two procedures require 13.1: against a 13.0 server (development builds
-only; no release shipped 13.0) the Settings → MCP list fails to load.
+Minors in protocol 13, and what each introduced:
+
+- **13.1**: `git.repository.deletePrRef`.
+- **13.2**: optional provider environments on `agent-config` (`env` on hook status, auth refresh,
+  login and the per-agent MCP list; `providerEnvs` on MCP save and both MCP removals) and the
+  `refreshMcpServers` and `invalidateAuthStatus` procedures. A settings change only invalidates
+  auth status; it never runs the agent CLI. Only the desktop main process fills these fields, from
+  Settings; the renderer-facing `agents` and `mcp` contracts have no such fields.
+
+A 13.0 or 13.1 server ignores the optional environment fields and cannot serve the two 13.2
+procedures; against it the Settings → MCP list fails to load. No release has shipped protocol 13
+yet, so such servers are development builds.
 
 ## Key Files
 

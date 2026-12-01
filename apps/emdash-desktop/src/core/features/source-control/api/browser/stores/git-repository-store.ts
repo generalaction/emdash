@@ -435,6 +435,14 @@ export class GitRepositoryStore {
     });
   }
 
+  async deletePrRef(prNumber: number) {
+    const client = await getSourceControlClient();
+    return client.repository.deletePrRef({
+      ...repositorySelector(this.projectId),
+      prNumber,
+    });
+  }
+
   async addRemote(name: string, url: string) {
     const model = await this.requireModel();
     const invocation = await model.mutations.addRemote({ name, url });

@@ -107,7 +107,7 @@ export const startLoginCommandSchema = z.object({
 });
 
 export const providerCommandSchema = z.object({ providerId: z.string() });
-/** Provider env from the desktop main process (13.1): may hold credentials, never renderer input. */
+/** Provider env from the desktop main process (13.2): may hold credentials, never renderer input. */
 export const agentEnvSchema = z.record(z.string(), z.string());
 export const providerEnvsSchema = z.record(z.string(), agentEnvSchema);
 export const providerEnvCommandSchema = providerCommandSchema.extend({

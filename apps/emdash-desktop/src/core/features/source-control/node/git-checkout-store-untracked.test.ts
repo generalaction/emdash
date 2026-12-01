@@ -200,6 +200,7 @@ function createDesktopWire(
       }),
       listWorktrees: vi.fn(),
       getDefaultBranch: vi.fn(),
+      deletePrRef: vi.fn(),
       fetch: { run: vi.fn() },
     },
     checkout: {

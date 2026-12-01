@@ -106,6 +106,28 @@ export class PrStore {
         { equals: comparer.structural }
       )
     );
+    // Forget cached fallback-fetch markers when a PR changes state (e.g. closed then
+    // reopened) or is disassociated so a reopened PR refetches after hidden-ref cleanup.
+    this._scope.add(
+      reaction(
+        () => this.pullRequests.map((pr) => ({ url: pr.url, status: pr.status })),
+        (current, previous) => {
+          const prevStatus = new Map((previous ?? []).map((entry) => [entry.url, entry.status]));
+          for (const { url, status } of current) {
+            const before = prevStatus.get(url);
+            if (before !== undefined && before !== status) {
+              this._forgetFallbacksForUrl(url);
+            }
+          }
+          for (const { url } of previous ?? []) {
+            if (!current.some((entry) => entry.url === url)) {
+              this._forgetFallbacksForUrl(url);
+            }
+          }
+        },
+        { equals: comparer.structural }
+      )
+    );
   }
 
   bindDetails(interest: () => { visible: boolean; comments: boolean }): void {
@@ -416,6 +438,7 @@ export class PrStore {
 
     const prNumber = getPrNumber(pr);
     let fetched = await this.gitRepositoryStore.fetchRemote();
+    let fetchedHiddenRef = false;
     if (fetched.success && prNumber !== null && prNumber > 0) {
       // The forge's PR ref lives on the base remote for fork PRs too. Fetch it into a
       // ref nobody checks out: git refuses to fetch into a checked-out branch, and a
@@ -425,9 +448,17 @@ export class PrStore {
         refspec: `+${prHeadRef(prNumber, pr.provider)}:refs/emdash/pr/${prNumber}/head`,
         noTags: true,
       });
+      fetchedHiddenRef = fetched.success;
     }
 
     const retry = await tryRange();
+    if (fetchedHiddenRef && prNumber !== null && prNumber > 0) {
+      const currentPr = this.pullRequests.find((candidate) => candidate.url === pr.url);
+      if (!currentPr || currentPr.status === 'merged' || currentPr.status === 'closed') {
+        this._forgetFallbacksForUrl(pr.url);
+        void this.gitRepositoryStore.deletePrRef(prNumber).catch(() => {});
+      }
+    }
     if (retry) return retry;
     if (!fetched.success) {
       const kind = pr.provider === 'gitlab' ? 'merge request' : 'pull request';
@@ -442,6 +473,13 @@ export class PrStore {
     for (const oldest of this._prFilesFallbacks.keys()) {
       if (this._prFilesFallbacks.size <= MAX_FALLBACK_RECORDS) break;
       this._prFilesFallbacks.delete(oldest);
+    }
+  }
+
+  private _forgetFallbacksForUrl(url: string): void {
+    const prefix = `${url}\0`;
+    for (const key of this._prFilesFallbacks.keys()) {
+      if (key.startsWith(prefix)) this._prFilesFallbacks.delete(key);
     }
   }
 }

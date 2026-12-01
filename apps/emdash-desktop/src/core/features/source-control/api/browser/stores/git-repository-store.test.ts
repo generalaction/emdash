@@ -529,6 +529,13 @@ describe('GitRepositoryStore', () => {
       expect(store.remotes).toEqual([]);
       store.dispose();
     });
+
+    it('forwards deletePrRef through the repository procedure', async () => {
+      const store = await startStore();
+      const result = await store.deletePrRef(42);
+      expect(result).toEqual(ok(undefined));
+      store.dispose();
+    });
   });
   it('refreshes main registration, reloads routing, and forces PR sync in refreshPullRequests', async () => {
     const repositoryUrl = 'https://gitlab.example.com/acme/repo';
@@ -842,6 +849,7 @@ function createSourceControlWire() {
       model: repositoryProvider,
       listWorktrees: vi.fn(),
       getDefaultBranch: mocks.getDefaultBranch,
+      deletePrRef: vi.fn(async () => ok(undefined)),
       fetch: { run: mocks.fetchRun },
     },
     checkout: {
