@@ -32,6 +32,7 @@ import { LocationSelector } from './location-selector';
 import { extractRepoName, useCloneMode, useCreateRepositoryMode, usePickMode } from './modes';
 import { UntrustedRepositoryNotice } from './untrusted-repository-notice';
 import { useProjectName } from './use-project-name';
+import { useRemoteHostAvailability } from './use-remote-host-availability';
 
 export type Strategy = 'local' | 'ssh';
 
@@ -66,6 +67,15 @@ export const AddProjectModal = observer(function AddProjectModal({
   );
   const selectedConnectionId =
     strategy === 'ssh' ? (connectionId ?? availableConnectionIds[0]) : connectionId;
+  const selectedMachineName = selectedConnectionId
+    ? availableConnections.find((connection) => connection.id === selectedConnectionId)?.name
+    : undefined;
+  const remoteHostAvailability = useRemoteHostAvailability(
+    strategy === 'ssh' ? selectedConnectionId : undefined
+  );
+  const isRemoteHostReady = strategy !== 'ssh' || remoteHostAvailability.value?.kind === 'ready';
+  const remoteHostGeneration =
+    remoteHostAvailability.value?.kind === 'ready' ? remoteHostAvailability.value.generation : null;
 
   const { navigate } = useNavigate();
 
@@ -101,7 +111,12 @@ export const AddProjectModal = observer(function AddProjectModal({
   };
 
   const defaultRepositoriesRootQuery = useQuery({
-    queryKey: ['projectDefaultRepositoriesRoot', strategy, selectedConnectionId],
+    queryKey: [
+      'projectDefaultRepositoriesRoot',
+      strategy,
+      selectedConnectionId,
+      remoteHostGeneration,
+    ],
     queryFn: async () => {
       let host: ProjectHostParams = { type: 'local' };
       if (strategy === 'ssh') {
@@ -114,7 +129,7 @@ export const AddProjectModal = observer(function AddProjectModal({
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    enabled: strategy === 'local' || !!selectedConnectionId,
+    enabled: strategy === 'local' || (!!selectedConnectionId && isRemoteHostReady),
   });
   const defaultPath = defaultRepositoriesRootQuery.data ?? '';
 
@@ -171,9 +186,15 @@ export const AddProjectModal = observer(function AddProjectModal({
   const shouldCheckPickPathStatus =
     mode === 'pick' &&
     pickState.path.trim().length > 0 &&
-    (strategy === 'local' || !!selectedConnectionId);
+    (strategy === 'local' || (!!selectedConnectionId && isRemoteHostReady));
   const pickPathStatusQuery = useQuery({
-    queryKey: ['projectPathStatus', strategy, selectedConnectionId, pickState.path],
+    queryKey: [
+      'projectPathStatus',
+      strategy,
+      selectedConnectionId,
+      remoteHostGeneration,
+      pickState.path,
+    ],
     queryFn: async () =>
       strategy === 'ssh'
         ? (await getProjectsWireClient()).inspectProjectPath({
@@ -319,6 +340,16 @@ export const AddProjectModal = observer(function AddProjectModal({
     }
   };
 
+  const openSelectedMachineSettings = () => {
+    modal.dismiss();
+    navigate(
+      settingsViewDef({
+        tab: 'connections',
+        ...(selectedConnectionId ? { detail: [selectedConnectionId] } : {}),
+      })
+    );
+  };
+
   return (
     <ModalLayout
       header={
@@ -364,6 +395,16 @@ export const AddProjectModal = observer(function AddProjectModal({
               onSelectMachine={(nextConnectionId) => {
                 setStrategy('ssh');
                 setConnectionId(nextConnectionId);
+                if (getMachinesStore().stateFor(nextConnectionId) === 'disconnected') {
+                  void getMachinesStore()
+                    .connect(nextConnectionId)
+                    .catch((error) => {
+                      log.error('Failed to connect selected machine', {
+                        connectionId: nextConnectionId,
+                        error,
+                      });
+                    });
+                }
               }}
               onManageMachines={() => {
                 modal.dismiss();
@@ -398,8 +439,10 @@ export const AddProjectModal = observer(function AddProjectModal({
             <PickExistingPanel
               strategy={strategy}
               connectionId={selectedConnectionId}
+              machineName={selectedMachineName}
               state={pickState}
               getProjectsClient={getProjectsClient}
+              onOpenMachineSettings={openSelectedMachineSettings}
               inspectionError={pickPathInspectionError?.message}
               untrustedRepositoryNotice={renderUntrustedRepositoryNotice()}
               showInitializeGitPrompt={requiresGitInitialization}
@@ -409,8 +452,10 @@ export const AddProjectModal = observer(function AddProjectModal({
             <CreateRepositoryPanel
               strategy={strategy}
               connectionId={selectedConnectionId}
+              machineName={selectedMachineName}
               state={createRepositoryState}
               getProjectsClient={getProjectsClient}
+              onOpenMachineSettings={openSelectedMachineSettings}
               accounts={repositoryAccountSelect.accounts}
               selectedAccount={repositoryAccountSelect.selectedAccount}
               defaultAccount={defaultRepositoryAccountSelect.selectedAccount}
@@ -434,8 +479,10 @@ export const AddProjectModal = observer(function AddProjectModal({
             <ClonePanel
               strategy={strategy}
               connectionId={selectedConnectionId}
+              machineName={selectedMachineName}
               state={cloneState}
               getProjectsClient={getProjectsClient}
+              onOpenMachineSettings={openSelectedMachineSettings}
               ensureDefaultRoot={
                 defaultRepositoriesRootQuery.data !== undefined &&
                 cloneState.path === defaultRepositoriesRootQuery.data

@@ -15,16 +15,20 @@ import { type ProjectDirectoryPickerClient } from './project-directory-picker';
 export function PickExistingPanel({
   strategy,
   connectionId,
+  machineName,
   state,
   getProjectsClient,
+  onOpenMachineSettings,
   inspectionError,
   untrustedRepositoryNotice,
   showInitializeGitPrompt,
 }: {
   strategy: Strategy;
   connectionId?: string;
+  machineName?: string;
   state: PickModeState;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
+  onOpenMachineSettings?: () => void;
   inspectionError?: string;
   /** Replaces the inspection error when Git refused the repository for its ownership. */
   untrustedRepositoryNotice?: ReactNode;
@@ -37,9 +41,11 @@ export function PickExistingPanel({
         <DirectoryField
           strategy={strategy}
           connectionId={connectionId}
+          machineName={machineName}
           path={state.path}
           onPathChange={state.handlePathChange}
           getProjectsClient={getProjectsClient}
+          onOpenMachineSettings={onOpenMachineSettings}
           title="Select a local project"
           message="Select a project directory to open"
         />
@@ -79,8 +85,10 @@ export function PickExistingPanel({
 export function CreateRepositoryPanel({
   strategy,
   connectionId,
+  machineName,
   state,
   getProjectsClient,
+  onOpenMachineSettings,
   accounts,
   selectedAccount,
   defaultAccount,
@@ -92,8 +100,10 @@ export function CreateRepositoryPanel({
 }: {
   strategy: Strategy;
   connectionId?: string;
+  machineName?: string;
   state: CreateRepositoryModeState;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
+  onOpenMachineSettings?: () => void;
   accounts: ProviderAccountSummary[];
   selectedAccount: ProviderAccountSummary | null;
   defaultAccount: ProviderAccountSummary | null;
@@ -199,9 +209,11 @@ export function CreateRepositoryPanel({
           <DirectoryField
             strategy={strategy}
             connectionId={connectionId}
+            machineName={machineName}
             path={state.path}
             onPathChange={state.setPath}
             getProjectsClient={getProjectsClient}
+            onOpenMachineSettings={onOpenMachineSettings}
             ensureDefaultRoot={ensureDefaultRoot}
             title="Select a local project"
             message="Select a project directory to open"
@@ -238,14 +250,18 @@ export function CreateRepositoryPanel({
 export function ClonePanel({
   strategy,
   connectionId,
+  machineName,
   state,
   getProjectsClient,
+  onOpenMachineSettings,
   ensureDefaultRoot,
 }: {
   strategy: Strategy;
   connectionId?: string;
+  machineName?: string;
   state: CloneModeState;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
+  onOpenMachineSettings?: () => void;
   ensureDefaultRoot: boolean;
 }) {
   const repositoryUrlId = useId();
@@ -272,9 +288,11 @@ export function ClonePanel({
           <DirectoryField
             strategy={strategy}
             connectionId={connectionId}
+            machineName={machineName}
             path={state.path}
             onPathChange={state.setPath}
             getProjectsClient={getProjectsClient}
+            onOpenMachineSettings={onOpenMachineSettings}
             ensureDefaultRoot={ensureDefaultRoot}
             title="Select a local project"
             message="Select a project directory to open"
