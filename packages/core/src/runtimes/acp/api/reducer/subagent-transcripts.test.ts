@@ -318,6 +318,131 @@ describe('SubagentTranscripts', () => {
         10000
       )
     ).not.toThrow();
+    subagents.push('child', tool('late-descendant', 'tool-0'), 10001);
+    expect(parser.activeTurn?.items).toEqual([
+      expect.objectContaining({ kind: 'message', text: 'active-turn' }),
+    ]);
+  });
+
+  it('ignores a late tool update even after its id ages out of the trim index', () => {
+    const subagents = new SubagentTranscripts('conv', () => {});
+    subagents.push('child', task('child', 'root', 'first'));
+    for (let i = 0; i <= SUBAGENT_TOOL_LIMIT; i++) {
+      subagents.push('child', tool(`tool-${i}`, null));
+    }
+    for (let i = 0; i <= SUBAGENT_TURN_LIMIT; i++) {
+      subagents.push('child', task('child', 'root', `turn-${i}`));
+    }
+    const parser = subagents.get('child')!;
+    const active = parser.activeTurn;
+    subagents.push('child', {
+      kind: 'tool_update',
+      toolCallId: 'tool-0',
+      parentToolCallId: null,
+      status: 'completed',
+    });
+    expect(parser.activeTurn).toBe(active);
+
+    subagents.push('child', {
+      kind: 'tool_update',
+      toolCallId: 'new-tool',
+      parentToolCallId: null,
+      status: 'completed',
+    });
+    expect(parser.activeTurn).toBe(active);
+    subagents.push('child', tool('new-tool', null));
+    expect(parser.activeTurn?.items).toContainEqual(
+      expect.objectContaining({ toolCallId: 'new-tool', status: 'done' })
+    );
+  });
+
+  it('protects a reported-running child with no active turn', () => {
+    const subagents = new SubagentTranscripts('conv', () => {});
+    subagents.settle({ kind: 'subagent_session', sessionId: 'streaming', state: 'running' }, 1);
+    subagents.push('streaming', { kind: 'title', title: 'Starting' }, 2);
+    for (let i = 0; i < SUBAGENT_CHILD_LIMIT; i++) {
+      subagents.push(`settled-${i}`, task(`settled-${i}`, 'root', 'work'), 3);
+      subagents.settle({ kind: 'subagent_session', sessionId: `settled-${i}`, state: 'idle' }, 4);
+    }
+    expect(subagents.get('streaming')?.title).toBe('Starting');
+    expect(subagents.sessionIds()).toHaveLength(SUBAGENT_CHILD_LIMIT);
+  });
+
+  it('does not resurrect an evicted transcript until a new run is announced', () => {
+    const changed = vi.fn();
+    const subagents = new SubagentTranscripts('conv', changed);
+    for (let i = 0; i <= SUBAGENT_CHILD_LIMIT; i++) {
+      subagents.push(`child-${i}`, task(`child-${i}`, 'root', 'work'), 1);
+      subagents.settle({ kind: 'subagent_session', sessionId: `child-${i}`, state: 'idle' }, 2);
+    }
+    expect(changed.mock.calls.filter(([id]) => id === 'child-0')).toHaveLength(3);
+    subagents.settle({ kind: 'subagent_session', sessionId: 'child-0', state: 'idle' }, 3);
+    subagents.push('child-0', { kind: 'title', title: 'Late' }, 4);
+    expect(subagents.get('child-0')).toBeUndefined();
+    expect(subagents.get('child-1')).toBeDefined();
+
+    subagents.settle({ kind: 'subagent_session', sessionId: 'child-0', state: 'running' }, 5);
+    subagents.push('child-0', task('child-0', 'root', 'new run'), 6);
+    expect(subagents.get('child-0')?.activeTurn).not.toBeNull();
+  });
+
+  it('does not move a settled transcript to the back on a duplicate idle report', () => {
+    const subagents = new SubagentTranscripts('conv', () => {});
+    for (let i = 0; i < SUBAGENT_CHILD_LIMIT; i++) {
+      subagents.push(`child-${i}`, task(`child-${i}`, 'root', 'work'), 1);
+      subagents.settle({ kind: 'subagent_session', sessionId: `child-${i}`, state: 'idle' }, 2);
+    }
+    subagents.settle({ kind: 'subagent_session', sessionId: 'child-0', state: 'idle' }, 3);
+    subagents.push('extra', task('extra', 'root', 'work'), 4);
+    expect(subagents.get('child-0')).toBeUndefined();
+    expect(subagents.get('child-1')).toBeDefined();
+  });
+
+  it('keeps a live nested run counted when its original turn is trimmed and prunes settled agent state', () => {
+    const parent = new AcpTranscriptParser({ conversationId: 'conv' });
+    const subagents = new SubagentTranscripts('conv', () => {});
+    for (let i = 0; i <= SUBAGENT_TURN_LIMIT; i++) {
+      subagents.push('child', task('child', 'root', `turn-${i}`), i * 4);
+      subagents.push('child', announce(`settled-${i}`, { state: 'idle' }), i * 4 + 1);
+      if (i === 0) subagents.push('child', announce('live', { state: 'running' }), 2);
+      subagents.settle({ kind: 'subagent_session', sessionId: 'child', state: 'idle' }, i * 4 + 3);
+    }
+    expect(subagents.row(parent, 'settled-0')).toBeNull();
+    expect(subagents.get('child')?.agents.some(({ agentId }) => agentId === 'settled-0')).toBe(
+      false
+    );
+    const lookup = vi.spyOn(subagents.get('child')!, 'subagentRow');
+    expect(subagents.runningNestedCount()).toBe(1);
+    expect(lookup).not.toHaveBeenCalled();
+
+    subagents.push('child', announce('live', { state: 'idle' }), 1000);
+    expect(subagents.runningNestedCount()).toBe(0);
+    expect(subagents.row(parent, 'live')).toBeNull();
+
+    subagents.push('child', { kind: 'subagent_update', agentId: 'settled-0', status: 'pending' });
+    expect(subagents.get('child')?.agents.some(({ agentId }) => agentId === 'settled-0')).toBe(
+      false
+    );
+  });
+
+  it('releases an agent when its launch tool settles after its turn was pruned', () => {
+    const subagents = new SubagentTranscripts('conv', () => {});
+    const launch = {
+      kind: 'subagent',
+      toolCallId: 'launch',
+      parentToolCallId: null,
+      agentId: 'tool-agent',
+      status: 'in_progress',
+      title: 'Delegate',
+    } as const;
+    subagents.push('child', launch);
+    for (let i = 0; i <= SUBAGENT_TURN_LIMIT; i++) {
+      subagents.push('child', task('child', 'root', `turn-${i}`));
+    }
+    const parser = subagents.get('child')!;
+    expect(parser.agents).toMatchObject([{ agentId: 'tool-agent', status: 'running' }]);
+    subagents.push('child', { ...launch, status: 'completed', operation: 'update' });
+    expect(parser.agents).toEqual([]);
   });
 
   it('caps tracked tool call ids per child', () => {

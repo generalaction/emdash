@@ -822,6 +822,190 @@ describe('SessionRouter', () => {
         expect(target.onChildSessionUpdate.mock.calls[0]?.[1]).toBe('run-1');
       });
 
+      it('keeps idle ancestors routable while a nested descendant is running', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+        const announce = (parent: string, child: string, state: 'idle' | 'running') =>
+          router.onSessionUpdate(connection, announcement(parent, child, { state }), event(child));
+
+        announce('parent', 'child', 'running');
+        announce('child', 'grandchild', 'running');
+        announce('grandchild', 'leaf', 'running');
+        announce('parent', 'child', 'idle');
+        announce('child', 'grandchild', 'idle');
+        for (let i = 0; i < CHILD_SESSION_LIMIT - 2; i++) {
+          announce('parent', `filler-${i}`, 'idle');
+        }
+
+        announce('grandchild', 'leaf', 'idle');
+        expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+        router.onSessionUpdate(connection, notification('filler-0', 'chunk'), event('late'));
+        expect(target.onChildSessionUpdate.mock.calls.map(([, id]) => id)).not.toContain(
+          'filler-0'
+        );
+      });
+
+      it.each(['new task', 'foreground chunk'] as const)(
+        'protects a child after a %s arrives before its running announcement',
+        (activity) => {
+          const target = targetSpy();
+          const router = new SessionRouter(target, noopLogger);
+          const connection = context(1);
+          router.register(owner, 'parent', 'conversation-a');
+          router.onSessionUpdate(
+            connection,
+            announcement('parent', 'child', { state: 'idle' }),
+            event('idle')
+          );
+          for (let i = 1; i < CHILD_SESSION_LIMIT; i++) {
+            router.onSessionUpdate(
+              connection,
+              announcement('parent', `filler-${i}`, { state: 'idle' }),
+              event('filler')
+            );
+          }
+          if (activity === 'new task') {
+            router.onSessionUpdate(
+              connection,
+              message('child', 'new-task', 'parent'),
+              event('task')
+            );
+          } else {
+            router.onSessionUpdate(connection, notification('child', 'agent_message_chunk'), {
+              kind: 'message',
+              role: 'assistant',
+              messageId: 'resume',
+              text: 'Working again',
+            });
+          }
+          router.onSessionUpdate(connection, announcement('parent', 'extra'), event('extra'));
+
+          target.onChildSessionUpdate.mockClear();
+          router.onSessionUpdate(connection, notification('child', 'chunk'), event('live'));
+          expect(target.onChildSessionUpdate).toHaveBeenCalledOnce();
+        }
+      );
+
+      it('keeps a route when a child asks permission before its running announcement', async () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child', { state: 'idle' }),
+          event('idle')
+        );
+        for (let i = 1; i < CHILD_SESSION_LIMIT; i++) {
+          router.onSessionUpdate(
+            connection,
+            announcement('parent', `filler-${i}`, { state: 'idle' }),
+            event('filler')
+          );
+        }
+        target.onPermissionRequest.mockResolvedValue({ outcome: { outcome: 'cancelled' } });
+        await router.onPermissionRequest(connection, permission('child'));
+        router.onSessionUpdate(connection, announcement('parent', 'extra'), event('extra'));
+
+        router.onSessionUpdate(connection, notification('child', 'chunk'), event('live'));
+        expect(target.onChildSessionUpdate).toHaveBeenCalledOnce();
+      });
+
+      it('drops duplicate idle announcements for an evicted child without displacing another route', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+
+        for (let i = 0; i <= CHILD_SESSION_LIMIT; i++) {
+          router.onSessionUpdate(
+            connection,
+            announcement('parent', `child-${i}`, { state: 'idle' }),
+            event('idle')
+          );
+        }
+        router.onSessionUpdate(
+          connection,
+          announcement('parent', 'child-0', { state: 'idle' }),
+          event('duplicate')
+        );
+        router.onSessionUpdate(connection, notification('child-0', 'chunk'), event('late'));
+        router.onSessionUpdate(connection, notification('child-1', 'chunk'), event('retained'));
+
+        expect(target.onChildSessionUpdate.mock.calls.map(([, id]) => id)).toEqual(['child-1']);
+      });
+
+      it('keeps a retired child protected after an unrelated replay of the same conversation', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+        const idle = (i: number) =>
+          router.onSessionUpdate(
+            connection,
+            announcement('parent', `child-${i}`, { state: 'idle' }),
+            event('idle')
+          );
+        for (let i = 0; i <= CHILD_SESSION_LIMIT; i++) idle(i);
+        router.beginLoad(owner, 'parent', 'conversation-a')();
+        idle(0);
+        router.onSessionUpdate(connection, notification('child-0', 'chunk'), event('late'));
+        expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
+
+        const endLoad = router.beginLoad(owner, 'parent', 'conversation-a');
+        idle(0);
+        router.onSessionUpdate(connection, notification('child-0', 'chunk'), event('replayed'));
+        endLoad();
+        expect(target.onChildSessionUpdate).toHaveBeenCalledOnce();
+      });
+
+      it('does not link a resumed route to a launch result reported after eviction', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        router.register(owner, 'parent', 'conversation-a');
+        for (let i = 0; i <= CHILD_SESSION_LIMIT; i++) {
+          router.onSessionUpdate(
+            connection,
+            announcement('parent', `child-${i}`, { state: 'idle' }),
+            event('idle')
+          );
+        }
+        router.onSessionUpdate(
+          connection,
+          notification('parent', 'tool_call_update'),
+          agentCall('old-launch', null, 'child-0')
+        );
+        expect(router.requestStop(owner, 'conversation-a')).toEqual([]);
+        router.onSessionUpdate(connection, announcement('parent', 'child-0'), event('new-run'));
+        expect(target.onChildStopDue).not.toHaveBeenCalled();
+      });
+
+      it('trims metadata-only child routes when their replay ends', () => {
+        const target = targetSpy();
+        const router = new SessionRouter(target, noopLogger);
+        const connection = context(1);
+        const endLoad = router.beginLoad(owner, 'parent', 'conversation-a');
+        for (let i = 0; i <= CHILD_SESSION_LIMIT; i++) {
+          router.onSessionUpdate(
+            connection,
+            {
+              sessionId: 'parent',
+              update: { sessionUpdate: 'subagent_update', sessionId: `child-${i}` },
+            },
+            event('replay')
+          );
+        }
+        endLoad();
+
+        expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+        router.onSessionUpdate(connection, notification('child-0', 'chunk'), event('evicted'));
+        router.onSessionUpdate(connection, notification('child-1', 'chunk'), event('retained'));
+        expect(target.onChildSessionUpdate.mock.calls.map(([, id]) => id)).toEqual(['child-1']);
+      });
+
       it('counts nested children toward their conversation cap without affecting other conversations', () => {
         const target = targetSpy();
         const router = new SessionRouter(target, noopLogger);

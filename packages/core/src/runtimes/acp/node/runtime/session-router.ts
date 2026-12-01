@@ -64,8 +64,12 @@ export interface ChildStopClaim {
 interface ChildSessionRoute {
   readonly parentSessionId: string;
   readonly conversationId: string;
-  /** False once the parent reported the child `idle`; a later `running` sets it again. */
+  /** Whether the child is working, including a resume reported on its own session. */
   active: boolean;
+  /** The child requested work before the parent's running state arrived. */
+  activityBeforeState: boolean;
+  /** A replay announced this child without ever reporting its state. */
+  replayUnstated: boolean;
   /** The current run ended (`idle`); the next activity without a new link is a new run. */
   runEnded: boolean;
   /**
@@ -95,6 +99,7 @@ interface ConversationCalls {
   stopMark: number;
   /** Child session id → the call (`callKey`) whose launch result named it. Bounded. */
   readonly launchByChild: Map<string, string>;
+  childCount: number;
 }
 
 /** A tool call by the session that made it: ids are only unique per session. */
@@ -109,7 +114,7 @@ export const CHILD_SESSION_LIMIT = 256;
 const CALL_NUMBER_LIMIT = 4096;
 /** Launch results remembered per conversation for children not announced yet. */
 const LAUNCH_RESULT_LIMIT = 256;
-/** Child ids of torn-down conversations remembered; the oldest entry is dropped beyond this. */
+/** Retired child ids remembered across conversation teardown and cap eviction. */
 const RETIRED_CHILD_LIMIT = 1024;
 
 type Resolved =
@@ -121,18 +126,20 @@ export class SessionRouter implements InboundRouter {
   private readonly childRoutes = new Map<string, Map<string, ChildSessionRoute>>();
   private readonly calls = new Map<string, Map<string, ConversationCalls>>();
   /**
-   * Child ids whose conversation was torn down, with the owner and conversation they had.
-   * Their agent may still send on them: until the same conversation announces the id again
-   * (on any process owner, which reclaims it), its traffic is dropped, and no other
-   * conversation may adopt it as a root or bind it as a child. Bounded: beyond
-   * RETIRED_CHILD_LIMIT the oldest entry is forgotten, and that id becomes unknown again.
+   * Child ids removed by teardown or eviction, with the owner and conversation they had.
+   * The same conversation can reclaim them by replaying history or reporting a new run.
+   * While retired, an id cannot be adopted as a root or bound to another conversation.
+   * Beyond RETIRED_CHILD_LIMIT the oldest entry is forgotten.
    */
   private readonly retiredChildren = new Map<
     string,
-    { processOwner: string; conversationId: string }
+    { processOwner: string; conversationId: string; capEvicted: boolean; replayToken?: symbol }
   >();
   private nextClaimToken = 1;
-  private readonly loadingConversationByOwner = new Map<string, string>();
+  private readonly loadingConversationByOwner = new Map<
+    string,
+    { conversationId: string; token: symbol }
+  >();
 
   constructor(
     private readonly target: SessionRouteTarget,
@@ -158,7 +165,7 @@ export class SessionRouter implements InboundRouter {
       return;
     }
     const conversationId = resolved.conversationId;
-    this.bindAnnouncedChild(processOwner, params, conversationId, connection);
+    if (!this.bindAnnouncedChild(processOwner, params, conversationId, connection)) return;
     this.recordCall(processOwner, conversationId, params.sessionId, connection, event);
     this.target.onSessionUpdate(conversationId, connection, params, event);
   }
@@ -181,6 +188,7 @@ export class SessionRouter implements InboundRouter {
         });
         return Promise.resolve(CANCELLED_PERMISSION);
       }
+      resolved.route.activityBeforeState = true;
       return this.target.onPermissionRequest(resolved.route.conversationId, connection, params);
     }
     return this.target.onPermissionRequest(resolved.conversationId, connection, params);
@@ -195,9 +203,11 @@ export class SessionRouter implements InboundRouter {
     if (!resolved) {
       throw new Error(`SessionManager: no conversation for ACP sessionId ${params.sessionId}`);
     }
-    const conversationId =
-      resolved.kind === 'child' ? resolved.route.conversationId : resolved.conversationId;
-    return this.target.onCreateTerminal(conversationId, connection, params);
+    if (resolved.kind === 'child') {
+      resolved.route.activityBeforeState = true;
+      return this.target.onCreateTerminal(resolved.route.conversationId, connection, params);
+    }
+    return this.target.onCreateTerminal(resolved.conversationId, connection, params);
   }
 
   /**
@@ -256,13 +266,23 @@ export class SessionRouter implements InboundRouter {
     if (!this.register(processOwner, acpSessionId, conversationId)) {
       throw new Error(`SessionManager: ACP session ${acpSessionId} belongs to a subagent`);
     }
-    this.loadingConversationByOwner.set(processOwner, conversationId);
+    const load = { conversationId, token: Symbol() };
+    this.loadingConversationByOwner.set(processOwner, load);
     let ended = false;
     return () => {
       if (ended) return;
       ended = true;
-      if (this.loadingConversationByOwner.get(processOwner) === conversationId) {
+      if (this.loadingConversationByOwner.get(processOwner) === load) {
         this.loadingConversationByOwner.delete(processOwner);
+        for (const route of this.childRoutes.get(processOwner)?.values() ?? []) {
+          if (route.conversationId !== conversationId || !route.replayUnstated) continue;
+          route.replayUnstated = false;
+          route.active = false;
+          route.activityBeforeState = false;
+          route.runEnded = true;
+          route.claim = null;
+        }
+        this.evictSettledChildren(processOwner, conversationId);
       }
     };
   }
@@ -311,7 +331,9 @@ export class SessionRouter implements InboundRouter {
   }
 
   isLoadingConversation(conversationId: string): boolean {
-    return [...this.loadingConversationByOwner.values()].includes(conversationId);
+    return [...this.loadingConversationByOwner.values()].some(
+      (load) => load.conversationId === conversationId
+    );
   }
 
   invalidate(processOwner: string): void {
@@ -339,7 +361,7 @@ export class SessionRouter implements InboundRouter {
     const conversationId = this.routes.get(processOwner)?.get(sessionId);
     if (conversationId) return { kind: 'root', conversationId };
     if (!options.adoptWhileLoading || this.retiredChildren.has(sessionId)) return null;
-    const loading = this.loadingConversationByOwner.get(processOwner);
+    const loading = this.loadingConversationByOwner.get(processOwner)?.conversationId;
     if (!loading || !this.register(processOwner, sessionId, loading)) return null;
     return { kind: 'root', conversationId: loading };
   }
@@ -353,6 +375,15 @@ export class SessionRouter implements InboundRouter {
   ): void {
     const { route, childSessionId } = resolved;
     const update = params.update;
+    const replaying =
+      this.loadingConversationByOwner.get(processOwner)?.conversationId === route.conversationId;
+    if (
+      !route.active &&
+      !replaying &&
+      (event.kind === 'message' || event.kind === 'thinking' || event.kind === 'tool_call')
+    ) {
+      route.activityBeforeState = true;
+    }
     // The parent's message to the child starts a run; its id is the call that did it.
     if (
       update.sessionUpdate === 'session_message' &&
@@ -360,10 +391,14 @@ export class SessionRouter implements InboundRouter {
       update.messageId
     ) {
       const call = callKey(route.parentSessionId, update.messageId);
-      this.linkRun(processOwner, childSessionId, route, call, connection);
+      if (route.runCallId !== call && (route.active || !replaying)) {
+        // A new task is evidence of a resume even if its running announcement arrives later.
+        route.active = true;
+        this.linkRun(processOwner, childSessionId, route, call, connection);
+      }
     }
     // A child announces its own children on its session, and its calls may launch them.
-    this.bindAnnouncedChild(processOwner, params, route.conversationId, connection);
+    if (!this.bindAnnouncedChild(processOwner, params, route.conversationId, connection)) return;
     this.recordCall(processOwner, route.conversationId, childSessionId, connection, event);
     this.target.onChildSessionUpdate(
       route.conversationId,
@@ -372,6 +407,13 @@ export class SessionRouter implements InboundRouter {
       params,
       event
     );
+  }
+
+  private markChildActive(route: ChildSessionRoute): void {
+    if (route.runEnded) route.runCallId = null;
+    route.active = true;
+    route.activityBeforeState = false;
+    route.runEnded = false;
   }
 
   /**
@@ -389,7 +431,7 @@ export class SessionRouter implements InboundRouter {
   ): void {
     if (route.runCallId === callId) return;
     route.runCallId = callId;
-    route.runEnded = false;
+    if (route.active) route.runEnded = false;
     if (route.claim) {
       const run = this.calls.get(processOwner)?.get(route.conversationId)?.numbers.get(callId);
       if (run === undefined || run <= route.claim.mark) return;
@@ -425,9 +467,20 @@ export class SessionRouter implements InboundRouter {
     return { childSessionId, token };
   }
 
-  private retire(childSessionId: string, processOwner: string, conversationId: string): void {
+  private retire(
+    childSessionId: string,
+    processOwner: string,
+    conversationId: string,
+    capEvicted = false
+  ): void {
     this.retiredChildren.delete(childSessionId);
-    this.retiredChildren.set(childSessionId, { processOwner, conversationId });
+    const load = this.loadingConversationByOwner.get(processOwner);
+    this.retiredChildren.set(childSessionId, {
+      processOwner,
+      conversationId,
+      capEvicted,
+      ...(load?.conversationId === conversationId ? { replayToken: load.token } : {}),
+    });
     if (this.retiredChildren.size > RETIRED_CHILD_LIMIT) {
       const oldest = this.retiredChildren.keys().next().value;
       if (oldest !== undefined) this.retiredChildren.delete(oldest);
@@ -439,40 +492,41 @@ export class SessionRouter implements InboundRouter {
     params: SessionNotification,
     conversationId: string,
     connection: AcpConnectionContext
-  ): void {
+  ): boolean {
     const update = params.update;
-    if (update.sessionUpdate !== 'subagent_update') return;
+    if (update.sessionUpdate !== 'subagent_update') return true;
     const childSessionId = update.sessionId;
-    if (!childSessionId || childSessionId === params.sessionId) return;
+    if (!childSessionId || childSessionId === params.sessionId) return true;
 
     // A metadata-only announcement carries no state and leaves the activity as it was.
     const state = update.state?.state;
+    const running = state === 'running' || state === 'requires_action';
     const existing = this.childRoutes.get(processOwner)?.get(childSessionId);
     if (
       existing?.parentSessionId === params.sessionId &&
       existing.conversationId === conversationId
     ) {
+      if (state !== undefined) existing.replayUnstated = false;
       if (state === 'idle') {
+        const newlySettled = !existing.runEnded || existing.activityBeforeState;
         existing.active = false;
+        existing.activityBeforeState = false;
         existing.runEnded = true;
         existing.claim = null;
-        // Move to the back so eviction drops the oldest settled children first.
-        const byChild = this.childRoutes.get(processOwner)!;
-        byChild.delete(childSessionId);
-        byChild.set(childSessionId, existing);
-        this.evictSettledChildren(processOwner, conversationId);
-      } else if (state === 'running' || state === 'requires_action') {
+        if (newlySettled) {
+          // Move to the back so eviction drops the oldest settled children first.
+          const byChild = this.childRoutes.get(processOwner)!;
+          byChild.delete(childSessionId);
+          byChild.set(childSessionId, existing);
+          this.evictSettledChildren(processOwner, conversationId);
+        }
+      } else if (running) {
         // `unknown` is no activity: agents report it for children that already went idle.
         const resumed = !existing.active;
-        if (resumed && existing.runEnded) {
-          // Activity after `idle` with no new link yet: a new run whose call is not known.
-          existing.runCallId = null;
-          existing.runEnded = false;
-        }
-        existing.active = true;
+        this.markChildActive(existing);
         if (resumed) this.cancelIfCovered(processOwner, childSessionId, existing, connection);
       }
-      return;
+      return true;
     }
     const retired = this.retiredChildren.get(childSessionId);
     if (
@@ -484,9 +538,15 @@ export class SessionRouter implements InboundRouter {
         'SessionManager: rejected child session announcement for a known sessionId',
         { processOwner, parentSessionId: params.sessionId, childSessionId }
       );
-      return;
+      return true;
     }
-    // The same conversation announces its own child again (a replay, a resume): reclaim it.
+    const load = this.loadingConversationByOwner.get(processOwner);
+    const replaying = load?.conversationId === conversationId;
+    // A fresh replay can reintroduce this conversation's history. Trailing idle or metadata
+    // reports from the current activation cannot reclaim a route evicted by the cap.
+    if (retired?.capEvicted && !running && (!replaying || load.token === retired.replayToken)) {
+      return false;
+    }
     if (retired) this.retiredChildren.delete(childSessionId);
     let byChild = this.childRoutes.get(processOwner);
     if (!byChild) {
@@ -497,47 +557,48 @@ export class SessionRouter implements InboundRouter {
       parentSessionId: params.sessionId,
       conversationId,
       // An announcement without a state is a child starting work; `unknown` confirms none.
-      active: state === undefined || state === 'running' || state === 'requires_action',
+      active: state === undefined || running,
+      activityBeforeState: false,
+      replayUnstated: state === undefined && replaying,
       runEnded: state === 'idle',
       claim: null,
       runCallId: null,
     };
     byChild.set(childSessionId, route);
+    const calls = this.conversationCalls(processOwner, conversationId);
+    calls.childCount += 1;
     // The launch result that names this child may have come first.
-    const launchCall = this.calls
-      .get(processOwner)
-      ?.get(conversationId)
-      ?.launchByChild.get(childSessionId);
+    const launchCall = calls.launchByChild.get(childSessionId);
+    calls.launchByChild.delete(childSessionId);
     if (launchCall) this.linkRun(processOwner, childSessionId, route, launchCall, connection);
-    this.evictSettledChildren(processOwner, conversationId, childSessionId);
+    this.evictSettledChildren(processOwner, conversationId);
+    return true;
   }
 
-  private evictSettledChildren(
-    processOwner: string,
-    conversationId: string,
-    keepSessionId?: string
-  ): void {
+  private evictSettledChildren(processOwner: string, conversationId: string): void {
     const byChild = this.childRoutes.get(processOwner);
-    if (!byChild) return;
-    let count = 0;
-    for (const route of byChild.values()) {
-      if (route.conversationId === conversationId) count += 1;
-    }
-    if (count <= CHILD_SESSION_LIMIT) return;
-    const launchByChild = this.calls.get(processOwner)?.get(conversationId)?.launchByChild;
-    for (const [childSessionId, route] of byChild) {
-      if (count <= CHILD_SESSION_LIMIT) break;
-      if (
-        route.conversationId !== conversationId ||
-        childSessionId === keepSessionId ||
-        route.active
-      ) {
-        continue;
+    const calls = this.calls.get(processOwner)?.get(conversationId);
+    if (!byChild || !calls || calls.childCount <= CHILD_SESSION_LIMIT) return;
+    const protectedIds = new Set<string>();
+    for (const [id, route] of byChild) {
+      if (route.conversationId !== conversationId) continue;
+      if (!route.active && !route.activityBeforeState) continue;
+      // An idle ancestor must still be able to report the end of a descendant's run.
+      let childId = id;
+      let child: ChildSessionRoute | undefined = route;
+      while (child?.conversationId === conversationId && !protectedIds.has(childId)) {
+        protectedIds.add(childId);
+        childId = child.parentSessionId;
+        child = byChild.get(childId);
       }
+    }
+    for (const [childSessionId, route] of byChild) {
+      if (calls.childCount <= CHILD_SESSION_LIMIT) break;
+      if (route.conversationId !== conversationId || protectedIds.has(childSessionId)) continue;
       byChild.delete(childSessionId);
-      launchByChild?.delete(childSessionId);
-      this.retire(childSessionId, processOwner, conversationId);
-      count -= 1;
+      calls.launchByChild.delete(childSessionId);
+      this.retire(childSessionId, processOwner, conversationId, true);
+      calls.childCount -= 1;
     }
   }
 
@@ -564,14 +625,28 @@ export class SessionRouter implements InboundRouter {
       }
     }
     if (event.kind !== 'subagent' || !event.agentId) return;
+    const route = this.childRoutes.get(processOwner)?.get(event.agentId);
+    if (route) {
+      if (route.conversationId === conversationId && route.runCallId === null) {
+        this.linkRun(processOwner, event.agentId, route, call, connection);
+      }
+      return;
+    }
+    const retired = this.retiredChildren.get(event.agentId);
+    const replay = this.loadingConversationByOwner.get(processOwner);
+    if (
+      retired &&
+      (retired.conversationId !== conversationId ||
+        (retired.capEvicted &&
+          (replay?.conversationId !== conversationId || replay.token === retired.replayToken)))
+    ) {
+      return;
+    }
     calls.launchByChild.set(event.agentId, call);
     if (calls.launchByChild.size > LAUNCH_RESULT_LIMIT) {
       const oldest = calls.launchByChild.keys().next().value;
       if (oldest !== undefined) calls.launchByChild.delete(oldest);
     }
-    const route = this.childRoutes.get(processOwner)?.get(event.agentId);
-    if (route?.conversationId !== conversationId || route.runCallId !== null) return;
-    this.linkRun(processOwner, event.agentId, route, call, connection);
   }
 
   private conversationCalls(processOwner: string, conversationId: string): ConversationCalls {
@@ -582,7 +657,13 @@ export class SessionRouter implements InboundRouter {
     }
     let calls = byConversation.get(conversationId);
     if (!calls) {
-      calls = { numbers: new Map(), next: 0, stopMark: -1, launchByChild: new Map() };
+      calls = {
+        numbers: new Map(),
+        next: 0,
+        stopMark: -1,
+        launchByChild: new Map(),
+        childCount: 0,
+      };
       byConversation.set(conversationId, calls);
     }
     return calls;
