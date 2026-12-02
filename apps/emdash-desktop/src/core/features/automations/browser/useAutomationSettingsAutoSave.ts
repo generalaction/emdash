@@ -89,16 +89,22 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
   // interceptable at the setter level because they go through useWorkspaceConfig
   // internals. Serialize the resolved config to a stable primitive key and auto-save
   // whenever it changes, mirroring the provider effect above.
+  // Arm only after the project settings load: until then the generated branch
+  // name uses the app prefix, and the switch to the project prefix is not an edit.
   const resolvedConfigKey = JSON.stringify(workspaceConfig.resolvedConfig);
-  const isFirstWorkspaceRender = useRef(true);
+  const branchPrefixPending = workspaceConfig.branchNameState.branchPrefixPending;
+  const armedWorkspaceKey = useRef<string | null>(null);
   useEffect(() => {
-    if (isFirstWorkspaceRender.current) {
-      isFirstWorkspaceRender.current = false;
+    if (branchPrefixPending) return;
+    if (armedWorkspaceKey.current === null) {
+      armedWorkspaceKey.current = resolvedConfigKey;
       return;
     }
+    if (armedWorkspaceKey.current === resolvedConfigKey) return;
+    armedWorkspaceKey.current = resolvedConfigKey;
     if (editable && canSave) savePatch();
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [resolvedConfigKey]);
+  }, [resolvedConfigKey, branchPrefixPending]);
 
   function handlePromptBlur() {
     if (editable && canSave) savePatch();
