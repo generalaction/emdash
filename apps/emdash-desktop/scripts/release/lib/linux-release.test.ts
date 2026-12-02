@@ -73,6 +73,61 @@ describe('selectLinuxNativeModules', () => {
     expect(selection.duplicates).toEqual([]);
   });
 
+  describe('better-sqlite3', () => {
+    const root = '/payload/resources/app.asar.unpacked/node_modules/better-sqlite3';
+    const others = [
+      '/payload/resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node',
+      '/payload/resources/app.asar.unpacked/node_modules/@parcel/watcher-linux-arm64-glibc/watcher.node',
+    ];
+    // better-sqlite3 13 ships these prebuilds; only linux-<arch> loads on a glibc system.
+    const prebuilds = [
+      'darwin-arm64',
+      'darwin-x64',
+      'linux-arm64',
+      'linux-x64',
+      'linuxmusl-arm64',
+      'linuxmusl-x64',
+      'win32-arm64',
+      'win32-x64',
+    ].map((target) => `${root}/prebuilds/${target}.node`);
+
+    it('selects the Node-API prebuild for the architecture when nothing was compiled', () => {
+      const selection = selectLinuxNativeModules([...prebuilds, ...others], 'arm64');
+
+      expect(selection.selected[0]).toBe(`${root}/prebuilds/linux-arm64.node`);
+      expect(selection.missing).toEqual([]);
+      expect(selection.duplicates).toEqual([]);
+    });
+
+    it('selects a compiled binary over the prebuild, as the module loader does', () => {
+      const compiled = `${root}/build/Release/better_sqlite3.node`;
+      const debug = `${root}/build/Debug/better_sqlite3.node`;
+
+      expect(
+        selectLinuxNativeModules([...prebuilds, compiled, ...others], 'arm64').selected[0]
+      ).toBe(compiled);
+      expect(
+        selectLinuxNativeModules([...prebuilds, compiled, debug, ...others], 'arm64').selected[0]
+      ).toBe(debug);
+    });
+
+    it('reports the module missing when only foreign or musl prebuilds are present', () => {
+      const foreign = prebuilds.filter((file) => !file.endsWith('/linux-arm64.node'));
+      const selection = selectLinuxNativeModules([...foreign, ...others], 'arm64');
+
+      expect(selection.missing).toEqual([
+        {
+          moduleName: 'better-sqlite3',
+          pathSuffixes: [
+            'node_modules/better-sqlite3/build/Debug/better_sqlite3.node',
+            'node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+            'node_modules/better-sqlite3/prebuilds/linux-arm64.node',
+          ],
+        },
+      ]);
+    });
+  });
+
   it('reports missing and duplicate active modules', () => {
     const duplicate = common[0].replace('/payload/', '/other-payload/');
     const selection = selectLinuxNativeModules([...common, duplicate], 'arm64');
