@@ -144,4 +144,26 @@ describe('DesktopProjectSettingsAuthority', () => {
 
     expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({});
   });
+
+  it('normalizes the branch prefix override when it is written', async () => {
+    const row: StoredProjectSettings = {
+      baseProjectSettingsJson: '{}',
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: null,
+    };
+    const authority = new DesktopProjectSettingsAuthority({
+      get: vi.fn(async () => row),
+      insertIfMissing: vi.fn(),
+      mutate: vi.fn(async (_projectId, patch) => {
+        Object.assign(row, patch(row));
+        return row;
+      }),
+    });
+
+    await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: ' /team/ ' } } });
+    expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({ branchPrefix: 'team' });
+
+    await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: '//' } } });
+    expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({ branchPrefix: '' });
+  });
 });
