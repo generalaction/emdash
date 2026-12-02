@@ -4,7 +4,7 @@
  * The splash lifts when the last-active view can render — mementos and
  * navigation restored, the session/onboarding queries answered, and the one
  * Project that view needs hydrated from desktop state — or, once the backend
- * has answered, when the gate stops making progress for a short while. Host
+ * has answered, a short while after the last condition settled. Host
  * readiness and attachment continue independently behind the gate.
  */
 
@@ -22,8 +22,8 @@ export const SPLASH_GATE_TIMEOUT_MS = 3000;
  * a client-side wire timeout, so until the backend answers the splash stays up:
  * a failed backend replaces the window with recovery, and a hung one trips the
  * boot watchdog's escape hatch on it. After the answer, the deadline runs from
- * the latest progress (the answer or a condition settling), so a slow renderer
- * that is still advancing keeps the splash, and a stalled condition does not.
+ * the last condition that settled, and only once one has: an answer alone
+ * starts no clock, so a slow renderer keeps the splash until it progresses.
  */
 export function raceSplashGate(
   conditions: readonly Promise<unknown>[],
@@ -33,9 +33,10 @@ export function raceSplashGate(
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let answered = false;
+    let anySettled = false;
     let settled = false;
     const restartDeadline = () => {
-      if (!answered || settled) return;
+      if (!answered || !anySettled || settled) return;
       clearTimeout(timer);
       timer = setTimeout(() => resolve('timeout'), timeoutMs);
     };
@@ -43,7 +44,11 @@ export function raceSplashGate(
       answered = true;
       restartDeadline();
     });
-    for (const condition of conditions) void condition.then(restartDeadline, restartDeadline);
+    const conditionSettled = () => {
+      anySettled = true;
+      restartDeadline();
+    };
+    for (const condition of conditions) void condition.then(conditionSettled, conditionSettled);
     void Promise.all([backendAnswered, Promise.allSettled(conditions)]).then(() => {
       settled = true;
       clearTimeout(timer);

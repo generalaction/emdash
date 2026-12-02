@@ -172,14 +172,40 @@ describe('raceSplashGate', () => {
       expect(gate.value).toBe('timeout');
     });
 
-    it('still bounds every condition stalling once the backend has answered other traffic', async () => {
+    it('keeps the splash up when the backend answered but no condition ever settles (stall)', async () => {
+      // For example the mementos worker stops answering: every condition waits on it.
       const backend = deferred();
       const gate = track(raceSplashGate([never(), never(), never()], 3000, backend.promise));
 
       await vi.advanceTimersByTimeAsync(20_000);
       backend.resolve();
-      await vi.advanceTimersByTimeAsync(3000);
-      expect(gate.value).toBe('timeout');
+      // Past the 60 s at which the boot watchdog would show "taking longer than expected".
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect(gate.value).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not lift between a cheap first answer and a slow first condition', async () => {
+      // Measured at 0.5 core (f4-cpu50-r1): first frame at 46.3 s, projects-loaded 3.8 s later.
+      const backend = deferred();
+      const gate = track(
+        raceSplashGate(
+          [
+            settlesAt(50_100, 'resolve'),
+            settlesAt(50_200, 'resolve'),
+            settlesAt(52_000, 'resolve'),
+          ],
+          3000,
+          backend.promise
+        )
+      );
+
+      await vi.advanceTimersByTimeAsync(46_300);
+      backend.resolve();
+      await vi.advanceTimersByTimeAsync(5699);
+      expect(gate.value).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(gate.value).toBe('ready');
     });
 
     it('keeps the splash while a starved renderer is still progressing after the answer', async () => {
