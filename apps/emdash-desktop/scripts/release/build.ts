@@ -12,7 +12,7 @@ import {
   mergeUpdateManifests,
   resolvePublishChannels,
 } from './lib/artifacts.ts';
-import { createReleaseBuildConfig } from './lib/build-config.ts';
+import { createReleaseBuildConfig, withReleaseArchConfig } from './lib/build-config.ts';
 import { GITHUB_OWNER, GITHUB_REPO, requireEnv } from './lib/config.ts';
 import { exec } from './lib/exec.ts';
 import { verifyLanguageServerAssets } from './lib/language-servers.ts';
@@ -151,10 +151,10 @@ try {
     if (!archEnum) fail(`Unknown arch: ${arch}`);
 
     const buildTargets = ebPlatform.createTarget(targetList, archEnum);
-    const config = createReleaseBuildConfig(
-      baseConfig,
-      electronVersion,
-      isCanary ? overrideVersion : undefined
+    const config = withReleaseArchConfig(
+      createReleaseBuildConfig(baseConfig, electronVersion, isCanary ? overrideVersion : undefined),
+      platform,
+      arch
     );
     const packagedApps: PackagedLanguageServerApp[] = [];
 

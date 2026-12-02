@@ -5,7 +5,30 @@ import {
   objdumpMatchesArch,
   parseLinuxTargets,
   selectLinuxNativeModules,
+  unversionedLibraries,
 } from './linux-release.ts';
+
+describe('unversionedLibraries', () => {
+  it('flags the unversioned zlib name the legacy arm64 AppImage runtime links', () => {
+    // NEEDED entries of electron-builder's legacy arm64 AppImage runtime (#3518).
+    expect(
+      unversionedLibraries([
+        'libdl.so.2',
+        'libpthread.so.0',
+        'libz.so',
+        'libc.so.6',
+        'ld-linux-aarch64.so.1',
+      ])
+    ).toEqual(['libz.so']);
+  });
+
+  it('accepts versioned names and binaries that link nothing', () => {
+    expect(
+      unversionedLibraries(['libdl.so.2', 'libpthread.so.0', 'libz.so.1', 'libc.so.6'])
+    ).toEqual([]);
+    expect(unversionedLibraries([])).toEqual([]);
+  });
+});
 
 describe('linuxArtifactName', () => {
   it('uses each package format architecture convention', () => {

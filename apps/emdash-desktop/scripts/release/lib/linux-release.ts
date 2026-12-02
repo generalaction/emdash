@@ -89,6 +89,15 @@ export function objdumpMatchesArch(output: string, arch: LinuxArch): boolean {
 }
 
 /**
+ * Returns linked library names without a SONAME version, such as `libz.so`. Distributions ship the
+ * unversioned name only in `-dev` packages, so a binary that needs one fails to start on a normal
+ * desktop install.
+ */
+export function unversionedLibraries(needed: readonly string[]): string[] {
+  return needed.filter((library) => !/\.so\.\d/.test(library));
+}
+
+/**
  * Selects the native binary each module loads on Linux at runtime. Some dependencies ship dormant
  * Darwin, Windows and musl prebuilds in the package; validating those against the Linux
  * architecture would reject an otherwise correct release.

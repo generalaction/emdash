@@ -22,6 +22,7 @@ import {
   objdumpMatchesArch,
   parseLinuxTargets,
   selectLinuxNativeModules,
+  unversionedLibraries,
 } from './lib/linux-release.ts';
 import type { LinuxArch, LinuxTarget } from './lib/linux-release.ts';
 import { fail, info, warn } from './lib/log.ts';
@@ -84,6 +85,22 @@ function verifyBinaryArch(file: string, arch: LinuxArch): void {
   const output = command('objdump', ['-f', file]);
   if (!objdumpMatchesArch(output, arch)) {
     fail(`Expected ${file} to be ${objdumpArch(arch)}, but objdump reported:\n${output}`);
+  }
+}
+
+/**
+ * The AppImage runtime starts before its payload is mounted, so it can only use system libraries.
+ * Starting it on the build host proves nothing: the host has `-dev` packages installed, which
+ * provide unversioned names such as `libz.so` (#3518). Check the linked names instead.
+ */
+function verifyAppImageRuntimeLibraries(file: string): void {
+  const needed = parseNeededLibraries(command('objdump', ['-p', file]));
+  const unversioned = unversionedLibraries(needed);
+  if (unversioned.length > 0) {
+    fail(
+      `${file} runtime links unversioned libraries that only -dev packages provide: ` +
+        unversioned.join(', ')
+    );
   }
 }
 
@@ -312,7 +329,10 @@ try {
     const artifact = path.join(RELEASE_DIR, linuxArtifactName(prefix, archInput, target));
     if (!existsSync(artifact)) fail(`Expected Linux release artifact is missing: ${artifact}`);
     verifyPackageMetadata(artifact, target, archInput);
-    if (target === 'AppImage') verifyBinaryArch(artifact, archInput);
+    if (target === 'AppImage') {
+      verifyBinaryArch(artifact, archInput);
+      verifyAppImageRuntimeLibraries(artifact);
+    }
 
     const destination = path.join(verificationDir, target.toLowerCase());
     const payload = extractPackage(artifact, target, destination);
