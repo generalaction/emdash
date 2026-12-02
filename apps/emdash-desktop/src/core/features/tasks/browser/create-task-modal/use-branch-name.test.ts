@@ -31,9 +31,10 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
 const { useBranchName } = await import('./use-branch-name');
 
 let latest: BranchNameState | undefined;
+let unused = false;
 
 function Probe() {
-  latest = useBranchName({ taskName: 'Fix login', projectId: 'project-1' });
+  latest = useBranchName({ taskName: 'Fix login', projectId: 'project-1', unused });
   return null;
 }
 
@@ -43,6 +44,7 @@ describe('useBranchName project prefix', () => {
 
   beforeEach(() => {
     latest = undefined;
+    unused = false;
     settingsMock.durable = null;
     settingsMock.error = undefined;
     settingsMock.loading = false;
@@ -85,6 +87,15 @@ describe('useBranchName project prefix', () => {
     expect(names[0]).toBe('');
     expect(names[1].startsWith('proj/')).toBe(true);
     expect(names.some((name) => name.startsWith('app/'))).toBe(false);
+  });
+
+  it('does not wait for the project prefix when the caller does not use the name', async () => {
+    unused = true;
+    settingsMock.loading = true;
+    await render();
+
+    expect(latest?.branchPrefixPending).toBe(false);
+    expect(latest?.branchName.startsWith('app/')).toBe(true);
   });
 
   it('falls back to the app prefix when the project settings fail to load', async () => {

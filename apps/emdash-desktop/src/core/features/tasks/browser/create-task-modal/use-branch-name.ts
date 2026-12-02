@@ -24,8 +24,10 @@ export function useBranchName(opts: {
   linkedIssue?: LinkedIssue | null;
   projectId?: string;
   resetKey?: unknown;
+  /** The caller never uses the generated name, so it need not wait for the project prefix. */
+  unused?: boolean;
 }): BranchNameState {
-  const { taskName, linkedIssue, projectId, resetKey } = opts;
+  const { taskName, linkedIssue, projectId, resetKey, unused = false } = opts;
 
   const { value: project } = useAppSettingsKey('project');
   const projectSettings = projectId ? getProjectSettingsStore(projectId) : undefined;
@@ -36,6 +38,7 @@ export function useBranchName(opts: {
   // A retry after a failed load keeps the old error until it ends, so a load in
   // flight counts as loading even when an error is set.
   const projectSettingsLoading =
+    !unused &&
     !!projectSettings &&
     !projectDurable &&
     (projectSettings.pageData.loading || !projectSettings.pageData.error);

@@ -300,6 +300,7 @@ export function useWorkspaceConfig(opts: {
     linkedIssue,
     projectId,
     resetKey,
+    unused: branchNameUnused,
   });
 
   const branchPrefixPending = !branchNameUnused && branchNameState.branchPrefixPending;
