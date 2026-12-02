@@ -29,9 +29,12 @@ describe('validateWorktreePath', () => {
         success: false,
         error: {
           code: 'unsafe-worktree-path',
-          message: expect.stringContaining(
-            'Set a different worktree root for this project or host, then delete this failed task and create a new one.'
-          ),
+          message:
+            `Refusing to mutate ${targetPath}: new worktrees must not contain or be inside the ` +
+            'repository at /repo. Change the Worktree root to a directory outside the repository, ' +
+            "either for this project (the project's settings) or as the host default " +
+            '(Settings → System for this computer, Settings → Machines for a remote machine), ' +
+            'then delete this failed task and create a new one.',
         },
       });
     }
