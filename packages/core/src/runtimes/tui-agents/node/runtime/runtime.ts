@@ -78,6 +78,7 @@ interface QueuedLaunch {
 const RESPAWN_DELAY_MS = 500;
 const MAX_UNEXPECTED_RESPAWNS = 1;
 const BUSY_OUTPUT_WINDOW_MS = 60_000;
+const PROMPT_SPILL_CLEANUP_TIMEOUT_MS = 5_000;
 
 type TuiAgentSession = {
   conversationId: string;
@@ -441,8 +442,7 @@ export class TuiAgentsRuntime {
     const config = this.configs.get(conversationId);
     if (config) this.configs.set(conversationId, { ...config, intent: 'stopped' });
     this.unexpectedRespawns.delete(conversationId);
-    // A later launch waits for this kill, so it can never reach the restarted tmux session.
-    this.trackStopTeardown(conversationId, this.killTmuxForConfig(config));
+    const killing = this.killTmuxForConfig(config);
     this.registry.dispose(conversationId);
     const active = this.sessions.get(conversationId);
     if (active) active.pty = null;
@@ -450,12 +450,19 @@ export class TuiAgentsRuntime {
     this.agentStates.resetToIdle(conversationId);
     // Release what this session owns before awaiting anything: a start queued behind the
     // stop may claim the key as soon as this yields.
-    const releasing = this.gitCredentialChannels.release(conversationId);
-    const cleaning = this.cleanupPromptSpill(conversationId);
+    const cleanup = Promise.all([
+      this.gitCredentialChannels.release(conversationId),
+      this.cleanupPromptSpill(conversationId),
+    ]);
+    // A later launch waits for this teardown, so the tmux kill and cleanup cannot reach it.
+    this.trackStopTeardown(
+      conversationId,
+      Promise.allSettled([killing, cleanup]).then(() => undefined)
+    );
     // Suspend-but-retain: scrollback, config tombstone, and list entry survive;
     // the stopped config keeps the key sweep-inert (snapshot returns null).
     this.lifecycle.end(conversationId, 'user');
-    await Promise.all([releasing, cleaning]);
+    await cleanup;
     return ok(undefined);
   }
 
@@ -875,12 +882,36 @@ export class TuiAgentsRuntime {
   }
 
   private async removePromptSpill(conversationId: string, spill: PromptSpillResult): Promise<void> {
+    const cleanup = Promise.resolve().then(() => spill.cleanup());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        resolve();
+      }, PROMPT_SPILL_CLEANUP_TIMEOUT_MS);
+    });
     try {
-      await spill.cleanup();
+      await Promise.race([cleanup, timeout]);
     } catch (error) {
       this.deps.logger.warn('Failed to remove TUI prompt file', {
         conversationId,
         error: String(error),
+      });
+      return;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (timedOut) {
+      this.deps.logger.warn('Timed out removing TUI prompt file', {
+        conversationId,
+        timeoutMs: PROMPT_SPILL_CLEANUP_TIMEOUT_MS,
+      });
+      void cleanup.catch((error) => {
+        this.deps.logger.warn('Failed to remove TUI prompt file', {
+          conversationId,
+          error: String(error),
+        });
       });
     }
   }

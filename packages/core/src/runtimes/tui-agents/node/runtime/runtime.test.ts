@@ -1532,6 +1532,94 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
     expect(runtime['generations'].get('conversation-1')).not.toBe(first);
     await runtime.dispose();
   });
+
+  it('bounds hung prompt-file removal during deleteSession and still releases the credential channel', async () => {
+    vi.useFakeTimers();
+    const releaseChannel = vi.fn(async () => undefined);
+    const { runtime } = createRuntime({
+      spillPrompt: async (prompt) => ({
+        prompt,
+        spilled: true,
+        cleanup: () => new Promise<void>(() => undefined),
+      }),
+      releaseGitCredentialChannel: releaseChannel,
+    });
+    const warn = vi.spyOn(runtime['deps'].logger, 'warn');
+    try {
+      await runtime.startSession(
+        startInput({
+          initialPrompt: 'hello',
+          gitCredentials: {
+            mode: 'effective-account',
+            channel: { port: 12345, nonce: 'chan-1' },
+            hosts: ['github.com'],
+          },
+        })
+      );
+
+      let deleted = false;
+      const deleting = runtime.deleteSession('conversation-1').then((res) => {
+        deleted = true;
+        return res;
+      });
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(deleted).toBe(false);
+      expect(releaseChannel).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(deleting).resolves.toEqual(ok(undefined));
+      expect(releaseChannel).toHaveBeenCalledWith('chan-1');
+      expect(
+        warn.mock.calls.filter(([message]) =>
+          String(message).includes('Timed out removing TUI prompt file')
+        )
+      ).toHaveLength(1);
+    } finally {
+      await runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('tracks bounded prompt-file cleanup in stopSession teardown so a restart waits for it', async () => {
+    vi.useFakeTimers();
+    const { runtime, spawner } = createRuntime({
+      spillPrompt: async (prompt) => ({
+        prompt,
+        spilled: true,
+        cleanup: () => new Promise<void>(() => undefined),
+      }),
+    });
+    try {
+      await runtime.startSession(startInput({ initialPrompt: 'hello' }));
+
+      let stopped = false;
+      const stopping = runtime.stopSession('conversation-1').then((res) => {
+        stopped = true;
+        return res;
+      });
+      let restarted = false;
+      const restarting = runtime
+        .startSession(startInput({ initialPrompt: undefined }))
+        .then((res) => {
+          restarted = true;
+          return res;
+        });
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(stopped).toBe(false);
+      expect(restarted).toBe(false);
+      expect(spawner.processes).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(stopping).resolves.toEqual(ok(undefined));
+      await expect(restarting).resolves.toEqual(ok({ outcome: 'started' }));
+      expect(spawner.processes).toHaveLength(2);
+    } finally {
+      await runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
 });
 
 /** Reflects over the runtime's per-key maps so the shared leak check can see them. */
