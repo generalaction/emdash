@@ -86,7 +86,7 @@ export class SessionMaterializer {
     }
 
     const connection = acquired.value;
-    const mcpServers = await this.resolveSessionMcpServers(input.providerId, connection);
+    const mcpServers = await this.resolveSessionMcpServers(input, connection);
     const mcpServerSummary = summarizeAcpMcpServers(mcpServers);
     const processOwner = routeOwnerId(connection.key, connection.generation);
     let record: SessionRecord | null = null;
@@ -387,9 +387,12 @@ export class SessionMaterializer {
     } while (entry.desiredRevision !== revision);
   }
 
-  private async resolveSessionMcpServers(providerId: string, connection: AcpConnectionEntry) {
+  private async resolveSessionMcpServers(
+    { providerId, env }: AcpStartInput,
+    connection: AcpConnectionEntry
+  ) {
     try {
-      const result = await this.deps.agentHost.readMcpServers(providerId);
+      const result = await this.deps.agentHost.readMcpServers(providerId, env);
       if (!result.success) {
         this.deps.logger.warn('SessionMaterializer: failed to read MCP servers for session', {
           providerId,

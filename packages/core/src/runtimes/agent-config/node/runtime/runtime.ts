@@ -1,10 +1,9 @@
-import type { Result } from '@emdash/shared';
+import { err, ok, type Result } from '@emdash/shared';
 import type { LiveLogSource } from '@emdash/wire/live';
 import type { McpServer } from '#primitives/mcp/api';
 import type { CatalogSkill } from '#primitives/skills/api';
 import type {
   AgentConfigAuthError,
-  AgentConfigMcpError,
   AgentConfigSkillsError,
   HooksStatus,
 } from '#runtimes/agent-config/api';
@@ -19,11 +18,11 @@ import {
   type AgentConfigMcpLiveHost,
   type AgentConfigSkillsLiveHost,
 } from '#runtimes/agent-config/node/state/live-models';
-import type { AgentAuthStatus } from '#services/agent-plugins/api/plugins';
+import type { AgentEnv } from '#services/agent-plugins/api/plugins';
 import { AgentHookInstaller } from '#services/agent-plugins/node';
 import { AgentAuthManager, type LoginDimensions } from './auth';
 import { AgentInstallManager } from './install';
-import { AgentMcpConfigManager } from './mcp';
+import { AgentMcpConfigManager, type ProviderEnvs } from './mcp';
 import { AgentSkillsManager } from './skills';
 import type { AgentConfigRuntimeDeps } from './types';
 
@@ -71,22 +70,24 @@ export class AgentConfigRuntime {
     return this.skillsHost;
   }
 
-  async hooksStatus(providerId: string): Promise<HooksStatus> {
-    const status = await this.hooks.hooksStatus(providerId);
+  async hooksStatus(providerId: string, env?: AgentEnv): Promise<HooksStatus> {
+    const status = await this.hooks.hooksStatus(providerId, env);
     if (!status) throw new Error(`Provider '${providerId}' does not support hooks`);
     return status;
   }
 
-  refreshAuthStatus(providerId: string): Promise<Result<AgentAuthStatus, AgentConfigAuthError>> {
-    return this.auth.refreshAuthStatus(providerId);
+  refreshAuthStatus(providerId: string, env?: AgentEnv) {
+    return this.auth.refreshAuthStatus(providerId, env);
   }
 
-  startLogin(
-    providerId: string,
-    methodId: string,
-    dimensions?: LoginDimensions
-  ): Promise<Result<void, AgentConfigAuthError>> {
-    return this.auth.startLogin(providerId, methodId, dimensions);
+  invalidateAuthStatus(providerId: string): Result<void, AgentConfigAuthError> {
+    if (!this.deps.agentHost.get(providerId)) return err({ type: 'unknown-provider', providerId });
+    this.auth.invalidateStatus(providerId);
+    return ok();
+  }
+
+  startLogin(providerId: string, methodId: string, dimensions?: LoginDimensions, env?: AgentEnv) {
+    return this.auth.startLogin(providerId, methodId, dimensions, env);
   }
 
   cancelLogin(providerId: string): Promise<Result<void, AgentConfigAuthError>> {
@@ -109,20 +110,20 @@ export class AgentConfigRuntime {
     return this.auth.loginOutput(providerId);
   }
 
-  saveMcpServer(server: McpServer): Promise<Result<void, AgentConfigMcpError>> {
-    return this.mcp.saveServer(server);
+  saveMcpServer(server: McpServer, providerEnvs?: ProviderEnvs) {
+    return this.mcp.saveServer(server, providerEnvs);
   }
 
-  removeMcpServer(name: string): Promise<Result<void, AgentConfigMcpError>> {
-    return this.mcp.removeServer(name);
+  removeMcpServer(name: string, providerEnvs?: ProviderEnvs) {
+    return this.mcp.removeServer(name, providerEnvs);
   }
 
-  removeMcpForAgent(providerId: string, name: string): Promise<Result<void, AgentConfigMcpError>> {
-    return this.mcp.removeServerForAgent(providerId, name);
+  removeMcpForAgent(id: string, name: string, providerEnvs?: ProviderEnvs, expectedRoot?: string) {
+    return this.mcp.removeServerForAgent(id, name, providerEnvs, expectedRoot);
   }
 
-  listMcpForAgent(providerId: string): Promise<Result<McpServer[], AgentConfigMcpError>> {
-    return this.mcp.listForAgent(providerId);
+  listMcpForAgent(providerId: string, env?: AgentEnv) {
+    return this.mcp.listForAgent(providerId, env);
   }
 
   installSkill(input: {

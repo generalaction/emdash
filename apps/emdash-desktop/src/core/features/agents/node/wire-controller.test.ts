@@ -1,5 +1,6 @@
 import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { err, ok } from '@emdash/shared';
+import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import { createLiveJobReplicaCache, LiveJobCancelledError } from '@emdash/wire/live';
 import { encodeTopic, type LiveSource } from '@emdash/wire/rpc';
@@ -13,6 +14,7 @@ const legacyOperations = vi.hoisted(() => ({
 }));
 
 const remoteHost = hostRef('remote', 'ssh-1');
+const noSettings = { getItem: async () => undefined, getAll: async () => ({}) } as never;
 
 describe('createAgentsWireController', () => {
   it('carries override validation results and errors across Wire on the selected host', async () => {
@@ -28,6 +30,8 @@ describe('createAgentsWireController', () => {
     const setUsedInstallation = vi.fn(async () => err(failure));
     const hostDependencies = {};
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: { resolveInstallation, setUsedInstallation } as never,
       runtimes: { client: async () => ok({ hostDependencies }) } as never,
     });
@@ -61,6 +65,8 @@ describe('createAgentsWireController', () => {
     const hostDependencies = {};
     const client = vi.fn(async () => ok({ hostDependencies }));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: { client } as never,
     });
@@ -76,6 +82,8 @@ describe('createAgentsWireController', () => {
     const listMetadata = vi.fn(async () => metadata);
     const client = vi.fn(async () => ok({}));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: { listMetadata } as never,
       runtimes: { client } as never,
     });
@@ -91,6 +99,8 @@ describe('createAgentsWireController', () => {
     const startLogin = vi.fn(async () => ok(undefined));
     const client = vi.fn(async () => ok({ agentConfig: { refreshAuthStatus, startLogin } }));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: { client } as never,
     });
@@ -125,6 +135,8 @@ describe('createAgentsWireController', () => {
       message: 'Remote runtime sessions are not enabled',
     };
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: {
         client: async () => err(resolveError),
@@ -148,6 +160,8 @@ describe('createAgentsWireController', () => {
       message: 'Remote runtime sessions are not enabled',
     };
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: {
         client: async () => err(resolveError),
@@ -167,6 +181,8 @@ describe('createAgentsWireController', () => {
     const hooksStatus = vi.fn(async () => status);
     const client = vi.fn(async () => ok({ agentConfig: { hooksStatus } }));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: { client } as never,
     });
@@ -185,6 +201,8 @@ describe('createAgentsWireController', () => {
     const hooksStatus = vi.fn(async () => status);
     const client = vi.fn(async () => ok({ agentConfig: { hooksStatus } }));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: { client } as never,
     });
@@ -201,6 +219,8 @@ describe('createAgentsWireController', () => {
     const install = vi.fn(async () => ok(status));
     const client = vi.fn(async () => ok({ hostDependencies }));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: { install } as never,
       runtimes: { client } as never,
     });
@@ -244,6 +264,8 @@ describe('createAgentsWireController', () => {
       return err({ type: 'command-failed', message: 'cancelled', output: '' });
     });
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: { install } as never,
       runtimes: {
         client: async () => ok({ hostDependencies: {} }),
@@ -276,6 +298,8 @@ describe('createAgentsWireController', () => {
     const handle = vi.fn(() => ({ asLiveSource }));
     const client = vi.fn(async () => ok({ agentConfig: { loginOutput: { handle } } }));
     const controller = createAgentsWireController({
+      providerSettings: noSettings,
+      logger: noopLogger,
       operations: legacyOperations as never,
       runtimes: { client } as never,
     });

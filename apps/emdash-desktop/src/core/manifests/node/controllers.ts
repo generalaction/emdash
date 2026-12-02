@@ -198,13 +198,15 @@ export const desktopNodeControllers = {
       createAccountWireController(accountService, { logger, telemetry }),
   },
   agents: {
-    create: ({ agentDependencies, providerSettings, runtimes }) =>
+    create: ({ agentDependencies, logger, providerSettings, runtimes }) =>
       createAgentsWireController({
         operations: createAgentOperations({
           ...agentDependencies,
           providerOverrideSettings: providerSettings,
         }),
         runtimes,
+        providerSettings,
+        logger,
       }),
   },
   appSettings: {
@@ -281,7 +283,8 @@ export const desktopNodeControllers = {
       }),
   },
   mcp: {
-    create: ({ runtimes }) => createMcpWireController({ runtimes }),
+    create: ({ providerSettings, runtimes }) =>
+      createMcpWireController({ runtimes, providerSettings }),
   },
   skills: {
     create: ({ runtimes }) => createSkillsWireController({ runtimes }),

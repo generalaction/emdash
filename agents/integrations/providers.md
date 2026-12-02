@@ -108,6 +108,13 @@ Kimi also keeps the legacy `~/.kimi/config.toml` root synchronized. Kiro maintai
 sessions are covered. The agent details UI obtains read-only installed/pending status through the
 host's `agent-config` runtime for both local and remote hosts.
 
+Hook status, auth status, the login command and MCP reads and writes resolve against the same
+env as the spawn: the desktop main process reads the provider's Settings env (and, for ACP
+sessions, the project env over it) and passes it explicitly; the host merges it over the
+allowlisted ambient env with `mergeAgentEnvLayers`. Auth status is cached per provider and env.
+Claude's MCP config follows `CLAUDE_CONFIG_DIR`; other providers' MCP config is still read from
+its home path.
+
 ## Provider API Keys
 
 Emdash passes provider API keys through to the agent CLIs it spawns. The allowlisted agent

@@ -29,6 +29,26 @@ describe('SessionMaterializer', () => {
     expect(setup.release).toHaveBeenCalledOnce();
   });
 
+  it("reads the session's MCP servers under the session env", async () => {
+    const h = makeAcpHarness();
+    h.agent.loadSession.mockResolvedValueOnce({});
+    const readMcpServers = vi.spyOn(h.deps.agentHost, 'readMcpServers');
+    const env = { CLAUDE_CONFIG_DIR: '/tmp/claude-alt' };
+    const setup = materializerHarness(h, {}, { env });
+
+    const result = await setup.materializer.materialize(
+      setup.entry,
+      setup.entry.descriptor,
+      1,
+      setup.scope,
+      setup.controller.signal
+    );
+
+    expect(result.success).toBe(true);
+    expect(readMcpServers).toHaveBeenCalledWith(setup.entry.descriptor.providerId, env);
+    await setup.scope.dispose();
+  });
+
   it("keeps the agent's explanation of a failed load, such as an invalid settings file", async () => {
     const h = makeAcpHarness();
     const secret = `ghp_${'a'.repeat(36)}`;

@@ -1,6 +1,8 @@
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
@@ -127,7 +129,7 @@ describe('AgentConfigRuntime', () => {
     const listed = await runtime.listMcpForAgent('claude');
 
     expect(saved.success).toBe(true);
-    expect(listed).toEqual(ok([server]));
+    expect(listed).toEqual(ok({ servers: [server], configRoot: '/home/ada' }));
     await runtime.dispose();
   });
 
@@ -142,7 +144,9 @@ describe('AgentConfigRuntime', () => {
 
     await expect(runtime.saveMcpServer(server)).resolves.toEqual(ok(undefined));
     await expect(runtime.removeMcpForAgent('claude', 'filesystem')).resolves.toEqual(ok(undefined));
-    await expect(runtime.listMcpForAgent('claude')).resolves.toEqual(ok([]));
+    await expect(runtime.listMcpForAgent('claude')).resolves.toEqual(
+      ok({ servers: [], configRoot: '/home/ada' })
+    );
     await runtime.dispose();
   });
 
@@ -409,6 +413,193 @@ describe('AgentConfigRuntime', () => {
       ok({ kind: 'authenticated' }),
       ok({ kind: 'authenticated' }),
     ]);
+    await runtime.dispose();
+  });
+
+  it('keeps overlapping auth refreshes for different envs apart', async () => {
+    const gates = new Map<string, () => void>();
+    const authCheckStatus = vi.fn(async (ctx: AgentAuthContext) => {
+      const root = ctx.env.CLAUDE_CONFIG_DIR ?? 'default';
+      await new Promise<void>((resolve) => gates.set(root, resolve));
+      return { kind: 'authenticated' as const, account: root };
+    });
+    const { runtime } = makeRuntime({ authCheckStatus });
+
+    const a = runtime.refreshAuthStatus('claude', { CLAUDE_CONFIG_DIR: '/account-a' });
+    const b = runtime.refreshAuthStatus('claude', { CLAUDE_CONFIG_DIR: '/account-b' });
+    await vi.waitFor(() => expect(gates.size).toBe(2));
+    gates.get('/account-b')?.();
+    gates.get('/account-a')?.();
+
+    await expect(a).resolves.toEqual(ok({ kind: 'authenticated', account: '/account-a' }));
+    await expect(b).resolves.toEqual(ok({ kind: 'authenticated', account: '/account-b' }));
+    expect(authCheckStatus).toHaveBeenCalledTimes(2);
+    // The latest-started refresh owns the published status.
+    expect(runtime.install.getAuth('claude').status).toEqual({
+      kind: 'authenticated',
+      account: '/account-b',
+    });
+    await runtime.dispose();
+  });
+
+  it('stops showing the previous account as soon as the env changes', async () => {
+    let releaseB!: () => void;
+    const authCheckStatus = vi.fn(async (ctx: AgentAuthContext) => {
+      const root = ctx.env.CLAUDE_CONFIG_DIR;
+      if (root === '/account-b') {
+        await new Promise<void>((resolve) => (releaseB = resolve));
+        return { kind: 'unauthenticated' as const };
+      }
+      return { kind: 'authenticated' as const, account: root ?? 'default' };
+    });
+    const { runtime } = makeRuntime({ authCheckStatus });
+
+    await runtime.refreshAuthStatus('claude', { CLAUDE_CONFIG_DIR: '/account-a' });
+    expect(runtime.install.getAuth('claude').status).toEqual({
+      kind: 'authenticated',
+      account: '/account-a',
+    });
+
+    const refreshB = runtime.refreshAuthStatus('claude', { CLAUDE_CONFIG_DIR: '/account-b' });
+    await vi.waitFor(() => expect(authCheckStatus).toHaveBeenCalledTimes(2));
+    expect(runtime.install.getAuth('claude').status).toEqual({ kind: 'unknown' });
+    releaseB();
+    await expect(refreshB).resolves.toEqual(ok({ kind: 'unauthenticated' }));
+    expect(runtime.install.getAuth('claude').status).toEqual({ kind: 'unauthenticated' });
+
+    // Removing the env probes the default account rather than reusing either cached status.
+    await expect(runtime.refreshAuthStatus('claude')).resolves.toEqual(
+      ok({ kind: 'authenticated', account: 'default' })
+    );
+    await runtime.dispose();
+  });
+
+  it('publishes the newest request when refreshes for A, B and A again overlap', async () => {
+    const gates = new Map<string, () => void>();
+    const authCheckStatus = vi.fn(async (ctx: AgentAuthContext) => {
+      const root = ctx.env.CLAUDE_CONFIG_DIR ?? 'default';
+      await new Promise<void>((resolve) => gates.set(root, resolve));
+      return { kind: 'authenticated' as const, account: root };
+    });
+    const { runtime } = makeRuntime({ authCheckStatus });
+    const envA = { CLAUDE_CONFIG_DIR: '/account-a' };
+
+    const first = runtime.refreshAuthStatus('claude', envA);
+    const b = runtime.refreshAuthStatus('claude', { CLAUDE_CONFIG_DIR: '/account-b' });
+    await vi.waitFor(() => expect(gates.size).toBe(2));
+    const again = runtime.refreshAuthStatus('claude', envA);
+    gates.get('/account-a')?.();
+    gates.get('/account-b')?.();
+    await Promise.all([first, b, again]);
+
+    expect(runtime.install.getAuth('claude').status).toEqual({
+      kind: 'authenticated',
+      account: '/account-a',
+    });
+    await runtime.dispose();
+  });
+
+  it('does not show the previous env status while a login under a new env starts', async () => {
+    const ptySpawner = makePtySpawner();
+    const authCheckStatus = vi.fn(async (ctx: AgentAuthContext) =>
+      ctx.env.CLAUDE_CONFIG_DIR
+        ? { kind: 'unauthenticated' as const }
+        : { kind: 'authenticated' as const, account: 'personal' }
+    );
+    const { runtime } = makeRuntime({ ptySpawner, authCheckStatus });
+    await runtime.refreshAuthStatus('claude');
+    expect(runtime.install.getAuth('claude').status.kind).toBe('authenticated');
+
+    const env = { CLAUDE_CONFIG_DIR: '/tmp/claude-alt' };
+    await expect(runtime.startLogin('claude', 'login', undefined, env)).resolves.toEqual(
+      ok(undefined)
+    );
+
+    // The sign-in modal closes on `authenticated`; the new env's login must not start there.
+    const state = runtime.install.getAuth('claude');
+    expect(state.login).not.toBeNull();
+    expect(state.status).toEqual({ kind: 'unknown' });
+    await runtime.dispose();
+  });
+
+  it('invalidates auth status without probing, and the next read probes once', async () => {
+    const authCheckStatus = vi.fn(async (ctx: AgentAuthContext) => ({
+      kind: 'authenticated' as const,
+      account: ctx.env.CLAUDE_CONFIG_DIR ?? 'default',
+    }));
+    const { runtime } = makeRuntime({ authCheckStatus });
+    const env = { CLAUDE_CONFIG_DIR: '/account-b' };
+    await runtime.refreshAuthStatus('claude');
+    expect(authCheckStatus).toHaveBeenCalledTimes(1);
+
+    expect(runtime.invalidateAuthStatus('claude')).toEqual(ok(undefined));
+    expect(authCheckStatus).toHaveBeenCalledTimes(1);
+    expect(runtime.install.getAuth('claude').status).toEqual({ kind: 'unknown' });
+
+    // A plain read (no refresh) under the same env no longer hits the cache from before.
+    const statusSource = runtime.authStatusSource();
+    await statusSource.getStatus('claude');
+    expect(authCheckStatus).toHaveBeenCalledTimes(2);
+    await expect(runtime.auth.getStatus('claude', { env })).resolves.toEqual({
+      kind: 'authenticated',
+      account: '/account-b',
+    });
+    await runtime.dispose();
+  });
+
+  it('keeps one auth status entry per provider and lets earlier envs be collected', async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const authCheckStatus = vi.fn(async (_ctx: AgentAuthContext) => ({
+      kind: 'authenticated' as const,
+    }));
+    const { runtime } = makeRuntime({ authCheckStatus });
+    const envs: Array<WeakRef<object>> = [];
+    const probeUnder = async (i: number) => {
+      const env = { CLAUDE_CONFIG_DIR: `/account-${i}`, ANTHROPIC_API_KEY: `zz-secret-${i}` };
+      envs.push(new WeakRef(env));
+      await runtime.refreshAuthStatus('claude', env);
+    };
+
+    for (let i = 0; i < 5; i++) {
+      runtime.invalidateAuthStatus('claude');
+      await probeUnder(i);
+    }
+
+    expect(authCheckStatus).toHaveBeenCalledTimes(5);
+    const auth = runtime.auth as unknown as { statusEntries: Map<string, Map<string, unknown>> };
+    expect(auth.statusEntries.get('claude')?.size).toBe(1);
+    for (let round = 0; round < 3; round++) {
+      await settle();
+      gc();
+    }
+    // No earlier env (credentials included) is still referenced by the auth manager or its cache.
+    expect(envs.slice(0, 4).map((ref) => ref.deref())).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    await runtime.dispose();
+  });
+
+  it('starts login with the env it was given and refreshes auth under it on exit', async () => {
+    const ptySpawner = makePtySpawner();
+    const authCheckStatus = vi.fn(async (_ctx: AgentAuthContext) => ({
+      kind: 'authenticated' as const,
+    }));
+    const { runtime } = makeRuntime({ ptySpawner, authCheckStatus });
+    const env = { CLAUDE_CONFIG_DIR: '/tmp/claude-alt' };
+
+    await expect(runtime.startLogin('claude', 'login', undefined, env)).resolves.toEqual(
+      ok(undefined)
+    );
+    expect(ptySpawner.specs[0]?.env).toMatchObject(env);
+    ptySpawner.processes[0]?.emitExit({ exitCode: 0, signal: null });
+
+    await vi.waitFor(() => expect(authCheckStatus).toHaveBeenCalled());
+    expect(authCheckStatus.mock.calls[0]?.[0].env.CLAUDE_CONFIG_DIR).toBe('/tmp/claude-alt');
     await runtime.dispose();
   });
 

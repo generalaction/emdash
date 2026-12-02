@@ -16,14 +16,15 @@ export function useAgentMcps(
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const queryKey = ['mcp', 'agent', host.type, host.id, agentId] as const;
-  const { data: servers = [], isPending: isLoading } = useQuery({
+  const { data, isPending: isLoading } = useQuery({
     queryKey,
     queryFn: async () => {
       const result = await (await getMcpClient()).listForAgent({ host, providerId: agentId });
-      if (result.success) return result.data.servers;
+      if (result.success) return result.data;
       throw new Error(configErrorMessage(result.error));
     },
   });
+  const servers = data?.servers ?? [];
 
   const removeMutation = useMutation({
     mutationFn: async (name: string) => {
@@ -33,6 +34,8 @@ export function useAgentMcps(
         host,
         providerId: agentId,
         name,
+        // The host refuses the removal if the config root changed since this list was read.
+        expectedConfigRoot: data?.configRoot,
       });
       if (!result.success) throw new Error(configErrorMessage(result.error));
     },
@@ -41,6 +44,7 @@ export function useAgentMcps(
     },
     onError: (error) => {
       toast.error('Failed to remove MCP server', { description: error.message });
+      void queryClient.invalidateQueries({ queryKey });
     },
   });
 

@@ -9,6 +9,7 @@ import {
   agentConfigContract,
   agentConfigListSchema,
   hooksStatusSchema,
+  startLoginCommandSchema,
 } from '@emdash/core/runtimes/agent-config/api';
 // The auth capability module directly: the plugins barrel drags in the plugin
 // host and its node-only dependencies, which this isomorphic contract must not.
@@ -128,13 +129,14 @@ export const agentsContract = defineContract({
       list: liveState({ data: agentConfigListSchema }),
     },
   }),
+  // Declared without `env`: main reads it from Settings; zod strips any the renderer sends.
   hooksStatus: fallible({
-    input: agentConfigContract.hooksStatus.input.extend(hostInputSchema.shape),
+    input: providerInputSchema,
     data: hooksStatusSchema,
     error: runtimeResolveErrorSchema,
   }),
   startLogin: fallible({
-    input: agentConfigContract.startLogin.input.extend(hostInputSchema.shape),
+    input: startLoginCommandSchema.extend(hostInputSchema.shape),
     data: z.void(),
     error: agentsAuthErrorSchema,
   }),

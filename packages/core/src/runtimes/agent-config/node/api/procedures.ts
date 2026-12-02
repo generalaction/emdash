@@ -1,31 +1,22 @@
 import { ok, type Result } from '@emdash/shared';
-import type { McpServer } from '#primitives/mcp/api';
+import type { ContractImpl } from '@emdash/wire/rpc';
 import type { CatalogSkill } from '#primitives/skills/api';
 import type {
+  agentConfigContract,
   AgentConfigAuthError,
-  AgentConfigMcpError,
   AgentConfigSkillsError,
-  HooksStatus,
 } from '#runtimes/agent-config/api';
 import type { AgentConfigRuntime } from '#runtimes/agent-config/node/runtime/runtime';
-import type { AgentAuthStatus } from '#services/agent-plugins/api/plugins';
 
 export function createAgentConfigProcedures(runtime: AgentConfigRuntime) {
   return {
-    hooksStatus(input: { providerId: string }): Promise<HooksStatus> {
-      return runtime.hooksStatus(input.providerId);
-    },
-    startLogin(input: {
-      providerId: string;
-      methodId: string;
-      cols?: number;
-      rows?: number;
-    }): Promise<Result<void, AgentConfigAuthError>> {
+    hooksStatus: (input) => runtime.hooksStatus(input.providerId, input.env),
+    startLogin(input) {
       const dimensions =
         input.cols !== undefined && input.rows !== undefined
           ? { cols: input.cols, rows: input.rows }
           : undefined;
-      return runtime.startLogin(input.providerId, input.methodId, dimensions);
+      return runtime.startLogin(input.providerId, input.methodId, dimensions, input.env);
     },
     cancelLogin(input: { providerId: string }): Promise<Result<void, AgentConfigAuthError>> {
       return runtime.cancelLogin(input.providerId);
@@ -49,29 +40,16 @@ export function createAgentConfigProcedures(runtime: AgentConfigRuntime) {
     }): Result<void, AgentConfigAuthError> {
       return runtime.markUrlHandled(input.providerId, input.urlId);
     },
-    refreshAuthStatus(input: {
-      providerId: string;
-    }): Promise<Result<AgentAuthStatus, AgentConfigAuthError>> {
-      return runtime.refreshAuthStatus(input.providerId);
+    refreshAuthStatus: (input) => runtime.refreshAuthStatus(input.providerId, input.env),
+    invalidateAuthStatus: async (input) => runtime.invalidateAuthStatus(input.providerId),
+    async refreshMcpServers(input) {
+      await runtime.mcp.refresh(input.providerEnvs);
     },
-    saveMcpServer(input: { server: McpServer }): Promise<Result<void, AgentConfigMcpError>> {
-      return runtime.saveMcpServer(input.server);
-    },
-    removeMcpServer(input: { name: string }): Promise<Result<void, AgentConfigMcpError>> {
-      return runtime.removeMcpServer(input.name);
-    },
-    removeMcpForAgent(input: {
-      providerId: string;
-      name: string;
-    }): Promise<Result<void, AgentConfigMcpError>> {
-      return runtime.removeMcpForAgent(input.providerId, input.name);
-    },
-    async listMcpForAgent(input: {
-      providerId: string;
-    }): Promise<Result<{ servers: McpServer[] }, AgentConfigMcpError>> {
-      const listed = await runtime.listMcpForAgent(input.providerId);
-      return listed.success ? ok({ servers: listed.data }) : listed;
-    },
+    saveMcpServer: (input) => runtime.saveMcpServer(input.server, input.providerEnvs),
+    removeMcpServer: (input) => runtime.removeMcpServer(input.name, input.providerEnvs),
+    removeMcpForAgent: ({ providerId, name, providerEnvs, expectedConfigRoot }) =>
+      runtime.removeMcpForAgent(providerId, name, providerEnvs, expectedConfigRoot),
+    listMcpForAgent: (input) => runtime.listMcpForAgent(input.providerId, input.env),
     async installSkill(
       input: Parameters<AgentConfigRuntime['installSkill']>[0]
     ): Promise<Result<{ skills: CatalogSkill[] }, AgentConfigSkillsError>> {
@@ -90,7 +68,7 @@ export function createAgentConfigProcedures(runtime: AgentConfigRuntime) {
       const created = await runtime.createSkill(input);
       return created.success ? ok({ skills: created.data }) : created;
     },
-  };
+  } satisfies ContractImpl<typeof agentConfigContract>;
 }
 
 export type AgentConfigProcedures = ReturnType<typeof createAgentConfigProcedures>;

@@ -4,6 +4,7 @@ import {
 } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
   buildStandardCommand,
+  envConfigRoot,
   homebrewOption,
   passthroughMcpAdapter,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
@@ -180,6 +181,10 @@ export const provider = registerPluginBehavior(plugin, {
       }),
   },
   hooks: buildClaudeHookConfig(),
-  mcp: passthroughMcpAdapter('.claude.json'),
+  // `.claude.json` lives in CLAUDE_CONFIG_DIR when set, otherwise in the home directory.
+  mcp: {
+    ...passthroughMcpAdapter('.claude.json'),
+    resolveConfigRoot: envConfigRoot('CLAUDE_CONFIG_DIR', ''),
+  },
   trust: buildClaudeTrustBehavior(),
 });
