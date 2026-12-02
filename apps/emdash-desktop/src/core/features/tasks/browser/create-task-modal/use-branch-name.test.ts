@@ -19,11 +19,12 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
 const settingsMock = vi.hoisted(() => ({
   durable: null as { gitIdentity: { stored: { branchPrefix?: string } } } | null,
   error: undefined as string | undefined,
+  loading: false,
 }));
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   getProjectSettingsStore: () => ({
     durableDomains: settingsMock.durable,
-    pageData: { error: settingsMock.error },
+    pageData: { error: settingsMock.error, loading: settingsMock.loading },
   }),
 }));
 
@@ -44,6 +45,7 @@ describe('useBranchName project prefix', () => {
     latest = undefined;
     settingsMock.durable = null;
     settingsMock.error = undefined;
+    settingsMock.loading = false;
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     vi.stubGlobal('window', dom.window);
     vi.stubGlobal('document', dom.window.document);
@@ -76,6 +78,21 @@ describe('useBranchName project prefix', () => {
     await render();
     expect(latest?.branchPrefixPending).toBe(false);
     expect(latest?.branchName.startsWith('app/')).toBe(true);
+  });
+
+  it('marks the generated name as pending while a retry runs after a failed load', async () => {
+    // The resource keeps the old error set while the retry is in flight.
+    settingsMock.error = 'Failed to load project settings';
+    settingsMock.loading = true;
+    await render();
+    expect(latest?.branchPrefixPending).toBe(true);
+
+    settingsMock.error = undefined;
+    settingsMock.loading = false;
+    settingsMock.durable = { gitIdentity: { stored: { branchPrefix: 'proj' } } };
+    await render();
+    expect(latest?.branchPrefixPending).toBe(false);
+    expect(latest?.branchName.startsWith('proj/')).toBe(true);
   });
 
   it('does not wait for the settings once the user types a branch name', async () => {

@@ -33,8 +33,12 @@ export function useBranchName(opts: {
   const projectBranchPrefix = projectDurable?.gitIdentity.stored.branchPrefix;
   // Until the project settings load, a missing override cannot be told apart
   // from one that is not known yet. If the load fails, the app prefix applies.
+  // A retry after a failed load keeps the old error until it ends, so a load in
+  // flight counts as loading even when an error is set.
   const projectSettingsLoading =
-    !!projectSettings && !projectDurable && !projectSettings.pageData.error;
+    !!projectSettings &&
+    !projectDurable &&
+    (projectSettings.pageData.loading || !projectSettings.pageData.error);
   const branchPrefix = resolveBranchPrefix({
     projectBranchPrefix,
     appBranchPrefix: project?.branchPrefix ?? '',
