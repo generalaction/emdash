@@ -72,7 +72,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.9.0",
-    "@anthropic-ai/claude-agent-sdk": "0.3.331",
+    "@anthropic-ai/claude-agent-sdk": "0.3.333",
     "@emdash/core": "workspace:*",
     "@emdash/shared": "workspace:*",
     "@gitbeaker/rest": "^43.8.0",
@@ -94,7 +94,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@agentclientprotocol/claude-agent-acp": "^0.113.0",
+    "@agentclientprotocol/claude-agent-acp": "^0.114.0",
     "@agentclientprotocol/codex-acp": "^2.12.1",
     "@typescript/native-preview": "7.0.0-dev.20260609.1",
     "oxfmt": "^0.79.0",
