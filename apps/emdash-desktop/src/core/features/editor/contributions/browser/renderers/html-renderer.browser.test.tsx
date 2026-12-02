@@ -380,7 +380,23 @@ it('warns when inline or external module scripts use relative imports or import.
       );
     expect(host.querySelectorAll('[role="note"] li')).toHaveLength(1);
 
-    // External module script using import.meta.url also shows the warning.
+    const readPaths = () =>
+      readText.mock.calls.map(([arg]) => nativePathFromUri((arg as { uri: string }).uri));
+
+    // A self-contained external module script clears the warning, so the next
+    // case starts from a state with no banner.
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html><script type="module" src="./standalone.js"></script>`}
+        />
+      );
+    });
+    await expect.poll(() => host.querySelector('[role="note"]')).toBeNull();
+    expect(readPaths().some((path) => path.endsWith('standalone.js'))).toBe(true);
+
+    // An external module script using import.meta.url brings the warning back.
     await act(async () => {
       root.render(
         <HtmlContentRenderer
@@ -394,17 +410,8 @@ it('warns when inline or external module scripts use relative imports or import.
       .toHaveTextContent(
         'Module scripts with relative imports or import.meta.url are not supported'
       );
-
-    // A self-contained module script with no relative imports or import.meta.url shows no warning.
-    await act(async () => {
-      root.render(
-        <HtmlContentRenderer
-          filePath="/workspace/index.html"
-          rawContent={`<!doctype html><script type="module" src="./standalone.js"></script>`}
-        />
-      );
-    });
-    await expect.poll(() => host.querySelector('[role="note"]')).toBeNull();
+    expect(readPaths().some((path) => path.endsWith('meta.js'))).toBe(true);
+    expect(host.querySelectorAll('[role="note"] li')).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();
