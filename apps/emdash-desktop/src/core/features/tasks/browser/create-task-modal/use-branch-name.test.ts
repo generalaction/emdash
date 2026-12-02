@@ -73,6 +73,20 @@ describe('useBranchName project prefix', () => {
     expect(latest?.branchName.startsWith('proj/')).toBe(true);
   });
 
+  it('does not show a name with the app prefix while the project settings load', async () => {
+    const names: string[] = [];
+    await render();
+    names.push(latest?.branchName ?? '');
+
+    settingsMock.durable = { gitIdentity: { stored: { branchPrefix: 'proj' } } };
+    await render();
+    names.push(latest?.branchName ?? '');
+
+    expect(names[0]).toBe('');
+    expect(names[1].startsWith('proj/')).toBe(true);
+    expect(names.some((name) => name.startsWith('app/'))).toBe(false);
+  });
+
   it('falls back to the app prefix when the project settings fail to load', async () => {
     settingsMock.error = 'Failed to load project settings';
     await render();

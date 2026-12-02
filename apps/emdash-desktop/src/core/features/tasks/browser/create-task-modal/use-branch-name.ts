@@ -84,7 +84,10 @@ export function useBranchName(opts: {
     setIsUserModified(false);
   }
 
-  const branchName = userValue !== undefined ? userValue : derive(taskName);
+  // While the project prefix is not known, show no generated name. Otherwise the
+  // field shows the app prefix first and then changes to the project prefix.
+  const branchName =
+    userValue !== undefined ? userValue : projectSettingsLoading ? '' : derive(taskName);
 
   const setBranchName = useCallback((value: string) => {
     setUserValue(value);
