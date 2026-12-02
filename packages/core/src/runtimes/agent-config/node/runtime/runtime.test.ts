@@ -1,6 +1,8 @@
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
@@ -542,6 +544,43 @@ describe('AgentConfigRuntime', () => {
       kind: 'authenticated',
       account: '/account-b',
     });
+    await runtime.dispose();
+  });
+
+  it('keeps one auth status entry per provider and lets earlier envs be collected', async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const authCheckStatus = vi.fn(async (_ctx: AgentAuthContext) => ({
+      kind: 'authenticated' as const,
+    }));
+    const { runtime } = makeRuntime({ authCheckStatus });
+    const envs: Array<WeakRef<object>> = [];
+    const probeUnder = async (i: number) => {
+      const env = { CLAUDE_CONFIG_DIR: `/account-${i}`, ANTHROPIC_API_KEY: `zz-secret-${i}` };
+      envs.push(new WeakRef(env));
+      await runtime.refreshAuthStatus('claude', env);
+    };
+
+    for (let i = 0; i < 5; i++) {
+      runtime.invalidateAuthStatus('claude');
+      await probeUnder(i);
+    }
+
+    expect(authCheckStatus).toHaveBeenCalledTimes(5);
+    const auth = runtime.auth as unknown as { statusEntries: Map<string, Map<string, unknown>> };
+    expect(auth.statusEntries.get('claude')?.size).toBe(1);
+    for (let round = 0; round < 3; round++) {
+      await settle();
+      gc();
+    }
+    // No earlier env (credentials included) is still referenced by the auth manager or its cache.
+    expect(envs.slice(0, 4).map((ref) => ref.deref())).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
     await runtime.dispose();
   });
 

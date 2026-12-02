@@ -43,8 +43,11 @@ type LoginKey = {
   env?: AgentEnv;
 };
 
-/** Auth status is per provider and effective env: two envs may be two accounts. */
-type StatusKey = { providerId: string; env?: AgentEnv };
+/**
+ * Auth status is per provider and effective env: two envs may be two accounts. The key holds the
+ * env's fingerprint only; the env itself is kept just while its probe is pending.
+ */
+type StatusKey = { providerId: string; epoch: number; fingerprint: string };
 
 type LoginSession = {
   providerId: string;
@@ -63,8 +66,15 @@ export class AgentAuthManager {
   private readonly scope: Scope;
   private readonly statusCache: AsyncCache<StatusKey, AgentAuthStatus>;
   private readonly statusGenerations = new Map<string, number>();
-  /** Bumped by `invalidateStatus`: older cache entries for the provider become unreachable. */
+  /** Bumped by `invalidateStatus`, so a probe started before it is never reused after it. */
   private readonly statusEpochs = new Map<string, number>();
+  /** Per provider, the status cache entries this manager created and how many reads await each. */
+  private readonly statusEntries = new Map<
+    string,
+    Map<string, { key: StatusKey; pending: number }>
+  >();
+  /** Env of each status entry whose probe may still be loading, by entry id. */
+  private readonly probeEnvs = new Map<string, AgentEnv | undefined>();
   private readonly publishedEnvs = new Map<string, string>();
   private readonly ptys: PtyRegistry;
   private readonly loginSource: ResourceCache<LoginKey, LoginSession>;
@@ -89,12 +99,11 @@ export class AgentAuthManager {
       },
     });
     this.statusCache = createAsyncCache({
-      key: ({ providerId, env }: StatusKey) =>
-        `${providerId}\0${this.statusEpochs.get(providerId) ?? 0}\0${agentEnvFingerprint(env)}`,
+      key: statusKeyId,
       scope: this.scope,
       label: 'auth-status',
       ttlMs: CACHE_TTL_MS,
-      load: (key) => this.probe(key.providerId, key.env),
+      load: (key) => this.probe(key.providerId, this.probeEnvs.get(statusKeyId(key))),
       onError: (error, keyId) => {
         deps.logger.warn('AgentAuthManager: status probe failed', {
           providerId: keyId.split('\0')[0],
@@ -107,6 +116,8 @@ export class AgentAuthManager {
       this.statusGenerations.clear();
       this.publishedEnvs.clear();
       this.statusEpochs.clear();
+      this.statusEntries.clear();
+      this.probeEnvs.clear();
     });
   }
 
@@ -114,16 +125,20 @@ export class AgentAuthManager {
     providerId: string,
     options: { refresh?: boolean; env?: AgentEnv } = {}
   ): Promise<AgentAuthStatus> {
-    const key = { providerId, env: options.env };
     // Taken before joining any in-flight probe, so only the newest request publishes.
     const generation = this.enterEnv(providerId, options.env);
-    const status = await (options.refresh
-      ? this.statusCache.refresh(key)
-      : this.statusCache.get(key));
-    if (!this.scope.disposed && this.statusGenerations.get(providerId) === generation) {
-      this.publishStatus(providerId, status);
+    const key = this.trackStatusRead(providerId, options.env);
+    try {
+      const status = await (options.refresh
+        ? this.statusCache.refresh(key)
+        : this.statusCache.get(key));
+      if (!this.scope.disposed && this.statusGenerations.get(providerId) === generation) {
+        this.publishStatus(providerId, status);
+      }
+      return status;
+    } finally {
+      this.untrackStatusRead(key);
     }
-    return status;
   }
 
   /** Forget the provider's status without probing: the next reader probes under its own env. */
@@ -132,12 +147,13 @@ export class AgentAuthManager {
     this.nextStatusGeneration(providerId);
     this.publishedEnvs.delete(providerId);
     this.publishStatus(providerId, { kind: 'unknown' });
+    this.pruneStatusEntries(providerId);
   }
 
   markUnauthenticated(providerId: string, message?: string): AgentAuthStatus {
     const status: AgentAuthStatus = { kind: 'unauthenticated', message };
     this.nextStatusGeneration(providerId);
-    this.statusCache.set({ providerId }, status);
+    this.statusCache.set(this.statusEntry(providerId, 'none').key, status);
     this.publishStatus(providerId, status);
     return status;
   }
@@ -311,6 +327,45 @@ export class AgentAuthManager {
     }
   }
 
+  private statusEntry(providerId: string, fingerprint: string) {
+    const epoch = this.statusEpochs.get(providerId) ?? 0;
+    const key: StatusKey = { providerId, epoch, fingerprint };
+    const entries = this.statusEntries.get(providerId) ?? new Map();
+    this.statusEntries.set(providerId, entries);
+    const entry = entries.get(statusKeyId(key)) ?? { key, pending: 0 };
+    entries.set(statusKeyId(key), entry);
+    return entry;
+  }
+
+  private trackStatusRead(providerId: string, env: AgentEnv | undefined): StatusKey {
+    const entry = this.statusEntry(providerId, agentEnvFingerprint(env));
+    entry.pending += 1;
+    this.probeEnvs.set(statusKeyId(entry.key), env);
+    return entry.key;
+  }
+
+  private untrackStatusRead(key: StatusKey): void {
+    const entry = this.statusEntries.get(key.providerId)?.get(statusKeyId(key));
+    if (entry && --entry.pending === 0) this.probeEnvs.delete(statusKeyId(key));
+    this.pruneStatusEntries(key.providerId);
+  }
+
+  /**
+   * Drops the provider's cache entries other than the newest request's, so a status (and the env
+   * it was probed under) for an earlier env does not stay in memory. Entries still being read are
+   * kept until their reads settle.
+   */
+  private pruneStatusEntries(providerId: string): void {
+    const epoch = this.statusEpochs.get(providerId) ?? 0;
+    const current = this.publishedEnvs.get(providerId);
+    const entries = this.statusEntries.get(providerId);
+    for (const [id, { key, pending }] of entries ?? []) {
+      if (pending > 0 || (key.epoch === epoch && key.fingerprint === current)) continue;
+      if (!this.scope.disposed) this.statusCache.invalidate(key);
+      entries?.delete(id);
+    }
+  }
+
   /** Starts a status generation for `env`; another env's status is cleared, not kept showing. */
   private enterEnv(providerId: string, env: AgentEnv | undefined): number {
     const fingerprint = agentEnvFingerprint(env);
@@ -426,6 +481,10 @@ const isTrailingUrlPunctuation = isOneOf('),.;]');
 
 export function stripTrailingUrlPunctuation(url: string): string {
   return trimEndWhile(url, isTrailingUrlPunctuation);
+}
+
+function statusKeyId({ providerId, epoch, fingerprint }: StatusKey): string {
+  return `${providerId}\0${epoch}\0${fingerprint}`;
 }
 
 function errorMessage(error: unknown): string {
