@@ -136,14 +136,9 @@ export class SubagentTranscripts {
         ? { ...event, parentToolCallId: null }
         : event;
     child.parser.pushEvent(own, at);
-    if (
-      dropped &&
-      !child.parser.activeTurn &&
-      child.parser.history.length === 0 &&
-      !this.options.routeFor?.(sessionId)?.active
-    ) {
-      // A late update that opens no turn must not revive an evicted child as an empty one;
-      // like `drop()`, it keeps only a new model or effort.
+    if (dropped && !child.parser.activeTurn && child.parser.history.length === 0) {
+      // Only a turn revives an evicted child, whatever its route says (replay can leave it
+      // active); like `drop()`, any other update keeps only a new model or effort.
       this.children.delete(sessionId);
       const options = child.parser.config.options?.filter(
         (option) => option.category === 'model' || option.category === 'thought_level'
@@ -254,7 +249,9 @@ export class SubagentTranscripts {
         // Replay settles an unstated Agent-launched child with its launch call instead.
         const announcer = this.get(route.parentSessionId) ?? root;
         const launch = announcer?.agents.find((agent) => agent.agentId === id);
-        if (!row && this.replayUnstated.has(id) && launch && launch.status !== 'running') continue;
+        // A dropped announcer left the launch's state in the child's row.
+        const settled = row ? row.state === 'idle' : launch && launch.status !== 'running';
+        if (this.replayUnstated.has(id) && settled) continue;
         protect(id);
       }
       for (const agent of root?.agents ?? []) {

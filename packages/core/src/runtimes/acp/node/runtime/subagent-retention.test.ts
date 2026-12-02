@@ -53,6 +53,7 @@ function run(childLimit: number) {
     stopDue,
     changed,
     stop: () => router.requestStop(owner, CONVERSATION),
+    route: (id: string) => router.childTranscriptRoute(owner, CONVERSATION, id),
     deliver(notification: SessionNotification) {
       at++;
       const update = notification.update;
@@ -293,15 +294,113 @@ describe('capping subagent transcripts with the ACP router', () => {
     expect(capped.transcripts.droppedConfig('c0')).toBeDefined();
     expect(capped.changed).toEqual([]);
 
-    // A child whose route is active again gets a fresh transcript before its first turn.
+    // A resumed child stays dropped until its first turn, which gets a fresh transcript.
     capped.deliver(announcement(ROOT, 'c0', 'running'));
     capped.deliver({
       sessionId: 'c0',
       update: { sessionUpdate: 'session_info_update', title: 'Resumed' },
     });
-    expect(capped.transcripts.get('c0')?.title).toBe('Resumed');
+    expect(capped.transcripts.get('c0')).toBeUndefined();
+    expect(capped.transcripts.sessionIds()).toEqual(['c1', 'c2']);
+    capped.deliver(task('c0', ROOT, 'resume'));
+    expect(capped.transcripts.get('c0')?.activeTurn?.items[0]).toMatchObject({ text: 'resume' });
     expect(capped.transcripts.droppedConfig('c0')).toBeUndefined();
     expect(capped.transcripts.sessionIds()).toEqual(['c2', 'c0']);
+  });
+
+  it('keeps a child evicted at the end of a replay dropped when a late update arrives', () => {
+    for (const agentLaunched of [false, true]) {
+      const name = agentLaunched ? 'Agent-launched' : 'announced';
+      const capped = run(2);
+      const finish = capped.beginReplay();
+      // The oldest child is still running; the younger ones were replayed without a state,
+      // so the router keeps their routes active.
+      capped.deliver(announcement(ROOT, 'c0', 'running'));
+      capped.deliver(task('c0', ROOT, 'c0'));
+      for (const id of ['c1', 'c2']) {
+        if (agentLaunched) capped.deliver(launch(ROOT, id));
+        capped.deliver(announcement(ROOT, id));
+        capped.deliver(task(id, ROOT, id));
+      }
+      finish();
+      capped.endReplay();
+      expect(capped.transcripts.sessionIds(), name).toEqual(['c0', 'c2']);
+      expect(capped.route('c1')?.active, name).toBe(true);
+      capped.deliver(announcement(ROOT, 'c0', 'idle'));
+      const c0History = capped.transcripts.get('c0')?.history;
+
+      for (const update of [
+        { sessionUpdate: 'session_info_update', title: 'Late title' },
+        { sessionUpdate: 'usage_update', used: 10, size: 100 },
+        { sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'completed' },
+      ] as SessionUpdate[]) {
+        capped.changed.length = 0;
+        capped.deliver({ sessionId: 'c1', update });
+        expect(capped.transcripts.sessionIds(), name).toEqual(['c0', 'c2']);
+        expect(capped.transcripts.get('c0')?.history, name).toBe(c0History);
+        expect(capped.transcripts.get('c1'), name).toBeUndefined();
+        expect(capped.transcripts.droppedConfig('c1'), name).toBeDefined();
+        expect(capped.changed, name).toEqual([]);
+      }
+    }
+  });
+
+  it('does not briefly revive the oldest child evicted at the end of a replay', () => {
+    const capped = run(2);
+    const finish = capped.beginReplay();
+    for (const id of ['c0', 'c1', 'c2']) {
+      capped.deliver(announcement(ROOT, id));
+      capped.deliver(task(id, ROOT, id));
+    }
+    finish();
+    capped.endReplay();
+    expect(capped.transcripts.sessionIds()).toEqual(['c1', 'c2']);
+    capped.changed.length = 0;
+    capped.deliver({
+      sessionId: 'c0',
+      update: { sessionUpdate: 'session_info_update', title: 'Late title' },
+    });
+    expect(capped.transcripts.sessionIds()).toEqual(['c1', 'c2']);
+    expect(capped.transcripts.droppedConfig('c0')).toBeDefined();
+    expect(capped.changed).toEqual([]);
+  });
+
+  it('lets a replayed Agent-launched grandchild release its ancestors once its parent is dropped', () => {
+    const capped = run(1);
+    const finish = capped.beginReplay();
+    capped.deliver(announcement(ROOT, 'gp', 'running'));
+    capped.deliver(task('gp', ROOT, 'gp'));
+    capped.deliver(announcement('gp', 'p', 'running'));
+    capped.deliver(task('p', 'gp', 'p'));
+    capped.deliver(launch('p', 'kid'));
+    capped.deliver(announcement('p', 'kid'));
+    capped.deliver(task('kid', 'p', 'kid'));
+    capped.deliver(announcement('gp', 'p', 'idle'));
+    capped.deliver(announcement(ROOT, 'gp', 'idle'));
+    for (const id of ['x1', 'last']) finishChild(capped, id);
+    finish();
+    capped.endReplay();
+    expect(capped.route('kid')?.active).toBe(true);
+    expect(capped.transcripts.sessionIds()).toEqual(['last']);
+  });
+
+  it('does not scan for eviction on chunks of an existing child over the limit', () => {
+    const routeFor = vi.fn(() => ({ parentSessionId: ROOT, active: true, runEnded: false }));
+    const transcripts = new SubagentTranscripts(CONVERSATION, () => {}, {
+      childLimit: 2,
+      routeFor,
+    });
+    const text = (text: string): NormalizedEvent => ({
+      kind: 'message',
+      role: 'assistant',
+      messageId: 'reply',
+      text,
+    });
+    for (const id of ['c0', 'c1', 'c2']) transcripts.push(id, text(id), 1);
+    expect(transcripts.sessionIds()).toEqual(['c0', 'c1', 'c2']);
+    routeFor.mockClear();
+    for (let i = 0; i < 20; i++) transcripts.push('c1', text(`chunk ${i}`), 2 + i);
+    expect(routeFor).not.toHaveBeenCalled();
   });
 
   it('lets unstated Agent-launched children replayed as completed be evicted', () => {
