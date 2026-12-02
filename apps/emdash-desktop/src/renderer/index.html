@@ -119,12 +119,14 @@
           opacity: 1;
         }
       }
+      /* Transform-only (the bar is 40% wide: -100%..250% of itself is left -40%..100%),
+         so the compositor runs it without a style and layout pass every frame. */
       @keyframes boot-splash-slide {
         0% {
-          left: -40%;
+          transform: translateX(-100%);
         }
         100% {
-          left: 100%;
+          transform: translateX(250%);
         }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -133,7 +135,7 @@
         }
         #boot-splash .boot-splash-progress::before {
           animation: none;
-          left: 30%;
+          transform: translateX(75%);
         }
       }
     </style>
