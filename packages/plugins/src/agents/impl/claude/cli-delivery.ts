@@ -15,11 +15,20 @@ type SessionRequestMeta = { _meta?: { [key: string]: unknown } | null };
 export function withCliFlagDelivery<T extends SessionRequestMeta>(params: T): T {
   const meta = params._meta ?? {};
   const claudeCode = (meta.claudeCode ?? {}) as { options?: Record<string, unknown> };
+  const options = claudeCode.options ?? {};
   return {
     ...params,
     _meta: {
       ...meta,
-      claudeCode: { ...claudeCode, options: { ...CLI_FLAG_DELIVERY, ...claudeCode.options } },
+      claudeCode: {
+        ...claudeCode,
+        options: {
+          ...options,
+          // An explicit `undefined` would let the adapter fall back to stdin delivery.
+          mcpServersDelivery: options.mcpServersDelivery ?? CLI_FLAG_DELIVERY.mcpServersDelivery,
+          settingsDelivery: options.settingsDelivery ?? CLI_FLAG_DELIVERY.settingsDelivery,
+        },
+      },
     },
   };
 }
