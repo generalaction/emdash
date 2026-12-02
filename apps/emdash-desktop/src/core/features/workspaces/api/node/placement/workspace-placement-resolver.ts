@@ -75,7 +75,11 @@ export class WorkspacePlacementResolver {
     const resolved = resolveWorktreeRoot({
       projectWorktreeRoot,
       hostWorktreeRoot: hostWorktreeRoot ?? null,
-      builtInWorktreeRoot: builtInWorktreeRootFor(homeDirectory, homeResult.data.profile),
+      builtInWorktreeRoot: builtInWorktreeRootFor(
+        homeDirectory,
+        homeResult.data.profile,
+        project.path
+      ),
       homeDirectory,
       pathProfile: homeResult.data.profile,
     });
