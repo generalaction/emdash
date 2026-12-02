@@ -100,8 +100,9 @@ function runElectronRebuild(onlyModules: string[]) {
   process.exit(typeof result.status === 'number' ? result.status : 1);
 }
 
-// Only better-sqlite3 needs an Electron-ABI build (fetched as a prebuild when
-// upstream ships one for the current Electron ABI). node-pty is a pure N-API
+// better-sqlite3 13 ships Node-API prebuilds that Node and Electron both load,
+// so this rebuild compiles nothing where one matches the platform; it still
+// builds from source elsewhere. node-pty is a pure N-API
 // addon — its one install-time binary serves both the Node and Electron
 // runtimes — so it is never rebuilt here, and EMDASH_DISABLE_PTY needs no
 // postinstall handling anymore.
