@@ -109,7 +109,7 @@ export class SubagentTranscripts {
           event.description === undefined ? old.info.description : event.description;
         if (
           route?.parentSessionId === sessionId &&
-          route.runEnded &&
+          (route.runEnded || this.replayUnstated.has(childId)) &&
           (event.state == null || event.state === 'unknown')
         ) {
           // A late metadata patch must not synthesize a new running row for a settled child.

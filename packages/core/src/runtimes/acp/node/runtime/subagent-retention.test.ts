@@ -365,6 +365,36 @@ describe('capping subagent transcripts with the ACP router', () => {
     expect(capped.changed).toEqual([]);
   });
 
+  it('does not count a replayed nested child as running when its evicted parent renames it', () => {
+    const capped = run(1);
+    const uncapped = run(Infinity);
+    for (const scenario of [capped, uncapped]) {
+      const finish = scenario.beginReplay();
+      scenario.deliver(announcement(ROOT, 'p', 'running'));
+      scenario.deliver(task('p', ROOT, 'p'));
+      // Replayed without a state: replay settles it, the router keeps its route active.
+      scenario.deliver(announcement('p', 'k'));
+      scenario.deliver(task('k', 'p', 'k'));
+      scenario.deliver(announcement(ROOT, 'p', 'idle'));
+      finishChild(scenario, 'x');
+      finish();
+      scenario.endReplay();
+    }
+    expect(capped.transcripts.sessionIds()).toEqual(['x']);
+    expect(capped.route('k')).toMatchObject({ active: true, runEnded: false });
+
+    for (const scenario of [capped, uncapped]) {
+      scenario.deliver(announcement('p', 'k', undefined, 'Renamed'));
+    }
+    expect(capped.transcripts.get('p')).toBeUndefined();
+    expect(capped.transcripts.row(capped.root, 'k')).toMatchObject({
+      title: 'Renamed',
+      state: 'idle',
+    });
+    expect(uncapped.transcripts.runningNestedCount()).toBe(0);
+    expect(capped.transcripts.runningNestedCount()).toBe(0);
+  });
+
   it('lets a replayed Agent-launched grandchild release its ancestors once its parent is dropped', () => {
     const capped = run(1);
     const finish = capped.beginReplay();
