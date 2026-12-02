@@ -402,8 +402,9 @@ describe('Theme generation', () => {
           }
         });
 
-        it('achieves WCAG 2.1 AA (≥ 4.5:1) for all 16 ANSI colors against terminal background', () => {
+        it('achieves WCAG 2.1 AA (≥ 4.5:1) for readable ANSI colors against terminal background and strong white-on-black contrast', () => {
           for (const color of TERMINAL_ANSI_COLORS) {
+            if (theme.polarity === 'dark' && color === 'black') continue;
             const hex = theme.terminal[color];
             const ratioOnPaper = wcag(hex, terminalBgHex);
             expect(
@@ -416,6 +417,14 @@ describe('Theme generation', () => {
               ratioOnPage,
               `${theme.id}.${color} (${hex}) vs neutral.1 (${pageBgHex}) = ${ratioOnPage.toFixed(2)}`
             ).toBeGreaterThanOrEqual(4.5);
+          }
+
+          if (theme.polarity === 'dark') {
+            const whiteOnBlack = wcag(theme.terminal.white, theme.terminal.black);
+            expect(
+              whiteOnBlack,
+              `${theme.id}: white (${theme.terminal.white}) on black (${theme.terminal.black}) = ${whiteOnBlack.toFixed(2)}`
+            ).toBeGreaterThanOrEqual(7.0);
           }
         });
 
@@ -462,7 +471,7 @@ describe('Theme generation', () => {
       });
     }
 
-    it('guarantees ≥ 4.5 WCAG contrast for custom edge-case themes (monochrome, high contrast, OLED)', () => {
+    it('guarantees ≥ 4.5 WCAG contrast for custom edge-case themes (monochrome, mid-gray paper, high contrast)', () => {
       const customThemes = [
         defineTheme({
           id: 'mono-light',
@@ -470,6 +479,14 @@ describe('Theme generation', () => {
           polarity: 'light',
           accent: 200,
           chroma: 0,
+        }),
+        defineTheme({
+          id: 'mid-gray-light',
+          label: 'Mid Gray Light',
+          polarity: 'light',
+          accent: 200,
+          chroma: 0,
+          surfaceLightness: { paper: 0.5 },
         }),
         defineTheme({
           id: 'high-contrast-dark',
@@ -484,6 +501,7 @@ describe('Theme generation', () => {
       for (const theme of customThemes) {
         const bgHex = colorToHex(theme.surfaces.paper.base);
         for (const color of TERMINAL_ANSI_COLORS) {
+          if (theme.polarity === 'dark' && color === 'black') continue;
           const hex = theme.terminal[color];
           expect(hex).toMatch(HEX_RE);
           expect(

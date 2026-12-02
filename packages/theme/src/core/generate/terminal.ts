@@ -48,7 +48,6 @@ const LIGHT_BRIGHT_WCAG = 4.7;
 const LIGHT_CYAN_NORMAL_WCAG = 6.2;
 
 const DARK_NEUTRAL_WCAG = {
-  black: 4.75,
   brightBlack: 6.5,
   white: 10.0,
   brightWhiteMin: 12.0,
@@ -96,6 +95,9 @@ function extractOklch(cssColor: string): { l: number; c: number; h: number } {
 /**
  * Binary-search OKLCH lightness so the quantized sRGB hex meets `targetWcag`
  * against `bgHex`, preserving hue and keeping as much chroma as sRGB allows.
+ * If the polarity's preferred direction cannot reach `targetWcag` (e.g. a
+ * mid-gray custom paper background), falls back to whichever direction yields
+ * higher contrast.
  */
 function solveLForWcag(
   hue: number,
@@ -104,15 +106,25 @@ function solveLForWcag(
   targetWcag: number,
   polarity: Polarity
 ): string {
+  const preferredExtreme = polarity === 'light' ? '#000000' : '#ffffff';
+  const oppositeExtreme = polarity === 'light' ? '#ffffff' : '#000000';
+  const effectivePolarity: Polarity =
+    wcagContrast(preferredExtreme, bgHex) < targetWcag &&
+    wcagContrast(oppositeExtreme, bgHex) > wcagContrast(preferredExtreme, bgHex)
+      ? polarity === 'light'
+        ? 'dark'
+        : 'light'
+      : polarity;
+
   const bgL = extractOklch(bgHex).l;
-  let lo = polarity === 'light' ? 0 : bgL;
-  let hi = polarity === 'light' ? bgL : 1;
+  let lo = effectivePolarity === 'light' ? 0 : bgL;
+  let hi = effectivePolarity === 'light' ? bgL : 1;
 
   for (let i = 0; i < BINARY_SEARCH_ITERATIONS; i++) {
     const mid = (lo + hi) / 2;
     const hex = oklchToSrgbHex(mid, chroma, hue);
     const ratio = wcagContrast(hex, bgHex);
-    if (polarity === 'light') {
+    if (effectivePolarity === 'light') {
       // Lower L = darker = higher contrast against a light background.
       if (ratio < targetWcag) hi = mid;
       else lo = mid;
@@ -123,11 +135,11 @@ function solveLForWcag(
     }
   }
 
-  let l = polarity === 'light' ? lo : hi;
+  let l = effectivePolarity === 'light' ? lo : hi;
   let hex = oklchToSrgbHex(l, chroma, hue);
 
   // Guard against minor non-monotonicity from sRGB gamut mapping or 8-bit quantization.
-  const step = polarity === 'light' ? -0.005 : 0.005;
+  const step = effectivePolarity === 'light' ? -0.005 : 0.005;
   while (wcagContrast(hex, bgHex) < targetWcag && l > 0 && l < 1) {
     l = Math.max(0, Math.min(1, l + step));
     hex = oklchToSrgbHex(l, chroma, hue);
@@ -213,9 +225,13 @@ export function generateTerminalPalette(
       ? solveLForWcag(cyanHue, cyanChroma11, bgHex, DARK_CYAN_BRIGHT_WCAG, 'dark')
       : solveLForWcag(cyanHue, cyanChroma9, bgHex, LIGHT_BRIGHT_WCAG, 'light');
 
+  // On dark themes, keep ANSI black genuinely dark (matching the elevated surface,
+  // e.g. Solarized Dark's base02) so white-on-black block art / QR codes retain
+  // strong contrast (minimumContrastRatio intentionally skips block glyphs while
+  // still lifting ANSI black text on the default dark background).
   const black =
     polarity === 'dark'
-      ? solveLForWcag(neutralTint.h, neutralTint.c, bgHex, DARK_NEUTRAL_WCAG.black, 'dark')
+      ? colorToHex(surfaces.elevated.base)
       : ensureMinWcag(scales.neutral.steps[11], bgHex, LIGHT_NEUTRAL_WCAG.blackMin, 'light');
 
   const brightBlack =

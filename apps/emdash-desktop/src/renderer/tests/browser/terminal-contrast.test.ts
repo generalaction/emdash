@@ -38,7 +38,7 @@ const LIGHT_ANSI_PALETTE = {
 
 const DARK_PAPER_BG = '#191919';
 const DARK_ANSI_PALETTE = {
-  black: '#868585',
+  black: '#252525',
   red: '#f7575a',
   green: '#00a737',
   yellow: '#dd9200',
@@ -308,28 +308,36 @@ describe('terminal minimum contrast', () => {
       LIGHT_ANSI_PALETTE.brightWhite
     );
 
-    // Dark theme: ANSI black renders verbatim at >= 4.5 contrast, while a low-contrast
-    // 24-bit foreground is still lifted by minimumContrastRatio.
+    // Dark theme: white-on-black block art (e.g. QR codes, which minimumContrastRatio
+    // skips) keeps strong contrast, ANSI black text on the default dark background is
+    // still lifted by minimumContrastRatio, and low-contrast 24-bit output is rescued.
     setAnsiThemeVars(DARK_PAPER_BG, '#eae9e9', DARK_ANSI_PALETTE, 'xterm');
     lightPty.refreshTheme();
     await new Promise<void>((resolve) =>
       lightPty.terminal.write(
-        '\r\n\x1b[30mDARKBLK\x1b[0m \x1b[38;2;32;32;32mTRUECOLOR\x1b[0m',
+        '\r\n\x1b[30mDARKBLK\x1b[0m \x1b[37;40m█\x1b[0m \x1b[38;2;32;32;32mTRUECOLOR\x1b[0m',
         resolve
       )
     );
 
     await waitUntil(
-      'xterm to render dark ANSI and 24-bit cells',
-      () => findLightCell('DARKBLK') !== undefined && findLightCell('TRUECOLOR') !== undefined,
+      'xterm to render dark ANSI, block art, and 24-bit cells',
+      () =>
+        findLightCell('DARKBLK') !== undefined &&
+        findLightCell('█') !== undefined &&
+        findLightCell('TRUECOLOR') !== undefined,
       () => Array.from(lightRows?.querySelectorAll('span') ?? [], (span) => span.textContent)
     );
 
     const darkBlackColor = getComputedStyle(findLightCell('DARKBLK')!).color;
-    expect(rgbCssToHex(darkBlackColor)).toBe(DARK_ANSI_PALETTE.black);
     expect(contrastRatio(darkBlackColor, DARK_PAPER_BG)).toBeGreaterThanOrEqual(
       TERMINAL_MINIMUM_CONTRAST_RATIO
     );
+
+    const blockStyle = getComputedStyle(findLightCell('█')!);
+    expect(rgbCssToHex(blockStyle.color)).toBe(DARK_ANSI_PALETTE.white);
+    expect(rgbCssToHex(blockStyle.backgroundColor)).toBe(DARK_ANSI_PALETTE.black);
+    expect(contrastRatio(blockStyle.color, blockStyle.backgroundColor)).toBeGreaterThanOrEqual(7.0);
 
     const trueColorRendered = getComputedStyle(findLightCell('TRUECOLOR')!).color;
     expect(rgbCssToHex(trueColorRendered)).not.toBe('#202020');
