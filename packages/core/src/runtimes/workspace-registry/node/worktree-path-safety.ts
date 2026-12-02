@@ -4,6 +4,12 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { BoundExec } from '#services/exec/api';
 import { defaultGitExecFactory, type GitExecFactory } from '#services/exec/node/git-exec';
 
+/** How to recover from a worktree root that overlaps the repository. */
+const WORKTREE_ROOT_OVERLAP_GUIDANCE =
+  'Change the Worktree root to a directory outside the repository, either for this project ' +
+  "(the project's settings) or as the host default (Settings → System for this computer, " +
+  'Settings → Machines for a remote machine), then delete this failed task and create a new one.';
+
 export type WorktreePathMutation = 'create' | 'remove';
 
 export type WorktreePathError = {
@@ -59,8 +65,8 @@ export async function validateWorktreePath(
     if (samePath || pathsOverlap(canonicalRepoPath, canonicalTargetPath, pathOps)) {
       return unsafe(
         options.targetPath,
-        'new worktrees must not contain or be inside the repository. ' +
-          'Set a different worktree root for this project or host, then delete this failed task and create a new one.'
+        `new worktrees must not contain or be inside the repository at ${options.repoPath}. ` +
+          WORKTREE_ROOT_OVERLAP_GUIDANCE
       );
     }
   } else if (samePath) {

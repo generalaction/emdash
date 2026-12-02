@@ -14,6 +14,85 @@ describe('builtInWorktreeRootFor', () => {
   it('derives the win32 built-in root with backslashes', () => {
     expect(builtInWorktreeRootFor('C:\\Users\\me')).toBe('C:\\Users\\me\\emdash\\worktrees');
   });
+
+  describe('with a project path (issue #3462)', () => {
+    const home = '/home/me';
+
+    it.each([
+      ['an unrelated repository', '/home/me/code/app'],
+      [
+        'a repository under ~/emdash that does not contain the root',
+        '/home/me/emdash/repositories/app',
+      ],
+      [
+        'a repository inside the built-in root itself',
+        '/home/me/emdash/worktrees/app-1234abcd/task',
+      ],
+      ['a sibling whose name only shares a prefix', '/home/me/emdash2'],
+      ['a repository at the fallback root', '/home/me/emdash-worktrees'],
+      ['a repository on another root', '/srv/emdash'],
+    ])('keeps ~/emdash/worktrees for %s', (_label, projectPath) => {
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, projectPath)).toBe(
+        '/home/me/emdash/worktrees'
+      );
+    });
+
+    it.each([
+      ['~/emdash', '/home/me/emdash'],
+      ['~/emdash with a trailing slash', '/home/me/emdash/'],
+      ['~/emdash/worktrees', '/home/me/emdash/worktrees'],
+    ])('falls back to ~/emdash-worktrees for a repository at %s', (_label, projectPath) => {
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, projectPath)).toBe(
+        '/home/me/emdash-worktrees'
+      );
+    });
+
+    it('falls back for a remote host repository at ~/emdash', () => {
+      expect(builtInWorktreeRootFor('/home/dev', POSIX_PATH_PROFILE, '/home/dev/emdash')).toBe(
+        '/home/dev/emdash-worktrees'
+      );
+    });
+
+    it('keeps the primary root when every candidate overlaps the project', () => {
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, '/home/me')).toBe(
+        '/home/me/emdash/worktrees'
+      );
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, '/')).toBe(
+        '/home/me/emdash/worktrees'
+      );
+    });
+
+    it('keeps the primary root for an unparseable project path', () => {
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, 'relative/emdash')).toBe(
+        '/home/me/emdash/worktrees'
+      );
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, '')).toBe(
+        '/home/me/emdash/worktrees'
+      );
+    });
+
+    it('compares with the host case sensitivity', () => {
+      expect(builtInWorktreeRootFor(home, POSIX_PATH_PROFILE, '/home/me/Emdash')).toBe(
+        '/home/me/emdash/worktrees'
+      );
+      const caseInsensitivePosix = {
+        ...POSIX_PATH_PROFILE,
+        caseSensitivity: 'insensitive' as const,
+      };
+      expect(builtInWorktreeRootFor('/Users/me', caseInsensitivePosix, '/Users/me/Emdash')).toBe(
+        '/Users/me/emdash-worktrees'
+      );
+    });
+
+    it('falls back for a win32 repository at ~/emdash regardless of case', () => {
+      expect(
+        builtInWorktreeRootFor('C:\\Users\\me', WIN32_PATH_PROFILE, 'c:\\users\\ME\\Emdash')
+      ).toBe('C:\\Users\\me\\emdash-worktrees');
+      expect(
+        builtInWorktreeRootFor('C:\\Users\\me', WIN32_PATH_PROFILE, 'C:\\Users\\me\\code\\emdash')
+      ).toBe('C:\\Users\\me\\emdash\\worktrees');
+    });
+  });
 });
 
 describe('normalizeWorktreeRootPath', () => {

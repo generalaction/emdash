@@ -173,7 +173,7 @@ export async function createProvider(
             createPathProfile({ style: home.path.root.kind === 'posix' ? 'posix' : 'win32' });
           return {
             hostWorktreeRoot: hostDefaults.worktreeRoot ?? null,
-            builtInWorktreeRoot: builtInWorktreeRootFor(homeDirectory, pathProfile),
+            builtInWorktreeRoot: builtInWorktreeRootFor(homeDirectory, pathProfile, project.path),
             homeDirectory,
             pathProfile,
             hostTmux: hostDefaults.tmux ?? null,
