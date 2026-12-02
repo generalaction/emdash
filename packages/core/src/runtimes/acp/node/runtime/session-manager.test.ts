@@ -3142,5 +3142,31 @@ describe('provider-native option persistence', () => {
       expect(cancelled()).toEqual(['session-1', 'child-stuck', 'session-1', 'child-2']);
       await rt.dispose();
     });
+
+    it('evicts settled child history at the default cap and can still stop a resumed child', async () => {
+      const conversationId = 'conv-subagent-history-cap';
+      const { rt, client, cancelled } = await enrichedRuntime(conversationId);
+      const history = (id: string) => rt.loadHistory(conversationId, undefined, undefined, id);
+      for (let i = 0; i <= 256; i++) {
+        const id = `child-${i}`;
+        await client.sessionUpdate(subagent(id));
+        await client.sessionUpdate(parentMessage(id, `run-${i}`));
+        await client.sessionUpdate(subagent(id, { state: 'idle', stopReason: 'end_turn' }));
+      }
+      expect(await history('child-0')).toMatchObject({ data: { kind: 'unavailable' } });
+      expect(await history('child-1')).toMatchObject({ data: { kind: 'available' } });
+
+      await client.sessionUpdate(parentMessage('child-0', 'resume'));
+      await client.sessionUpdate(subagent('child-0'));
+      await rt.cancelTurn(conversationId);
+      expect(cancelled()).toContain('child-0');
+      expect(await history('child-0')).toMatchObject({
+        data: {
+          kind: 'available',
+          turns: [{ items: [expect.objectContaining({ text: 'prompt' })] }],
+        },
+      });
+      await rt.dispose();
+    });
   });
 });

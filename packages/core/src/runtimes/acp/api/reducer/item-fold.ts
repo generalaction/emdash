@@ -573,7 +573,7 @@ function buildTree(flatItems: TranscriptItem[], turnId: string): TranscriptItem[
   return wrapToolRuns(attached.sort(compareSeq)) as TranscriptItem[];
 }
 
-function normalizeToolStructure(items: TranscriptItem[], turnId: string): TranscriptItem[] {
+export function normalizeToolStructure(items: TranscriptItem[], turnId: string): TranscriptItem[] {
   return buildTree(flattenItems(items), turnId);
 }
 

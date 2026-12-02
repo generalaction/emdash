@@ -37,9 +37,10 @@ import type { SessionConfigState, SessionUsage } from '../models/config';
 import type { PlanState } from '../models/plan';
 import type { TranscriptSnapshot, TranscriptPosition } from '../models/transcript';
 import type { TranscriptSubagent, TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
-import { routeEvent } from './event-routing';
+import { isToolEvent, routeEvent } from './event-routing';
 import type { EnrichHook, NormalizedEvent } from './normalized-event';
 import { initialState, reduce, type ParserState, type ReducerDeps } from './reducer';
+import { retainTranscript, type TranscriptLimits } from './transcript-retention';
 
 export interface AcpTranscriptParserDeps {
   conversationId: string;
@@ -64,6 +65,7 @@ export class AcpTranscriptParser {
   private generation = crypto.randomUUID();
   private state: ParserState;
   private readonly deps: ReducerDeps;
+  private readonly prunedTools = new Set<string>();
 
   constructor(deps: AcpTranscriptParserDeps) {
     this.state = initialState();
@@ -80,6 +82,12 @@ export class AcpTranscriptParser {
   }
 
   pushEvent(event: NormalizedEvent, at = Date.now()): void {
+    if (isToolEvent(event) && this.prunedTools.has(event.toolCallId)) {
+      if (event.kind === 'tool_update' || ('operation' in event && event.operation === 'update')) {
+        return;
+      }
+      this.prunedTools.delete(event.toolCallId);
+    }
     this.state = reduce(this.state, { kind: 'event', event, at }, this.deps);
   }
 
@@ -126,6 +134,7 @@ export class AcpTranscriptParser {
 
   beginReplay(at = Date.now()): void {
     this.generation = crypto.randomUUID();
+    this.prunedTools.clear();
     this.state = reduce(this.state, { kind: 'replay_start', at }, this.deps);
   }
 
@@ -138,6 +147,7 @@ export class AcpTranscriptParser {
    */
   reset(): void {
     this.generation = crypto.randomUUID();
+    this.prunedTools.clear();
     this.state = initialState();
   }
 
@@ -168,6 +178,34 @@ export class AcpTranscriptParser {
 
   get agents(): readonly AgentState[] {
     return this.state.agents;
+  }
+
+  knowsTool(toolCallId: string): boolean {
+    return (
+      this.state.toolOwners.has(toolCallId) ||
+      this.state.pendingTools.some((event) => event.toolCallId === toolCallId)
+    );
+  }
+
+  /** Returns nested session rows that were removed from retained history. */
+  retainHistory(
+    limits: TranscriptLimits,
+    hasChildTranscript: (sessionId: string) => boolean
+  ): string[] {
+    const previous = this.state;
+    this.state = retainTranscript(previous, limits, hasChildTranscript);
+    if (this.state === previous) return [];
+    for (const id of previous.toolOwners.keys()) {
+      if (!this.state.toolOwners.has(id)) this.prunedTools.add(id);
+    }
+    // Bound the window for late updates to discarded tool rows.
+    while (this.prunedTools.size > limits.tools) {
+      const oldest = this.prunedTools.values().next().value;
+      if (oldest !== undefined) this.prunedTools.delete(oldest);
+    }
+    return [...previous.subagentRowTurns.keys()].filter(
+      (id) => !this.state.subagentRowTurns.has(id)
+    );
   }
 
   /** The subagent row announced on this transcript for `sessionId`, or null. */

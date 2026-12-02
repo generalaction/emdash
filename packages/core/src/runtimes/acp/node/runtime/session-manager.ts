@@ -167,6 +167,8 @@ export class SessionManager {
         this.router.register(processOwner, acpSessionId, conversationId),
       beginLoad: (processOwner, acpSessionId, conversationId) =>
         this.router.beginLoad(processOwner, acpSessionId, conversationId),
+      childTranscriptRoute: (processOwner, conversationId, sessionId) =>
+        this.router.childTranscriptRoute(processOwner, conversationId, sessionId),
     });
     this.lifecycle = createSessionLifecycle({
       name: 'SessionManager',

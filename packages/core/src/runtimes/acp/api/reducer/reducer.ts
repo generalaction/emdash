@@ -115,10 +115,6 @@ export function initialState(): ParserState {
   };
 }
 
-function nextTurnIndex(t: TranscriptSlice): number {
-  return t.committed.length + (t.active ? 1 : 0);
-}
-
 function nextTurnSeq(t: TranscriptSlice): number {
   return t.committed.at(-1)?.seq !== undefined ? t.committed.at(-1)!.seq + 1 : 0;
 }
@@ -128,8 +124,9 @@ function openTurn(
   deps: ReducerDeps,
   initiator: TranscriptTurnInitiator
 ): TranscriptSlice {
-  const id = makeTurnId(deps.conversationId, nextTurnIndex(t));
-  const turn: TranscriptTurn = { id, seq: nextTurnSeq(t), initiator, items: [] };
+  const seq = nextTurnSeq(t);
+  const id = makeTurnId(deps.conversationId, seq);
+  const turn: TranscriptTurn = { id, seq, initiator, items: [] };
   return { ...t, active: turn };
 }
 

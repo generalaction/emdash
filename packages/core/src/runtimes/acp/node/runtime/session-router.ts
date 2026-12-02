@@ -301,6 +301,15 @@ export class SessionRouter implements InboundRouter {
       .map(([childSessionId]) => childSessionId);
   }
 
+  childTranscriptRoute(
+    processOwner: string,
+    conversationId: string,
+    sessionId: string
+  ): Readonly<Pick<ChildSessionRoute, 'parentSessionId' | 'active' | 'runEnded'>> | undefined {
+    const route = this.childRoutes.get(processOwner)?.get(sessionId);
+    return route?.conversationId === conversationId ? route : undefined;
+  }
+
   hasRoutesFor(conversationId: string): boolean {
     for (const bySession of this.routes.values()) {
       if ([...bySession.values()].includes(conversationId)) return true;

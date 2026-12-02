@@ -81,8 +81,10 @@ export class SessionCell {
     this._acpSessionId = deps.acpSessionId;
     this.machine = new SessionMachine(deps.conversationId);
     this.transcript = new AcpTranscriptParser({ conversationId: deps.conversationId });
-    this.subagents = new SubagentTranscripts(deps.conversationId, (sessionId) =>
-      this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId)
+    this.subagents = new SubagentTranscripts(
+      deps.conversationId,
+      (sessionId) => this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId),
+      { root: this.transcript, routeFor: deps.childTranscriptRoute }
     );
     this.rawLog = new RawAcpLog({
       conversationId: deps.conversationId,
