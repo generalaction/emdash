@@ -3,15 +3,93 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // not inside a test where it counts against the per-test timeout.
 import { createLoginTerminal } from '@core/features/settings/browser/agents-page/AgentSignInModal';
 import {
+  buildTheme,
   disposeAllPtys,
   FrontendPty,
   SHARED_TERMINAL_OPTIONS,
   TERMINAL_MINIMUM_CONTRAST_RATIO,
+  XTERM_ANSI_CSS_VARS,
 } from '@core/features/terminals/api/browser/pty/pty';
 
 const DARK_BG = '#101010';
-// xterm's default ANSI black, which the app theme leaves unchanged.
+// xterm's default ANSI black when no ANSI palette CSS vars are set.
 const XTERM_ANSI_BLACK = '#2e3436';
+
+// Mirrors the generated light/dark ANSI palettes from packages/theme/src/__generated__/theme.css.
+const LIGHT_PAPER_BG = '#fdfdfd';
+const LIGHT_ANSI_PALETTE = {
+  black: '#222122',
+  red: '#a43a3b',
+  green: '#027026',
+  yellow: '#805000',
+  blue: '#0d62ad',
+  magenta: '#794ca5',
+  cyan: '#006a76',
+  white: '#656364',
+  brightBlack: '#504f50',
+  brightRed: '#d4353e',
+  brightGreen: '#008511',
+  brightYellow: '#9f6600',
+  brightBlue: '#0070df',
+  brightMagenta: '#9451d3',
+  brightCyan: '#007e8b',
+  brightWhite: '#737273',
+} as const;
+
+const DARK_PAPER_BG = '#191919';
+const DARK_ANSI_PALETTE = {
+  black: '#868585',
+  red: '#f7575a',
+  green: '#00a737',
+  yellow: '#dd9200',
+  blue: '#0392ff',
+  magenta: '#b572f7',
+  cyan: '#009fae',
+  white: '#c5c3c3',
+  brightBlack: '#9f9d9d',
+  brightRed: '#ff9692',
+  brightGreen: '#71cb7d',
+  brightYellow: '#e3ab39',
+  brightBlue: '#71bcff',
+  brightMagenta: '#d2a4ff',
+  brightCyan: '#00c7d8',
+  brightWhite: '#eae9e9',
+} as const;
+
+type AnsiPalette = Record<keyof typeof XTERM_ANSI_CSS_VARS, string>;
+
+function setAnsiThemeVars(
+  bg: string,
+  fg: string,
+  palette: AnsiPalette,
+  slot: 'xterm' | 'theme' = 'xterm'
+): void {
+  const root = document.documentElement.style;
+  root.setProperty('--xterm-bg', bg);
+  root.setProperty('--xterm-fg', fg);
+  root.setProperty('--xterm-cursor', fg);
+  root.setProperty('--xterm-cursor-accent', bg);
+  for (const [key, [xtermVar, themeVar]] of Object.entries(XTERM_ANSI_CSS_VARS) as Array<
+    [keyof typeof XTERM_ANSI_CSS_VARS, readonly [string, string]]
+  >) {
+    root.removeProperty(xtermVar);
+    root.removeProperty(themeVar);
+    root.setProperty(slot === 'xterm' ? xtermVar : themeVar, palette[key]);
+  }
+}
+
+function clearAnsiThemeVars(): void {
+  const root = document.documentElement.style;
+  for (const [xtermVar, themeVar] of Object.values(XTERM_ANSI_CSS_VARS)) {
+    root.removeProperty(xtermVar);
+    root.removeProperty(themeVar);
+  }
+}
+
+function rgbCssToHex(value: string): string {
+  const [r, g, b] = parseCssColor(value);
+  return `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+}
 
 function noopConnector() {
   return {
@@ -101,6 +179,7 @@ describe('terminal minimum contrast', () => {
 
   afterEach(async () => {
     disposeAllPtys();
+    clearAnsiThemeVars();
     document.querySelector('[data-terminal-host="true"]')?.remove();
     document.querySelector('[data-test-mount="true"]')?.remove();
     vi.restoreAllMocks();
@@ -157,6 +236,104 @@ describe('terminal minimum contrast', () => {
 
     const rendered = getComputedStyle(findCell()!).color;
     expect(contrastRatio(rendered, DARK_BG)).toBeGreaterThanOrEqual(
+      TERMINAL_MINIMUM_CONTRAST_RATIO
+    );
+  });
+
+  it('passes all 16 ANSI colours to xterm for both FrontendPty and login terminals', async () => {
+    setAnsiThemeVars(LIGHT_PAPER_BG, '#222122', LIGHT_ANSI_PALETTE, 'xterm');
+
+    const pty = new FrontendPty(
+      'ansi-light-session',
+      undefined,
+      undefined,
+      undefined,
+      noopConnector()
+    );
+    expect(pty.terminal.options.theme).toMatchObject(LIGHT_ANSI_PALETTE);
+
+    const loginTerminal = createLoginTerminal();
+    try {
+      expect(loginTerminal.options.theme).toMatchObject(LIGHT_ANSI_PALETTE);
+    } finally {
+      loginTerminal.dispose();
+    }
+
+    // Switching to dark theme (via --em-terminal-* fallback) updates all 16 ANSI colours.
+    setAnsiThemeVars(DARK_PAPER_BG, '#eae9e9', DARK_ANSI_PALETTE, 'theme');
+    pty.refreshTheme();
+    expect(pty.terminal.options.theme).toMatchObject(DARK_ANSI_PALETTE);
+    expect(buildTheme()).toMatchObject(DARK_ANSI_PALETTE);
+  });
+
+  it('renders theme ANSI colours verbatim without minimumContrastRatio distortion and still rescues 24-bit output', async () => {
+    setAnsiThemeVars(LIGHT_PAPER_BG, '#222122', LIGHT_ANSI_PALETTE, 'xterm');
+    const lightPty = new FrontendPty(
+      'ansi-light-render',
+      undefined,
+      undefined,
+      undefined,
+      noopConnector()
+    );
+    lightPty.mount(createVisibleContainer());
+
+    await new Promise<void>((resolve) =>
+      lightPty.terminal.write(
+        '\x1b[33mYELLOW\x1b[0m \x1b[37mWHITE\x1b[0m \x1b[97mBRIGHT\x1b[0m',
+        resolve
+      )
+    );
+    const lightRows = lightPty.ownedContainer.querySelector('.xterm-rows');
+    const findLightCell = (text: string) =>
+      Array.from(lightRows?.querySelectorAll('span') ?? []).find(
+        (span) => span.textContent === text
+      );
+
+    await waitUntil(
+      'xterm to render light ANSI cells',
+      () =>
+        findLightCell('YELLOW') !== undefined &&
+        findLightCell('WHITE') !== undefined &&
+        findLightCell('BRIGHT') !== undefined,
+      () => Array.from(lightRows?.querySelectorAll('span') ?? [], (span) => span.textContent)
+    );
+
+    expect(rgbCssToHex(getComputedStyle(findLightCell('YELLOW')!).color)).toBe(
+      LIGHT_ANSI_PALETTE.yellow
+    );
+    expect(rgbCssToHex(getComputedStyle(findLightCell('WHITE')!).color)).toBe(
+      LIGHT_ANSI_PALETTE.white
+    );
+    expect(rgbCssToHex(getComputedStyle(findLightCell('BRIGHT')!).color)).toBe(
+      LIGHT_ANSI_PALETTE.brightWhite
+    );
+
+    // Dark theme: ANSI black renders verbatim at >= 4.5 contrast, while a low-contrast
+    // 24-bit foreground is still lifted by minimumContrastRatio.
+    setAnsiThemeVars(DARK_PAPER_BG, '#eae9e9', DARK_ANSI_PALETTE, 'xterm');
+    lightPty.refreshTheme();
+    await new Promise<void>((resolve) =>
+      lightPty.terminal.write(
+        '\r\n\x1b[30mDARKBLK\x1b[0m \x1b[38;2;32;32;32mTRUECOLOR\x1b[0m',
+        resolve
+      )
+    );
+
+    await waitUntil(
+      'xterm to render dark ANSI and 24-bit cells',
+      () => findLightCell('DARKBLK') !== undefined && findLightCell('TRUECOLOR') !== undefined,
+      () => Array.from(lightRows?.querySelectorAll('span') ?? [], (span) => span.textContent)
+    );
+
+    const darkBlackColor = getComputedStyle(findLightCell('DARKBLK')!).color;
+    expect(rgbCssToHex(darkBlackColor)).toBe(DARK_ANSI_PALETTE.black);
+    expect(contrastRatio(darkBlackColor, DARK_PAPER_BG)).toBeGreaterThanOrEqual(
+      TERMINAL_MINIMUM_CONTRAST_RATIO
+    );
+
+    const trueColorRendered = getComputedStyle(findLightCell('TRUECOLOR')!).color;
+    expect(rgbCssToHex(trueColorRendered)).not.toBe('#202020');
+    expect(contrastRatio(trueColorRendered, DARK_PAPER_BG)).toBeGreaterThanOrEqual(
       TERMINAL_MINIMUM_CONTRAST_RATIO
     );
   });

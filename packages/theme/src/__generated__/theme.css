@@ -346,6 +346,22 @@
     --em-syntax-editor-find-match-hl: #95c9ff30;
     --em-syntax-editor-scrollbar-bg: #c5c4c460;
     --em-syntax-editor-scrollbar-hover: #cfcece80;
+    --em-terminal-black: #222122;
+    --em-terminal-red: #a43a3b;
+    --em-terminal-green: #027026;
+    --em-terminal-yellow: #805000;
+    --em-terminal-blue: #0d62ad;
+    --em-terminal-magenta: #794ca5;
+    --em-terminal-cyan: #006a76;
+    --em-terminal-white: #656364;
+    --em-terminal-bright-black: #504f50;
+    --em-terminal-bright-red: #d4353e;
+    --em-terminal-bright-green: #008511;
+    --em-terminal-bright-yellow: #9f6600;
+    --em-terminal-bright-blue: #0070df;
+    --em-terminal-bright-magenta: #9451d3;
+    --em-terminal-bright-cyan: #007e8b;
+    --em-terminal-bright-white: #737273;
     --em-space-0: 0;
     --em-space-0-5: 2px;
     --em-space-1: 4px;
@@ -713,6 +729,22 @@
     --em-syntax-editor-find-match-hl: #95c9ff30;
     --em-syntax-editor-scrollbar-bg: #c5c4c460;
     --em-syntax-editor-scrollbar-hover: #cfcece80;
+    --em-terminal-black: #222122;
+    --em-terminal-red: #a43a3b;
+    --em-terminal-green: #027026;
+    --em-terminal-yellow: #805000;
+    --em-terminal-blue: #0d62ad;
+    --em-terminal-magenta: #794ca5;
+    --em-terminal-cyan: #006a76;
+    --em-terminal-white: #656364;
+    --em-terminal-bright-black: #504f50;
+    --em-terminal-bright-red: #d4353e;
+    --em-terminal-bright-green: #008511;
+    --em-terminal-bright-yellow: #9f6600;
+    --em-terminal-bright-blue: #0070df;
+    --em-terminal-bright-magenta: #9451d3;
+    --em-terminal-bright-cyan: #007e8b;
+    --em-terminal-bright-white: #737273;
   }
 
   .emdark {
@@ -1057,6 +1089,22 @@
     --em-syntax-editor-find-match-hl: #04386830;
     --em-syntax-editor-scrollbar-bg: #38383860;
     --em-syntax-editor-scrollbar-hover: #62616180;
+    --em-terminal-black: #868585;
+    --em-terminal-red: #f7575a;
+    --em-terminal-green: #00a737;
+    --em-terminal-yellow: #dd9200;
+    --em-terminal-blue: #0392ff;
+    --em-terminal-magenta: #b572f7;
+    --em-terminal-cyan: #009fae;
+    --em-terminal-white: #c5c3c3;
+    --em-terminal-bright-black: #9f9d9d;
+    --em-terminal-bright-red: #ff9692;
+    --em-terminal-bright-green: #71cb7d;
+    --em-terminal-bright-yellow: #e3ab39;
+    --em-terminal-bright-blue: #71bcff;
+    --em-terminal-bright-magenta: #d2a4ff;
+    --em-terminal-bright-cyan: #00c7d8;
+    --em-terminal-bright-white: #eae9e9;
   }
 
   .emsolarized-light {
@@ -1401,6 +1449,22 @@
     --em-syntax-editor-find-match-hl: #9fcaef30;
     --em-syntax-editor-scrollbar-bg: #ccc6ad60;
     --em-syntax-editor-scrollbar-hover: #b6b39c80;
+    --em-terminal-black: #073642;
+    --em-terminal-red: #9d2d28;
+    --em-terminal-green: #515e00;
+    --em-terminal-yellow: #6a4e00;
+    --em-terminal-blue: #195a8a;
+    --em-terminal-magenta: #4e528a;
+    --em-terminal-cyan: #006761;
+    --em-terminal-white: #4e646a;
+    --em-terminal-bright-black: #3a4f56;
+    --em-terminal-bright-red: #d42828;
+    --em-terminal-bright-green: #647600;
+    --em-terminal-bright-yellow: #906700;
+    --em-terminal-bright-blue: #0072b8;
+    --em-terminal-bright-magenta: #6266b8;
+    --em-terminal-bright-cyan: #007c75;
+    --em-terminal-bright-white: #5c727a;
   }
 
   .emsolarized-dark {
@@ -1745,6 +1809,22 @@
     --em-syntax-editor-find-match-hl: #123b5930;
     --em-syntax-editor-scrollbar-bg: #2c5a6460;
     --em-syntax-editor-scrollbar-hover: #475c6380;
+    --em-terminal-black: #869494;
+    --em-terminal-red: #ff5b51;
+    --em-terminal-green: #8da218;
+    --em-terminal-yellow: #cda030;
+    --em-terminal-blue: #3c9de5;
+    --em-terminal-magenta: #8a91e7;
+    --em-terminal-cyan: #00afa5;
+    --em-terminal-white: #c7d6d5;
+    --em-terminal-bright-black: #9faead;
+    --em-terminal-bright-red: #ff9b8e;
+    --em-terminal-bright-green: #b5c774;
+    --em-terminal-bright-yellow: #d8b872;
+    --em-terminal-bright-blue: #84c4f9;
+    --em-terminal-bright-magenta: #b2bafa;
+    --em-terminal-bright-cyan: #63d5cb;
+    --em-terminal-bright-white: #eee8d5;
   }
 
   .density-comfortable {
