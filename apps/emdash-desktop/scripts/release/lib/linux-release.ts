@@ -22,28 +22,36 @@ const OBJDUMP_ARCH: Record<LinuxArch, string> = {
 
 interface LinuxNativeModuleRequirement {
   moduleName: string;
-  pathSuffix: string;
+  /** Locations in the order the module's loader tries them; the first one present is loaded. */
+  pathSuffixes: string[];
 }
 
 export interface LinuxNativeModuleSelection {
   selected: string[];
   missing: LinuxNativeModuleRequirement[];
-  duplicates: Array<LinuxNativeModuleRequirement & { files: string[] }>;
+  duplicates: Array<{ moduleName: string; pathSuffix: string; files: string[] }>;
 }
 
 function linuxNativeModuleRequirements(arch: LinuxArch): LinuxNativeModuleRequirement[] {
   return [
     {
       moduleName: 'better-sqlite3',
-      pathSuffix: 'node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+      // lib/binding.js loads a locally compiled binary if there is one, and otherwise the
+      // Node-API prebuild the package ships. Since better-sqlite3 13, installing or rebuilding
+      // compiles nothing when that prebuild exists, so releases ship the prebuild.
+      pathSuffixes: [
+        'node_modules/better-sqlite3/build/Debug/better_sqlite3.node',
+        'node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+        `node_modules/better-sqlite3/prebuilds/linux-${arch}.node`,
+      ],
     },
     {
       moduleName: 'node-pty',
-      pathSuffix: 'node_modules/node-pty/build/Release/pty.node',
+      pathSuffixes: ['node_modules/node-pty/build/Release/pty.node'],
     },
     {
       moduleName: '@parcel/watcher',
-      pathSuffix: `node_modules/@parcel/watcher-linux-${arch}-glibc/watcher.node`,
+      pathSuffixes: [`node_modules/@parcel/watcher-linux-${arch}-glibc/watcher.node`],
     },
   ];
 }
@@ -90,9 +98,9 @@ export function unversionedLibraries(needed: readonly string[]): string[] {
 }
 
 /**
- * Selects only native binaries that Linux can load at runtime. Some dependencies ship dormant
- * Darwin and Windows prebuilds in the package; validating those against the Linux architecture
- * would reject an otherwise correct release.
+ * Selects the native binary each module loads on Linux at runtime. Some dependencies ship dormant
+ * Darwin, Windows and musl prebuilds in the package; validating those against the Linux
+ * architecture would reject an otherwise correct release.
  */
 export function selectLinuxNativeModules(
   files: readonly string[],
@@ -101,18 +109,22 @@ export function selectLinuxNativeModules(
   const normalized = files.map((file) => ({ file, normalized: file.replaceAll('\\', '/') }));
   const selected: string[] = [];
   const missing: LinuxNativeModuleRequirement[] = [];
-  const duplicates: Array<LinuxNativeModuleRequirement & { files: string[] }> = [];
+  const duplicates: LinuxNativeModuleSelection['duplicates'] = [];
 
   for (const requirement of linuxNativeModuleRequirements(arch)) {
-    const matches = normalized
-      .filter(
-        ({ normalized: file }) =>
-          file === requirement.pathSuffix || file.endsWith(`/${requirement.pathSuffix}`)
-      )
-      .map(({ file }) => file);
-    if (matches.length === 0) missing.push(requirement);
-    else if (matches.length > 1) duplicates.push({ ...requirement, files: matches });
-    else selected.push(matches[0]);
+    let found = false;
+    for (const pathSuffix of requirement.pathSuffixes) {
+      const matches = normalized
+        .filter(({ normalized: file }) => file === pathSuffix || file.endsWith(`/${pathSuffix}`))
+        .map(({ file }) => file);
+      if (matches.length === 0) continue;
+      if (matches.length > 1) {
+        duplicates.push({ moduleName: requirement.moduleName, pathSuffix, files: matches });
+      } else selected.push(matches[0]);
+      found = true;
+      break;
+    }
+    if (!found) missing.push(requirement);
   }
 
   return { selected, missing, duplicates };

@@ -24,10 +24,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  betterSqliteBinaryCandidates,
   checkEscapeHatches,
   checkPinnedVersion,
   classifyElectronAbiProbe,
   formatReport,
+  isNodeApiAddon,
   overallExitCode,
   parsePnpmVersion,
   type CheckResult,
@@ -93,18 +95,39 @@ function checkAppSqliteElectronAbi(): CheckResult {
     };
   }
 
+  const { binary, nodeApi } = findAppSqliteBinary();
   try {
     // require() alone is not a probe: better-sqlite3 loads its native binding
     // lazily, so the addon is only dlopen'd when a Database is constructed.
     const Database = appRequire('better-sqlite3') as new (path: string) => { close: () => void };
     new Database(':memory:').close();
-    return classifyElectronAbiProbe({ loaded: true, expectedElectronAbi });
+    return classifyElectronAbiProbe({ loaded: true, binary, nodeApi, expectedElectronAbi });
   } catch (error) {
     return classifyElectronAbiProbe({
       loaded: false,
+      binary,
+      nodeApi,
       errorMessage: error instanceof Error ? error.message : String(error),
       expectedElectronAbi,
     });
+  }
+}
+
+/** The binary better-sqlite3's loader will pick, and whether it is a Node-API addon. */
+function findAppSqliteBinary(): { binary?: string; nodeApi: boolean } {
+  try {
+    const packageDir = path.dirname(appRequire.resolve('better-sqlite3/package.json'));
+    // Same musl test as the loader's fallback: glibc reports its runtime version.
+    const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
+      .header;
+    const musl = process.platform === 'linux' && !header?.glibcVersionRuntime;
+    const binary = betterSqliteBinaryCandidates(process.platform, process.arch, musl).find(
+      (candidate) => existsSync(path.join(packageDir, candidate))
+    );
+    if (!binary) return { nodeApi: false };
+    return { binary, nodeApi: isNodeApiAddon(readFileSync(path.join(packageDir, binary))) };
+  } catch {
+    return { nodeApi: false };
   }
 }
 

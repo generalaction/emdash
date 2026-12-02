@@ -25,7 +25,7 @@ import {
   unversionedLibraries,
 } from './lib/linux-release.ts';
 import type { LinuxArch, LinuxTarget } from './lib/linux-release.ts';
-import { fail, info } from './lib/log.ts';
+import { fail, info, warn } from './lib/log.ts';
 
 const DEFAULT_MAX_GLIBC = '2.35';
 const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
@@ -216,6 +216,45 @@ function extractPackage(artifact: string, target: LinuxTarget, destination: stri
   return destination;
 }
 
+/**
+ * Loads each selected native module into the packaged Electron, as the app does. The other checks
+ * only inspect files; loading is what proves a module matches Electron's ABI (Node-API version or
+ * NODE_MODULE_VERSION). It needs a host of the target architecture, which each release job is.
+ */
+function verifyNativeModulesLoad(
+  executableFile: string,
+  nativeModules: readonly string[],
+  target: LinuxTarget,
+  arch: LinuxArch
+): void {
+  if (process.platform !== 'linux' || process.arch !== arch) {
+    warn(`Cannot load ${arch} native modules on a ${process.arch} host; skipped for ${target}`);
+    return;
+  }
+  const probe = String.raw`
+    for (const file of process.argv.slice(1)) {
+      try {
+        process.dlopen({ exports: {} }, file);
+      } catch (error) {
+        console.error(file + ': ' + error.message.replace(/\s+/g, ' '));
+        process.exitCode = 1;
+      }
+    }
+  `;
+  try {
+    execFileSync(executableFile, ['-e', probe, ...nativeModules], {
+      env: { ELECTRON_RUN_AS_NODE: '1', PATH: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 60_000,
+    });
+  } catch (error) {
+    const stderr = (error as { stderr?: Buffer }).stderr?.toString().trim();
+    fail(
+      `${target} native modules do not load in the packaged Electron:\n${stderr || String(error)}`
+    );
+  }
+}
+
 function verifyExtractedPayload(
   artifact: string,
   root: string,
@@ -233,7 +272,7 @@ function verifyExtractedPayload(
   const nativeModuleSelection = selectLinuxNativeModules(packagedNativeModules, arch);
   if (nativeModuleSelection.missing.length > 0) {
     const missing = nativeModuleSelection.missing
-      .map(({ moduleName, pathSuffix }) => `${moduleName} (${pathSuffix})`)
+      .map(({ moduleName, pathSuffixes }) => `${moduleName} (${pathSuffixes.join(' or ')})`)
       .join(', ');
     fail(`${target} payload is missing required Linux native modules: ${missing}`);
   }
@@ -264,6 +303,7 @@ function verifyExtractedPayload(
     const details = violations.map(({ file, version }) => `  ${file}: GLIBC_${version}`).join('\n');
     fail(`${target} native modules require GLIBC newer than ${maxGlibc}:\n${details}`);
   }
+  verifyNativeModulesLoad(executables[0], nativeModules, target, arch);
   if (target !== 'AppImage') {
     verifyDeclaredLibraries(artifact, target, root, executables[0], nativeModules);
   }
