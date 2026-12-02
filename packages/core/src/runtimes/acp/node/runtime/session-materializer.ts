@@ -19,7 +19,7 @@ import type { IAcpBehavior } from '#services/agent-plugins/api/plugins';
 import type { ConversationHandle } from './conversation-handle';
 import type { ConnectionLeaseState, SessionRecord } from './conversation-types';
 import { registrationsToAcpMcpServers, summarizeAcpMcpServers } from './mcp-servers';
-import { routeOwnerId } from './session-router';
+import { routeOwnerId, type SessionRouter } from './session-router';
 import type { AcpRuntimeDeps, AcpStartInput } from './types';
 
 export type MaterializationStartError = AcpStartError | ConversationNotFoundError;
@@ -40,6 +40,7 @@ export interface SessionMaterializerCallbacks {
   /** False when the id is already a subagent's session; the router keeps it with that. */
   registerRoute(processOwner: string, acpSessionId: string, conversationId: string): boolean;
   beginLoad(processOwner: string, acpSessionId: string, conversationId: string): () => void;
+  childTranscriptRoute?: SessionRouter['childTranscriptRoute'];
 }
 
 export class SessionMaterializer {
@@ -280,6 +281,7 @@ export class SessionMaterializer {
     epoch: number,
     scope: Scope
   ): SessionRecord {
+    const processOwner = routeOwnerId(connection.key, connection.generation);
     const recordRef: { current?: SessionRecord } = {};
     const callbacks: SessionCellCallbacks = {
       onSessionStateChanged: () => {
@@ -305,6 +307,8 @@ export class SessionMaterializer {
       agent: connection.agent,
       resolveAttachment: this.deps.resolveAttachment,
       logger: this.deps.logger,
+      childTranscriptRoute: (sessionId) =>
+        this.callbacks.childTranscriptRoute?.(processOwner, input.conversationId, sessionId),
       callbacks,
     });
     const record: SessionRecord = {

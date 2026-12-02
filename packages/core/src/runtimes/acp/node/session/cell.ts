@@ -81,8 +81,10 @@ export class SessionCell {
     this._acpSessionId = deps.acpSessionId;
     this.machine = new SessionMachine(deps.conversationId);
     this.transcript = new AcpTranscriptParser({ conversationId: deps.conversationId });
-    this.subagents = new SubagentTranscripts(deps.conversationId, (sessionId) =>
-      this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId)
+    this.subagents = new SubagentTranscripts(
+      deps.conversationId,
+      (sessionId) => this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId),
+      { root: this.transcript, routeFor: deps.childTranscriptRoute }
     );
     this.rawLog = new RawAcpLog({
       conversationId: deps.conversationId,
@@ -731,13 +733,16 @@ export class SessionCell {
     row: TranscriptSubagent | null;
     config: SessionConfigState;
   }> {
-    return this.subagents.sessionIds().map((sessionId) => {
+    return this.subagents.observedSessionIds().map((sessionId) => {
       const row = this.subagents.row(this.transcript, sessionId);
       const open = row && (row.state === 'running' || row.state === 'requires_action');
       return {
         sessionId,
         row: open ? { ...row, state: 'unknown' as const } : row,
-        config: this.subagents.get(sessionId)?.config ?? this.config,
+        config:
+          this.subagents.get(sessionId)?.config ??
+          this.subagents.droppedConfig(sessionId) ??
+          this.config,
       };
     });
   }

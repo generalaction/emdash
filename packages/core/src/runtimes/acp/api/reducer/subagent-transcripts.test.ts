@@ -417,6 +417,58 @@ function rng(seed: number) {
 }
 
 describe('SubagentTranscripts differential vs main reference', () => {
+  it('folds metadata from a different parent even when the canonical route ended', () => {
+    const ended = { parentSessionId: 'owner', active: false, runEnded: true };
+    const actual = new SubagentTranscripts('conv', () => {}, { routeFor: () => ended });
+    const reference = new ReferenceTranscripts('conv', () => {});
+    const root = new AcpTranscriptParser({ conversationId: 'conv' });
+    const event = announce('child', undefined, { title: 'Other parent metadata' });
+    for (const scenario of [actual, reference]) scenario.push('other', event, 1);
+    expect(actual.get('other')?.history).toEqual(reference.get('other')?.history);
+    expect(actual.row(root, 'child')).toEqual(reference.row(root, 'child'));
+  });
+
+  it('still folds cross-parent metadata when the announcing transcript was dropped', () => {
+    const ended = { parentSessionId: 'owner', active: false, runEnded: true };
+    const children = new SubagentTranscripts('conv', () => {}, {
+      childLimit: 1,
+      routeFor: (id) => (id === 'child' ? ended : undefined),
+    });
+    children.push('other', announce('child', { state: 'idle' }, { title: 'Old description' }), 1);
+    children.push('newer', { kind: 'title', title: 'Newer' }, 2);
+    expect(children.get('other')).toBeUndefined();
+    children.push('other', task('other', 'root', 'Resume other'), 3);
+    children.push('other', announce('child', undefined, { title: 'New description' }), 4);
+    expect(children.get('other')?.subagentRow('child')).toMatchObject({ title: 'New description' });
+  });
+
+  it('protects a retained child’s row when it was announced by another parent', () => {
+    const children = new SubagentTranscripts('conv', () => {}, {
+      childLimit: 2,
+      routeFor: (id) =>
+        id === 'child' ? { parentSessionId: 'owner', active: false, runEnded: true } : undefined,
+    });
+    const idle = { kind: 'subagent_session', sessionId: 'child', state: 'idle' } as const;
+    children.push('other', { ...idle, title: 'Select me' }, 1);
+    children.push('child', task('child', 'owner', 'Work'), 2);
+    children.settle(idle, 3);
+    children.push('newer', { kind: 'title', title: 'Newer' }, 4);
+    expect(children.get('other')?.subagentRow('child')).toMatchObject({ title: 'Select me' });
+    expect(children.get('child')).toBeUndefined();
+  });
+
+  it('protects an oldest running root agent without a route or an open turn', () => {
+    const root = new AcpTranscriptParser({ conversationId: 'conv' });
+    const children = new SubagentTranscripts('conv', () => {}, { root, childLimit: 1 });
+    const event = { kind: 'subagent_session', sessionId: 'oldest', state: 'running' } as const;
+    root.pushEvent(event, 1);
+    children.settle(event, 1);
+    children.push('oldest', { kind: 'title', title: 'Still running' }, 2);
+    children.push('newer', { kind: 'title', title: 'Newer' }, 3);
+    expect(children.get('oldest')?.activeTurn).toBeNull();
+    expect(children.get('newer')).toBeUndefined();
+  });
+
   it('row() and runningNestedCount() match the reference at every step', () => {
     const IDS = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5'] as const;
     for (let seed = 1; seed <= 120; seed++) {
@@ -450,6 +502,8 @@ describe('SubagentTranscripts differential vs main reference', () => {
           expect(actual.sessionIds().sort()).toEqual(reference.sessionIds().sort());
           for (const id of IDS) {
             expect(actual.row(actualParent, id)).toEqual(reference.row(referenceParent, id));
+            expect(actual.get(id)?.history).toEqual(reference.get(id)?.history);
+            expect(actual.get(id)?.activeTurn).toEqual(reference.get(id)?.activeTurn);
           }
         };
         const ops: Array<

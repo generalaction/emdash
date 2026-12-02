@@ -167,6 +167,8 @@ export class SessionManager {
         this.router.register(processOwner, acpSessionId, conversationId),
       beginLoad: (processOwner, acpSessionId, conversationId) =>
         this.router.beginLoad(processOwner, acpSessionId, conversationId),
+      childTranscriptRoute: (processOwner, conversationId, sessionId) =>
+        this.router.childTranscriptRoute(processOwner, conversationId, sessionId),
     });
     this.lifecycle = createSessionLifecycle({
       name: 'SessionManager',
@@ -877,7 +879,7 @@ export class SessionManager {
           });
           // A load replays subagents before the conversation is active, when they read as
           // missing; views opened by then get their state now.
-          for (const sessionId of record.cell.subagents.sessionIds()) {
+          for (const sessionId of record.cell.subagents.observedSessionIds()) {
             this.publishSubagent(input.conversationId, sessionId);
           }
         },
@@ -1017,7 +1019,14 @@ export class SessionManager {
     const record = this.readyRecord(conversationId);
     if (!record || record.cell.sessionState.transcript === null) return undefined;
     const transcript = record.cell.subagents.get(sessionId);
-    if (!transcript) return undefined;
+    const info = record.cell.subagents.row(record.cell.transcript, sessionId);
+    if (!transcript) {
+      const config = record.cell.subagents.droppedConfig(sessionId);
+      // The child still belongs to this ready session; only its history is unavailable.
+      return config
+        ? { state: { ...closedSessionState, lifecycle: 'ready' }, config, info }
+        : undefined;
+    }
     const working = transcript.activeTurn !== null;
     return {
       state: {
@@ -1029,7 +1038,7 @@ export class SessionManager {
         isGenerating: working,
       },
       config: transcript.config,
-      info: record.cell.subagents.row(record.cell.transcript, sessionId),
+      info,
     };
   }
 

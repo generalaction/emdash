@@ -279,6 +279,13 @@ child's own calls. A child's own `subagent_update` announces a nested child, whi
 route (parent: the child) and transcript. A child's open turn is committed when its parent
 reports it `idle`. Replay clears the subagent transcripts; the agent replays every child.
 
+Each conversation retains up to 256 child transcripts, including nested sessions. It drops the
+oldest eligible child by first appearance, after replay completes when loading. Running children
+and ancestors of retained descendants can keep the count above the limit. The router keeps child
+routes for the activation, so resumed output, permissions, terminals and Stop still reach an
+evicted child. A ready subagent with a null transcript has lost its history and keeps its footer
+metadata. Its next run starts a fresh transcript and reuses its model and thinking level.
+
 **Parent row.** The parent's reducer turns each `subagent_update` into one `subagent-session`
 item (`api/models/turns/subagents.ts`), placed where the child was announced (the active turn, or
 the latest turn between turns) and patched in place by later updates: title, description, run
