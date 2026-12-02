@@ -52,7 +52,7 @@ import {
 } from '@renderer/lib/boot/splash-gate';
 import { wireExternalLinkRequests } from '@renderer/lib/external-link-requests';
 import { getDesktopWireClient } from '@renderer/lib/runtime/desktop-wire-client';
-import { seedDesktopWire } from '@renderer/lib/runtime/seed-desktop-wire';
+import { desktopBackendAnswered, seedDesktopWire } from '@renderer/lib/runtime/seed-desktop-wire';
 import { seedRendererNavigationHost } from '@renderer/lib/runtime/seed-navigation-host';
 import { initRendererPerfVitals } from '@renderer/utils/perf-vitals';
 import { initNotificationDeliveryListener } from '@root/src/core/services/notifications/browser';
@@ -170,7 +170,8 @@ async function bootstrap() {
 
   const gate = raceSplashGate(
     [sidebarInitialized, activeProjectReady, appQueriesSettled()],
-    SPLASH_GATE_TIMEOUT_MS
+    SPLASH_GATE_TIMEOUT_MS,
+    desktopBackendAnswered()
   );
 
   // Render immediately behind the splash; the gate only decides when the

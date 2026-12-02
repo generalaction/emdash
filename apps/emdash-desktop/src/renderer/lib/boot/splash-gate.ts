@@ -3,9 +3,9 @@
  *
  * The splash lifts when the last-active view can render — mementos and
  * navigation restored, the session/onboarding queries answered, and the one
- * Project that view needs hydrated from desktop state — raced against a short
- * timer that starts once the backend answers. Host readiness and attachment
- * continue independently behind the gate.
+ * Project that view needs hydrated from desktop state — or, once the backend
+ * has answered, when the gate stops making progress for a short while. Host
+ * readiness and attachment continue independently behind the gate.
  */
 
 export type SplashGateOutcome = 'ready' | 'timeout';
@@ -17,32 +17,40 @@ export const SPLASH_GATE_TIMEOUT_MS = 3000;
  * counts as settled: an errored dependency must surface its product error
  * state behind a lifted splash, never hold the splash forever.
  *
- * The deadline starts when the first condition settles, not at boot. Every
- * condition is a wire read that queues until the backend registers its
- * controllers, so until one settles the backend is still starting: the splash
- * stays up, a failed backend replaces the window with recovery, and a hung one
- * trips the boot watchdog's escape hatch on the splash.
+ * Nothing lifts the splash before `backendAnswered` (the first frame from the
+ * backend). A condition can settle earlier without the backend, for example by
+ * a client-side wire timeout, so until the backend answers the splash stays up:
+ * a failed backend replaces the window with recovery, and a hung one trips the
+ * boot watchdog's escape hatch on it. After the answer, the deadline runs from
+ * the latest progress (the answer or a condition settling), so a slow renderer
+ * that is still advancing keeps the splash, and a stalled condition does not.
  */
 export function raceSplashGate(
   conditions: readonly Promise<unknown>[],
-  timeoutMs: number
+  timeoutMs: number,
+  backendAnswered: Promise<unknown>
 ): Promise<SplashGateOutcome> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let answered = false;
     let settled = false;
-    const firstSettled = Promise.race(conditions.map((c) => c.then(noop, noop)));
-    void firstSettled.then(() => {
-      if (!settled) timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    const restartDeadline = () => {
+      if (!answered || settled) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => resolve('timeout'), timeoutMs);
+    };
+    void backendAnswered.then(() => {
+      answered = true;
+      restartDeadline();
     });
-    void Promise.allSettled(conditions).then(() => {
+    for (const condition of conditions) void condition.then(restartDeadline, restartDeadline);
+    void Promise.all([backendAnswered, Promise.allSettled(conditions)]).then(() => {
       settled = true;
       clearTimeout(timer);
       resolve('ready');
     });
   });
 }
-
-function noop(): void {}
 
 export async function waitForActiveProjectContext(options: {
   navigationRestored: Promise<unknown>;
