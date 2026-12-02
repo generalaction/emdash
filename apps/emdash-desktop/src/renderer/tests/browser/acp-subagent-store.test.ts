@@ -218,6 +218,57 @@ describe('AcpSubagentStore', () => {
     await vi.waitFor(() => expect(h!.store.info).toMatchObject({ outcome: 'completed' }));
   });
 
+  it('opens a subagent whose history was already dropped on the notice, without Retry', async () => {
+    h = harness();
+    h.drop();
+    h.info.set({
+      kind: 'subagent-session',
+      id: 'child-row',
+      seq: 0,
+      sessionId: 'child-1',
+      state: 'idle',
+      outcome: 'completed',
+      startedAt: 0,
+      endedAt: 2500,
+    });
+    h.store.bootstrap();
+    await vi.waitFor(() => expect(h!.store.historyDropped).toBe(true));
+    await vi.waitFor(() => expect(h!.store.loading).toBe(false));
+
+    const pane = {
+      resolvedTabs: [
+        {
+          isActive: true,
+          kind: ACP_SUBAGENT_TAB_KIND,
+          resource: { store: h.store, retry: vi.fn() },
+        },
+      ],
+    };
+    await render(
+      createElement(
+        'div',
+        { style: { height: 420 } },
+        createElement(
+          PaneContext.Provider,
+          { value: { pane } as unknown as PaneContextValue },
+          createElement(AcpSubagentPanel)
+        )
+      )
+    );
+    await expect
+      .element(page.getByRole('status'))
+      .toHaveTextContent('This subagent’s history was dropped to save memory.');
+    await expect.element(page.getByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Completed in/)).toBeVisible();
+    expect(texts(h.store)).toEqual([]);
+
+    // Retrying a dropped subagent does not ask for history it no longer has.
+    const loads = h.loadHistory.mock.calls.length;
+    h.store.retry();
+    expect(h.store.loading).toBe(false);
+    expect(h.loadHistory).toHaveBeenCalledTimes(loads);
+  });
+
   it('shows the eviction notice and footer without Retry, then displays resumed output', async () => {
     h = harness();
     h.commit();

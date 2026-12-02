@@ -38,6 +38,8 @@ export class SubagentTranscripts {
   >();
   /** Nested child session id → the child session that announced it. */
   private readonly parentByChild = new Map<string, string>();
+  /** Children whose last announcement in a replay had no state. */
+  private readonly replayUnstated = new Set<string>();
   /** While the conversation replays, so is every child, nested ones too. */
   private replaying = false;
 
@@ -122,6 +124,8 @@ export class SubagentTranscripts {
         event = { ...event, title, description };
       }
     }
+    const existed = this.children.has(sessionId);
+    const dropped = this.droppedConfigs.get(sessionId);
     const child = this.child(sessionId, at);
     // A child's call can name the parent's launching call as its parent; that call is
     // not part of the child's transcript.
@@ -132,6 +136,22 @@ export class SubagentTranscripts {
         ? { ...event, parentToolCallId: null }
         : event;
     child.parser.pushEvent(own, at);
+    if (
+      dropped &&
+      !child.parser.activeTurn &&
+      child.parser.history.length === 0 &&
+      !this.options.routeFor?.(sessionId)?.active
+    ) {
+      // A late update that opens no turn must not revive an evicted child as an empty one;
+      // like `drop()`, it keeps only a new model or effort.
+      this.children.delete(sessionId);
+      const options = child.parser.config.options?.filter(
+        (option) => option.category === 'model' || option.category === 'thought_level'
+      );
+      this.droppedConfigs.set(sessionId, own.kind === 'config' ? { ...dropped, options } : dropped);
+      if (own.kind === 'config') this.onChanged(sessionId);
+      return;
+    }
     if (isToolEvent(own)) child.tools.add(own.toolCallId);
     this.onChanged(sessionId);
     if (event.kind === 'subagent_session') {
@@ -148,7 +168,7 @@ export class SubagentTranscripts {
       // A nested child's row changed.
       this.onChanged(event.sessionId);
       this.settle(event, at);
-    } else {
+    } else if (!existed) {
       this.evict();
     }
   }
@@ -159,6 +179,8 @@ export class SubagentTranscripts {
    */
   settle(event: Extract<NormalizedEvent, { kind: 'subagent_session' }>, at = Date.now()): void {
     this.firstSeen.add(event.sessionId);
+    if (event.state != null) this.replayUnstated.delete(event.sessionId);
+    else if (this.replaying) this.replayUnstated.add(event.sessionId);
     const child = this.children.get(event.sessionId);
     if (event.state === 'idle' && child?.parser.activeTurn) {
       child.parser.endTurn(at);
@@ -173,6 +195,7 @@ export class SubagentTranscripts {
     this.firstSeen.clear();
     this.droppedConfigs.clear();
     this.droppedRows.clear();
+    this.replayUnstated.clear();
   }
 
   /** The conversation replays: every child reports again and is folded as replayed. */
@@ -228,6 +251,10 @@ export class SubagentTranscripts {
         const row = root && this.row(root, id);
         // The reducer closes replay announcements that never reported a state.
         if (row?.replayed && row.state === 'idle') continue;
+        // Replay settles an unstated Agent-launched child with its launch call instead.
+        const announcer = this.get(route.parentSessionId) ?? root;
+        const launch = announcer?.agents.find((agent) => agent.agentId === id);
+        if (!row && this.replayUnstated.has(id) && launch && launch.status !== 'running') continue;
         protect(id);
       }
       for (const agent of root?.agents ?? []) {

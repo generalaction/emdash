@@ -3192,5 +3192,35 @@ describe('provider-native option persistence', () => {
       });
       await rt.dispose();
     });
+
+    it('keeps an evicted child’s tab on the dropped notice when a late title arrives', async () => {
+      const conversationId = 'conv-subagent-late-title';
+      const { rt, client } = await enrichedRuntime(conversationId);
+      const history = (id: string) => rt.loadHistory(conversationId, undefined, undefined, id);
+      const models = (id: string) =>
+        rt.subagentLiveHost().models(subagentModelKey(conversationId, id));
+      // The oldest child is still running while the next 256 run and settle.
+      await client.sessionUpdate(subagent('child-0'));
+      await client.sessionUpdate(parentMessage('child-0', 'run-0'));
+      for (let i = 1; i <= 257; i++) {
+        const id = `child-${i}`;
+        await client.sessionUpdate(subagent(id));
+        await client.sessionUpdate(parentMessage(id, `run-${i}`));
+        await client.sessionUpdate(subagent(id, { state: 'idle', stopReason: 'end_turn' }));
+      }
+      await client.sessionUpdate(subagent('child-0', { state: 'idle', stopReason: 'end_turn' }));
+      const evicted = models('child-1');
+      expect(peek(evicted.state)).toMatchObject({ lifecycle: 'ready', transcript: null });
+
+      await client.sessionUpdate({
+        sessionId: 'child-1',
+        update: { sessionUpdate: 'session_info_update', title: 'Late title' },
+      });
+      expect(peek(evicted.state)).toMatchObject({ lifecycle: 'ready', transcript: null });
+      expect(await history('child-1')).toMatchObject({ data: { kind: 'unavailable' } });
+      expect(await history('child-0')).toMatchObject({ data: { kind: 'available' } });
+      expect(peek(models('child-0').state)?.transcript).not.toBeNull();
+      await rt.dispose();
+    });
   });
 });

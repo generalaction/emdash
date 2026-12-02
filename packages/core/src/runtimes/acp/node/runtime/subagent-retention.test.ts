@@ -39,7 +39,8 @@ function run(childLimit: number) {
     noopLogger
   );
   let at = 0;
-  const transcripts = new SubagentTranscripts(CONVERSATION, () => {}, {
+  const changed: string[] = [];
+  const transcripts = new SubagentTranscripts(CONVERSATION, (id) => changed.push(id), {
     root,
     childLimit,
     routeFor: (id) => router.childTranscriptRoute(owner, CONVERSATION, id),
@@ -50,6 +51,7 @@ function run(childLimit: number) {
     router,
     transcripts,
     stopDue,
+    changed,
     stop: () => router.requestStop(owner, CONVERSATION),
     deliver(notification: SessionNotification) {
       at++;
@@ -61,7 +63,7 @@ function run(childLimit: number) {
               kind: 'subagent',
               toolCallId: update.toolCallId,
               title: update.title,
-              status: 'completed',
+              status: update.status ?? 'completed',
               agentId: nestedId,
               background: true,
               parentToolCallId: null,
@@ -122,7 +124,8 @@ function toolCall(sessionId: string, toolCallId: string): SessionNotification {
 function launch(
   parent: string,
   child: string,
-  title = 'Review implementation'
+  title = 'Review implementation',
+  status: 'in_progress' | 'completed' = 'completed'
 ): SessionNotification {
   return {
     sessionId: parent,
@@ -130,7 +133,7 @@ function launch(
       sessionUpdate: 'tool_call',
       toolCallId: `launch-${child}`,
       title,
-      status: 'completed',
+      status,
       _meta: { testNestedId: child },
     },
   };
@@ -211,6 +214,124 @@ describe('capping subagent transcripts with the ACP router', () => {
     finish();
     capped.endReplay();
     expect(capped.transcripts.sessionIds()).toEqual(['last']);
+  });
+
+  it('keeps an evicted child dropped when a late update opens no turn', () => {
+    const lateUpdates: Array<{ name: string; update: SessionUpdate }> = [
+      { name: 'title', update: { sessionUpdate: 'session_info_update', title: 'Late title' } },
+      { name: 'usage', update: { sessionUpdate: 'usage_update', used: 10, size: 100 } },
+      {
+        name: 'tool update',
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'completed' },
+      },
+      {
+        name: 'config',
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: [
+            {
+              id: 'model',
+              name: 'Model',
+              category: 'model',
+              type: 'select',
+              currentValue: 'opus',
+              options: [{ value: 'opus', name: 'Opus' }],
+            },
+          ],
+        },
+      },
+    ];
+    for (const { name, update } of lateUpdates) {
+      const capped = run(2);
+      // A long-running older child outlives a younger one that is evicted.
+      capped.deliver(announcement(ROOT, 'c0', 'running'));
+      capped.deliver(task('c0', ROOT, 'c0'));
+      finishChild(capped, 'c1');
+      finishChild(capped, 'c2');
+      capped.deliver(announcement(ROOT, 'c0', 'idle'));
+      expect(capped.transcripts.sessionIds(), name).toEqual(['c0', 'c2']);
+      const c0History = capped.transcripts.get('c0')?.history;
+      expect(c0History, name).toHaveLength(1);
+
+      capped.changed.length = 0;
+      capped.deliver({ sessionId: 'c1', update } as SessionNotification);
+      expect(capped.transcripts.sessionIds(), name).toEqual(['c0', 'c2']);
+      expect(capped.transcripts.get('c0')?.history, name).toBe(c0History);
+      expect(capped.transcripts.get('c1'), name).toBeUndefined();
+      expect(capped.transcripts.droppedConfig('c1'), name).toBeDefined();
+      expect(capped.transcripts.observedSessionIds(), name).toContain('c1');
+      expect(capped.changed.length, name).toBeLessThanOrEqual(1);
+      if (name === 'config') {
+        expect(capped.transcripts.droppedConfig('c1')?.options?.[0], name).toMatchObject({
+          currentValue: 'opus',
+        });
+      }
+
+      // A real resume still gets a fresh transcript and keeps the newest model.
+      capped.deliver(task('c1', ROOT, 'resume'));
+      expect(capped.transcripts.get('c1')?.activeTurn?.items[0], name).toMatchObject({
+        text: 'resume',
+      });
+      if (name === 'config') {
+        expect(capped.transcripts.get('c1')?.config.options?.[0], name).toMatchObject({
+          currentValue: 'opus',
+        });
+      }
+      expect(capped.transcripts.sessionIds(), name).toEqual(['c2', 'c1']);
+    }
+  });
+
+  it('does not briefly revive the oldest evicted child for a late title', () => {
+    const capped = run(2);
+    for (const id of ['c0', 'c1', 'c2']) finishChild(capped, id);
+    capped.changed.length = 0;
+    capped.deliver({
+      sessionId: 'c0',
+      update: { sessionUpdate: 'session_info_update', title: 'Late title' },
+    });
+    expect(capped.transcripts.sessionIds()).toEqual(['c1', 'c2']);
+    expect(capped.transcripts.droppedConfig('c0')).toBeDefined();
+    expect(capped.changed).toEqual([]);
+
+    // A child whose route is active again gets a fresh transcript before its first turn.
+    capped.deliver(announcement(ROOT, 'c0', 'running'));
+    capped.deliver({
+      sessionId: 'c0',
+      update: { sessionUpdate: 'session_info_update', title: 'Resumed' },
+    });
+    expect(capped.transcripts.get('c0')?.title).toBe('Resumed');
+    expect(capped.transcripts.droppedConfig('c0')).toBeUndefined();
+    expect(capped.transcripts.sessionIds()).toEqual(['c2', 'c0']);
+  });
+
+  it('lets unstated Agent-launched children replayed as completed be evicted', () => {
+    const capped = run(2);
+    const ids = ['ag0', 'ag1', 'ag2', 'ag3', 'ag4'];
+    const finish = capped.beginReplay();
+    for (const id of ids) {
+      // The oldest launch call never completed in the replayed history.
+      const status = id === 'ag0' ? 'in_progress' : 'completed';
+      capped.deliver(launch(ROOT, id, 'Review implementation', status));
+      capped.deliver(announcement(ROOT, id));
+      capped.deliver(task(id, ROOT, id));
+    }
+    finish();
+    capped.endReplay();
+    expect(capped.root.agents.map((agent) => agent.status)).toEqual([
+      'running',
+      ...ids.slice(1).map(() => 'completed'),
+    ]);
+    expect(capped.transcripts.sessionIds()).toEqual(['ag0', 'ag4']);
+
+    // A live run of a replayed child is protected again before its first turn (probe E).
+    capped.deliver(announcement(ROOT, 'ag4', 'running'));
+    capped.deliver(launch(ROOT, 'ag4'));
+    expect(capped.root.agents.at(-1)).toMatchObject({ agentId: 'ag4', status: 'completed' });
+    finishChild(capped, 'new0');
+    finishChild(capped, 'new1');
+    expect(capped.transcripts.sessionIds()).toEqual(['ag0', 'ag4']);
+    // Routes outlive transcripts: Stop still reaches every replayed child the router holds active.
+    expect(capped.stop().map((claim) => claim.childSessionId)).toEqual(ids);
   });
 
   it('keeps the model and Agent-launched title when a nested child resumes under an evicted parent', () => {
