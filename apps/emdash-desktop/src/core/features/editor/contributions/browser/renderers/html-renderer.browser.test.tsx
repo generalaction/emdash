@@ -342,3 +342,71 @@ it('latches the 8 MiB budget on non-dividing sizes and skips trailing small scri
     host.remove();
   }
 });
+
+it('warns when inline or external module scripts use relative imports or import.meta.url', async () => {
+  readText.mockImplementation(async ({ uri }: { uri: string }) => {
+    const raw = nativePathFromUri(uri);
+    if (raw.endsWith('meta.js')) {
+      const content = `export const loc = import.meta.url;`;
+      return { success: true, data: { content, truncated: false, totalSize: content.length } };
+    }
+    if (raw.endsWith('standalone.js')) {
+      const content = `export const ok = 42;`;
+      return { success: true, data: { content, truncated: false, totalSize: content.length } };
+    }
+    throw new Error(`ENOENT: ${raw}`);
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  try {
+    // Inline module script with a relative import shows the warning once.
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html>
+            <script type="module">import { x } from './other.js'; console.log(x);</script>
+            <script type="module">await import('./lazy.js');</script>`}
+        />
+      );
+    });
+    await expect
+      .element(page.getByRole('note'))
+      .toHaveTextContent(
+        'Module scripts with relative imports or import.meta.url are not supported'
+      );
+    expect(host.querySelectorAll('[role="note"] li')).toHaveLength(1);
+
+    // External module script using import.meta.url also shows the warning.
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html><script type="module" src="./meta.js"></script>`}
+        />
+      );
+    });
+    await expect
+      .element(page.getByRole('note'))
+      .toHaveTextContent(
+        'Module scripts with relative imports or import.meta.url are not supported'
+      );
+
+    // A self-contained module script with no relative imports or import.meta.url shows no warning.
+    await act(async () => {
+      root.render(
+        <HtmlContentRenderer
+          filePath="/workspace/index.html"
+          rawContent={`<!doctype html><script type="module" src="./standalone.js"></script>`}
+        />
+      );
+    });
+    await expect.poll(() => host.querySelector('[role="note"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
