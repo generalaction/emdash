@@ -9,7 +9,11 @@ import { describe, expect, it } from 'vitest';
 import canaryConfig from '../../../electron-builder.canary.config.ts';
 import stableConfig from '../../../electron-builder.config.ts';
 import packageJson from '../../../package.json';
-import { createReleaseBuildConfig } from './build-config.ts';
+import {
+  ARM64_APPIMAGE_TOOLSET,
+  createReleaseBuildConfig,
+  withReleaseArchConfig,
+} from './build-config.ts';
 
 const packageFile = fileURLToPath(new URL('../../../package.json', import.meta.url));
 const projectDir = dirname(packageFile);
@@ -67,6 +71,32 @@ describe('createReleaseBuildConfig', () => {
     expect(first.extraMetadata).not.toBe(second.extraMetadata);
     expect(first.linux?.desktop?.entry).not.toBe(second.linux?.desktop?.entry);
     expect(canaryConfig).toEqual(original);
+  });
+});
+
+describe.each([stableConfig, canaryConfig])('withReleaseArchConfig', (baseConfig) => {
+  const release = () => createReleaseBuildConfig(baseConfig, packageJson.devDependencies.electron);
+
+  it('selects the static AppImage runtime for arm64 Linux and keeps launcher arguments', () => {
+    const config = withReleaseArchConfig(release(), 'linux', 'arm64');
+
+    expect(config.toolsets?.appimage).toBe(ARM64_APPIMAGE_TOOLSET);
+    expect(config.appImage?.executableArgs).toEqual(['--no-sandbox']);
+    expect({ ...config, toolsets: undefined, appImage: undefined }).toEqual({
+      ...release(),
+      toolsets: undefined,
+      appImage: undefined,
+    });
+  });
+
+  it.each([
+    ['linux', 'x64'],
+    ['mac', 'arm64'],
+    ['mac', 'x64'],
+    ['win', 'x64'],
+  ] as const)('leaves %s %s unchanged', (platform, arch) => {
+    const config = release();
+    expect(withReleaseArchConfig(config, platform, arch)).toBe(config);
   });
 });
 
