@@ -71,6 +71,13 @@ vi.mock(
     useWorkspaceConfig: () => ({
       isValid: !mocks.missingBranch && !mocks.branchConflict,
       missingBranch: mocks.missingBranch,
+      branchNameState: {
+        branchName: '',
+        setBranchName: () => {},
+        isUserModified: false,
+        branchAlreadyExists: false,
+        branchPrefixPending: false,
+      },
       resolvedConfig: {
         version: '2',
         git: { kind: 'none' },

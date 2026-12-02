@@ -278,6 +278,7 @@ export abstract class DbProjectSettingsProvider
       ...(stored.agentGitCredentials !== undefined
         ? { agentGitCredentials: stored.agentGitCredentials }
         : {}),
+      ...(stored.branchPrefix !== undefined ? { branchPrefix: stored.branchPrefix } : {}),
       ...(stored.worktreeRoot !== undefined ? { worktreeRoot: stored.worktreeRoot } : {}),
     };
   }

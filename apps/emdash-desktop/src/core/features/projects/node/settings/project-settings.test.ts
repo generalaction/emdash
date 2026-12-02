@@ -181,6 +181,37 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
     await expect(provider.getStoredGitSettings()).resolves.not.toHaveProperty('preservePatterns');
   });
 
+  it('includes the branch prefix override in the stored git settings', async () => {
+    const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-settings-local-'));
+    tempDirs.push(projectPath);
+    const id = projectId();
+    await storageMockState.storage!.insertIfMissing(id, {
+      baseProjectSettingsJson: JSON.stringify({ baseRemote: 'origin', branchPrefix: '' }),
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: new Date().toISOString(),
+    });
+    const provider = makeLocalProvider(projectPath, undefined, id);
+
+    await expect(provider.getStoredGitSettings()).resolves.toEqual({
+      baseRemote: 'origin',
+      branchPrefix: '',
+    });
+  });
+
+  it('normalizes a stored branch prefix override when it is read', async () => {
+    const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-settings-local-'));
+    tempDirs.push(projectPath);
+    const id = projectId();
+    await storageMockState.storage!.insertIfMissing(id, {
+      baseProjectSettingsJson: JSON.stringify({ branchPrefix: ' kenny/ ' }),
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: new Date().toISOString(),
+    });
+    const provider = makeLocalProvider(projectPath, undefined, id);
+
+    await expect(provider.getStoredGitSettings()).resolves.toEqual({ branchPrefix: 'kenny' });
+  });
+
   it('exposes legacy DB preserve patterns only through the migration source', async () => {
     const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-settings-local-'));
     tempDirs.push(projectPath);

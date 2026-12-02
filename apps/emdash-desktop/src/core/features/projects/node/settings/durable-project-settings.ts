@@ -7,6 +7,7 @@ import type {
 } from '@core/features/projects/api/project-settings-page';
 import type { StoredBaseProjectSettings } from '@core/primitives/project-settings/api';
 import type { UpdateProjectSettingsError } from '@core/primitives/projects/api';
+import { normalizeBranchPrefix } from '@core/primitives/tasks/api';
 import {
   readStoredProjectSettings,
   serializeStoredProjectSettings,
@@ -57,11 +58,16 @@ export class DesktopProjectSettingsAuthority implements DurableProjectSettingsAu
             'baseRemote',
             'pushRemote',
             'agentGitCredentials',
+            'branchPrefix',
           ] as const) {
             if (!Object.hasOwn(git, field)) continue;
             const value = git[field];
             if (value === null || value === undefined) delete next[field];
             else next[field] = value as never;
+          }
+          // Normalize like the app-wide prefix, so the stored value is a valid ref segment.
+          if (next.branchPrefix !== undefined) {
+            next.branchPrefix = normalizeBranchPrefix(next.branchPrefix);
           }
         }
         applyIntegrationAccountsPatch(next, patch.integrationAccounts?.stored);

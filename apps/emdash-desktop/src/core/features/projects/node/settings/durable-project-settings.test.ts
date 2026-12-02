@@ -116,4 +116,79 @@ describe('DesktopProjectSettingsAuthority', () => {
     });
     expect(row.shareableProjectSettingsJson).toBe(shareable);
   });
+
+  it('stores an empty branch prefix override and clears it with a tombstone', async () => {
+    const row: StoredProjectSettings = {
+      baseProjectSettingsJson: '{}',
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: null,
+    };
+    const authority = new DesktopProjectSettingsAuthority({
+      get: vi.fn(async () => row),
+      insertIfMissing: vi.fn(),
+      mutate: vi.fn(async (_projectId, patch) => {
+        Object.assign(row, patch(row));
+        return row;
+      }),
+    });
+
+    await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: '' } } });
+
+    expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({ branchPrefix: '' });
+    await expect(authority.read('project-1')).resolves.toMatchObject({
+      success: true,
+      data: { gitIdentity: { stored: { branchPrefix: '' } } },
+    });
+
+    await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: null } } });
+
+    expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({});
+  });
+
+  it('normalizes the branch prefix override when it is written', async () => {
+    const row: StoredProjectSettings = {
+      baseProjectSettingsJson: '{}',
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: null,
+    };
+    const authority = new DesktopProjectSettingsAuthority({
+      get: vi.fn(async () => row),
+      insertIfMissing: vi.fn(),
+      mutate: vi.fn(async (_projectId, patch) => {
+        Object.assign(row, patch(row));
+        return row;
+      }),
+    });
+
+    await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: ' /team/ ' } } });
+    expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({ branchPrefix: 'team' });
+
+    await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: '//' } } });
+    expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({ branchPrefix: '' });
+  });
+
+  it.each([
+    ['an un-normalized override', { branchPrefix: ' /kenny/ ' }, 'kenny'],
+    ['an override that normalizes to empty', { branchPrefix: ' // ' }, ''],
+    ['an empty override', { branchPrefix: '' }, ''],
+    ['no override', {}, undefined],
+  ])('normalizes %s when it is read', async (_, stored, expected) => {
+    const authority = new DesktopProjectSettingsAuthority({
+      get: vi.fn(async () => ({
+        baseProjectSettingsJson: JSON.stringify(stored),
+        shareableProjectSettingsJson: '{}',
+        legacyConfigMigratedAt: null,
+      })),
+      insertIfMissing: vi.fn(),
+      mutate: vi.fn(),
+    });
+
+    const result = await authority.read('project-1');
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const git = result.data.gitIdentity.stored;
+    expect(Object.hasOwn(git, 'branchPrefix')).toBe(expected !== undefined);
+    expect(git.branchPrefix).toBe(expected);
+  });
 });
