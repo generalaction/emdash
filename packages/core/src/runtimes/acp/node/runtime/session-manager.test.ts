@@ -12,7 +12,7 @@ import {
   makeAcpHarness,
   makeStartInput,
 } from '#runtimes/acp/node/acp-test-support';
-import { emptyRetainedPresentation } from '#runtimes/acp/node/state/live-models';
+import { emptyRetainedPresentation, subagentModelKey } from '#runtimes/acp/node/state/live-models';
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
 import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import {
@@ -3147,16 +3147,40 @@ describe('provider-native option persistence', () => {
       const conversationId = 'conv-subagent-history-cap';
       const { rt, client, cancelled } = await enrichedRuntime(conversationId);
       const history = (id: string) => rt.loadHistory(conversationId, undefined, undefined, id);
+      const model = rt.subagentLiveHost().models(subagentModelKey(conversationId, 'child-0'));
       for (let i = 0; i <= 256; i++) {
         const id = `child-${i}`;
         await client.sessionUpdate(subagent(id));
         await client.sessionUpdate(parentMessage(id, `run-${i}`));
+        if (i === 0) {
+          await client.sessionUpdate({
+            sessionId: id,
+            update: {
+              sessionUpdate: 'config_option_update',
+              configOptions: [
+                {
+                  id: 'model',
+                  name: 'Model',
+                  category: 'model',
+                  type: 'select',
+                  currentValue: 'haiku',
+                  options: [{ value: 'haiku', name: 'Haiku' }],
+                },
+              ],
+            },
+          });
+        }
         await client.sessionUpdate(subagent(id, { state: 'idle', stopReason: 'end_turn' }));
       }
       expect(await history('child-0')).toMatchObject({ data: { kind: 'unavailable' } });
       expect(await history('child-1')).toMatchObject({ data: { kind: 'available' } });
+      expect(peek(model.state)).toMatchObject({ lifecycle: 'ready', transcript: null });
+      expect(peek(model.config)?.options?.[0]).toMatchObject({ currentValue: 'haiku' });
+      expect(peek(model.info)).toMatchObject({ state: 'idle', outcome: 'completed' });
 
       await client.sessionUpdate(parentMessage('child-0', 'resume'));
+      expect(peek(model.state)?.transcript?.activeTurn).toBeDefined();
+      expect(peek(model.config)?.options?.[0]).toMatchObject({ currentValue: 'haiku' });
       await client.sessionUpdate(subagent('child-0'));
       await rt.cancelTurn(conversationId);
       expect(cancelled()).toContain('child-0');

@@ -1,23 +1,13 @@
+import type { SessionConfigState } from '../models/config';
 import type { TranscriptSubagent } from '../models/turns';
 import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
 import { AcpTranscriptParser } from './parser';
-import type { TranscriptLimits } from './transcript-retention';
-
-const CHILD_LIMIT = 256;
-const HISTORY_LIMITS: TranscriptLimits = {
-  turns: 64,
-  items: 512,
-  tools: 512,
-  characters: 1024 * 1024,
-};
 
 interface SubagentTranscriptOptions {
   root?: AcpTranscriptParser;
-  /** Route parentage outlives any transcript and includes launches without a session row. */
   routeFor?: (sessionId: string) => SubagentTranscriptRoute | undefined;
   childLimit?: number;
-  historyLimits?: TranscriptLimits;
 }
 
 export interface SubagentTranscriptRoute {
@@ -28,7 +18,8 @@ export interface SubagentTranscriptRoute {
 
 interface SubagentTranscript {
   readonly parser: AcpTranscriptParser;
-  settled: boolean;
+  /** Tool calls the child reported itself; any other parent belongs to another session. */
+  readonly tools: Set<string>;
 }
 
 /**
@@ -38,6 +29,13 @@ interface SubagentTranscript {
  */
 export class SubagentTranscripts {
   private readonly children = new Map<string, SubagentTranscript>();
+  /** Announcements can arrive before any child history, especially during replay. */
+  private readonly firstSeen = new Set<string>();
+  private readonly droppedConfigs = new Map<string, SessionConfigState>();
+  private readonly droppedRows = new Map<
+    string,
+    { parentId: string; info: TranscriptSubagent; fromTool: boolean }
+  >();
   /** Nested child session id → the child session that announced it. */
   private readonly parentByChild = new Map<string, string>();
   /** While the conversation replays, so is every child, nested ones too. */
@@ -57,16 +55,21 @@ export class SubagentTranscripts {
     return [...this.children.keys()];
   }
 
+  droppedConfig(sessionId: string): SessionConfigState | undefined {
+    return this.droppedConfigs.get(sessionId);
+  }
+
+  observedSessionIds(): string[] {
+    return [...this.children.keys(), ...this.droppedConfigs.keys()];
+  }
+
   /** The row of subagent `sessionId` in `parent` or in one of these transcripts (nested). */
   row(parent: AcpTranscriptParser, sessionId: string): TranscriptSubagent | null {
     const direct = parent.subagentRow(sessionId);
     if (direct) return direct;
-    const ownerId = this.options.routeFor?.(sessionId)?.parentSessionId;
+    const ownerId = this.parentByChild.get(sessionId);
     const row = ownerId === undefined ? null : this.get(ownerId)?.subagentRow(sessionId);
-    const fallback = this.parentByChild.get(sessionId);
-    return (
-      row ?? (fallback === undefined ? null : this.get(fallback)?.subagentRow(sessionId)) ?? null
-    );
+    return row ?? this.droppedRows.get(sessionId)?.info ?? null;
   }
 
   /**
@@ -75,10 +78,15 @@ export class SubagentTranscripts {
    */
   runningNestedCount(): number {
     let count = 0;
-    for (const { parser } of this.children.values()) {
-      count += parser.agents.filter(
-        (agent) => agent.status === 'running' && parser.subagentRow(agent.agentId) !== null
-      ).length;
+    for (const [ownerId, { parser }] of this.children) {
+      for (const agent of parser.agents) {
+        if (agent.status !== 'running' || !parser.subagentRow(agent.agentId)) continue;
+        const old = this.droppedRows.get(agent.agentId);
+        // A recreated transcript can show a session row where the previous transcript
+        // already represented that child with an Agent tool.
+        if (old?.parentId === ownerId && old.fromTool) continue;
+        count++;
+      }
     }
     return count;
   }
@@ -86,49 +94,63 @@ export class SubagentTranscripts {
   /** Folds one update the child sent on its own session. */
   push(sessionId: string, event: NormalizedEvent, at = Date.now()): void {
     if (event.kind === 'ignored' || event.kind === 'mcp_startup_failure') return;
-    const existing = this.children.get(sessionId);
-    if (
-      event.kind === 'subagent_session' &&
-      (event.state == null || event.state === 'unknown') &&
-      this.options.routeFor?.(event.sessionId)?.runEnded &&
-      !existing?.parser.subagentRow(event.sessionId) &&
-      !existing?.parser.agents.some((agent) => agent.agentId === event.sessionId)
-    ) {
-      // Without the original row, metadata would synthesize a running child.
-      return;
+    if (event.kind === 'subagent_session') {
+      const childId = event.sessionId;
+      const old = this.droppedRows.get(childId);
+      if (
+        old?.parentId === sessionId &&
+        !this.get(sessionId)?.agents.some((agent) => agent.agentId === childId)
+      ) {
+        const route = this.options.routeFor?.(childId);
+        const title = event.title === undefined ? old.info.title : event.title;
+        const description =
+          event.description === undefined ? old.info.description : event.description;
+        if (
+          route?.parentSessionId === sessionId &&
+          route.runEnded &&
+          (event.state == null || event.state === 'unknown')
+        ) {
+          // A late metadata patch must not synthesize a new running row for a settled child.
+          old.info = {
+            ...old.info,
+            title: title ?? undefined,
+            description: description ?? undefined,
+          };
+          this.onChanged(childId);
+          return;
+        }
+        event = { ...event, title, description };
+      }
     }
-    const child = existing ?? this.createChild(sessionId, at);
+    const child = this.child(sessionId, at);
     // A child's call can name the parent's launching call as its parent; that call is
     // not part of the child's transcript.
     const own =
       isToolEvent(event) &&
       event.parentToolCallId !== null &&
-      !child.parser.knowsTool(event.parentToolCallId)
+      !child.tools.has(event.parentToolCallId)
         ? { ...event, parentToolCallId: null }
         : event;
     child.parser.pushEvent(own, at);
-    if (child.parser.activeTurn) child.settled = false;
+    if (isToolEvent(own)) child.tools.add(own.toolCallId);
+    this.onChanged(sessionId);
     if (event.kind === 'subagent_session') {
       // Record parentage only when this announcement actually created the
       // child's row here; a suppressed (Agent-launched) row must not claim
       // parentage a later real row under another parent would need.
       if (
         event.sessionId !== sessionId &&
-        this.options.routeFor?.(event.sessionId)?.parentSessionId !== sessionId &&
         !this.parentByChild.has(event.sessionId) &&
         child.parser.subagentRow(event.sessionId) !== null
       ) {
         this.parentByChild.set(event.sessionId, sessionId);
       }
-    }
-    this.retainHistory(child.parser);
-    this.onChanged(sessionId);
-    if (event.kind === 'subagent_session') {
+      // A nested child's row changed.
       this.onChanged(event.sessionId);
-      this.settleRun(event, at);
+      this.settle(event, at);
+    } else {
+      this.evict();
     }
-    // A late update can fold to a fresh, inactive parser. Prefer actual retained history.
-    this.evictSettledChildren(!existing && !child.parser.activeTurn ? sessionId : undefined);
   }
 
   /**
@@ -136,33 +158,21 @@ export class SubagentTranscripts {
    * open turn is committed.
    */
   settle(event: Extract<NormalizedEvent, { kind: 'subagent_session' }>, at = Date.now()): void {
-    this.settleRun(event, at);
-    this.evictSettledChildren();
-  }
-
-  private settleRun(
-    event: Extract<NormalizedEvent, { kind: 'subagent_session' }>,
-    at: number
-  ): void {
+    this.firstSeen.add(event.sessionId);
     const child = this.children.get(event.sessionId);
-    if (child) {
-      if (event.state === 'running' || event.state === 'requires_action') child.settled = false;
-      if (event.state === 'idle' && !child.settled) {
-        const hadActiveTurn = child.parser.activeTurn !== null;
-        child.parser.endTurn(at);
-        this.retainHistory(child.parser);
-        child.settled = true;
-        // Map order reflects when a child last settled. Late updates leave it in place.
-        this.children.delete(event.sessionId);
-        this.children.set(event.sessionId, child);
-        if (hadActiveTurn) this.onChanged(event.sessionId);
-      }
+    if (event.state === 'idle' && child?.parser.activeTurn) {
+      child.parser.endTurn(at);
+      this.onChanged(event.sessionId);
     }
+    this.evict();
   }
 
   clear(): void {
     this.children.clear();
     this.parentByChild.clear();
+    this.firstSeen.clear();
+    this.droppedConfigs.clear();
+    this.droppedRows.clear();
   }
 
   /** The conversation replays: every child reports again and is folded as replayed. */
@@ -172,92 +182,123 @@ export class SubagentTranscripts {
   }
 
   endReplay(at = Date.now()): void {
-    for (const { parser } of this.children.values()) {
-      parser.endReplay(at);
-      this.retainHistory(parser);
-    }
     this.replaying = false;
-    this.evictSettledChildren();
+    for (const { parser } of this.children.values()) parser.endReplay(at);
+    this.evict();
   }
 
-  private createChild(sessionId: string, at: number): SubagentTranscript {
-    const child = {
-      parser: new AcpTranscriptParser({
-        conversationId: `${this.conversationId}:subagent:${sessionId}`,
-        sessionId,
-      }),
-      settled: false,
-    };
-    if (this.replaying) child.parser.beginReplay(at);
-    this.children.set(sessionId, child);
+  private child(sessionId: string, at: number): SubagentTranscript {
+    let child = this.children.get(sessionId);
+    if (!child) {
+      this.firstSeen.add(sessionId);
+      child = {
+        parser: new AcpTranscriptParser({
+          conversationId: `${this.conversationId}:subagent:${sessionId}`,
+          sessionId,
+        }),
+        tools: new Set(),
+      };
+      if (this.replaying) child.parser.beginReplay(at);
+      const config = this.droppedConfigs.get(sessionId);
+      if (config?.options) child.parser.pushEvent({ kind: 'config', options: config.options }, at);
+      this.droppedConfigs.delete(sessionId);
+      this.children.set(sessionId, child);
+    }
     return child;
   }
 
-  private parentOf(sessionId: string): string | undefined {
-    return this.options.routeFor?.(sessionId)?.parentSessionId ?? this.parentByChild.get(sessionId);
-  }
-
-  private retainHistory(parser: AcpTranscriptParser): void {
-    let activePaths: Set<string> | undefined;
-    for (const sessionId of parser.retainHistory(
-      this.options.historyLimits ?? HISTORY_LIMITS,
-      (sessionId) => (activePaths ??= this.protectedChildren(false)).has(sessionId)
-    )) {
-      // For routed children this index is only used if another parser created a row.
-      const fallback = this.parentByChild.get(sessionId);
-      if (fallback !== undefined && !this.get(fallback)?.subagentRow(sessionId)) {
-        this.parentByChild.delete(sessionId);
-      }
-      this.onChanged(sessionId);
-    }
-  }
-
-  private evictSettledChildren(preferred?: string): void {
-    const limit = this.options.childLimit ?? CHILD_LIMIT;
+  private evict(): void {
+    const limit = this.options.childLimit ?? 256;
+    // A parent's replay can announce and settle every child before its history arrives.
+    if (this.replaying) return;
     while (this.children.size > limit) {
-      const protectedIds = this.protectedChildren();
-      const candidate =
-        preferred !== undefined && this.children.has(preferred) && !protectedIds.has(preferred)
-          ? preferred
-          : [...this.children.keys()].find((id) => !protectedIds.has(id));
-      if (candidate === undefined) return;
-      this.children.delete(candidate);
-      for (const [childId, parentId] of this.parentByChild) {
-        if (parentId === candidate) this.parentByChild.delete(childId);
+      const protectedIds = new Set<string>();
+      const parentOf = (id: string) =>
+        this.options.routeFor?.(id)?.parentSessionId ?? this.parentByChild.get(id);
+      const protect = (id: string | undefined) => {
+        while (id !== undefined && !protectedIds.has(id)) {
+          protectedIds.add(id);
+          id = parentOf(id);
+        }
+      };
+      const root = this.options.root;
+      for (const id of this.firstSeen) {
+        const route = this.options.routeFor?.(id);
+        if (!route?.active) continue;
+        const row = root && this.row(root, id);
+        // The reducer closes replay announcements that never reported a state.
+        if (row?.replayed && row.state === 'idle') continue;
+        protect(id);
       }
-      this.onChanged(candidate);
-    }
-  }
-
-  private protectedChildren(includeHeldAncestors = true): Set<string> {
-    const protectedIds = new Set<string>();
-    const protect = (id: string | undefined) => {
-      while (id !== undefined && !protectedIds.has(id)) {
-        protectedIds.add(id);
-        id = this.parentOf(id);
-      }
-    };
-    for (const agent of this.options.root?.agents ?? []) {
-      if (
-        agent.status === 'running' &&
-        (agent.background || this.options.routeFor?.(agent.agentId)?.active)
-      ) {
-        protect(agent.agentId);
-      }
-    }
-    for (const [id, { parser }] of this.children) {
-      // Keep held ancestors and rows, even when intermediate sessions have no transcript.
-      if (parser.activeTurn) protect(id);
-      else if (includeHeldAncestors) protect(this.parentOf(id));
-      for (const agent of parser.agents) {
-        if (agent.status !== 'running') continue;
-        const route = this.options.routeFor?.(agent.agentId);
-        if (parser.subagentRow(agent.agentId) || (route?.active && route.parentSessionId === id)) {
+      for (const agent of root?.agents ?? []) {
+        if (
+          agent.background &&
+          agent.status === 'running' &&
+          !this.options.routeFor?.(agent.agentId)
+        ) {
           protect(agent.agentId);
-          protect(id);
         }
       }
+      for (const [id, { parser }] of this.children) {
+        // Keep the rows that open retained descendants, even through a missing parent.
+        const parent = parentOf(id);
+        protect(parser.activeTurn ? id : parent);
+        const rowOwner = this.parentByChild.get(id);
+        if (rowOwner !== parent) protect(rowOwner);
+        for (const agent of parser.agents) {
+          if (
+            agent.status === 'running' &&
+            parser.subagentRow(agent.agentId) &&
+            !this.options.routeFor?.(agent.agentId)
+          ) {
+            protect(id);
+          }
+        }
+      }
+      const oldest = [...this.firstSeen].find(
+        (id) => this.children.has(id) && !protectedIds.has(id)
+      );
+      if (oldest === undefined) return;
+      this.drop(oldest);
     }
-    return protectedIds;
+  }
+
+  private drop(sessionId: string): void {
+    const { parser } = this.children.get(sessionId)!;
+    const { options } = parser.config;
+    this.droppedConfigs.set(sessionId, {
+      options: options?.filter(
+        (option) => option.category === 'model' || option.category === 'thought_level'
+      ),
+      availableCommands: [],
+    });
+    for (const agent of parser.agents) {
+      const id = agent.agentId;
+      const route = this.options.routeFor?.(id);
+      const prior = this.droppedRows.get(id);
+      if (this.parentByChild.get(id) !== sessionId && route?.parentSessionId !== sessionId)
+        continue;
+      if (route && prior?.parentId === route.parentSessionId && prior.parentId !== sessionId)
+        continue;
+      const row = parser.subagentRow(id);
+      this.droppedRows.set(id, {
+        parentId: sessionId,
+        info: row ??
+          (prior?.parentId === sessionId ? prior.info : undefined) ?? {
+            kind: 'subagent-session',
+            id: agent.toolCallId,
+            seq: 0,
+            sessionId: id,
+            title: agent.name,
+            state: agent.status === 'running' ? 'running' : 'idle',
+            startedAt: agent.startedAt,
+            endedAt: agent.completedAt,
+          },
+        fromTool: prior?.parentId === sessionId ? prior.fromTool : row === null,
+      });
+      this.onChanged(id);
+    }
+    this.children.delete(sessionId);
+    this.onChanged(sessionId);
   }
 }

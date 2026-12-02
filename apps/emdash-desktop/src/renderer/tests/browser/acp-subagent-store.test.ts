@@ -17,10 +17,19 @@ import {
   replaceableTransport,
 } from '@emdash/wire/rpc';
 import { cell, expose } from '@emdash/wire/state';
+import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render } from 'vitest-browser-react';
+import { page } from 'vitest/browser';
 import { conversationsContract } from '@core/features/conversations/api';
 import { installChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
+import { AcpSubagentPanel } from '@core/features/conversations/browser/acp/acp-subagent-panel';
 import { AcpSubagentStore } from '@core/features/conversations/browser/acp/acp-subagent-store';
+import { ACP_SUBAGENT_TAB_KIND } from '@core/features/conversations/browser/acp/acp-subagent-tabs';
+import {
+  PaneContext,
+  type PaneContextValue,
+} from '@core/primitives/workbench-shell/browser/tabs/pane-context';
 import { idleSession } from './acp-chat-continuity-harness';
 
 const fixture = vi.hoisted(() => ({ client: undefined as unknown, context: undefined as unknown }));
@@ -29,6 +38,9 @@ vi.mock('@core/features/conversations/api/browser/client', () => ({
 }));
 vi.mock('@core/features/conversations/api/browser/chat/shared-chat-context', () => ({
   getSharedChatContext: () => fixture.context,
+}));
+vi.mock('@core/features/conversations/browser/acp/agent-icon-src', () => ({
+  useAgentIconSrc: () => undefined,
 }));
 
 const task: TranscriptTurn = {
@@ -90,6 +102,10 @@ function harness() {
     loadHistory,
     config,
     info,
+    drop() {
+      turns = [];
+      state.set({ ...idleSession, lifecycle: 'ready', canSubmit: false, transcript: null });
+    },
     commit() {
       turns = [task];
       state.set({
@@ -200,5 +216,74 @@ describe('AcpSubagentStore', () => {
       expect(h!.store.config?.options?.[0]).toMatchObject({ currentValue: 'haiku' })
     );
     await vi.waitFor(() => expect(h!.store.info).toMatchObject({ outcome: 'completed' }));
+  });
+
+  it('shows the eviction notice and footer without Retry, then displays resumed output', async () => {
+    h = harness();
+    h.commit();
+    h.config.set({
+      options: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'haiku',
+          options: [{ value: 'haiku', name: 'Haiku' }],
+        },
+      ],
+      availableCommands: [],
+    });
+    h.info.set({
+      kind: 'subagent-session',
+      id: 'child-row',
+      seq: 0,
+      sessionId: 'child-1',
+      state: 'idle',
+      outcome: 'completed',
+      startedAt: 0,
+      endedAt: 2500,
+    });
+    h.store.bootstrap();
+    await vi.waitFor(() => expect(texts(h!.store)).toContain('It wraps the reducer.'));
+
+    const pane = {
+      resolvedTabs: [
+        {
+          isActive: true,
+          kind: ACP_SUBAGENT_TAB_KIND,
+          resource: { store: h.store, retry: vi.fn() },
+        },
+      ],
+    };
+    await render(
+      createElement(
+        'div',
+        { style: { height: 420 } },
+        createElement(
+          PaneContext.Provider,
+          { value: { pane } as unknown as PaneContextValue },
+          createElement(AcpSubagentPanel)
+        )
+      )
+    );
+    h.drop();
+    await expect
+      .element(page.getByRole('status'))
+      .toHaveTextContent('This subagent’s history was dropped to save memory.');
+    await expect.element(page.getByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    await expect.element(page.getByText('Haiku', { exact: true })).toBeVisible();
+    await expect.element(page.getByText(/Completed in/)).toBeVisible();
+    expect(texts(h.store)).toEqual([]);
+
+    h.running({
+      ...task,
+      items: [{ kind: 'message', id: 'new', seq: 0, role: 'assistant', text: 'Resumed' }],
+    });
+    await vi.waitFor(() => expect(texts(h!.store)).toEqual(['Resumed']));
+    await expect
+      .element(page.getByText('This subagent’s history was dropped to save memory.'))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText('Haiku', { exact: true })).toBeVisible();
   });
 });

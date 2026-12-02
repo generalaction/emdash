@@ -1,6 +1,6 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import type { TranscriptItem, TranscriptSubagent } from '../models/turns';
+import type { TranscriptSubagent } from '../models/turns';
 import { decodeSessionUpdate } from './decode';
 import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
@@ -22,10 +22,7 @@ const task = (child: string, parent: string, text: string) =>
     content: [{ type: 'text', text }],
   });
 
-const tool = (
-  toolCallId: string,
-  parentToolCallId: string | null
-): Extract<NormalizedEvent, { kind: 'tool_call' }> => ({
+const tool = (toolCallId: string, parentToolCallId: string | null): NormalizedEvent => ({
   kind: 'tool_call',
   toolCallId,
   title: 'Run',
@@ -271,203 +268,6 @@ describe('SubagentTranscripts row lookup', () => {
   });
 });
 
-describe('subagent transcript retention', () => {
-  const status = (sessionId: string, state: 'running' | 'idle') =>
-    ({ kind: 'subagent_session', sessionId, state }) as const;
-
-  it('evicts by settlement order and leaves active children available', () => {
-    const onChanged = vi.fn();
-    const transcripts = new SubagentTranscripts('conv', onChanged, { childLimit: 2 });
-    transcripts.push('first-to-start', task('first-to-start', 'root', 'first'));
-    transcripts.push('first-to-finish', task('first-to-finish', 'root', 'second'));
-    transcripts.settle(status('first-to-finish', 'idle'));
-    transcripts.settle(status('first-to-start', 'idle'));
-    transcripts.push('active', task('active', 'root', 'live'));
-    expect(transcripts.sessionIds()).toEqual(['first-to-start', 'active']);
-    expect(onChanged).toHaveBeenLastCalledWith('first-to-finish');
-    expect(transcripts.get('active')?.activeTurn?.items[0]).toMatchObject({ text: 'live' });
-
-    // Late title, usage and completion events can arrive without another run.
-    transcripts.push('first-to-finish', { kind: 'title', title: 'finished' });
-    transcripts.push('first-to-finish', {
-      kind: 'tool_update',
-      toolCallId: 'old',
-      parentToolCallId: null,
-    });
-    expect(transcripts.sessionIds()).toEqual(['first-to-start', 'active']);
-  });
-
-  it('unpins a settled owner when a nested child without a transcript goes idle', () => {
-    const transcripts = new SubagentTranscripts('conv', () => {}, { childLimit: 1 });
-    transcripts.push('owner', {
-      kind: 'subagent',
-      toolCallId: 'foreground',
-      title: 'Agent',
-      status: 'in_progress',
-      parentToolCallId: null,
-    });
-    transcripts.push('owner', status('nested', 'running'));
-    transcripts.settle(status('owner', 'idle'));
-    transcripts.push('other', task('other', 'root', 'live'));
-    expect(transcripts.sessionIds()).toEqual(['owner', 'other']);
-    expect(transcripts.get('nested')).toBeUndefined();
-    expect(transcripts.runningNestedCount()).toBe(1);
-
-    transcripts.push('owner', status('nested', 'idle'));
-    expect(transcripts.sessionIds()).toEqual(['other']);
-    expect(transcripts.runningNestedCount()).toBe(0);
-  });
-
-  it('keeps a nested launch tool until its child settles through a task notification', () => {
-    const transcripts = new SubagentTranscripts('conv', () => {}, {
-      childLimit: 1,
-      historyLimits: { turns: 1, items: 2, tools: 2 },
-      routeFor: (id) =>
-        id === 'nested' ? { parentSessionId: 'owner', active: true, runEnded: false } : undefined,
-    });
-    transcripts.push('owner', {
-      kind: 'subagent',
-      toolCallId: 'launch',
-      agentId: 'nested',
-      title: 'Agent',
-      status: 'in_progress',
-      parentToolCallId: null,
-    });
-    transcripts.push('owner', status('nested', 'running'));
-    transcripts.settle(status('owner', 'idle'));
-    transcripts.push('owner', task('owner', 'root', 'next turn'));
-    transcripts.settle(status('owner', 'idle'));
-    transcripts.push('other', task('other', 'root', 'other agent'));
-
-    expect(transcripts.get('owner')?.knowsTool('launch')).toBe(true);
-    expect(transcripts.get('owner')?.subagentRow('nested')).toBeNull();
-    expect(transcripts.runningNestedCount()).toBe(0);
-    transcripts.push('owner', {
-      kind: 'subagent_update',
-      agentId: 'nested',
-      status: 'completed',
-    });
-    expect(transcripts.sessionIds()).toEqual(['other']);
-  });
-
-  it('settles omitted and null replay states and keeps a still-open unknown state', () => {
-    const root = new AcpTranscriptParser({ conversationId: 'conv' });
-    const transcripts = new SubagentTranscripts('conv', () => {}, { root, childLimit: 1 });
-    root.beginReplay();
-    transcripts.beginReplay();
-    for (const id of ['omitted', 'null', 'unknown']) {
-      root.pushEvent({
-        kind: 'subagent_session',
-        sessionId: id,
-        state: id === 'null' ? null : undefined,
-      });
-      transcripts.push(id, task(id, 'root', id));
-    }
-    root.pushEvent({ kind: 'subagent_session', sessionId: 'unknown', state: 'unknown' });
-    root.endReplay();
-    transcripts.endReplay();
-
-    expect(transcripts.sessionIds()).toEqual(['unknown']);
-    expect(transcripts.row(root, 'omitted')).toMatchObject({ state: 'idle' });
-    expect(transcripts.row(root, 'null')).toMatchObject({ state: 'idle' });
-    expect(transcripts.row(root, 'unknown')).toMatchObject({ state: 'unknown' });
-  });
-
-  it('keeps turn identities and the row of a still-running nested child', () => {
-    const transcripts = new SubagentTranscripts('conv', () => {}, {
-      historyLimits: { turns: 2, items: 12, tools: 4 },
-    });
-    for (let i = 0; i < 7; i++) {
-      transcripts.push('owner', task('owner', 'root', `turn ${i}`));
-      if (i === 0) transcripts.push('owner', status('nested', 'running'));
-      transcripts.settle(status('owner', 'idle'));
-    }
-    const owner = transcripts.get('owner')!;
-    expect(owner.history.map((turn) => turn.seq)).toEqual([0, 6]);
-    expect(owner.history[0]?.items).toEqual([
-      expect.objectContaining({ sessionId: 'nested', state: 'running' }),
-    ]);
-    expect(transcripts.runningNestedCount()).toBe(1);
-
-    transcripts.push('owner', status('nested', 'idle'));
-    transcripts.push('owner', task('owner', 'root', 'next'));
-    expect(owner.activeTurn?.seq).toBe(7);
-    expect(owner.activeTurn?.id).toBe('conv:subagent:owner:turn:7');
-    transcripts.settle(status('owner', 'idle'));
-    expect(owner.history.map((turn) => turn.seq)).toEqual([6, 7]);
-    expect(transcripts.runningNestedCount()).toBe(0);
-  });
-
-  it('bounds settled tools in one long turn and preserves an open nested tool', () => {
-    const transcripts = new SubagentTranscripts('conv', () => {}, {
-      historyLimits: { turns: 4, items: 5, tools: 3 },
-    });
-    transcripts.push('child', tool('outer', null));
-    transcripts.push('child', tool('inner', 'outer'));
-    const complete = (id: string) => ({
-      ...tool(id, null),
-      kind: 'tool_call' as const,
-      status: 'completed' as const,
-    });
-    for (let i = 0; i < 10; i++) transcripts.push('child', complete(`settled-${i}`));
-    const parser = transcripts.get('child')!;
-    expect(parser.knowsTool('outer')).toBe(true);
-    expect(parser.knowsTool('inner')).toBe(true);
-    expect(parser.knowsTool('settled-0')).toBe(false);
-    expect(parser.knowsTool('settled-9')).toBe(true);
-    const items = () =>
-      parser.activeTurn?.items.flatMap<TranscriptItem>((item) =>
-        item.kind === 'tool-group' ? item.children : [item]
-      );
-    expect(items()).toContainEqual(
-      expect.objectContaining({
-        toolCallId: 'outer',
-        children: [expect.objectContaining({ toolCallId: 'inner' })],
-      })
-    );
-    transcripts.push('child', {
-      kind: 'tool_update',
-      toolCallId: 'settled-8',
-      parentToolCallId: null,
-    });
-    expect(parser.knowsTool('settled-8')).toBe(false);
-    transcripts.push('child', {
-      kind: 'tool_update',
-      toolCallId: 'inner',
-      parentToolCallId: 'outer',
-      status: 'completed',
-    });
-    expect(items()).toContainEqual(
-      expect.objectContaining({
-        toolCallId: 'outer',
-        children: [expect.objectContaining({ toolCallId: 'inner', status: 'done' })],
-      })
-    );
-    transcripts.settle(status('child', 'idle'));
-    expect(
-      ['outer', 'inner', ...Array.from({ length: 10 }, (_, i) => `settled-${i}`)].filter((id) =>
-        parser.knowsTool(id)
-      ).length
-    ).toBeLessThanOrEqual(3);
-  });
-
-  it('keeps a large streaming reply and discards its payload after settlement', () => {
-    const transcripts = new SubagentTranscripts('conv', () => {}, {
-      historyLimits: { turns: 4, items: 20, tools: 10, characters: 500 },
-    });
-    const text = 'report '.repeat(200);
-    transcripts.push('child', {
-      kind: 'message',
-      role: 'assistant',
-      messageId: 'reply',
-      text,
-    });
-    expect(transcripts.get('child')?.activeTurn?.items[0]).toMatchObject({ text });
-    transcripts.settle(status('child', 'idle'));
-    expect(transcripts.get('child')?.history[0]).toMatchObject({ seq: 0, items: [] });
-  });
-});
-
 // --- Reference implementation: SubagentTranscripts exactly as on main (scan lookup) ---
 
 interface ReferenceTranscript {
@@ -617,6 +417,58 @@ function rng(seed: number) {
 }
 
 describe('SubagentTranscripts differential vs main reference', () => {
+  it('folds metadata from a different parent even when the canonical route ended', () => {
+    const ended = { parentSessionId: 'owner', active: false, runEnded: true };
+    const actual = new SubagentTranscripts('conv', () => {}, { routeFor: () => ended });
+    const reference = new ReferenceTranscripts('conv', () => {});
+    const root = new AcpTranscriptParser({ conversationId: 'conv' });
+    const event = announce('child', undefined, { title: 'Other parent metadata' });
+    for (const scenario of [actual, reference]) scenario.push('other', event, 1);
+    expect(actual.get('other')?.history).toEqual(reference.get('other')?.history);
+    expect(actual.row(root, 'child')).toEqual(reference.row(root, 'child'));
+  });
+
+  it('still folds cross-parent metadata when the announcing transcript was dropped', () => {
+    const ended = { parentSessionId: 'owner', active: false, runEnded: true };
+    const children = new SubagentTranscripts('conv', () => {}, {
+      childLimit: 1,
+      routeFor: (id) => (id === 'child' ? ended : undefined),
+    });
+    children.push('other', announce('child', { state: 'idle' }, { title: 'Old description' }), 1);
+    children.push('newer', { kind: 'title', title: 'Newer' }, 2);
+    expect(children.get('other')).toBeUndefined();
+    children.push('other', task('other', 'root', 'Resume other'), 3);
+    children.push('other', announce('child', undefined, { title: 'New description' }), 4);
+    expect(children.get('other')?.subagentRow('child')).toMatchObject({ title: 'New description' });
+  });
+
+  it('protects a retained child’s row when it was announced by another parent', () => {
+    const children = new SubagentTranscripts('conv', () => {}, {
+      childLimit: 2,
+      routeFor: (id) =>
+        id === 'child' ? { parentSessionId: 'owner', active: false, runEnded: true } : undefined,
+    });
+    const idle = { kind: 'subagent_session', sessionId: 'child', state: 'idle' } as const;
+    children.push('other', { ...idle, title: 'Select me' }, 1);
+    children.push('child', task('child', 'owner', 'Work'), 2);
+    children.settle(idle, 3);
+    children.push('newer', { kind: 'title', title: 'Newer' }, 4);
+    expect(children.get('other')?.subagentRow('child')).toMatchObject({ title: 'Select me' });
+    expect(children.get('child')).toBeUndefined();
+  });
+
+  it('protects an oldest running root agent without a route or an open turn', () => {
+    const root = new AcpTranscriptParser({ conversationId: 'conv' });
+    const children = new SubagentTranscripts('conv', () => {}, { root, childLimit: 1 });
+    const event = { kind: 'subagent_session', sessionId: 'oldest', state: 'running' } as const;
+    root.pushEvent(event, 1);
+    children.settle(event, 1);
+    children.push('oldest', { kind: 'title', title: 'Still running' }, 2);
+    children.push('newer', { kind: 'title', title: 'Newer' }, 3);
+    expect(children.get('oldest')?.activeTurn).toBeNull();
+    expect(children.get('newer')).toBeUndefined();
+  });
+
   it('row() and runningNestedCount() match the reference at every step', () => {
     const IDS = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5'] as const;
     for (let seed = 1; seed <= 120; seed++) {
@@ -650,6 +502,8 @@ describe('SubagentTranscripts differential vs main reference', () => {
           expect(actual.sessionIds().sort()).toEqual(reference.sessionIds().sort());
           for (const id of IDS) {
             expect(actual.row(actualParent, id)).toEqual(reference.row(referenceParent, id));
+            expect(actual.get(id)?.history).toEqual(reference.get(id)?.history);
+            expect(actual.get(id)?.activeTurn).toEqual(reference.get(id)?.activeTurn);
           }
         };
         const ops: Array<
@@ -756,86 +610,4 @@ describe('SubagentTranscripts differential vs main reference', () => {
       }
     }
   }, 60_000);
-
-  it('retains running background tools and their parent rows in committed turns until they finish', () => {
-    const transcripts = new SubagentTranscripts('conv', () => {}, {
-      childLimit: 4,
-      historyLimits: { turns: 1, items: 2, tools: 2 },
-    });
-
-    // Turn 1: launch a background Agent tool with a nested running tool, then settle the foreground turn.
-    transcripts.push(
-      'child',
-      {
-        kind: 'subagent',
-        toolCallId: 'bg-agent',
-        title: 'Background Agent',
-        status: 'in_progress',
-        parentToolCallId: null,
-        background: true,
-      },
-      1
-    );
-    transcripts.push('child', tool('nested-tool', 'bg-agent'), 2);
-    transcripts.settle({ kind: 'subagent_session', sessionId: 'child', state: 'idle' }, 3);
-
-    // Turns 2 & 3: push enough completed turns/tools to exceed the 1-turn / 2-item / 2-tool cap.
-    for (let i = 0; i < 3; i += 1) {
-      transcripts.push('child', tool(`done-${i}`, null), 10 + i * 3);
-      transcripts.push(
-        'child',
-        {
-          kind: 'tool_update',
-          toolCallId: `done-${i}`,
-          parentToolCallId: null,
-          status: 'completed',
-        },
-        11 + i * 3
-      );
-      transcripts.settle(
-        { kind: 'subagent_session', sessionId: 'child', state: 'idle' },
-        12 + i * 3
-      );
-    }
-
-    // Both the background Agent and its nested running tool must still be present and updatable.
-    const findItem = (
-      items: readonly TranscriptItem[],
-      id: string
-    ): (TranscriptItem & { status?: string }) | undefined => {
-      for (const item of items) {
-        if ('toolCallId' in item && item.toolCallId === id) {
-          return item as TranscriptItem & { status?: string };
-        }
-        if ('children' in item && item.children?.length) {
-          const hit = findItem(item.children, id);
-          if (hit) return hit;
-        }
-      }
-      return undefined;
-    };
-    const allCommittedBefore = transcripts.get('child')!.history.flatMap((t) => t.items);
-    expect(findItem(allCommittedBefore, 'bg-agent')?.status).toBe('running');
-    expect(findItem(allCommittedBefore, 'nested-tool')?.status).toBe('running');
-
-    // Completing both tools updates them in place and makes the old turn eligible for eviction.
-    transcripts.push(
-      'child',
-      {
-        kind: 'tool_update',
-        toolCallId: 'nested-tool',
-        parentToolCallId: 'bg-agent',
-        status: 'completed',
-      },
-      50
-    );
-    transcripts.push(
-      'child',
-      { kind: 'tool_update', toolCallId: 'bg-agent', parentToolCallId: null, status: 'completed' },
-      51
-    );
-    const afterComplete = transcripts.get('child')!.history.flatMap((t) => t.items);
-    expect(findItem(afterComplete, 'bg-agent')).toBeUndefined();
-    expect(findItem(afterComplete, 'nested-tool')).toBeUndefined();
-  });
 });

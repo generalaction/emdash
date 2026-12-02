@@ -1,6 +1,7 @@
 import type { SessionNotification, SessionUpdate } from '@agentclientprotocol/sdk';
 import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
+import type { NormalizedEvent } from '#runtimes/acp/api';
 import { decodeSessionUpdate } from '#runtimes/acp/api/reducer/decode';
 import { AcpTranscriptParser } from '#runtimes/acp/api/reducer/parser';
 import { SubagentTranscripts } from '#runtimes/acp/api/reducer/subagent-transcripts';
@@ -42,7 +43,6 @@ function run(childLimit: number) {
     root,
     childLimit,
     routeFor: (id) => router.childTranscriptRoute(owner, CONVERSATION, id),
-    historyLimits: { turns: Infinity, items: Infinity, tools: Infinity },
   });
   router.register(owner, ROOT, CONVERSATION);
   return {
@@ -53,7 +53,21 @@ function run(childLimit: number) {
     stop: () => router.requestStop(owner, CONVERSATION),
     deliver(notification: SessionNotification) {
       at++;
-      router.onSessionUpdate(connection, notification, decodeSessionUpdate(notification.update));
+      const update = notification.update;
+      const nestedId = update._meta?.testNestedId;
+      const event: NormalizedEvent =
+        update.sessionUpdate === 'tool_call' && typeof nestedId === 'string'
+          ? {
+              kind: 'subagent',
+              toolCallId: update.toolCallId,
+              title: update.title,
+              status: 'completed',
+              agentId: nestedId,
+              background: true,
+              parentToolCallId: null,
+            }
+          : decodeSessionUpdate(update);
+      router.onSessionUpdate(connection, notification, event);
     },
     beginReplay() {
       router.unregister(owner, CONVERSATION);
@@ -71,14 +85,15 @@ function run(childLimit: number) {
 function announcement(
   parent: string,
   child: string,
-  state?: 'running' | 'idle' | 'requires_action' | 'unknown'
+  state?: 'running' | 'idle' | 'requires_action' | 'unknown',
+  title?: string
 ): SessionNotification {
   return {
     sessionId: parent,
     update: {
       sessionUpdate: 'subagent_update',
       sessionId: child,
-      title: child,
+      ...(title === undefined ? {} : { title }),
       ...(state === undefined ? {} : { state: { state, stopReason: 'end_turn' } }),
     } as SessionUpdate,
   };
@@ -104,7 +119,153 @@ function toolCall(sessionId: string, toolCallId: string): SessionNotification {
   };
 }
 
+function launch(
+  parent: string,
+  child: string,
+  title = 'Review implementation'
+): SessionNotification {
+  return {
+    sessionId: parent,
+    update: {
+      sessionUpdate: 'tool_call',
+      toolCallId: `launch-${child}`,
+      title,
+      status: 'completed',
+      _meta: { testNestedId: child },
+    },
+  };
+}
+
+function finishChild(scenario: ReturnType<typeof run>, id: string) {
+  scenario.deliver(announcement(ROOT, id, 'running'));
+  scenario.deliver(task(id, ROOT, id));
+  scenario.deliver(announcement(ROOT, id, 'idle'));
+}
+
 describe('capping subagent transcripts with the ACP router', () => {
+  it('keeps the newest 256 live and after reverse settlement with parent history first', () => {
+    const ids = Array.from({ length: 300 }, (_, i) => `child-${i}`);
+    const live = run(256);
+    for (const id of ids) finishChild(live, id);
+    expect(live.transcripts.sessionIds()).toEqual(ids.slice(-256));
+
+    const replay = run(256);
+    const finish = replay.beginReplay();
+    for (const id of ids) replay.deliver(announcement(ROOT, id, 'running'));
+    for (const id of ids.slice().reverse()) replay.deliver(announcement(ROOT, id, 'idle'));
+    // Child streams can arrive in a different order from their first appearances.
+    for (const id of ids.slice().reverse()) replay.deliver(task(id, ROOT, id));
+    finish();
+    replay.endReplay();
+    expect(replay.transcripts.sessionIds().sort()).toEqual(ids.slice(-256).sort());
+    expect(replay.transcripts.get('child-299')?.history[0]?.items[0]).toMatchObject({
+      text: 'child-299',
+    });
+    expect(replay.transcripts.droppedConfig('child-0')).toBeDefined();
+  });
+
+  it('evicts a settled subtree from the leaf upward', () => {
+    const capped = run(2);
+    capped.deliver(announcement(ROOT, 'parent', 'running'));
+    capped.deliver(task('parent', ROOT, 'parent'));
+    capped.deliver(announcement('parent', 'leaf', 'running', 'Read parser'));
+    capped.deliver(task('leaf', 'parent', 'leaf'));
+    capped.deliver(announcement('parent', 'leaf', 'idle'));
+    capped.deliver(announcement(ROOT, 'parent', 'idle'));
+    finishChild(capped, 'third');
+    expect(capped.transcripts.sessionIds()).toEqual(['parent', 'third']);
+    expect(capped.transcripts.row(capped.root, 'leaf')).toMatchObject({ title: 'Read parser' });
+    finishChild(capped, 'fourth');
+    expect(capped.transcripts.sessionIds()).toEqual(['third', 'fourth']);
+    expect(capped.transcripts.row(capped.root, 'leaf')).toMatchObject({ title: 'Read parser' });
+  });
+
+  it('pins the oldest active route before its first turn, even if its launch tool completed', () => {
+    const capped = run(1);
+    capped.deliver(announcement(ROOT, 'parent', 'running'));
+    capped.deliver(task('parent', ROOT, 'parent'));
+    capped.deliver(launch('parent', 'child'));
+    capped.deliver(announcement('parent', 'child', 'running'));
+    capped.deliver(launch('parent', 'child'));
+    capped.deliver(announcement(ROOT, 'parent', 'idle'));
+    capped.deliver({
+      sessionId: 'child',
+      update: { sessionUpdate: 'session_info_update', title: 'Child' },
+    } as SessionNotification);
+    expect(capped.transcripts.get('child')?.activeTurn).toBeNull();
+    expect(capped.transcripts.get('parent')?.agents[0]?.status).toBe('completed');
+    finishChild(capped, 'newer');
+    expect(capped.transcripts.sessionIds()).toEqual(['parent', 'child']);
+    expect(capped.stop().map((claim) => claim.childSessionId)).toEqual(['child']);
+    capped.deliver(announcement('parent', 'child', 'idle'));
+    expect(capped.transcripts.sessionIds()).toEqual(['parent']);
+  });
+
+  it('lets unknown routes with settled replay history be evicted', () => {
+    const capped = run(1);
+    const finish = capped.beginReplay();
+    for (const id of ['first', 'last']) {
+      capped.deliver(announcement(ROOT, id, 'unknown'));
+      capped.deliver(task(id, ROOT, id));
+    }
+    finish();
+    capped.endReplay();
+    expect(capped.transcripts.sessionIds()).toEqual(['last']);
+  });
+
+  it('keeps the model and Agent-launched title when a nested child resumes under an evicted parent', () => {
+    const capped = run(1);
+    const uncapped = run(Infinity);
+    for (const scenario of [capped, uncapped]) {
+      scenario.deliver(announcement(ROOT, 'parent', 'running'));
+      scenario.deliver(task('parent', ROOT, 'parent'));
+      scenario.deliver(launch('parent', 'leaf'));
+      scenario.deliver(announcement('parent', 'leaf', 'running'));
+      scenario.deliver(task('leaf', 'parent', 'leaf'));
+      scenario.deliver({
+        sessionId: 'leaf',
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: [
+            {
+              id: 'model',
+              name: 'Model',
+              category: 'model',
+              type: 'select',
+              currentValue: 'haiku',
+              options: [{ value: 'haiku', name: 'Haiku' }],
+            },
+          ],
+        },
+      });
+      scenario.deliver(announcement('parent', 'leaf', 'idle'));
+      scenario.deliver(announcement(ROOT, 'parent', 'idle'));
+      finishChild(scenario, 'filler');
+    }
+    expect(capped.transcripts.get('parent')).toBeUndefined();
+    expect(capped.transcripts.droppedConfig('leaf')?.options?.[0]).toMatchObject({
+      currentValue: 'haiku',
+    });
+    for (const scenario of [capped, uncapped]) {
+      scenario.deliver(task('leaf', 'parent', 'resume'));
+      scenario.deliver(announcement('parent', 'leaf', 'running'));
+    }
+    expect(capped.transcripts.get('leaf')?.config.options?.[0]).toMatchObject({
+      currentValue: 'haiku',
+    });
+    expect(capped.transcripts.get('parent')?.subagentRow('leaf')).toMatchObject({
+      title: 'Review implementation',
+    });
+    expect(capped.transcripts.runningNestedCount()).toBe(uncapped.transcripts.runningNestedCount());
+    expect(capped.stop()).toEqual(uncapped.stop());
+    capped.deliver(announcement('parent', 'leaf', 'running', 'Updated title'));
+    capped.deliver(announcement('parent', 'leaf', 'requires_action'));
+    expect(capped.transcripts.get('parent')?.subagentRow('leaf')).toMatchObject({
+      title: 'Updated title',
+      state: 'requires_action',
+    });
+  });
+
   it('protects a held ancestor across an evicted intermediate and cancels a message-first resume', async () => {
     const capped = run(2);
     for (const [parent, child] of [
@@ -240,6 +401,7 @@ describe('capping subagent transcripts with the ACP router', () => {
             const parent = [ROOT, ...ids][choose(ids.length + 1)];
             const id = `child-${ids.length}`;
             parents.set(id, parent);
+            if (running.has(parent) && choose(4) === 0) send(launch(parent, id));
             setRunning(id);
             send(task(id, parent, `start-${step}`));
           } else if (choice === 2 && available.length > 0) {
@@ -275,7 +437,6 @@ describe('capping subagent transcripts with the ACP router', () => {
         expect(capped.transcripts.runningNestedCount()).toBe(0);
         expect(uncapped.transcripts.sessionIds().length).toBeGreaterThan(LIMIT);
 
-        const heldLive = capped.transcripts.sessionIds().sort();
         const finish = [capped.beginReplay(), uncapped.beginReplay()];
         for (const event of events) {
           capped.deliver(event);
@@ -284,7 +445,7 @@ describe('capping subagent transcripts with the ACP router', () => {
         for (const endLoad of finish) endLoad();
         capped.endReplay();
         uncapped.endReplay();
-        expect(capped.transcripts.sessionIds().sort()).toEqual(heldLive);
+        expect(capped.transcripts.sessionIds()).toHaveLength(LIMIT);
         expect(capped.transcripts.runningNestedCount()).toBe(0);
       } catch (error) {
         throw new Error(`Subagent retention seed ${seed}, step ${step}`, { cause: error });
