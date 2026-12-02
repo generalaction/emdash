@@ -16,6 +16,7 @@ import { LiveJobCancelledError, LiveJobClient, LiveJobFailedError } from '../job
 import { liveJobStateSchema } from '../protocol';
 import type { LiveJobState } from '../protocol';
 import { LiveStateSource } from '../state';
+import { clonePlainData } from '../state/patch-safety';
 import { createReplicaResourceCache } from './retention';
 import { resourceCachedLiveSource } from './source';
 
@@ -26,6 +27,7 @@ export type ReplicaJobState<Def extends LiveJobEndpointDef> = LiveJobState<
 >;
 
 export interface JobStore<T> {
+  /** Receives a private copy of the job state that the store owns and may keep. */
   reset(data: T): void;
   current(): T;
 }
@@ -77,8 +79,13 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
       topic: handle.topic,
     });
     this.result = this.client.result;
-    this.ready = handle.snapshot().then((snapshot) => {
-      const data = structuredClone(snapshot.data) as ReplicaJobState<Def>;
+    const firstSnapshot = handle.snapshot();
+    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    void firstSnapshot.catch(() => {
+      if (!this.disposed) this.client.seedFailed();
+    });
+    this.ready = firstSnapshot.then((snapshot) => {
+      const data = clonePlainData(snapshot.data) as ReplicaJobState<Def>;
       this.store.reset(data);
       this.seeding = true;
       try {
@@ -131,15 +138,17 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
 
   private handleState(state: LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>): void {
     if (this.seeding) {
+      // Only the seed itself; updates the seed replays (held before it) apply below.
+      this.seeding = false;
       if (state.status !== 'running') void this.detachUpstream();
       return;
     }
 
-    const local = this.local;
-    if (local) {
-      local.produce((draft) => replaceDraft(draft, state));
-    }
-    this.store.reset(state as ReplicaJobState<Def>);
+    // `state` comes from the peer. Mirror it as one whole-value replacement, never by copying its
+    // keys onto an existing object, and give the local source and the store their own copies:
+    // each may be read by consumers that are not the job client.
+    this.local?.replace(clonePlainData(state));
+    this.store.reset(clonePlainData(state) as ReplicaJobState<Def>);
     if (state.status !== 'running') void this.detachUpstream();
   }
 
@@ -236,19 +245,13 @@ export function createPlainJobStore<T>(): JobStore<T> {
 
   return {
     reset(data) {
+      // Callers hand over a private copy; keep it.
       ready = true;
-      value = structuredClone(data);
+      value = data;
     },
     current() {
       if (!ready) throw new Error('JobStore has not been seeded');
       return value as T;
     },
   };
-}
-
-function replaceDraft<T>(draft: T, next: T): void {
-  for (const key of Object.keys(draft as object)) {
-    delete (draft as Record<string, unknown>)[key];
-  }
-  Object.assign(draft as object, structuredClone(next));
 }

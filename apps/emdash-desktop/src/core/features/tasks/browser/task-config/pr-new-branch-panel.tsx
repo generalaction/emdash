@@ -5,17 +5,20 @@ import { SetupStepPreview } from './setup-step-preview';
 
 export function PrNewBranchPanel({ workspaceConfig }: WorkspacePanelProps) {
   const { branchSelection, branchNameState, setupSteps } = workspaceConfig;
+  const { hasPushRemote, pushBranch, setPushBranch } = branchSelection;
 
   return (
     <div className="flex flex-col gap-3">
       <BranchNameField state={branchNameState} />
-      <Field.Root orientation="horizontal">
-        <Switch
-          checked={branchSelection.pushBranch}
-          onCheckedChange={branchSelection.setPushBranch}
-        />
-        <Field.Label>Push branch to remote</Field.Label>
-      </Field.Root>
+      {(hasPushRemote || pushBranch || workspaceConfig.remotesLoading) && (
+        <Field.Root orientation="horizontal">
+          <Switch checked={pushBranch} onCheckedChange={setPushBranch} />
+          <Field.Label>Push branch to remote</Field.Label>
+          {workspaceConfig.pushRemotePending && (
+            <span className="text-xs text-foreground-muted">Checking remotes…</span>
+          )}
+        </Field.Root>
+      )}
       <SetupStepPreview steps={setupSteps} />
     </div>
   );

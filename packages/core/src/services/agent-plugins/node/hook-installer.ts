@@ -1,5 +1,4 @@
 import type { Logger } from '@emdash/shared/logger';
-import { mergeAgentEnvLayers } from '#primitives/agent-env/api';
 import { nativePathIdentityKey } from '#primitives/path/api';
 import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
 import type { PluginScope } from '#services/agent-plugins/api/plugins/capabilities/plugins';
@@ -28,8 +27,11 @@ export class AgentHookInstaller {
 
   constructor(private readonly options: AgentHookInstallerOptions) {}
 
-  async hooksStatus(providerId: string): Promise<HookInstallationStatus | null> {
-    const installation = await this.resolveInstallation({ providerId });
+  async hooksStatus(
+    providerId: string,
+    env?: Record<string, string>
+  ): Promise<HookInstallationStatus | null> {
+    const installation = await this.resolveInstallation({ providerId, env });
     if (!installation) return null;
 
     let installed = false;
@@ -91,17 +93,7 @@ export class AgentHookInstaller {
     const descriptor = plugin?.capabilities.hooks;
     if (!plugin || !descriptor || descriptor.kind === 'none') return null;
 
-    const baseConfigContext = await this.options.agentHost.configRootContext();
-    const configContext = params.env
-      ? {
-          ...baseConfigContext,
-          env: mergeAgentEnvLayers(
-            baseConfigContext.platform === 'windows' ? 'windows' : 'posix',
-            baseConfigContext.env,
-            params.env
-          ),
-        }
-      : baseConfigContext;
+    const configContext = await this.options.agentHost.configRootContext(params.env);
     if (descriptor.kind === 'config' && plugin.behavior.hooks) {
       const behavior = plugin.behavior.hooks;
       const roots =

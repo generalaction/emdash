@@ -108,7 +108,9 @@ export class LiveStateSource<T> {
    */
   reseed(next?: T): void {
     if (next !== undefined) this.current = next;
-    this.generation = Date.now();
+    // Strictly increasing: two reseeds within one millisecond must still differ, or a client
+    // seeded from the first would accept updates from the second as if they continued it.
+    this.generation = Math.max(Date.now(), this.generation + 1);
     this.sequence = 0;
   }
 

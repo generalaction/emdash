@@ -1,5 +1,5 @@
 // Canonical OpenSSH resolution via `ssh -G`. Source of truth at connect time.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 export interface SshConfigRunnerResult {
   stdout: string;
@@ -28,6 +28,14 @@ export interface ResolvedSshConfig {
   connectTimeout?: number;
   serverAliveInterval?: number;
   serverAliveCountMax?: number;
+  /** `HostKeyAlias`: the name host keys are looked up under instead of the hostname. */
+  hostKeyAlias?: string;
+  /** `UserKnownHostsFile` entries, unexpanded (`~` allowed); the first one records new hosts. */
+  userKnownHostsFile?: string[];
+  /** `GlobalKnownHostsFile` entries, read-only. */
+  globalKnownHostsFile?: string[];
+  /** OpenSSH `AddressFamily`; absent for `any`. */
+  addressFamily?: 'inet' | 'inet6';
 }
 
 export interface ResolveSshConfigOptions {
@@ -39,6 +47,9 @@ export interface ResolveSshConfigOptions {
 }
 
 const SSH_ALIAS_PATTERN = /^[A-Za-z0-9._@%+:/[\]-]+$/;
+// How an absolute path in `ssh -G` output begins: POSIX root, home, Windows drive or share,
+// or the `__PROGRAMDATA__` placeholder OpenSSH for Windows prints for its system directory.
+const STARTS_ABSOLUTE_PATH = /^(?:\/|~|[A-Za-z]:[\\/]|\\\\|__PROGRAMDATA__)/;
 const DEFAULT_SSH_G_TIMEOUT_MS = 10_000;
 const DEFAULT_SSH_G_MAX_BUFFER = 256 * 1024;
 
@@ -81,10 +92,19 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     return value === undefined ? undefined : parseInteger(value);
   };
 
+  const addressFamily = latest('addressfamily')?.trim().toLowerCase();
   const identityAgent = latest('identityagent');
   const forwardAgentValue = latest('forwardagent')?.trim();
   const normalizedForwardAgent = forwardAgentValue?.toLowerCase();
   const forwardAgent = forwardAgentValue ? normalizedForwardAgent !== 'no' : false;
+
+  const latestPaths = (key: string): string[] | undefined => {
+    const value = latest(key);
+    return value === undefined ? undefined : splitKnownHostsFileList(value);
+  };
+  const hostKeyAlias = latestOptional('hostkeyalias');
+  const userKnownHostsFile = latestPaths('userknownhostsfile');
+  const globalKnownHostsFile = latestPaths('globalknownhostsfile');
 
   return {
     hostname: latestOptional('hostname') ?? '',
@@ -104,7 +124,31 @@ export function parseSshGOutput(output: string): ResolvedSshConfig {
     connectTimeout: latestInt('connecttimeout'),
     serverAliveInterval: latestInt('serveraliveinterval'),
     serverAliveCountMax: latestInt('serveralivecountmax'),
+    ...(hostKeyAlias !== undefined && { hostKeyAlias }),
+    ...(userKnownHostsFile !== undefined && { userKnownHostsFile }),
+    ...(globalKnownHostsFile !== undefined && { globalKnownHostsFile }),
+    ...(addressFamily === 'inet' || addressFamily === 'inet6' ? { addressFamily } : {}),
   };
+}
+
+/**
+ * Splits a `userknownhostsfile` or `globalknownhostsfile` value from `ssh -G`. OpenSSH prints
+ * the list on one line with paths already expanded, separated by single spaces and neither
+ * quoted nor escaped, so a space inside a path (`C:\Users\Jane Doe`) looks like a separator.
+ * One deterministic rule, with no file reads: a word that begins an absolute path (`/`, `~`,
+ * `C:\`, `C:/`, `\\`, `__PROGRAMDATA__`) starts a new path, and any other word continues the
+ * path before it. A relative path, or a path with a space directly followed by `/`, `~` or a
+ * drive letter, therefore cannot be told apart from two paths and is read by that rule.
+ * `none` as the whole value means no files.
+ */
+export function splitKnownHostsFileList(value: string): string[] {
+  if (value.trim().toLowerCase() === 'none') return [];
+  const paths: string[] = [];
+  for (const word of value.trim().split(' ')) {
+    if (paths.length === 0 || STARTS_ABSOLUTE_PATH.test(word)) paths.push(word);
+    else paths[paths.length - 1] += ` ${word}`;
+  }
+  return paths.filter(Boolean);
 }
 
 export function createExecFileSshConfigRunner(
@@ -120,25 +164,52 @@ export function createExecFileSshConfigRunner(
   const timeoutMs = options.timeoutMs ?? DEFAULT_SSH_G_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? DEFAULT_SSH_G_MAX_BUFFER;
 
+  // spawn rather than execFile: OpenSSH for Windows waits forever in `ssh -G` when its stdin is
+  // a pipe, even a closed one, and execFile cannot give the child a null stdin.
   return async (alias: string) =>
     await new Promise<SshConfigRunnerResult>((resolve, reject) => {
-      execFile(
-        sshPath,
-        [...extraArgs, '-G', alias],
-        { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer, windowsHide: true },
-        (error, stdout, stderr) => {
-          if (error) {
-            const execError = error as Error & { killed?: boolean; signal?: string | null };
-            if (execError.killed && execError.signal === 'SIGKILL') {
-              reject(new Error(`ssh -G timed out after ${timeoutMs}ms`));
-              return;
-            }
-            const message = stderr.trim() || error.message;
-            reject(new Error(message));
-            return;
-          }
-          resolve({ stdout, stderr });
-        }
+      const child = spawn(sshPath, [...extraArgs, '-G', alias], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const settle = (outcome: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        outcome();
+      };
+      // On timeout or too much output, give up at once: a `Match exec` command inherits the
+      // pipes, so waiting for 'close' would wait for that command, however long it runs.
+      const fail = (error: Error) =>
+        settle(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.kill('SIGKILL');
+          reject(error);
+        });
+      const timer = setTimeout(
+        () => fail(new Error(`ssh -G timed out after ${timeoutMs}ms`)),
+        timeoutMs
+      );
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+        if (stdout.length > maxBuffer) fail(new Error('ssh -G stdout maxBuffer length exceeded'));
+      });
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-maxBuffer);
+      });
+      // Keep the code, so a caller can tell a missing ssh (ENOENT) from a failing one.
+      child.on('error', (error: NodeJS.ErrnoException) =>
+        settle(() => reject(Object.assign(new Error(error.message), { code: error.code })))
+      );
+      child.on('close', (code) =>
+        settle(() => {
+          if (code !== 0) reject(new Error(stderr.trim() || `ssh -G exited with code ${code}`));
+          else resolve({ stdout, stderr });
+        })
       );
     });
 }
@@ -164,7 +235,6 @@ export async function resolveSshConfig(
       maxBuffer: options.maxBuffer,
     });
   const { stdout } = await runner(trimmedAlias);
-
   return parseSshGOutput(stdout);
 }
 

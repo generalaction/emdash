@@ -412,7 +412,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
 
   closeOthers(tabId: string): void {
     const toClose = this.tabOrder.filter((id) => id !== tabId);
-    for (const id of toClose) this._removeTab(id, { userInitiated: true });
+    for (const id of toClose) this._removeTab(id, { userInitiated: true, keptTabId: tabId });
   }
 
   requestRename(tabId: string): void {
@@ -616,7 +616,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     if (opts?.activate) this.activeTabId = entry.tabId;
   }
 
-  private _removeTab(id: string, options?: { userInitiated?: boolean }): void {
+  private _removeTab(id: string, options?: { userInitiated?: boolean; keptTabId?: string }): void {
     const entry = this.entries.get(id);
     if (!entry) return;
     const resource = this._resources.get(id);
@@ -632,7 +632,9 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     this.entries.delete(id);
     this._resources.delete(id);
     removeTabId(this, id);
-    if (options?.userInitiated) resource?.onClose?.();
+    if (options?.userInitiated) {
+      resource?.onClose?.(options.keptTabId ? { keptTabId: options.keptTabId } : undefined);
+    }
   }
 
   /** Call provider.dispose() for an entry if its resource exists. Does NOT remove from maps. */

@@ -1,0 +1,445 @@
+import type { SessionNotification } from '@agentclientprotocol/sdk';
+import { noopLogger } from '@emdash/shared/logger';
+import { describe, expect, it, vi } from 'vitest';
+import type { NormalizedEvent } from '#runtimes/acp/api';
+import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source';
+import { SessionRouter, type ChildStopClaim, type SessionRouteTarget } from './session-router';
+
+/** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    int: (n: number) => Math.floor(next() * n),
+    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
+    chance: (p: number) => next() < p,
+  };
+}
+
+const SEEDS = Number(process.env.ACP_RANDOM_SEEDS ?? 10000);
+const STEPS = 70;
+const OWNERS = ['claude:/repo:1', 'claude:/repo:2'] as const;
+
+function connection(generation: number): AcpConnectionContext {
+  return {
+    key: 'claude:/repo',
+    generation,
+    providerId: 'claude',
+    cwd: '/repo',
+    env: {},
+    normalize: vi.fn(),
+  };
+}
+
+/** A run as the agent sees it: started by a parent call, ended by `idle` or a newer call. */
+interface TruthRun {
+  id: number;
+  call: string;
+  callNumber: number;
+  ended: boolean;
+  /** Steps of the run not delivered yet: its `running` update and its link. */
+  pending: ('running' | 'link')[];
+  cancels: number;
+}
+
+interface ModelChild {
+  id: string;
+  conversation: string;
+  ownerIndex: number;
+  root: string;
+  /** Bound to its conversation (announced, and the conversation not torn down since). */
+  bound: boolean;
+  runs: TruthRun[];
+  ownCalls: Set<string>;
+}
+
+interface ModelConversation {
+  id: string;
+  ownerIndex: number;
+  root: string;
+  registered: boolean;
+  callNumbers: Map<string, number>;
+  nextCall: number;
+  /** Marks of the Stops pressed since the conversation was (re)opened. */
+  stops: number[];
+  /** Ids of this conversation's children retired by a teardown. */
+  retired: string[];
+}
+
+/**
+ * Drives the router through a random interleaving and checks, after every event:
+ * - deliveries reach only the child's owner and never a torn-down conversation;
+ * - a conversation's own child is never rejected after a reopen, on either process owner;
+ * - each run of a child receives at most one cancel, however its `running` update and its
+ *   link are ordered around Stops (cancels are attributed to the run current when sent);
+ * - a run whose call existed at a Stop is cancelled once its `running` update and link have
+ *   both arrived.
+ */
+function runSeed(seed: number): void {
+  const r = rng(seed);
+  const deliveries: { conversationId: string; event: NormalizedEvent | null }[] = [];
+  const due: ChildStopClaim[] = [];
+  const target: SessionRouteTarget = {
+    onSessionUpdate: (conversationId, _c, _p, event) => {
+      deliveries.push({ conversationId, event });
+    },
+    onPermissionRequest: async (conversationId) => {
+      deliveries.push({ conversationId, event: null });
+      return { outcome: { outcome: 'cancelled' } };
+    },
+    onCreateTerminal: async (conversationId) => {
+      deliveries.push({ conversationId, event: null });
+      return { terminalId: 't' };
+    },
+    onChildSessionUpdate: (conversationId, _childSessionId, _c, _p, event) => {
+      deliveries.push({ conversationId, event });
+    },
+    onChildStopDue: (_conversationId, _c, claim) => {
+      due.push(claim);
+    },
+  };
+  const router = new SessionRouter(target, noopLogger);
+  const conns = [connection(1), connection(2)];
+  const conversations: ModelConversation[] = ['conv-a', 'conv-b'].map((id) => ({
+    id,
+    ownerIndex: 0,
+    root: `root-${id}`,
+    registered: true,
+    callNumbers: new Map(),
+    nextCall: 0,
+    stops: [],
+    retired: [],
+  }));
+  for (const conv of conversations) router.register(OWNERS[0], conv.root, conv.id);
+  const children: ModelChild[] = [];
+  let ids = 0;
+  let runIds = 0;
+  let loading: { end: () => void; conversation: string } | null = null;
+
+  const fail = (message: string): never => {
+    throw new Error(`seed ${seed}: ${message}`);
+  };
+  const convOf = (child: ModelChild) => conversations.find((c) => c.id === child.conversation)!;
+  const currentRun = (child: ModelChild) => child.runs.at(-1);
+  const send = (conv: ModelConversation, params: SessionNotification, event: NormalizedEvent) =>
+    router.onSessionUpdate(conns[conv.ownerIndex]!, params, event);
+
+  const parentCall = (conv: ModelConversation, kind: 'subagent' | 'tool_call') => {
+    const callId = `call-${ids++}`;
+    send(
+      conv,
+      notification(conv.root, 'tool_call'),
+      kind === 'subagent'
+        ? {
+            kind: 'subagent',
+            toolCallId: callId,
+            title: 'Agent',
+            status: 'pending',
+            parentToolCallId: null,
+          }
+        : {
+            kind: 'tool_call',
+            toolCallId: callId,
+            title: 'Run',
+            toolKind: null,
+            status: 'pending',
+            parentToolCallId: null,
+            diffs: [],
+            locations: [],
+          }
+    );
+    conv.callNumbers.set(callId, conv.nextCall++);
+    return callId;
+  };
+
+  /** Attributes a cancel to the child's current run; a run takes at most one. */
+  const attribute = (step: number, childSessionId: string) => {
+    const child = children.find((c) => c.id === childSessionId && c.bound);
+    if (!child) return fail(`step ${step}: cancel for ${childSessionId}, which is not bound`);
+    const run = currentRun(child);
+    if (!run || run.ended) return fail(`step ${step}: cancel for ${childSessionId} with no run`);
+    run.cancels++;
+    if (run.cancels > 1)
+      fail(`step ${step}: run ${run.id} of ${child.id} got ${run.cancels} cancels`);
+  };
+
+  const announceChild = (conv: ModelConversation, childId: string) => {
+    const call = parentCall(conv, 'subagent');
+    const run: TruthRun = {
+      id: runIds++,
+      call,
+      callNumber: conv.callNumbers.get(call)!,
+      ended: false,
+      pending: [],
+      cancels: 0,
+    };
+    let child = children.find((c) => c.id === childId);
+    if (child) {
+      child.bound = true;
+      child.ownerIndex = conv.ownerIndex;
+      child.root = conv.root;
+      child.runs.push(run);
+      child.ownCalls = new Set();
+    } else {
+      child = {
+        id: childId,
+        conversation: conv.id,
+        ownerIndex: conv.ownerIndex,
+        root: conv.root,
+        bound: true,
+        runs: [run],
+        ownCalls: new Set(),
+      };
+      children.push(child);
+    }
+    send(conv, announcement(conv.root, childId, 'running'), { kind: 'ignored' });
+    send(conv, message(childId, call, conv.root), { kind: 'ignored' });
+    return child;
+  };
+
+  for (let step = 0; step < STEPS; step++) {
+    const deliveredBefore = deliveries.length;
+    const dueBefore = due.length;
+    const conv = r.pick(conversations);
+    const bound = children.filter((c) => c.bound && convOf(c).registered);
+    const action = r.int(12);
+    let want: { conversation: string | null } | null = null;
+
+    if (action === 0 && conv.registered) {
+      parentCall(conv, r.chance(0.5) ? 'subagent' : 'tool_call');
+      want = { conversation: conv.id };
+    } else if (action === 1 && conv.registered) {
+      // A new child, or (after a reopen) one of this conversation's retired children again.
+      const reuse = conv.retired.length > 0 && r.chance(0.6);
+      const childId = reuse
+        ? conv.retired.splice(r.int(conv.retired.length), 1)[0]!
+        : `child-${ids++}`;
+      announceChild(conv, childId);
+      if (!router.activeChildSessionIds(OWNERS[conv.ownerIndex], conv.id).includes(childId)) {
+        fail(`step ${step}: ${conv.id} could not take back its own child ${childId}`);
+      }
+    } else if ((action === 2 || action === 3) && children.length > 0) {
+      // A child tool event with a good, missing or wrong parent.
+      const child = r.pick(children);
+      const toolCallId =
+        child.ownCalls.size > 0 && r.chance(0.3) ? r.pick([...child.ownCalls]) : `c-${ids++}`;
+      const parent = r.pick([
+        null,
+        currentRun(child)?.call ?? null,
+        child.ownCalls.size > 0 ? r.pick([...child.ownCalls]) : null,
+        `wrong-${ids++}`,
+      ]);
+      router.onSessionUpdate(conns[child.ownerIndex]!, notification(child.id, 'tool_call'), {
+        kind: 'tool_call',
+        toolCallId,
+        title: 'Run',
+        toolKind: null,
+        status: 'pending',
+        parentToolCallId: parent,
+        diffs: [],
+        locations: [],
+      });
+      const live = child.bound && convOf(child).registered;
+      want = { conversation: live ? child.conversation : null };
+    } else if (action === 4 && bound.length > 0) {
+      // A child's run ends.
+      const child = r.pick(bound);
+      const run = currentRun(child);
+      if (run && !run.ended && run.pending.length === 0) {
+        send(convOf(child), announcement(child.root, child.id, 'idle'), { kind: 'ignored' });
+        run.ended = true;
+      }
+    } else if (action === 5 && bound.length > 0) {
+      // A resume (idle child) or a steer (running child): a new parent call starts a new run.
+      // Its `running` update (resume only) and its link arrive in later steps, in either order.
+      const child = r.pick(bound);
+      const run = currentRun(child);
+      if (run && run.pending.length === 0) {
+        const c = convOf(child);
+        const call = parentCall(c, 'tool_call');
+        const pending: ('running' | 'link')[] = run.ended
+          ? r.chance(0.5)
+            ? ['running', 'link']
+            : ['link', 'running']
+          : ['link'];
+        run.ended = true;
+        child.runs.push({
+          id: runIds++,
+          call,
+          callNumber: c.callNumbers.get(call)!,
+          ended: false,
+          pending,
+          cancels: 0,
+        });
+      }
+    } else if (action === 6) {
+      // The next step of a pending resume or steer arrives.
+      const waiting = bound.filter((c) => (currentRun(c)?.pending.length ?? 0) > 0);
+      if (waiting.length > 0) {
+        const child = r.pick(waiting);
+        const run = currentRun(child)!;
+        const next = run.pending.shift()!;
+        if (next === 'running') {
+          send(convOf(child), announcement(child.root, child.id, 'running'), { kind: 'ignored' });
+        } else {
+          send(convOf(child), message(child.id, run.call, child.root), { kind: 'ignored' });
+        }
+      }
+    } else if (action === 7 && conv.registered) {
+      // Stop.
+      conv.stops.push(conv.nextCall - 1);
+      for (const claim of router.requestStop(OWNERS[conv.ownerIndex], conv.id)) {
+        const child = children.find((c) => c.id === claim.childSessionId && c.bound);
+        if (!child || child.conversation !== conv.id) {
+          fail(`step ${step}: Stop of ${conv.id} claimed ${claim.childSessionId}`);
+        }
+        attribute(step, claim.childSessionId);
+      }
+    } else if (action === 8 && children.length > 0) {
+      // A permission request, sometimes forged from the other connection.
+      const child = r.pick(children);
+      const forged = r.chance(0.3);
+      const conn = conns[forged ? 1 - child.ownerIndex : child.ownerIndex]!;
+      void router.onPermissionRequest(conn, permission(child.id));
+      const live = child.bound && convOf(child).registered;
+      const run = currentRun(child);
+      // While a new run's link is pending the router still sees the previous run; the adapter
+      // sends that link before the child's own traffic, so no request comes in between.
+      const linkPending = run?.pending.includes('link') ?? false;
+      if (forged || !live) want = { conversation: null };
+      else if (!linkPending && (!run || run.cancels === 0))
+        want = { conversation: child.conversation };
+    } else if (action === 9 && !loading && r.chance(0.5)) {
+      // Another conversation loads on owner 1, sometimes naming a child id.
+      const name = children.length > 0 && r.chance(0.5) ? r.pick(children).id : `loaded-${ids++}`;
+      loading = refusedIfChild(() => ({
+        end: router.beginLoad(OWNERS[0], name, 'conv-loading'),
+        conversation: 'conv-loading',
+      }));
+    } else if (action === 9 && loading) {
+      loading.end();
+      router.unregister(OWNERS[0], 'conv-loading');
+      loading = null;
+    } else if (action === 10 && conv.registered && r.chance(0.4)) {
+      // Teardown while the shared process stays alive.
+      router.unregister(OWNERS[conv.ownerIndex], conv.id);
+      conv.registered = false;
+      for (const child of children) {
+        if (child.conversation !== conv.id || !child.bound) continue;
+        child.bound = false;
+        for (const run of child.runs) run.ended = true;
+        conv.retired.push(child.id);
+      }
+    } else if (action === 11 && !conv.registered) {
+      // Reopen, on the same or the other process owner.
+      conv.ownerIndex = r.int(2);
+      conv.root = `root-${conv.id}-${ids++}`;
+      conv.callNumbers = new Map();
+      conv.nextCall = 0;
+      conv.stops = [];
+      router.register(OWNERS[conv.ownerIndex], conv.root, conv.id);
+      conv.registered = true;
+    }
+
+    // Deliveries reach registered conversations, and the expected one.
+    const added = deliveries.slice(deliveredBefore);
+    for (const delivery of added) {
+      const known =
+        conversations.some((c) => c.id === delivery.conversationId && c.registered) ||
+        delivery.conversationId === loading?.conversation;
+      if (!known) fail(`step ${step}: delivered to unregistered ${delivery.conversationId}`);
+    }
+    if (want) {
+      const got = added.map((d) => d.conversationId);
+      const expected = want.conversation === null ? [] : [want.conversation];
+      if (JSON.stringify(got) !== JSON.stringify(expected)) {
+        fail(
+          `step ${step} action ${action}: delivered to ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`
+        );
+      }
+    }
+    // Cancels sent later are attributed to the run current when they are sent.
+    for (const claim of due.slice(dueBefore)) attribute(step, claim.childSessionId);
+    // A fully delivered run whose call existed at a Stop is cancelled.
+    for (const child of children) {
+      if (!child.bound || !convOf(child).registered) continue;
+      const run = currentRun(child);
+      if (!run || run.ended || run.pending.length > 0 || run.cancels > 0) continue;
+      if (convOf(child).stops.some((mark) => run.callNumber <= mark)) {
+        fail(
+          `step ${step}: run ${run.id} of ${child.id} (call ${run.callNumber}) was never cancelled`
+        );
+      }
+    }
+  }
+}
+
+describe('SessionRouter under random interleavings', () => {
+  it(`keeps child routing and Stop limits for ${SEEDS} seeds`, () => {
+    const failures: string[] = [];
+    for (let seed = 1; seed <= SEEDS && failures.length < 5; seed++) {
+      try {
+        runSeed(seed);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    expect(failures).toEqual([]);
+  }, 0);
+});
+
+function notification(sessionId: string, sessionUpdate: string): SessionNotification {
+  return { sessionId, update: { sessionUpdate } as SessionNotification['update'] };
+}
+
+function announcement(
+  parentSessionId: string,
+  childSessionId: string,
+  state: 'running' | 'idle' | 'requires_action'
+): SessionNotification {
+  return {
+    sessionId: parentSessionId,
+    update: {
+      sessionUpdate: 'subagent_update',
+      sessionId: childSessionId,
+      state: { state },
+    } as SessionNotification['update'],
+  };
+}
+
+function message(childSessionId: string, messageId: string, sender: string): SessionNotification {
+  return {
+    sessionId: childSessionId,
+    update: {
+      sessionUpdate: 'session_message',
+      messageId,
+      senderSessionId: sender,
+      recipientSessionId: childSessionId,
+      content: [{ type: 'text', text: 'prompt' }],
+    } as unknown as SessionNotification['update'],
+  };
+}
+
+function permission(sessionId: string) {
+  return {
+    sessionId,
+    toolCall: { toolCallId: 'tool-1' },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' as const }],
+  };
+}
+
+/** A load that names a child session is refused; the child stays with its conversation. */
+function refusedIfChild<T>(load: () => T): T | null {
+  try {
+    return load();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('belongs to a subagent')) return null;
+    throw error;
+  }
+}

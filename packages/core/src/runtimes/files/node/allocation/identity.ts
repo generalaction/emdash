@@ -3,7 +3,6 @@ import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   comparisonKeyForAbsolutePath,
-  createPathProfile,
   formatAbsolute,
   parseAbsolute,
   type HostAbsolutePath,
@@ -118,8 +117,14 @@ async function resolveDirectoryIdentity(
     if (!parsed.success) {
       return err({ type: 'invalid-path', path: errorPath, message: parsed.error.message });
     }
-    const profile = createPathProfile({ style: path.sep === '\\' ? 'win32' : 'posix' });
-    const comparisonKey = comparisonKeyForAbsolutePath(parsed.data, profile);
+    // The OS's canonical path is the identity, compared exactly: realpath gives
+    // one spelling per directory where names are case- or normalization-
+    // insensitive (macOS, Windows) and the exact bytes where they are not
+    // (Linux), so folding here would merge distinct directories into one root.
+    const comparisonKey = comparisonKeyForAbsolutePath(parsed.data, {
+      caseSensitivity: 'sensitive',
+      unicodeNormalization: 'preserve',
+    });
     return ok({
       rootId: watchScope === 'children' ? `children:${comparisonKey}` : comparisonKey,
       root: parsed.data,

@@ -10,6 +10,35 @@ import {
 } from './checkout-changes-state';
 
 describe('checkout changes state', () => {
+  it('shows files named like Object.prototype members as ordinary changes', () => {
+    // As the renderer receives status over Wire: JSON/structured clone keep `__proto__` as an
+    // own key of the entries record.
+    const status = JSON.parse(
+      JSON.stringify({
+        kind: 'ok',
+        entries: Object.fromEntries(
+          ['__proto__', 'constructor', 'toString', 'hasOwnProperty'].map((path, index) => [
+            path,
+            {
+              path,
+              index: index % 2 === 0 ? 'unmodified' : 'modified',
+              worktree: index % 2 === 0 ? 'modified' : 'unmodified',
+              isConflicted: false,
+            },
+          ])
+        ),
+        summary: { staged: 2, unstaged: 2, conflicted: 0, untracked: 0 },
+        operation: 'none',
+      })
+    ) as CheckoutStatusState;
+
+    const projected = projectCheckoutChanges(status, { staged: [], unstaged: [] });
+
+    expect(projected.unstaged.map((entry) => entry.path)).toEqual(['__proto__', 'toString']);
+    expect(projected.staged.map((entry) => entry.path)).toEqual(['constructor', 'hasOwnProperty']);
+    expect(projected.unstaged[0]).toEqual(change('__proto__', 'modified', 0, 0));
+  });
+
   it('derives side membership from status and enriches it with side-specific diff metadata', () => {
     const status = okStatus({
       'partial.ts': {
@@ -72,6 +101,32 @@ describe('checkout changes state', () => {
       staged: [],
       unstaged: [change('other.ts'), change('partial.ts', 'modified', 1, 1)],
     });
+  });
+
+  it('takes untracked line counts from host status, and shows none when the host sends none', () => {
+    const status = okStatus({
+      'small.md': { index: 'untracked', worktree: 'untracked' },
+      'large.txt': { index: 'untracked', worktree: 'untracked' },
+      'data.bin': { index: 'untracked', worktree: 'untracked' },
+      'old-host.md': { index: 'untracked', worktree: 'untracked' },
+    });
+    if (status.kind !== 'ok') throw new Error('expected ok');
+    status.entries[portablePath('small.md')]!.untrackedStats = { lines: 4, binary: false };
+    status.entries[portablePath('large.txt')]!.untrackedStats = { lines: null, binary: false };
+    status.entries[portablePath('data.bin')]!.untrackedStats = { lines: null, binary: true };
+
+    // Stale metadata from an earlier refresh never overrides status for untracked entries.
+    const projected = projectCheckoutChanges(status, {
+      staged: [],
+      unstaged: [change('small.md', 'added', 99)],
+    });
+
+    expect(projected.unstaged).toEqual([
+      change('small.md', 'added', 4),
+      change('large.txt', 'added', 0),
+      change('data.bin', 'added', 0),
+      change('old-host.md', 'added', 0),
+    ]);
   });
 
   it('stages all files with one entry per path', () => {

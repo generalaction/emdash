@@ -1,12 +1,12 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
 import type { MachineStatusKind } from '@emdash/ui/react/components';
-import { remote, type RemoteModel } from '@emdash/wire/state';
 import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
 import { hostsContract, type HostAvailabilityState } from '@core/services/hosts/api';
-import { getHostsClient } from '@core/services/hosts/api/client';
+import {
+  getHostAvailabilityRemote,
+  resetHostAvailabilityRemoteForTests,
+} from '@core/services/hosts/api/client';
 import { deriveMachineStatusKind } from './components/machine-status-kind';
-
-let availabilityRemotePromise: Promise<RemoteModel<typeof hostsContract.availability>> | undefined;
 
 export function useMachineStatusKind({
   machineId,
@@ -22,7 +22,7 @@ export function useMachineAvailability(
 ): HostAvailabilityState | undefined {
   const availability = useRemoteModelState(
     hostsContract.availability,
-    getAvailabilityRemote,
+    getHostAvailabilityRemote,
     { host: hostRef('remote', machineId ?? 'unselected') },
     'state',
     { enabled: machineId !== undefined }
@@ -31,17 +31,6 @@ export function useMachineAvailability(
   return availability.value;
 }
 
-function getAvailabilityRemote(): Promise<RemoteModel<typeof hostsContract.availability>> {
-  availabilityRemotePromise ??= getHostsClient().then((client) =>
-    remote(hostsContract.availability, client.availability, {
-      lingerMs: 15_000,
-    })
-  );
-  return availabilityRemotePromise;
-}
-
 export async function resetMachineAvailabilityForTests(): Promise<void> {
-  const remoteModel = await availabilityRemotePromise;
-  availabilityRemotePromise = undefined;
-  await remoteModel?.dispose();
+  await resetHostAvailabilityRemoteForTests();
 }

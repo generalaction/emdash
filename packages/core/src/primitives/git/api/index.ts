@@ -23,3 +23,11 @@ export {
   type GitDubiousOwnership,
   type SafeDirectoryCommand,
 } from './safe-directory';
+
+export {
+  GitWorktreeListParseError,
+  listGitWorktrees,
+  parseGitWorktreeList,
+  shortBranchName,
+  type GitWorktreeListEntry,
+} from './worktree-list';

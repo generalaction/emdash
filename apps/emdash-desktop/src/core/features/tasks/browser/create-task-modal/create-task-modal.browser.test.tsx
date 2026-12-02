@@ -5,6 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
+import { MISSING_PUSH_REMOTE_REASON } from '@core/features/tasks/api/browser/create-task-modal/use-workspace-config';
+import { confirmRegistry } from '@core/primitives/keybindings/browser/confirm-registry';
 import { CreateTaskModal } from './create-task-modal';
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +17,12 @@ const mocks = vi.hoisted(() => ({
   select: vi.fn(),
   list: vi.fn(),
   missingBranch: false,
+  missingPushRemote: false,
+  stalePushRemote: null as string | null,
+  pushRemotePending: false,
+  hostDisabled: false,
+  canCreate: false,
+  create: vi.fn(),
 }));
 const repositoryUrl = 'https://gitlab.com/group/nested/repo';
 const mr = {
@@ -61,7 +69,12 @@ vi.mock('./use-create-task-state', async () => {
       const [linkedType, setLinkedType] = useState<string | null>(null);
       const [linkedPR, setLinkedPR] = useState(null);
       return {
-        workspaceConfig: { missingBranch: mocks.missingBranch },
+        workspaceConfig: {
+          missingBranch: mocks.missingBranch,
+          missingPushRemote: mocks.missingPushRemote,
+          stalePushRemote: mocks.stalePushRemote,
+          pushRemotePending: mocks.pushRemotePending,
+        },
         linkedType,
         setLinkedType,
         linkedPR,
@@ -74,7 +87,7 @@ vi.mock('./use-create-task-state', async () => {
   };
 });
 vi.mock('./use-create-task-callback', () => ({
-  useCreateTaskCallback: () => ({ canCreate: false }),
+  useCreateTaskCallback: () => ({ canCreate: mocks.canCreate, handleCreateTask: mocks.create }),
 }));
 vi.mock('./task-name-field', () => ({ TaskNameField: () => null }));
 vi.mock('./issue-combobox-field', () => ({ IssueComboboxField: () => null }));
@@ -96,7 +109,7 @@ vi.mock(
   () => ({ WorkspaceSettingsSection: () => null })
 );
 vi.mock('@core/features/tasks/api/browser/task-state/task-selectors', () => ({
-  taskHostActionAvailability: () => ({ kind: 'enabled' }),
+  taskHostActionAvailability: () => ({ kind: mocks.hostDisabled ? 'disabled' : 'enabled' }),
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useModalController: () => ({}),
@@ -108,9 +121,9 @@ vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
 vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
   getNavigation: () => ({}),
 }));
-vi.mock('@core/primitives/keybindings/browser/confirm-button', async () => ({
-  ConfirmButton: (await import('@emdash/ui/react/primitives')).Button,
-}));
+// The real ConfirmButton registers the app.confirm (Ctrl+Enter) action; only its
+// key hint, which needs the keybinding service, is stubbed.
+vi.mock('@core/primitives/keybindings/browser/shortcut', () => ({ BoundShortcut: () => null }));
 vi.mock('@core/features/integrations/api/browser/use-project-account', () => ({
   useProjectAccount: (...args: unknown[]) => {
     mocks.account(...args);
@@ -135,7 +148,12 @@ vi.mock('@core/services/pull-requests/api/client', () => ({
   getPullRequestsRuntimeClient: async () => ({ listPullRequests: mocks.list }),
 }));
 
-vi.mock('@core/manifests/browser/project-availability-ui', () => ({ projectAvailabilityUi: {} }));
+vi.mock('@core/manifests/browser/project-availability-ui', () => ({
+  projectAvailabilityUi: {
+    getLiveActionDisabledReason: () => 'Host is unavailable.',
+    defaultLiveActionDisabledReason: 'Host is unavailable.',
+  },
+}));
 vi.mock('@core/features/integrations/contributions/browser/account-state', () => ({
   ProviderAccountStateEmpty: () => null,
 }));
@@ -154,6 +172,11 @@ beforeEach(() => {
   mocks.provider = 'gitlab';
   mocks.supported = true;
   mocks.missingBranch = false;
+  mocks.missingPushRemote = false;
+  mocks.stalePushRemote = null;
+  mocks.pushRemotePending = false;
+  mocks.hostDisabled = false;
+  mocks.canCreate = false;
   mocks.list.mockResolvedValue({ success: true, data: { prs: [mr] } });
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -221,8 +244,75 @@ it('explains a Create blocked on an unresolved base branch', async () => {
     .element(create)
     .toHaveAccessibleName('Create. Select a branch in Workspace Settings.');
 });
+// Mirrors the app.confirm command: run the topmost confirm action only when it is enabled.
+function pressConfirmShortcut() {
+  const action = confirmRegistry.current;
+  if (action?.isEnabled()) action.trigger();
+}
+it('shows why Create is blocked by a missing push remote and refuses to submit', async () => {
+  mocks.missingPushRemote = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect.element(create).toHaveAccessibleName(`Create. ${MISSING_PUSH_REMOTE_REASON}`);
+  // A disabled button shows no tooltip, so the reason must be on screen.
+  const reason = page.getByRole('status').filter({ hasText: MISSING_PUSH_REMOTE_REASON });
+  await expect.element(reason).toBeVisible();
+  await expect.element(create).toHaveAccessibleDescription(MISSING_PUSH_REMOTE_REASON);
+
+  pressConfirmShortcut();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+it('names a deleted pinned push remote when Create is blocked', async () => {
+  mocks.missingPushRemote = true;
+  mocks.stalePushRemote = 'fork';
+  mocks.canCreate = true;
+  await render();
+  const reason =
+    'Pinned push remote "fork" no longer exists. Turn off "Push branch to remote" or update Project Settings.';
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect.element(create).toHaveAccessibleName(`Create. ${reason}`);
+  await expect.element(page.getByRole('status').filter({ hasText: reason })).toBeVisible();
+  pressConfirmShortcut();
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+it('submits with the confirm shortcut when nothing blocks Create', async () => {
+  mocks.canCreate = true;
+  await render();
+  await expect.element(page.getByRole('button', { name: 'Create', exact: true })).toBeEnabled();
+  expect(page.getByText(MISSING_PUSH_REMOTE_REASON).query()).toBeNull();
+
+  pressConfirmShortcut();
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+});
 it('leaves Create without a reason when a branch is selected', async () => {
   await render();
   const create = page.getByRole('button', { name: 'Create', exact: true });
   await expect.element(create).not.toHaveAttribute('title');
+});
+
+it('shows checking remotes before the missing branch reason while both load', async () => {
+  mocks.missingBranch = true;
+  mocks.pushRemotePending = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(page.getByRole('status').filter({ hasText: 'Checking repository remotes…' }))
+    .toBeVisible();
+  await expect.element(create).toHaveAccessibleName('Create. Checking repository remotes…');
+});
+
+it('keeps a non-push blocked reason out of the footer while remotes load', async () => {
+  mocks.hostDisabled = true;
+  mocks.pushRemotePending = true;
+  mocks.canCreate = true;
+  await render();
+  const create = page.getByRole('button', { name: /^Create\b/ });
+  await expect.element(create).toBeDisabled();
+  await expect.element(create).toHaveAccessibleName('Create. Host is unavailable.');
+  expect(page.getByRole('status').filter({ hasText: 'Host is unavailable.' }).query()).toBeNull();
 });

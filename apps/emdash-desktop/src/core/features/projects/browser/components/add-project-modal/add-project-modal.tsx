@@ -1,8 +1,9 @@
+import { hostRef } from '@emdash/core/primitives/host/api';
 import { Dialog, Input, ModalLayout, SelectableCard, toast } from '@emdash/ui/react/primitives';
 import { useQuery } from '@tanstack/react-query';
 import { DownloadIcon, FolderOpenIcon, PlusIcon } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
 import { deriveConnectionMachineStatusKind } from '@core/features/machines/api/browser/machine-status-kind';
 import { getMachinesStore } from '@core/features/machines/contributions/app-stores';
@@ -27,6 +28,9 @@ import { useNavigate } from '@core/primitives/navigation/browser/navigation-hook
 import { basenameFromAnyPath } from '@core/primitives/path-name/api';
 import { createRequiredProviderAccountSelectState } from '@core/primitives/provider-accounts/api/account-select-state';
 import type { SshConfig } from '@core/primitives/ssh/api';
+import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
+import { hostsContract, type HostAvailabilityState } from '@core/services/hosts/api';
+import { getHostAvailabilityRemote } from '@core/services/hosts/api/client';
 import { ClonePanel, CreateRepositoryPanel, PickExistingPanel } from './content';
 import { LocationSelector } from './location-selector';
 import { extractRepoName, useCloneMode, useCreateRepositoryMode, usePickMode } from './modes';
@@ -66,6 +70,19 @@ export const AddProjectModal = observer(function AddProjectModal({
   );
   const selectedConnectionId =
     strategy === 'ssh' ? (connectionId ?? availableConnectionIds[0]) : connectionId;
+  const [observedAvailability, setObservedAvailability] = useState<{
+    connectionId: string;
+    state: HostAvailabilityState | undefined;
+  } | null>(null);
+  const remoteHostState =
+    strategy === 'ssh' &&
+    selectedConnectionId &&
+    observedAvailability?.connectionId === selectedConnectionId
+      ? observedAvailability.state
+      : undefined;
+  const isRemoteHostReady = strategy === 'local' || remoteHostState?.kind === 'ready';
+  const remoteHostGeneration =
+    remoteHostState?.kind === 'ready' ? remoteHostState.generation : null;
 
   const { navigate } = useNavigate();
 
@@ -101,7 +118,12 @@ export const AddProjectModal = observer(function AddProjectModal({
   };
 
   const defaultRepositoriesRootQuery = useQuery({
-    queryKey: ['projectDefaultRepositoriesRoot', strategy, selectedConnectionId],
+    queryKey: [
+      'projectDefaultRepositoriesRoot',
+      strategy,
+      selectedConnectionId,
+      remoteHostGeneration,
+    ],
     queryFn: async () => {
       let host: ProjectHostParams = { type: 'local' };
       if (strategy === 'ssh') {
@@ -114,7 +136,7 @@ export const AddProjectModal = observer(function AddProjectModal({
       if (!result.success) throw new Error(result.error.message);
       return result.data;
     },
-    enabled: strategy === 'local' || !!selectedConnectionId,
+    enabled: strategy === 'local' || (!!selectedConnectionId && isRemoteHostReady),
   });
   const defaultPath = defaultRepositoriesRootQuery.data ?? '';
 
@@ -171,9 +193,15 @@ export const AddProjectModal = observer(function AddProjectModal({
   const shouldCheckPickPathStatus =
     mode === 'pick' &&
     pickState.path.trim().length > 0 &&
-    (strategy === 'local' || !!selectedConnectionId);
+    (strategy === 'local' || (!!selectedConnectionId && isRemoteHostReady));
   const pickPathStatusQuery = useQuery({
-    queryKey: ['projectPathStatus', strategy, selectedConnectionId, pickState.path],
+    queryKey: [
+      'projectPathStatus',
+      strategy,
+      selectedConnectionId,
+      remoteHostGeneration,
+      pickState.path,
+    ],
     queryFn: async () =>
       strategy === 'ssh'
         ? (await getProjectsWireClient()).inspectProjectPath({
@@ -226,7 +254,7 @@ export const AddProjectModal = observer(function AddProjectModal({
   const canSubmit =
     activeMode.isValid &&
     projectName.effectiveName.length > 0 &&
-    (strategy === 'local' || !!selectedConnectionId) &&
+    isRemoteHostReady &&
     !isCheckingPickPathStatus &&
     !pickPathInspectionError &&
     (mode !== 'create' ||
@@ -360,7 +388,10 @@ export const AddProjectModal = observer(function AddProjectModal({
                   ? deriveConnectionMachineStatusKind(getMachinesStore().stateFor(machineId))
                   : 'idle'
               }
-              onSelectLocal={() => setStrategy('local')}
+              onSelectLocal={() => {
+                setStrategy('local');
+                setObservedAvailability(null);
+              }}
               onSelectMachine={(nextConnectionId) => {
                 setStrategy('ssh');
                 setConnectionId(nextConnectionId);
@@ -394,6 +425,15 @@ export const AddProjectModal = observer(function AddProjectModal({
               onSelect={setMode}
             />
           </div>
+          {strategy === 'ssh' && selectedConnectionId && (
+            <RemoteHostAvailabilityWatcher
+              key={selectedConnectionId}
+              connectionId={selectedConnectionId}
+              onStateChange={(state) =>
+                setObservedAvailability({ connectionId: selectedConnectionId, state })
+              }
+            />
+          )}
           {mode === 'pick' && (
             <PickExistingPanel
               strategy={strategy}
@@ -442,6 +482,13 @@ export const AddProjectModal = observer(function AddProjectModal({
               }
             />
           )}
+          {strategy === 'ssh' && selectedConnectionId && remoteHostState && !isRemoteHostReady && (
+            <p role="status" className="text-xs text-foreground-muted">
+              {remoteHostState.kind === 'preparing'
+                ? 'Connecting to the machine. Click Choose to see progress.'
+                : 'Click Choose in the directory field to connect the machine before creating the project.'}
+            </p>
+          )}
         </div>
       </Dialog.Body>
     </ModalLayout>
@@ -452,6 +499,30 @@ export const addProjectModal = defineModal<void>()({
   id: 'addProjectModal',
   component: AddProjectModal,
 });
+
+function RemoteHostAvailabilityWatcher({
+  connectionId,
+  onStateChange,
+}: {
+  connectionId: string;
+  onStateChange: (state: HostAvailabilityState | undefined) => void;
+}) {
+  const availability = useRemoteModelState(
+    hostsContract.availability,
+    getHostAvailabilityRemote,
+    { host: hostRef('remote', connectionId) },
+    'state'
+  );
+  const state = availability.status === 'live' ? availability.value : undefined;
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+
+  useEffect(() => {
+    onStateChangeRef.current(state);
+  }, [state]);
+
+  return null;
+}
 
 function ModeCard({
   mode,

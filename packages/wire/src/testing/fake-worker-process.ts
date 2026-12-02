@@ -1,5 +1,6 @@
 import { createEmitter, type Unsubscribe } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
+import { WireError } from '../api/protocol';
 import type {
   ProcessExit,
   WorkerParentPort,
@@ -55,6 +56,8 @@ export class FakeWorkerProcess implements WorkerProcess {
   }
 
   send(message: unknown): void {
+    // Like a real child process: a send after the worker died fails synchronously.
+    if (this.exited) throw new WireError('DISCONNECTED', 'Wire worker channel closed');
     this.parentMessages.push(message);
     this.parentMessagesEmitter.emit(message);
   }

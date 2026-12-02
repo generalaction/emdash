@@ -18,13 +18,17 @@ import {
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
+import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { pullRequestErrorMessage } from '@core/services/pull-requests/api';
-import { getPullRequestsRuntimeClient } from '@core/services/pull-requests/api/client';
 import { ChangesViewModeToggle } from './components/changes-view-mode-toggle';
 import { CommitRangeCommitsList } from './components/pr-entry/commits-list';
 import { PullRequestEntry } from './components/pr-entry/pr-entry';
-import { type CommitRange, useCommits } from './components/pr-entry/use-commits';
+import {
+  shouldShowBranchCommits,
+  type CommitRange,
+  useCommits,
+} from './components/pr-entry/use-commits';
 import { SectionHeader } from './components/section-header';
 import { useChangesViewMode } from './hooks/use-changes-view-mode';
 
@@ -70,13 +74,17 @@ function usePullRequestsSectionModel() {
   const branchCommits = useCommits(projectId, workspaceId, branchCommitRange);
   const branchCommitCount = branchCommits.data?.pages[0]?.aheadCount;
 
-  const showBranchCommits =
-    !!branchCommitRange && branchCommitCount !== undefined && branchCommitCount > 0;
+  const showBranchCommits = shouldShowBranchCommits(
+    branchCommitRange,
+    branchCommitCount,
+    branchCommits.isPending || branchCommits.isError
+  );
 
   return {
     projectId,
     taskId,
     workspaceId,
+    repository,
     repositoryUrl,
     provider,
     providerRepositoryObservation,
@@ -107,6 +115,7 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
     projectId,
     taskId,
     workspaceId,
+    repository,
     repositoryUrl,
     provider,
     taskBranch,
@@ -166,13 +175,12 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
   const [selectedPrActionId, setSelectedPrActionId] = useState<string | undefined>(undefined);
 
   const handleRefresh = async () => {
-    if (hostActionDisabled || !repositoryUrl) return;
+    if (hostActionDisabled || isRefreshing || !repository) return;
     setIsRefreshing(true);
     onSyncError(null);
     try {
-      const client = await getPullRequestsRuntimeClient();
-      const result = await client.refreshRepository({ repositoryUrl, policy: 'force' });
-      if (!result.success) {
+      const result = await repository.refreshPullRequests();
+      if (result && !result.success) {
         const message = pullRequestErrorMessage(result.error);
         onSyncError(message);
         toast.error(`Failed to refresh ${noun}s`, { description: message });
@@ -249,6 +257,7 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
                   variant="secondary"
                   size="xs"
                   icon
+                  aria-label="Refresh pull requests"
                   onClick={() => void handleRefresh()}
                   disabled={isRefreshing}
                   aria-disabled={hostActionDisabled}
@@ -304,6 +313,12 @@ export const PullRequestsSectionBody = observer(function PullRequestsSectionBody
         <EmptyState
           label="Repository details unavailable"
           description="Provider repository data has not been observed for this Project yet."
+        />
+      ) : !providerRepositoryObservation.value.success &&
+        providerRepositoryObservation.value.error.type === 'account_lookup_failed' ? (
+        <EmptyState
+          label="Repository account lookup failed"
+          description={providerRepositoryErrorMessage(providerRepositoryObservation.value.error)}
         />
       ) : !repositoryUrl ? (
         <EmptyState

@@ -18,7 +18,9 @@ afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.dispose();
 });
 
-describe('serveSocket', () => {
+// POSIX-only: Node cannot listen on a filesystem Unix socket path on Windows (EACCES).
+// The daemon targets Linux and macOS hosts.
+describe.skipIf(process.platform === 'win32')('serveSocket', () => {
   it('serves the wire handshake over a Unix socket', async () => {
     const handle = await serveTestSocket();
     const connection = await connectToSocket(handle.socketPath);

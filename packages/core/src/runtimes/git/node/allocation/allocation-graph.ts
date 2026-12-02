@@ -1,9 +1,11 @@
 import { toPendingLease, type Lease, type PendingLease, type Result } from '@emdash/shared';
 import { createResourceCache, type ResourceCache } from '@emdash/shared/concurrency';
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import type { Clock } from '@emdash/shared/scheduling';
 import type { CheckoutSelector, GitResolutionError, RepositorySelector } from '#runtimes/git/api';
 import { CheckoutResource } from '#runtimes/git/node/checkout/checkout-resource';
 import { GitCheckout } from '#runtimes/git/node/checkout/git-checkout';
+import type { UntrackedStatsOptions } from '#runtimes/git/node/checkout/ops/untracked-stats';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { GitRepository } from '#runtimes/git/node/repository/git-repository';
 import { RepositoryResource } from '#runtimes/git/node/repository/repository-resource';
@@ -28,6 +30,8 @@ export type GitAllocationGraphOptions = Readonly<{
   idleTtlMs?: number;
   aliasTtlMs?: number;
   maxFileContentStates?: number;
+  untrackedStats?: UntrackedStatsOptions;
+  clock?: Clock;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -88,6 +92,7 @@ export class GitAllocationGraph {
         const commands = new GitCheckout({
           identity,
           exec: options.exec.withCwd(identity.checkoutRoot),
+          untrackedStats: options.untrackedStats,
         });
         const resource = await CheckoutResource.create({
           identity,
@@ -96,6 +101,7 @@ export class GitAllocationGraph {
           watcher: options.watcher,
           watchIgnore: contentWatchIgnore,
           maxFileContentStates: options.maxFileContentStates,
+          clock: options.clock,
           onError,
         });
         scope.add(() => resource.dispose());

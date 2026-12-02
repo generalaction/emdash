@@ -86,6 +86,10 @@ const sourceControlRepositoryContract = defineContract({
     repository.getDefaultBranch.input.omit({ repository: true }).extend(projectKeySchema.shape),
     repository.getDefaultBranch.output
   ),
+  deletePrRef: attachmentFallibleProcedure(
+    repository.deletePrRef.input.omit({ repository: true }).extend(projectKeySchema.shape),
+    repository.deletePrRef.output
+  ),
   fetch: liveJob({
     input: repository.fetch.input.omit({ repository: true }).extend({
       ...projectKeySchema.shape,
@@ -94,14 +98,6 @@ const sourceControlRepositoryContract = defineContract({
     progress: repository.fetch.progress,
     result: repository.fetch.result,
     error: attachmentErrorUnion(repository.fetch.error),
-  }),
-  fetchPrForReview: liveJob({
-    input: repository.fetchPrForReview.input
-      .omit({ repository: true })
-      .extend(projectKeySchema.shape),
-    progress: repository.fetchPrForReview.progress,
-    result: repository.fetchPrForReview.result,
-    error: attachmentErrorUnion(repository.fetchPrForReview.error),
   }),
 });
 

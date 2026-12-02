@@ -4,6 +4,7 @@ import {
   makeStdinHookCommand,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { describe, expect, it } from 'vitest';
+import { withDecodedHookScripts } from '../../testing/decode-hook-text';
 import { QODER_SETTINGS_PATH } from './hooks';
 import { provider } from './index';
 
@@ -88,7 +89,7 @@ describe('qoder provider', () => {
     ]);
     expect(settings.hooks.Stop).toEqual([buildNestedEntry(makeStdinHookCommand('stop'))]);
 
-    const hooksJson = JSON.stringify(settings.hooks);
+    const hooksJson = withDecodedHookScripts(JSON.stringify(settings.hooks));
     expect(hooksJson).toContain('EMDASH_HOOK_NONCE');
     expect(hooksJson).toContain('EMDASH_HOOK_PORT');
   });

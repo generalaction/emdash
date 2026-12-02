@@ -48,6 +48,8 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
   private readonly unsubscribePokes: Unsubscribe[] = [];
   private initialized: boolean;
   private dirty = true;
+  /** The last fetch failed and nothing has settled the query since. */
+  private failed = false;
   private disposed = false;
   private debounceTimer: TimerHandle | undefined;
   private revalidateTimer: TimerHandle | undefined;
@@ -113,6 +115,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
     this.settleVersion += 1;
     this.initialized = true;
     this.dirty = false;
+    this.failed = false;
     // The settled value is authoritative write-through: it reflects every
     // mutation whose refresh was requested before now, so drain pending acks.
     const drained = this.takePendingAcks([...this.pendingAckIds]);
@@ -133,6 +136,14 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
   }
 
   protected override onObserved(): void {
+    if (this.failed) {
+      // A failed fetch is not settled: a new observer gets a fresh read, not the old error,
+      // so a consumer that gives up on an error snapshot does not see that error forever.
+      this.publishStatus(this.initialized ? 'stale' : 'loading');
+      // A retry already in flight resolves it; otherwise read again.
+      if (this.inFlight) return;
+      this.dirty = true;
+    }
     if (!this.initialized || this.dirty) this.scheduleDebounced();
     else this.armRevalidation();
   }
@@ -163,14 +174,18 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
           return this.publishPendingAcks(captured);
         }
         this.initialized = true;
+        this.failed = false;
         return this.commit(fresh, {
           status: 'live',
           mutationIds: this.takePendingAcks(captured),
           observedAt: this.clock.now(),
         });
       } catch (error) {
+        if (this.disposed) throw error;
+        // A settle since this fetch started is authoritative: discard the late failure.
+        if (this.settleVersion !== startedAtSettleVersion) return this.publishPendingAcks(captured);
         // Captured ids stay pending and attach to the next settling commit.
-        this.dirty = false;
+        this.failed = true;
         this.publishStatus('error', { error });
         this.queryOptions.onError?.(error);
         throw error;

@@ -1,3 +1,4 @@
+import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { ProjectConfigState } from '@emdash/core/runtimes/workspace-registry/api';
 import { err, ok, type Result } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
@@ -6,6 +7,7 @@ import type { LiveSource } from '@emdash/wire/rpc';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
 import { projectEvents } from '@core/features/projects/node';
+import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import type { WorkspaceIdentityService } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import {
@@ -66,6 +68,8 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
       db: AppDb;
       projects: Pick<ProjectAttachmentManager, 'requireAttached'>;
       workspaceIdentity: WorkspaceIdentityService;
+      /** Whether the Host's one-time registry cutover has written every project's record. */
+      isRegistryBackfilled: (host: HostRef) => Promise<boolean>;
       durableSettings?: DurableProjectSettingsAuthority;
       loadProject?: (projectId: string) => Promise<Project | undefined>;
       clock?: Clock;
@@ -319,9 +323,26 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
         projectId: project.projectId,
         error: result.error,
       });
+      if (
+        result.error.type === 'workspace-not-found' &&
+        (await this.isRecordLost(project, workspaceId))
+      ) {
+        return err({ type: 'workspace-not-found', workspaceId });
+      }
       return err({ type: 'error' });
     }
     return result;
+  }
+
+  /**
+   * The Host also answers workspace-not-found before its registry cutover has finished and
+   * for a worktree record whose repository record is missing. Only report a lost record when
+   * neither applies; the rest keep the generic error and Retry.
+   */
+  private async isRecordLost(project: ProjectProvider, workspaceId: string): Promise<boolean> {
+    const row = createWorkspaceRegistry(this.dependencies.db).getLive(workspaceId);
+    if (row?.kind === 'worktree') return false;
+    return this.dependencies.isRegistryBackfilled(project.host);
   }
 
   private async clearPersonalShareableFields(

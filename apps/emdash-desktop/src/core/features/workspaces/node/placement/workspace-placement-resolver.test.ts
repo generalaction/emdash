@@ -70,9 +70,8 @@ function makeResolver(options: {
     ),
   };
   const broker = {
-    client: vi.fn(
-      async (): Promise<RuntimeSessionResolution> =>
-        ok({ files: { getHomeDir, fs: { exists } }, hostSettings } as never)
+    client: vi.fn(async (): Promise<RuntimeSessionResolution> =>
+      ok({ files: { getHomeDir, fs: { exists } }, hostSettings } as never)
     ),
   };
   const resolver = new WorkspacePlacementResolver({
@@ -188,6 +187,80 @@ describe('WorkspacePlacementResolver', () => {
     });
     await resolver.resolveWorktreePool(project);
     expect(getHomeDir).toHaveBeenCalledTimes(1);
+  });
+
+  describe('repositories that contain the built-in worktree root (issue #3462)', () => {
+    const remote = hostRef('remote', 'ssh-1');
+
+    it('moves the built-in root beside a local repository at ~/emdash', async () => {
+      const { resolver } = makeResolver({ home: '/home/jona' });
+      const emdashCheckout = { ...project, path: '/home/jona/emdash' };
+
+      await expect(resolver.resolveWorktreeRoot(emdashCheckout)).resolves.toEqual(
+        ok('/home/jona/emdash-worktrees')
+      );
+      const pool = await resolver.resolveWorktreePool(emdashCheckout);
+      expect(pool).toMatchObject({ success: true });
+      expect(pool.success && pool.data.startsWith('/home/jona/emdash-worktrees/emdash-')).toBe(
+        true
+      );
+    });
+
+    it('moves the built-in root beside a remote repository at ~/emdash', async () => {
+      const { resolver } = makeResolver({ home: '/home/dev' });
+
+      await expect(
+        resolver.resolveWorktreeRoot({
+          ...project,
+          type: 'ssh',
+          connectionId: remote.id,
+          path: '/home/dev/emdash',
+        })
+      ).resolves.toEqual(ok('/home/dev/emdash-worktrees'));
+    });
+
+    it('keeps ~/emdash/worktrees for repositories that do not contain it', async () => {
+      const { resolver } = makeResolver({ home: '/home/jona' });
+
+      await expect(resolver.resolveWorktreeRoot(project)).resolves.toEqual(
+        ok('/home/jona/emdash/worktrees')
+      );
+      await expect(
+        resolver.resolveWorktreeRoot({
+          ...project,
+          type: 'ssh',
+          connectionId: remote.id,
+          path: '/home/jona/src/emdash',
+        })
+      ).resolves.toEqual(ok('/home/jona/emdash/worktrees'));
+    });
+
+    it('never rewrites an explicit per-project root that overlaps the repository', async () => {
+      const { resolver } = makeResolver({
+        home: '/home/jona',
+        projectOverride: '~/emdash/worktrees',
+      });
+
+      await expect(
+        resolver.resolveWorktreeRoot({ ...project, path: '/home/jona/emdash' })
+      ).resolves.toEqual(ok('/home/jona/emdash/worktrees'));
+    });
+
+    it('never rewrites an explicit host default that overlaps the repository', async () => {
+      const { resolver } = makeResolver({
+        home: '/home/dev',
+        hostWorktreeRoot: '/home/dev/emdash/.worktrees',
+      });
+
+      await expect(
+        resolver.resolveWorktreeRoot({
+          ...project,
+          type: 'ssh',
+          connectionId: remote.id,
+          path: '/home/dev/emdash',
+        })
+      ).resolves.toEqual(ok('/home/dev/emdash/.worktrees'));
+    });
   });
 
   it('expands a per-project override against the target host home', async () => {

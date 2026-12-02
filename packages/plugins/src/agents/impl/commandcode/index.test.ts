@@ -4,6 +4,7 @@ import {
   makeStdinHookCommand,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { describe, expect, it } from 'vitest';
+import { withDecodedHookScripts } from '../../testing/decode-hook-text';
 import { COMMANDCODE_SETTINGS_PATH } from './hooks';
 import { provider } from './index';
 
@@ -76,7 +77,7 @@ describe('commandcode provider', () => {
       buildNestedEntry(makeStdinHookCommand('stop')),
     ]);
 
-    const stopHooksJson = JSON.stringify(settings.hooks.Stop);
+    const stopHooksJson = withDecodedHookScripts(JSON.stringify(settings.hooks.Stop));
     expect(stopHooksJson).toContain('EMDASH_HOOK_NONCE');
     expect(stopHooksJson).not.toContain('EMDASH_HOOK_TOKEN');
   });

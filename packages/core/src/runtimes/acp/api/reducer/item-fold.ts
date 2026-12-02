@@ -566,8 +566,8 @@ function buildTree(flatItems: TranscriptItem[], turnId: string): TranscriptItem[
     return { ...stripChildren(item), children };
   };
 
-  const attached = topLevel.map(
-    (item): TranscriptItem => (isToolCallItem(item) ? attachChildren(item) : item)
+  const attached = topLevel.map((item): TranscriptItem =>
+    isToolCallItem(item) ? attachChildren(item) : item
   );
 
   return wrapToolRuns(attached.sort(compareSeq)) as TranscriptItem[];
@@ -799,6 +799,8 @@ export function finalizeItems(items: TranscriptItem[], at: number): TranscriptIt
     switch (item.kind) {
       case 'notification':
       case 'message':
+      // A subagent outlives the turn that announced it; its state comes from the parent.
+      case 'subagent-session':
         return item;
       case 'thinking':
         return item.status === 'thinking'

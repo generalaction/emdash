@@ -9,11 +9,14 @@ import { createManualClock, deferred } from '@emdash/shared/testing';
 import { defineContract } from '@emdash/wire/rpc';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CreateTaskParams } from '@core/primitives/tasks/api';
+import type * as CreateTaskOperation from '../../node/operations/createTask';
 import { TaskService } from './task-service';
 import { TaskSessionManager } from './task-session-manager';
 
 const operationMocks = vi.hoisted(() => ({
   archiveTask: vi.fn(),
+  createTask: vi.fn(),
   buildTaskFromWorkspace: vi.fn(),
   createWorkspaceRegistry: vi.fn(),
   deleteTask: vi.fn(),
@@ -22,6 +25,11 @@ const operationMocks = vi.hoisted(() => ({
 
 vi.mock('../../node/operations/archiveTask', () => ({
   archiveTask: operationMocks.archiveTask,
+}));
+
+vi.mock('../../node/operations/createTask', async (importOriginal) => ({
+  ...(await importOriginal<typeof CreateTaskOperation>()),
+  createTask: operationMocks.createTask,
 }));
 
 vi.mock('../../node/operations/deleteTask', () => ({
@@ -70,6 +78,46 @@ function makeService() {
   } as never);
   return { db, projects, service, sessions };
 }
+
+it('does not repeat Host creation when a retry overlaps an already-committed task', async () => {
+  const params: CreateTaskParams = {
+    id: 'task-1',
+    projectId: 'project-1',
+    taskConfig: { version: '1', name: 'Task 1' },
+    workspaceConfig: {
+      version: '2',
+      git: { kind: 'none' },
+      workspace: { kind: 'repository-instance', workspaceId: 'workspace-1' },
+    },
+  };
+  const existing = {
+    id: params.id,
+    projectId: params.projectId,
+    name: params.taskConfig.name,
+    type: 'task',
+    workspaceId: 'workspace-1',
+    deletedAt: null,
+  };
+  const get = vi.fn().mockReturnValueOnce(undefined).mockReturnValue(existing);
+  const db = { select: () => ({ from: () => ({ where: () => ({ get }) }) }) };
+  const service = new TaskService({ db } as never);
+  const notify = vi.spyOn(service, 'notifyTaskCreated');
+  const gate = deferred<void>();
+  operationMocks.createTask.mockImplementationOnce(async () => {
+    await gate.promise;
+    return ok({ task: existing });
+  });
+
+  const first = service.createTask(params);
+  const retry = service.createTask(params);
+  await vi.waitFor(() => expect(operationMocks.createTask).toHaveBeenCalledOnce());
+  expect(get).toHaveBeenCalledOnce();
+  gate.resolve();
+  await expect(first).resolves.toMatchObject({ success: true, data: { task: { id: params.id } } });
+  await expect(retry).resolves.toMatchObject({ success: true, data: { task: { id: params.id } } });
+  expect(operationMocks.createTask).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledOnce();
+});
 
 describe('TaskService offline desktop mutations', () => {
   beforeEach(() => {

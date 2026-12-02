@@ -83,7 +83,10 @@ describe('inspectWorkspacePath', () => {
 
     await expect(inspectWorkspacePath(root)).resolves.toMatchObject({
       kind: 'inspect-failed',
-      message: expect.stringContaining('not a git repository:'),
+      // Git 2.56 reworded the broken-gitfile error.
+      message: expect.stringMatching(
+        /not a git repository:|gitfile does not point to a valid repository:/
+      ),
     });
   });
 
@@ -133,4 +136,74 @@ describe('inspectWorkspacePath', () => {
       message: expect.stringContaining('Unexpected git rev-parse output'),
     });
   });
+
+  it('rejects rev-parse output that does not end with a newline', async () => {
+    const exec = execApi.createBoundExec({ file: 'git', cwd: root });
+    const gitDir = path.join(root, '.git');
+    vi.spyOn(exec, 'exec')
+      .mockResolvedValueOnce({ stdout: 'true\n', stderr: '' })
+      .mockResolvedValueOnce({ stdout: `${root}\n${gitDir}\n${gitDir}`, stderr: '' });
+    vi.spyOn(execApi, 'createBoundExec').mockReturnValue(exec);
+
+    await expect(inspectWorkspacePath(root)).resolves.toMatchObject({
+      kind: 'inspect-failed',
+      message: expect.stringContaining('Unexpected git rev-parse output'),
+    });
+  });
+
+  it('rejects a rev-parse value that is empty instead of shifting the later values', async () => {
+    const exec = execApi.createBoundExec({ file: 'git', cwd: root });
+    const gitDir = path.join(root, '.git');
+    vi.spyOn(exec, 'exec')
+      .mockResolvedValueOnce({ stdout: 'true\n', stderr: '' })
+      .mockResolvedValueOnce({ stdout: `\n${gitDir}\n${gitDir}\n`, stderr: '' });
+    vi.spyOn(execApi, 'createBoundExec').mockReturnValue(exec);
+
+    await expect(inspectWorkspacePath(root)).resolves.toMatchObject({
+      kind: 'inspect-failed',
+      message: expect.stringContaining('Unexpected git rev-parse output'),
+    });
+  });
+
+  it('rejects an embedded newline when the one-per-call fallback is unframed too', async () => {
+    const exec = execApi.createBoundExec({ file: 'git', cwd: root });
+    const gitDir = path.join(root, '.git');
+    vi.spyOn(exec, 'exec')
+      .mockResolvedValueOnce({ stdout: 'true\n', stderr: '' })
+      .mockResolvedValueOnce({ stdout: `${root}\nshifted\n${gitDir}\n${gitDir}\n`, stderr: '' })
+      .mockResolvedValueOnce({ stdout: `${root}\nshifted\n`, stderr: '' })
+      .mockResolvedValueOnce({ stdout: gitDir, stderr: '' });
+    vi.spyOn(execApi, 'createBoundExec').mockReturnValue(exec);
+
+    await expect(inspectWorkspacePath(root)).resolves.toMatchObject({
+      kind: 'inspect-failed',
+      message: expect.stringContaining('Unexpected git rev-parse output'),
+    });
+  });
+
+  it('inspects a repository whose path contains spaces and non-ASCII characters', async () => {
+    const repo = path.join(root, 'My Project ünïcode');
+    await fs.mkdir(repo);
+    execFileSync('git', ['init', '--quiet'], { cwd: repo });
+
+    await expect(inspectWorkspacePath(await fs.realpath(repo))).resolves.toEqual({
+      kind: 'repository',
+    });
+  }, 15_000);
+
+  it.skipIf(process.platform === 'win32')(
+    'inspects a repository whose path contains a newline',
+    async () => {
+      // Git prints each rev-parse value on its own line, so this path makes the combined
+      // output ambiguous; the inspector reads the values one per call instead.
+      const repo = path.join(root, 'line\nbreak');
+      await fs.mkdir(repo);
+      execFileSync('git', ['init', '--quiet'], { cwd: repo });
+
+      await expect(inspectWorkspacePath(await fs.realpath(repo))).resolves.toEqual({
+        kind: 'repository',
+      });
+    },
+    15_000
+  );
 });

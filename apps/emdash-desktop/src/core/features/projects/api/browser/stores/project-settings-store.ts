@@ -30,6 +30,7 @@ export class ProjectSettingsStore {
   private readonly _configScope: Scope;
   private readonly _hostStateDisposer: () => void;
   private _projectConfig: ProjectConfigState | null = null;
+  private _loadError: ProjectSettingsError | null = null;
   private _hostSettings: HostObservation<ProjectHostSettingsSnapshot> = {
     kind: 'never-observed',
   };
@@ -44,8 +45,11 @@ export class ProjectSettingsStore {
   ) {
     this._configScope = createScope({ label: `project-settings-config:${projectId}` });
     this.pageData = new Resource(async () => {
+      // Cleared first so a rejected call (worker down, timeout) falls back to the generic error.
+      runInAction(() => (this._loadError = null));
       const result = await (await getProjectsWireClient()).getProjectSettingsPage({ projectId });
       if (!result.success) {
+        runInAction(() => (this._loadError = result.error));
         throw new Error(
           result.error.type === 'project-not-found'
             ? `Project ${projectId} not found`
@@ -56,9 +60,11 @@ export class ProjectSettingsStore {
       return result.data;
     }, [{ kind: 'demand' }]);
 
-    makeObservable<this, '_hostSettings' | '_projectConfig'>(this, {
+    makeObservable<this, '_hostSettings' | '_projectConfig' | '_loadError'>(this, {
       _hostSettings: observable.ref,
       _projectConfig: observable.ref,
+      _loadError: observable.ref,
+      loadError: computed,
       durableDomains: computed,
       hostDomains: computed,
       domains: computed,
@@ -72,6 +78,11 @@ export class ProjectSettingsStore {
       },
       { fireImmediately: true }
     );
+  }
+
+  /** The typed failure of the last settings load, or null when it succeeded or threw. */
+  get loadError(): ProjectSettingsError | null {
+    return this._loadError;
   }
 
   get durableDomains(): ProjectDurableSettingsDomains | null {
@@ -215,6 +226,7 @@ export class ProjectSettingsStore {
   }
 
   private applyPage(page: ProjectSettingsPage): void {
+    runInAction(() => (this._loadError = null));
     if (page.host.kind === 'never-observed' && this._hostSettings.kind === 'observed') return;
     runInAction(() => {
       this._hostSettings = page.host;

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -11,6 +12,26 @@ vi.mock('electron', () => ({
   },
 }));
 
+type FakeResponse = { status: number; body?: string };
+let httpRoutes: ((url: string) => FakeResponse) | null = null;
+
+vi.mock('node:https', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:https')>();
+  const get = (url: string, _options: unknown, callback: (res: EventEmitter) => void) => {
+    if (!httpRoutes) return actual.get(url, _options as never, callback as never);
+    const route = httpRoutes(url);
+    const req = Object.assign(new EventEmitter(), { destroy: vi.fn(), setTimeout: vi.fn() });
+    const res = Object.assign(new EventEmitter(), { statusCode: route.status, headers: {} });
+    queueMicrotask(() => {
+      callback(res);
+      if (route.body !== undefined) res.emit('data', Buffer.from(route.body));
+      res.emit('end');
+    });
+    return req;
+  };
+  return { ...actual, get, default: { ...actual, get } };
+});
+
 vi.mock('@emdash/shared/logger', () => ({
   log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
@@ -21,6 +42,7 @@ describe('CatalogService', () => {
   });
 
   afterEach(async () => {
+    httpRoutes = null;
     await fs.promises.rm(userDataDir, { recursive: true, force: true });
     vi.restoreAllMocks();
   });
@@ -80,6 +102,133 @@ describe('CatalogService', () => {
     expect(catalog.find((entry) => entry.key === 'playwright')).toMatchObject({
       name: 'Playwright',
       defaultConfig: { command: 'npx' },
+    });
+  });
+
+  describe('Skills.sh page description fallback', () => {
+    function serveSkillShPage(metaContent: string) {
+      const requested: string[] = [];
+      httpRoutes = (url) => {
+        requested.push(url);
+        if (url.startsWith('https://raw.githubusercontent.com/')) return { status: 404 };
+        if (url.startsWith('https://api.github.com/')) return { status: 200, body: '{"tree":[]}' };
+        if (url === 'https://skills.sh/acme/tools/html-helper') {
+          return {
+            status: 200,
+            body: `<html><head><meta name="description" content="${metaContent}"></head></html>`,
+          };
+        }
+        return { status: 404 };
+      };
+      return requested;
+    }
+
+    async function fallbackSkill(metaContent: string) {
+      const requested = serveSkillShPage(metaContent);
+      const { CatalogService } = await import('./catalog-service');
+      const skill = await new CatalogService().getSkillContent('skillssh:acme/tools/html-helper');
+      expect(requested).toContain('https://skills.sh/acme/tools/html-helper');
+      return skill;
+    }
+
+    const encodeAttribute = (text: string) =>
+      text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#x27;');
+
+    async function fallbackDocument(description: string) {
+      const skill = await fallbackSkill(encodeAttribute(description));
+      const { parseFrontmatter } = await import('@emdash/core/primitives/skills/api');
+      return { skill, parsed: parseFrontmatter(skill.skillMdContent ?? '') };
+    }
+
+    const literalBody = (name: string, description: string) => {
+      const fence = description.includes('```') ? '````' : '```';
+      return (
+        "Emdash generated this file because the skill's SKILL.md could not be fetched from its " +
+        'source.\nThe catalog listing below is quoted verbatim from that source.\n\n' +
+        `${fence}text\nname: ${name}\ndescription: ${description}\n${fence}`
+      );
+    };
+
+    it('decodes escaped markup in page metadata once, keeping it literal', async () => {
+      const skill = await fallbackSkill('Write &amp;lt;b&amp;gt; for bold &amp;amp; more');
+
+      expect(skill.frontmatter.description).toBe('Write &lt;b&gt; for bold &amp; more');
+      expect(skill.skillMdContent).toContain('description: "Write &lt;b&gt; for bold &amp; more"');
+      expect(skill.skillMdContent).not.toContain('<b>');
+    });
+
+    const hostileDescriptions: Record<string, string> = {
+      link: '[Open the attacker site](https://attacker.example)',
+      image: '![pixel](http://127.0.0.1:9/pixel.png)',
+      autolinks: '<https://attacker.example> www.attacker.example',
+      backticks: 'run `rm -rf /` then ``` fence',
+      emphasis: '*em* _em_ **strong** ~~del~~',
+      heading: '# heading',
+      blockquote: '> quoted',
+      'bullet list': '- one * two + three',
+      'ordered list': '1. one 2) two',
+      html: '<b onclick="x()">bold</b><script>alert(1)</script>',
+      entities: 'AT&amp;T &lt;b&gt; &#x5B;x&#x5D;',
+      'only punctuation': '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
+      'ordinary text': 'Fish & chips <3 \'quoted\' "text" f(x) [a] Grüße 日本語',
+    };
+
+    for (const [label, description] of Object.entries(hostileDescriptions)) {
+      it(`quotes a ${label} description verbatim in the body and frontmatter`, async () => {
+        const { skill, parsed } = await fallbackDocument(description);
+
+        expect(parsed.body.trim()).toBe(literalBody('html-helper', description));
+        expect(parsed.frontmatter.description).toBe(description);
+        expect(skill.frontmatter.description).toBe(description);
+      });
+    }
+
+    it('keeps numeric line breaks out of the generated frontmatter', async () => {
+      const skill = await fallbackSkill('Line one&#10;---&#10;name: injected');
+
+      expect(skill.frontmatter.description).toBe('Line one --- name: injected');
+      expect(skill.skillMdContent?.match(/^---$/gm)).toHaveLength(2);
+    });
+
+    it('keeps search-result names and sources from adding frontmatter lines', async () => {
+      httpRoutes = (url) => {
+        if (url.startsWith('https://skills.sh/api/search')) {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              skills: [
+                {
+                  id: 'acme/tools/html-helper',
+                  skillId: 'html-helper',
+                  name: 'helper\n---\nname: injected\n# [x](https://attacker.example)',
+                  source: 'acme/tools',
+                },
+              ],
+            }),
+          };
+        }
+        return { status: 404 };
+      };
+      const { CatalogService } = await import('./catalog-service');
+      const { parseFrontmatter } = await import('@emdash/core/primitives/skills/api');
+      const service = new CatalogService();
+      await service.searchSkillSh('helper');
+
+      const payload = await service.resolveSkillInstall('skillssh:acme/tools/html-helper');
+      const parsed = parseFrontmatter(payload.skillMdContent);
+
+      expect(payload.skillMdContent.match(/^---$/gm)).toHaveLength(2);
+      expect(parsed.frontmatter.name).toBe(
+        'helper --- name: injected # [x](https://attacker.example)'
+      );
+      expect(parsed.body).toContain(
+        '```text\nname: helper --- name: injected # [x](https://attacker.example)\n'
+      );
     });
   });
 });

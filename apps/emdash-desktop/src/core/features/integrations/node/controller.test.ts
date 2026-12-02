@@ -4,7 +4,10 @@ import {
   type ProviderAccountService,
 } from '@core/services/provider-accounts/node/provider-account-service';
 
-const { connect } = vi.hoisted(() => ({ connect: vi.fn() }));
+const { connect, clearBroken } = vi.hoisted(() => ({ connect: vi.fn(), clearBroken: vi.fn() }));
+vi.mock('./integration-account-store-instance', () => ({
+  getIntegrationAccountStore: () => ({ clearBroken }),
+}));
 vi.mock('./integration-connection-service', () => ({
   getIntegrationConnectionService: () => ({ connect }),
 }));
@@ -18,6 +21,7 @@ vi.mock('@emdash/plugins/integrations', () => ({
 }));
 
 import { integrationOperations } from './controller';
+import { MalformedLegacyConnectionError } from './migrations/legacy-integration-accounts';
 
 describe('integrationOperations shared account lifecycle', () => {
   const accounts = {
@@ -51,5 +55,41 @@ describe('integrationOperations shared account lifecycle', () => {
     expect(connect).not.toHaveBeenCalled();
     await integrationOperations.connect('jira', { apiToken: 'x' }, { accountId: 'saved' });
     expect(connect).toHaveBeenCalledWith('jira', { apiToken: 'x' }, { accountId: 'saved' });
+  });
+
+  it('isolates a provider listing failure so healthy providers still load', async () => {
+    accounts.listAccounts.mockImplementation(async (providerId: string) => {
+      if (providerId === 'jira') throw new MalformedLegacyConnectionError();
+      return [{ providerId: 'github', accountId: 'gh-1', displayName: 'octocat', isDefault: true }];
+    });
+
+    await expect(integrationOperations.listAccounts()).resolves.toEqual({
+      accounts: {
+        github: [
+          { providerId: 'github', accountId: 'gh-1', displayName: 'octocat', isDefault: true },
+        ],
+      },
+      errors: {
+        jira: 'malformed-stored-connection',
+      },
+    });
+  });
+
+  it('rethrows transient non-malformed provider listing errors so callers retry', async () => {
+    const transientError = new Error('secure storage temporarily unavailable');
+    accounts.listAccounts.mockImplementation(async (providerId: string) => {
+      if (providerId === 'jira') throw transientError;
+      return [{ providerId: 'github', accountId: 'gh-1', displayName: 'octocat', isDefault: true }];
+    });
+
+    await expect(integrationOperations.listAccounts()).rejects.toThrow(transientError);
+  });
+
+  it('clears a broken stored connection via the account store', async () => {
+    clearBroken.mockResolvedValueOnce(true);
+    await expect(integrationOperations.clearStoredConnection('jira')).resolves.toEqual({
+      success: true,
+    });
+    expect(clearBroken).toHaveBeenCalledWith('jira');
   });
 });

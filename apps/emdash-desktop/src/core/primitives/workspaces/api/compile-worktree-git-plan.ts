@@ -49,6 +49,17 @@ export function compileWorktreeGitPlan(
   git: Exclude<WorkspaceConfig['git'], { kind: 'none' }>,
   context: WorktreeGitPlanContext
 ): WorktreeGitPlan {
+  const plan = compilePlan(git, context);
+  if (plan.branch.startsWith('-') || plan.baseRef?.startsWith('-')) {
+    throw new Error('Branch names cannot start with "-".');
+  }
+  return plan;
+}
+
+function compilePlan(
+  git: Exclude<WorkspaceConfig['git'], { kind: 'none' }>,
+  context: WorktreeGitPlanContext
+): WorktreeGitPlan {
   switch (git.kind) {
     case 'create-branch':
       return {

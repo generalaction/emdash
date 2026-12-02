@@ -81,6 +81,26 @@ export type NormalizedEvent =
       outputFile?: string;
     }
   | {
+      /**
+       * ACP `subagent_update`: the parent announces or patches a child session. Omitted
+       * fields are unchanged; `null` clears them.
+       */
+      kind: 'subagent_session';
+      sessionId: string;
+      title?: string | null;
+      description?: string | null;
+      state?: 'running' | 'requires_action' | 'idle' | 'unknown' | null;
+      stopReason?: string | null;
+    }
+  | {
+      /** ACP `session_message` / `session_message_chunk`: a message between sessions. */
+      kind: 'session_message';
+      messageId: string;
+      senderSessionId?: string;
+      recipientSessionId?: string;
+      text: string;
+    }
+  | {
       kind: 'subagent_update';
       toolCallId?: string;
       agentId?: string;
@@ -153,4 +173,15 @@ export type NormalizedEvent =
     }
   | { kind: 'ignored' };
 
-export type EnrichHook = (event: NormalizedEvent, raw: SessionUpdate) => NormalizedEvent;
+/**
+ * Where an update came from. `scope` identifies the provider session (or, when replaying a
+ * stored transcript, the conversation) so that state a hook keeps per tool call cannot
+ * leak between sessions that reuse an id.
+ */
+export type EnrichContext = { scope: string };
+
+export type EnrichHook = (
+  event: NormalizedEvent,
+  raw: SessionUpdate,
+  context?: EnrichContext
+) => NormalizedEvent;

@@ -87,6 +87,29 @@ describe('executeCreateWorktree resolve-base', () => {
     expect(stages).toEqual(['inspect', 'resolve-base', 'add-worktree', 'verify']);
   });
 
+  it('creates a worktree at a path containing spaces and non-ASCII characters', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    const worktreePath = path.join(root, 'feature with spaces café 作業');
+
+    const stages: string[] = [];
+    const result = await executeCreateWorktree({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/unicode',
+      baseRef: 'main',
+      onStage: (stage) => stages.push(stage),
+    });
+
+    expect(result).toMatchObject({
+      status: 'succeeded',
+      finalPath: await fs.realpath(worktreePath),
+      createdWorktree: true,
+    });
+    expect(git(worktreePath, 'branch', '--show-current')).toBe('feature/unicode');
+    expect(stages).toEqual(['inspect', 'resolve-base', 'add-worktree', 'verify']);
+  });
+
   it('fetches only the missing remote-shaped base ref — no tags, no other branches', async () => {
     const seed = await makeRepo(root, 'seed');
     git(seed, 'checkout', '-b', 'feature/base');

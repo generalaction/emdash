@@ -22,6 +22,7 @@ import type {
   StopReason,
   ToolCallItem,
   ToolNode,
+  TranscriptSubagent,
   TranscriptTurn,
   TranscriptTurnOutcome,
 } from '#runtimes/acp/api';
@@ -34,6 +35,7 @@ import {
 } from '#runtimes/acp/api';
 import { acceptsProviderValue } from '#runtimes/acp/api/models/config';
 import { wrapHiddenContext } from '#runtimes/acp/api/models/prompt';
+import { SubagentTranscripts } from '#runtimes/acp/api/reducer/subagent-transcripts';
 import {
   type Command,
   type DomainEvent,
@@ -61,6 +63,8 @@ export type SessionConfigCatalog =
 export class SessionCell {
   readonly machine: SessionMachine;
   readonly transcript: AcpTranscriptParser;
+  /** Transcripts of the conversation's subagents (ACP child sessions). */
+  readonly subagents: SubagentTranscripts;
   readonly rawLog: RawAcpLog;
   /** Diagnostics belong to this activation, not to transcript history or retained config. */
   readonly mcpStartupFailures = new Map<string, string>();
@@ -77,6 +81,11 @@ export class SessionCell {
     this._acpSessionId = deps.acpSessionId;
     this.machine = new SessionMachine(deps.conversationId);
     this.transcript = new AcpTranscriptParser({ conversationId: deps.conversationId });
+    this.subagents = new SubagentTranscripts(
+      deps.conversationId,
+      (sessionId) => this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId),
+      { root: this.transcript, routeFor: deps.childTranscriptRoute }
+    );
     this.rawLog = new RawAcpLog({
       conversationId: deps.conversationId,
       providerId: deps.providerId,
@@ -175,6 +184,8 @@ export class SessionCell {
   beginReplay(at = Date.now()): void {
     this.applyEvent({ type: 'ReplayStarted' });
     this.transcript.beginReplay(at);
+    // A replay reports every child again.
+    this.subagents.beginReplay();
     this.lastRunningAgentCount = 0;
   }
 
@@ -203,9 +214,14 @@ export class SessionCell {
   endReplay(at = Date.now()): void {
     const previousRunningAgentCount = this.lastRunningAgentCount;
     this.transcript.endReplay(at);
+    this.subagents.endReplay(at);
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     this.applyEvent({ type: 'ReplayEnded', status: 'complete' });
     this.emitTranscriptChanged();
+    // Subagents were folded while replaying, when nothing was published for them.
+    for (const sessionId of this.subagents.sessionIds()) {
+      this.deps.callbacks?.onSubagentTranscriptChanged?.(sessionId);
+    }
   }
 
   applySessionReady(meta?: { configOptions?: readonly SessionConfigOption[] | null }): void {
@@ -243,10 +259,23 @@ export class SessionCell {
 
     const previousRunningAgentCount = this.lastRunningAgentCount;
     this.transcript.pushEvent(event);
+    if (event.kind === 'subagent_session') {
+      this.subagents.settle(event);
+      // The child's row in this transcript changed.
+      this.deps.callbacks?.onSubagentTranscriptChanged?.(event.sessionId);
+    }
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     if (idleTranscriptEvent) this.scheduleQuiesce();
     this.emitTranscriptChanged();
+  }
+
+  /** An update a subagent (ACP child session `sessionId`) sent on its own session. */
+  pushSubagent(sessionId: string, event: NormalizedEvent): void {
+    const previousRunningAgentCount = this.lastRunningAgentCount;
+    this.subagents.push(sessionId, event);
+    // A subagent the child started keeps this conversation working too.
+    this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
   }
 
   async prompt(
@@ -327,6 +356,26 @@ export class SessionCell {
       return ok();
     } catch (e) {
       return acpErr.cancelFailed(toSerializedError(e));
+    }
+  }
+
+  /**
+   * Cancel one child (subagent) session of this conversation. Providers that report
+   * subagents as child sessions keep them running across a parent cancel; the parent's
+   * Stop cancels each child explicitly. Does not touch this session's turn state.
+   * Returns false (and logs) when the cancel could not be sent.
+   */
+  async cancelChildSession(childSessionId: string): Promise<boolean> {
+    try {
+      await this.deps.agent.cancel({ sessionId: childSessionId });
+      return true;
+    } catch (error) {
+      this.deps.logger.warn('SessionCell: failed to cancel child session', {
+        conversationId: this.conversationId,
+        childSessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
     }
   }
 
@@ -428,6 +477,7 @@ export class SessionCell {
     this.preparedPromptEffects = null;
     this.effectDriver.dispose();
     this.permissions.drain(this.machine.pendingPermissions);
+    this.subagents.clear();
   }
 
   private dispatch(command: Command): Result<Effect[], AcpRuntimeError> {
@@ -621,28 +671,80 @@ export class SessionCell {
   }
 
   private dispatchAgentsChangedIfNeeded(previousRunningAgentCount: number): void {
-    const nextRunningAgentCount = this.transcript.agents.filter(
-      (agent) => agent.background === true && agent.status === 'running'
-    ).length;
+    const nextRunningAgentCount =
+      this.transcript.agents.filter(
+        (agent) => agent.background === true && agent.status === 'running'
+      ).length + this.subagents.runningNestedCount();
     if (nextRunningAgentCount === previousRunningAgentCount) return;
     this.lastRunningAgentCount = nextRunningAgentCount;
     this.applyEvent({ type: 'AgentsChanged', runningCount: nextRunningAgentCount });
   }
 
   private settleRunningAgents(scope: 'turn' | 'all', status: 'completed' | 'failed'): void {
-    const runningAgents = this.transcript.agents.filter((agent) => {
+    this.settleAgentsOf(null, this.transcript, scope, status);
+    if (scope !== 'all') return;
+    // Subagents the children started (nested) are background work of this conversation too.
+    for (const sessionId of this.subagents.sessionIds()) {
+      const parser = this.subagents.get(sessionId);
+      if (parser) this.settleAgentsOf(sessionId, parser, scope, status);
+    }
+  }
+
+  /** Settles the running agents of this conversation's transcript, or of child `owner`'s. */
+  private settleAgentsOf(
+    owner: string | null,
+    parser: AcpTranscriptParser,
+    scope: 'turn' | 'all',
+    status: 'completed' | 'failed'
+  ): void {
+    const runningAgents = parser.agents.filter((agent) => {
       if (agent.status !== 'running') return false;
       return scope === 'all' || agent.background !== true;
     });
+    const push = (event: NormalizedEvent) =>
+      owner === null ? this.push(event) : this.pushSubagent(owner, event);
 
     for (const agent of runningAgents) {
-      this.push({
+      if (this.subagents.row(this.transcript, agent.agentId)) {
+        // A child session: end its run as stopped, which also settles its row and transcript.
+        push({
+          kind: 'subagent_session',
+          sessionId: agent.agentId,
+          state: 'idle',
+          stopReason: status === 'completed' ? 'end_turn' : 'cancelled',
+        });
+        continue;
+      }
+      push({
         kind: 'subagent_update',
         agentId: agent.agentId,
         toolCallId: agent.toolCallId,
         status,
       });
     }
+  }
+
+  /**
+   * The last state of each subagent before this cell goes away: its row with any open run
+   * marked `unknown` (no longer observed), its config and its committed transcript position.
+   */
+  subagentFinalSnapshots(): Array<{
+    sessionId: string;
+    row: TranscriptSubagent | null;
+    config: SessionConfigState;
+  }> {
+    return this.subagents.observedSessionIds().map((sessionId) => {
+      const row = this.subagents.row(this.transcript, sessionId);
+      const open = row && (row.state === 'running' || row.state === 'requires_action');
+      return {
+        sessionId,
+        row: open ? { ...row, state: 'unknown' as const } : row,
+        config:
+          this.subagents.get(sessionId)?.config ??
+          this.subagents.droppedConfig(sessionId) ??
+          this.config,
+      };
+    });
   }
 
   private scheduleQuiesce(): void {

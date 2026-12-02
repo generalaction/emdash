@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,6 +12,12 @@ import {
 } from './core-module-boundaries.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
+// Run the oxlint bin script with the current Node binary. Spawning `pnpm` directly fails on
+// Windows, where pnpm is a .cmd shim that spawn() cannot run without a shell.
+const oxlintBin = path.join(
+  path.dirname(createRequire(import.meta.url).resolve('oxlint/package.json')),
+  'bin/oxlint',
+);
 const coreSrcRoot = path.join(repoRoot, 'packages/core/src');
 const desktopCoreSrcRoot = path.join(repoRoot, 'apps/emdash-desktop/src/core');
 
@@ -313,7 +320,7 @@ test('a missing crossSlice allowlist key is valid and means no exceptions', asyn
 
 function runOxlint(config, file) {
   return new Promise((resolve, reject) => {
-    const child = spawn('pnpm', ['exec', 'oxlint', '--config', config, file], {
+    const child = spawn(process.execPath, [oxlintBin, '--config', config, file], {
       cwd: repoRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

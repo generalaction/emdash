@@ -79,17 +79,21 @@ function harness() {
   mocks.client.mockResolvedValue(component.client);
   const association = new TaskPrAssociationStore();
   association.setAssociation([pr], { kind: 'unknown' });
+  const refs = observable({ branches: [] as { oid: string }[] });
   const gitRepository = {
     baseRemote: { name: 'target' },
-    branches: [],
-    fetchRemote: vi.fn(),
-    fetchPrForReview: vi.fn(),
+    get branches() {
+      return refs.branches;
+    },
+    fetchRemote: vi.fn().mockResolvedValue({ success: true, data: undefined }),
+    deletePrRef: vi.fn().mockResolvedValue({ success: true, data: undefined }),
   };
+  const checkout = observable({ headOid: 'checkout-head', branchName: 'task' });
   const store = new PrStore(
     'project',
     'workspace',
     gitRepository as unknown as GitRepositoryStore,
-    {} as GitCheckoutStore,
+    checkout as unknown as GitCheckoutStore,
     association
   );
   scope.add(() => store.dispose());
@@ -101,6 +105,8 @@ function harness() {
     pr,
     association,
     gitRepository,
+    refs,
+    checkout,
     state,
     acquired,
     released,
@@ -266,20 +272,419 @@ describe('PrStore missing review commits', () => {
       mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
       const resource = h.store.getFiles(mr);
       await resource.load();
-      expect(h.gitRepository.fetchRemote).toHaveBeenCalledOnce();
-      expect(h.gitRepository.fetchPrForReview).toHaveBeenCalledWith({
-        prNumber: 42,
-        sourceRef: 'refs/merge-requests/42/head',
-        headRefName: 'feature/review',
-        headRepositoryUrl: mr.headRepositoryUrl,
-        localBranch: 'feature/review',
-        isFork,
-        configuredRemote: 'target',
+      expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+      expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, undefined, {
+        refspec: '+refs/merge-requests/42/head:refs/emdash/pr/42/head',
+        noTags: true,
       });
       expect(getChangedFiles).toHaveBeenCalledTimes(2);
       expect(resource.data).toEqual(files);
     }
   );
+
+  it('fetches the PR head into a hidden ref at most once per PR head', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(1);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, undefined, {
+      refspec: '+refs/pull/42/head:refs/emdash/pr/42/head',
+      noTags: true,
+    });
+    expect(getChangedFiles).toHaveBeenCalledTimes(3);
+    expect(resource.data).toEqual([]);
+  });
+
+  it('deletes the hidden ref when a fetch completes after the PR turned merged, and catches rejections', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    let resolveRefFetch!: (value: { success: true; data: undefined }) => void;
+    h.gitRepository.fetchRemote
+      .mockResolvedValueOnce({ success: true, data: undefined })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefFetch = resolve;
+          })
+      );
+    h.gitRepository.deletePrRef.mockRejectedValueOnce(new Error('host offline'));
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }] },
+      });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+
+    const loadPromise = h.store.getFiles(pr).load();
+    await vi.waitFor(() => expect(resolveRefFetch).toBeDefined());
+    h.association.updateAssociatedPr({ ...pr, status: 'merged' } as PullRequest);
+    resolveRefFetch({ success: true, data: undefined });
+
+    await loadPromise;
+    await vi.waitFor(() => expect(h.gitRepository.deletePrRef).toHaveBeenCalledWith(42));
+  });
+
+  it('forgets fallback state when a PR closes and reopens so it refetches missing commits', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+
+    h.association.updateAssociatedPr({ ...pr, status: 'closed' } as PullRequest);
+    h.association.updateAssociatedPr({ ...pr, status: 'open' } as PullRequest);
+
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not delete hidden refs when PrStore is disposed', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    await h.store.getFiles(pr).load();
+    h.store.dispose();
+    await Promise.resolve();
+    expect(h.gitRepository.deletePrRef).not.toHaveBeenCalled();
+  });
+
+  function missingHeadPr(h: ReturnType<typeof harness>): PullRequest {
+    return {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: h.pr.repositoryUrl,
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'master',
+      changedFiles: 1,
+    } as PullRequest;
+  }
+
+  const prRefFetch = [
+    undefined,
+    { refspec: '+refs/pull/42/head:refs/emdash/pr/42/head', noTags: true },
+  ] as const;
+
+  it('surfaces a failed PR-ref fetch and keeps it without fetching again on reload', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote.mockImplementation(async (_account, options) =>
+      options?.refspec
+        ? { success: false, error: { type: 'network_error', message: 'Could not resolve host' } }
+        : { success: true, data: undefined }
+    );
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(missingHeadPr(h));
+    await resource.load();
+    expect(resource.error).toMatch(/^Could not fetch the pull request: /);
+    const message = resource.error;
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+    expect(resource.error).toBe(message);
+    expect(resource.data).toBeNull();
+  });
+
+  it('fetches the PR ref again when the user retries after a failed fetch', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote
+      .mockResolvedValueOnce({ success: true, data: undefined })
+      .mockResolvedValueOnce({
+        success: false,
+        error: { type: 'network_error', message: 'Could not resolve host' },
+      })
+      .mockResolvedValue({ success: true, data: undefined });
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const pr = missingHeadPr(h);
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    expect(resource.error).toBeDefined();
+
+    h.store.retryFiles(pr);
+    await vi.waitFor(() => expect(resource.data).toEqual(files));
+    expect(resource.error).toBeUndefined();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(4);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(4, ...prRefFetch);
+  });
+
+  const missing = { success: false, error: { type: 'missing-commit' } };
+  const unreachable = {
+    success: false,
+    error: { type: 'network_error', message: 'Could not resolve host' },
+  };
+
+  function prRefFetches(h: ReturnType<typeof harness>) {
+    return h.gitRepository.fetchRemote.mock.calls.filter((call) => call[1]?.refspec);
+  }
+
+  it('keeps one fetch per PR head while two callers alternate different commit ids', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote.mockImplementation(async (_account, options) =>
+      options?.refspec ? unreachable : { success: true, data: undefined }
+    );
+    mocks.sourceClient.mockResolvedValue({
+      checkout: { getChangedFiles: vi.fn().mockResolvedValue(missing) },
+    });
+    // The Files tab reads the details PR; the diff stores read the association's
+    // copy, which lags a push (and lacks GitLab's base sha until details load).
+    const detailsPr = missingHeadPr(h);
+    const associationPr = { ...detailsPr, baseRefOid: 'old-base', headRefOid: 'old-head' };
+    for (let round = 0; round < 3; round++) {
+      await h.store.getFiles(detailsPr).load();
+      await h.store.getFiles(associationPr).load();
+    }
+    expect(prRefFetches(h)).toHaveLength(2);
+    expect(h.store.getFiles(detailsPr).error).toMatch(/^Could not fetch the pull request: /);
+    expect(h.store.getFiles(associationPr).error).toMatch(/^Could not fetch the pull request: /);
+  });
+
+  it('makes a fresh attempt when the PR head changes', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce(missing)
+      .mockResolvedValueOnce(missing)
+      .mockResolvedValueOnce(missing)
+      .mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const pr = missingHeadPr(h);
+    await h.store.getFiles(pr).load();
+    expect(prRefFetches(h)).toHaveLength(1);
+
+    const pushed = h.store.getFiles({ ...pr, headRefOid: 'head-2' });
+    await pushed.load();
+    expect(prRefFetches(h)).toHaveLength(2);
+    expect(pushed.data).toEqual(files);
+  });
+
+  it('fetches a GitHub fork PR head from the base remote', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce(missing)
+      .mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles({
+      ...missingHeadPr(h),
+      headRepositoryUrl: 'https://github.com/fork/repo',
+    });
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+    expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, ...prRefFetch);
+    expect(resource.data).toEqual(files);
+  });
+
+  it('does not fetch the PR ref when fetching the base remote fails', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote.mockResolvedValue(unreachable);
+    mocks.sourceClient.mockResolvedValue({
+      checkout: { getChangedFiles: vi.fn().mockResolvedValue(missing) },
+    });
+    const resource = h.store.getFiles(missingHeadPr(h));
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledOnce();
+    expect(resource.error).toMatch(/^Could not fetch the pull request: /);
+  });
+
+  it('does not build a PR ref from a non-positive PR number', async () => {
+    const h = harness();
+    mocks.sourceClient.mockResolvedValue({
+      checkout: { getChangedFiles: vi.fn().mockResolvedValue(missing) },
+    });
+    const resource = h.store.getFiles({ ...missingHeadPr(h), identifier: '#-1' });
+    await resource.load();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledOnce();
+    expect(prRefFetches(h)).toHaveLength(0);
+  });
+
+  it('reloads on a ref change but not on a refresh that changes nothing', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    vi.useFakeTimers();
+    try {
+      const resource = h.store.getFiles(missingHeadPr(h));
+      await resource.load();
+      const loads = getChangedFiles.mock.calls.length;
+
+      runInAction(() => {
+        h.refs.branches = [{ oid: 'a' }];
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(getChangedFiles).toHaveBeenCalledTimes(loads + 1);
+
+      runInAction(() => {
+        h.refs.branches = [{ oid: 'a' }];
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(getChangedFiles).toHaveBeenCalledTimes(loads + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a retry while the previous retry is still loading', async () => {
+    const h = harness();
+    let settleRetry: (result: typeof unreachable) => void = () => {};
+    h.gitRepository.fetchRemote.mockImplementation(async (_account, options) => {
+      if (!options?.refspec) return { success: true, data: undefined };
+      if (prRefFetches(h).length === 2) {
+        return new Promise((resolve) => {
+          settleRetry = resolve;
+        });
+      }
+      return unreachable;
+    });
+    mocks.sourceClient.mockResolvedValue({
+      checkout: { getChangedFiles: vi.fn().mockResolvedValue(missing) },
+    });
+    const pr = missingHeadPr(h);
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    expect(prRefFetches(h)).toHaveLength(1);
+
+    h.store.retryFiles(pr);
+    await vi.waitFor(() => expect(prRefFetches(h)).toHaveLength(2));
+    // A second click lands while the first retry's network fetch is still running.
+    h.store.retryFiles(pr);
+    settleRetry(unreachable);
+    await vi.waitFor(() => expect(resource.loading).toBe(false));
+    await resource.load();
+    expect(prRefFetches(h)).toHaveLength(2);
+    expect(resource.error).toMatch(/^Could not fetch the pull request: /);
+  });
+
+  function otherPr(h: ReturnType<typeof harness>, number: number): PullRequest {
+    return {
+      ...missingHeadPr(h),
+      identifier: `#${number}`,
+      url: `https://github.com/example/repo/pull/${number}`,
+    } as PullRequest;
+  }
+
+  async function refEvent(h: ReturnType<typeof harness>, oid: string) {
+    runInAction(() => {
+      h.refs.branches = [{ oid }];
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+
+  it('disposes file lists for a PR the task no longer shows', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    vi.useFakeTimers();
+    try {
+      const first = missingHeadPr(h);
+      await h.store.getFiles(first).load();
+
+      const second = otherPr(h, 43);
+      h.association.setAssociation([second], { kind: 'unknown' });
+      await h.store.getFiles(second).load();
+      const loads = getChangedFiles.mock.calls.length;
+
+      await refEvent(h, 'moved');
+      expect(getChangedFiles).toHaveBeenCalledTimes(loads + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the same file list when the PR list refreshes with the same PRs', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const pr = missingHeadPr(h);
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    const loads = getChangedFiles.mock.calls.length;
+
+    h.association.setAssociation([{ ...h.pr }], { kind: 'unknown' });
+    expect(h.store.getFiles(pr)).toBe(resource);
+    expect(resource.data).toEqual(files);
+    expect(getChangedFiles).toHaveBeenCalledTimes(loads);
+  });
+
+  it('caps the file lists kept across PRs', async () => {
+    const h = harness();
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi.fn().mockResolvedValue({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const prs = Array.from({ length: 12 }, (_, index) => otherPr(h, 100 + index));
+    h.association.setAssociation(prs, { kind: 'unknown' });
+    vi.useFakeTimers();
+    try {
+      for (const pr of prs) await h.store.getFiles(pr).load();
+      const loads = getChangedFiles.mock.calls.length;
+
+      await refEvent(h, 'moved');
+      expect(getChangedFiles).toHaveBeenCalledTimes(loads + 8);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('does not fetch a request ref when the diff is already available', async () => {
     const h = harness();
@@ -295,6 +700,5 @@ describe('PrStore missing review commits', () => {
     });
     await resource.load();
     expect(resource.data).toEqual(files);
-    expect(h.gitRepository.fetchPrForReview).not.toHaveBeenCalled();
   });
 });

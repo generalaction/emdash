@@ -1,3 +1,4 @@
+import { log } from '@emdash/shared/logger';
 import { openRegistryFixture, type RegistryFixture } from '@tooling/utils/provider-accounts';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,9 +6,11 @@ import { kv } from '@core/services/app-db/node/schema';
 import { LegacyAccountImports } from '@core/services/provider-accounts/node/migrations/legacy-account-imports';
 import { ProviderAccountService } from '@core/services/provider-accounts/node/provider-account-service';
 import { IntegrationAccountStore } from './integration-account-store';
+import { IntegrationConnectionService } from './integration-connection-service';
 import {
   DEFAULT_INTEGRATION_ACCOUNT_ID,
   LegacyIntegrationAccountsMigration,
+  MalformedLegacyConnectionError,
 } from './migrations/legacy-integration-accounts';
 
 class InMemoryLegacySecrets {
@@ -46,7 +49,12 @@ describe('IntegrationAccountStore', () => {
       legacySecrets,
       new LegacyAccountImports(fixture.db, fixture.secretStore, silentLogger)
     );
-    store = new IntegrationAccountStore(fixture.registry, (id) => migration.run(id));
+    store = new IntegrationAccountStore(
+      fixture.registry,
+      (id) => migration.run(id),
+      Date.now,
+      (id) => migration.discard(id)
+    );
     accountService = new ProviderAccountService(fixture.registry, {
       prepare: (providerId) => store.prepare(providerId),
     });
@@ -110,6 +118,63 @@ describe('IntegrationAccountStore', () => {
         siteUrl: 'https://acme.atlassian.net',
         email: 'a@b.co',
       });
+    });
+
+    it('clears a malformed connection while preserving a valid one', async () => {
+      legacySecrets.secrets.set('emdash-gitlab-token', 'legacy');
+      seedConfig('gitlab:connection', { instanceUrl: 'https://gitlab.example.com' });
+      await expect(store.clearBroken('gitlab')).resolves.toBe(false);
+      expect(legacySecrets.deleteSecret).not.toHaveBeenCalled();
+
+      fixture.db
+        .update(kv)
+        .set({ value: '{not-json' })
+        .where(eq(kv.key, 'gitlab:connection'))
+        .run();
+      await expect(accountService.listAccounts('gitlab')).rejects.toThrow(
+        MalformedLegacyConnectionError
+      );
+      legacySecrets.deleteSecret.mockRejectedValueOnce(new Error('keychain locked'));
+      await expect(store.clearBroken('gitlab')).rejects.toThrow('keychain locked');
+      await expect(accountService.listAccounts('gitlab')).rejects.toThrow(
+        MalformedLegacyConnectionError
+      );
+
+      await expect(store.clearBroken('gitlab')).resolves.toBe(true);
+      await expect(accountService.listAccounts('gitlab')).resolves.toEqual([]);
+      expect(legacySecrets.secrets.has('emdash-gitlab-token')).toBe(false);
+    });
+
+    it('replaces a malformed legacy connection after a verified sign-in', async () => {
+      legacySecrets.secrets.set('emdash-gitlab-token', 'legacy');
+      fixture.db
+        .insert(kv)
+        .values({ key: 'gitlab:connection', value: '{not-json', updatedAt: 0 })
+        .run();
+      const onAccountsChanged = vi.fn();
+      const connections = new IntegrationConnectionService(
+        fixture.registry,
+        store,
+        { capture: vi.fn() },
+        log,
+        onAccountsChanged
+      );
+      const credentials = { instanceUrl: 'https://gitlab.example.com', apiToken: 'verified-token' };
+
+      await expect(
+        connections.connectVerified('gitlab', {
+          connected: true,
+          displayName: 'Ada',
+          credentials,
+          account: { id: '12', host: 'gitlab.example.com' },
+        })
+      ).resolves.toMatchObject({ success: true, displayName: 'Ada' });
+      await expect(store.getAccount('gitlab')).resolves.toMatchObject({ credentials });
+      expect(
+        fixture.db.select().from(kv).where(eq(kv.key, 'gitlab:connection')).get()
+      ).toBeUndefined();
+      expect(legacySecrets.secrets.has('emdash-gitlab-token')).toBe(false);
+      expect(onAccountsChanged).toHaveBeenCalledExactlyOnceWith('gitlab');
     });
 
     it('retries real KV cleanup failure after removal and restart without importing again', async () => {

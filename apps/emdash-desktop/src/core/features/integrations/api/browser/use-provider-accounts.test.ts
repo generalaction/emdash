@@ -33,8 +33,11 @@ describe('useAccounts', () => {
       isDefault: true,
     };
     mocks.listAccounts.mockResolvedValue({
-      github: [account, { ...account, accountId: 'github.com:2', login: undefined }],
-      jira: [{ ...account, providerId: 'jira', accountId: 'jira:1' }],
+      accounts: {
+        github: [account, { ...account, accountId: 'github.com:2', login: undefined }],
+        jira: [{ ...account, providerId: 'jira', accountId: 'jira:1' }],
+      },
+      errors: {},
     });
     const hasLogin = (
       summary: ProviderAccountSummary

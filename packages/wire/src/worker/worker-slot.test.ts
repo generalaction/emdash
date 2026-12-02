@@ -1,5 +1,5 @@
-import { createScope } from '@emdash/shared/concurrency';
-import { retrySchedules } from '@emdash/shared/scheduling';
+import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { retrySchedules, TimeoutError } from '@emdash/shared/scheduling';
 import { createManualClock, createStubLogger } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import { createController } from '../rpc/controller';
 import { FakeWorkerProcessSpawner } from '../testing';
 import { defineWireComponent, requireContract } from './component';
 import { createWireWorkerHost } from './host';
+import { WORKER_SHUTDOWN_SIGNAL } from './protocol';
 import { runWireComponentWorker } from './run-component-worker';
 import { WORKER_NAME_ENV_VAR, type WorkerParentPort } from './types';
 
@@ -42,6 +43,20 @@ const fatalComponent = defineWireComponent({
           if (input === 'fail') fatal(new Error('component poisoned'));
           return `pong:${input}`;
         },
+      }),
+    }),
+});
+
+const hangingComponent = defineWireComponent({
+  id: 'hanging-demo',
+  contract: api,
+  requirements: {},
+  configSchema: z.object({}),
+  create: ({ instance, scope }) =>
+    instance({
+      scope,
+      controller: createController(api, {
+        ping: (input) => (input === 'hang' ? new Promise<string>(() => {}) : `pong:${input}`),
       }),
     }),
 });
@@ -142,6 +157,78 @@ describe('WireWorkerHost and WorkerSlot', () => {
     await host.dispose();
   });
 
+  it('fails in-flight calls cleanly when a worker dies and restarts it', async () => {
+    const clock = createManualClock();
+    const spawner = new FakeWorkerProcessSpawner();
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const worker = host.create(hangingComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+      supervision: { restart: 'on-failure', schedule: retrySchedules.sequence([0]) },
+    });
+
+    const ready = worker.ready();
+    await flush();
+    void startHangingChild(spawner.latest());
+    const client = await ready;
+    const inFlight = client.ping('hang');
+    await waitFor(() => spawner.latest().parentMessages.length > 0);
+
+    // The worker dies (the OOM killer, in #3442) with the call in flight.
+    spawner.latest().kill();
+    await expect(inFlight).rejects.toMatchObject({ code: 'DISCONNECTED' });
+
+    await clock.runAll();
+    await waitFor(() => spawner.processes.length === 2);
+    void startHangingChild(spawner.latest());
+    await waitFor(() => worker.state.kind === 'ready');
+    await expect(client.ping('two')).resolves.toBe('pong:two');
+
+    await host.dispose();
+  });
+
+  it('retries a worker that fails to spawn, and reports the real error when it gives up', async () => {
+    const clock = createManualClock();
+    const fake = new FakeWorkerProcessSpawner();
+    let failures = 1;
+    const spawner = {
+      spawn: async (spec: Parameters<FakeWorkerProcessSpawner['spawn']>[0], scope: Scope) => {
+        if (failures-- > 0) throw Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
+        return fake.spawn(spec, scope);
+      },
+    };
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
+    const options = {
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+      supervision: { restart: 'on-failure' as const, schedule: retrySchedules.sequence([0]) },
+    };
+
+    const recovering = host.create(apiComponent, { ...options, name: 'recovering' });
+    const ready = recovering.ready();
+    await clock.runAll();
+    await waitFor(() => fake.processes.length === 1);
+    void startChild(fake.latest());
+    await expect((await ready).ping('one')).resolves.toBe('pong:one');
+
+    failures = 2;
+    const failing = host.create(apiComponent, { ...options, name: 'failing' });
+    const failed = failing.ready();
+    failed.catch(() => {});
+    await clock.runAll();
+    await expect(failed).rejects.toThrow('Worker failed to spawn: spawn EACCES');
+    expect(failing.state).toMatchObject({ kind: 'failed', attempts: 2 });
+
+    await host.dispose();
+  });
+
   it('restarts a generation that reports an unrecoverable component failure', async () => {
     const clock = createManualClock();
     const spawner = new FakeWorkerProcessSpawner();
@@ -196,6 +283,108 @@ describe('WireWorkerHost and WorkerSlot', () => {
 
     await expect(client.ping('healthy')).resolves.toBe('pong:healthy');
     await host.dispose();
+  });
+
+  describe('ready deadline', () => {
+    function createDeadlineHost(options: { retryExits?: boolean } = {}) {
+      const clock = createManualClock();
+      const spawner = new FakeWorkerProcessSpawner();
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: spawner,
+        clock,
+        defaults: { readyTimeoutMs: 30_000 },
+      });
+      // Production shutdown grace (1 s): no shutdownGraceMs override.
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+        ...(options.retryExits === false && {
+          supervision: { restart: 'on-failure' as const, schedule: retrySchedules.sequence([]) },
+        }),
+      });
+      const outcome = worker.ready().then(
+        () => 'ready',
+        (error: unknown) => error
+      );
+      return { clock, spawner, host, worker, outcome };
+    }
+
+    /** Spawned, set up, and racing its ready deadline; the manual clock has not moved. */
+    async function waitUntilArmed(spawner: FakeWorkerProcessSpawner) {
+      await waitFor(() => spawner.processes.length === 1);
+      await flush();
+      await flush();
+    }
+
+    it('fails a silent worker exactly at its deadline, names it, and stops it once', async () => {
+      const { clock, spawner, host, worker, outcome } = createDeadlineHost();
+      await waitUntilArmed(spawner);
+      const child = spawner.latest();
+      const exits: unknown[] = [];
+      child.onExit((exit) => exits.push(exit));
+      child.childPort.onMessage((message) => {
+        if (message === WORKER_SHUTDOWN_SIGNAL) child.emitExit({ code: 0, signal: null });
+      });
+
+      await clock.advanceTo(29_999);
+      expect(worker.state.kind).toBe('starting');
+      await clock.advanceTo(30_000);
+
+      const error = await outcome;
+      expect(error).toBeInstanceOf(TimeoutError);
+      expect(error).toHaveProperty(
+        'message',
+        "Worker 'demo' was not ready: Operation timed out after 30000ms"
+      );
+      expect(worker.state.kind).toBe('failed');
+      expect(child.parentMessages.filter((m) => m === WORKER_SHUTDOWN_SIGNAL)).toHaveLength(1);
+      expect(exits).toEqual([{ code: 0, signal: null }]);
+      expect(spawner.processes).toHaveLength(1);
+      // The exit won the shutdown grace: nothing is left scheduled.
+      await clock.runAll();
+      expect(clock.now()).toBe(30_000);
+      await host.dispose();
+    });
+
+    it('kills a timed-out worker that ignores the shutdown request after the grace period', async () => {
+      const { clock, spawner, host, worker, outcome } = createDeadlineHost();
+      await waitUntilArmed(spawner);
+      const child = spawner.latest();
+      const exits: unknown[] = [];
+      child.onExit((exit) => exits.push(exit));
+
+      await clock.advanceTo(30_000);
+      // The shutdown request is sent and its 1 s grace armed at the deadline.
+      await waitFor(() => child.parentMessages.includes(WORKER_SHUTDOWN_SIGNAL));
+      await clock.advanceTo(30_999);
+      expect(worker.state.kind).toBe('starting');
+      expect(exits).toEqual([]);
+      await clock.advanceTo(31_000);
+
+      await expect(outcome).resolves.toBeInstanceOf(TimeoutError);
+      expect(exits).toEqual([{ code: null, signal: 'SIGKILL' }]);
+      await clock.runAll();
+      expect(clock.now()).toBe(31_000);
+      await host.dispose();
+    });
+
+    it('releases the ready deadline as soon as the worker exits before ready', async () => {
+      const { clock, spawner, host, outcome } = createDeadlineHost({ retryExits: false });
+      await waitUntilArmed(spawner);
+
+      spawner.latest().emitExit({ code: 1, signal: null });
+
+      await expect(outcome).resolves.toHaveProperty(
+        'message',
+        'Worker exited before ready (code 1)'
+      );
+      await clock.runAll();
+      expect(clock.now()).toBe(0);
+      await host.dispose();
+    });
   });
 
   it('fails startup when the retry schedule is exhausted', async () => {
@@ -344,6 +533,10 @@ describe('WireWorkerHost and WorkerSlot', () => {
 
 async function startChild(process: { childPort: WorkerParentPort }) {
   await runWireComponentWorker(apiComponent, { port: process.childPort, exit: () => {} });
+}
+
+async function startHangingChild(process: { childPort: WorkerParentPort }) {
+  await runWireComponentWorker(hangingComponent, { port: process.childPort, exit: () => {} });
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {

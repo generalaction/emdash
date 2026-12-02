@@ -2,6 +2,7 @@ import type { Readable, Writable } from 'node:stream';
 import type {
   CancelNotification,
   Client,
+  ClientCapabilities,
   CreateTerminalRequest,
   CloseSessionRequest,
   CloseSessionResponse,
@@ -68,6 +69,15 @@ export interface AcpAgentApi {
 /** The manager supplies this factory; the plugin forwards it into ClientSideConnection. */
 export type AcpClientFactory = (agent: AcpAgentApi) => Client;
 
+/**
+ * Client capabilities a provider may add to the shared `initialize` handshake.
+ * The shared fields (`fs`, `terminal`, `session`) stay runtime-owned.
+ */
+export type AcpExtraClientCapabilities = Omit<
+  ClientCapabilities,
+  'fs' | 'terminal' | 'session' | 'subagents'
+>;
+
 export interface IAcpBehavior {
   /**
    * Pure description of how to spawn the agent adapter process.
@@ -91,6 +101,35 @@ export interface IAcpBehavior {
    * Omit for standard-ACP passthrough — the core reducer handles baseline decoding.
    */
   enrich?: EnrichHook;
+
+  /**
+   * Called when a session is torn down, once with its ACP session id and once with its
+   * conversation id: the scopes `enrich` received for it. Drop any per-scope state.
+   */
+  forgetSession?: (scope: string) => void;
+
+  /**
+   * Extra client capabilities this provider's adapter receives in `initialize`.
+   * They are merged under the shared handshake, so a provider can add a capability
+   * but never change the runtime-owned fields.
+   * Omit to send exactly the shared handshake.
+   */
+  clientCapabilities?: AcpExtraClientCapabilities;
+
+  /**
+   * When the agent starts option `id` at `from`, switch it to `to` (for example from a
+   * permission mode that acts without asking to one that asks) for a brand-new session whose
+   * conversation has not chosen the option. Any other starting value, such as one the user
+   * configured in the agent's own settings, is kept, and so is the mode of a loaded session
+   * without such a choice. A saved choice the agent no longer offers is replaced by `to` in
+   * any session, whatever the agent started in, and `to` is saved as the conversation's
+   * choice. Skipped when the agent does not offer `to`.
+   */
+  newSessionDefaults?: ReadonlyArray<{
+    readonly id: string;
+    readonly from: string | boolean;
+    readonly to: string | boolean;
+  }>;
 
   /** Recognize provider-specific proof that session/load's requested session is missing. */
   isSessionNotFound?(error: unknown, sessionId: string): boolean;

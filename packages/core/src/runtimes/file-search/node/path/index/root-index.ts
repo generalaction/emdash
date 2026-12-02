@@ -1,5 +1,12 @@
 import type { Run, Scope } from '@emdash/shared/concurrency';
-import { throwIfAborted, waitWithSignal, type RetrySchedule } from '@emdash/shared/scheduling';
+import {
+  monotonicClock,
+  throwIfAborted,
+  waitWithSignal,
+  type Clock,
+  type RetrySchedule,
+  type TimerHandle,
+} from '@emdash/shared/scheduling';
 import { cell, peek, type Cell, type Readable } from '@emdash/wire/state';
 import {
   ROOT_RELATIVE_PATH,
@@ -24,6 +31,9 @@ import { WatchSupervisor, type WatchSupervisorHealth } from './watch-supervisor'
 
 const WATCH_DEBOUNCE_MS = 50;
 const SCAN_WRITE_BATCH_SIZE = 500;
+/** A follow-up rebuild waits this multiple of the previous build's own duration, capped. */
+const REBUILD_COOLDOWN_FACTOR = 4;
+const MAX_REBUILD_COOLDOWN_MS = 30 * 60_000;
 
 type RunLimited = <T>(signal: AbortSignal, operation: () => Promise<T>) => Promise<T>;
 
@@ -38,6 +48,7 @@ type RootIndexOptions = Readonly<{
   runWatchStart: RunLimited;
   watchRetrySchedule?: RetrySchedule;
   degradedPollMs?: number;
+  clock?: Clock;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -62,7 +73,11 @@ export class RootIndex {
   };
   private eventQueue: Promise<void> = Promise.resolve();
   private reconcileRun: Run<void> | undefined;
-  private trailingReconcileRequested = false;
+  private readonly clock: Clock;
+  private followUpRequested = false;
+  private followUpTimer: TimerHandle | undefined;
+  private earliestFollowUpAt = 0;
+  private published = false;
   private readonly currentStatus: Cell<RootIndexStatus> = cell(
     { kind: 'building' },
     { equals: sameSteadyStatus }
@@ -73,6 +88,8 @@ export class RootIndex {
   constructor(private readonly options: RootIndexOptions) {
     this.root = hostAbsolutePathFromNative(options.root.rootPath);
     this.scope = options.scope.child(`file-search-root-${options.root.id}`);
+    this.clock = options.clock ?? monotonicClock;
+    this.scope.add(() => this.followUpTimer?.dispose());
     this.supervisor = new WatchSupervisor({
       rootPath: options.root.rootPath,
       watcher: options.watcher,
@@ -83,6 +100,7 @@ export class RootIndex {
       retrySchedule: options.watchRetrySchedule,
       degradedPollMs: options.degradedPollMs,
       onEvents: (events) => this.enqueueEvents(events),
+      clock: this.clock,
       onRefresh: () => this.requestReconcile(),
       onAttached: () => this.closeAttachmentGap(),
       isPermanentFailure: (error) => this.isPermanentWatchFailure(error),
@@ -96,6 +114,10 @@ export class RootIndex {
 
   get statusChanges(): Readable<RootIndexStatus> {
     return this.currentStatus;
+  }
+
+  get exclusions(): FileSearchExclusions {
+    return this.options.exclusions;
   }
 
   get watcherHealth(): WatchSupervisorHealth {
@@ -113,28 +135,24 @@ export class RootIndex {
     }
     if (this.reconcileRun) return this.reconcileRun.value();
 
-    if (peek(this.currentStatus).kind !== 'failed') this.currentStatus.set({ kind: 'building' });
-    const run = this.scope.run('reconcile', (signal) => this.reconcileLoop(signal));
+    // A published generation keeps answering searches while the next one builds.
+    if (!this.published && peek(this.currentStatus).kind !== 'failed') {
+      this.currentStatus.set({ kind: 'building' });
+    }
+    this.followUpRequested = false;
+    this.followUpTimer?.dispose();
+    const run = this.scope.run('reconcile', (signal) => this.reconcileOnce(signal));
     this.reconcileRun = run;
     void run.exit.then(() => {
       if (this.reconcileRun === run) this.reconcileRun = undefined;
-      if (this.trailingReconcileRequested && this.scope.state === 'open') {
-        this.trailingReconcileRequested = false;
-        this.requestReconcile();
-      }
+      if (this.followUpRequested) this.scheduleFollowUp();
     });
     return run.value();
   }
 
-  private async reconcileLoop(signal: AbortSignal): Promise<void> {
-    do {
-      this.trailingReconcileRequested = false;
-      await this.reconcileOnce(signal);
-    } while (this.trailingReconcileRequested && this.scope.state === 'open');
-  }
-
   private async reconcileOnce(signal: AbortSignal): Promise<void> {
     let build: PathIndexBuild | undefined;
+    let scanStartedAt: number | undefined;
     const startedUnattached = !this.attached;
     if (startedUnattached) this.needsGapClose = true;
     try {
@@ -143,7 +161,10 @@ export class RootIndex {
       build = activeBuild;
       this.publicationState = { kind: 'building', patches: [] };
 
-      await this.options.runScan(signal, () => this.populateBuild(activeBuild, signal));
+      await this.options.runScan(signal, () => {
+        scanStartedAt = this.clock.now();
+        return this.populateBuild(activeBuild, signal);
+      });
 
       // Events already queued run before this barrier. Later events run after the synchronous
       // publish below and therefore patch the newly-published generation.
@@ -156,8 +177,9 @@ export class RootIndex {
         this.publicationState.kind === 'building' ? this.publicationState.patches : [];
       activeBuild.publish(finalPatches);
       this.publicationState = { kind: 'published' };
+      this.published = true;
       if (!startedUnattached) this.needsGapClose = false;
-      if (!this.trailingReconcileRequested) this.currentStatus.set({ kind: 'ready' });
+      this.currentStatus.set({ kind: 'ready' });
     } catch (error) {
       if (build) {
         try {
@@ -169,6 +191,13 @@ export class RootIndex {
       this.publicationState = { kind: 'published' };
       this.currentStatus.set({ kind: 'failed', failure: this.classifyFailure(error) });
       throw error;
+    } finally {
+      // The build's own time: queueing behind other scans does not lengthen the cooldown.
+      if (scanStartedAt !== undefined) {
+        const builtMs = this.clock.now() - scanStartedAt;
+        this.earliestFollowUpAt =
+          this.clock.now() + Math.min(builtMs * REBUILD_COOLDOWN_FACTOR, MAX_REBUILD_COOLDOWN_MS);
+      }
     }
   }
 
@@ -228,7 +257,7 @@ export class RootIndex {
       for (const relativePath of paths) {
         patches.push(await this.patchForPath(relativePath, signal));
       }
-      if (patches.length === 0) return;
+      if (patches.length === 0 || this.awaitsFirstGeneration()) return;
 
       if (this.publicationState.kind === 'building') {
         this.publicationState.patches.push(...patches);
@@ -264,12 +293,35 @@ export class RootIndex {
     return { kind: 'replace-subtree', path: relativePath, entries };
   }
 
+  /** Before any build has published, the coming full scan sees what an event reports. */
+  private awaitsFirstGeneration(): boolean {
+    if (this.published || this.publicationState.kind === 'building') return false;
+    const root = this.options.root.rootKey;
+    return this.options.store.searchPaths(root, '', ['file', 'directory'], 1).kind === 'not-ready';
+  }
+
+  /**
+   * Background rebuild requests coalesce into at most one follow-up, which starts no sooner than
+   * the cooldown after the previous build published.
+   */
   private requestReconcile(): void {
     if (this.scope.state !== 'open') return;
-    if (this.reconcileRun) {
-      this.trailingReconcileRequested = true;
-      return;
-    }
+    this.followUpRequested = true;
+    if (!this.reconcileRun) this.scheduleFollowUp();
+  }
+
+  private scheduleFollowUp(): void {
+    if (this.scope.state !== 'open' || this.reconcileRun || this.followUpTimer?.active) return;
+    const delayMs = this.earliestFollowUpAt - this.clock.now();
+    if (delayMs > 0) {
+      this.followUpTimer = this.clock.schedule(delayMs, () => this.startFollowUp(), {
+        unref: true,
+      });
+    } else this.startFollowUp();
+  }
+
+  private startFollowUp(): void {
+    if (!this.followUpRequested || this.scope.state !== 'open' || this.reconcileRun) return;
     void this.reconcile().catch((error: unknown) => {
       if (!this.scope.signal.aborted) {
         this.report('file-search reconciliation failed', error);

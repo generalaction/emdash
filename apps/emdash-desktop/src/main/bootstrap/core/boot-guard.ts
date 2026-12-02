@@ -1,6 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { redactAll } from '@emdash/shared/logger';
 import { app } from 'electron';
+import { writeFileAtomically } from '@main/lib/atomic-file';
 import { log } from '@main/lib/logger';
 import { getAppConfig, type AppConfig } from './config';
 
@@ -13,6 +15,10 @@ type BootState = {
    * cause survives to be shown there.
    */
   lastFailure?: string;
+  /** The most recent counted failure was a start-up timeout. */
+  lastFailureTimedOut?: boolean;
+  /** Recovery's "Try again": the next launch starts normally once. */
+  normalStartRequested?: boolean;
 };
 
 const EMPTY_BOOT_STATE: BootState = { booting: false, failures: 0 };
@@ -21,6 +27,7 @@ const UNFINISHED_BOOT_FAILURE =
   'The previous launch ended before startup finished: it crashed, was force-quit, or was ' +
   'restarted while still starting.';
 let quitCleanupRegistered = false;
+let failureCountedThisLaunch = false;
 
 export function observePreviousBoot(config: AppConfig): BootState {
   if (config.isDev) return EMPTY_BOOT_STATE;
@@ -43,8 +50,24 @@ export function describeCrashLoop(state: BootState): string {
   return `${summary}.\n\nMost recent failure:\n${state.lastFailure}`;
 }
 
+export function isStartupTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError';
+}
+
+/** "Try again" in Recovery: start normally once, keeping the failure count. */
+export function requestNormalStart(): void {
+  writeBootState({ ...readBootState(), booting: false, normalStartRequested: true });
+}
+
+export function takeNormalStartRequest(state: BootState): boolean {
+  if (!state.normalStartRequested) return false;
+  writeBootState({ ...state, normalStartRequested: undefined });
+  return true;
+}
+
 export function writeBootingMarker(config: AppConfig): void {
   if (config.isDev) return;
+  failureCountedThisLaunch = false;
   const state = readBootState();
   writeBootState({ ...state, booting: true });
   registerQuitCleanup();
@@ -68,19 +91,20 @@ export function recordBootFailure(config: AppConfig, error: unknown): void {
   const state = readBootState();
   writeBootState({
     booting: false,
-    failures: state.failures + 1,
-    lastFailure: error instanceof Error ? error.message : String(error),
+    failures: failureCountedThisLaunch ? state.failures : state.failures + 1,
+    // Shown in Recovery, which users screenshot into issues: redact like the log.
+    lastFailure: redactAll(error instanceof Error ? error.message : String(error)),
+    lastFailureTimedOut: isStartupTimeout(error) || undefined,
   });
+  failureCountedThisLaunch = true;
 }
 
-/**
- * Quit-time cleanup: a quit while boot is still in progress is a user abort,
- * not a failure, so the marker is cleared. A recorded failure
- * (`booting: false`, `failures > 0`) must survive the quit so consecutive
- * failures are counted across launches.
- */
+/** A quit or splash Restart while starting is not a failure, and keeps recorded ones. */
 export function clearBootMarkerIfStillBooting(): void {
-  if (readBootState().booting) clearBootFailureMarker();
+  const state = readBootState();
+  if (!state.booting) return;
+  if (state.failures === 0) clearBootFailureMarker();
+  else writeBootState({ ...state, booting: false });
 }
 
 export function clearBootFailureMarker(): void {
@@ -97,6 +121,8 @@ function readBootState(): BootState {
       booting?: unknown;
       failures?: unknown;
       lastFailure?: unknown;
+      lastFailureTimedOut?: unknown;
+      normalStartRequested?: unknown;
     };
     if (typeof parsed.booting !== 'boolean' || typeof parsed.failures !== 'number') {
       return EMPTY_BOOT_STATE;
@@ -108,6 +134,8 @@ function readBootState(): BootState {
         typeof parsed.lastFailure === 'string' && parsed.lastFailure
           ? parsed.lastFailure
           : undefined,
+      lastFailureTimedOut: parsed.lastFailureTimedOut === true || undefined,
+      normalStartRequested: parsed.normalStartRequested === true || undefined,
     };
   } catch (error) {
     if (isMissingFileError(error)) return EMPTY_BOOT_STATE;
@@ -123,44 +151,15 @@ function registerQuitCleanup(): void {
 }
 
 function writeBootState(state: BootState): void {
-  const path = bootStatePath();
-  const temporaryPath = `${path}.${process.pid}.tmp`;
   try {
-    mkdirSync(app.getPath('userData'), { recursive: true });
-    writeFileSync(temporaryPath, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
-    replaceFile(temporaryPath, path);
+    writeFileAtomically(bootStatePath(), JSON.stringify(state));
   } catch (error) {
-    try {
-      rmSync(temporaryPath, { force: true });
-    } catch {
-      // Best effort only.
-    }
     log.warn('Failed to write boot failure marker', { error });
-  }
-}
-
-function replaceFile(temporaryPath: string, path: string): void {
-  try {
-    renameSync(temporaryPath, path);
-  } catch (error) {
-    if (!isReplaceConflict(error)) throw error;
-    // Windows does not consistently allow rename-over-existing. Preserve the
-    // atomic path on other platforms and use the smallest possible gap here.
-    rmSync(path, { force: true });
-    renameSync(temporaryPath, path);
   }
 }
 
 function bootStatePath(): string {
   return join(app.getPath('userData'), BOOT_STATE_FILENAME);
-}
-
-function isReplaceConflict(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    'code' in error &&
-    ['EEXIST', 'EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')
-  );
 }
 
 function isMissingFileError(error: unknown): boolean {

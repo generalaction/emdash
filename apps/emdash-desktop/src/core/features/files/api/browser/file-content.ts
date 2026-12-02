@@ -42,11 +42,24 @@ export async function watchFileContent(
 }
 
 /** Reads an image file's bytes and returns them as a data URL for previews. */
-export async function readImageFile(ref: HostFileRef) {
+export async function readImageFile(ref: HostFileRef, options?: { signal?: AbortSignal }) {
+  const signal = options?.signal;
   const client = await getFilesClient();
-  const result = await client.fs.readBytes({ uri: encodeResourceUri(ref) });
+  const result = await client.fs.readBytes({ uri: encodeResourceUri(ref) }, { signal });
   if (!result.success) return result;
-  const bytes = await result.data.bytes();
+  if (signal?.aborted) {
+    result.data.cancel();
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const onAbort = () => result.data.cancel();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  let bytes: Uint8Array;
+  try {
+    bytes = await result.data.bytes();
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+  if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
   const dataUrl = await blobToDataUrl(new Blob([buffer], { type: result.data.meta.mimeType }));

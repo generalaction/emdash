@@ -15,10 +15,11 @@ import {
 } from '#runtimes/acp/node/connection/source';
 import { SessionCell } from '#runtimes/acp/node/session/cell';
 import type { SessionCellCallbacks } from '#runtimes/acp/node/session/cell-deps';
+import type { IAcpBehavior } from '#services/agent-plugins/api/plugins';
 import type { ConversationHandle } from './conversation-handle';
 import type { ConnectionLeaseState, SessionRecord } from './conversation-types';
 import { registrationsToAcpMcpServers, summarizeAcpMcpServers } from './mcp-servers';
-import { routeOwnerId } from './session-router';
+import { routeOwnerId, type SessionRouter } from './session-router';
 import type { AcpRuntimeDeps, AcpStartInput } from './types';
 
 export type MaterializationStartError = AcpStartError | ConversationNotFoundError;
@@ -32,10 +33,14 @@ export interface SessionMaterializerCallbacks {
   isCurrent(entry: ConversationHandle, epoch: number): boolean;
   onRecordCreated(record: SessionRecord, scope: Scope): void;
   onRecordChanged(record: SessionRecord): void;
+  /** The transcript of subagent `sessionId` of the record's conversation changed. */
+  onSubagentChanged(record: SessionRecord, sessionId: string): void;
   onRecordClosed(record: SessionRecord): void;
   discardRecord(record: SessionRecord): Promise<void>;
-  registerRoute(processOwner: string, acpSessionId: string, conversationId: string): void;
+  /** False when the id is already a subagent's session; the router keeps it with that. */
+  registerRoute(processOwner: string, acpSessionId: string, conversationId: string): boolean;
   beginLoad(processOwner: string, acpSessionId: string, conversationId: string): () => void;
+  childTranscriptRoute?: SessionRouter['childTranscriptRoute'];
 }
 
 export class SessionMaterializer {
@@ -81,7 +86,7 @@ export class SessionMaterializer {
     }
 
     const connection = acquired.value;
-    const mcpServers = await this.resolveSessionMcpServers(input.providerId, connection);
+    const mcpServers = await this.resolveSessionMcpServers(input, connection);
     const mcpServerSummary = summarizeAcpMcpServers(mcpServers);
     const processOwner = routeOwnerId(connection.key, connection.generation);
     let record: SessionRecord | null = null;
@@ -134,7 +139,10 @@ export class SessionMaterializer {
           record.cell.applySessionLoaded({
             configOptions: response.configOptions,
           });
-          await this.applyDesiredConfiguration(record, entry);
+          await this.applyDesiredConfiguration(record, entry, {
+            defaults: binding.behavior.newSessionDefaults,
+            fresh: false,
+          });
           const history = record.cell.history();
           unstarted = wasUntouched && history.committed.length === 0 && !history.active;
           loaded = true;
@@ -158,9 +166,7 @@ export class SessionMaterializer {
             }
             replaceUntouched = true;
           } else {
-            return acpErr.invalidState(
-              'Could not restore this conversation. Its saved session has been preserved. Retry loading it.'
-            );
+            return acpErr.invalidState(restoreFailedMessage(error));
           }
         } finally {
           endLoad();
@@ -202,17 +208,26 @@ export class SessionMaterializer {
         record.cell.applySessionMeta({
           configOptions: response.configOptions,
         });
-        await this.applyDesiredConfiguration(record, entry);
+        await this.applyDesiredConfiguration(record, entry, {
+          defaults: binding.behavior.newSessionDefaults,
+          fresh: true,
+        });
       }
 
       if (!this.callbacks.isCurrent(entry, epoch) || record.disposed) {
         return acpErr.conversationNotFound(entry.conversationId);
       }
-      this.callbacks.registerRoute(
+      const routed = this.callbacks.registerRoute(
         routeOwnerId(connection.key, connection.generation),
         record.cell.acpSessionId,
         input.conversationId
       );
+      if (!routed) {
+        await this.callbacks.discardRecord(record);
+        return acpErr.invalidState(
+          'The agent gave this conversation the session of one of its subagents.'
+        );
+      }
       record.mcpServers = mcpServerSummary;
       record.resumeOutcome = resumeOutcome;
       return { success: true, data: { record, unstarted } };
@@ -266,6 +281,7 @@ export class SessionMaterializer {
     epoch: number,
     scope: Scope
   ): SessionRecord {
+    const processOwner = routeOwnerId(connection.key, connection.generation);
     const recordRef: { current?: SessionRecord } = {};
     const callbacks: SessionCellCallbacks = {
       onSessionStateChanged: () => {
@@ -273,6 +289,9 @@ export class SessionMaterializer {
       },
       onTranscriptChanged: () => {
         if (recordRef.current) this.callbacks.onRecordChanged(recordRef.current);
+      },
+      onSubagentTranscriptChanged: (sessionId) => {
+        if (recordRef.current) this.callbacks.onSubagentChanged(recordRef.current, sessionId);
       },
       onClosed: () => {
         if (recordRef.current) this.callbacks.onRecordClosed(recordRef.current);
@@ -288,6 +307,8 @@ export class SessionMaterializer {
       agent: connection.agent,
       resolveAttachment: this.deps.resolveAttachment,
       logger: this.deps.logger,
+      childTranscriptRoute: (sessionId) =>
+        this.callbacks.childTranscriptRoute?.(processOwner, input.conversationId, sessionId),
       callbacks,
     });
     const record: SessionRecord = {
@@ -312,7 +333,32 @@ export class SessionMaterializer {
     return record;
   }
 
-  async applyDesiredConfiguration(record: SessionRecord, entry: ConversationHandle): Promise<void> {
+  async applyDesiredConfiguration(
+    record: SessionRecord,
+    entry: ConversationHandle,
+    {
+      defaults = [],
+      fresh = false,
+    }: { defaults?: IAcpBehavior['newSessionDefaults']; fresh?: boolean } = {}
+  ): Promise<void> {
+    // The plugin's safe defaults, for a new session whose conversation has not chosen the
+    // option and the agent started at `from`.
+    for (const { id, from, to } of defaults) {
+      const option = record.cell.config.options?.find((o) => o.id === id);
+      if (!option || !acceptsProviderValue(option, to)) continue;
+      const chosen = entry.descriptor.options?.[id];
+      if (chosen !== undefined && !acceptsProviderValue(option, chosen)) {
+        // A saved choice the agent no longer offers becomes the safe value, whatever the agent
+        // started in, and is saved as the conversation's choice, so every later resume starts
+        // the same way. The loop below applies it.
+        entry.updateOption(id, to);
+        continue;
+      }
+      if (!fresh || chosen !== undefined || option.currentValue !== from) continue;
+      const applied = await record.cell.setOption(id, to);
+      if (!applied.success)
+        throw new Error(`Could not apply ${id}: ${JSON.stringify(applied.error)}`);
+    }
     let revision: number;
     do {
       revision = entry.desiredRevision;
@@ -341,9 +387,12 @@ export class SessionMaterializer {
     } while (entry.desiredRevision !== revision);
   }
 
-  private async resolveSessionMcpServers(providerId: string, connection: AcpConnectionEntry) {
+  private async resolveSessionMcpServers(
+    { providerId, env }: AcpStartInput,
+    connection: AcpConnectionEntry
+  ) {
     try {
-      const result = await this.deps.agentHost.readMcpServers(providerId);
+      const result = await this.deps.agentHost.readMcpServers(providerId, env);
       if (!result.success) {
         this.deps.logger.warn('SessionMaterializer: failed to read MCP servers for session', {
           providerId,
@@ -393,6 +442,16 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/**
+ * A failed restore keeps the agent's own explanation (for example which Claude settings file is
+ * invalid), as a failed new session does.
+ */
+function restoreFailedMessage(error: unknown): string {
+  const detail = redactSecrets(toSerializedError(error).message.trim()).slice(0, 2_000);
+  const preserved = 'Could not restore this conversation. Its saved session has been preserved.';
+  return detail ? `${preserved} ${detail} Retry loading it.` : `${preserved} Retry loading it.`;
+}
+
 function providerErrorDetails(error: unknown): { code?: number; providerMessage?: string } {
   if (!error || typeof error !== 'object') return {};
   const code = 'code' in error && typeof error.code === 'number' ? error.code : undefined;
@@ -421,13 +480,15 @@ function isSessionNotFound(
     seen.add(error);
     if (providerCheck?.(error, sessionId)) return true;
     const data = 'data' in error ? error.data : undefined;
+    // ACP "resource not found" names the session as `sessionId` (SDK 2.x adapters) or as
+    // the resource `uri` (older adapters).
     if (
       'code' in error &&
       error.code === -32002 &&
       data &&
       typeof data === 'object' &&
-      'uri' in data &&
-      data.uri === sessionId
+      (('sessionId' in data && data.sessionId === sessionId) ||
+        ('uri' in data && data.uri === sessionId))
     )
       return true;
     error = 'cause' in error ? error.cause : undefined;

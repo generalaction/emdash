@@ -14,7 +14,7 @@ import {
   type LiveJobEndpointDef,
   type LiveSource,
 } from '@emdash/wire/rpc';
-import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
+import { createController, WireError, type CallMeta, type Controller } from '@emdash/wire/rpc';
 import type {
   GitOperationCredentialsLease,
   GitCredentialsService,
@@ -50,7 +50,34 @@ export type CreateSourceControlWireControllerOptions = Readonly<{
    * authenticate as the project's effective account on its host.
    */
   mintOperationCredentials: GitCredentialsService['mintOperationCredentials'];
+  /**
+   * The stored push-remote pin from a plain settings read (no repo facts, no
+   * placement context). When absent, push/publish keep main's behavior.
+   */
+  loadStoredPushRemote?: (projectId: string) => Promise<string | undefined>;
 }>;
+
+export type PushRemoteDecision =
+  | { kind: 'pass' }
+  | { kind: 'force'; remote: string }
+  | { kind: 'refuse'; remote: string };
+
+/**
+ * When a pin is stored, the main process chooses the push remote: a listed pin
+ * is forced; an unlisted pin is refused by name; when the list cannot be read
+ * the pinned name still goes to git, which fails by itself if it is gone. No
+ * pin never reaches any of this.
+ */
+export function decidePushRemote(
+  storedPin: string | undefined,
+  remoteNames: readonly string[] | null
+): PushRemoteDecision {
+  if (!storedPin) return { kind: 'pass' };
+  if (remoteNames === null) return { kind: 'force', remote: storedPin };
+  return remoteNames.includes(storedPin)
+    ? { kind: 'force', remote: storedPin }
+    : { kind: 'refuse', remote: storedPin };
+}
 
 export function createSourceControlWireController(
   options: CreateSourceControlWireControllerOptions
@@ -69,6 +96,19 @@ export function createSourceControlWireController(
         withRepositoryRuntime(options, input, (git, mapped) =>
           git.repository.getDefaultBranch(mapped, callOptions(meta))
         ),
+      deletePrRef: (input, meta) =>
+        withRepositoryRuntime(options, input, async (git, mapped) => {
+          try {
+            return await git.repository.deletePrRef(mapped, callOptions(meta));
+          } catch (error) {
+            // Workspace servers before protocol 13.1 do not serve deletePrRef;
+            // best-effort cleanup treats an older server as a quiet no-op.
+            if (error instanceof WireError && error.code === 'UNKNOWN_PROCEDURE') {
+              return ok();
+            }
+            throw error;
+          }
+        }),
       fetch: job<typeof sourceControlContract.repository.fetch>((input, context) =>
         runRepositoryJob(
           options,
@@ -77,16 +117,6 @@ export function createSourceControlWireController(
           context,
           (git) => git.repository.fetch
         )
-      ),
-      fetchPrForReview: job<typeof sourceControlContract.repository.fetchPrForReview>(
-        (input, context) =>
-          runRepositoryJob(
-            options,
-            gitContract.repository.fetchPrForReview,
-            input,
-            context,
-            (git) => git.repository.fetchPrForReview
-          )
       ),
     },
     checkout: {
@@ -128,7 +158,8 @@ export function createSourceControlWireController(
           gitContract.checkout.push,
           input,
           context,
-          (git) => git.checkout.push
+          (git) => git.checkout.push,
+          'push'
         )
       ),
       publish: job<typeof sourceControlContract.checkout.publish>((input, context) =>
@@ -137,7 +168,8 @@ export function createSourceControlWireController(
           gitContract.checkout.publish,
           input,
           context,
-          (git) => git.checkout.publish
+          (git) => git.checkout.publish,
+          'publish'
         )
       ),
       pull: job<typeof sourceControlContract.checkout.pull>((input, context) =>
@@ -167,15 +199,27 @@ function createRepositoryModelProvider({
         project.git.repository.model.state(project.repository, name).asLiveSource()
       ),
     async runMutation(name, envelope) {
-      return withAttachedProject(projects, envelope.key.projectId, (project) =>
-        forwardModelMutation(
-          project.git.repository.model,
-          sourceControlContract.repository.model,
-          name,
-          envelope,
-          project.repository
-        )
-      ) as ReturnType<LiveModelProvider<typeof contract>['runMutation']>;
+      return withAttachedProject(projects, envelope.key.projectId, async (project) => {
+        try {
+          return await forwardModelMutation(
+            project.git.repository.model,
+            sourceControlContract.repository.model,
+            name,
+            envelope,
+            project.repository
+          );
+        } catch (error) {
+          // Workspace servers before protocol 12.3 do not serve removeRemote.
+          if (error instanceof WireError && error.code === 'UNKNOWN_PROCEDURE') {
+            return err({
+              type: 'git_error' as const,
+              message:
+                'The Emdash workspace server on this machine is too old for this Git action. Update it.',
+            });
+          }
+          throw error;
+        }
+      }) as ReturnType<LiveModelProvider<typeof contract>['runMutation']>;
     },
   };
 }
@@ -336,6 +380,48 @@ async function runRepositoryJob<
   );
 }
 
+/**
+ * The push destination decision for checkout.push/publish, made here rather
+ * than in the renderer. Reads the stored pin first (a plain settings read):
+ * no pin costs nothing beyond that. With a pin, reads the live remote list
+ * when the project is attached; when it cannot be read (or the project is
+ * not attached), the pinned name still goes to git, which fails by itself
+ * if it is gone.
+ */
+export async function pinnedPushRemotePatch<Rest extends object>(
+  options: Pick<CreateSourceControlWireControllerOptions, 'projects' | 'loadStoredPushRemote'>,
+  projectId: string,
+  guard: 'push' | 'publish',
+  rest: Rest
+): Promise<Result<Rest, { type: 'no_remote'; message: string }>> {
+  if (!options.loadStoredPushRemote) return ok(rest);
+  const pin = await options.loadStoredPushRemote(projectId).catch(() => undefined);
+  if (!pin) return ok(rest);
+  const attached = options.projects.requireAttached(projectId);
+  const remoteNames = attached.success
+    ? await attached.data.gitRepository.listRemoteNames().catch(() => null)
+    : null;
+  const decision = decidePushRemote(pin, remoteNames);
+  if (decision.kind === 'refuse') {
+    return err({
+      type: 'no_remote',
+      message: `Pinned push remote "${decision.remote}" no longer exists.`,
+    });
+  }
+  if (decision.kind === 'pass') return ok(rest);
+  return ok(
+    guard === 'publish'
+      ? { ...rest, remote: decision.remote }
+      : {
+          ...rest,
+          options: {
+            ...((rest as { options?: object }).options ?? {}),
+            remote: decision.remote,
+          },
+        }
+  );
+}
+
 async function runCheckoutJob<
   Def extends LiveJobEndpointDef,
   Input extends { workspaceId: string; credentialAccount?: ProviderAccountRef },
@@ -344,25 +430,39 @@ async function runCheckoutJob<
   definition: Def,
   input: Input,
   context: LiveJobContext<JobProgress<Def>>,
-  handle: (git: HostRuntimesClient['git']) => LiveJobClientHandle<Def>
+  handle: (git: HostRuntimesClient['git']) => LiveJobClientHandle<Def>,
+  guard?: 'push' | 'publish'
 ): Promise<Result<JobResult<Def>, JobError<Def> | RuntimeResolveError>> {
   const { workspaceId, credentialAccount, ...rest } = input;
   return withIdentityRuntime(
     options.runtimes,
     options.workspaceIdentity.resolve(workspaceId),
-    (client, identity) =>
-      withOperationCredentials(options, identity, credentialAccount, (credentials) =>
+    async (client, identity) => {
+      let jobInput = rest;
+      if (guard !== undefined) {
+        const patched = await pinnedPushRemotePatch(options, identity.projectId, guard, rest);
+        if (!patched.success) return err(patched.error as JobError<Def>);
+        jobInput = patched.data;
+        if (context.signal.aborted) {
+          return err({
+            type: 'git_error',
+            message: 'Push cancelled before it started.',
+          } as JobError<Def>);
+        }
+      }
+      return withOperationCredentials(options, identity, credentialAccount, (credentials) =>
         runUpstreamJob(
           definition,
           handle(client.git),
           {
-            ...rest,
+            ...jobInput,
             checkout: hostPathFromNative(identity.path),
             credentials,
           } as JobInput<Def>,
           context
         )
-      )
+      );
+    }
   );
 }
 

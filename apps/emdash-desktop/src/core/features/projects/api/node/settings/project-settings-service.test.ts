@@ -1,3 +1,4 @@
+import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectSettingsService } from './project-settings-service';
@@ -28,6 +29,15 @@ vi.mock('../../../node/settings/sharing/project-settings-target-resolver', () =>
     targets.map(({ files: _files, ...target }: { files: unknown }) => target)
   ),
   resolveProjectSettingsTarget: sharingMocks.resolveTarget,
+}));
+
+const registryMocks = vi.hoisted(() => ({
+  getLive: vi.fn((): { kind: string } | undefined => ({ kind: 'repository' })),
+}));
+
+vi.mock('@core/features/workspaces/api/node/registry', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  createWorkspaceRegistry: () => ({ getLive: registryMocks.getLive }),
 }));
 
 vi.mock('../../../node/settings/sharing/share-project-settings-to-config', () => ({
@@ -82,9 +92,11 @@ function fixture() {
   const projectConfigState = vi.fn(() => ({
     asLiveSource: () => configSource,
   }));
+  const isRegistryBackfilled = vi.fn(async () => true);
   const project = {
     projectId: 'project-1',
     repoPath: '/repo',
+    host: LOCAL_HOST_REF,
     project: {
       type: 'local' as const,
       id: 'project-1',
@@ -139,6 +151,7 @@ function fixture() {
     db: {} as never,
     projects: { requireAttached: () => ok(project as never) },
     workspaceIdentity: {} as never,
+    isRegistryBackfilled,
     loadProject: async () => project.project,
     durableSettings: {
       read: readDurable,
@@ -147,6 +160,8 @@ function fixture() {
   });
   return {
     service,
+    project,
+    isRegistryBackfilled,
     patch,
     hostPatch,
     readDurable,
@@ -161,6 +176,7 @@ function fixture() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  registryMocks.getLive.mockReturnValue({ kind: 'repository' });
   sharingMocks.write.mockResolvedValue({ success: true, data: ['scripts.setup'] });
 });
 
@@ -252,20 +268,72 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
     });
   });
 
-  it('does not recreate an unknown Host identity while assembling settings', async () => {
-    const { service, getProjectConfig, createWorkspace } = fixture();
+  it('reports a lost record without recreating the unknown Host identity', async () => {
+    const { service, getProjectConfig, createWorkspace, isRegistryBackfilled } = fixture();
     getProjectConfig.mockResolvedValue(
       err({ type: 'workspace-not-found', workspaceId: 'repo-1' }) as never
     );
 
     const result = await service.getProjectSettingsPage('project-1');
 
-    expect(result).toEqual({ success: false, error: { type: 'error' } });
+    expect(result).toEqual({
+      success: false,
+      error: { type: 'workspace-not-found', workspaceId: 'repo-1' },
+    });
+    expect(isRegistryBackfilled).toHaveBeenCalledWith(LOCAL_HOST_REF);
     expect(createWorkspace).not.toHaveBeenCalled();
     expect(getProjectConfig).toHaveBeenCalledOnce();
   });
 
-  it('returns unresolved registry failures from page, share, and migration operations', async () => {
+  it('keeps the generic error while the Host registry cutover has not completed', async () => {
+    const { service, getProjectConfig, isRegistryBackfilled } = fixture();
+    getProjectConfig.mockResolvedValue(
+      err({ type: 'workspace-not-found', workspaceId: 'repo-1' }) as never
+    );
+    isRegistryBackfilled.mockResolvedValue(false);
+
+    await expect(service.getProjectSettingsPage('project-1')).resolves.toEqual({
+      success: false,
+      error: { type: 'error' },
+    });
+  });
+
+  it('keeps the generic error for a worktree record, whose repository record may be the one missing', async () => {
+    const { service, getProjectConfig, isRegistryBackfilled } = fixture();
+    getProjectConfig.mockResolvedValue(
+      err({ type: 'workspace-not-found', workspaceId: 'repo-1' }) as never
+    );
+    registryMocks.getLive.mockReturnValue({ kind: 'worktree' });
+
+    await expect(service.getProjectSettingsPage('project-1')).resolves.toEqual({
+      success: false,
+      error: { type: 'error' },
+    });
+    expect(isRegistryBackfilled).not.toHaveBeenCalled();
+  });
+
+  it('keeps the generic error for a project without a repository workspace id', async () => {
+    const { service, project, getProjectConfig } = fixture();
+    project.project.repositoryWorkspaceId = null as never;
+
+    await expect(service.getProjectSettingsPage('project-1')).resolves.toEqual({
+      success: false,
+      error: { type: 'error' },
+    });
+    expect(getProjectConfig).not.toHaveBeenCalled();
+  });
+
+  it('keeps the generic error for other registry failures', async () => {
+    const { service, getProjectConfig } = fixture();
+    getProjectConfig.mockResolvedValue(err({ type: 'unexpected' }) as never);
+
+    await expect(service.getProjectSettingsPage('project-1')).resolves.toEqual({
+      success: false,
+      error: { type: 'error' },
+    });
+  });
+
+  it('reports a lost record from page, share, and migration operations', async () => {
     const operations = [
       (service: ProjectSettingsService) => service.getProjectSettingsPage('project-1'),
       (service: ProjectSettingsService) =>
@@ -288,7 +356,7 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
 
       await expect(operation(service)).resolves.toEqual({
         success: false,
-        error: { type: 'error' },
+        error: { type: 'workspace-not-found', workspaceId: 'repo-1' },
       });
     }
   });

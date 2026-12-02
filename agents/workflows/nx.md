@@ -34,6 +34,15 @@ before running this target." A bare `nx build @emdash/emdash-desktop` therefore
 builds shared, core, plugins, and ui first, in dependency order, with parallelism
 where the graph allows.
 
+The `production` named input includes a project's `default` inputs while excluding
+its test files and snapshot directories. `build` uses `["production", "^production"]`,
+so a source or production-config change in an upstream package invalidates the
+dependent task. `typecheck` and `test` keep their
+own `default` inputs because they check their project's test files, then add
+`"^production"` so edits to a dependency's tests do not invalidate unrelated
+downstream checks while dependency production changes still do. Type-aware `lint`
+uses the same `default` plus `"^production"` inputs. `format:check` remains local.
+
 ## Common Commands
 
 All of these run from the repo root.
@@ -120,10 +129,15 @@ Targets not listed in `targetDefaults` (e.g. `package`, `rebuild`, `db:reset`,
 
 ## Local Caching
 
-Nx hashes each task's inputs — source files, config files, `pnpm-lock.yaml`, and
-`sharedGlobals` (`.oxlintrc.json`, `.oxfmtrc.json`) — and caches the output
-artifacts and terminal output in `.nx/cache/`. A cache hit replays the output
-instantly without re-running the task.
+Nx hashes each task's source and config inputs, along with the shared lockfile
+and scripts. Lint targets also hash the root Oxlint config and custom rules.
+The format checks and theme build hash the root Oxfmt config. Build, typecheck,
+test, and lint also hash the production inputs of every upstream dependency.
+Typecheck and test retain their own default inputs so project-local tests remain
+covered. By default Nx stores task artifacts and terminal output in the per-user
+`~/.nx/<workspace-id>/cache` directory. Worktrees and clones with the same Nx
+workspace identity share those entries, so a cache entry created in one worktree
+can be restored in another. `nx reset` clears this cache and workspace metadata.
 
 Cached output directories per project:
 - `packages/*/dist/` — tsdown output
@@ -139,10 +153,15 @@ Cached output directories per project:
 **Bust the cache when needed:**
 
 ```bash
-nx reset              # clears .nx/cache and .nx/workspace-data
+nx reset              # clears the per-user cache and workspace metadata
 ```
 
-The `.nx/` directory is gitignored and local to each machine.
+The `.nx/` directory is gitignored and holds workspace-local metadata.
+
+The desktop build also hashes the six `VITE_*` environment variables it embeds
+and includes the gitignored `apps/emdash-desktop/` env files loaded by
+`electron-vite build` (`.env`, `.env.local`, `.env.production`, and
+`.env.production.local`) when present.
 
 ## CI Integration
 

@@ -75,7 +75,7 @@ export async function executeDeleteWorktree(
 
   if (branch) {
     try {
-      await exec.exec(['branch', '-D', branch]);
+      await exec.exec(['branch', '-D', '--', branch]);
     } catch (error) {
       // A branch that is already gone satisfies the request. Git says so on stderr; the
       // error's message is redacted and truncated for sharing.

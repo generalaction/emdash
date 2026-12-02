@@ -17,6 +17,7 @@ import { useProjectGitContext } from '@core/features/tasks/api/browser/create-ta
 import { useTaskName } from '@core/features/tasks/api/browser/create-task-modal/use-task-name';
 import {
   MISSING_BRANCH_REASON,
+  MISSING_PUSH_REMOTE_REASON,
   useWorkspaceConfig,
   type WorkspaceConfigInitial,
 } from '@core/features/tasks/api/browser/create-task-modal/use-workspace-config';
@@ -193,9 +194,15 @@ export function useAutomationFormState(
     providerSupportsAutomationPrompt &&
     !!effectiveProjectId &&
     workspaceConfig.isValid;
-  // The base branch is the one required input the form fills in by itself, out
-  // of sight in Workspace Settings, so it is the blocker worth explaining.
-  const saveBlockedReason = workspaceConfig.missingBranch ? MISSING_BRANCH_REASON : undefined;
+  // The base branch and the push remote are decided out of sight in Workspace
+  // Settings, so they are the blockers worth explaining.
+  const saveBlockedReason = workspaceConfig.missingBranch
+    ? MISSING_BRANCH_REASON
+    : workspaceConfig.missingPushRemote
+      ? workspaceConfig.stalePushRemote
+        ? `Pinned push remote "${workspaceConfig.stalePushRemote}" no longer exists.`
+        : MISSING_PUSH_REMOTE_REASON
+      : undefined;
 
   function buildTaskConfig(targetProjectId: string): StoredAutomationTaskConfig | null {
     const effectiveRepoWsId =

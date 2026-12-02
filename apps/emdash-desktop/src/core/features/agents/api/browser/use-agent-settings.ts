@@ -13,6 +13,13 @@ export function useAgentSettings(id: string, host: HostRef) {
   const queryClient = useQueryClient();
   const queryKey = agentSettingsQueryKey(id, host);
 
+  // Hooks status and the agent's MCP list depend on the provider env in these settings.
+  const invalidate = () => {
+    for (const key of [queryKey, ['agents', 'hooks-status'], ['mcp', 'agent']]) {
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
+  };
+
   const query = useQuery<AgentSettings | null, RuntimeResolveError>({
     queryKey,
     queryFn: async () => unwrapAgentsResult((await getAgentsClient()).getSettings({ host, id })),
@@ -22,9 +29,7 @@ export function useAgentSettings(id: string, host: HostRef) {
   const updateMutation = useMutation<void, RuntimeResolveError, Partial<ProviderCustomConfig>>({
     mutationFn: async (config) =>
       unwrapAgentsResult((await getAgentsClient()).updateSettings({ host, id, config })),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey });
-    },
+    onSuccess: invalidate,
   });
 
   const resetMutation = useMutation<void, RuntimeResolveError, void>({
@@ -35,9 +40,7 @@ export function useAgentSettings(id: string, host: HostRef) {
         await unwrapAgentsResult(client.updateSettings({ host, id, config: defaults }));
       }
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey });
-    },
+    onSuccess: invalidate,
   });
 
   const { data } = query;

@@ -26,6 +26,7 @@ import type {
 import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import { formatConversationTitleForDisplay } from '@core/features/conversations/api/browser/conversation-title-utils';
 import { getAcpChatResourceManager } from '@core/features/conversations/browser/acp/acp-chat-resource-manager';
+import { closeSubagentTabsIn } from '@core/features/conversations/browser/acp/acp-subagent-tabs';
 import { ConversationAgentIcon } from '@core/features/conversations/browser/conversation-agent-icon';
 import { ConversationSelectionControl } from '@core/features/conversations/browser/conversation-selection-control';
 import { deleteConversationBatch } from '@core/features/conversations/browser/delete-conversation-batch';
@@ -442,6 +443,7 @@ const SidebarConversationsListContent = observer(function SidebarConversationsLi
           if (entry) group.pane.closeTab(entry.tabId);
         }
       }
+      closeSubagentTabsIn(paneLayout, conversationId);
     },
     [paneLayout]
   );

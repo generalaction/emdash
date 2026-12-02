@@ -123,6 +123,8 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
     push,
     publish,
     isPublishing,
+    remotesKnown,
+    remotesLoading,
     isFetching,
     isPulling,
     isPushing,
@@ -260,7 +262,9 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                         <Button
                           className="w-full"
                           variant="secondary"
-                          disabled={isPublishing || gitCheckout.headKind !== 'branch'}
+                          disabled={
+                            isPublishing || gitCheckout.headKind !== 'branch' || !remotesKnown
+                          }
                           size="xs"
                           onClick={() => publish()}
                         >
@@ -273,11 +277,20 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                           ? 'Publishing...'
                           : gitCheckout.headKind === 'unborn'
                             ? 'Create an initial commit first'
-                            : 'Publish branch'}
+                            : !remotesKnown
+                              ? remotesLoading
+                                ? 'Checking remotes…'
+                                : 'Could not load remotes'
+                              : 'Publish branch'}
                       </Tooltip.Content>
                     </Tooltip.Root>
                   )}
                 </div>
+                {!isPublished && gitCheckout.headKind === 'branch' && !remotesKnown ? (
+                  <p role="status" className="text-xs text-foreground-muted">
+                    {remotesLoading ? 'Checking remotes…' : 'Could not load remotes'}
+                  </p>
+                ) : null}
               </div>
               <IssueSelector
                 value={taskPayload.linkedIssue ?? null}

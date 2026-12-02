@@ -78,6 +78,9 @@ export function applyValidation<Defs extends ContractDefinitions>(
       const parsedKey = keySchema.parse(rawKey);
       return controller.acquireLive(encodeTopic(refId, parsedKey));
     },
+    liveTopicKind(topic: string) {
+      return controller.liveTopicKind?.(topic);
+    },
     async dispose() {
       await controller.dispose?.();
     },

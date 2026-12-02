@@ -5,8 +5,8 @@
 
 import pinoLib from 'pino';
 import { resolveLogLevel } from '../level';
-import { prepareFields } from '../prepare';
 import { DEFAULT_REDACT_PATHS } from '../redact';
+import { FIELDS_WITHHELD, redactFields } from '../redact-fields';
 import type { LogFields, LogLevel, Logger } from '../types';
 
 export interface PinoLoggerOptions {
@@ -25,6 +25,14 @@ export interface PinoLoggerOptions {
   extraRedactPaths?: string[];
 }
 
+function prepareBindings(bindings: LogFields): LogFields {
+  try {
+    return redactFields(bindings) as LogFields;
+  } catch {
+    return { redaction: FIELDS_WITHHELD };
+  }
+}
+
 export function createPinoLogger(opts: PinoLoggerOptions = {}): Logger {
   const level = resolveLogLevel({ envLevel: opts.envLevel, debugFlag: opts.debugFlag });
 
@@ -32,7 +40,7 @@ export function createPinoLogger(opts: PinoLoggerOptions = {}): Logger {
 
   const pinoOpts: pinoLib.LoggerOptions = {
     level,
-    base: opts.bindings ?? {},
+    base: opts.bindings ? prepareBindings(opts.bindings) : {},
     timestamp: pinoLib.stdTimeFunctions.isoTime,
     redact: {
       paths: redactPaths,
@@ -49,24 +57,45 @@ export function createPinoLogger(opts: PinoLoggerOptions = {}): Logger {
 }
 
 function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
-  function emit(fn: pinoLib.LogFn, message: string, fields?: LogFields): void {
-    const prepared = fields ? (prepareFields(fields) as object) : undefined;
-    if (prepared) {
-      fn.call(pino, prepared, message);
-    } else {
-      fn.call(pino, message);
+  function emit(target: LogLevel, message: string, fields?: LogFields): void {
+    if (!pino.isLevelEnabled(target)) return;
+    const fn = pino[target];
+    let prepared: LogFields | undefined;
+    try {
+      message = redactFields(message) as string;
+      prepared = fields ? (redactFields(fields) as LogFields) : undefined;
+    } catch {
+      // The message is kept (the destination still scans it) so the call site can be found.
+      prepared = { redaction: FIELDS_WITHHELD };
+    }
+    try {
+      if (prepared) fn.call(pino, prepared, message);
+      else fn.call(pino, message);
+    } catch (error) {
+      // A value pino cannot serialize must not make the log call throw. If the withheld line
+      // fails too, the destination itself is broken: rethrow, as main did.
+      try {
+        fn.call(pino, { redaction: FIELDS_WITHHELD }, message);
+      } catch {
+        throw error;
+      }
     }
   }
 
   return {
     level,
-    debug: (message, fields) => emit(pino.debug.bind(pino), message, fields),
-    info: (message, fields) => emit(pino.info.bind(pino), message, fields),
-    warn: (message, fields) => emit(pino.warn.bind(pino), message, fields),
-    error: (message, fields) => emit(pino.error.bind(pino), message, fields),
+    debug: (message, fields) => emit('debug', message, fields),
+    info: (message, fields) => emit('info', message, fields),
+    warn: (message, fields) => emit('warn', message, fields),
+    error: (message, fields) => emit('error', message, fields),
     child: (bindings) => {
-      const prepared = prepareFields(bindings) as object;
-      return wrapPino(pino.child(prepared), level);
+      let child: pinoLib.Logger;
+      try {
+        child = pino.child(prepareBindings(bindings));
+      } catch {
+        child = pino.child({ redaction: FIELDS_WITHHELD });
+      }
+      return wrapPino(child, level);
     },
   };
 }

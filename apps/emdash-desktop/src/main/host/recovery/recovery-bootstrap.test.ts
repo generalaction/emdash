@@ -4,6 +4,7 @@ import recoveryHtmlTemplate from './recovery.html?raw';
 
 const base: RecoveryState = {
   errorMessage: 'Test error',
+  timedOut: false,
   version: '1.2.3',
   updaterActive: false,
   updateStatus: 'idle',
@@ -51,7 +52,7 @@ describe('injectBootstrap', () => {
     };
     const result = injectBootstrap(`var state = ${SENTINEL};`, state);
     expect(result).not.toContain('</script><script>');
-    expect(result).toContain('<\\/script>');
+    expect(result).toContain('\\u003c/script>\\u003cscript>');
   });
 
   it('preserves surrounding HTML unchanged', () => {

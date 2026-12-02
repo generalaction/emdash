@@ -66,6 +66,14 @@ export type WorkspaceRegistryOptions = {
   now?: () => string;
 };
 
+export type WorkspaceWriteOptions = Readonly<{
+  /**
+   * Caller has already validated path identity collisions on the target Host (and
+   * normalized display path stability), so the per-row Host scan can be skipped.
+   */
+  pathChecked?: boolean;
+}>;
+
 export class WorkspaceRegistry {
   private readonly now: () => string;
 
@@ -102,11 +110,17 @@ export class WorkspaceRegistry {
       .map((group) => group.sort(compareWorkspaceRows));
   }
 
+  /**
+   * The oldest live row on the Host whose path has this identity. `excludingId` skips
+   * one row, so a caller checking its own row also sees a pre-existing collision
+   * partner even when its own row is the oldest.
+   */
   findLiveByPath(
     location: NonNullable<WorkspaceRow['location']>,
     sshConnectionId: string | null,
     path: string,
-    tx?: DrizzleTx
+    tx?: DrizzleTx,
+    excludingId?: string
   ): WorkspaceRow | undefined {
     const hostIdentity =
       sshConnectionId === null
@@ -118,7 +132,10 @@ export class WorkspaceRegistry {
       .from(workspaces)
       .where(and(eq(workspaces.location, location), hostIdentity, liveWorkspaces()))
       .all()
-      .filter((row) => row.path !== null && workspacePathIdentityKey(row.path) === key)
+      .filter(
+        (row) =>
+          row.id !== excludingId && row.path !== null && workspacePathIdentityKey(row.path) === key
+      )
       .sort(compareWorkspaceRows)[0];
   }
 
@@ -256,19 +273,48 @@ export class WorkspaceRegistry {
     return this.insert(values, tx);
   }
 
-  adopt(values: WorkspaceInsert, tx?: DrizzleTx): WorkspaceRow {
-    return this.insert({ ...values, config: null }, tx);
+  adopt(values: WorkspaceInsert, tx?: DrizzleTx, options?: WorkspaceWriteOptions): WorkspaceRow {
+    return this.insert({ ...values, config: null }, tx, options);
   }
 
-  refresh(id: string, observation: WorkspaceObservation, tx?: DrizzleTx): number {
+  refresh(
+    id: string,
+    observation: WorkspaceObservation,
+    tx?: DrizzleTx,
+    options?: WorkspaceWriteOptions
+  ): number {
     const { path, ...observed } = observation;
+    if (observed.location === 'local') observed.sshConnectionId = null;
     let persistedPath = path;
-    if (path !== undefined && path !== null) {
+    const hostChanging = observed.location !== undefined || observed.sshConnectionId !== undefined;
+    if (!options?.pathChecked && ((path !== undefined && path !== null) || hostChanging)) {
       const current = this.getLive(id, tx);
-      if (current?.location) {
-        const owner = this.findLiveByPath(current.location, current.sshConnectionId, path, tx);
-        if (owner && owner.id !== id) throw workspacePathCollision(path, id, owner.id);
-        if (current.path !== null) persistedPath = stableWorkspacePathDisplay(current.path, path);
+      if (current) {
+        const nextPath =
+          path !== undefined
+            ? path !== null && current.path !== null
+              ? stableWorkspacePathDisplay(current.path, path)
+              : path
+            : current.path;
+        if (path !== undefined) persistedPath = nextPath;
+        const location = observed.location !== undefined ? observed.location : current.location;
+        const sshConnectionId =
+          observed.sshConnectionId !== undefined
+            ? observed.sshConnectionId
+            : current.sshConnectionId;
+        // A refresh that writes the stored path string back on the same Host cannot
+        // create or widen a collision, so only that case skips the per-Host scan
+        // (ADR 0005 snapshots refresh every row; scanning each one was quadratic).
+        // Any other write is checked against the target Host, including a new
+        // spelling of the same identity: unique indexes compare exact strings.
+        const unchanged =
+          nextPath === current.path &&
+          location === current.location &&
+          sshConnectionId === current.sshConnectionId;
+        if (location && nextPath !== null && !unchanged) {
+          const owner = this.findLiveByPath(location, sshConnectionId, nextPath, tx, id);
+          if (owner) throw workspacePathCollision(nextPath, id, owner.id);
+        }
       }
     }
     return this.source(tx)
@@ -396,9 +442,13 @@ export class WorkspaceRegistry {
     return this.source(tx).select().from(workspaces).where(eq(workspaces.id, id)).limit(1).get();
   }
 
-  private insert(values: WorkspaceInsert, tx?: DrizzleTx): WorkspaceRow {
+  private insert(
+    values: WorkspaceInsert,
+    tx?: DrizzleTx,
+    options?: WorkspaceWriteOptions
+  ): WorkspaceRow {
     const now = this.now();
-    if (values.path && values.location) {
+    if (!options?.pathChecked && values.path && values.location) {
       const owner = this.findLiveByPath(
         values.location,
         values.sshConnectionId ?? null,

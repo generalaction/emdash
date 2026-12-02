@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { listGitWorktrees, shortBranchName, type GitWorktreeListEntry } from '#primitives/git/api';
 import type { BoundExec } from '#services/exec/api';
 import type { WorkspaceGitObservations } from '../../api/schemas';
 import type { RegistryGitContext } from '../git-context';
@@ -69,50 +70,31 @@ export async function listRepositoryWorktrees(
   repoPath: string
 ): Promise<WorktreeListing[]> {
   const exec = git.exec(repoPath);
-  const [listResult, commonDirResult] = await Promise.all([
-    exec.exec(['worktree', 'list', '--porcelain'], { timeoutMs: EXEC_TIMEOUT_MS }),
+  const [listed, commonDirResult] = await Promise.all([
+    listGitWorktrees(exec, { timeoutMs: EXEC_TIMEOUT_MS }),
     exec.exec(['rev-parse', '--git-common-dir'], { timeoutMs: EXEC_TIMEOUT_MS }),
   ]);
   const commonDir = resolveGitPath(repoPath, commonDirResult.stdout.trim());
   const adminNames = await readAdminNames(commonDir);
 
-  return parseWorktreeList(listResult.stdout).map((entry, index) => ({
-    ...entry,
+  return listed.map((entry, index) => ({
+    ...toWorktreeListEntry(entry),
     isMain: index === 0,
     adminName: adminNames.get(entry.path),
   }));
 }
 
-/** One `git worktree list --porcelain` record; branch is the short name. */
+/** One worktree listing record; branch is the short name. */
 export type WorktreeListEntry = Pick<WorktreeListing, 'path' | 'branch' | 'locked' | 'prunable'>;
 
-/** Parses `git worktree list --porcelain` output; the main worktree comes first. */
-export function parseWorktreeList(stdout: string): WorktreeListEntry[] {
-  const entries: WorktreeListEntry[] = [];
-  let current: Partial<WorktreeListEntry> = {};
-  const flush = () => {
-    if (!current.path) return;
-    entries.push({
-      path: current.path,
-      branch: current.branch ?? null,
-      locked: current.locked ?? false,
-      prunable: current.prunable ?? false,
-    });
-    current = {};
+/** Narrows one shared parser record to the registry's listing shape. */
+export function toWorktreeListEntry(entry: GitWorktreeListEntry): WorktreeListEntry {
+  return {
+    path: entry.path,
+    branch: entry.branch === null ? null : shortBranchName(entry.branch),
+    locked: entry.locked,
+    prunable: entry.prunable,
   };
-  for (const line of stdout.split('\n')) {
-    if (line === '') {
-      flush();
-      continue;
-    }
-    if (line.startsWith('worktree ')) current.path = line.slice('worktree '.length);
-    else if (line.startsWith('branch ')) {
-      current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '');
-    } else if (line === 'locked' || line.startsWith('locked ')) current.locked = true;
-    else if (line === 'prunable' || line.startsWith('prunable ')) current.prunable = true;
-  }
-  flush();
-  return entries;
 }
 
 /**
@@ -299,10 +281,15 @@ async function resolveRemoteUrl(
 }
 
 async function readStatus(exec: BoundExec): Promise<{ dirty: boolean; untracked: string[] }> {
-  const result = await exec.exec(['status', '--porcelain=v1', '--untracked-files=all', '-z'], {
-    timeoutMs: EXEC_TIMEOUT_MS,
-    maxBuffer: STATUS_MAX_BUFFER,
-  });
+  // --no-optional-locks: reading status must not rewrite `.git/index` (a second status
+  // update for the Git runtime's index watcher after every worktree change).
+  const result = await exec.exec(
+    ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '-z'],
+    {
+      timeoutMs: EXEC_TIMEOUT_MS,
+      maxBuffer: STATUS_MAX_BUFFER,
+    }
+  );
   const entries = result.stdout.split('\0').filter((entry) => entry.length > 0);
   const untracked: string[] = [];
   for (const entry of entries) {
@@ -316,7 +303,10 @@ async function readTrackedDiffStats(
 ): Promise<{ added: number; deleted: number } | null> {
   let stdout: string;
   try {
-    ({ stdout } = await exec.exec(['diff', '--numstat', 'HEAD', '--'], {
+    // Plumbing `diff-index` never refreshes or writes `.git/index`; porcelain `git diff`
+    // does, even with --no-optional-locks, and the write wakes every index watcher. `-M`
+    // keeps porcelain's rename detection, so a rename does not count as delete plus add.
+    ({ stdout } = await exec.exec(['diff-index', '-M', '--numstat', 'HEAD', '--'], {
       timeoutMs: EXEC_TIMEOUT_MS,
       maxBuffer: STATUS_MAX_BUFFER,
     }));

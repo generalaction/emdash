@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { err, ok, type Result } from '@emdash/shared';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
+import { stripBelTerminatedOsc } from '@emdash/shared/util';
 import { LiveLogSource } from '@emdash/wire/live';
 import type { LeasedLiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, family, peek, type Cell } from '@emdash/wire/state';
@@ -13,6 +14,7 @@ import {
 import {
   buildTerminalEnv,
   logLocalPtySpawnWarnings,
+  PtyCreateCancelledError,
   PtyRegistry,
   resolveLocalPtySpawn,
   type PtySpawner,
@@ -122,6 +124,22 @@ export class ScriptsRuntime {
 
   async start(input: StartScriptRunInput): Promise<Result<ScriptRunState, StartScriptRunError>> {
     const runKey = runKeyFor(input, this.pathProfile);
+    const runId = crypto.randomUUID();
+    const shutdownMessage = 'Scripts runtime shut down';
+    const cancelled = (message: string): Result<ScriptRunState, StartScriptRunError> => {
+      const now = this.now();
+      return ok({
+        runId,
+        script: input.script,
+        provenance: input.provenance,
+        status: 'cancelled',
+        startedAt: now,
+        finishedAt: now,
+        outputTail: '',
+        message,
+      });
+    };
+    if (this.disposed) return cancelled(shutdownMessage);
     if (this.active.has(runKey)) {
       return err({
         type: 'run-in-flight',
@@ -132,7 +150,6 @@ export class ScriptsRuntime {
     const log = this.logFor(input);
     log.reseed();
 
-    const runId = crypto.randomUUID();
     let outputTail = '';
     let resolveSettled: (state: ScriptRunState) => void;
     const settled = new Promise<ScriptRunState>((resolve) => {
@@ -149,6 +166,7 @@ export class ScriptsRuntime {
         platform: this.platform,
         env: baseEnv,
       });
+      if (this.disposed) return cancelled(shutdownMessage);
       const env = buildTerminalEnv({
         baseEnv,
         overrides: {
@@ -215,11 +233,18 @@ export class ScriptsRuntime {
         }
       );
     } catch (error) {
+      if (error instanceof PtyCreateCancelledError && error.reason === 'replaced') {
+        return cancelled('Replaced by a newer run');
+      }
+      if (this.disposed || error instanceof PtyCreateCancelledError) {
+        return cancelled(shutdownMessage);
+      }
       return err({
         type: 'spawn-failed',
         message: error instanceof Error ? error.message : String(error),
       });
     }
+    if (this.disposed) return cancelled(shutdownMessage);
 
     const activeRun: ActiveRun = {
       runId,
@@ -490,10 +515,12 @@ function spawnSpec(input: {
   };
 }
 
-function stripTerminalControls(value: string): string {
-  return value
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/\x1b\][^\x07]*\x07/g, '')
+// stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
+// `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
+// after the OSC passes here, unlike in the preview URL detector; the order affects the result.
+export function stripTerminalControls(value: string): string {
+  const withoutCsi = value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  return stripBelTerminatedOsc(withoutCsi)
     .replace(/\x1b\][^\x1b]*\x1b\\/g, '')
     .replace(/\r/g, '');
 }

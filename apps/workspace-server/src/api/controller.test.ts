@@ -3,7 +3,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { parseAbsolute } from '@emdash/core/primitives/path/api';
+import { parseNativeAbsolute } from '@emdash/core/primitives/path/api';
 import type { TerminalShellResolver } from '@emdash/core/primitives/terminal-shell/api';
 import type { AcpApiContract } from '@emdash/core/runtimes/acp/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
@@ -20,6 +20,7 @@ import type { IWatchService } from '@emdash/core/services/fs-watch/api';
 import type { PtySpawner } from '@emdash/core/services/pty/api';
 import { PROTOCOL_VERSION, workspaceWireContract } from '@emdash/core/workspace-server';
 import { ok } from '@emdash/shared';
+import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import {
   client as createClient,
   connect,
@@ -278,6 +279,7 @@ function createFakeAcpClient(): ContractClient<AcpApiContract> {
     loadHistory: vi.fn(),
     sessions: liveModel(workspaceWireContract.acp.sessions),
     session: liveModel(workspaceWireContract.acp.session),
+    subagent: liveModel(workspaceWireContract.acp.subagent),
     terminalOutput: liveLog(workspaceWireContract.acp.terminalOutput),
   } as unknown as ContractClient<AcpApiContract>;
 }
@@ -336,9 +338,9 @@ describe('runtime domain forwarding', () => {
 
   it('forwards Git and Files procedures, live models, and binary streams', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'emdash-workspace-server-domains-'));
-    const root = parseAbsolute(directory);
-    const textPath = parseAbsolute(join(directory, 'remote.txt'));
-    const binaryPath = parseAbsolute(join(directory, 'remote.bin'));
+    const root = parseNativeAbsolute(directory);
+    const textPath = parseNativeAbsolute(join(directory, 'remote.txt'));
+    const binaryPath = parseNativeAbsolute(join(directory, 'remote.bin'));
     if (!root.success || !textPath.success || !binaryPath.success) {
       throw new Error('expected test paths to parse');
     }
@@ -351,6 +353,10 @@ describe('runtime domain forwarding', () => {
     const workspace = createTestWire(
       workspaceWireContract,
       createTestWorkspaceWireController({ files: files.client, git: git.client })
+    );
+    const legacyReviewJobs = createLiveJobReplicaCache(
+      workspaceWireContract.git.repository.fetchPrForReview,
+      workspace.client.git.repository.fetchPrForReview
     );
 
     try {
@@ -401,7 +407,28 @@ describe('runtime domain forwarding', () => {
       await expect(
         workspace.client.git.repository.model.state({ repository: root.data }, 'refs').snapshot()
       ).resolves.toMatchObject({ data: { branches: [] } });
+
+      // A protocol 13 client can still reach the deprecated job and receive its typed Git error.
+      const review = await legacyReviewJobs.start({
+        repository: root.data,
+        options: {
+          prNumber: 42,
+          headRefName: 'feature',
+          headRepositoryUrl: directory,
+          configuredRemote: directory,
+          localBranch: 'review/42',
+          isFork: false,
+        },
+      });
+      try {
+        await expect((await review.ready()).result).rejects.toMatchObject({
+          error: { type: 'not_found', prNumber: 42 },
+        });
+      } finally {
+        await review.release();
+      }
     } finally {
+      await legacyReviewJobs.dispose();
       await workspace.dispose();
       await git.dispose();
       await files.dispose();

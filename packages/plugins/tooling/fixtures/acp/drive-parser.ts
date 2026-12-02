@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
-import type { EnrichHook } from '@emdash/core/runtimes/acp/api';
-import { AcpTranscriptParser } from '@emdash/core/runtimes/acp/api';
+import type { EnrichHook, TranscriptTurn } from '@emdash/core/runtimes/acp/api';
+import {
+  AcpTranscriptParser,
+  decodeSessionUpdate,
+  SubagentTranscripts,
+} from '@emdash/core/runtimes/acp/api';
 
 export interface RecordedPrompt {
   kind: 'prompt';
@@ -101,6 +105,7 @@ export function driveParser(
       }
       case 'session_update': {
         const ev = entry.event as RecordedSessionUpdate;
+        if (ev.sessionId !== meta.sessionId) break;
         parser.push(ev.update as SessionUpdate);
         break;
       }
@@ -133,4 +138,50 @@ export function driveParser(
   }
 
   return parser;
+}
+
+export interface DrivenSubagent {
+  sessionId: string;
+  committed: readonly TranscriptTurn[];
+  active: TranscriptTurn | null;
+}
+
+/**
+ * Folds the subagents' own sessions of a fixture the way the runtime does: every session
+ * announced by `subagent_update` (on the root or on another child) gets its own transcript,
+ * and a child the parent reports `idle` ends its run.
+ */
+export function driveSubagents(
+  fixture: FixtureFile,
+  options: DriveParserOptions = {}
+): DrivenSubagent[] {
+  const { meta, events } = fixture;
+  const subagents = new SubagentTranscripts(meta.sessionId, () => {});
+  const children = new Set<string>();
+  const decode = (update: SessionUpdate) => {
+    const event = decodeSessionUpdate(update);
+    return options.enrich ? options.enrich(event, update, { scope: meta.sessionId }) : event;
+  };
+  let at = 0;
+  for (const entry of events) {
+    if (entry.event.kind !== 'session_update') continue;
+    const ev = entry.event as RecordedSessionUpdate;
+    const update = ev.update as SessionUpdate;
+    const event = decode(update);
+    at += 1;
+    if (event.kind === 'subagent_session') children.add(event.sessionId);
+    if (ev.sessionId === meta.sessionId) {
+      if (event.kind === 'subagent_session') subagents.settle(event, at);
+    } else if (children.has(ev.sessionId)) {
+      subagents.push(ev.sessionId, event, at);
+    }
+  }
+  return [...children].map((sessionId) => {
+    const parser = subagents.get(sessionId);
+    return {
+      sessionId,
+      committed: parser?.history ?? [],
+      active: parser?.activeTurn ?? null,
+    };
+  });
 }

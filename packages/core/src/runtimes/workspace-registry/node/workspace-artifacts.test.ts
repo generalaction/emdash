@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,6 +114,24 @@ describe('workspace artifacts', () => {
     expect(listed).toEqual({ success: true, data: ['packages/app/node_modules', 'dist'] });
   });
 
+  it('decodes quoted control characters and Windows path separators', async () => {
+    const listed = await listWorkspaceArtifacts({
+      workspacePath: workspace,
+      preservePatterns: [],
+      nestedWorkspacePaths: [],
+      createGitExec: gitListing(
+        // Git C-quotes a newline in a name, so the listing keeps one record per line.
+        'Would remove "line\\nbreak.log"',
+        'Would remove "src\\\\my project\\\\dist/"'
+      ),
+    });
+
+    expect(listed).toEqual({
+      success: true,
+      data: ['line\nbreak.log', 'src\\my project\\dist'],
+    });
+  });
+
   it('decodes C-quoted names exactly and leaves undecodable ones alone', async () => {
     const listed = await listWorkspaceArtifacts({
       workspacePath: workspace,
@@ -135,4 +154,25 @@ describe('workspace artifacts', () => {
       data: ['plain name.log', 'café "q" back\\slash\ttab.log', 'dir ✓'],
     });
   });
+
+  it('lists ignored names exactly as real git prints them', async () => {
+    execFileSync('git', ['init', '--quiet'], { cwd: workspace });
+    await write(path.join(workspace, '.gitignore'), 'ignored*\nbuild out/\n');
+    const names = ['ignored café.log', 'ignored ✓.log'];
+    // Windows file systems cannot hold quotes, backslashes or control characters in a name.
+    if (process.platform !== 'win32') {
+      names.push('ignored "q" back\\slash.log', 'ignored\nline.log');
+    }
+    for (const name of names) await write(path.join(workspace, name));
+    await write(path.join(workspace, 'build out', 'bundle.js'));
+
+    const listed = await listWorkspaceArtifacts({
+      workspacePath: workspace,
+      preservePatterns: [],
+      nestedWorkspacePaths: [],
+    });
+
+    expect(listed.success).toBe(true);
+    expect(listed.success && [...listed.data].sort()).toEqual([...names, 'build out'].sort());
+  }, 15_000);
 });

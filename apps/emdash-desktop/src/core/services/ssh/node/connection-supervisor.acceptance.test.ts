@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { Socket } from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { Client, ClientChannel } from 'ssh2';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,8 @@ import { SshConnectionManager } from './lifecycle/ssh-connection-manager';
 class FaultSshClient extends EventEmitter {
   handshakeError: Error | undefined;
   openReply: Parameters<Client['openssh_forwardOutStreamLocal']>[1] | undefined;
+
+  setNoDelay() {}
 
   connect() {
     queueMicrotask(() => {
@@ -58,6 +61,11 @@ describe('Host supervisor SSH adapter acceptance (ADR 0008)', () => {
     clients = [];
     nextHandshakeError = undefined;
     manager = new SshConnectionManager({
+      connectDirectTcp: () => ({
+        socket: Promise.resolve(new PassThrough() as unknown as Socket),
+        describe: () => '',
+        cancel() {},
+      }),
       createClient: () => {
         const client = new FaultSshClient();
         client.handshakeError = nextHandshakeError;

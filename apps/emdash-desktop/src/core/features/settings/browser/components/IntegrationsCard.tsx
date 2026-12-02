@@ -19,6 +19,8 @@ export type IntegrationItem = {
   isConfigurationKnown: boolean;
   isMutating: boolean;
   connectionError?: string;
+  loadError?: string;
+  hasMalformedConnection: boolean;
   displayName?: string;
   displayDetail?: string;
   canReconnect: boolean;
@@ -29,6 +31,7 @@ const IntegrationsCard: React.FC = () => {
   const {
     connectionStatus,
     integrationAccounts,
+    accountErrors,
     isLoadingAccounts,
     accountsError,
     integrations: integrationMetadata,
@@ -45,8 +48,10 @@ const IntegrationsCard: React.FC = () => {
         connected: false,
         capabilities: integration.issueCapabilities,
       };
+      const hasMalformedConnection = accountErrors[provider] === 'malformed-stored-connection';
+      const loadError = hasMalformedConnection ? 'Stored connection data is malformed.' : undefined;
       const isConfigured = (integrationAccounts[provider]?.length ?? 0) > 0;
-      const isConfigurationKnown = !isLoadingAccounts && !accountsError;
+      const isConfigurationKnown = !isLoadingAccounts && !accountsError && !loadError;
 
       return {
         id: provider,
@@ -57,7 +62,9 @@ const IntegrationsCard: React.FC = () => {
         isConfigured,
         isConfigurationKnown,
         isMutating: isIntegrationMutating(provider),
-        connectionError: isConfigured ? status.error : undefined,
+        loadError,
+        hasMalformedConnection,
+        connectionError: loadError ?? (isConfigured ? status.error : undefined),
         displayName:
           integrationAccounts[provider]?.find((account) => account.isDefault)?.displayName ??
           status.displayName,
@@ -69,7 +76,9 @@ const IntegrationsCard: React.FC = () => {
 
   const connectedIntegrations = integrations.filter((integration) => integration.isConfigured);
   const availableIntegrations = integrations.filter(
-    (integration) => integration.isConfigurationKnown && !integration.isConfigured
+    (integration) =>
+      !integration.isConfigured &&
+      (integration.isConfigurationKnown || Boolean(integration.loadError))
   );
   const selectedIntegration = selectedProvider
     ? (integrations.find((integration) => integration.id === selectedProvider) ?? null)
@@ -118,7 +127,11 @@ const IntegrationsCard: React.FC = () => {
       >
         <Sheet.Content className="[-webkit-app-region:no-drag]">
           {selectedIntegration && (
-            <IntegrationDetailSidebar integration={selectedIntegration} onClose={closeSheet} />
+            <IntegrationDetailSidebar
+              key={selectedIntegration.id}
+              integration={selectedIntegration}
+              onClose={closeSheet}
+            />
           )}
         </Sheet.Content>
       </Sheet.Root>

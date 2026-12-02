@@ -73,6 +73,9 @@ export function createProjectsWireController(
         projectOperations.updateProjectConnection(projectId, connectionId),
       renameProject: ({ projectId, name }) => projectOperations.renameProject(projectId, name),
       recoverAttachment: ({ projectId }) => dependencies.projects.recover(projectId),
+      refreshPullRequestsRegistration: async ({ projectId }) => {
+        await dependencies.pullRequestsRegistration?.refreshOpenProject(projectId);
+      },
       getHostHomeDir: async (input) => {
         const runtime = await acquireHostRuntime(dependencies, input);
         return nativePathFromHost((await runtime.files.getHomeDir()).path);

@@ -1,0 +1,166 @@
+name: Browser Tests
+
+# Runs the Playwright-backed `browser` Vitest projects, which the `test` job in
+# code-consistency-check.yml omits. Only projects affected by the change run.
+# See agents/workflows/testing.md ("Running The Browser Projects").
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Least privilege for GITHUB_TOKEN: nothing writes back to the repository.
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  affected:
+    name: affected browser projects
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has-tests: ${{ steps.plan.outputs.has-tests }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Derive Nx SHAs for affected
+        uses: nrwl/nx-set-shas@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Plan browser test jobs
+        id: plan
+        # The app browser project must run in shards: one process exceeds Playwright's
+        # 10,000-object limit per connection. Each of the 4 groups runs every 4th of the
+        # 34 shards, one Vitest process per shard.
+        env:
+          DESKTOP_SHARDS: 34
+          DESKTOP_GROUPS: 4
+        run: |
+          if git diff --name-only "$NX_BASE...$NX_HEAD" -- .github/workflows/browser-tests.yml | grep -q .; then
+            echo "Workflow file changed; planning all browser projects."
+            affected='["@emdash/chat-ui","@emdash/emdash-desktop"]'
+          else
+            affected=$(pnpm exec nx show projects --affected -t test --json)
+          fi
+          echo "Affected projects: $affected"
+          include='[]'
+          if jq -e 'any(. == "@emdash/chat-ui")' <<<"$affected" >/dev/null; then
+            include=$(jq -c '. + [{name: "chat-ui", dir: "packages/chat-ui",
+              group: 1, groups: 1, shards: 1}]' <<<"$include")
+          fi
+          if jq -e 'any(. == "@emdash/emdash-desktop")' <<<"$affected" >/dev/null; then
+            for group in $(seq 1 "$DESKTOP_GROUPS"); do
+              include=$(jq -c --argjson g "$group" --argjson n "$DESKTOP_GROUPS" \
+                --argjson s "$DESKTOP_SHARDS" \
+                '. + [{name: "desktop \($g)/\($n)", dir: "apps/emdash-desktop",
+                  group: $g, groups: $n, shards: $s}]' <<<"$include")
+            done
+          fi
+          echo "matrix=$(jq -c '{include: .}' <<<"$include")" >> "$GITHUB_OUTPUT"
+          echo "has-tests=$(jq -c 'length > 0' <<<"$include")" >> "$GITHUB_OUTPUT"
+
+  browser:
+    name: browser (${{ matrix.name }})
+    needs: affected
+    if: needs.affected.outputs.has-tests == 'true'
+    # Pin Ubuntu 24.04: pinned Playwright does not ship chromium-headless-shell for ubuntu-26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.affected.outputs.matrix) }}
+    env:
+      # Both Vitest configs omit their browser projects when CI is set unless this opts in.
+      EMDASH_TEST_BROWSER_IN_CI: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        # Lifecycle scripts stay off as in code-consistency-check.yml; the browser
+        # projects need no native modules.
+        run: |
+          for attempt in 1 2 3; do
+            pnpm install --frozen-lockfile --ignore-scripts && break
+            if [ "$attempt" -eq 3 ]; then
+              echo "pnpm install failed after 3 attempts"
+              exit 1
+            fi
+            echo "Install failed (attempt $attempt). Retrying in 10s..."
+            sleep 10
+          done
+
+      - name: Install Playwright Chromium headless shell
+        working-directory: ${{ matrix.dir }}
+        run: pnpm exec playwright install --only-shell chromium
+
+      - name: Install Chromium system dependencies
+        # System packages are not cached; Playwright installs them through sudo apt-get.
+        working-directory: ${{ matrix.dir }}
+        run: pnpm exec playwright install-deps chromium
+
+      - name: Build workspace packages
+        # The browser projects import built workspace packages, and direct Vitest runs
+        # do not build them.
+        run: pnpm exec nx run-many -t build --exclude=@emdash/emdash-desktop,@emdash/workspace-server
+
+      - name: Run browser tests
+        working-directory: ${{ matrix.dir }}
+        env:
+          # Not GROUPS: bash reserves that name and ignores assignments to it.
+          GROUP_INDEX: ${{ matrix.group }}
+          GROUP_COUNT: ${{ matrix.groups }}
+          SHARD_COUNT: ${{ matrix.shards }}
+        run: |
+          failed=()
+          for shard in $(seq "$GROUP_INDEX" "$GROUP_COUNT" "$SHARD_COUNT"); do
+            args=(--project browser)
+            if [ "$SHARD_COUNT" -gt 1 ]; then
+              args+=("--shard=$shard/$SHARD_COUNT")
+            fi
+            echo "::group::vitest run ${args[*]}"
+            pnpm exec vitest run "${args[@]}" || failed+=("$shard")
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Browser tests failed in shard(s): ${failed[*]} of $SHARD_COUNT"
+            exit 1
+          fi

@@ -3,7 +3,7 @@ import { Button, ContextMenu, Input, Popover, ToggleGroup } from '@emdash/ui/rea
 import { CheckIcon, ChevronDownIcon, Github, RefreshCw, X } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { motion } from 'motion/react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { providerAccountReportingState } from '@core/features/integrations/api/account-reporting';
 import { useProjectAccount } from '@core/features/integrations/api/browser/use-project-account';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
@@ -20,6 +20,8 @@ import { projectViewDef } from '@core/features/projects/contributions/views';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useSearchFocusHotkeys } from '@core/primitives/keybindings/browser';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
+import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
+import { pullRequestErrorMessage } from '@root/src/core/services/pull-requests/api';
 import {
   usePullRequestsStore,
   type PullRequestListView,
@@ -202,6 +204,7 @@ export const PullRequestView = observer(function PullRequestView() {
   const repositoryStore = getGitRepositoryStore(projectId);
   const repositoryUrl = repositoryStore?.pullRequestRepositoryUrl ?? null;
   const provider = repositoryStore?.providerRepository?.provider ?? 'github';
+  const providerRepositoryObservation = repositoryStore?.providerRepositoryObservation;
   const { integrationById } = useIntegrationsContext();
   const providerName =
     integrationById[provider]?.name ?? (provider === 'gitlab' ? 'GitLab' : 'GitHub');
@@ -212,15 +215,69 @@ export const PullRequestView = observer(function PullRequestView() {
       ? providerAccountReportingState(providerName, account.provenance, accounts.length > 0)
       : null;
 
+  const [isRefreshingEmptyState, setIsRefreshingEmptyState] = useState(false);
+  const [emptyStateRefreshError, setEmptyStateRefreshError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    setEmptyStateRefreshError(null);
+  }, [projectId]);
+
   if (!repositoryUrl) {
+    const routeError =
+      providerRepositoryObservation &&
+      providerRepositoryObservation.kind !== 'unavailable' &&
+      !providerRepositoryObservation.value.success
+        ? providerRepositoryObservation.value.error
+        : null;
+    const repositoryInfo = repositoryStore?.providerRepositoryInfo;
+    const handleEmptyStateRefresh = () => {
+      if (!repositoryStore || isRefreshingEmptyState) return;
+      setIsRefreshingEmptyState(true);
+      setEmptyStateRefreshError(null);
+      void repositoryStore
+        .refreshPullRequests()
+        .then((result) => {
+          if (isMountedRef.current && result && !result.success) {
+            setEmptyStateRefreshError(pullRequestErrorMessage(result.error));
+          }
+        })
+        .catch((error: unknown) => {
+          if (isMountedRef.current) {
+            setEmptyStateRefreshError(error instanceof Error ? error.message : String(error));
+          }
+        })
+        .finally(() => {
+          if (isMountedRef.current) setIsRefreshingEmptyState(false);
+        });
+    };
     return (
-      <div className="flex h-full min-h-0 w-full flex-col">
-        <p className="text-muted-foreground py-4 text-center text-sm">
-          {provider === 'gitlab'
-            ? 'Merge requests are unavailable for this remote.'
-            : 'Pull requests are currently available only for configured GitHub remotes.'}{' '}
-          You can change the remote in the project settings.
+      <div className="flex h-full min-h-0 w-full flex-col items-center gap-2 py-4">
+        <p className="text-muted-foreground text-center text-sm">
+          {routeError?.type === 'account_lookup_failed'
+            ? providerRepositoryErrorMessage(routeError)
+            : 'Pull requests are unavailable for this remote. You can change the remote in Project Settings.'}
         </p>
+        {emptyStateRefreshError && (
+          <p role="alert" className="text-destructive text-center text-sm">
+            {emptyStateRefreshError}
+          </p>
+        )}
+        {repositoryStore && repositoryInfo && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={repositoryInfo.loading || isRefreshingEmptyState}
+            onClick={handleEmptyStateRefresh}
+          >
+            Refresh
+          </Button>
+        )}
       </div>
     );
   }

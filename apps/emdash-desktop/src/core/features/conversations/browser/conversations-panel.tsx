@@ -7,6 +7,7 @@ import { useIsActiveTask } from '@core/features/tasks/api/browser/hooks/use-is-a
 // TODO(conversations-extraction): Pass task context actions into the panel as composition.
 import { ContextBar } from '@core/features/tasks/contributions/browser/context-bar';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
+import { RetainTerminalFocus } from '@core/features/terminals/api/browser/pty/use-retained-terminal-focus';
 import { useTerminalSearch } from '@core/features/terminals/api/browser/pty/use-terminal-search';
 import { PaneSizingContextProvider } from '@core/features/terminals/contributions/browser/pty/pane-sizing-context';
 import { PtyPane } from '@core/features/terminals/contributions/browser/pty/pty-pane';
@@ -89,13 +90,18 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [autoFocus, activeSessionId]);
 
+  // The agent terminal stays mounted while its session starts or re-attaches (#3459).
+  const terminalShown = Boolean(activeSession?.showsTerminal);
+
+  // Fire once the terminal is mounted.
   const sessionStatus = activeSession?.status;
+  const sessionPty = activeSession?.pty;
   useEffect(() => {
-    if (sessionStatus === 'ready' && focusPendingRef.current) {
+    if (terminalShown && focusPendingRef.current && terminalRef.current) {
       focusPendingRef.current = false;
-      terminalRef.current?.focus();
+      terminalRef.current.focus();
     }
-  }, [sessionStatus]);
+  }, [terminalShown, sessionStatus, sessionPty]);
 
   // State-driven notification clearing: mark the active conversation as seen
   // whenever this task view is the active route and the conversation has an
@@ -108,7 +114,12 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [isActive, activeConversation, activeConversationSeen]);
 
-  const onInterruptPress = activeConversation ? () => activeConversation.clearWorking() : undefined;
+  // Ctrl+C reaches the agent only once its session is ready; before that it changes nothing.
+  const onInterruptPress = activeConversation
+    ? () => {
+        if (activeSession?.status === 'ready') activeConversation.clearWorking();
+      }
+    : undefined;
   const hideContextBarTrigger = interfaceSettings?.hideContextBar ?? false;
 
   // Measure the rendered height of the ContextBar so the PTY controller can
@@ -150,11 +161,9 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
             <div className="flex min-h-0 flex-1 flex-col">
               {disabledReason && activeSession?.status !== 'ready' ? (
                 <EmptyState label="Conversation unavailable" description={disabledReason} />
-              ) : activeSessionId &&
-                attachments &&
-                activeSession?.status === 'ready' &&
-                activeSession.pty ? (
+              ) : activeSessionId && attachments && terminalShown && activeSession?.pty ? (
                 <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
+                  <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
                     <TerminalSearchOverlay
                       sessionId={activeSessionId}

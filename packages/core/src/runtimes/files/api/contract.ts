@@ -29,6 +29,7 @@ import {
   pathBatchSchema,
   pathListSchema,
   readBytesMetaSchema,
+  contentEtagResultSchema,
   readFileKeySchema,
   readTextResultSchema,
   uploadFileInputSchema,
@@ -65,6 +66,12 @@ export const filesContract = defineContract({
     readText: fallible({
       input: readFileKeySchema,
       data: readTextResultSchema,
+      error: fsErrorSchema,
+    }),
+    /** Hashes the whole file, behind the read queue: the ETag for a conditional write. */
+    contentEtag: fallible({
+      input: absolutePathKeySchema,
+      data: contentEtagResultSchema,
       error: fsErrorSchema,
     }),
     readBytes: downloadFile({

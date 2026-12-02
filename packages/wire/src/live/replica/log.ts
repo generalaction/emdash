@@ -48,7 +48,14 @@ export class ReplicaLog implements LiveSource {
       instrumentation: options.instrumentation,
       topic: handle.topic,
     });
-    this.ready = handle.snapshot().then((snapshot) => this.client.seed(snapshot));
+    const firstSnapshot = handle.snapshot();
+    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    void firstSnapshot.catch(() => {
+      if (!this.disposed) this.client.seedFailed();
+    });
+    this.ready = firstSnapshot.then((snapshot) => {
+      if (!this.disposed) this.client.seed(snapshot);
+    });
     this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
     });
@@ -79,7 +86,9 @@ export class ReplicaLog implements LiveSource {
     this.disposed = true;
     this.client.dispose();
     this.appendEmitter.clear();
-    (await this.detachPromise)();
+    // A failed attachment already released its Wire subscription.
+    const detach = await this.detachPromise.catch(() => undefined);
+    detach?.();
   }
 
   private reset(data: LiveLogSnapshotData): void {

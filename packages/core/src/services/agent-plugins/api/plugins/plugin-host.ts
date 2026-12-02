@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { PluginRegistry } from '@emdash/shared/plugins';
@@ -19,7 +21,10 @@ import type {
   AgentAuthStatus,
   IAgentAuthBehavior,
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
-import type { McpServerRegistration } from '#services/agent-plugins/api/plugins/capabilities/mcp';
+import type {
+  IMcpBehavior,
+  McpServerRegistration,
+} from '#services/agent-plugins/api/plugins/capabilities/mcp';
 import type {
   AgentCommand,
   CommandContext,
@@ -31,6 +36,7 @@ import {
   type SpawnContextResolver,
 } from '#services/agent-plugins/api/spawn-context';
 import type { ConfigRootContext } from './helpers/config-root';
+import { createLocalPluginFs } from './helpers/local-plugin-fs';
 import type { CLIAgentPluginProvider } from './index';
 
 export type ResolvedAcpProvider = {
@@ -90,7 +96,8 @@ export class AgentPluginHost {
   private readonly agentEnvPlatform: AgentEnvPlatform;
   private readonly spawnContext: SpawnContextResolver;
   private readonly checkAuthStatusOnce: (
-    providerId: string
+    providerId: string,
+    env: AgentEnv | undefined
   ) => Promise<Result<AgentAuthStatus, AgentHostError>>;
 
   constructor(private readonly deps: AgentHostDeps) {
@@ -110,11 +117,11 @@ export class AgentPluginHost {
     });
     this.scope.add(() => this.invalidateSpawnContext());
     const checkAuthStatusOnce = compose(
-      async (providerId: string, _context: { signal?: AbortSignal }) =>
-        await this.checkAuthStatusUncached(providerId),
-      [deduplicate({ key: (providerId) => providerId })]
+      async (input: { providerId: string; env?: AgentEnv }, _context: { signal?: AbortSignal }) =>
+        await this.checkAuthStatusUncached(input.providerId, input.env),
+      [deduplicate({ key: (input) => `${input.providerId}:${agentEnvFingerprint(input.env)}` })]
     );
-    this.checkAuthStatusOnce = (providerId) => checkAuthStatusOnce(providerId, {});
+    this.checkAuthStatusOnce = (providerId, env) => checkAuthStatusOnce({ providerId, env }, {});
   }
 
   get fs(): PluginFs {
@@ -125,13 +132,14 @@ export class AgentPluginHost {
     return this.deps.homeDir;
   }
 
-  async configRootContext(): Promise<ConfigRootContext> {
+  async configRootContext(env?: AgentEnv): Promise<ConfigRootContext> {
+    const ambient = buildAllowlistedAgentEnv(await this.deps.env(), {
+      homeDir: this.deps.homeDir,
+      includeShellVar: true,
+      platform: this.agentEnvPlatform,
+    });
     return {
-      env: buildAllowlistedAgentEnv(await this.deps.env(), {
-        homeDir: this.deps.homeDir,
-        includeShellVar: true,
-        platform: this.agentEnvPlatform,
-      }),
+      env: this.withCallerEnv(ambient, env),
       homeDir: this.deps.homeDir,
       platform: this.platform,
     };
@@ -192,20 +200,21 @@ export class AgentPluginHost {
     return this.scope.dispose();
   }
 
-  checkAuthStatus(providerId: string): Promise<Result<AgentAuthStatus, AgentHostError>> {
-    return this.checkAuthStatusOnce(providerId);
+  checkAuthStatus(providerId: string, env?: AgentEnv) {
+    return this.checkAuthStatusOnce(providerId, env);
   }
 
   async buildLoginCommand(
     providerId: string,
-    methodId: string
+    methodId: string,
+    callerEnv?: AgentEnv
   ): Promise<Result<AgentHostLoginCommand, AgentHostError>> {
     const provider = this.resolveAuthProvider(providerId);
     if (!provider) return err({ type: 'unknown-provider', providerId });
 
     const spawnContext = await this.resolveSpawnContext(providerId);
     if (!spawnContext.success) return err(spawnContext.error);
-    const env = { ...spawnContext.data.agentEnv };
+    const env = this.withCallerEnv(spawnContext.data.agentEnv, callerEnv);
 
     if (provider.auth.kind === 'none') {
       if (methodId !== 'cli-login') {
@@ -243,28 +252,40 @@ export class AgentPluginHost {
   }
 
   async readMcpServers(
-    providerId: string
+    providerId: string,
+    env?: AgentEnv
   ): Promise<Result<McpServerRegistration[], AgentHostError>> {
     const behavior = this.resolveMcpBehavior(providerId);
     if (!behavior.success) return behavior;
-    return ok(await behavior.data.readServers(this.fs));
+    return ok(await behavior.data.readServers(await this.mcpFs(behavior.data, env)));
   }
 
   async writeMcpServers(
     providerId: string,
-    servers: McpServerRegistration[]
+    servers: McpServerRegistration[],
+    env?: AgentEnv
   ): Promise<Result<void, AgentHostError>> {
     const behavior = this.resolveMcpBehavior(providerId);
     if (!behavior.success) return behavior;
-    await behavior.data.writeServers(this.fs, servers);
+    await behavior.data.writeServers(await this.mcpFs(behavior.data, env), servers);
     return ok();
   }
 
-  async removeMcpServer(providerId: string, name: string): Promise<Result<void, AgentHostError>> {
+  async removeMcpServer(
+    providerId: string,
+    name: string,
+    env?: AgentEnv
+  ): Promise<Result<void, AgentHostError>> {
     const behavior = this.resolveMcpBehavior(providerId);
     if (!behavior.success) return behavior;
-    await behavior.data.removeServer(this.fs, name);
+    await behavior.data.removeServer(await this.mcpFs(behavior.data, env), name);
     return ok();
+  }
+
+  async mcpConfigRoot(providerId: string, env?: AgentEnv): Promise<Result<string, AgentHostError>> {
+    const behavior = this.resolveMcpBehavior(providerId);
+    if (!behavior.success) return behavior;
+    return ok(await this.resolveMcpRoot(behavior.data, env));
   }
 
   async buildPromptCommand(
@@ -320,7 +341,8 @@ export class AgentPluginHost {
   }
 
   private async checkAuthStatusUncached(
-    providerId: string
+    providerId: string,
+    callerEnv: AgentEnv | undefined
   ): Promise<Result<AgentAuthStatus, AgentHostError>> {
     const provider = this.resolveAuthProvider(providerId);
     if (!provider) return err({ type: 'unknown-provider', providerId });
@@ -328,7 +350,7 @@ export class AgentPluginHost {
 
     const spawnContext = await this.resolveSpawnContext(providerId);
     if (!spawnContext.success) return err(spawnContext.error);
-    const agentEnv = { ...spawnContext.data.agentEnv };
+    const agentEnv = this.withCallerEnv(spawnContext.data.agentEnv, callerEnv);
 
     return ok(
       await provider.behavior.checkStatus({
@@ -341,6 +363,22 @@ export class AgentPluginHost {
     );
   }
 
+  private withCallerEnv(base: Record<string, string>, env: AgentEnv | undefined) {
+    return mergeAgentEnvLayers(this.agentEnvPlatform, base, env ?? {});
+  }
+
+  private async resolveMcpRoot(behavior: IMcpBehavior, env: AgentEnv | undefined) {
+    const resolve = behavior.resolveConfigRoot;
+    return resolve ? resolve(await this.configRootContext(env)) : this.homeDir;
+  }
+
+  private async mcpFs(behavior: IMcpBehavior, env: AgentEnv | undefined): Promise<PluginFs> {
+    const root = await this.resolveMcpRoot(behavior, env);
+    const paths = this.platform === 'windows' ? path.win32 : path.posix;
+    // The home root keeps the injected fs; only an overridden root opens a local fs there.
+    return paths.relative(this.homeDir, root) === '' ? this.fs : createLocalPluginFs(root);
+  }
+
   private resolveMcpBehavior(
     providerId: string
   ): Result<NonNullable<CLIAgentPluginProvider['behavior']['mcp']>, AgentHostError> {
@@ -351,6 +389,15 @@ export class AgentPluginHost {
     }
     return ok(provider.behavior.mcp);
   }
+}
+
+export type AgentEnv = Record<string, string>;
+
+/** SHA-256 of an env, for in-memory cache keys: never put env values in keys or logs. */
+export function agentEnvFingerprint(env: AgentEnv | undefined): string {
+  const entries = Object.entries(env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entries.length === 0) return 'none';
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
 }
 
 function currentPlatform(): Platform {

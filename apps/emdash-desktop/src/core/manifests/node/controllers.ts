@@ -45,6 +45,7 @@ import { createMcpWireController } from '@core/features/mcp/node/wire-controller
 import type { PreviewServerAccessOperations } from '@core/features/preview-servers/node/preview-server-access-service';
 import { createPreviewServersWireController } from '@core/features/preview-servers/node/wire-controller';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
+import { loadStoredGitSettings } from '@core/features/projects/api/node/settings/effective-settings';
 import type { ProjectSettingsService } from '@core/features/projects/api/node/settings/project-settings-service';
 import type { ProjectDeletionDependencies } from '@core/features/projects/node/operations/deleteProject';
 import { getProjectById } from '@core/features/projects/node/operations/getProjects';
@@ -71,6 +72,10 @@ import {
 } from '@core/features/updates/node/wire-controller';
 import type { UsageOverviewSource } from '@core/features/usage/node/usage-overview';
 import { createUsageWireController } from '@core/features/usage/node/wire-controller';
+import {
+  createWaitlistWireController,
+  type WaitlistOperations,
+} from '@core/features/waitlist/node/wire-controller';
 import {
   createDesktopHostWireController,
   type DesktopHostControllerOperations,
@@ -145,6 +150,7 @@ export type DesktopControllerContext = {
   readonly promptLibrary: PromptLibraryService;
   readonly projects: ProjectAttachmentManager;
   readonly projectSettings: ProjectSettingsService;
+  readonly pullRequestsRegistration?: { refreshOpenProject(projectId: string): Promise<void> };
   readonly providerSettings: ProviderOverrideSettings;
   readonly reconcileSweep: ReconcileSweepHandle;
   readonly hosts: Hosts;
@@ -165,6 +171,7 @@ export type DesktopControllerContext = {
   readonly terminalShell: CreateTerminalsWireControllerOptions['terminalShell'];
   readonly updateOperations: UpdateOperations;
   readonly usage: UsageOverviewSource;
+  readonly waitlistOperations: WaitlistOperations;
   readonly workspaceIdentity: WorkspaceIdentityService;
   readonly workspacePlacement: WorkspacePlacementResolver;
   readonly workspaces: Omit<CreateWorkspacesWireControllerOptions, 'db' | 'mutations'>;
@@ -191,13 +198,15 @@ export const desktopNodeControllers = {
       createAccountWireController(accountService, { logger, telemetry }),
   },
   agents: {
-    create: ({ agentDependencies, providerSettings, runtimes }) =>
+    create: ({ agentDependencies, logger, providerSettings, runtimes }) =>
       createAgentsWireController({
         operations: createAgentOperations({
           ...agentDependencies,
           providerOverrideSettings: providerSettings,
         }),
         runtimes,
+        providerSettings,
+        logger,
       }),
   },
   appSettings: {
@@ -263,16 +272,19 @@ export const desktopNodeControllers = {
     create: ({ telemetry }) => createTelemetryWireController(telemetry),
   },
   sourceControl: {
-    create: ({ gitCredentials, runtimes, workspaceIdentity, projects }) =>
+    create: ({ db, gitCredentials, runtimes, workspaceIdentity, projects }) =>
       createSourceControlWireController({
         runtimes,
         workspaceIdentity,
         projects,
         mintOperationCredentials: gitCredentials.mintOperationCredentials,
+        loadStoredPushRemote: async (projectId) =>
+          (await loadStoredGitSettings(db, projectId)).pushRemote,
       }),
   },
   mcp: {
-    create: ({ runtimes }) => createMcpWireController({ runtimes }),
+    create: ({ providerSettings, runtimes }) =>
+      createMcpWireController({ runtimes, providerSettings }),
   },
   skills: {
     create: ({ runtimes }) => createSkillsWireController({ runtimes }),
@@ -355,6 +367,7 @@ export const desktopNodeControllers = {
       projectDeletion,
       projects,
       projectSettings,
+      pullRequestsRegistration,
       runtimes,
       scope,
       workspacePlacement,
@@ -367,6 +380,7 @@ export const desktopNodeControllers = {
           projectDeletion,
           projects,
           projectSettings,
+          pullRequestsRegistration,
           runtimes,
           mintCloneCredentials: gitCredentials.mintCloneCredentials,
         }),
@@ -464,6 +478,10 @@ export const desktopNodeControllers = {
   },
   updates: {
     create: ({ updateOperations }) => createUpdatesWireController(updateOperations),
+  },
+  waitlist: {
+    create: ({ logger, waitlistOperations }) =>
+      createWaitlistWireController(waitlistOperations, logger),
   },
   host: {
     create: ({ hostOperations }) => createDesktopHostWireController(hostOperations),

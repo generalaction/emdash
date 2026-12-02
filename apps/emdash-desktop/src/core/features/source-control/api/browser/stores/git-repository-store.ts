@@ -3,7 +3,6 @@ import {
   localBranchRefSchema,
   remoteBranchRefSchema,
   toBranchRef,
-  type FetchPrForReviewOptions,
   type GitBranchRef,
   type GitRefsState,
   type GitRemote,
@@ -11,11 +10,12 @@ import {
   type LocalBranch,
   type RemoteBranch,
 } from '@emdash/core/runtimes/git/api';
-import { err } from '@emdash/shared';
+import { err, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { observe, pin, remote, type RemoteModel } from '@emdash/wire/state';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
+import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import { buildRendererRepoFacts } from '@core/features/projects/api/browser/effective-settings/renderer-repo-facts';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import type { ProjectSettingsStore } from '@core/features/projects/api/browser/stores/project-settings-store';
@@ -39,6 +39,10 @@ import {
 import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
 import type { ProviderRepository } from '@core/primitives/repository/api';
 import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
+import {
+  getPullRequestsRuntimeClient,
+  type PullRequestError,
+} from '@core/services/pull-requests/api';
 import { sourceControlContract } from '../..';
 
 type RepositoryModel = typeof sourceControlContract.repository.model;
@@ -50,6 +54,8 @@ export class GitRepositoryStore {
   private model: RepositoryRemoteMember | null = null;
   private remoteScope: Scope | null = null;
   private startPromise: Promise<void> | null = null;
+  /** Advanced by retry() and dispose(); a bind attempt from an older generation is superseded. */
+  private bindGeneration = 0;
   private started = false;
   private loadError: string | null = null;
   private refsState: GitRefsState | null = null;
@@ -155,6 +161,7 @@ export class GitRepositoryStore {
   async retry(): Promise<void> {
     const scope = this.remoteScope;
     const remote = this.remote;
+    this.bindGeneration += 1;
     runInAction(() => {
       this.remoteScope = null;
       this.remote = null;
@@ -188,6 +195,7 @@ export class GitRepositoryStore {
 
   dispose(): void {
     this.started = false;
+    this.bindGeneration += 1;
     this.providerRepositoryInfo.dispose();
     this.gitDefaultBranchInfo.dispose();
     this.settingsDisposer?.();
@@ -208,6 +216,20 @@ export class GitRepositoryStore {
         await scope?.dispose();
       }
     })();
+  }
+
+  /**
+   * Refreshes main-process PR registration for this project, reloads provider
+   * routing, and forces a PR sync when a routable repository URL is available.
+   */
+  async refreshPullRequests(): Promise<Result<void, PullRequestError> | null> {
+    const projectsClient = await getProjectsWireClient();
+    await projectsClient.refreshPullRequestsRegistration({ projectId: this.projectId });
+    await this.providerRepositoryInfo.load();
+    const repositoryUrl = this.pullRequestRepositoryUrl;
+    if (!repositoryUrl) return null;
+    const prClient = await getPullRequestsRuntimeClient();
+    return prClient.refreshRepository({ repositoryUrl, policy: 'force' });
   }
 
   get loading(): boolean {
@@ -287,6 +309,15 @@ export class GitRepositoryStore {
    * §2). Surfaces that display an effective value read provenance from here.
    */
   get effectiveGitSettings(): EffectiveGitSettings {
+    // An empty remote list is a real repository fact only after the model has
+    // delivered its first remote snapshot. Until then, resolving stored pins
+    // against [] would incorrectly label every pin as deleted.
+    if (this.remotesObservation.kind === 'unavailable') {
+      return resolveEffectiveGitSettings(
+        { baseRemote: undefined, pushRemote: undefined, defaultBranch: undefined },
+        { remotes: [], localBranches: [] }
+      );
+    }
     return resolveEffectiveGitSettings(this.storedGitSettings, this.repoFacts);
   }
 
@@ -377,33 +408,62 @@ export class GitRepositoryStore {
     return branch ? toBranchRef(branch) : undefined;
   }
 
-  async fetchRemote(credentialAccount?: ProviderAccountRef) {
-    const baseRemote = this.baseRemote;
-    if (baseRemote === null) {
+  async fetchRemote(
+    credentialAccount?: ProviderAccountRef,
+    options: { refspec?: string; force?: boolean; noTags?: boolean; remote?: string } = {}
+  ) {
+    // Without a model the remotes are unknown, not absent: try loading them first, and report
+    // a failed load as such rather than as a missing remote.
+    if (options.remote === undefined && !this.model) {
+      if (this.started && this.host.state.kind === 'ready') await this.ensureStarted();
+      if (!this.model && this.loadError) {
+        return err({ type: 'git_error' as const, message: this.loadError });
+      }
+    }
+    const remote = options.remote ?? this.baseRemote?.name;
+    if (!remote) {
       return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
     }
     const client = await getSourceControlClient();
     return runDesktopLiveJob(sourceControlContract.repository.fetch, client.repository.fetch, {
       ...repositorySelector(this.projectId),
-      remote: baseRemote.name,
+      remote,
       credentialAccount,
+      refspec: options.refspec,
+      force: options.force,
+      noTags: options.noTags,
+    });
+  }
+
+  async deletePrRef(prNumber: number) {
+    const client = await getSourceControlClient();
+    return client.repository.deletePrRef({
+      ...repositorySelector(this.projectId),
+      prNumber,
     });
   }
 
   async addRemote(name: string, url: string) {
     const model = await this.requireModel();
     const invocation = await model.mutations.addRemote({ name, url });
-    if (invocation.result.success) await invocation.settled;
+    if (!invocation.result.success) return invocation.result;
+    await invocation.settled;
+    if (invocation.result.data.data?.remoteListRefreshed === false) return invocation.result;
+    // `settled: false` means the replica did not catch up within the timeout (for
+    // example while reconnecting). Read the remotes again so callers such as
+    // fetchRemote() see the remote that was just added.
+    if (invocation.result.data.settled === false) await catchUpRemotes(model);
     return invocation.result;
   }
 
-  async fetchPrForReview(options: FetchPrForReviewOptions) {
-    const client = await getSourceControlClient();
-    return runDesktopLiveJob(
-      sourceControlContract.repository.fetchPrForReview,
-      client.repository.fetchPrForReview,
-      { ...repositorySelector(this.projectId), options }
-    );
+  async removeRemote(name: string) {
+    const model = await this.requireModel();
+    const invocation = await model.mutations.removeRemote({ name });
+    if (!invocation.result.success) return invocation.result;
+    await invocation.settled;
+    // Same catch-up as addRemote: `remotes` must no longer list the removed remote.
+    if (invocation.result.data.settled === false) await catchUpRemotes(model);
+    return invocation.result;
   }
 
   /** Maps a resolved remote name back onto the live model's remote object. */
@@ -454,8 +514,13 @@ export class GitRepositoryStore {
   }
 
   private ensureStarted(): Promise<void> {
-    this.startPromise ??= this.bindRuntime();
-    return this.startPromise;
+    if (this.startPromise) return this.startPromise;
+    const attempt: Promise<void> = this.bindRuntime(this.bindGeneration).finally(() => {
+      // A failed start is not kept: the next resync, refresh or fetch binds again.
+      if (this.startPromise === attempt && !this.model) this.startPromise = null;
+    });
+    this.startPromise = attempt;
+    return attempt;
   }
 
   private async requireModel(): Promise<RepositoryRemoteMember> {
@@ -464,7 +529,9 @@ export class GitRepositoryStore {
     return this.model;
   }
 
-  private async bindRuntime(): Promise<void> {
+  private async bindRuntime(generation: number): Promise<void> {
+    // retry() and dispose() supersede an attempt in flight: it then writes nothing.
+    const superseded = () => generation !== this.bindGeneration || !this.started;
     const scope = createScope({ label: `git-repository-store:${this.projectId}` });
     try {
       const client = await getSourceControlClient();
@@ -475,12 +542,13 @@ export class GitRepositoryStore {
       const model = gitRemote(repositorySelector(this.projectId));
       pin(scope, Object.values(model.states));
       await waitForRepositoryModel(model, scope, this.clock, (refs, remotes, refsAt, remotesAt) => {
+        if (superseded()) return;
         this.refsState = refs;
         this.remotesData = remotes;
         this.refsObservedAt = refsAt;
         this.remotesObservedAt = remotesAt;
       });
-      if (!this.started) {
+      if (superseded()) {
         await gitRemote.dispose();
         await scope.dispose();
         return;
@@ -493,6 +561,7 @@ export class GitRepositoryStore {
       });
     } catch (error) {
       await scope.dispose();
+      if (superseded()) return;
       runInAction(() => {
         this.loadError = error instanceof Error ? error.message : String(error);
       });
@@ -509,6 +578,19 @@ async function loadDefaultBranch(projectId: string, remote: string | null) {
     remote,
   });
   return result.success ? { success: true as const, data: result.data.branch } : result;
+}
+
+/**
+ * Rereads the remotes after a remote mutation that committed on the host. A failed
+ * reread does not undo the mutation, so it must not turn its success into a failure:
+ * the live model still delivers the new list once it reconnects.
+ */
+async function catchUpRemotes(model: RepositoryRemoteMember): Promise<void> {
+  try {
+    await model.states.remotes.refresh();
+  } catch {
+    // The mutation's result stands; see above.
+  }
 }
 
 function waitForRepositoryModel(

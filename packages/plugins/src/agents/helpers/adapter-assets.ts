@@ -5,13 +5,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export type AdapterAsset = {
   readonly name: string;
-  readonly specifier: string;
+  readonly package: string;
+  readonly entry: string;
   readonly format: 'esm' | 'cjs';
   readonly external?: readonly string[];
 };
 
 export function defineAdapterAsset(asset: AdapterAsset): AdapterAsset {
   return asset;
+}
+
+/** The absolute path of the adapter's executable inside its installed package. */
+export function resolveAdapterSource(asset: AdapterAsset, moduleUrl: string): string {
+  const packageJson = createRequire(moduleUrl).resolve(`${asset.package}/package.json`);
+  return join(dirname(packageJson), asset.entry);
 }
 
 export function adapterAssetFileName(asset: AdapterAsset): string {
@@ -34,7 +41,7 @@ export function resolveAdapterAssetFromUrl(asset: AdapterAsset, moduleUrl: strin
     if (existsSync(candidate)) return candidate;
   }
 
-  return createRequire(moduleUrl).resolve(asset.specifier);
+  return resolveAdapterSource(asset, moduleUrl);
 }
 
 export function adapterAssetFileUrl(asset: AdapterAsset, directory: string): string {

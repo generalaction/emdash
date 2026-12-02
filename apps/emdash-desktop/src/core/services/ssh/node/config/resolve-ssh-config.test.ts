@@ -1,5 +1,6 @@
 import type * as ChildProcessModule from 'node:child_process';
-import { execFile } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createExecFileSshConfigRunner,
   parseSshGOutput,
+  splitKnownHostsFileList,
   resolveAgentSocketFromSshConfig,
   resolveIdentityAgentFromSshConfig,
   resolveSshConfig,
@@ -14,9 +16,10 @@ import {
 
 vi.mock('node:child_process', async (original) => {
   const actual = await original<typeof ChildProcessModule>();
-  return { ...actual, execFile: vi.fn(actual.execFile) };
+  return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
+const hasSsh = spawnSync('ssh', ['-V'], { stdio: 'ignore' }).error === undefined;
 describe('parseSshGOutput', () => {
   it('parses effective OpenSSH config output including repeated and none values', () => {
     const config = parseSshGOutput(`
@@ -53,9 +56,133 @@ serveralivecountmax 2
       serverAliveCountMax: 2,
     });
   });
+
+  it.each([
+    ['inet', 'inet'],
+    ['inet6', 'inet6'],
+    ['any', undefined],
+  ])('parses AddressFamily %s', (value, expected) => {
+    const config = parseSshGOutput(`hostname h.example\naddressfamily ${value}\n`);
+    expect(config.addressFamily).toBe(expected);
+    expect('addressFamily' in config).toBe(expected !== undefined);
+  });
+});
+
+describe('parseSshGOutput known hosts options', () => {
+  it('exposes HostKeyAlias and the known_hosts file lists when present', () => {
+    expect(
+      parseSshGOutput(`
+hostname 10.0.0.5
+hostkeyalias bastion
+userknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2
+globalknownhostsfile none
+`)
+    ).toMatchObject({
+      hostKeyAlias: 'bastion',
+      userKnownHostsFile: ['~/.ssh/known_hosts', '~/.ssh/known_hosts2'],
+      globalKnownHostsFile: [],
+    });
+    expect(parseSshGOutput('hostname 10.0.0.5\n')).not.toHaveProperty('userKnownHostsFile');
+  });
+
+  it('reads the known_hosts lists with the split rule', () => {
+    expect(
+      parseSshGOutput(
+        [
+          'userknownhostsfile C:\\Users\\Jane Doe/.ssh/known_hosts C:\\Users\\Jane Doe/.ssh/known_hosts2',
+          'globalknownhostsfile __PROGRAMDATA__\\ssh/ssh_known_hosts __PROGRAMDATA__\\ssh/ssh_known_hosts2',
+        ].join('\n')
+      )
+    ).toMatchObject({
+      userKnownHostsFile: [
+        'C:\\Users\\Jane Doe/.ssh/known_hosts',
+        'C:\\Users\\Jane Doe/.ssh/known_hosts2',
+      ],
+      globalKnownHostsFile: [
+        '__PROGRAMDATA__\\ssh/ssh_known_hosts',
+        '__PROGRAMDATA__\\ssh/ssh_known_hosts2',
+      ],
+    });
+  });
+});
+
+describe('splitKnownHostsFileList', () => {
+  const oneDrive = 'C:\\Users\\Mary Jane\\OneDrive - Acme Corp\\My SSH Keys';
+  // [what ssh -G printed, the paths the rule reads]
+  it.each<[string, string, string[]]>([
+    [
+      'the default list',
+      '/home/u/.ssh/known_hosts /home/u/.ssh/known_hosts2',
+      ['/home/u/.ssh/known_hosts', '/home/u/.ssh/known_hosts2'],
+    ],
+    [
+      'a Linux home with a space',
+      '/home/Jane Doe/.ssh/known_hosts /home/Jane Doe/.ssh/known_hosts2',
+      ['/home/Jane Doe/.ssh/known_hosts', '/home/Jane Doe/.ssh/known_hosts2'],
+    ],
+    [
+      'a macOS home with a space',
+      '/Users/Jane Doe/.ssh/known_hosts /Users/Jane Doe/.ssh/known_hosts2',
+      ['/Users/Jane Doe/.ssh/known_hosts', '/Users/Jane Doe/.ssh/known_hosts2'],
+    ],
+    [
+      'a Windows home with a space',
+      'C:\\Users\\Jane Doe/.ssh/known_hosts C:\\Users\\Jane Doe/.ssh/known_hosts2',
+      ['C:\\Users\\Jane Doe/.ssh/known_hosts', 'C:\\Users\\Jane Doe/.ssh/known_hosts2'],
+    ],
+    [
+      'two files under OneDrive',
+      `${oneDrive}\\known_hosts ${oneDrive}\\known_hosts2`,
+      [`${oneDrive}\\known_hosts`, `${oneDrive}\\known_hosts2`],
+    ],
+    [
+      'one file with many spaces',
+      '/srv/a b c d e f g h i j k l m n o p/known_hosts',
+      ['/srv/a b c d e f g h i j k l m n o p/known_hosts'],
+    ],
+    ['/dev/null', '/dev/null', ['/dev/null']],
+    ['none', 'none', []],
+    ['none as one of several words', '/a/none none', ['/a/none none']],
+    [
+      'Windows backslashes',
+      'C:\\ssh\\known_hosts D:\\keys\\kh',
+      ['C:\\ssh\\known_hosts', 'D:\\keys\\kh'],
+    ],
+    [
+      'Windows forward slashes',
+      'C:/ssh/known_hosts d:/keys/kh',
+      ['C:/ssh/known_hosts', 'd:/keys/kh'],
+    ],
+    [
+      'a Windows share',
+      '\\\\server\\share\\known hosts \\\\server\\b',
+      ['\\\\server\\share\\known hosts', '\\\\server\\b'],
+    ],
+    // The review's cases: a relative path continues the previous path, and a space directly
+    // followed by `/`, `~` or a drive letter starts a new one. Both are the stated limit.
+    [
+      'a relative file after an absolute one',
+      '/home/u/.ssh/known_hosts relative_kh',
+      ['/home/u/.ssh/known_hosts relative_kh'],
+    ],
+    ['a relative path with a space', 'my dir/known_hosts', ['my dir/known_hosts']],
+    ['two relative files', 'hosts_a hosts_b', ['hosts_a hosts_b']],
+    ['a space before /', '/tmp/a /b/known_hosts', ['/tmp/a', '/b/known_hosts']],
+    ['a space before a drive letter', '/tmp/disk C:/known_hosts', ['/tmp/disk', 'C:/known_hosts']],
+    ['a space before ~/', '/tmp/my ~/known_hosts', ['/tmp/my', '~/known_hosts']],
+    ['a space before ~', '/tmp/my ~dir/known_hosts', ['/tmp/my', '~dir/known_hosts']],
+  ])('%s', (_label, value, paths) => {
+    expect(splitKnownHostsFileList(value)).toEqual(paths);
+  });
 });
 
 describe('resolveSshConfig', () => {
+  it('keeps the error code when ssh cannot be started', async () => {
+    await expect(
+      resolveSshConfig('corp-dev', { sshPath: '/nonexistent/emdash-test/ssh' })
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('rejects aliases that could be interpreted as ssh options', async () => {
     await expect(resolveSshConfig('-F/tmp/config')).rejects.toThrow('Invalid SSH config alias');
     await expect(resolveSshConfig('--')).rejects.toThrow('Invalid SSH config alias');
@@ -86,20 +213,38 @@ exit 255
   });
 
   it('times out ssh -G so Match exec cannot hang callers indefinitely', async () => {
+    // Like a slow `Match exec` command: a child of ssh that outlives it and holds its pipes.
+    // The lookup must fail at the timeout, not when that child finally exits.
     const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-g-timeout-'));
     const sshPath = join(dir, 'ssh');
-    await writeFile(
-      sshPath,
-      `#!/bin/sh
-sleep 2
-`
-    );
+    const marker = join(dir, 'match-exec-finished');
+    await writeFile(sshPath, `#!/bin/sh\n/bin/sh -c 'sleep 3; touch "$0"' '${marker}'\n`);
     await chmod(sshPath, 0o755);
 
     await expect(resolveSshConfig('corp-dev', { sshPath, timeoutMs: 50 })).rejects.toThrow(
       'ssh -G timed out after 50ms'
     );
+    expect(existsSync(marker)).toBe(false);
   });
+
+  it.skipIf(!hasSsh)(
+    'fails at the timeout while a real Match exec command still runs',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-g-match-exec-'));
+      const marker = join(dir, 'match-exec-finished');
+      const configPath = join(dir, 'config');
+      await writeFile(configPath, `Match exec "sleep 3; touch '${marker}'"\n  User someone\n`);
+      const runner = createExecFileSshConfigRunner({
+        extraArgs: ['-F', configPath],
+        timeoutMs: 200,
+      });
+
+      await expect(resolveSshConfig('corp-dev', { runner })).rejects.toThrow(
+        'ssh -G timed out after 200ms'
+      );
+      expect(existsSync(marker)).toBe(false);
+    }
+  );
 
   it('bounds ssh -G output with maxBuffer', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-g-max-buffer-'));
@@ -207,16 +352,28 @@ describe('createExecFileSshConfigRunner', () => {
     const sshPath = join(dir, 'ssh');
     await writeFile(sshPath, '#!/bin/sh\nprintf "hostname dev.internal\\n"\n');
     await chmod(sshPath, 0o755);
-    vi.mocked(execFile).mockClear();
+    vi.mocked(spawn).mockClear();
 
     await expect(createExecFileSshConfigRunner({ sshPath })('corp-dev')).resolves.toMatchObject({
       stdout: 'hostname dev.internal\n',
     });
-    expect(vi.mocked(execFile)).toHaveBeenCalledWith(
+    expect(vi.mocked(spawn)).toHaveBeenCalledWith(
       sshPath,
       ['-G', 'corp-dev'],
-      expect.objectContaining({ windowsHide: true }),
-      expect.any(Function)
+      expect.objectContaining({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     );
+  });
+
+  it('gives ssh -G no stdin to wait on, as OpenSSH for Windows would', async () => {
+    // OpenSSH for Windows never returns from ssh -G while its stdin is a pipe. Stand in for it
+    // with a script that reads stdin to the end before answering.
+    const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-config-stdin-'));
+    const sshPath = join(dir, 'ssh');
+    await writeFile(sshPath, '#!/bin/sh\ncat > /dev/null\nprintf "hostname dev.internal\\n"\n');
+    await chmod(sshPath, 0o755);
+
+    await expect(createExecFileSshConfigRunner({ sshPath })('corp-dev')).resolves.toMatchObject({
+      stdout: 'hostname dev.internal\n',
+    });
   });
 });

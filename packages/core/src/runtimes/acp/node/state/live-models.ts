@@ -20,6 +20,7 @@ import {
   type SessionSummary,
   type SessionUsage,
   type TerminalState,
+  type TranscriptSubagent,
 } from '#runtimes/acp/api';
 
 export const closedSessionState: SessionState = {
@@ -100,6 +101,67 @@ export type AcpSessionLiveHost = LeasedLiveModelProvider<typeof acpApiContract.s
 export type AcpSessionsLiveHost = LeasedLiveModelProvider<typeof acpApiContract.sessions> & {
   model: SessionsListModel;
 };
+export type SubagentSnapshot = {
+  state: SessionState;
+  config: SessionConfigState;
+  info: TranscriptSubagent | null;
+};
+export type SubagentLiveModel = {
+  state: Cell<SessionState | undefined>;
+  config: Cell<SessionConfigState | undefined>;
+  info: Cell<TranscriptSubagent | null | undefined>;
+};
+export type AcpSubagentLiveHost = LeasedLiveModelProvider<typeof acpApiContract.subagent> & {
+  models: Family<string, SubagentLiveModel>;
+};
+
+export function subagentModelKey(conversationId: string, sessionId: string): string {
+  return JSON.stringify([conversationId, sessionId]);
+}
+
+/**
+ * Subagent models are created when observed, seeded from `read`; the runtime then updates
+ * the models that exist (`models.peekMember`) as the subagent's transcript changes.
+ */
+export function createAcpSubagentLiveHost(
+  read: (conversationId: string, sessionId: string) => SubagentSnapshot | undefined
+): AcpSubagentLiveHost {
+  const models = family<string, SubagentLiveModel>(
+    (key) => {
+      const [conversationId, sessionId] = JSON.parse(key) as [string, string];
+      const current = read(conversationId, sessionId);
+      return {
+        state: cell<SessionState | undefined>(current?.state, { name: 'acp-subagent-state' }),
+        config: cell<SessionConfigState | undefined>(current?.config, {
+          name: 'acp-subagent-config',
+        }),
+        info: cell<TranscriptSubagent | null | undefined>(current?.info, {
+          name: 'acp-subagent-info',
+        }),
+      };
+    },
+    { key: (key) => key, name: 'acp-subagent-projections' }
+  );
+  const model = (key: { conversationId: string; sessionId: string }) =>
+    models(subagentModelKey(key.conversationId, key.sessionId));
+  const provider = expose(
+    acpApiContract.subagent,
+    {
+      state: (key) => model(key).state,
+      config: (key) => model(key).config,
+      info: (key) => model(key).info,
+    },
+    { publish: 'diff' }
+  );
+  return {
+    ...provider,
+    models,
+    async dispose() {
+      await provider.dispose();
+      await models.dispose();
+    },
+  };
+}
 
 export function createAcpSessionLiveHost(): AcpSessionLiveHost {
   const models = family<string, SessionLiveModels>(() => createProjection(), {

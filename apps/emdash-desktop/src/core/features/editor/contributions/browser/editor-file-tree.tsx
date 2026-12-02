@@ -526,6 +526,10 @@ export const EditorFileTree = observer(function EditorFileTree() {
         toast.error('Copy failed', { description: resultErrorMessage(result.error) });
         return;
       }
+      if (result.data.binary) {
+        toast.error('Copy failed', { description: 'Binary files cannot be copied as text.' });
+        return;
+      }
       if (result.data.truncated) {
         toast.error('Copy failed', { description: 'File is too large to copy.' });
         return;

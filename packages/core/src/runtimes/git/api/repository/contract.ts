@@ -7,6 +7,7 @@ import {
   mutation,
 } from '@emdash/wire/rpc';
 import { z } from 'zod';
+import { safeGitRevisionSchema } from '#runtimes/git/api/checkout/schemas';
 import {
   fetchErrorSchema,
   fetchPrForReviewErrorSchema,
@@ -16,6 +17,7 @@ import { gitRefsStateSchema } from '#runtimes/git/api/repository/states/refs';
 import { gitRemotesStateSchema } from '#runtimes/git/api/repository/states/remotes';
 import { gitWorktreesStateSchema } from '#runtimes/git/api/repository/states/worktrees';
 import { transferProgressSchema } from '#runtimes/git/api/schemas';
+import { safeGitRemoteUrlSchema } from '#runtimes/git/api/schemas';
 import { repositorySelectorSchema } from '#runtimes/git/api/selectors';
 import { fetchJobInputSchema, fetchPrForReviewJobInputSchema } from './schemas';
 
@@ -28,7 +30,18 @@ export const gitRepositoryContract = defineContract({
     },
     mutations: {
       addRemote: mutation({
-        input: z.object({ name: z.string(), url: z.string() }),
+        input: z.object({ name: safeGitRevisionSchema, url: safeGitRemoteUrlSchema }),
+        data: z
+          .object({
+            remoteAdded: z.literal(true),
+            remoteListRefreshed: z.boolean(),
+            refreshError: z.string().optional(),
+          })
+          .optional(),
+        error: gitCommandErrorSchema,
+      }),
+      removeRemote: mutation({
+        input: z.object({ name: safeGitRevisionSchema }),
         data: z.void(),
         error: gitCommandErrorSchema,
       }),
@@ -41,10 +54,15 @@ export const gitRepositoryContract = defineContract({
     error: gitCommandErrorSchema,
   }),
   getDefaultBranch: fallible({
-    input: repositorySelectorSchema.extend({ remote: z.string() }),
+    input: repositorySelectorSchema.extend({ remote: safeGitRevisionSchema }),
     // Null when neither the local symbolic ref nor `remote show` knows the
     // remote HEAD — the caller's resolver owns any further inference.
     data: z.object({ branch: z.string().nullable() }),
+    error: gitCommandErrorSchema,
+  }),
+  deletePrRef: fallible({
+    input: repositorySelectorSchema.extend({ prNumber: z.number().int().positive() }),
+    data: z.void(),
     error: gitCommandErrorSchema,
   }),
 
@@ -54,6 +72,7 @@ export const gitRepositoryContract = defineContract({
     result: z.void(),
     error: fetchErrorSchema,
   }),
+  /** @deprecated Use fetch with a refspec. Retained for workspace-server protocol 13 clients. */
   fetchPrForReview: liveJob({
     input: fetchPrForReviewJobInputSchema,
     progress: transferProgressSchema,

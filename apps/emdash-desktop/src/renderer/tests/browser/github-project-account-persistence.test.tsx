@@ -56,6 +56,7 @@ const repository = {
     pushRemote: { value: 'origin', provenance: { kind: 'inferred', from: 'base remote' } },
   },
   addRemote: vi.fn(),
+  removeRemote: vi.fn(),
   fetchRemote: vi.fn(),
   refreshLocal: vi.fn(),
   refreshRemote: vi.fn(),
@@ -164,6 +165,7 @@ describe('project account persistence in GitHub actions', () => {
       error: 'Repository fixture stopped',
     });
     repository.addRemote.mockResolvedValue({ success: true });
+    repository.removeRemote.mockResolvedValue({ success: true });
     repository.fetchRemote.mockResolvedValue({ success: true });
     checkout.publishCurrentBranch.mockResolvedValue({ success: true });
     controller = {
@@ -298,14 +300,160 @@ describe('project account persistence in GitHub actions', () => {
     expect(mocks.createRepository).toHaveBeenCalledWith(
       expect.objectContaining({ accountId: 'work', initializeWithReadme: false })
     );
-    expect(repository.fetchRemote).toHaveBeenCalledWith({
-      providerId: 'github',
-      accountId: 'work',
+    expect(repository.fetchRemote).toHaveBeenCalledWith(
+      { providerId: 'github', accountId: 'work' },
+      { remote: 'origin' }
+    );
+    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith(
+      { providerId: 'github', accountId: 'work' },
+      { remote: 'origin' }
+    );
+  });
+
+  it('shows the Git error when fetching a linked remote fails', async () => {
+    repository.fetchRemote.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'auth_required', message: 'Authentication required' },
     });
-    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith({
-      providerId: 'github',
-      accountId: 'work',
+    await render('remote');
+    await act(async () => button('Link Existing').click());
+    await act(async () => page.getByRole('textbox', { name: 'Remote URL' }).fill(repositoryUrl));
+    await act(async () => button('Link & Publish').click());
+
+    expect(repository.addRemote).toHaveBeenCalledExactlyOnceWith('origin', repositoryUrl);
+    expect(repository.fetchRemote).toHaveBeenCalledExactlyOnceWith(undefined, { remote: 'origin' });
+    expect(document.body.textContent).toContain(
+      'Failed to fetch remote: Git is not authenticated.'
+    );
+    expect(repository.removeRemote).toHaveBeenCalledExactlyOnceWith('origin');
+    expect(document.body.textContent).not.toContain('could not be removed');
+    expect(checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect(controller.complete).not.toHaveBeenCalled();
+  });
+
+  it('never shows the raw Git output of a failed fetch or publish', async () => {
+    const rawGitOutput =
+      "fatal: repository 'https://FAKETOKEN123@git.example.com/o/r.git/' not found";
+    repository.fetchRemote.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'git_error', message: rawGitOutput },
     });
+    await render('remote');
+    await act(async () => button('Link Existing').click());
+    await act(async () => page.getByRole('textbox', { name: 'Remote URL' }).fill(repositoryUrl));
+    await act(async () => button('Link & Publish').click());
+
+    expect(document.body.textContent).toContain('Failed to fetch remote: Git fetch failed.');
+    expect(document.body.textContent).not.toContain('FAKETOKEN123');
+    expect(checkout.publishCurrentBranch).not.toHaveBeenCalled();
+
+    checkout.publishCurrentBranch.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'auth_failed', message: rawGitOutput },
+    });
+    await act(async () => button('Link & Publish').click());
+
+    expect(document.body.textContent).toContain(
+      'Failed to publish branch: Git authentication failed.'
+    );
+    expect(document.body.textContent).not.toContain('FAKETOKEN123');
+    expect(repository.removeRemote).toHaveBeenCalledTimes(2);
+    expect(repository.removeRemote).toHaveBeenLastCalledWith('origin');
+    expect(document.body.textContent).not.toContain('could not be removed');
+    expect(controller.complete).not.toHaveBeenCalled();
+  });
+
+  async function startLinking() {
+    await render('remote');
+    await act(async () => button('Link Existing').click());
+    await act(async () => page.getByRole('textbox', { name: 'Remote URL' }).fill(repositoryUrl));
+  }
+
+  it('runs one Link & Publish when it is pressed twice before the first one finishes', async () => {
+    const fetch = deferred<{ success: true }>();
+    repository.fetchRemote.mockReturnValueOnce(fetch.promise);
+    await startLinking();
+
+    await act(async () => {
+      const submit = button('Link & Publish');
+      submit.click();
+      submit.click();
+    });
+    expect(repository.addRemote).toHaveBeenCalledOnce();
+    expect(button('Adding...').disabled).toBe(true);
+
+    await act(async () => fetch.resolve({ success: true }));
+    expect(repository.addRemote).toHaveBeenCalledOnce();
+    expect(checkout.publishCurrentBranch).toHaveBeenCalledOnce();
+    expect(controller.complete).toHaveBeenCalledOnce();
+  });
+
+  it('creates one forge repository when Create & Publish is pressed twice', async () => {
+    const created = deferred<{ success: true; repoUrl: string }>();
+    mocks.createRepository.mockReturnValueOnce(created.promise);
+    await render('remote');
+
+    await act(async () => {
+      const submit = button('Create & Publish');
+      submit.click();
+      submit.click();
+    });
+    await act(async () =>
+      created.resolve({ success: true, repoUrl: 'https://github.com/personal/repo.git' })
+    );
+
+    expect(mocks.createRepository).toHaveBeenCalledOnce();
+    expect(repository.addRemote).toHaveBeenCalledOnce();
+  });
+
+  it('holds the close guard while a submit is running', async () => {
+    const fetch = deferred<{ success: true }>();
+    repository.fetchRemote.mockReturnValueOnce(fetch.promise);
+    await startLinking();
+
+    await act(async () => button('Link & Publish').click());
+    expect(controller.setCloseGuard).toHaveBeenLastCalledWith(true);
+
+    await act(async () => fetch.resolve({ success: true }));
+    expect(controller.setCloseGuard).toHaveBeenLastCalledWith(false);
+  });
+
+  it('does not link a created repository once the modal has gone', async () => {
+    const created = deferred<{ success: true; repoUrl: string }>();
+    mocks.createRepository.mockReturnValueOnce(created.promise);
+    await render('remote');
+    await act(async () => button('Create & Publish').click());
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () =>
+      created.resolve({ success: true, repoUrl: 'https://github.com/personal/repo.git' })
+    );
+
+    expect(mocks.createRepository).toHaveBeenCalledOnce();
+    expect(repository.addRemote).not.toHaveBeenCalled();
+    expect(repository.fetchRemote).not.toHaveBeenCalled();
+    expect(checkout.publishCurrentBranch).not.toHaveBeenCalled();
+  });
+
+  it('offers Done after linking a remote that already has commits', async () => {
+    checkout.publishCurrentBranch.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'rejected', message: 'non-fast-forward' },
+    });
+    await startLinking();
+    await act(async () => button('Link & Publish').click());
+
+    expect(document.body.textContent).toContain(
+      'Remote already has commits. Linking succeeded, but integrating histories must be resolved manually.'
+    );
+    expect(repository.removeRemote).not.toHaveBeenCalled();
+    expect(() => button('Link & Publish')).toThrow('Missing button');
+
+    await act(async () => button('Done').click());
+    expect(controller.complete).toHaveBeenCalledOnce();
+    expect(repository.addRemote).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain('already exists');
   });
 
   it('creates a GitLab remote with the selected account and nested group', async () => {
@@ -334,14 +482,14 @@ describe('project account persistence in GitHub actions', () => {
       'origin',
       'https://gitlab.com/parent/nested/repo.git'
     );
-    expect(repository.fetchRemote).toHaveBeenCalledWith({
-      providerId: 'gitlab',
-      accountId: 'gitlab-work',
-    });
-    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith({
-      providerId: 'gitlab',
-      accountId: 'gitlab-work',
-    });
+    expect(repository.fetchRemote).toHaveBeenCalledWith(
+      { providerId: 'gitlab', accountId: 'gitlab-work' },
+      { remote: 'origin' }
+    );
+    expect(checkout.publishCurrentBranch).toHaveBeenCalledWith(
+      { providerId: 'gitlab', accountId: 'gitlab-work' },
+      { remote: 'origin' }
+    );
   });
 
   it('retains Add Remote action credentials when remembering the account fails', async () => {

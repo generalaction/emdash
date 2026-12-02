@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
+import { withDecodedHookScripts } from '../../testing/decode-hook-text';
 import { CODEX_CONFIG_PATH, CODEX_LEGACY_HOOKS_PATH, buildCodexHookConfig } from './hooks';
 
 function createMemoryFs(initial: Record<string, string> = {}): PluginFs & {
@@ -69,8 +70,10 @@ describe('buildCodexHookConfig', () => {
     expect(config).toContain('model = "gpt-5"');
     expect(config).toContain('echo user-stop');
     expect(config).toContain('echo user-prompt');
-    expect(config).toContain('notification_type');
-    expect(config).toContain('session-start');
+    // Windows hook commands carry their script as base64, so decode before looking for payloads.
+    const decoded = withDecodedHookScripts(config ?? '');
+    expect(decoded).toContain('notification_type');
+    expect(decoded).toContain('session-start');
   });
 
   it('keeps legacy hooks.json when writing config.toml fails', async () => {

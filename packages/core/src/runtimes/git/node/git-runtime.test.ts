@@ -6,6 +6,11 @@ import { promisify } from 'node:util';
 import { ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { gitContract } from '#runtimes/git/api';
+import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
+import { GitCheckoutRuntime } from '#runtimes/git/node/checkout/checkout-runtime';
+import { GitLogParseError, GitRevisionValidationError } from '#runtimes/git/node/checkout/errors';
+import { GitRepository } from '#runtimes/git/node/repository/git-repository';
+import { GitRepositoryRuntime } from '#runtimes/git/node/repository/repository-runtime';
 import { hostPath } from '#runtimes/git/node/testing/paths';
 import { ExecError, type BoundExec } from '#services/exec/api';
 import type { IWatchService } from '#services/fs-watch/api';
@@ -85,6 +90,56 @@ function createFailingExec(error: unknown): BoundExec {
 }
 
 describe('GitRuntime', () => {
+  it('maps malformed log output to a git_error result', async () => {
+    const checkoutRoot = path.join(tmpdir(), 'emdash-checkout');
+    const checkoutRuntime = new GitCheckoutRuntime({
+      useCheckout: async (_selector: unknown, run: (checkout: unknown) => Promise<unknown>) =>
+        run({
+          getLog: async () => {
+            throw new GitLogParseError('malformed record');
+          },
+          getCommitFiles: async () => {
+            throw new GitRevisionValidationError('--unsafe');
+          },
+        }),
+    } as unknown as GitAllocationGraph);
+
+    await expect(checkoutRuntime.getLog(checkoutSelector(checkoutRoot))).resolves.toEqual({
+      success: false,
+      error: {
+        type: 'git_error',
+        message: 'Invalid git log output: malformed record',
+      },
+    });
+    await expect(
+      checkoutRuntime.getCommitFiles({ ...checkoutSelector(checkoutRoot), hash: '--unsafe' })
+    ).resolves.toEqual({
+      success: false,
+      error: {
+        type: 'git_error',
+        message: "Invalid git revision: unsafe revision '--unsafe'",
+      },
+    });
+  });
+
+  it('maps truncated worktree list output to a git_error result', async () => {
+    const exec = {
+      file: 'git-truncated-worktree-list',
+      exec: async () => ({ stdout: 'worktree /repo\0HEAD 123\0branch refs/heads/main' }),
+    } as unknown as BoundExec;
+    const repository = new GitRepository({ identity: {} as never, exec });
+    const repositoryRuntime = new GitRepositoryRuntime({
+      useRepository: async (_selector: unknown, run: (repository: unknown) => Promise<unknown>) =>
+        run(repository),
+    } as unknown as GitAllocationGraph);
+
+    const result = await repositoryRuntime.listWorktrees(
+      repositorySelector(path.join(tmpdir(), 'emdash-repo'))
+    );
+
+    expect(result).toMatchObject({ success: false, error: { type: 'git_error' } });
+  });
+
   it('owns the live-model hosts served by the standard Git contract', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
 
@@ -194,7 +249,10 @@ describe('GitRuntime', () => {
         success: false,
         error: {
           type: 'inspect-failed',
-          message: expect.stringContaining('not a git repository:'),
+          // Git 2.56 reworded the broken-gitfile error.
+          message: expect.stringMatching(
+            /not a git repository:|gitfile does not point to a valid repository:/
+          ),
         },
       };
       await expect(runtime.provisioning.inspectPath(hostPath(directory))).resolves.toMatchObject(
@@ -360,6 +418,24 @@ describe('GitRuntime', () => {
           kind: 'repository',
           rootPath: hostPath(await realpath(target)),
           baseRef: 'origin/main',
+        },
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('rejects an option-like clone URL before invoking Git', async () => {
+    const runtime = new GitRuntime();
+    const target = path.join(tmpdir(), 'emdash-option-like-clone');
+    try {
+      await expect(
+        runtime.provisioning.cloneRepository('-unsafe', hostPath(target))
+      ).resolves.toEqual({
+        success: false,
+        error: {
+          type: 'git_error',
+          message: "Invalid git remote URL: unsafe URL '-unsafe'",
         },
       });
     } finally {

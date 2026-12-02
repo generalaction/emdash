@@ -48,7 +48,8 @@ See the state bridge tests under `src/state/bridge/`.
 - `call` invokes `controller.call(path, input, meta)`.
 - `snapshot` calls `LiveSource.snapshot()`.
 - `attach` subscribes to a live source and forwards `update` messages.
-- `detach` unsubscribes.
+- `detach` unsubscribes. A detach carrying an attachment id only releases the
+  matching attachment, while an unstamped detach keeps compatibility with old clients.
 - `cancel` aborts an in-flight call by id.
 
 ```ts
@@ -62,6 +63,19 @@ const stop = serve(pair.right, controller, {
 `serve()` returns an unsubscribe. Call it when the transport or server session
 goes away. It also aborts in-flight calls and detaches live subscriptions when
 the transport disconnects or when the serve loop is disposed.
+
+Each topic attachment has the client-provided attach request id as its identity.
+Frames for that attachment carry the same optional `attachId`. A new attach for
+the same topic with a different id replaces the old attachment, and a repeated
+attach id is idempotent. This replacement rule makes a late frame or detach from
+an earlier attachment harmless. One `Connection` still deduplicates repeated
+attachments to a topic for its local subscribers.
+
+Live-topic sharing between two `Connection` objects on one transport is not
+supported. The later attachment replaces the earlier one, and the earlier
+connection drops the replacement's stamped frames. Production transports give
+each live-topic owner one connection, so this replacement is only a guard against
+misuse and late messages.
 
 ## Validation
 

@@ -57,16 +57,16 @@ function criticalPhases(services: QuitCleanupServices): Phase<void>[] {
       run: () => appScope.dispose(),
     },
     {
+      name: 'telemetry-service',
+      run: () => telemetryService.dispose(),
+    },
+    {
       name: 'database',
       run: () => closeAppDb(),
     },
     {
       name: 'editor-buffers',
       run: async () => services.editorBuffers.dispose(),
-    },
-    {
-      name: 'telemetry-service',
-      run: () => telemetryService.dispose(),
     },
   ];
 }

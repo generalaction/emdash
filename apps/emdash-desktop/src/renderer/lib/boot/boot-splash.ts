@@ -6,6 +6,10 @@
 
 const SPLASH_ID = 'boot-splash';
 const ESCAPE_ID = 'boot-splash-escape';
+/** Same 60 s as the main-process boot watchdog, measured from page load. */
+export const SPLASH_ESCAPE_AFTER_MS = 60_000;
+
+let escapeTimer: ReturnType<typeof setTimeout> | undefined;
 
 function splashElement(): HTMLElement | null {
   return document.getElementById(SPLASH_ID);
@@ -19,6 +23,12 @@ function splashElement(): HTMLElement | null {
 export function initBootSplash(): void {
   if (!splashElement()) return;
   window.electronAPI.onBootStuck(() => showBootSplashEscapeHatch());
+  // The main watchdog disarms once the backend has started; a splash still up at
+  // 60 s for any other reason (a stalled gate condition) gets the same escape.
+  escapeTimer = window.setTimeout(
+    showBootSplashEscapeHatch,
+    Math.max(0, SPLASH_ESCAPE_AFTER_MS - performance.now())
+  );
   document.getElementById('boot-splash-restart')?.addEventListener('click', () => {
     void window.electronAPI.requestBootEscape('restart');
   });
@@ -28,9 +38,10 @@ export function initBootSplash(): void {
 }
 
 /**
- * Reveals the "taking too long" escape hatch. Only called when the boot
- * watchdog trips or the renderer bootstrap fails fatally; a splash that has
- * already lifted means the user has real UI, so this becomes a no-op.
+ * Reveals the "taking too long" escape hatch. Called when the boot watchdog
+ * trips, when the splash is still up 60 s after page load, or when the renderer
+ * bootstrap fails fatally; a splash that has already lifted means the user has
+ * real UI, so this becomes a no-op. Idempotent: a second caller changes nothing.
  */
 export function showBootSplashEscapeHatch(): void {
   const splash = splashElement();
@@ -40,6 +51,7 @@ export function showBootSplashEscapeHatch(): void {
 
 /** Fades the splash out and removes it from the DOM. */
 export function dismissBootSplash(): void {
+  window.clearTimeout(escapeTimer);
   const splash = splashElement();
   if (!splash) return;
   splash.classList.add('boot-splash-done');

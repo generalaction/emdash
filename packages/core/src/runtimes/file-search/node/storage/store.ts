@@ -13,12 +13,21 @@ export type FileSearchDb = BetterSQLite3Database<typeof schema>;
 export const fileSearchStore: DurableSqliteStore<FileSearchDb, Database.Database> =
   defineDurableSqliteStore({
     name: 'file-search',
-    driver: betterSqlite3Driver,
+    driver: {
+      open(path) {
+        const connection = betterSqlite3Driver.open(path);
+        // Takes effect only before the first table exists, i.e. for a new or recreated file.
+        connection.exec('PRAGMA auto_vacuum = INCREMENTAL');
+        return connection;
+      },
+    },
     migrations,
     createOrm: (connection) => drizzle(connection.native, { schema }),
     postMigrate: [
       (connection) => {
         connection.exec('PRAGMA synchronous = NORMAL');
+        // Checkpoints truncate the WAL back to this size instead of keeping its high-water mark.
+        connection.exec('PRAGMA journal_size_limit = 67108864');
         ensureFileSearchFtsSchema(connection);
       },
     ],

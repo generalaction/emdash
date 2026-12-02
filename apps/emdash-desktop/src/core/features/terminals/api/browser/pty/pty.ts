@@ -26,6 +26,26 @@ export const TERMINAL_PADDING_PX = 8;
 // default line height so ANSI block QR codes have no vertical seams.
 export const TERMINAL_LINE_HEIGHT = 1;
 export const TERMINAL_LETTER_SPACING = 0;
+// The theme defines no ANSI palette, so TUIs that pick ANSI black or white for
+// the "other" polarity (e.g. Claude Code question titles) vanish on our
+// backgrounds. When a cell's foreground is below this WCAG ratio against its
+// background, xterm lightens or darkens the foreground until it meets the ratio.
+// This applies to ANSI, 256-colour, 24-bit and default foregrounds, on explicit
+// backgrounds and in the selection. Backgrounds never change, dim cells only
+// need half the ratio, and Powerline and box/block glyphs (U+2500–U+259F) are
+// skipped so bars and borders still blend. Inverted default colours are not
+// corrected.
+export const TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
+
+/**
+ * xterm options shared by every terminal the app creates, so cell metrics and
+ * the contrast floor cannot drift between terminal surfaces.
+ */
+export const SHARED_TERMINAL_OPTIONS = {
+  lineHeight: TERMINAL_LINE_HEIGHT,
+  letterSpacing: TERMINAL_LETTER_SPACING,
+  minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST_RATIO,
+} as const satisfies ITerminalOptions;
 
 // ── Theme helpers ─────────────────────────────────────────────────────────────
 
@@ -36,9 +56,13 @@ export interface SessionTheme {
 }
 
 export type FrontendPtyConnector = {
-  connect(terminal: Terminal): Promise<() => void> | (() => void);
+  connect(terminal: Pick<Terminal, 'reset' | 'write'>): Promise<() => void> | (() => void);
   sendInput?(data: string): void;
+  /** Finish reporting input for a recovered or closing pane. */
+  flushInput?(): void;
   resize?(cols: number, rows: number): void;
+  /** Input the view discarded before sending it (e.g. keys typed into a read-only pane). */
+  dropped?(data: string): void;
 };
 
 export function readXtermCssVars(): ITerminalOptions['theme'] {
@@ -99,6 +123,8 @@ export class FrontendPty {
   readonly ownedContainer: HTMLDivElement;
   private theme?: SessionTheme;
   private offData: (() => void) | null = null;
+  private connectGeneration = 0;
+  private disposed = false;
   private hoveredOscLink: HoveredLink | null = null;
   private readonly linkMouseListeners = new AbortController();
   private cancelLinkClick: (() => void) | null = null;
@@ -128,8 +154,7 @@ export class FrontendPty {
       // column 0 and mangling column alignment, while leaving plain shells fine.
       fontFamily: buildTerminalFontFamily(),
       fontSize: 13,
-      lineHeight: TERMINAL_LINE_HEIGHT,
-      letterSpacing: TERMINAL_LETTER_SPACING,
+      ...SHARED_TERMINAL_OPTIONS,
       allowProposedApi: true,
       scrollOnUserInput: false,
       linkHandler: {
@@ -318,13 +343,39 @@ export class FrontendPty {
    * ready once the connector has replayed its snapshot.
    */
   async connect(): Promise<void> {
+    if (this.disposed) return;
+    const generation = ++this.connectGeneration;
     this.offData?.();
     this.offData = null;
-    this.offData = await this.connector.connect(this.terminal);
+    const isCurrent = () => !this.disposed && this.connectGeneration === generation;
+    let offData: () => void;
+    try {
+      offData = await this.connector.connect({
+        reset: () => {
+          if (isCurrent()) this.terminal.reset();
+        },
+        write: (data, callback) => {
+          if (isCurrent()) this.terminal.write(data, callback);
+        },
+      });
+    } catch (error) {
+      if (this.connectGeneration === generation) this.connectGeneration += 1;
+      throw error;
+    }
+    if (!isCurrent()) {
+      offData();
+      return;
+    }
+    this.offData = offData;
   }
 
   sendInput(data: string): void {
     this.connector.sendInput?.(data);
+  }
+
+  /** Records input the view discarded without sending, so it counts as lost. */
+  reportDroppedInput(data: string): void {
+    this.connector.dropped?.(data);
   }
 
   resizeBackend(cols: number, rows: number): void {
@@ -376,8 +427,12 @@ export class FrontendPty {
    * removes the owned container from the DOM.
    */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     FrontendPty.all.delete(this);
-    FrontendPty.bySession.delete(this.sessionId);
+    if (FrontendPty.bySession.get(this.sessionId) === this) {
+      FrontendPty.bySession.delete(this.sessionId);
+    }
     this.cancelLinkClick?.();
     this.linkMouseListeners.abort();
     this.hoveredOscLink = null;

@@ -4,6 +4,12 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { BoundExec } from '#services/exec/api';
 import { defaultGitExecFactory, type GitExecFactory } from '#services/exec/node/git-exec';
 
+/** How to recover from a worktree root that overlaps the repository. */
+const WORKTREE_ROOT_OVERLAP_GUIDANCE =
+  'Change the Worktree root to a directory outside the repository, either for this project ' +
+  "(the project's settings) or as the host default (Settings → System for this computer, " +
+  'Settings → Machines for a remote machine), then delete this failed task and create a new one.';
+
 export type WorktreePathMutation = 'create' | 'remove';
 
 export type WorktreePathError = {
@@ -20,6 +26,7 @@ export type ValidateWorktreePathOptions = {
   pathExists?: (path: string) => Promise<boolean>;
   canonicalPath?: (path: string) => Promise<string>;
   canonicalPotentialPath?: (path: string) => Promise<string>;
+  pathImpl?: Pick<typeof path, 'resolve' | 'relative' | 'sep' | 'isAbsolute'>;
 };
 
 /**
@@ -34,24 +41,36 @@ export async function validateWorktreePath(
 ): Promise<Result<void, WorktreePathError>> {
   const createGitExec = options.createGitExec ?? defaultGitExecFactory;
   const exists = options.pathExists ?? defaultPathExists;
+  const pathOps = options.pathImpl ?? path;
   const canonical =
-    options.canonicalPath ?? (options.pathExists ? identityCanonicalPath : defaultCanonicalPath);
+    options.canonicalPath ??
+    (options.pathExists
+      ? (value: string) => Promise.resolve(pathOps.resolve(value))
+      : defaultCanonicalPath);
   const canonicalPotential =
     options.canonicalPotentialPath ??
     options.canonicalPath ??
-    (options.pathExists ? identityCanonicalPath : defaultCanonicalPotentialPath);
-  const repoPath = path.resolve(options.repoPath);
-  const targetPath = path.resolve(options.targetPath);
+    (options.pathExists
+      ? (value: string) => Promise.resolve(pathOps.resolve(value))
+      : defaultCanonicalPotentialPath);
+  const repoPath = pathOps.resolve(options.repoPath);
+  const targetPath = pathOps.resolve(options.targetPath);
   const [canonicalRepoPath, canonicalTargetPath] = await Promise.all([
     canonical(repoPath),
     canonicalPotential(targetPath),
   ]);
 
-  if (canonicalTargetPath === canonicalRepoPath) {
+  const samePath = pathOps.relative(canonicalRepoPath, canonicalTargetPath) === '';
+  if (options.mutation === 'create') {
+    if (samePath || pathsOverlap(canonicalRepoPath, canonicalTargetPath, pathOps)) {
+      return unsafe(
+        options.targetPath,
+        `new worktrees must not contain or be inside the repository at ${options.repoPath}. ` +
+          WORKTREE_ROOT_OVERLAP_GUIDANCE
+      );
+    }
+  } else if (samePath) {
     return unsafe(options.targetPath, 'the repository root is not a removable worktree');
-  }
-  if (options.mutation === 'create' && pathsOverlap(canonicalRepoPath, canonicalTargetPath)) {
-    return unsafe(options.targetPath, 'new worktrees must not contain or be inside the repository');
   }
 
   const targetExists = await exists(targetPath);
@@ -88,17 +107,25 @@ async function gitCommonDir(exec: BoundExec, signal?: AbortSignal): Promise<stri
   }
 }
 
-function pathsOverlap(repoPath: string, targetPath: string): boolean {
-  return isDescendant(repoPath, targetPath) || isDescendant(targetPath, repoPath);
+function pathsOverlap(
+  repoPath: string,
+  targetPath: string,
+  pathOps: Pick<typeof path, 'relative' | 'sep' | 'isAbsolute'>
+): boolean {
+  return isDescendant(repoPath, targetPath, pathOps) || isDescendant(targetPath, repoPath, pathOps);
 }
 
-function isDescendant(parentPath: string, candidatePath: string): boolean {
-  const relative = path.relative(parentPath, candidatePath);
+function isDescendant(
+  parentPath: string,
+  candidatePath: string,
+  pathOps: Pick<typeof path, 'relative' | 'sep' | 'isAbsolute'>
+): boolean {
+  const relative = pathOps.relative(parentPath, candidatePath);
   return (
     relative !== '' &&
     relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
+    !relative.startsWith(`..${pathOps.sep}`) &&
+    !pathOps.isAbsolute(relative)
   );
 }
 
@@ -135,10 +162,6 @@ async function defaultCanonicalPotentialPath(targetPath: string): Promise<string
       candidate = parent;
     }
   }
-}
-
-async function identityCanonicalPath(targetPath: string): Promise<string> {
-  return path.resolve(targetPath);
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {

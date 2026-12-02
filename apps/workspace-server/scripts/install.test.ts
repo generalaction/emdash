@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { delimiter, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -46,7 +46,10 @@ describe('workspace-server install.sh', () => {
     expect(result.stderr.toString()).toContain('--version is required');
   });
 
-  it('installs a pinned version atomically and skips the artifact on a repeated run', async () => {
+  it('installs a pinned version atomically and skips the artifact on a repeated run', async (ctx) => {
+    // POSIX-only: the installer atomically swaps a `current` symlink, which Windows cannot
+    // create without extra privileges.
+    if (process.platform === 'win32') ctx.skip();
     const fixture = await createFixture({ os: 'Linux', machine: 'x86_64' });
 
     try {
@@ -66,7 +69,10 @@ describe('workspace-server install.sh', () => {
     }
   });
 
-  it('installs on Apple silicon macOS with BSD userland and replaces current atomically', async () => {
+  it('installs on Apple silicon macOS with BSD userland and replaces current atomically', async (ctx) => {
+    // POSIX-only: the installer atomically swaps a `current` symlink, which Windows cannot
+    // create without extra privileges.
+    if (process.platform === 'win32') ctx.skip();
     const fixture = await createFixture({ os: 'Darwin', machine: 'arm64' });
     const root = resolve(fixture.home, '.emdash/workspace-server');
     const previousVersion = '1.0.0';
@@ -84,7 +90,11 @@ describe('workspace-server install.sh', () => {
       expect(await readLog(fixture.logs.tar)).not.toContain('--warning=no-unknown-keyword');
       expect(await readLog(fixture.logs.checksum)).toEqual(['shasum -a 256 -c -']);
       expect(await readLog(fixture.logs.node)).toEqual(['--input-type=module', '-e']);
-      expect(await readLog(fixture.logs.mv)).not.toContainEqual(expect.stringContaining('-T'));
+      // BSD mv has no -T. Check the options only: the temp paths are random and can contain "-T".
+      const mvOptionsWithT = (await readLog(fixture.logs.mv)).filter((line) =>
+        line.split(' ').some((arg) => /^-[A-Za-z]*T/.test(arg))
+      );
+      expect(mvOptionsWithT).toEqual([]);
 
       const second = spawnSync('sh', fixture.args, { env: fixture.env });
       expect(second.status, second.stderr.toString()).toBe(0);
@@ -166,7 +176,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 printf '%s\\n' "$url" >> "$CURL_LOG"
-cp "\${url#file://}" "$output"`
+# On Windows pathToFileURL yields file:///C:/..., which leaves "/C:/..." that sh cannot open.
+src_path=\${url#file://}
+case "$src_path" in /[A-Za-z]:/*) src_path=\${src_path#/} ;; esac
+cp "$src_path" "$output"`
     ),
     isDarwin
       ? writeExecutable(
@@ -240,7 +253,7 @@ fi`
     NODE_LOG: logs.node,
     TEST_NODE: process.execPath,
     HOME: home,
-    PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+    PATH: `${bin}${delimiter}${process.env['PATH'] ?? ''}`,
   };
   const baseUrl = pathToFileURL(source).href;
   return {

@@ -15,6 +15,14 @@ import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { getBranchTooltipText, getPublishTooltipText } from './git-status-tooltips';
 
+export function shouldOfferAddRemoteButton(
+  remoteCount: number,
+  pushRemoteProvenanceKind: string | undefined,
+  remotesKnown = true
+): boolean {
+  return remotesKnown && (remoteCount === 0 || pushRemoteProvenanceKind === 'broken-setting');
+}
+
 export const GitStatusSection = observer(function GitStatusSection() {
   const { projectId, taskId } = useTaskViewContext();
   const workspaceId = getTaskStore(projectId, taskId)?.workspaceId;
@@ -41,11 +49,18 @@ export const GitStatusSection = observer(function GitStatusSection() {
     push,
     publish,
     isPublishing,
+    remotesKnown,
+    remotesLoading,
     isFetching,
     isPulling,
     isPushing,
   } = useGitActions(projectId, taskId);
-  const shouldOfferAddRemote = (repositoryStore?.remotes.length ?? 0) === 0;
+  const remotesUnavailableLabel = remotesLoading ? 'Checking remotes…' : 'Could not load remotes';
+  const shouldOfferAddRemote = shouldOfferAddRemoteButton(
+    repositoryStore?.remotes.length ?? 0,
+    repositoryStore?.effectiveGitSettings.pushRemote.provenance.kind,
+    remotesKnown
+  );
 
   const handlePublishClick = () => {
     if (hostActionDisabled || !headDisplay || headKind !== 'branch' || !workspaceId) return;
@@ -161,7 +176,9 @@ export const GitStatusSection = observer(function GitStatusSection() {
                       <Button
                         variant="secondary"
                         size="xs"
-                        disabled={isPublishing || !headDisplay || headKind !== 'branch'}
+                        disabled={
+                          isPublishing || !headDisplay || headKind !== 'branch' || !remotesKnown
+                        }
                         aria-disabled={hostActionDisabled}
                         aria-description={hostActionReason ?? undefined}
                         onClick={handlePublishClick}
@@ -177,18 +194,25 @@ export const GitStatusSection = observer(function GitStatusSection() {
                   />
                   <Tooltip.Content>
                     {hostActionReason ??
-                      getPublishTooltipText({
-                        isPublishing,
-                        headDisplay,
-                        headKind,
-                        shouldOfferAddRemote,
-                      })}
+                      (!remotesKnown
+                        ? remotesUnavailableLabel
+                        : getPublishTooltipText({
+                            isPublishing,
+                            headDisplay,
+                            headKind,
+                            shouldOfferAddRemote,
+                          }))}
                   </Tooltip.Content>
                 </Tooltip.Root>
               )
             )}
           </div>
         </div>
+        {!isPublished && !isDetached && !remotesKnown ? (
+          <p role="status" className="text-xs text-foreground-muted">
+            {remotesUnavailableLabel}
+          </p>
+        ) : null}
       </div>
     </Tooltip.Provider>
   );

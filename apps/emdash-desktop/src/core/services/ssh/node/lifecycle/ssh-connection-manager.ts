@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type net from 'node:net';
 import { waitWithSignal } from '@emdash/shared/scheduling';
 import ssh2, { type Client } from 'ssh2';
 import type { ConnectionState, SshConnectionEvent, SshHealthState } from '@core/primitives/ssh/api';
@@ -8,6 +9,14 @@ import type {
   SshConnectionManagerEvent,
 } from '@core/primitives/ssh/api/node/ssh-connection-manager';
 import type { SshConnectResult } from '../connect/resolve-ssh-connect-config';
+import {
+  connectDirectTcp,
+  DirectTcpConnectError,
+  describeErrno,
+  type DirectTcpConnection,
+  type DirectTcpFamily,
+  type DirectTcpOptions,
+} from '../transport/direct-tcp';
 import { SshClientProxy } from './ssh-client-proxy';
 
 export class SshAuthError extends SshConnectionFailure {
@@ -31,6 +40,8 @@ export class SshConnectionError extends SshConnectionFailure {
 
 export interface SshConnectionManagerDeps {
   createClient?: () => Client;
+  /** Opens the TCP socket for connections without a proxy transport. */
+  connectDirectTcp?: (options: DirectTcpOptions) => DirectTcpConnection;
   publishEvent?: (event: SshConnectionEvent) => void;
   log?: {
     info(message: string, metadata?: Record<string, unknown>): void;
@@ -179,22 +190,30 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
     const client = this.deps.createClient?.() ?? new ssh2.Client();
     entry.client = client;
     let cleaned = false;
+    // A socket the manager opened for a direct connection belongs to this generation, like a
+    // proxy transport: every teardown path destroys it here, whether or not ssh2 took it over
+    // (connect() can throw before ssh2 does, for example on an unparsable key).
+    let directSocket: net.Socket | undefined;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
       if (entry.cleanup === cleanup) entry.cleanup = undefined;
+      if (directSocket) destroySocket(directSocket);
       resolved.cleanup();
     };
     entry.cleanup = cleanup;
     return new Promise<SshClientProxy>((resolveReady, reject) => {
       let ready = false;
       let settled = false;
+      let tcp: DirectTcpConnection | undefined;
       const current = () => this.isCurrent(id, entry, generation) && !signal.aborted;
       const finish = (error?: Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
+        tcp?.cancel();
+        tcp = undefined;
         if (error) reject(error);
         else resolveReady(entry.proxy);
       };
@@ -229,7 +248,9 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
           ? resolved.config.readyTimeout
           : 20_000;
       const timer = setTimeout(() => {
-        lose(new SshTimeoutError('SSH connection timed out'));
+        // While TCP is still connecting, say which addresses were tried and how each fared.
+        const detail = tcp ? `: ${tcp.describe()}` : '';
+        lose(new SshTimeoutError(`SSH connection timed out${detail}`));
         client.destroy();
       }, timeoutMs);
       timer.unref?.();
@@ -254,8 +275,12 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
           { type, connectionId: id }
         );
       });
-      client.on('error', (error: Error) => {
-        const failure = classifyError(error);
+      const fail = (error: Error) => {
+        // ssh2 reports a refused host key only as "Host denied"; the verifier knows why.
+        const rejection = resolved.hostKeyRejection?.();
+        const failure = rejection
+          ? new SshConnectionFailure('host-key', rejection.message, { cause: error })
+          : classifyError(error);
         const wasCurrent = current();
         lose(failure);
         if (wasCurrent)
@@ -265,14 +290,63 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
             { type: 'error', connectionId: id, errorMessage: failure.message }
           );
         client.destroy();
-      });
+      };
+      // ssh2 asks the host key verifier before it checks the server's signature; only a
+      // completed handshake proves the server holds the key, so first-seen keys wait for it.
+      client.on('handshake', () => resolved.onHandshake?.());
+      client.on('error', fail);
       client.on('close', () => lose(new SshConnectionError('SSH connection closed before ready')));
-      try {
-        client.connect(resolved.config);
-      } catch (error) {
-        lose(error instanceof Error ? error : new Error(String(error)));
-        client.destroy();
+      const start = (config: SshConnectResult['config']) => {
+        try {
+          client.connect(config);
+          // ssh2 assigns its socket during connect; disable Nagle before handshake traffic.
+          // For proxy streams without setNoDelay, ssh2 safely leaves the transport unchanged.
+          client.setNoDelay(true);
+        } catch (error) {
+          lose(error instanceof Error ? error : new Error(String(error)));
+          client.destroy();
+        }
+      };
+      const { config } = resolved;
+      if (config.sock) {
+        start(config);
+        return;
       }
+      // Direct connection: open the socket here rather than letting ssh2 call net.connect with
+      // the host name, whose default address selection aborts each address after 250 ms.
+      const connection = (this.deps.connectDirectTcp ?? connectDirectTcp)({
+        host: config.host ?? 'localhost',
+        port: config.port ?? 22,
+        family: addressFamilyOf(config),
+        localAddress: config.localAddress,
+        localPort: config.localPort,
+        debug: config.debug,
+      });
+      tcp = connection;
+      connection.socket
+        .then(
+          (sock) => {
+            if (settled || cleaned || tcp !== connection) {
+              destroySocket(sock);
+              return;
+            }
+            tcp = undefined;
+            directSocket = sock;
+            // ssh2 sees a connected net.Socket and starts the handshake on it directly. It skips
+            // its own socket setup for a supplied socket, so apply what its connect path would.
+            sock.setMaxListeners(0);
+            if (typeof config.timeout === 'number') sock.setTimeout(config.timeout);
+            start({ ...config, sock });
+          },
+          (error: unknown) => {
+            if (settled || tcp !== connection) return;
+            tcp = undefined;
+            fail(error instanceof Error ? error : new Error(String(error)));
+          }
+        )
+        .catch((error: unknown) => {
+          lose(error instanceof Error ? error : new Error(String(error)));
+        });
     });
   }
 
@@ -290,19 +364,73 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
   }
 }
 
+/**
+ * Destroys a socket the connector handed over. The connector strips its listeners, and ssh2 may
+ * never have adopted the socket, so keep a no-op `error` listener (as direct-tcp.ts does for losing
+ * attempts): a late error must not become an uncaught exception in the main process.
+ */
+function destroySocket(socket: net.Socket): void {
+  if (socket.destroyed) return;
+  socket.on('error', () => {});
+  socket.destroy();
+}
+
+/** ssh2's own forceIPv4/forceIPv6 semantics: exactly one of them restricts the family. */
+function addressFamilyOf(config: SshConnectResult['config']): DirectTcpFamily {
+  if (config.forceIPv4 && !config.forceIPv6) return 4;
+  if (config.forceIPv6 && !config.forceIPv4) return 6;
+  return 0;
+}
+
 function classifyError(error: Error): SshConnectionFailure {
   if (error instanceof SshConnectionFailure) return error;
-  const message = error.message.toLowerCase();
-  if (message.includes('host key') || message.includes('host fingerprint')) {
-    return new SshConnectionFailure('host-key', error.message, { cause: error });
+  // The message names the host, so keyword matching below could misread it (e.g. `auth.example`).
+  if (error instanceof DirectTcpConnectError) return new SshConnectionError(error.message);
+  // ssh2 reports a server's DISCONNECT with the server's own text and its numeric reason as
+  // `code`. Label it as the server's, without control characters, and never let it pass for
+  // a local host-key refusal, whose message tells the user what to run.
+  const remote = typeof (error as { code?: unknown }).code === 'number';
+  const text = remote
+    ? `The server closed the connection: ${describeConnectError(error).replace(/[\p{Cc}]+/gu, ' ')}`
+    : describeConnectError(error);
+  const message = text.toLowerCase();
+  if (
+    !remote &&
+    (message.includes('host key') ||
+      message.includes('host fingerprint') ||
+      message.includes('host denied'))
+  ) {
+    return new SshConnectionFailure('host-key', text, { cause: error });
   }
   if (
     message.includes('authentication') ||
     message.includes('auth') ||
     message.includes('permission denied')
   )
-    return new SshAuthError(error.message);
+    return new SshAuthError(text);
   if (message.includes('timeout') || message.includes('timed out'))
-    return new SshTimeoutError(error.message);
-  return new SshConnectionError(error.message);
+    return new SshTimeoutError(text);
+  return new SshConnectionError(text);
+}
+
+/**
+ * Error text a user can act on. Node reports a failed multi-address connect as an
+ * AggregateError with an empty message; list each address's failure instead.
+ */
+export function describeConnectError(error: Error): string {
+  if (error.message) return error.message;
+  const errors = (error as { errors?: unknown }).errors;
+  if (Array.isArray(errors) && errors.length > 0) {
+    const parts = errors.map((inner: unknown) => {
+      if (!(inner instanceof Error)) return String(inner);
+      const errno = inner as NodeJS.ErrnoException & { address?: string; port?: number };
+      const target = errno.address
+        ? `${errno.address}${errno.port ? ` port ${errno.port}` : ''} `
+        : '';
+      return `${target}${describeErrno(errno)}`;
+    });
+    return `connect failed: ${parts.join('; ')}`;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return code ? `connect failed: ${describeErrno(error as NodeJS.ErrnoException)}` : error.name;
 }

@@ -40,6 +40,8 @@ export type WireAttachMessage = {
 export type WireDetachMessage = {
   kind: 'detach';
   topic: string;
+  /** Old clients omit this and retain topic-only detach semantics. */
+  attachId?: string;
 };
 
 export type WireCancelMessage = {
@@ -67,17 +69,21 @@ export type WireResultMessage =
 export type WireUpdateMessage = {
   kind: 'update';
   topic: string;
+  /** Old peers omit this and retain topic-only matching. */
+  attachId?: string;
   update: LiveUpdate;
 };
 
 export type WireTopicGapMessage = {
   kind: 'topic-gap';
   topic: string;
+  attachId?: string;
 };
 
 export type WireTopicErrorMessage = {
   kind: 'topic-error';
   topic: string;
+  attachId?: string;
   error: SerializedWireError;
   retrying: boolean;
 };
@@ -135,10 +141,23 @@ export type WireMessage =
   | WireBlobErrorMessage
   | WireBlobCloseMessage;
 
+/** A transport that may switch physical channels: it never reports byte-level activity. */
+export type ChannelSwitchingTransport = Omit<WireTransport, 'onActivity'> & { onActivity?: never };
+
 export type WireTransport = {
   post(message: WireMessage): void;
   onMessage(cb: (message: WireMessage) => void): Unsubscribe;
   onDisconnect(cb: () => void): Unsubscribe;
+  /**
+   * Fires whenever inbound bytes arrive, before they complete a message. A large frame on a slow
+   * link can take many seconds to finish; byte arrival is still proof the peer is alive.
+   *
+   * A capability of one physical byte stream only (`streamTransport`). Wrappers that can switch
+   * between physical channels (`replaceableTransport`, `reconnectingTransport`) deliberately do
+   * not expose it (their types declare it `never`): activity above such a wrapper cannot say which
+   * channel or generation it came from. Observe each physical channel directly, before wrapping.
+   */
+  onActivity?(cb: () => void): Unsubscribe;
   /**
    * Fires whenever the transport establishes connectivity, including the first
    * time. Presence of this hook marks the transport as reconnect-capable and
@@ -153,7 +172,23 @@ export type WireTransport = {
    * future calls with a `WireError('DISCONNECTED')` wrapping it.
    */
   onTerminalFailure?(cb: (error: unknown) => void): Unsubscribe;
+  /**
+   * Outbound backpressure, for transports that write to a byte stream (`streamTransport`). With
+   * it, `serve()` queues output per topic when the stream is full instead of letting the stream
+   * buffer it without limit (see `outbound-scheduler.ts`). Transports without it are posted to
+   * directly, as before.
+   */
+  outbound?: WireOutbound;
   close?(): void;
+};
+
+export type WireOutbound = {
+  /** Encodes a message into one frame, exactly as `post` would. Throws where `post` would. */
+  encode(message: WireMessage): Uint8Array;
+  /** Writes an encoded frame. False once the stream wants no more until `onDrain` fires. */
+  write(frame: Uint8Array): boolean;
+  /** Fires when a stream that returned false from `write` can take more. */
+  onDrain(cb: () => void): Unsubscribe;
 };
 
 export class WireError extends Error {
@@ -207,7 +242,10 @@ export function isWireMessage(value: unknown): value is WireMessage {
     case 'attach':
       return typeof message.id === 'string' && typeof message.topic === 'string';
     case 'detach':
-      return typeof message.topic === 'string';
+      return (
+        typeof message.topic === 'string' &&
+        (message.attachId === undefined || typeof message.attachId === 'string')
+      );
     case 'cancel':
       return typeof message.id === 'string';
     case 'result':
@@ -219,14 +257,22 @@ export function isWireMessage(value: unknown): value is WireMessage {
         typeof message.message === 'string'
       );
     case 'update':
-      return typeof message.topic === 'string' && typeof message.update === 'object';
+      return (
+        typeof message.topic === 'string' &&
+        typeof message.update === 'object' &&
+        (message.attachId === undefined || typeof message.attachId === 'string')
+      );
     case 'topic-gap':
-      return typeof message.topic === 'string';
+      return (
+        typeof message.topic === 'string' &&
+        (message.attachId === undefined || typeof message.attachId === 'string')
+      );
     case 'topic-error':
       return (
         typeof message.topic === 'string' &&
         typeof message.error === 'object' &&
-        typeof message.retrying === 'boolean'
+        typeof message.retrying === 'boolean' &&
+        (message.attachId === undefined || typeof message.attachId === 'string')
       );
     case 'blob-pull':
       return typeof message.channel === 'string' && typeof message.credit === 'number';

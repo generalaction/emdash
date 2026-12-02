@@ -1,6 +1,6 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import type { NormalizedEvent } from '@emdash/core/runtimes/acp/api';
-import { AcpTranscriptParser } from '@emdash/core/runtimes/acp/api';
+import { AcpTranscriptParser, decodeSessionUpdate } from '@emdash/core/runtimes/acp/api';
 import { describe, expect, it } from 'vitest';
 import { enrichClaudeUpdate, parseTaskNotification } from './acp-transform';
 
@@ -348,5 +348,74 @@ describe('parseTaskNotification', () => {
       status: 'completed',
       summary: 'Background command "Search & report" completed',
     });
+  });
+
+  it('accepts an unknown trailing field on the subagent path', () => {
+    expect(
+      parseTaskNotification(
+        '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+          '<status>completed</status><summary>Done</summary><future>metadata</future>' +
+          '</task-notification>'
+      )
+    ).toEqual({
+      taskId: 'a',
+      toolUseId: 't',
+      status: 'completed',
+      summary: 'Done',
+    });
+  });
+
+  it.each([
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary><result>bad</task-notification></result>',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary><usage><task-notification /></usage>' +
+      '</task-notification>',
+    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
+      '<status>completed</status><summary>Done</summary></task-notification> prose',
+  ])('rejects an envelope boundary violation %s', (text) => {
+    expect(parseTaskNotification(text)).toBeNull();
+  });
+});
+
+describe('Claude MCP server status notices', () => {
+  const notice = (text: string, claudeCode: Record<string, unknown>): SessionUpdate =>
+    ({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `\n\n> ${text}\n\n` },
+      _meta: { claudeCode },
+    }) as SessionUpdate;
+  const enrich = (raw: SessionUpdate) => enrichClaudeUpdate(decodeSessionUpdate(raw), raw);
+
+  it('reports a server that needs authentication as an MCP startup failure', () => {
+    expect(
+      enrich(
+        notice(
+          '**MCP server "linear" needs authentication:** Its tools are unavailable until the server is authenticated.',
+          { kind: 'mcpServerStatus', server: 'linear', status: 'needs-auth' }
+        )
+      )
+    ).toEqual({
+      kind: 'mcp_startup_failure',
+      server: 'linear',
+      error: 'Its tools are unavailable until the server is authenticated.',
+    });
+  });
+
+  it('names every server of a shared failure', () => {
+    expect(
+      enrich(
+        notice('**2 MCP servers failed to start:** The tools of "a" and "b" are unavailable.', {
+          kind: 'mcpServerStatus',
+          servers: ['a', 'b'],
+          status: 'failed',
+        })
+      )
+    ).toMatchObject({ kind: 'mcp_startup_failure', server: 'a, b' });
+  });
+
+  it('leaves ordinary replies and untagged quotes alone', () => {
+    const reply = notice('**Note:** just a quote', { toolName: 'Read' });
+    expect(enrich(reply)).toMatchObject({ kind: 'message', role: 'assistant' });
   });
 });

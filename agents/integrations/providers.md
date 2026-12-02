@@ -7,13 +7,13 @@
 - `src/main/core/dependencies/dependency-managers.ts`
 - `src/main/core/pty/`
 
-## Current Providers (37)
+## Current Providers (38)
 
-codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero
+codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero, bob
 
-## Current ACP-Capable Providers (23)
+## Current ACP-Capable Providers (24)
 
-codex, claude, opencode, grok, devin, qwen, qoder, droid, cursor, copilot, hermes, auggie, goose, kimi, kilocode, kiro, cline, mistral, junie, mimocode, oh-my-pi, prime-agent, codebuddy
+codex, claude, opencode, grok, devin, qwen, qoder, droid, cursor, copilot, hermes, auggie, goose, kimi, kilocode, kiro, cline, mistral, junie, mimocode, oh-my-pi, prime-agent, codebuddy, bob
 
 ## Provider Metadata Includes
 
@@ -37,9 +37,42 @@ not cancelling. The task and conversation indicators consume this projected stat
 Provider-injected transcript notifications are normalized by the provider plugin, not by the
 Markdown renderer. Claude monitor envelopes become passive `notification` items; they do not open
 user turns, settle foreground work, or mark an idle session as generating. Task envelopes with a
-tool identity and an explicit known status continue to update subagent state. Missing or unknown
-statuses must not default to running. Incomplete or unrecognized envelopes remain readable message
-text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing markup.
+tool-use id, an explicit known status, and no `event` field update subagent state. The
+`stopped`, `killed`, `cancelled`, and `canceled` mappings apply only to these correlated
+notifications. Correlated notifications may contain unknown well-formed fields. Missing or
+unknown statuses must not default to running. Passive notifications stay strict, reject unknown
+fields, and never show `usage` metadata. Incomplete or unrecognized envelopes remain readable
+message text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing
+markup. A stopped background shell currently follows the correlated mapping and settles as
+failed when its Bash tool-use id is present. Distinguishing a stopped shell from a cancelled
+agent requires reducer knowledge of which tool-use ids represent agents.
+
+Subagents come from the ACP subagents protocol, not from those envelopes. The shared ACP
+handshake declares `clientCapabilities.subagents: {}` for every provider (a provider cannot
+override it). An agent that exposes subagents then announces each one as a child session with a
+`subagent_update` on its parent and sends the child's messages, thinking and tool calls on the
+child's own session id; exposing them is optional, so agents that don't (Prime Agent, for one)
+keep reporting subagent results in the parent chat. The bundled adapters both do:
+`@agentclientprotocol/claude-agent-acp` 0.113 and `@agentclientprotocol/codex-acp` 2.12. Neither
+sends a launching `Agent` tool call in the parent any more; the parent shows one
+`subagent-session` row per announced child, and the child's chat opens in its own read-only tab.
+Claude also sends the task a child received and the report it returned as `session_message`s;
+Codex keeps the task text encrypted, so a Codex child's chat starts with its first reply. The
+baseline decoder handles `subagent_update` and `session_message` for every provider, and an
+`idle` state settles the child (`end_turn` completes it, any other or no stop reason fails it).
+Background shells get no live or replayed status from this path (their state is only published
+to AIR `asyncTasks` clients). See "Child sessions" in `agents/architecture/acp-runtime.md`.
+
+Claude adapter 0.113 starts a session with no configured `permissions.defaultMode` in `auto`.
+The Claude plugin's `newSessionDefaults` switches such a brand-new session to `default`
+(Manual); a mode picked in Emdash, or any mode other than `auto` set in Claude's settings, is
+kept. An explicit `permissions.defaultMode: "auto"` can't be told apart from the built-in
+default, so it also starts in Manual. A saved mode the adapter no longer offers (0.113 dropped
+`dontAsk`) also falls back to Manual, for new and reopened chats, instead of staying in `auto`.
+It reports client MCP
+servers that failed to start or need authentication as a tagged agent message
+(`_meta.claudeCode.kind: 'mcpServerStatus'`), which the Claude transform turns into an MCP
+startup failure, like Codex's `mcp_startup.*` tool calls.
 
 Shipped hook integrations install into user-global provider configuration, never into a task
 worktree. The provider behavior resolves its root from the same allowlisted environment passed to
@@ -52,6 +85,10 @@ installer checks the complete expected entry set before taking a per-root write 
 under the lock, and writes only when missing or stale. Existing JSON or TOML that cannot be parsed
 is left untouched and reported through logging. Global hooks are harmless in sessions outside
 Emdash: their commands exit successfully when the Emdash hook server environment is absent.
+On Windows each hook command is a single `powershell.exe ... -EncodedCommand` call, because agents
+run hooks through Git Bash, cmd.exe or PowerShell. Do not wrap it in `cmd.exe /c` or add
+`/`-style switches, redirects, or quotes: Git Bash rewrites `/c` into a path, and cmd.exe then
+reads the hook payload from stdin as commands.
 
 The global roots used by the built-in integrations are:
 
@@ -70,6 +107,13 @@ Kimi also keeps the legacy `~/.kimi/config.toml` root synchronized. Kiro maintai
 `agents/emdash.json` format and the standalone `hooks/emdash.json` v1 schema so classic and `--v3`
 sessions are covered. The agent details UI obtains read-only installed/pending status through the
 host's `agent-config` runtime for both local and remote hosts.
+
+Hook status, auth status, the login command and MCP reads and writes resolve against the same
+env as the spawn: the desktop main process reads the provider's Settings env (and, for ACP
+sessions, the project env over it) and passes it explicitly; the host merges it over the
+allowlisted ambient env with `mergeAgentEnvLayers`. Auth status is cached per provider and env.
+Claude's MCP config follows `CLAUDE_CONFIG_DIR`; other providers' MCP config is still read from
+its home path.
 
 ## Provider API Keys
 
@@ -136,6 +180,10 @@ you select an OrcaRouter model from the OpenCode model picker.
   synchronizes standard stdio and HTTP MCP definitions in `~/.prime/agent/settings.json`. ACP
   sessions receive those definitions through `session/new`, and Prime exposes them to the model
   through its pre-imported `mcp` Python program.
+- IBM Bob runs `bob chat` in terminal mode and its native ACP server (`bob acp`) in chat mode.
+  The initial prompt follows `--` because Bob rejects a positional that looks like an option.
+  Emdash never passes `--accept-license` or `--trust`; auto-trusted worktrees are recorded in
+  `~/.bob/trustedFolders.json`, and MCP servers sync to `~/.bob/settings/mcp.json`.
 
 ## Adding Or Changing A Provider
 

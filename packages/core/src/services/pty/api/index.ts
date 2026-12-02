@@ -26,14 +26,16 @@ export {
   type ProcessInfo,
   type ProcessTreeSnapshot,
 } from './process-tree';
-export { PtyRegistry } from './pty-registry';
-export type { PtyRegistryOptions } from './pty-registry';
+export { PtyCreateCancelledError, PtyRegistry } from './pty-registry';
+export type { PtyCreateCancellationReason, PtyRegistryOptions } from './pty-registry';
 export { PtySession } from './pty-session';
 export type { PtySessionOptions } from './pty-session';
 export {
   buildTmuxShellLine,
   killTmuxSession,
   listTmuxSessions,
+  TMUX_COMMAND_TIMEOUT_MS,
+  TmuxCommandTimeoutError,
   type TmuxSessionInventoryEntry,
 } from './tmux-commands';
 export {

@@ -3,15 +3,15 @@ import { Markdown } from '@emdash/ui/react/components';
 import { Spinner } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import type * as monaco from 'monaco-editor';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ContentStatus } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import { resolveWorkspaceResourcePath } from '@core/features/editor/api/browser/renderers/workspace-resource-path';
+import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import {
   StickyDiffEditor,
   type DiffSideModel,
 } from '@core/features/editor/contributions/browser/monaco/sticky-diff-editor';
 import { HtmlContentRenderer } from '@core/features/editor/contributions/browser/renderers/html-renderer';
-import { readImageFile } from '@core/features/files/api/browser/file-content';
 import { draftCommentsStoreToken } from '@core/features/source-control/contributions/browser/task-stores';
 import { getTaskStore } from '@core/features/tasks/api/browser/task-state/task-selectors';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
@@ -22,7 +22,6 @@ import {
   useWorkspaceId,
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { resolveWorkspacePath } from '@core/features/workspaces/api/browser/workspace-path';
-import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { useMarkdownLinkOpener } from '@core/primitives/external-links/browser';
 import { HEAD_REF } from '@core/primitives/git/api';
 import { gitRefToString } from '@core/primitives/git/api';
@@ -143,7 +142,7 @@ interface DiffContentPreviewProps {
   previewKind: 'markdown' | 'html';
 }
 
-const DiffContentPreview = observer(function DiffContentPreview({
+export const DiffContentPreview = observer(function DiffContentPreview({
   tab,
   side,
   previewKind,
@@ -152,6 +151,10 @@ const DiffContentPreview = observer(function DiffContentPreview({
   const workspacePath = workspace.path;
   const containingFilePath = resolveWorkspacePath(workspacePath, tab.path);
   const { pane } = usePaneContext();
+  const reader = useMemo(
+    () => createWorkspaceResourceReader(workspacePath, workspace.sshConnectionId),
+    [workspacePath, workspace.sshConnectionId]
+  );
 
   // The handle appears asynchronously on the observable entry; buffer edits
   // only fire the handle's change event, so bump a version to re-render.
@@ -203,11 +206,7 @@ const DiffContentPreview = observer(function DiffContentPreview({
       containingFilePath,
       resourcePath: src,
     });
-    if (!imagePath) return null;
-    const result = await readImageFile(
-      hostFileRefFromNativePath(imagePath, workspace.sshConnectionId)
-    );
-    return result.success && !result.data.truncated ? result.data.dataUrl : null;
+    return imagePath ? reader.readImage(imagePath) : null;
   };
 
   return (

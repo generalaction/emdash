@@ -5,10 +5,12 @@
       "{projectRoot}/**/*",
       "sharedGlobals"
     ],
+    "production": [
+      "default",
+      "!{projectRoot}/**/?(*.)+(spec|test).[jt]s?(x)",
+      "!{projectRoot}/**/__snapshots__/**/*"
+    ],
     "sharedGlobals": [
-      "{workspaceRoot}/.oxlintrc.json",
-      "{workspaceRoot}/.oxfmtrc.json",
-      "{workspaceRoot}/tooling/oxlint/**/*",
       "{workspaceRoot}/tooling/scripts/**/*",
       "{workspaceRoot}/pnpm-lock.yaml"
     ]
@@ -19,7 +21,8 @@
         "^build"
       ],
       "inputs": [
-        "default"
+        "production",
+        "^production"
       ],
       "cache": true,
       "outputs": [
@@ -32,7 +35,8 @@
         "^build"
       ],
       "inputs": [
-        "default"
+        "default",
+        "^production"
       ],
       "cache": true
     },
@@ -42,25 +46,33 @@
       ],
       "inputs": [
         "default",
+        "^production",
         "{workspaceRoot}/tooling/vitest/**/*",
         {
           "env": "CI"
         },
         {
           "env": "EMDASH_TEST_SKIP_BROWSER"
+        },
+        {
+          "env": "EMDASH_TEST_BROWSER_IN_CI"
         }
       ],
       "cache": true
     },
     "lint": {
       "inputs": [
-        "default"
+        "default",
+        "^production",
+        "{workspaceRoot}/.oxlintrc.json",
+        "{workspaceRoot}/tooling/oxlint/**/*"
       ],
       "cache": true
     },
     "format:check": {
       "inputs": [
-        "default"
+        "default",
+        "{workspaceRoot}/.oxfmtrc.json"
       ],
       "cache": true
     },

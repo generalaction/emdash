@@ -1,7 +1,7 @@
 import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api';
 import type { Disposable } from '@emdash/shared/concurrency';
+import { toast } from '@emdash/ui/react/primitives';
 import { ReplicaLog } from '@emdash/wire/live';
-import type { Terminal as XtermTerminal } from '@xterm/xterm';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { makeFileLinkHandlers } from '@core/features/editor/api/browser/open-file-in-file-editor';
 import {
@@ -15,8 +15,14 @@ import {
   getTerminalsClient,
   type TerminalsClient,
 } from '@core/features/terminals/api/browser/client';
+import { FailedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
-import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import {
+  HELD_INPUT_MAX_AGE_MS,
+  HELD_INPUT_MAX_CHARS,
+  PtySession,
+  type HeldInputRefusal,
+} from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
 import { Resource } from '@core/primitives/async-resource/browser/resource';
 import { log } from '@core/primitives/logging/browser/logger';
@@ -36,6 +42,13 @@ export class TerminalManagerStore implements Disposable {
   // Shallow: TerminalKey values must stay plain objects so they can be
   // structured-cloned when posted over the wire (MobX proxies cannot).
   runtimeKeys = observable.map<string, TerminalRuntimeKey>({}, { deep: false });
+  /** Terminals the Host is still creating, so their sessions attach after the creation. */
+  private readonly creating = new Map<string, Promise<unknown>>();
+  /**
+   * Created here but not yet seen in a list: a list read before the Host recorded them may arrive
+   * during or after the creation and must not evict them.
+   */
+  private readonly unlisted = new Set<string>();
   private readonly _disposeReaction: () => void;
   private readonly _disposeHostReaction: () => void;
 
@@ -70,6 +83,7 @@ export class TerminalManagerStore implements Disposable {
         if (!data) return;
         runInAction(() => {
           const incomingIds = new Set(data.map((t) => t.id));
+          for (const id of incomingIds) this.unlisted.delete(id);
 
           // Add new entries (no connect()).
           for (const terminal of data) {
@@ -81,8 +95,11 @@ export class TerminalManagerStore implements Disposable {
             }
           }
 
-          // Remove stale entries.
-          const staleIds = Array.from(this.terminals.keys()).filter((id) => !incomingIds.has(id));
+          // Remove stale entries, except terminals created here that no list has included yet
+          // (a failed creation removes them itself).
+          const staleIds = Array.from(this.terminals.keys()).filter(
+            (id) => !incomingIds.has(id) && !this.unlisted.has(id)
+          );
           for (const id of staleIds) {
             this.sessions.get(id)?.destroy();
             this.sessions.delete(id);
@@ -97,7 +114,12 @@ export class TerminalManagerStore implements Disposable {
     this._disposeHostReaction = reaction(
       () => this.hostAccess?.state,
       (state) => {
-        if (state?.kind !== 'ready') return;
+        if (state?.kind !== 'ready') {
+          // Keys typed while the Host is unavailable never reach a session: held input must not be
+          // joined to what is typed after it returns, whatever the generation does.
+          for (const session of this.sessions.values()) session.interruptHeldInput();
+          return;
+        }
         this.list.invalidate();
         const changed = lastHostGeneration !== state.hostGeneration;
         lastHostGeneration = state.hostGeneration;
@@ -143,7 +165,7 @@ export class TerminalManagerStore implements Disposable {
       this.sessions.set(params.id, this.createSession(optimistic));
     });
 
-    try {
+    const created = (async () => {
       const result = await (await getTerminalsClient()).create(params);
       if (!result.success) throw new Error(terminalErrorMessage(result.error));
       const { terminal, key } = result.data;
@@ -155,20 +177,31 @@ export class TerminalManagerStore implements Disposable {
         this.runtimeKeys.set(params.id, key);
       });
       return terminal;
+    })();
+    this.creating.set(params.id, created);
+    this.unlisted.add(params.id);
+    try {
+      return await created;
     } catch (err) {
+      this.unlisted.delete(params.id);
       runInAction(() => {
         this.sessions.get(params.id)?.destroy();
         this.sessions.delete(params.id);
         this.terminals.delete(params.id);
       });
       throw err;
+    } finally {
+      this.creating.delete(params.id);
     }
   }
 
-  async createDefaultTerminal(shell?: TerminalShellId): Promise<Terminal> {
+  /** `id` lets a caller show the new terminal before the Host has created it. */
+  async createDefaultTerminal(
+    shell?: TerminalShellId,
+    id: string = crypto.randomUUID()
+  ): Promise<Terminal> {
     const names = Array.from(this.terminals.values()).map((t) => t.data.name);
     const name = nextTerminalName(names);
-    const id = crypto.randomUUID();
     const params: CreateTerminalParams = {
       id,
       projectId: this.projectId,
@@ -184,6 +217,9 @@ export class TerminalManagerStore implements Disposable {
     const session = this.sessions.get(terminalId);
     if (!store) return;
 
+    // Keys typed into it while it was starting are never sent to a terminal being closed.
+    session?.discardHeldInput();
+    this.unlisted.delete(terminalId);
     runInAction(() => {
       this.terminals.delete(terminalId);
       this.sessions.delete(terminalId);
@@ -209,6 +245,13 @@ export class TerminalManagerStore implements Disposable {
   }
 
   async hydrateTerminal(terminalId: string): Promise<void> {
+    // A terminal shown while the Host is still creating it attaches once the creation is done; the
+    // creation already spawned it and recorded its runtime key.
+    const creating = this.creating.get(terminalId);
+    if (creating) {
+      await creating;
+      return;
+    }
     const store = this.terminals.get(terminalId);
     if (!store) return;
     if (this.hostAccess?.liveAction.kind === 'disabled') {
@@ -265,13 +308,16 @@ export class TerminalManagerStore implements Disposable {
       handlers.onOpenFile,
       handlers.onOpenExternal,
       createTerminalsConnector(
+        terminal.id,
         () => this.ensureRuntimeKey(terminal.id),
         () => {
           const state = this.hostAccess?.state;
           return !state ? 0 : state.kind === 'ready' ? state.hostGeneration : undefined;
         }
       ),
-      () => this.hostAccess?.liveAction.kind !== 'disabled'
+      () => this.hostAccess?.liveAction.kind !== 'disabled',
+      // Keys typed while the terminal starts or re-attaches are type-ahead (#3459).
+      { holdInputWhileConnecting: true, onInputRefused: notifyInputRefused }
     );
   }
 
@@ -294,50 +340,64 @@ export class TerminalStore {
   }
 }
 
+function notifyInputRefused(reason: HeldInputRefusal): void {
+  toast.warning('Some typed input was not sent', {
+    description:
+      reason === 'size'
+        ? `The terminal was not ready yet, and input past ${HELD_INPUT_MAX_CHARS.toLocaleString('en-US')} characters is not kept. Type it again once it is ready.`
+        : reason === 'age'
+          ? `The terminal was not ready within ${HELD_INPUT_MAX_AGE_MS / 1000} s, so what was typed meanwhile was discarded.`
+          : 'The connection dropped before the terminal was ready, so what was typed meanwhile was discarded.',
+  });
+}
+
 function terminalErrorMessage(error: { type: string; message?: string }): string {
   return error.message ?? `Terminal operation failed: ${error.type}`;
 }
 
 function createTerminalsConnector(
+  terminalId: string,
   key: () => Promise<TerminalRuntimeKey>,
   generation: () => number | undefined
 ): FrontendPtyConnector {
-  let logBinding: ReplicaLog | null = null;
   let runtimePromise: Promise<TerminalsClient> | null = null;
+  const failedInput = new FailedInputLog(
+    'TerminalManagerStore: terminal input calls failed or could not be confirmed',
+    { terminalId }
+  );
   const runtime = () => {
     runtimePromise ??= getTerminalsClient();
     return runtimePromise;
   };
 
   return {
-    async connect(terminal: XtermTerminal) {
+    async connect(terminal) {
       const [terminalsRuntime, terminalKey] = await Promise.all([runtime(), key()]);
-      logBinding = new ReplicaLog(terminalsRuntime.output.handle(terminalKey), {
+      const binding = new ReplicaLog(terminalsRuntime.output.handle(terminalKey), {
         store: createXtermLogSink(terminal),
       });
-      await logBinding.ready;
+      try {
+        await binding.ready;
+      } catch (error) {
+        void binding.dispose();
+        throw error;
+      }
       return () => {
-        void logBinding?.dispose();
-        logBinding = null;
+        failedInput.flush();
+        void binding.dispose();
       };
     },
     sendInput(data: string) {
       const sentGeneration = generation();
-      if (sentGeneration === undefined) return;
-      void Promise.all([runtime(), key()])
-        .then(async ([terminalsRuntime, terminalKey]) => {
-          if (generation() !== sentGeneration) return;
-          const result = await terminalsRuntime.sendInput({ ...terminalKey, data });
-          if (!result.success) {
-            log.warn('TerminalManagerStore: terminal input failed', {
-              terminalId: terminalKey.terminalId,
-              error: result.error,
-            });
-          }
-        })
-        .catch((error) => {
-          log.warn('TerminalManagerStore: failed to send terminal input', { error });
-        });
+      void failedInput.track(data, async () => {
+        if (sentGeneration === undefined) return;
+        const [terminalsRuntime, terminalKey] = await Promise.all([runtime(), key()]);
+        if (generation() !== sentGeneration) return;
+        return terminalsRuntime.sendInput({ ...terminalKey, data });
+      });
+    },
+    flushInput() {
+      failedInput.flush();
     },
     resize(cols: number, rows: number) {
       void Promise.all([runtime(), key()])

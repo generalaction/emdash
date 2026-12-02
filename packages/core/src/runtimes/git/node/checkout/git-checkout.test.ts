@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { CheckoutStatusState } from '#runtimes/git/api';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 import { gitPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, ExecError } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
 const execFileAsync = promisify(execFile);
@@ -52,14 +52,12 @@ async function makeCheckout(existingRepo?: string) {
     gitCommonDir: gitDir,
     objectStoreDir: path.join(gitDir, 'objects'),
   } as CheckoutIdentity;
-  const checkout = new GitCheckout({
-    identity,
-    exec: createBoundExec({ file: 'git', cwd: repo }),
-  });
+  const exec = createBoundExec({ file: 'git', cwd: repo });
+  const checkout = new GitCheckout({ identity, exec });
   const cleanup = async () => {
     await rm(repo, { recursive: true, force: true });
   };
-  return { repo, checkout, cleanup };
+  return { repo, checkout, cleanup, exec };
 }
 
 function okStatus(model: CheckoutStatusState): Extract<CheckoutStatusState, { kind: 'ok' }> {
@@ -350,6 +348,87 @@ describe('GitCheckout', () => {
     }
   });
 
+  it('preserves quoted paths in conflicted files reported by a failed pull', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+    try {
+      await git('config', 'core.quotepath', 'true');
+      await git('config', 'pull.rebase', 'true');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'base\n', 'utf8');
+      }
+      await git('add', '--', ...quotedPaths);
+      await git('commit', '-m', 'add quoted paths');
+      await git('branch', 'other');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'main\n', 'utf8');
+      }
+      await git('commit', '-a', '-m', 'main edits');
+      await git('checkout', 'other');
+      for (const filePath of quotedPaths) {
+        await writeFile(path.join(repo, filePath), 'other\n', 'utf8');
+      }
+      await git('commit', '-a', '-m', 'other edits');
+      await git('checkout', 'main');
+      await git('config', 'branch.main.remote', '.');
+      await git('config', 'branch.main.merge', 'refs/heads/other');
+
+      const result = await checkout.pull();
+      expect(result.success).toBe(false);
+      if (result.success) throw new Error('expected pull to conflict');
+      expect(result.error.type).toBe('conflict');
+      if (result.error.type !== 'conflict') throw new Error('expected a conflict error');
+      expect(result.error.conflictedFiles).toHaveLength(quotedPaths.length);
+      expect(result.error.conflictedFiles).toEqual(
+        expect.arrayContaining(quotedPaths.map((filePath) => gitPath(filePath)))
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each([
+    { label: 'missing trailing NUL', stdout: 'tracked.txt', expectedFiles: undefined },
+    { label: 'single NUL record', stdout: '\0', expectedFiles: undefined },
+    { label: 'empty stdout', stdout: '', expectedFiles: undefined },
+    {
+      label: 'empty record between valid paths',
+      stdout: 'a.txt\0\0b.txt\0',
+      expectedFiles: [gitPath('a.txt'), gitPath('b.txt')],
+    },
+    {
+      label: 'unparseable path alongside valid path',
+      stdout: '../escape.txt\0a.txt\0',
+      expectedFiles: [gitPath('a.txt')],
+    },
+  ])(
+    'preserves the PullError when conflicted path output has $label',
+    async ({ stdout, expectedFiles }) => {
+      const { checkout, cleanup, exec } = await makeCheckout();
+      try {
+        vi.spyOn(exec, 'exec')
+          .mockRejectedValueOnce(
+            new ExecError(
+              'git',
+              ['pull', '--progress'],
+              1,
+              '',
+              'CONFLICT (content): Merge conflict in a.txt'
+            )
+          )
+          .mockResolvedValueOnce({ stdout, stderr: '' });
+        const result = await checkout.pull();
+        expect(result.success).toBe(false);
+        if (result.success) throw new Error('expected pull to fail');
+        expect(result.error.type).toBe('conflict');
+        if (result.error.type !== 'conflict') throw new Error('expected conflict PullError');
+        expect(result.error.conflictedFiles).toEqual(expectedFiles);
+      } finally {
+        await cleanup();
+      }
+    }
+  );
+
   it('lists merge commit files against only the first parent', async () => {
     const { repo, checkout, cleanup } = await makeCheckout();
     const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
@@ -528,6 +607,212 @@ describe('GitCheckout', () => {
           lineCount: 1,
         }),
       ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('keeps log records intact when commit messages contain control characters', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      const author = 'Control \u001f Author \t \u0007 \u001b[31m';
+      const subject = 'subject with \u001f separator \u001b[31mred\u001b[0m';
+      const body = 'body with \u001e record break\n\nand a second line\t\r\u0007';
+      await execFileAsync('git', ['config', 'user.name', author], { cwd: repo });
+      await writeFile(path.join(repo, 'control.txt'), 'payload\n', 'utf8');
+      await checkout.stageAll();
+      const commitResult = await checkout.commit(`${subject}\n\n${body}`, { noVerify: true });
+      if (!commitResult.success) throw new Error('commit failed');
+      await execFileAsync('git', ['tag', 'control-tag', commitResult.data.hash], { cwd: repo });
+
+      await execFileAsync('git', ['commit', '--allow-empty', '--allow-empty-message', '-m', ''], {
+        cwd: repo,
+      });
+      const { stdout: emptyHash } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: repo,
+      });
+      const emptyCommitHash = emptyHash.trim();
+
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        totalCount: 3,
+        commits: [{ hash: emptyCommitHash, subject: '', body: '', tags: [] }],
+      });
+      await expect(checkout.getLog({ limit: 1, skip: 1 })).resolves.toMatchObject({
+        commits: [
+          {
+            hash: commitResult.data.hash,
+            subject,
+            body,
+            author,
+            tags: ['control-tag'],
+          },
+        ],
+      });
+      await expect(checkout.getLog({ limit: 1, skip: 2 })).resolves.toMatchObject({
+        commits: [{ subject: 'init' }],
+      });
+
+      const commit = await checkout.getCommit(commitResult.data.hash);
+      expect(commit).toMatchObject({
+        hash: commitResult.data.hash,
+        subject,
+        body,
+        author,
+        tags: ['control-tag'],
+      });
+      await expect(checkout.getCommit(emptyCommitHash)).resolves.toMatchObject({
+        hash: emptyCommitHash,
+        subject: '',
+        tags: [],
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('decodes log output as UTF-8 despite repository encoding settings', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await writeFile(path.join(repo, 'utf16.txt'), 'utf16\n', 'utf8');
+      await checkout.stageAll();
+      const utf16Commit = await checkout.commit('UTF-16 config café');
+      if (!utf16Commit.success) throw new Error('UTF-16 commit failed');
+      await execFileAsync('git', ['config', 'i18n.logOutputEncoding', 'UTF-16LE'], { cwd: repo });
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        commits: [{ subject: 'UTF-16 config café' }],
+      });
+      await expect(checkout.getCommit(utf16Commit.data.hash)).resolves.toMatchObject({
+        subject: 'UTF-16 config café',
+      });
+
+      await execFileAsync('git', ['config', '--unset', 'i18n.logOutputEncoding'], { cwd: repo });
+      await execFileAsync('git', ['config', 'i18n.commitEncoding', 'ISO-8859-1'], { cwd: repo });
+      const { stdout: tree } = await execFileAsync('git', ['rev-parse', 'HEAD^{tree}'], {
+        cwd: repo,
+      });
+      const { stdout: parent } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo });
+      const latinSubject = 'ISO-8859-1 commit café';
+      const latinCommitObject = Buffer.concat([
+        Buffer.from(
+          `tree ${tree.trim()}\nparent ${parent.trim()}\nauthor Test User <test@example.com> 1700000000 +0000\ncommitter Test User <test@example.com> 1700000000 +0000\nencoding ISO-8859-1\n\n`,
+          'utf8'
+        ),
+        Buffer.from(latinSubject, 'latin1'),
+        Buffer.from('\n', 'utf8'),
+      ]);
+      await writeFile(path.join(repo, 'latin-commit'), latinCommitObject);
+      const { stdout: latinHash } = await execFileAsync(
+        'git',
+        ['hash-object', '-t', 'commit', '-w', 'latin-commit'],
+        { cwd: repo }
+      );
+      await execFileAsync('git', ['update-ref', 'refs/heads/main', latinHash.trim()], {
+        cwd: repo,
+      });
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        commits: [{ subject: latinSubject }],
+      });
+      await expect(checkout.getCommit(latinHash.trim())).resolves.toMatchObject({
+        subject: latinSubject,
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects option-like commit revisions', async () => {
+    const { checkout, cleanup } = await makeCheckout();
+    try {
+      await expect(
+        checkout.getLog({
+          base: { kind: 'commit', sha: '--output=/tmp/evil' },
+          head: { kind: 'commit', sha: 'HEAD' },
+        })
+      ).rejects.toThrow("Invalid git revision: unsafe revision '--output=/tmp/evil'");
+      await expect(checkout.getCommit('--output=/tmp/evil')).rejects.toThrow(
+        "Invalid git revision: unsafe revision '--output=/tmp/evil'"
+      );
+      await expect(checkout.getCommitFiles('--output=/tmp/evil')).rejects.toThrow(
+        "Invalid git revision: unsafe revision '--output=/tmp/evil'"
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('rejects option-like blame revisions before invoking Git', async () => {
+    const { checkout, cleanup } = await makeCheckout();
+    try {
+      await expect(checkout.blame('tracked.txt', '--contents=/etc/passwd')).resolves.toEqual({
+        success: false,
+        error: {
+          type: 'git_error',
+          message: "Invalid git revision: unsafe revision '--contents=/etc/passwd'",
+        },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('reads 64-character hashes from SHA-256 repositories', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'emdash-git-checkout-sha256-'));
+    await execFileAsync('git', ['init', '--object-format=sha256', '-b', 'main'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+    await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: repo });
+    await writeFile(path.join(repo, 'tracked.txt'), 'sha256\n', 'utf8');
+    await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
+    await execFileAsync('git', ['commit', '-m', 'sha256 commit'], { cwd: repo });
+    const { checkout, cleanup } = await makeCheckout(repo);
+    try {
+      const log = await checkout.getLog();
+      expect(log.commits[0]?.hash).toMatch(/^[0-9a-f]{64}$/u);
+      await expect(checkout.getCommit(log.commits[0]!.hash)).resolves.toMatchObject({
+        hash: log.commits[0]!.hash,
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not ask Git to verify signatures while reading signed-looking commits', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      const { stdout: treeOutput } = await execFileAsync('git', ['rev-parse', 'HEAD^{tree}'], {
+        cwd: repo,
+      });
+      const { stdout: parentOutput } = await execFileAsync('git', ['rev-parse', 'HEAD'], {
+        cwd: repo,
+      });
+      const commitObject = [
+        `tree ${treeOutput.trim()}`,
+        `parent ${parentOutput.trim()}`,
+        'author Test User <test@example.com> 1700000000 +0000',
+        'committer Test User <test@example.com> 1700000000 +0000',
+        'gpgsig -----BEGIN PGP SIGNATURE-----',
+        ' dummy signature',
+        ' -----END PGP SIGNATURE-----',
+        '',
+        'signed-looking commit',
+        '',
+      ].join('\n');
+      await writeFile(path.join(repo, 'signed-commit.txt'), commitObject, 'utf8');
+      const { stdout: signedHash } = await execFileAsync(
+        'git',
+        ['hash-object', '-t', 'commit', '-w', 'signed-commit.txt'],
+        { cwd: repo }
+      );
+      await execFileAsync('git', ['update-ref', 'refs/heads/main', signedHash.trim()], {
+        cwd: repo,
+      });
+      await execFileAsync('git', ['config', 'log.showSignature', 'true'], { cwd: repo });
+
+      await expect(checkout.getLog({ limit: 1 })).resolves.toMatchObject({
+        commits: [{ subject: 'signed-looking commit' }],
+      });
+      await expect(checkout.getCommit(signedHash.trim())).resolves.toMatchObject({
+        subject: 'signed-looking commit',
+      });
     } finally {
       await cleanup();
     }

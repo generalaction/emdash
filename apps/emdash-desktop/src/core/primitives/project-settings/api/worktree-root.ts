@@ -10,6 +10,7 @@
 
 import {
   createPathProfile,
+  createPathSemantics,
   formatAbsolute,
   joinAbsolute,
   parseAbsolute,
@@ -26,7 +27,10 @@ import {
 export type WorktreeRootContext = {
   /** Per-host default worktree root from the host-settings runtime, if configured. */
   hostWorktreeRoot: string | null;
-  /** Built-in worktree root for the host (`<home>/emdash/worktrees`). */
+  /**
+   * Built-in worktree root for the host and project: `<home>/emdash/worktrees`,
+   * or `<home>/emdash-worktrees` when the project contains the former.
+   */
   builtInWorktreeRoot: string;
   /** The host's home directory, for `~` expansion of configured roots. */
   homeDirectory: string;
@@ -34,14 +38,40 @@ export type WorktreeRootContext = {
   pathProfile?: PathProfile;
 };
 
-/** The built-in (last) worktree-root layer: `<home>/emdash/worktrees`. */
-export function builtInWorktreeRootFor(homeDirectory: string, pathProfile?: PathProfile): string {
+/** Built-in worktree-root candidates under the host home, in preference order. */
+const BUILT_IN_WORKTREE_ROOT_SEGMENTS = [['emdash', 'worktrees'], ['emdash-worktrees']] as const;
+
+/**
+ * The built-in (last) worktree-root layer: `<home>/emdash/worktrees`.
+ *
+ * Worktrees must never be created inside their repository, so when
+ * `projectPath` is given and contains (or is) that root — e.g. a clone of
+ * Emdash itself at `~/emdash` — the built-in falls back to the sibling
+ * `<home>/emdash-worktrees`. Projects that do not contain the primary root keep
+ * it unchanged, so existing pools stay where they are. When every candidate
+ * overlaps (the project is the home directory or one of its ancestors) the
+ * primary root is returned and worktree creation reports the overlap.
+ */
+export function builtInWorktreeRootFor(
+  homeDirectory: string,
+  pathProfile?: PathProfile,
+  projectPath?: string
+): string {
   const profile = pathProfile ?? pathProfileFor(homeDirectory);
   const home = parseAbsolute(homeDirectory, { profile });
   if (!home.success) return homeDirectory;
-  const builtIn = joinAbsolute(home.data, 'emdash', 'worktrees');
-  if (!builtIn.success) return homeDirectory;
-  return formatForProfile(builtIn.data, profile);
+  const project = projectPath ? parseAbsolute(projectPath, { profile }) : null;
+  const semantics = createPathSemantics(profile);
+
+  let primary: string | null = null;
+  for (const segments of BUILT_IN_WORKTREE_ROOT_SEGMENTS) {
+    const candidate = joinAbsolute(home.data, ...segments);
+    if (!candidate.success) continue;
+    const formatted = formatForProfile(candidate.data, profile);
+    primary ??= formatted;
+    if (!project?.success || !semantics.contains(project.data, candidate.data)) return formatted;
+  }
+  return primary ?? homeDirectory;
 }
 
 /**

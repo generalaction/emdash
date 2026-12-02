@@ -17,6 +17,33 @@
 - use shared escaping and validation helpers
 - do not bypass path-safety or shell validation helpers
 - verify how a change affects both connection setup and command execution
+- Host keys are verified against OpenSSH known_hosts (`connect/known-hosts.ts`): the files
+  `ssh -G` resolves for the alias, or for a manual host as typed (only its known_hosts settings
+  apply; OpenSSH's defaults only when no `ssh` is installed). A first-seen host is recorded
+  (`StrictHostKeyChecking=accept-new`), and refused when there is no user file to record it in;
+  a changed, `@revoked`, or differently-typed key for a recorded host refuses the connection
+  (nobody can approve it interactively), and an unreadable file fails closed. `ssh -G`
+  prints each file list unquoted on one line with paths expanded; `splitKnownHostsFileList`
+  reads it by one rule without touching the filesystem: a word that begins an absolute path
+  starts a new path, any other word continues the previous one. A host key type ssh2 cannot read is never trusted. A host is looked up under
+  the one name OpenSSH uses: the `HostKeyAlias` alone when set, else the host (an IP address
+  canonical: IPv6 shortest and unbracketed, IPv4 as a dotted quad), written `[host]:port` for
+  ports other than 22. Only A-Z is lowercased. ssh2 accepts any host key without this
+  verifier, so never drop `hostVerifier` from the connect config.
+- A host-key failure comes only from the verifier's recorded rejection: a server's DISCONNECT
+  text (ssh2 sets a numeric `code`) is labelled as the server's and never classified as
+  `host-key`, whose message tells the user what to run.
+- ssh2 calls `hostVerifier` before it checks the server's signature, and again on every
+  re-key. The verifier pins the first key it accepts for the connection, and a first-seen key
+  is written only from the connection manager's `handshake` event (`onHandshake`), once the
+  server has proven it holds the key.
+- The key types on file for a host are moved to the front of ssh2's `algorithms.serverHostKey`;
+  OpenSSH prefers them too. ssh2 otherwise asks for Ed25519 first, so a server recorded by its
+  ECDSA or RSA key would present a key that is not on file and be refused. Keep that ordering
+  when touching `algorithms`.
+- The refusal message for a changed key ends with an `ssh-keygen -f <file> -R <name>` command
+  the user pastes into a terminal. Build it with the shared `quoteArg` helper, and double quotes
+  on Windows, where cmd.exe keeps single quotes as part of the value.
 - Fence callbacks and late resources by physical generation; preserve logical client identity
   across outages, but never across destination identity edits.
 - Do not automatically restart a healthy-but-unresponsive workspace daemon to repair transport;
@@ -24,6 +51,17 @@
 - Test and Save share credential-draft resolution. Blank secrets can retain stored credentials
   only for an unchanged destination/account/authentication method (and unchanged key selection
   for passphrases). Changing identity must not silently carry an old secret forward.
+- Enable TCP_NODELAY on every physical ssh2 client immediately after `connect()` assigns its
+  socket, before waiting for authentication/ready. ProxyJump and ProxyCommand use child-stdio
+  Duplex streams without `setNoDelay`; ssh2 safely skips these, so this does not configure
+  the proxy child's TCP sockets.
+- Direct (non-proxy) connections open their TCP socket in the connection manager with
+  `transport/direct-tcp.ts` and hand ssh2 the connected socket; do not give ssh2 a bare
+  `host` to connect itself. Node's default address selection aborts each address but the last
+  after 250 ms, which fails dual-stack names on links slower than that (#3467). The connector
+  races addresses RFC 8305-style instead: it never aborts an earlier attempt, and the manager's
+  ready timeout bounds the whole connect. `AddressFamily` maps to ssh2's
+  `forceIPv4`/`forceIPv6`, which the connector reads.
 - An edit test loads the saved identity in the main process, tests the draft on a separate
   ephemeral connection, and never writes secrets or disconnects the saved connection.
   Stored secrets remain wrapped until SSH connect-config assembly; never send them to the UI.

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import type { Disposable } from '@emdash/shared/concurrency';
+import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
 import parcelWatcher from '@parcel/watcher';
 import type { WatchEvent } from '#services/fs-watch/api';
 
@@ -21,8 +22,9 @@ export class NativeWatch implements Disposable {
   private readonly resync: () => void;
   private readonly onError: (context: string, error: unknown) => void;
   private readonly subscribeFn: ParcelSubscribeFn;
+  private readonly clock: Clock;
   private subscription: Promise<parcelWatcher.AsyncSubscription> | null = null;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: TimerHandle | null = null;
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
   private restartPromise: Promise<void> | null = null;
   private generation = 0;
@@ -37,7 +39,8 @@ export class NativeWatch implements Disposable {
     deliver: (events: WatchEvent[]) => void,
     resync: () => void,
     onError: (context: string, error: unknown) => void,
-    subscribeFn: ParcelSubscribeFn = parcelWatcher.subscribe
+    subscribeFn: ParcelSubscribeFn = parcelWatcher.subscribe,
+    clock: Clock = systemClock
   ) {
     this.root = root;
     this.options = options;
@@ -45,6 +48,7 @@ export class NativeWatch implements Disposable {
     this.resync = resync;
     this.onError = onError;
     this.subscribeFn = subscribeFn;
+    this.clock = clock;
     this.subscription = this.subscribe();
     this.subscription.catch(() => {});
   }
@@ -59,7 +63,7 @@ export class NativeWatch implements Disposable {
     this.disposed = true;
     this.activeGeneration = 0;
     this.retryRequested = false;
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer?.dispose();
     this.retryTimer = null;
     if (this.resyncTimer) clearTimeout(this.resyncTimer);
     this.resyncTimer = null;
@@ -130,7 +134,7 @@ export class NativeWatch implements Disposable {
       MAX_RESUBSCRIBE_DELAY_MS
     );
     this.retryAttempts += 1;
-    this.retryTimer = setTimeout(() => {
+    this.retryTimer = this.clock.schedule(delay, () => {
       this.retryTimer = null;
       if (this.disposed) return;
       const restart = this.restart();
@@ -142,7 +146,7 @@ export class NativeWatch implements Disposable {
       });
       this.restartPromise = tracked;
       void tracked;
-    }, delay);
+    });
   }
 
   private async restart(): Promise<boolean> {

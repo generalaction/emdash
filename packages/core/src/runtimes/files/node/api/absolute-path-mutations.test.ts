@@ -130,12 +130,14 @@ describe('files runtime fs mutations', () => {
       const read = await connection.api.fs.readText(key);
       expect(read.success).toBe(true);
       if (!read.success) throw new Error('Expected readText to succeed');
+      const etag = read.data.etag;
+      if (!etag) throw new Error('A whole-file read carries an ETag');
 
       await expect(
         connection.api.fs.writeFile({
           ...key,
           content: 'updated\n',
-          precondition: { kind: 'etag', etag: read.data.etag },
+          precondition: { kind: 'etag', etag },
         })
       ).resolves.toEqual({ success: true, data: undefined });
       await expect(readFile(path.join(dir, 'guarded.txt'), 'utf8')).resolves.toBe('updated\n');
@@ -144,7 +146,7 @@ describe('files runtime fs mutations', () => {
         connection.api.fs.writeFile({
           ...key,
           content: 'stale write\n',
-          precondition: { kind: 'etag', etag: read.data.etag },
+          precondition: { kind: 'etag', etag },
         })
       ).resolves.toMatchObject({ success: false, error: { type: 'etag-mismatch' } });
       await expect(readFile(path.join(dir, 'guarded.txt'), 'utf8')).resolves.toBe('updated\n');

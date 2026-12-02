@@ -1,9 +1,10 @@
 import { Button, MicroLabel } from '@emdash/ui/react/primitives';
 import { Loader2, Plus, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ISSUE_FEATURE_LABELS } from '@core/features/integrations/api/browser/integration-display';
 import { IntegrationIcon } from '@core/features/integrations/contributions/browser/integration-icon';
 import { useIntegrationsContext } from '@core/features/integrations/contributions/browser/integrations-provider';
+import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { IntegrationAccountRows } from './IntegrationAccountsSection';
 import type { IntegrationItem } from './IntegrationsCard';
 
@@ -14,9 +15,29 @@ export function IntegrationDetailSidebar({
   integration: IntegrationItem;
   onClose: () => void;
 }) {
-  const { integrationAccounts, isLoadingAccounts, accountsError } = useIntegrationsContext();
+  const { integrationAccounts, isLoadingAccounts, accountsError, clearStoredConnection } =
+    useIntegrationsContext();
+  const openConfirmRemove = useOpenModal('confirmActionModal');
+  const [clearError, setClearError] = useState<string | null>(null);
   const accounts = integrationAccounts[integration.id] ?? [];
   const accountLabel = accounts.length > 1 ? 'Accounts' : 'Account';
+  const providerErrorMessage = integration.loadError ?? accountsError?.message ?? null;
+
+  async function handleRemoveStoredConnection() {
+    const outcome = await openConfirmRemove({
+      title: `Remove stored ${integration.name} connection?`,
+      description: `This deletes the unreadable legacy ${integration.name} connection data and stored token so you can reconnect cleanly.`,
+      confirmLabel: 'Remove',
+    });
+    if (!outcome.success) return;
+    setClearError(null);
+    try {
+      const result = await clearStoredConnection(integration.id);
+      if (!result.success) setClearError(result.error);
+    } catch {
+      setClearError('Unable to remove stored connection data.');
+    }
+  }
 
   return (
     <div className="relative flex h-full flex-col">
@@ -63,19 +84,42 @@ export function IntegrationDetailSidebar({
                 {isLoadingAccounts ? (
                   <p className="text-sm text-foreground-muted">Loading accounts…</p>
                 ) : null}
-                {accountsError ? (
-                  <p role="alert" className="text-sm text-foreground-error">
-                    Unable to load accounts. {accountsError.message}
-                  </p>
+                {providerErrorMessage ? (
+                  <div className="space-y-2">
+                    <p role="alert" className="text-sm text-foreground-error">
+                      Unable to load accounts. {providerErrorMessage}
+                    </p>
+                    {integration.hasMalformedConnection ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={integration.isMutating}
+                        onClick={() => void handleRemoveStoredConnection()}
+                      >
+                        Remove stored connection
+                      </Button>
+                    ) : null}
+                    {clearError ? (
+                      <p role="alert" className="text-xs text-foreground-error">
+                        {clearError}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
                 {accounts.length > 0 && (
                   <IntegrationAccountRows integration={integration} accounts={accounts} />
                 )}
-                {!isLoadingAccounts && !accountsError ? (
+                {!isLoadingAccounts &&
+                (!providerErrorMessage || integration.hasMalformedConnection) ? (
                   <AddAccountCard
                     integration={integration}
                     label={
-                      accounts.length > 0 ? `Add another ${integration.name} account` : undefined
+                      accounts.length > 0
+                        ? `Add another ${integration.name} account`
+                        : integration.hasMalformedConnection
+                          ? `Reconnect ${integration.name}`
+                          : undefined
                     }
                   />
                 ) : null}
@@ -111,7 +155,7 @@ function AddAccountCard({
       onClick={integration.onConnect}
       disabled={integration.isMutating}
       className="focus-visible:ring-ring flex w-full items-center gap-3 rounded-lg border border-dashed border-border/70 p-3 text-left transition-colors hover:border-border hover:bg-background-1 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-      aria-label={`Add ${integration.name} account`}
+      aria-label={label ?? `Add ${integration.name} account`}
     >
       <div className="flex h-9 w-9 shrink-0 items-center justify-center">
         {integration.isMutating ? (

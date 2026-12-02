@@ -4,8 +4,9 @@ import { sourceControlContract } from './contract';
 
 describe('sourceControlContract', () => {
   it('keeps the repository and checkout surfaces aligned with the Git runtime', () => {
+    // The deprecated review job stays on the Host contract for older clients.
     expect(Object.keys(sourceControlContract.repository)).toEqual(
-      Object.keys(gitContract.repository)
+      Object.keys(gitContract.repository).filter((key) => key !== 'fetchPrForReview')
     );
     // `content` is intentionally not relayed: git-ref file content is served
     // through the files domain (OpenFileStore git facets), not source-control.
