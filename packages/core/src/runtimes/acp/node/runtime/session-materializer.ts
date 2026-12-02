@@ -165,9 +165,7 @@ export class SessionMaterializer {
             }
             replaceUntouched = true;
           } else {
-            return acpErr.invalidState(
-              'Could not restore this conversation. Its saved session has been preserved. Retry loading it.'
-            );
+            return acpErr.invalidState(restoreFailedMessage(error));
           }
         } finally {
           endLoad();
@@ -435,6 +433,16 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
+}
+
+/**
+ * A failed restore keeps the agent's own explanation (for example which Claude settings file is
+ * invalid), as a failed new session does.
+ */
+function restoreFailedMessage(error: unknown): string {
+  const detail = redactSecrets(toSerializedError(error).message.trim()).slice(0, 2_000);
+  const preserved = 'Could not restore this conversation. Its saved session has been preserved.';
+  return detail ? `${preserved} ${detail} Retry loading it.` : `${preserved} Retry loading it.`;
 }
 
 function providerErrorDetails(error: unknown): { code?: number; providerMessage?: string } {

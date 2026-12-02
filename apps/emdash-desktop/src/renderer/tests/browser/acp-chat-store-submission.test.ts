@@ -1000,6 +1000,28 @@ describe('AcpChatStore prompt submission', () => {
     store.dispose();
   });
 
+  it('shows why a prompt could not be sent when the session could not be restored', async () => {
+    const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 'test-toast');
+    const message =
+      'Could not restore this conversation. Its saved session has been preserved. Internal error: ' +
+      'Claude Code skipped the invalid settings file /home/u/.claude/settings.json (Invalid or ' +
+      'malformed JSON). Retry loading it.';
+    const sendPrompt = vi.fn(async () => ({
+      success: false as const,
+      error: { type: 'invalid_state' as const, message },
+    }));
+    const store = createStore(idleState(), sendPrompt);
+    try {
+      store.submitPrompt('hello');
+      await vi.waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith('Failed to send message', { description: message })
+      );
+    } finally {
+      toastError.mockRestore();
+      store.dispose();
+    }
+  });
+
   it('forwards native options including provider-owned defaults', async () => {
     const setOption = vi.fn(async () => ({
       success: true as const,

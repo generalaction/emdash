@@ -1061,7 +1061,10 @@ export class AcpChatStore {
   }
 
   private _toastError(title: string, error: unknown): void {
-    toast.error(title, { description: error instanceof Error ? error.message : undefined });
+    // Wire errors (e.g. a failed restore when sending) are plain objects with a message.
+    const message =
+      error && typeof error === 'object' && 'message' in error ? error.message : undefined;
+    toast.error(title, { description: typeof message === 'string' ? message : undefined });
   }
 }
 
