@@ -226,10 +226,27 @@ export async function processHtmlForPreview(
 }
 
 type ResolvedTextOutcome =
-  | { kind: 'loaded'; dataUrl: string }
+  | { kind: 'loaded'; dataUrl: string; hasUnsupportedModuleFeatures: boolean }
   | { kind: 'too-large'; totalSize: number }
   | { kind: 'budget-exceeded' }
   | { kind: 'unavailable' };
+
+const RELATIVE_MODULE_IMPORT_RE =
+  /(?:^|[^\w$])(?:(?:import|from)\s*['"]|import\s*\(\s*['"`])(?:\.\.?\/|\/)/;
+const IMPORT_META_URL_RE = /(?:^|[^\w$])import\s*\.\s*meta\s*\.\s*url\b/;
+const PREVIEW_MODULE_IMPORTS_WARNING =
+  'Module scripts with relative imports or import.meta.url are not supported in the HTML preview.';
+
+function isModuleScript(el: Element): boolean {
+  return (
+    el.tagName.toLowerCase() === 'script' &&
+    el.getAttribute('type')?.trim().toLowerCase() === 'module'
+  );
+}
+
+function usesUnsupportedModuleFeatures(source: string): boolean {
+  return RELATIVE_MODULE_IMPORT_RE.test(source) || IMPORT_META_URL_RE.test(source);
+}
 
 type TextResourceRef = {
   el: Element;
@@ -362,7 +379,12 @@ async function buildHtmlPreview(
         item.kind === 'stylesheet' ? 'text/css' : 'text/javascript',
         source
       );
-      outcomes.set(item.cacheKey, { kind: 'loaded', dataUrl });
+      outcomes.set(item.cacheKey, {
+        kind: 'loaded',
+        dataUrl,
+        hasUnsupportedModuleFeatures:
+          item.kind === 'script' && usesUnsupportedModuleFeatures(resource.content),
+      });
     }
   }
 
@@ -371,12 +393,16 @@ async function buildHtmlPreview(
 
   const warnings: string[] = [];
   const seenSkipped = new Set<string>();
+  let warnUnsupportedModule = false;
   for (const ref of textRefs) {
     const outcome = outcomes.get(ref.cacheKey);
     if (!outcome || outcome.kind === 'unavailable') continue;
     if (outcome.kind === 'loaded') {
       ref.el.setAttribute(ref.attrName, outcome.dataUrl);
       ref.el.removeAttribute('integrity');
+      if (isModuleScript(ref.el) && outcome.hasUnsupportedModuleFeatures) {
+        warnUnsupportedModule = true;
+      }
       continue;
     }
     ref.el.remove();
@@ -387,6 +413,18 @@ async function buildHtmlPreview(
         ? previewResourceWarning(ref.rawRef, outcome.totalSize)
         : previewBudgetWarning(ref.rawRef)
     );
+  }
+
+  if (!warnUnsupportedModule) {
+    for (const el of Array.from(doc.querySelectorAll('script:not([src])'))) {
+      if (isModuleScript(el) && usesUnsupportedModuleFeatures(el.textContent ?? '')) {
+        warnUnsupportedModule = true;
+        break;
+      }
+    }
+  }
+  if (warnUnsupportedModule) {
+    warnings.push(PREVIEW_MODULE_IMPORTS_WARNING);
   }
 
   // Inject the link-intercept script at the end of <body>.
