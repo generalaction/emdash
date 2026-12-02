@@ -158,6 +158,7 @@ export function useAutomationFormState(
     taskName: taskName.effectiveTaskName || name,
     linkedIssue: null,
     createBranchAndWorktreeDefault: wsInitial.mode === 'new-worktree',
+    branchNameUnused: true,
     resetKey: effectiveProjectId,
     initial: wsInitial,
   });

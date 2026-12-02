@@ -177,6 +177,12 @@ export function useWorkspaceConfig(opts: {
   taskName: string;
   linkedIssue: LinkedIssue | null;
   createBranchAndWorktreeDefault?: boolean;
+  /**
+   * The caller does not use the generated branch name (automations name the
+   * branch when they run), so a project prefix that is still loading does not
+   * block it.
+   */
+  branchNameUnused?: boolean;
   resetKey?: unknown;
   initial?: WorkspaceConfigInitial;
 }): WorkspaceConfigState {
@@ -191,6 +197,7 @@ export function useWorkspaceConfig(opts: {
     taskName,
     linkedIssue,
     createBranchAndWorktreeDefault = true,
+    branchNameUnused = false,
     resetKey,
     initial,
   } = opts;
@@ -294,6 +301,8 @@ export function useWorkspaceConfig(opts: {
     projectId,
     resetKey,
   });
+
+  const branchPrefixPending = !branchNameUnused && branchNameState.branchPrefixPending;
 
   // ── Resolved config ──────────────────────────────────────────────────────
 
@@ -423,7 +432,7 @@ export function useWorkspaceConfig(opts: {
         return (
           branchNameState.branchName.trim().length > 0 &&
           !branchNameState.branchAlreadyExists &&
-          !branchNameState.branchPrefixPending
+          !branchPrefixPending
         );
       }
       return true;
@@ -438,7 +447,7 @@ export function useWorkspaceConfig(opts: {
     return (
       branchNameState.branchName.trim().length > 0 &&
       !branchNameState.branchAlreadyExists &&
-      !branchNameState.branchPrefixPending &&
+      !branchPrefixPending &&
       branchSelection.selectedBranch !== undefined
     );
   }, [
@@ -450,7 +459,7 @@ export function useWorkspaceConfig(opts: {
     workspaceOptions,
     branchNameState.branchName,
     branchNameState.branchAlreadyExists,
-    branchNameState.branchPrefixPending,
+    branchPrefixPending,
     branchSelection.selectedBranch,
     branchSelection.createBranchAndWorktree,
     branchConflict,

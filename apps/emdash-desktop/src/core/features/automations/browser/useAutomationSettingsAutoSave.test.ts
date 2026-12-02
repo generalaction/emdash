@@ -9,8 +9,10 @@ import type { Automation } from '@core/primitives/automations/api';
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const formMock = vi.hoisted(() => ({
+  gitKind: 'create-branch' as 'create-branch' | 'use-branch',
   branchName: 'app/nightly',
-  branchPrefixPending: true,
+  fromBranch: 'main',
+  canSave: true,
 }));
 
 const mutateAsync = vi.hoisted(() => vi.fn(async () => undefined));
@@ -24,7 +26,14 @@ vi.mock('./useAutomationFormState', () => ({
   useAutomationFormState: () => {
     const resolvedConfig = {
       workspace: { kind: 'new-worktree' },
-      git: { kind: 'create-branch', branchName: formMock.branchName },
+      git:
+        formMock.gitKind === 'create-branch'
+          ? {
+              kind: 'create-branch',
+              branchName: formMock.branchName,
+              fromBranch: { type: 'local', branch: formMock.fromBranch },
+            }
+          : { kind: 'use-branch', branchName: formMock.fromBranch },
     };
     return {
       effectiveProjectId: 'project-1',
@@ -33,14 +42,10 @@ vi.mock('./useAutomationFormState', () => ({
       model: undefined,
       triggerConfig: { expr: '0 3 * * *', tz: 'UTC' },
       cronTz: 'UTC',
-      // The create-branch preset is not valid while the prefix is pending.
-      canSave: !formMock.branchPrefixPending,
+      canSave: formMock.canSave,
       saveBlockedReason: undefined,
       name: 'Nightly',
-      workspaceConfig: {
-        resolvedConfig,
-        branchNameState: { branchPrefixPending: formMock.branchPrefixPending },
-      },
+      workspaceConfig: { resolvedConfig },
       initialConversation: { autoApprove: false, useChatUi: false, options: {} },
       buildTaskConfig: () => ({ workspaceConfig: resolvedConfig }),
       buildConversationConfig: () => ({ prompt: 'Run the nightly checks', provider: 'claude' }),
@@ -58,13 +63,25 @@ function Probe() {
   return null;
 }
 
+// The generated branch name the editor shows as the project settings request
+// goes through each state. Automations never use it.
+const settingsStates: Array<[string, string[]]> = [
+  ['fast', ['proj/nightly']],
+  ['slow', ['app/nightly', 'proj/nightly']],
+  ['failing', ['app/nightly', 'app/nightly']],
+  ['hanging', ['app/nightly']],
+  ['retried after a failure', ['app/nightly', 'app/nightly', 'proj/nightly']],
+];
+
 describe('useAutomationSettingsAutoSave workspace config', () => {
   let dom: JSDOM;
   let root: Root;
 
   beforeEach(() => {
+    formMock.gitKind = 'create-branch';
     formMock.branchName = 'app/nightly';
-    formMock.branchPrefixPending = true;
+    formMock.fromBranch = 'main';
+    formMock.canSave = true;
     mutateAsync.mockClear();
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
     vi.stubGlobal('window', dom.window);
@@ -83,38 +100,71 @@ describe('useAutomationSettingsAutoSave workspace config', () => {
       root.render(React.createElement(Probe));
     });
 
-  it('does not save when the project prefix loads after the automation opens', async () => {
+  async function goThrough(branchNames: string[], edit?: () => void) {
+    for (const [index, branchName] of branchNames.entries()) {
+      formMock.branchName = branchName;
+      await render();
+      if (index === 0) edit?.();
+    }
     await render();
+  }
 
-    formMock.branchName = 'proj/nightly';
-    formMock.branchPrefixPending = false;
-    await render();
-    await render();
+  const savedFromBranch = (branch: string) =>
+    expect.objectContaining({
+      id: 'automation-1',
+      patch: expect.objectContaining({
+        taskConfig: expect.objectContaining({
+          workspaceConfig: expect.objectContaining({
+            git: expect.objectContaining({ fromBranch: { type: 'local', branch } }),
+          }),
+        }),
+      }),
+    });
+
+  it.each(settingsStates)('does not save on open when the settings are %s', async (_, names) => {
+    await goThrough(names);
 
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
-  it('saves a workspace config change made after the project settings load', async () => {
-    await render();
-    formMock.branchName = 'proj/nightly';
-    formMock.branchPrefixPending = false;
-    await render();
+  it.each(settingsStates)(
+    'saves an edit made while the settings are %s, once',
+    async (_, names) => {
+      await goThrough(names, () => (formMock.fromBranch = 'develop'));
 
-    formMock.branchName = 'proj/weekly';
+      expect(mutateAsync).toHaveBeenCalledTimes(1);
+      expect(mutateAsync).toHaveBeenCalledWith(savedFromBranch('develop'));
+    }
+  );
+
+  it.each(settingsStates)('saves an edit made after the settings were %s', async (_, names) => {
+    await goThrough(names);
+    formMock.fromBranch = 'develop';
     await render();
 
     expect(mutateAsync).toHaveBeenCalledTimes(1);
-    expect(mutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'automation-1',
-        patch: expect.objectContaining({
-          taskConfig: expect.objectContaining({
-            workspaceConfig: expect.objectContaining({
-              git: { kind: 'create-branch', branchName: 'proj/weekly' },
-            }),
-          }),
-        }),
-      })
-    );
+    expect(mutateAsync).toHaveBeenCalledWith(savedFromBranch('develop'));
+  });
+
+  it('saves a switch away from creating a branch', async () => {
+    await render();
+    formMock.gitKind = 'use-branch';
+    await render();
+
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves an edit made while the form cannot be saved once it can', async () => {
+    formMock.canSave = false;
+    await render();
+    formMock.fromBranch = 'develop';
+    await render();
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    formMock.canSave = true;
+    await render();
+
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutateAsync).toHaveBeenCalledWith(savedFromBranch('develop'));
   });
 });
