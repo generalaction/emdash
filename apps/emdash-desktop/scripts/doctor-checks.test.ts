@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  betterSqliteBinaryCandidates,
   checkEscapeHatches,
   checkPinnedVersion,
   classifyElectronAbiProbe,
   formatReport,
+  isNodeApiAddon,
   overallExitCode,
   parsePnpmVersion,
 } from './doctor-checks.ts';
@@ -52,10 +54,27 @@ describe('classifyElectronAbiProbe', () => {
     expect(result.status).toBe('ok');
   });
 
-  it('flags a copy that loads under system Node as wrongly built', () => {
-    const result = classifyElectronAbiProbe({ loaded: true, expectedElectronAbi });
+  it('accepts a Node-API binary that loads under system Node, as Electron loads it too', () => {
+    const result = classifyElectronAbiProbe({
+      loaded: true,
+      binary: 'prebuilds/linux-arm64.node',
+      nodeApi: true,
+      expectedElectronAbi,
+    });
+    expect(result.status).toBe('ok');
+    expect(result.detail).toContain('prebuilds/linux-arm64.node');
+  });
+
+  it('flags a non-Node-API copy that loads under system Node as wrongly built', () => {
+    const result = classifyElectronAbiProbe({
+      loaded: true,
+      binary: 'build/Release/better_sqlite3.node',
+      nodeApi: false,
+      expectedElectronAbi,
+    });
     expect(result.status).toBe('fail');
     expect(result.fix).toContain('pnpm run rebuild');
+    expect(classifyElectronAbiProbe({ loaded: true, expectedElectronAbi }).status).toBe('fail');
   });
 
   it('flags a copy citing a different ABI as stale', () => {
@@ -75,6 +94,47 @@ describe('classifyElectronAbiProbe', () => {
     });
     expect(result.status).toBe('fail');
     expect(result.fix).toBeDefined();
+  });
+});
+
+describe('betterSqliteBinaryCandidates', () => {
+  const compiled = ['build/Debug/better_sqlite3.node', 'build/Release/better_sqlite3.node'];
+
+  it('prefers a compiled binary, then the prebuild for the platform, like the loader', () => {
+    expect(betterSqliteBinaryCandidates('linux', 'arm64', false)).toEqual([
+      ...compiled,
+      'prebuilds/linux-arm64.node',
+    ]);
+    expect(betterSqliteBinaryCandidates('linux', 'x64', true)).toEqual([
+      ...compiled,
+      'prebuilds/linuxmusl-x64.node',
+    ]);
+    expect(betterSqliteBinaryCandidates('darwin', 'arm64', false)).toEqual([
+      ...compiled,
+      'prebuilds/darwin-arm64.node',
+    ]);
+    expect(betterSqliteBinaryCandidates('win32', 'x64', false)).toEqual([
+      ...compiled,
+      'prebuilds/win32-x64.node',
+    ]);
+  });
+
+  it('only looks for a compiled binary where no prebuild ships', () => {
+    expect(betterSqliteBinaryCandidates('linux', 'ia32', false)).toEqual(compiled);
+    expect(betterSqliteBinaryCandidates('freebsd', 'x64', false)).toEqual(compiled);
+  });
+});
+
+describe('isNodeApiAddon', () => {
+  const bytes = (text: string) => new TextEncoder().encode(`\0ELF\0${text}\0`);
+
+  it('recognizes modern and legacy Node-API registration', () => {
+    expect(isNodeApiAddon(bytes('napi_register_module_v1'))).toBe(true);
+    expect(isNodeApiAddon(bytes('napi_module_register'))).toBe(true);
+  });
+
+  it('rejects an addon built against a specific Node or Electron ABI', () => {
+    expect(isNodeApiAddon(bytes('node_register_module_v150'))).toBe(false);
   });
 });
 

@@ -48,24 +48,60 @@ export function parsePnpmVersion(userAgent: string | undefined): string | undefi
 export type ElectronAbiProbe = {
   /** Whether the app copy of better-sqlite3 loaded under the current (system-Node) runtime. */
   loaded: boolean;
+  /** Package-relative path of the binary better-sqlite3's loader picks, if one exists. */
+  binary?: string;
+  /** Whether that binary is a Node-API addon, which Node and Electron load alike. */
+  nodeApi?: boolean;
   errorMessage?: string;
   expectedElectronAbi: string;
 };
 
 /**
- * Classifies the app's better-sqlite3 copy. An Electron-ABI binary cannot be
- * loaded from system Node, so the probe is indirect: a dlopen failure whose
+ * Where better-sqlite3's loader (lib/binding.js, version 13) looks for its native binary, in
+ * order: a locally compiled build, then the Node-API prebuild the package ships for the platform.
+ */
+export function betterSqliteBinaryCandidates(
+  platform: string,
+  arch: string,
+  musl: boolean
+): string[] {
+  const candidates = ['build/Debug/better_sqlite3.node', 'build/Release/better_sqlite3.node'];
+  if (['linux', 'darwin', 'win32'].includes(platform) && ['x64', 'arm64'].includes(arch)) {
+    const target = platform === 'linux' && musl ? 'linuxmusl' : platform;
+    candidates.push(`prebuilds/${target}-${arch}.node`);
+  }
+  return candidates;
+}
+
+/** Whether a native addon registers through Node-API (modern export or legacy registration). */
+export function isNodeApiAddon(contents: Uint8Array): boolean {
+  const buffer = Buffer.from(contents.buffer, contents.byteOffset, contents.byteLength);
+  return buffer.includes('napi_register_module_v1') || buffer.includes('napi_module_register');
+}
+
+/**
+ * Classifies the app's better-sqlite3 copy. A Node-API binary (the prebuilds
+ * better-sqlite3 13 ships) loads under system Node and Electron alike, so a
+ * clean load of one is correct. An Electron-ABI binary cannot be loaded from
+ * system Node, so for those the probe is indirect: a dlopen failure whose
  * NODE_MODULE_VERSION matches the installed Electron's ABI proves the copy is
- * correctly Electron-built; a clean load proves it was (wrongly) built for
- * system Node; anything else means missing or stale.
+ * correctly Electron-built. A clean load of a non-Node-API binary proves it
+ * was (wrongly) built for system Node; anything else means missing or stale.
  */
 export function classifyElectronAbiProbe(probe: ElectronAbiProbe): CheckResult {
   const name = 'better-sqlite3 (app copy, Electron ABI)';
+  if (probe.loaded && probe.nodeApi) {
+    return {
+      name,
+      status: 'ok',
+      detail: `${probe.binary ?? 'binary'} is Node-API, so system Node and Electron both load it`,
+    };
+  }
   if (probe.loaded) {
     return {
       name,
       status: 'fail',
-      detail: 'loads under system Node, so it is not built for the Electron ABI',
+      detail: `${probe.binary ?? 'binary'} loads under system Node but is not Node-API, so it is not built for the Electron ABI`,
       fix: 'pnpm run rebuild  (from apps/emdash-desktop)',
     };
   }
