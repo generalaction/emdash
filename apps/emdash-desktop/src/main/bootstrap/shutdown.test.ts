@@ -84,7 +84,7 @@ afterEach(() => {
 });
 
 describe('quit cleanup phases', () => {
-  it('closes the database after app scope and before telemetry', async () => {
+  it('closes the database after app scope and telemetry', async () => {
     configureQuitCleanupServices({
       automations: { stop: mocks.automationsStop },
       editorBuffers: { dispose: mocks.editorBuffersDispose },
@@ -107,10 +107,10 @@ describe('quit cleanup phases', () => {
       mocks.projectsDispose.mock.invocationCallOrder[0]!
     );
     expect(mocks.appScopeDispose.mock.invocationCallOrder[0]!).toBeLessThan(
-      mocks.closeAppDb.mock.invocationCallOrder[0]!
-    );
-    expect(mocks.closeAppDb.mock.invocationCallOrder[0]!).toBeLessThan(
       mocks.telemetryDispose.mock.invocationCallOrder[0]!
+    );
+    expect(mocks.telemetryDispose.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.closeAppDb.mock.invocationCallOrder[0]!
     );
     expect(mocks.closeAppDb.mock.invocationCallOrder[0]!).toBeLessThan(
       mocks.projectsDispose.mock.invocationCallOrder[0]!

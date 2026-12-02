@@ -13,6 +13,7 @@ import { resolveAdapterAsset } from '../../helpers/adapter-assets';
 import { enrichClaudeUpdate, forgetAgentTitles } from './acp-transform';
 import { claudeAdapter } from './adapter';
 import { claudeAuthStatus } from './auth';
+import { deliverOverCliFlags } from './cli-delivery';
 import { buildClaudeHookConfig } from './hooks';
 import { icon } from './icon';
 import { buildClaudeTrustBehavior } from './trust';
@@ -157,7 +158,7 @@ export const provider = registerPluginBehavior(plugin, {
       },
     }),
     connect: (io, toClient) => {
-      return connectStdioAcp(io, toClient);
+      return deliverOverCliFlags(connectStdioAcp(io, toClient));
     },
     enrich: enrichClaudeUpdate,
     forgetSession: forgetAgentTitles,
