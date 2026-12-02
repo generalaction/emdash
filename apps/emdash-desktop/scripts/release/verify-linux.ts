@@ -216,7 +216,7 @@ function verifyExtractedPayload(
   const nativeModuleSelection = selectLinuxNativeModules(packagedNativeModules, arch);
   if (nativeModuleSelection.missing.length > 0) {
     const missing = nativeModuleSelection.missing
-      .map(({ moduleName, pathSuffix }) => `${moduleName} (${pathSuffix})`)
+      .map(({ moduleName, pathSuffixes }) => `${moduleName} (${pathSuffixes.join(' or ')})`)
       .join(', ');
     fail(`${target} payload is missing required Linux native modules: ${missing}`);
   }
