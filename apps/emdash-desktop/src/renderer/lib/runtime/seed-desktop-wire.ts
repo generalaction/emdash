@@ -42,11 +42,15 @@ export function observeFirstFrame(
   transport: WireTransport,
   onFirstFrame: () => void
 ): WireTransport {
+  let seen = false;
   return {
     ...transport,
     onMessage: (cb) =>
       transport.onMessage((message) => {
-        onFirstFrame();
+        if (!seen) {
+          seen = true;
+          onFirstFrame();
+        }
         cb(message);
       }),
   };

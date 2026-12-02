@@ -31,7 +31,11 @@ describe('observeFirstFrame', () => {
 
     const result: WireMessage = { kind: 'result', id: '2', ok: true, value: null };
     deliver(result);
-    expect(onFirstFrame).toHaveBeenCalled();
-    expect(received).toEqual([result]);
+    expect(onFirstFrame).toHaveBeenCalledTimes(1);
+
+    const update: WireMessage = { kind: 'result', id: '3', ok: true, value: 1 };
+    deliver(update);
+    expect(onFirstFrame).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([result, update]);
   });
 });
