@@ -54,12 +54,96 @@ describe('raceSplashGate', () => {
       resolveLate = resolve;
     });
 
-    const outcome = raceSplashGate([late], 3000);
+    const outcome = raceSplashGate([Promise.resolve(), late], 3000);
 
     await vi.advanceTimersByTimeAsync(3000);
     resolveLate();
     await vi.advanceTimersByTimeAsync(0);
     await expect(outcome).resolves.toBe('timeout');
+  });
+
+  describe('while the backend is still starting', () => {
+    // Each gate condition is a wire read that queues until the backend
+    // registers its controllers; `backendAnswers` stands in for that moment.
+    function backendBoot() {
+      let answer: () => void = () => {};
+      let fail: (error: Error) => void = () => {};
+      const backendAnswers = new Promise<void>((resolve, reject) => {
+        answer = resolve;
+        fail = reject;
+      });
+      return { backendAnswers, answer, fail };
+    }
+
+    function track(outcome: Promise<string>) {
+      const state: { value?: string } = {};
+      void outcome.then((value) => {
+        state.value = value;
+      });
+      return state;
+    }
+
+    it('lifts as ready when the backend answers before the deadline', async () => {
+      const boot = backendBoot();
+      const gate = track(raceSplashGate([boot.backendAnswers, boot.backendAnswers], 3000));
+
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(gate.value).toBeUndefined();
+      boot.answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(gate.value).toBe('ready');
+    });
+
+    it('keeps the splash up until a slow backend answers at 20 s, then lifts as ready', async () => {
+      const boot = backendBoot();
+      const gate = track(raceSplashGate([boot.backendAnswers, boot.backendAnswers], 3000));
+
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(gate.value).toBeUndefined();
+      boot.answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(gate.value).toBe('ready');
+    });
+
+    it('keeps the splash up until a backend failure, then lifts', async () => {
+      const boot = backendBoot();
+      const gate = track(raceSplashGate([boot.backendAnswers, appQueriesPending()], 3000));
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(gate.value).toBeUndefined();
+      boot.fail(new Error('backend failed to start'));
+      // The failed read starts the deadline; the other condition never settles.
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(gate.value).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(gate.value).toBe('timeout');
+    });
+
+    it('never lifts while the backend hangs, so the watchdog escape hatch stays visible', async () => {
+      const boot = backendBoot();
+      const gate = track(raceSplashGate([boot.backendAnswers, boot.backendAnswers], 3000));
+
+      // Past the 60 s boot watchdog that reveals "taking longer than expected".
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(gate.value).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('still bounds a condition that hangs after the backend answered', async () => {
+      const boot = backendBoot();
+      const gate = track(raceSplashGate([boot.backendAnswers, appQueriesPending()], 3000));
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      boot.answer();
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(gate.value).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(gate.value).toBe('timeout');
+    });
+
+    function appQueriesPending(): Promise<void> {
+      return new Promise<void>(() => {});
+    }
   });
 });
 
