@@ -81,7 +81,8 @@ jobs:
     name: browser (${{ matrix.name }})
     needs: affected
     if: needs.affected.outputs.has-tests == 'true'
-    runs-on: ubuntu-latest
+    # Pin Ubuntu 24.04: pinned Playwright does not ship chromium-headless-shell for ubuntu-26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -129,7 +130,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+          key: playwright-ubuntu-24.04-${{ steps.playwright.outputs.version }}-chromium-headless-shell
 
       - name: Install Playwright Chromium headless shell
         if: steps.playwright-cache.outputs.cache-hit != 'true'
