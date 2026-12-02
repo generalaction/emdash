@@ -51,7 +51,8 @@ can use the Nx cache.
   - `browser` — `src/renderer/tests/browser/**/*.test.{ts,tsx}` via Playwright
 - `pnpm run test` runs every project except `fixtures` (`node`, `main-db`,
   `migrations`, `scripts`, and `browser`). Setting `EMDASH_TEST_SKIP_BROWSER=1`
-  omits the Playwright-backed `browser` project locally; CI omits it automatically.
+  omits the Playwright-backed `browser` project locally; CI omits it unless
+  `EMDASH_TEST_BROWSER_IN_CI=1` is set.
   `pnpm run test` runs the app `browser` project in one process, which can abort on
   Playwright's object limit (see [Running The Browser Projects](#running-the-browser-projects)).
   For a dependable local run, use `EMDASH_TEST_SKIP_BROWSER=1 pnpm run test` and then the
@@ -76,8 +77,16 @@ can use the Nx cache.
   native side project (`pnpm --dir apps/emdash-desktop/tooling/node-deps install`)
   for the DB-backed Vitest projects. It also rebuilds and load-checks `node-pty`
   from `@emdash/core`, a workspace that declares the dependency. Vitest omits the
-  Playwright-backed `browser` projects (app and chat-ui) when it detects CI until
-  browser provisioning is proven stable there.
+  Playwright-backed `browser` projects (app and chat-ui) when it detects CI, so this
+  workflow's `test` job does not run them.
+- `.github/workflows/browser-tests.yml` runs those `browser` projects in a separate job,
+  only for the affected ones among `@emdash/chat-ui` and `@emdash/emdash-desktop`. It sets
+  `EMDASH_TEST_BROWSER_IN_CI=1`, which brings the `browser` projects back under `CI`
+  (`EMDASH_TEST_SKIP_BROWSER` still wins). Each job caches the Chromium headless shell
+  (`~/.cache/ms-playwright`, keyed on the Playwright version), runs
+  `playwright install-deps chromium`, and builds the workspace packages. chat-ui runs in
+  one job; the app project runs its 34 shards across a matrix of 4 jobs, every 4th shard
+  per job and one Vitest process per shard.
 - The full suite (including `browser` projects) is still expected locally before merging.
   Run the app `browser` project sharded, as described below.
 
@@ -106,7 +115,8 @@ Chromium. The browser build must match the pinned `playwright-core`.
    Direct `vitest` calls do not build the packages.
 4. Leave `CI` and `EMDASH_TEST_SKIP_BROWSER` unset. With either one set, both configs drop
    their `browser` projects, and `vitest --project browser` fails with
-   `No projects matched the filter "browser"`.
+   `No projects matched the filter "browser"`. To keep them with `CI` set, as
+   `browser-tests.yml` does, also set `EMDASH_TEST_BROWSER_IN_CI=1`.
 
 Commands (run them from the package directory named in each comment):
 

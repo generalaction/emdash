@@ -12,7 +12,12 @@ const alias = {
   '@tooling': resolve(__dirname, 'tooling'),
 };
 
-const skipBrowserProjects = Boolean(process.env.CI || process.env.EMDASH_TEST_SKIP_BROWSER);
+// CI omits the browser projects unless EMDASH_TEST_BROWSER_IN_CI opts in; the dedicated
+// browser-tests workflow sets it after provisioning Playwright. EMDASH_TEST_SKIP_BROWSER always
+// omits them, which is the escape hatch for local runs.
+const skipBrowserProjects = Boolean(
+  process.env.EMDASH_TEST_SKIP_BROWSER || (process.env.CI && !process.env.EMDASH_TEST_BROWSER_IN_CI)
+);
 
 // Node-environment Vitest projects run without Electron. Redirect better-sqlite3 to
 // the isolated system-Node build and make Electron unavailable unless a test injects it.
@@ -111,9 +116,6 @@ export default defineConfig({
           include: ['scripts/**/*.test.ts'],
         },
       },
-      // CI omits the browser project until Playwright provisioning is proven
-      // stable there. EMDASH_TEST_SKIP_BROWSER provides the same escape hatch
-      // for local runs.
       ...(skipBrowserProjects
         ? []
         : [
