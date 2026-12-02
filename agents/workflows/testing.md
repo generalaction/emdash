@@ -79,14 +79,14 @@ can use the Nx cache.
   from `@emdash/core`, a workspace that declares the dependency. Vitest omits the
   Playwright-backed `browser` projects (app and chat-ui) when it detects CI, so this
   workflow's `test` job does not run them.
-- `.github/workflows/browser-tests.yml` runs those `browser` projects in a separate job,
-  only for the affected ones among `@emdash/chat-ui` and `@emdash/emdash-desktop`. It sets
-  `EMDASH_TEST_BROWSER_IN_CI=1`, which brings the `browser` projects back under `CI`
-  (`EMDASH_TEST_SKIP_BROWSER` still wins). Each job caches the Chromium headless shell
-  (`~/.cache/ms-playwright`, keyed on the Playwright version), runs
-  `playwright install-deps chromium`, and builds the workspace packages. chat-ui runs in
-  one job; the app project runs its 34 shards across a matrix of 4 jobs, every 4th shard
-  per job and one Vitest process per shard.
+- `.github/workflows/browser-tests.yml` runs those `browser` projects in a separate
+  workflow, only for the affected ones among `@emdash/chat-ui` and `@emdash/emdash-desktop`
+  (or both when the workflow file itself changes). It sets `EMDASH_TEST_BROWSER_IN_CI=1`,
+  which brings the `browser` projects back under `CI` (`EMDASH_TEST_SKIP_BROWSER` still
+  wins). Each job installs the Chromium headless shell and its system dependencies and
+  builds the workspace packages. chat-ui runs in one job; the app project runs its 34
+  shards across a matrix of 4 jobs, every 4th shard per job and one Vitest process per
+  shard.
 - The full suite (including `browser` projects) is still expected locally before merging.
   Run the app `browser` project sharded, as described below.
 

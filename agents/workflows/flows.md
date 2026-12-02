@@ -189,7 +189,6 @@ doctor lists any that are active.
 | `EMDASH_DISABLE_NATIVE_DB=1` | Run without the native better-sqlite3 (also skips its rebuild) |
 | `EMDASH_DISABLE_PTY=1` | Run without PTY support |
 | `EMDASH_TEST_SKIP_BROWSER=1` | Omit the Playwright-backed `browser` Vitest projects locally |
-| `EMDASH_TEST_BROWSER_IN_CI=1` | Keep the `browser` Vitest projects when `CI` is set (used by `browser-tests.yml`) |
 | `EMDASH_FORCE_BOOT_FAILURE=1` | Force the boot-failure path for recovery testing |
 | `TELEMETRY_ENABLED=false` | Disable telemetry |
 | `CODEX_SANDBOX_MODE`, `CODEX_APPROVAL_POLICY` | Override Codex provider sandbox/approval behavior |
