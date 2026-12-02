@@ -101,10 +101,8 @@ export function retainTranscript(
         hasPinnedChild ||
         (item.kind === 'subagent-session' && pinnedChildren.has(item.sessionId)) ||
         (toolId !== undefined && pinnedCalls.has(toolId)) ||
-        (live &&
-          (item.id === openItemId ||
-            (item.kind === 'message' && item.role === 'user') ||
-            ('status' in item && item.status === 'running' && toolId !== undefined)));
+        ('status' in item && item.status === 'running' && toolId !== undefined) ||
+        (live && (item.id === openItemId || (item.kind === 'message' && item.role === 'user')));
       if (!pinned) continue;
       found = true;
       pinnedItems.add(item.id);

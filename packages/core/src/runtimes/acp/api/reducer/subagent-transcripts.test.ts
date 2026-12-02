@@ -756,4 +756,86 @@ describe('SubagentTranscripts differential vs main reference', () => {
       }
     }
   }, 60_000);
+
+  it('retains running background tools and their parent rows in committed turns until they finish', () => {
+    const transcripts = new SubagentTranscripts('conv', () => {}, {
+      childLimit: 4,
+      historyLimits: { turns: 1, items: 2, tools: 2 },
+    });
+
+    // Turn 1: launch a background Agent tool with a nested running tool, then settle the foreground turn.
+    transcripts.push(
+      'child',
+      {
+        kind: 'subagent',
+        toolCallId: 'bg-agent',
+        title: 'Background Agent',
+        status: 'in_progress',
+        parentToolCallId: null,
+        background: true,
+      },
+      1
+    );
+    transcripts.push('child', tool('nested-tool', 'bg-agent'), 2);
+    transcripts.settle({ kind: 'subagent_session', sessionId: 'child', state: 'idle' }, 3);
+
+    // Turns 2 & 3: push enough completed turns/tools to exceed the 1-turn / 2-item / 2-tool cap.
+    for (let i = 0; i < 3; i += 1) {
+      transcripts.push('child', tool(`done-${i}`, null), 10 + i * 3);
+      transcripts.push(
+        'child',
+        {
+          kind: 'tool_update',
+          toolCallId: `done-${i}`,
+          parentToolCallId: null,
+          status: 'completed',
+        },
+        11 + i * 3
+      );
+      transcripts.settle(
+        { kind: 'subagent_session', sessionId: 'child', state: 'idle' },
+        12 + i * 3
+      );
+    }
+
+    // Both the background Agent and its nested running tool must still be present and updatable.
+    const findItem = (
+      items: readonly TranscriptItem[],
+      id: string
+    ): (TranscriptItem & { status?: string }) | undefined => {
+      for (const item of items) {
+        if ('toolCallId' in item && item.toolCallId === id) {
+          return item as TranscriptItem & { status?: string };
+        }
+        if ('children' in item && item.children?.length) {
+          const hit = findItem(item.children, id);
+          if (hit) return hit;
+        }
+      }
+      return undefined;
+    };
+    const allCommittedBefore = transcripts.get('child')!.history.flatMap((t) => t.items);
+    expect(findItem(allCommittedBefore, 'bg-agent')?.status).toBe('running');
+    expect(findItem(allCommittedBefore, 'nested-tool')?.status).toBe('running');
+
+    // Completing both tools updates them in place and makes the old turn eligible for eviction.
+    transcripts.push(
+      'child',
+      {
+        kind: 'tool_update',
+        toolCallId: 'nested-tool',
+        parentToolCallId: 'bg-agent',
+        status: 'completed',
+      },
+      50
+    );
+    transcripts.push(
+      'child',
+      { kind: 'tool_update', toolCallId: 'bg-agent', parentToolCallId: null, status: 'completed' },
+      51
+    );
+    const afterComplete = transcripts.get('child')!.history.flatMap((t) => t.items);
+    expect(findItem(afterComplete, 'bg-agent')).toBeUndefined();
+    expect(findItem(afterComplete, 'nested-tool')).toBeUndefined();
+  });
 });
