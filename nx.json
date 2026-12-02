@@ -53,6 +53,9 @@
         },
         {
           "env": "EMDASH_TEST_SKIP_BROWSER"
+        },
+        {
+          "env": "EMDASH_TEST_BROWSER_IN_CI"
         }
       ],
       "cache": true

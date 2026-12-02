@@ -107,8 +107,8 @@ schema work: `EMDASH_DB_FILE=/tmp/emdash-scratch.db pnpm run dev`.
   `browser`. The browser project needs Playwright browsers — run the doctor.
 - CI (`code-consistency-check.yml`) gates `format:check`, `typecheck`, `lint`,
   and `test` via `nx affected`. The Playwright-backed `browser` projects (app
-  and chat-ui) are skipped when Vitest detects CI until browser provisioning is
-  proven stable there.
+  and chat-ui) are skipped when Vitest detects CI; `browser-tests.yml` runs them
+  for affected projects with `EMDASH_TEST_BROWSER_IN_CI=1`.
 - The remote WSS test requires Docker and the workspace-server stack
   (`pnpm run run:docker-remote` from `apps/workspace-server/`) and sets
   `EMDASH_TEST_REMOTE_WSS=1` itself. Run the doctor first; it reports Docker
