@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
@@ -142,7 +142,12 @@ export class HostSettingsRuntime {
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const keptAt = `${this.settingsPath}.unparsable-${stamp}`;
-    await writeFileFlushed(keptAt, bytes, 'wx');
+    try {
+      await writeFileFlushed(keptAt, bytes, 'wx', { like: this.settingsPath });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await rm(keptAt, { force: true });
+      throw error;
+    }
     this.logger.warn?.(`host settings file did not parse; its content was kept at ${keptAt}`);
     return { [UNPARSABLE_FILE_KEPT_AT_KEY]: keptAt };
   }

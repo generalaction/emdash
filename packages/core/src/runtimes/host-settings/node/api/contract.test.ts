@@ -197,18 +197,35 @@ describe('host settings contract', () => {
     const after = await wire.client.get();
     expect(after.success && after.data.parseError).toBe(true);
 
-    // The user saves valid settings: the warning goes away.
+    // The user saves valid settings: the running runtime clears the warning.
     await fs.writeFile(settingsPath, JSON.stringify({ worktreeRoot: '/custom', tmux: false }));
-    const reread = new HostSettingsRuntime({ settingsPath });
-    try {
-      expect(await reread.get()).toEqual({
-        success: true,
-        data: { settings: { worktreeRoot: '/custom', tmux: false }, parseError: false },
+    await eventually(async () => {
+      expect(await currentState()).toEqual({
+        settings: { worktreeRoot: '/custom', tmux: false },
+        parseError: false,
       });
-    } finally {
-      reread.dispose();
-    }
+    });
   });
+
+  it.each([0o600, 0o640, 0o644])(
+    'keeps the mode 0%o of a settings file it replaces or keeps aside, under umask 022',
+    async (mode) => {
+      const previousUmask = process.umask(0o022);
+      try {
+        await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+        await fs.writeFile(settingsPath, '{"tmux": true,}');
+        await fs.chmod(settingsPath, mode);
+
+        await wire.client.update({ tmux: false });
+        const [keptAside] = await keptAsideFiles();
+        const keptAt = path.join(path.dirname(settingsPath), keptAside!);
+        expect((await fs.stat(keptAt)).mode & 0o777).toBe(mode);
+        expect((await fs.stat(settingsPath)).mode & 0o777).toBe(mode);
+      } finally {
+        process.umask(previousUmask);
+      }
+    }
+  );
 
   it.each([
     ['an empty file', ''],
