@@ -53,6 +53,13 @@ afterEach(() => {
 });
 
 describe('desktop update lifecycle', () => {
+  // 84170f207b: update checks could be answered from an HTTP cache and miss the latest release.
+  it('asks the update feed to bypass caches', () => {
+    expect((updater as { requestHeaders?: Record<string, string> }).requestHeaders).toEqual(
+      expect.objectContaining({ 'Cache-Control': 'no-cache' })
+    );
+  });
+
   it('acknowledges a download over Wire without waiting for the transfer or its deadline', async () => {
     const wire = createInProcessWire(
       updatesContract,
