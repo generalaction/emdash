@@ -1,12 +1,19 @@
+import { hostRef } from '@emdash/core/primitives/host/api';
 import { PROTOCOL_VERSION, type WireInitializeResult } from '@emdash/core/workspace-server';
 import { createScope } from '@emdash/shared/concurrency';
-import { deferred } from '@emdash/shared/testing';
+import { TimeoutError } from '@emdash/shared/scheduling';
+import { createManualClock, deferred, type ManualClock } from '@emdash/shared/testing';
 import { snapshot } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
+import { translateHostPreparationError } from '../../runtime-resolution';
 import { HostStateModel } from '../../state-model';
 import { WorkspaceServerProtocolError } from '../connect/protocol';
 import { WorkspaceServerInstallError } from './installer';
-import { WorkspaceServerProvisioner } from './provisioner';
+import {
+  AUTOMATIC_START_LIMIT,
+  AUTOMATIC_START_WINDOW_MS,
+  WorkspaceServerProvisioner,
+} from './provisioner';
 
 describe('WorkspaceServerProvisioner', () => {
   it('coalesces compatible fast-path ensures without installing or starting', async () => {
@@ -70,6 +77,154 @@ describe('WorkspaceServerProvisioner', () => {
       version: '1.2.3',
       startedAt: 1,
     });
+    await fixture.dispose();
+  });
+
+  it('starts an installed server that is not running without installing anything', async () => {
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.2' });
+    fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+
+    await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
+
+    expect(fixture.installer.install).not.toHaveBeenCalled();
+    expect(fixture.installer.availableVersion).not.toHaveBeenCalled();
+    expect(fixture.daemon.start).toHaveBeenCalledOnce();
+    expect(fixture.daemon.restart).not.toHaveBeenCalled();
+    expect(fixture.status('ssh-1')).toMatchObject({ status: 'healthy' });
+    await fixture.dispose();
+  });
+
+  it.each([
+    ['an older protocol major', '12.2.0'],
+    ['an unreadable manifest', undefined],
+  ])(
+    'installs the matching server over a stopped one with %s, as before',
+    async (_name, protocolVersion) => {
+      const fixture = createProvisionerFixture({ installedVersion: '0.1.17', protocolVersion });
+      fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+
+      await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
+
+      expect(fixture.installer.installedProtocolMajor).toHaveBeenCalledWith(
+        'ssh-1',
+        expect.objectContaining({ home: '/home/devuser' }),
+        '0.1.17',
+        expect.any(AbortSignal)
+      );
+      expect(fixture.installer.install).toHaveBeenCalledOnce();
+      expect(fixture.daemon.start).toHaveBeenCalledOnce();
+      expect(fixture.status('ssh-1')).toMatchObject({ status: 'healthy' });
+      await fixture.dispose();
+    }
+  );
+
+  it('starts a stopped newer server of the same protocol major instead of downgrading it', async () => {
+    const majorOnly = PROTOCOL_VERSION.split('.')[0];
+    const fixture = createProvisionerFixture({
+      installedVersion: '9.9.9',
+      protocolVersion: `${majorOnly}.99.0`,
+    });
+    fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+
+    await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
+
+    expect(fixture.installer.install).not.toHaveBeenCalled();
+    expect(fixture.installer.availableVersion).not.toHaveBeenCalled();
+    expect(fixture.daemon.start).toHaveBeenCalledOnce();
+    await fixture.dispose();
+  });
+
+  it('neither installs nor starts over a stopped server on a newer protocol major', async () => {
+    const newer = `${Number(PROTOCOL_VERSION.split('.')[0]) + 1}.0.0`;
+    const fixture = createProvisionerFixture({ installedVersion: '9.9.9', protocolVersion: newer });
+    fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+
+    const failure = await fixture.provisioner.ensure().catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ code: 'protocol-incompatible', manualRecovery: false });
+    expect(
+      translateHostPreparationError(hostRef('remote', 'ssh-1'), 'provisioning', failure)
+    ).toMatchObject({ type: 'host-unavailable', reason: 'protocol-upgrade-client' });
+    expect(fixture.installer.install).not.toHaveBeenCalled();
+    expect(fixture.daemon.start).not.toHaveBeenCalled();
+    await fixture.dispose();
+  });
+
+  it('does not count starts that follow an explicit Connect or Retry', async () => {
+    const clock = createManualClock(1_000);
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.3', clock });
+    const stoppedAgain = (explicit: boolean) => {
+      fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+      fixture.provisioner.drop();
+      if (explicit) fixture.provisioner.markExplicit();
+      return fixture.provisioner.ensure();
+    };
+
+    for (let started = 1; started <= 5; started += 1) await stoppedAgain(true);
+    for (let started = 1; started <= AUTOMATIC_START_LIMIT; started += 1)
+      await expect(stoppedAgain(false)).resolves.toMatchObject({ kind: 'ssh' });
+    await expect(stoppedAgain(false)).rejects.toMatchObject({ manualRecovery: true });
+
+    expect(fixture.daemon.start).toHaveBeenCalledTimes(5 + AUTOMATIC_START_LIMIT);
+    await fixture.dispose();
+  });
+
+  it('leaves a running server that does not answer in time alone', async () => {
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.3' });
+    fixture.dialOnce.mockRejectedValueOnce(new TimeoutError(5_000));
+
+    await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
+
+    expect(fixture.installer.install).not.toHaveBeenCalled();
+    expect(fixture.installer.installedProtocolMajor).not.toHaveBeenCalled();
+    expect(fixture.daemon.start).not.toHaveBeenCalled();
+    expect(fixture.daemon.restart).not.toHaveBeenCalled();
+    await fixture.dispose();
+  });
+
+  it('stops starting a server that keeps stopping until an explicit retry', async () => {
+    const clock = createManualClock(1_000);
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.3', clock });
+    const stoppedAgain = async () => {
+      fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+      fixture.provisioner.drop();
+      return fixture.provisioner.ensure();
+    };
+
+    for (let started = 1; started <= AUTOMATIC_START_LIMIT; started += 1) {
+      await expect(stoppedAgain()).resolves.toMatchObject({ kind: 'ssh' });
+      await clock.advanceBy(60_000);
+    }
+    expect(fixture.daemon.start).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT);
+
+    await expect(stoppedAgain()).rejects.toMatchObject({
+      code: 'daemon-start-failed',
+      manualRecovery: true,
+    });
+    expect(fixture.daemon.start).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT);
+    expect(fixture.status('ssh-1')).toMatchObject({ status: 'failed' });
+    expect(fixture.logger.warn).toHaveBeenCalledOnce();
+
+    // The supervisor stops on that failure; the next ensure comes from an explicit retry.
+    fixture.provisioner.markExplicit();
+    await expect(stoppedAgain()).resolves.toMatchObject({ kind: 'ssh' });
+    expect(fixture.daemon.start).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT + 1);
+    expect(fixture.installer.install).not.toHaveBeenCalled();
+    await fixture.dispose();
+  });
+
+  it('forgets automatic starts older than the window', async () => {
+    const clock = createManualClock(1_000);
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.3', clock });
+
+    for (let started = 1; started <= AUTOMATIC_START_LIMIT + 2; started += 1) {
+      fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+      fixture.provisioner.drop();
+      await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
+      await clock.advanceBy(AUTOMATIC_START_WINDOW_MS / AUTOMATIC_START_LIMIT);
+    }
+
+    expect(fixture.daemon.start).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT + 2);
     await fixture.dispose();
   });
 
@@ -267,6 +422,9 @@ function createProvisionerFixture(
     blockHostProbe?: boolean;
     devAutoUpdate?: boolean;
     platform?: 'posix' | 'win32';
+    installedVersion?: string;
+    protocolVersion?: string;
+    clock?: ManualClock;
   } = {}
 ) {
   const scope = createScope({ label: 'workspace-server-provisioner-test' });
@@ -290,6 +448,11 @@ function createProvisionerFixture(
   const installer = {
     install: vi.fn(async () => {}),
     availableVersion: vi.fn(async () => '1.2.3'),
+    installedVersion: vi.fn(async (): Promise<string | undefined> => options.installedVersion),
+    installedProtocolMajor: vi.fn(async (): Promise<number | undefined> => {
+      const declared = 'protocolVersion' in options ? options.protocolVersion : PROTOCOL_VERSION;
+      return declared === undefined ? undefined : Number(declared.split('.')[0]);
+    }),
   };
   const daemon = {
     start: vi.fn(async () => {}),
@@ -321,6 +484,7 @@ function createProvisionerFixture(
     wire: { dialOnce },
     devAutoUpdate: options.devAutoUpdate,
     logger,
+    clock: options.clock,
   });
 
   return {

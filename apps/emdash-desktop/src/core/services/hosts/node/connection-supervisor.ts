@@ -27,6 +27,7 @@ import {
 import type { HostServerOperationOwner } from './remote-host-workspace-server';
 import { translateHostPreparationError } from './runtime-resolution';
 import type { WorkspaceServerConnection } from './workspace-server/connect/wire-connection-manager';
+import { WorkspaceServerProvisionError } from './workspace-server/provision/provisioner';
 
 export type SupervisorWakeCause = 'online' | 'focus' | 'resume' | 'rpc-timeout' | 'retry' | 'timer';
 export type HostConnectionState =
@@ -63,6 +64,8 @@ export type HostConnectionSupervisorOptions = {
     prepare(signal: AbortSignal): Promise<WorkspaceServerTarget>;
     open(target: WorkspaceServerTarget, signal: AbortSignal): Promise<WireTransport>;
     cancel(): void;
+    /** An explicit Connect or Retry is about to provision; its start is not an automatic one. */
+    explicit?(): void;
   };
   /**
    * Measures every liveness duration, deadline and scheduling gap. Defaults to a monotonic clock so
@@ -304,6 +307,7 @@ export class HostConnectionSupervisor {
     if (this.operations.disposed) this.operations = this.scope.child('server-operations');
     if (runtime) {
       this.runtimePolicy = { kind: 'active' };
+      this.options.runtime.explicit?.();
     }
     if (this.sshBlocked || peek(this.state).kind === 'stopped') {
       this.publish({ kind: 'idle' });
@@ -837,8 +841,12 @@ export class HostConnectionSupervisor {
       ((!this.runtimeWanted || this.runtimeBlock) && this.options.ssh.connected())
     ) {
       this.scheduleHealth();
-    } else if (peek(this.state).kind === 'recovering') {
-      // A disconnect may arrive after readiness settles but before this run exits.
+    } else if (
+      peek(this.state).kind === 'recovering' ||
+      (this.runtimeWanted && !this.runtimeBlock)
+    ) {
+      // A disconnect may arrive after readiness settles but before this run exits, and a Connect
+      // or Retry may arrive while a health check holds the attempt slot.
       this.start();
     }
   }
@@ -918,6 +926,8 @@ export class HostConnectionSupervisor {
         }
       } catch (error) {
         if (!this.isCurrent(attemptScope, epoch)) return;
+        // The server may have stopped: prepare again, which starts it if it is not running.
+        if (phase !== 'connecting') this.target = undefined;
         const issue = translateHostPreparationError(this.options.host, phase, error);
         if (isBlocked(error, issue)) {
           if (phase !== 'connecting') this.runtimePolicy = { kind: 'blocked', issue };
@@ -951,7 +961,10 @@ export class HostConnectionSupervisor {
           }
         }
         if (!this.isCurrent(attemptScope, epoch)) return;
-        const scheduled = this.retrySchedule.delayFor(attempt - 1);
+        const scheduled =
+          error instanceof WorkspaceServerProvisionError && error.manualRecovery
+            ? undefined
+            : this.retrySchedule.delayFor(attempt - 1);
         const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
         const early = outageMs < (this.options.earlyOutageWindowMs ?? 120_000);
         const cap = Math.min(

@@ -1,10 +1,15 @@
-import type { WireInitializeResult } from '@emdash/core/workspace-server';
+import {
+  PROTOCOL_VERSION,
+  protocolMajor,
+  type WireInitializeResult,
+} from '@emdash/core/workspace-server';
 import type { Scope } from '@emdash/shared/concurrency';
 import {
   retry,
   retrySchedules,
   systemClock,
   throwIfAborted,
+  TimeoutError,
   type Clock,
 } from '@emdash/shared/scheduling';
 import type { SshWorkspaceServerTarget } from '../../../api/targets';
@@ -27,13 +32,16 @@ export type WorkspaceServerProvisionErrorCode =
 
 export class WorkspaceServerProvisionError extends Error {
   readonly name = 'WorkspaceServerProvisionError';
+  /** Automatic recovery must stop; only an explicit user action may try again. */
+  readonly manualRecovery: boolean;
 
   constructor(
     readonly code: WorkspaceServerProvisionErrorCode,
     message: string,
-    options?: ErrorOptions
+    options?: ErrorOptions & { manualRecovery?: boolean }
   ) {
     super(message, options);
+    this.manualRecovery = options?.manualRecovery === true;
   }
 }
 
@@ -63,10 +71,15 @@ type DialOutcome =
   | { kind: 'unreachable'; error: unknown };
 
 const daemonReadyRetrySchedule = retrySchedules.sequence([100, 250, 500, 1_000, 2_000]);
+/** A server that keeps stopping is started automatically at most this often. */
+export const AUTOMATIC_START_LIMIT = 3;
+export const AUTOMATIC_START_WINDOW_MS = 10 * 60_000;
 
 export class WorkspaceServerProvisioner {
   private run: EnsureRun | undefined;
   private target: SshWorkspaceServerTarget | undefined;
+  private automaticStarts: number[] = [];
+  private explicitStart = false;
   private readonly dialOnce: WorkspaceServerDialer['dialOnce'];
   private readonly clock: Clock;
 
@@ -108,6 +121,12 @@ export class WorkspaceServerProvisioner {
     return entry.promise;
   }
 
+  /** The next provisioning follows an explicit Connect or Retry: its start is not automatic. */
+  markExplicit(): void {
+    this.explicitStart = true;
+    this.automaticStarts = [];
+  }
+
   /**
    * Forgets a previously provisioned target so the next ensure() re-verifies
    * the remote daemon. Call whenever the daemon may no longer be running
@@ -131,6 +150,8 @@ export class WorkspaceServerProvisioner {
     connectionId: string,
     signal: AbortSignal
   ): Promise<SshWorkspaceServerTarget> {
+    const explicit = this.explicitStart;
+    this.explicitStart = false;
     try {
       // Intentionally quiet until the outcome is known: routine ensures against
       // an already-running server must not flap the published status.
@@ -172,7 +193,36 @@ export class WorkspaceServerProvisioner {
           break;
       }
 
-      await this.install(connectionId, layout, signal);
+      const installed = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      throwIfAborted(signal);
+      // A dial that timed out reached a server that is running but slow: never restart or replace
+      // it, and let the connection's own handshake deadline decide.
+      if (installed !== undefined && outcome.error instanceof TimeoutError) return target;
+      // No server is running. Never downgrade: start an installed server this desktop can talk to,
+      // stop at a newer protocol major, and install the matching version over an older one.
+      const major =
+        installed === undefined
+          ? undefined
+          : await this.deps.installer.installedProtocolMajor(
+              connectionId,
+              layout,
+              installed,
+              signal
+            );
+      throwIfAborted(signal);
+      if (major !== undefined && major > protocolMajor()) {
+        throw protocolError(
+          new WorkspaceServerProtocolError({
+            type: 'protocol-incompatible',
+            action: 'upgrade-client',
+            clientProtocolVersion: PROTOCOL_VERSION,
+            serverProtocolVersion: `${major}.0.0`,
+          })
+        );
+      }
+      if (major === protocolMajor()) {
+        if (!explicit) this.countAutomaticStart();
+      } else await this.install(connectionId, layout, signal);
       throwIfAborted(signal);
       await this.start(connectionId, layout, signal);
       throwIfAborted(signal);
@@ -193,6 +243,26 @@ export class WorkspaceServerProvisioner {
       });
       throw failure;
     }
+  }
+
+  /** Bounds automatic starts of an installed server so one that keeps stopping is not looped. */
+  private countAutomaticStart(): void {
+    const now = this.clock.now();
+    this.automaticStarts = this.automaticStarts.filter(
+      (at) => now - at < AUTOMATIC_START_WINDOW_MS
+    );
+    if (this.automaticStarts.length >= AUTOMATIC_START_LIMIT) {
+      // Automatic recovery stops here; the next start comes from an explicit Connect or Retry.
+      this.deps.logger?.warn('Workspace server keeps stopping; not starting it automatically', {
+        connectionId: this.deps.connectionId,
+      });
+      throw new WorkspaceServerProvisionError(
+        'daemon-start-failed',
+        `The workspace server stopped ${AUTOMATIC_START_LIMIT} times in ${AUTOMATIC_START_WINDOW_MS / 60_000} minutes and was not started again`,
+        { manualRecovery: true }
+      );
+    }
+    this.automaticStarts.push(now);
   }
 
   private async maybeDevUpdateRunningDaemon(

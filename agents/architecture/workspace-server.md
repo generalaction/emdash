@@ -54,7 +54,18 @@ and current operation; cancelled work is fenced before continuing to another dae
 Managed Linux and macOS installations use `~/.emdash/workspace-server/` with immutable version
 directories,
 an atomic `current` symlink, staging and install-lock paths, and an explicitly selected socket under
-`run/`. When the daemon is absent or the user explicitly requests an update, the desktop downloads
+`run/`. When the connection to a ready daemon is lost, the supervisor drops its cached target and
+provisions again on its next attempt, so automatic recovery, Retry and Connect reach the same
+start path as Restart. When no daemon answers, the installed version's manifest decides and nothing
+is downgraded: a daemon on the desktop's protocol major (older or newer) is started with the current
+launcher; one on a newer major is neither installed over nor started, and the Host blocks with
+`protocol-upgrade-client` as for a running newer daemon; an older major, an unreadable manifest, or
+no installation installs the matching version as before. A daemon that does not answer the dial in
+time is running: it is never started, restarted or replaced. Automatic starts are bounded: after 3
+within 10 minutes the Host pauses for manual recovery. Starts that follow an explicit Connect or
+Retry are not counted and reset the bound. A successful Stop pauses automatic recovery; explicit
+actions (Connect, Retry, Start, Restart, Update) resume it.
+When the daemon must be installed or the user explicitly requests an update, the desktop downloads
 the channel pointer for its protocol major, then downloads and executes that version's immutable
 `apps/workspace-server/install.sh` on the remote with the selected version pinned. Canary desktops
 fall back to the stable pointer when no canary pointer exists. The script detects the host OS and

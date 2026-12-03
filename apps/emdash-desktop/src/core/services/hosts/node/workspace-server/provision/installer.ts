@@ -63,6 +63,27 @@ export class WorkspaceServerInstaller {
     return await this.installedVersionFromProxy(proxy, layout, signal);
   }
 
+  /** The protocol major an installed artifact declares in its manifest, if readable. */
+  async installedProtocolMajor(
+    connectionId: string,
+    layout: WorkspaceServerLayout,
+    version: string,
+    signal?: AbortSignal
+  ): Promise<number | undefined> {
+    const proxy = await this.ssh.ensureProxy(connectionId);
+    const manifest = path.posix.join(layout.versionDirectory(version), 'manifest.json');
+    const result = await proxy.exec(
+      { command: 'cat', args: ['--', manifest] },
+      { signal, timeoutMs: 10_000, maxStdoutBytes: 16 * 1_024, maxStderrBytes: 4_096 }
+    );
+    try {
+      const declared: unknown = result.exitCode === 0 && JSON.parse(result.stdout)?.protocolVersion;
+      return typeof declared === 'string' ? protocolMajor(declared) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async install(options: WorkspaceServerInstallOptions): Promise<void> {
     const selectedVersion =
       options.version ?? (await this.availableVersion(options.connectionId, options.signal));

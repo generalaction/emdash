@@ -241,7 +241,35 @@ describe('workspace-server installer command', () => {
       message: expect.stringContaining('points outside versions/'),
     });
   });
+
+  it.each([
+    ['a protocol version', { stdout: manifestBody('12.2.0'), exitCode: 0 }, 12],
+    ['no protocol version', { stdout: '{"version":"1.2.3"}', exitCode: 0 }, undefined],
+    ['an invalid protocol version', { stdout: manifestBody('next'), exitCode: 0 }, undefined],
+    ['an unreadable manifest', { stdout: '', exitCode: 1 }, undefined],
+    ['a malformed manifest', { stdout: '{', exitCode: 0 }, undefined],
+  ])('reads the installed protocol from the manifest: %s', async (_name, reply, expected) => {
+    const exec = vi.fn(async () => ({ ...reply, stderr: '' }));
+    const installer = new WorkspaceServerInstaller({
+      ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
+    });
+
+    await expect(
+      installer.installedProtocolMajor('ssh-1', workspaceServerLayout('/home/devuser'), '1.2.3')
+    ).resolves.toBe(expected);
+    expect(exec).toHaveBeenCalledWith(
+      {
+        command: 'cat',
+        args: ['--', '/home/devuser/.emdash/workspace-server/versions/1.2.3/manifest.json'],
+      },
+      expect.objectContaining({ timeoutMs: 10_000 })
+    );
+  });
 });
+
+function manifestBody(protocolVersion: string): string {
+  return `${JSON.stringify({ name: '@emdash/workspace-server', version: '1.2.3', protocolVersion })}\n`;
+}
 
 function pointerBody(artifactVersion: string, protocolVersion = PROTOCOL_VERSION): string {
   return `${JSON.stringify({ artifactVersion, protocolVersion })}\n`;
