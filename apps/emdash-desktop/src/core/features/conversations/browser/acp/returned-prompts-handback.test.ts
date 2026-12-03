@@ -1,5 +1,5 @@
 import type { PromptAttachment, QueuedPrompt } from '@emdash/core/runtimes/acp/api/client';
-import { observable, runInAction } from 'mobx';
+import { observable, reaction, runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import { watchReturnedPrompts, type ReturnedPromptsStore } from './returned-prompts-handback';
 
@@ -22,7 +22,16 @@ function world(
 ) {
   const published = observable.box<QueuedPrompt[] | undefined>(list);
   const composer = { text: options.draft ?? '' };
-  const draftText = { value: options.draft ?? '' };
+  const draftText = observable.box(options.draft ?? '');
+  // Like the draft memento's autoPersist: a separate reaction marks the draft to save, and the
+  // save (flush) writes only what it has been given.
+  let toSave = options.draft ?? '';
+  reaction(
+    () => draftText.get(),
+    (text) => {
+      toSave = text;
+    }
+  );
   const saved = { text: options.draft ?? '' };
   const attachments: PromptAttachment[] = [];
   const toasts: Array<{ title: string; id: string }> = [];
@@ -39,16 +48,12 @@ function world(
         composer.text = text;
       },
     },
-    draftText: {
-      set: (text) => {
-        draftText.value = text;
-      },
-    },
+    draftText: { set: (text) => draftText.set(text) },
     attachmentIds: () => attachments.map((attachment) => attachment.id),
     addAttachments: (added) => attachments.push(...added),
     save: async () => {
       options.onSave?.();
-      saved.text = draftText.value;
+      saved.text = toSave;
     },
     session: () => (options.session === false ? null : { deleteQueuedPrompt }),
     toast: {
@@ -123,7 +128,7 @@ describe('watchReturnedPrompts', () => {
   it('keeps what the user types while the draft is being saved', async () => {
     const w = world([returned('p1', 'first')], {
       onSave: () => {
-        w.draftText.value += '\n\nand this';
+        runInAction(() => w.draftText.set(`${w.draftText.get()}\n\nand this`));
       },
     });
     const dispose = watchReturnedPrompts(() => w.published.get(), w.store);

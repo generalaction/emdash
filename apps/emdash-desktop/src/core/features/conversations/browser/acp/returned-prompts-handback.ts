@@ -38,6 +38,8 @@ export function watchReturnedPrompts(
   let running = false;
   const drain = async () => {
     running = true;
+    // Outside this reaction, so the draft's own save reaction sees the text before the flush.
+    await Promise.resolve();
     while (next) {
       const returned = next;
       next = null;
