@@ -7,7 +7,10 @@
  * answer, and spawns that may fail. Operations: start, resume, two starts at once, stop, delete, kill, workspace
  * deactivation, a clean process exit, a crash (optionally with the respawn's spawn failing),
  * time passing, and dispose (which ends the sequence). Time is fake; after the sequence it is
- * advanced until no timer is left and every operation has settled:
+ * advanced until every operation has settled and no timer is left but the lifecycle's repeating
+ * idle sweep (which only `dispose` stops, and which never evicts under the default `always`
+ * policy); a drain in which no operation settles for `DRAIN_STALL_MS` of fake time fails the
+ * case:
  *   (live)     every operation settles once the runtime's bounded waits have elapsed;
  *   (dispose)  no process is spawned after `dispose`, whatever launches were queued;
  *   (channels) every credential channel handed in is released at most once; once nothing runs
@@ -22,6 +25,7 @@
  */
 import { ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
+import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import type { TuiAgentStartInput } from '#runtimes/tui-agents/api';
@@ -36,6 +40,13 @@ type Key = (typeof KEYS)[number];
 
 const NUM_RUNS = fc.readConfigureGlobal().numRuns ?? 100;
 const TIMEOUT_MS = Math.max(15_000, 30 * NUM_RUNS);
+/**
+ * Fake time a drain may go without an operation settling (or, once all have, without its last
+ * timer firing). An operation waits at most a few 5 s bounds in a row (the prompt file, the tmux
+ * server) once those queued ahead of it have settled; the longest stretch seen over 6,000 cases
+ * on six seeds was 15 s.
+ */
+const DRAIN_STALL_MS = 30_000;
 
 type World = {
   runtime: TuiAgentsRuntime;
@@ -47,7 +58,46 @@ type World = {
   nextNonce: number;
   /** Processes spawned when `dispose` was called, once it has been. */
   spawnedAtDispose?: number;
+  /** Live timers scheduled through the runtime's clock: only the lifecycle's idle sweep. */
+  sweepTimers: number;
 };
+
+/**
+ * System timers (fake here) that count what is scheduled through them. The runtime schedules
+ * through its clock only the lifecycle's idle sweep, which reschedules itself until `dispose`.
+ */
+function sweepCountingClock(world: World): Clock {
+  return {
+    now: () => systemClock.now(),
+    schedule(delayMs, callback, options) {
+      let live = true;
+      const end = () => {
+        if (live) world.sweepTimers -= 1;
+        live = false;
+      };
+      world.sweepTimers += 1;
+      const handle = systemClock.schedule(
+        delayMs,
+        () => {
+          end();
+          callback();
+        },
+        options
+      );
+      return {
+        get active() {
+          return handle.active;
+        },
+        dispose() {
+          end();
+          handle.dispose();
+        },
+      };
+    },
+    // Not the sweep: a sleep is bounded work the drain waits for, like any other timer.
+    sleep: (delayMs, options) => systemClock.sleep(delayMs, options),
+  };
+}
 
 /**
  * Lets every pending microtask chain finish: one event-loop turn (setImmediate is not faked).
@@ -161,11 +211,26 @@ async function apply(world: World, op: Op): Promise<void> {
   await flush();
 }
 
-/** Advances fake time until no timer is pending and every operation has settled. */
+/**
+ * Advances fake time until every operation has settled and no timer is left but the idle sweep;
+ * fails if `DRAIN_STALL_MS` pass with no operation settling.
+ */
 async function drain(world: World): Promise<void> {
-  for (let i = 0; i < 2_000; i += 1) {
+  let unsettledBefore = -1;
+  let stalled = 0;
+  for (;;) {
     await flush();
-    if (vi.getTimerCount() === 0 && world.pending.every((p) => p.settled)) return;
+    const unsettled = world.pending.filter((p) => !p.settled).length;
+    const timers = vi.getTimerCount() - world.sweepTimers;
+    if (unsettled === 0 && timers === 0) return;
+    stalled = unsettled === unsettledBefore ? stalled + 1_000 : 0;
+    unsettledBefore = unsettled;
+    if (stalled > DRAIN_STALL_MS) {
+      throw new Error(
+        `not drained: no operation settled for ${DRAIN_STALL_MS} ms; ${unsettled} still ` +
+          `pending after their bounded waits, ${timers} timers besides the idle sweep`
+      );
+    }
     await vi.advanceTimersByTimeAsync(1_000);
   }
 }
@@ -229,6 +294,7 @@ async function runTrace(ops: readonly Op[], spillHangs: boolean, tmuxHangs: bool
     handedBy: new Map(),
     failNextSpawn: false,
     nextNonce: 0,
+    sweepTimers: 0,
   } as unknown as World;
   const spawn = spawner.spawn.bind(spawner);
   spawner.spawn = (spec) => {
@@ -240,6 +306,7 @@ async function runTrace(ops: readonly Op[], spillHangs: boolean, tmuxHangs: bool
   };
   world.runtime = new TuiAgentsRuntime({
     agentHost,
+    clock: sweepCountingClock(world),
     env: async () => ({ PATH: '/bin', SHELL: '/bin/sh' }),
     exec,
     intents: createMemorySessionIntentStore(),
@@ -266,12 +333,8 @@ async function runTrace(ops: readonly Op[], spillHangs: boolean, tmuxHangs: bool
     atMostOnce();
     if (world.spawnedAtDispose !== undefined) break;
   }
+  // (live) `drain` fails unless every operation settles within its bounded waits.
   await drain(world);
-  // (live) every operation has settled.
-  expect(
-    world.pending.filter((p) => !p.settled).length,
-    'operations still pending after their bounded waits'
-  ).toBe(0);
   if (world.spawnedAtDispose !== undefined) {
     // (dispose) nothing was spawned after dispose.
     expect(spawner.processes.length, 'spawned after dispose').toBe(world.spawnedAtDispose);
