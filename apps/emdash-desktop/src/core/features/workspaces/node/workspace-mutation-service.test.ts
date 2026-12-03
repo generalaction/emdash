@@ -77,7 +77,9 @@ describe('WorkspaceMutationService', () => {
       success: false,
       error: {
         type: 'workspace-active',
-        message: 'Agents or terminals are running in this workspace. Stop them, then try again.',
+        message:
+          'Agents or terminals are running in this workspace, or preserved files are still ' +
+          'being copied into it. Stop them or wait, then try again.',
       },
     });
   });
