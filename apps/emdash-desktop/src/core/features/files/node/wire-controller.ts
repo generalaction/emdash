@@ -29,7 +29,15 @@ import { err, ok, toPendingLease, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { LeasedLiveModelProvider, LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { createController, WireError, type CallMeta, type Controller } from '@emdash/wire/rpc';
-import { cell, derived, expose, remote, snapshot, type Readable } from '@emdash/wire/state';
+import {
+  cell,
+  expose,
+  observe,
+  remote,
+  snapshot,
+  type Readable,
+  type Snapshot,
+} from '@emdash/wire/state';
 import { forwardModelMutation } from '@core/services/runtime-clients/node/forward-live-model';
 import { filesWireContract, type FilesContentKey } from '../api';
 
@@ -239,7 +247,30 @@ async function resolveGitContentState(
     path: checkoutRelativePath,
     source: source.data,
   }).states.content;
-  return derived(() => gitContentModel(snapshot(upstream), checkoutRelativePath));
+  return mirrorGitContent(upstream, checkoutRelativePath, scope);
+}
+
+/**
+ * Mirrors a remote git content cell for the renderer. Content the host cannot send in one piece
+ * (a TOO_LARGE error) becomes a live `too-large` value, which the views already show; a derived
+ * would pass the error on instead (it takes the weakest status of its inputs).
+ */
+export function mirrorGitContent(
+  upstream: Readable<GitFileContentState | undefined>,
+  path: PortableRelativePath,
+  scope: Scope
+): Readable<FileContentModel | undefined> {
+  const view = cell<FileContentModel | undefined>(undefined, { name: 'files.gitContent' });
+  const mirror = (current: Snapshot<GitFileContentState | undefined>) => {
+    const tooLarge = current.status === 'error' && isWireError(current.error, 'TOO_LARGE');
+    view.set(gitContentModel(current, path), {
+      status: tooLarge ? 'live' : current.status,
+      error: tooLarge ? undefined : current.error,
+    });
+  };
+  mirror(snapshot(upstream));
+  observe(upstream, mirror, { scope, immediate: false });
+  return view;
 }
 
 /**
