@@ -1,4 +1,5 @@
 import type { HostFileRef } from '#primitives/path/api';
+import type { AutomationRunConfigSnapshot } from '../../api/deployment';
 import type {
   AutomationRun,
   AutomationRunError,
@@ -33,7 +34,15 @@ export class AutomationRunTransitions {
     return this.transition(runId, transition, { status: transition.to });
   }
 
-  claimQueued(runId: AutomationRunId, startedAt: number): AutomationRun | null {
+  /**
+   * Claims a queued run with the configuration it will execute. The snapshot is written in
+   * the same store transition as the claim, so a run uses one deployment revision throughout.
+   */
+  claimQueued(
+    runId: AutomationRunId,
+    startedAt: number,
+    configSnapshot: AutomationRunConfigSnapshot
+  ): AutomationRun | null {
     const transition: RunTransition = {
       from: ['queued'],
       to: 'provisioning_workspace',
@@ -41,6 +50,7 @@ export class AutomationRunTransitions {
     return this.transition(runId, transition, {
       status: transition.to,
       startedAt,
+      configSnapshot,
     });
   }
 
