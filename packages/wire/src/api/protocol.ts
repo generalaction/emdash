@@ -12,6 +12,8 @@ export type WireErrorCode =
   | 'CONTRACT_MISMATCH'
   | 'ALREADY_EXISTS'
   | 'TIMEOUT'
+  /** One message too large for a frame; only that call fails. Old peers pass it on as opaque. */
+  | 'TOO_LARGE'
   | 'HANDLER_ERROR';
 
 export type WireCallMessage = {

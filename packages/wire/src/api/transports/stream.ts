@@ -2,6 +2,7 @@ import type { Unsubscribe } from '@emdash/shared';
 import { markReceivedCopy } from '../ownership';
 import {
   isWireMessage,
+  WireError,
   type WireMessage,
   type WireOutbound,
   type WireTransport,
@@ -122,6 +123,8 @@ function encodeFrame(message: WireMessage): Uint8Array {
       seq: message.seq,
     });
     const body = message.data;
+    assertFrameSize(header.byteLength);
+    assertFrameSize(body.byteLength);
     const frame = new Uint8Array(
       HEADER_BYTES + header.byteLength + BODY_LENGTH_BYTES + body.byteLength
     );
@@ -134,11 +137,25 @@ function encodeFrame(message: WireMessage): Uint8Array {
   }
 
   const header = encodeJson(message);
+  assertFrameSize(header.byteLength);
   const frame = new Uint8Array(HEADER_BYTES + header.byteLength);
   frame[0] = FRAME_JSON;
   writeU32(frame, 1, header.byteLength);
   frame.set(header, HEADER_BYTES);
   return frame;
+}
+
+/**
+ * The decoder drops the whole stream on a frame part over `MAX_FRAME_BYTES` (a misbehaving peer).
+ * A well-behaved sender never emits one: it fails this one message instead, measured on the
+ * encoded bytes (JSON escaping can double a string, or more).
+ */
+function assertFrameSize(byteLength: number): void {
+  if (byteLength <= MAX_FRAME_BYTES) return;
+  throw new WireError(
+    'TOO_LARGE',
+    `Wire message is ${byteLength} bytes encoded, over the ${MAX_FRAME_BYTES}-byte frame limit`
+  );
 }
 
 function emitParsedFrames(

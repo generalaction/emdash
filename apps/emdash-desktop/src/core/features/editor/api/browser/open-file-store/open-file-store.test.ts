@@ -4,7 +4,7 @@ import { err, ok } from '@emdash/shared';
 import type { Clock } from '@emdash/shared/scheduling';
 import { deferred, waitFor } from '@emdash/shared/testing';
 import { stableStringify } from '@emdash/shared/util';
-import { defineContract } from '@emdash/wire/rpc';
+import { defineContract, WireError } from '@emdash/wire/rpc';
 import { cell, expose, snapshot, type Cell } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -623,6 +623,22 @@ describe('OpenFileStore', () => {
       const disk = h.diskContent(h.diskKey(path));
       expect(disk?.kind === 'text' && disk.content).toBe('one edited');
       expect(h.clearBufferCalls).toEqual([entry.uri]);
+    });
+
+    it('reports a write too large for one Wire frame as a write failure and stays dirty', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('a very large edit');
+      await waitFor(() => entry.dirty);
+      h.beforeWrite.mockImplementationOnce(() => {
+        throw new WireError('TOO_LARGE', "Wire call 'files.content.write' is too large to send");
+      });
+      expect(await h.store.save(entry)).toEqual(
+        err({ type: 'write-failed', message: 'This file is too large to transfer in one piece.' })
+      );
+      expect(entry.dirty).toBe(true);
+      expect(entry.saving).toBe(false);
+      expect(h.clearBufferCalls).toEqual([]);
     });
 
     it.each(['newer unsaved', 'one'])(

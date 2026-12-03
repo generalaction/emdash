@@ -15,6 +15,10 @@ import { makeObservable, observable, runInAction } from 'mobx';
 import { getEditorClient } from '@core/features/editor/api/browser/client';
 import { filesWireContract } from '@core/features/files/api';
 import { getFilesClient } from '@core/features/files/api/browser/client';
+import {
+  isTooLargeToTransfer,
+  TOO_LARGE_TO_TRANSFER,
+} from '@core/features/files/api/browser/too-large';
 import type { GitRef } from '@core/primitives/git/api';
 import { log } from '@core/primitives/logging/browser/logger';
 import { facetSlotKey, type Facet, type FacetHandle, type FacetHandleBinder } from './facet-handle';
@@ -353,7 +357,14 @@ export class OpenFileStore {
       impl.saving = true;
     });
     try {
-      const invocation = await binding.member.mutations.write({ content, precondition });
+      const invocation = await binding.member.mutations
+        .write({ content, precondition })
+        .catch((error: unknown) => {
+          if (isTooLargeToTransfer(error)) return null;
+          throw error;
+        });
+      if (!invocation)
+        return err({ type: 'write-failed' as const, message: TOO_LARGE_TO_TRANSFER });
       if (!invocation.result.success) {
         const failure = invocation.result.error;
         if (failure.type === 'etag-mismatch') {
