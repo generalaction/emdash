@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
-import { ExecError } from '#services/exec/api';
+import path from 'node:path';
+import { ExecError, type BoundExec } from '#services/exec/api';
 import type { RegistryGitContext } from './git-context';
 import { validateWorktreePath } from './worktree-path-safety';
 
@@ -11,6 +12,8 @@ export type DeleteWorktreeExecution = {
   deleteBranch: boolean;
   /** Fallback branch name when the worktree is already gone from disk. */
   branchHint: string | null;
+  /** The registry created this worktree (not adopted or registered from an existing path). */
+  createdByRegistry: boolean;
 };
 
 /**
@@ -42,7 +45,9 @@ export async function executeDeleteWorktree(
     targetPath: execution.worktreePath,
     mutation: 'remove',
   });
-  if (!safe.success) {
+  // A removal that failed part-way leaves a directory git no longer knows (see
+  // `isLeftoverWorktree`); only a worktree the registry created may be finished that way.
+  if (!safe.success && !execution.createdByRegistry) {
     return { status: 'failed', class: 'terminal', message: safe.error.message };
   }
 
@@ -55,7 +60,21 @@ export async function executeDeleteWorktree(
   const removal = await execution.git.locks.withWriter(
     execution.worktreePath,
     async (): Promise<DeleteWorktreeExecutionResult | null> => {
-      if (await pathExists(execution.worktreePath)) {
+      if (!safe.success) {
+        if (!(await isLeftoverWorktree(exec, execution.repositoryPath, execution.worktreePath))) {
+          return { status: 'failed', class: 'terminal', message: safe.error.message };
+        }
+        try {
+          // Checked immediately before; `fs.rm` unlinks symlinks inside and never follows them.
+          await fs.rm(execution.worktreePath, { recursive: true });
+        } catch (error) {
+          return {
+            status: 'failed',
+            class: 'transient',
+            message: error instanceof Error ? error.message : String(error),
+          };
+        }
+      } else if (await pathExists(execution.worktreePath)) {
         try {
           await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
         } catch (error) {
@@ -101,6 +120,46 @@ async function currentBranch(
     return result.stdout.trim() || null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * A directory a failed `git worktree remove` left behind: git already deleted the worktree's
+ * admin entry, so the directory is no longer a worktree and plain path validation refuses it.
+ * True only when the directory is a real directory (not a link) at exactly this path, its
+ * `.git` is a regular file naming `<this repository's real common dir>/worktrees/<entry>`,
+ * that entry does not exist, and `git worktree list` does not list the directory.
+ */
+export async function isLeftoverWorktree(
+  exec: BoundExec,
+  repositoryPath: string,
+  worktreePath: string
+): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(worktreePath);
+    if (!stat.isDirectory() || (await fs.realpath(worktreePath)) !== worktreePath) return false;
+    const dotGit = path.join(worktreePath, '.git');
+    if (!(await fs.lstat(dotGit)).isFile()) return false;
+    const gitdir = /^gitdir: (.+)$/u.exec((await fs.readFile(dotGit, 'utf8')).trim())?.[1];
+    if (gitdir === undefined) return false;
+    const adminEntry = path.resolve(worktreePath, gitdir);
+    const commonDir = (
+      await exec.exec(['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    ).stdout.trim();
+    const worktreesDir = path.join(await fs.realpath(commonDir), 'worktrees');
+    const adminParent = await fs.realpath(path.dirname(adminEntry)).catch(() => null);
+    if ((adminParent ?? path.dirname(adminEntry)) !== worktreesDir) return false;
+    if (await pathExists(adminEntry)) return false;
+    const listed = (await exec.exec(['worktree', 'list', '--porcelain', '-z'])).stdout
+      .split('\0')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => line.slice('worktree '.length));
+    const realListed = await Promise.all(listed.map((p) => fs.realpath(p).catch(() => p)));
+    return (
+      !realListed.includes(worktreePath) && (await fs.realpath(repositoryPath)) !== worktreePath
+    );
+  } catch {
+    return false;
   }
 }
 

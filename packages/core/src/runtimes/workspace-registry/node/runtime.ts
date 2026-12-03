@@ -573,6 +573,11 @@ export class WorkspaceRegistryRuntime {
         worktreePath: current.path,
         deleteBranch: input.deleteBranch,
         branchHint: current.git?.branch ?? current.creation?.branch ?? null,
+        // Only `createWorktree` writes `creation`; registered and adopted records have none.
+        createdByRegistry:
+          current.origin === 'registered' &&
+          current.creation !== null &&
+          current.lastCreateOutcome?.status === 'succeeded',
       });
       if (result.status === 'failed') {
         return err(
