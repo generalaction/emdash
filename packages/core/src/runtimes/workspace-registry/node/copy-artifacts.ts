@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
+import { cp, lstat, mkdir, readlink, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { RegistryGitContext } from './git-context';
@@ -69,6 +69,17 @@ export async function executeCopyArtifacts(
     return { status: 'failed', message: `Could not filter preserved matches: ${message(error)}` };
   }
 
+  // Every read and write below goes through these resolved roots (see `resolvedInside`).
+  let roots: CheckoutRoots;
+  try {
+    roots = {
+      source: await realpath(input.repositoryPath),
+      destination: await realpath(input.worktreePath),
+    };
+  } catch (error) {
+    return { status: 'failed', message: `Could not resolve the checkouts: ${message(error)}` };
+  }
+
   let engine: 'cow' | 'copy' | 'none' = 'none';
   let entries = 0;
   const errors: Array<{ entry: string; message: string }> = [];
@@ -82,9 +93,13 @@ export async function executeCopyArtifacts(
     // budget governs artifact-copy processes too).
     const outcome = await input.git.schedule.run(
       { tier: 'background', repository: input.repositoryPath },
-      () => cloneEntry(input.repositoryPath, input.worktreePath, entry, input.signal)
+      () => cloneEntry(roots, entry, input.signal)
     );
     if (input.signal?.aborted) return { status: 'failed', message: 'Cancelled' };
+    if (outcome.status === 'outside-checkout') {
+      warnings.push(`Skipped preserved entry "${entry}": its path leaves the checkout`);
+      continue;
+    }
     if (outcome.status === 'failed-terminally') {
       errors.push({ entry, message: outcome.message });
       continue;
@@ -138,8 +153,10 @@ async function filterIgnored(
   return candidates.filter((candidate) => ignored.has(candidate));
 }
 
+type CheckoutRoots = { source: string; destination: string };
+
 type CloneEntryOutcome =
-  | { status: 'cloned-cow' | 'cloned-copy' | 'existing' }
+  | { status: 'cloned-cow' | 'cloned-copy' | 'existing' | 'outside-checkout' }
   | { status: 'failed-terminally'; message: string };
 
 /**
@@ -148,15 +165,31 @@ type CloneEntryOutcome =
  * is attempted first and a plain copy retried once on any failure.
  */
 async function cloneEntry(
-  repositoryPath: string,
-  worktreePath: string,
+  roots: CheckoutRoots,
   entry: string,
   signal?: AbortSignal
 ): Promise<CloneEntryOutcome> {
-  const source = path.join(repositoryPath, entry);
-  const destination = path.join(worktreePath, entry);
+  const parent = path.dirname(entry);
+  let source: string;
+  let destination: string;
+  try {
+    const sourceParent = await resolvedInside(roots.source, path.join(roots.source, parent));
+    source = path.join(sourceParent, path.basename(entry));
+    destination = path.join(
+      await ensureParent(roots.destination, parent, signal),
+      path.basename(entry)
+    );
+  } catch (error) {
+    if (error instanceof OutsideCheckoutError) return { status: 'outside-checkout' };
+    return { status: 'failed-terminally', message: message(error) };
+  }
   const staging = destination + STAGING_SUFFIX;
-  const ready = () => ensureParent(worktreePath, path.dirname(destination), signal);
+  // Before each write: the parent still resolves to the same directory inside the worktree.
+  const ready = async () => {
+    if ((await ensureParent(roots.destination, parent, signal)) !== path.dirname(destination)) {
+      throw new OutsideCheckoutError();
+    }
+  };
 
   if (await exists(destination)) return { status: 'existing' };
   try {
@@ -273,21 +306,39 @@ async function cowClone(source: string, destination: string, signal?: AbortSigna
 }
 
 /**
- * Runs immediately before each write: makes `directory` exist below `root`, one level at a
- * time and never creating `root` itself (a worktree removed under a running copy stays
- * removed), then stops a cancelled copy before the write starts.
+ * Runs immediately before each write and returns the real path of the entry's parent: makes
+ * `relative` exist below the (real) `root` one level at a time, resolving each level before
+ * the next is created, and never creates `root` itself (a worktree removed under a running
+ * copy stays removed). A level that resolves outside `root` (a symlink out, a loop, a
+ * dangling link) refuses the entry; a cancelled copy stops before the write starts.
  */
-async function ensureParent(root: string, directory: string, signal?: AbortSignal): Promise<void> {
+async function ensureParent(root: string, relative: string, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
-  await lstat(root);
+  if ((await realpath(root)) !== root) throw new OutsideCheckoutError();
   let current = root;
-  for (const part of path.relative(root, directory).split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    await mkdir(current).catch((error: unknown) => {
+  for (const part of relative.split(/[\\/]/).filter((name) => name !== '' && name !== '.')) {
+    const next = path.join(current, part);
+    await mkdir(next).catch((error: unknown) => {
       if (errnoCode(error) !== 'EEXIST') throw error;
     });
+    current = await resolvedInside(root, next);
   }
   signal?.throwIfAborted();
+  return current;
+}
+
+/** A path of the entry resolves outside the checkout it must stay in. */
+class OutsideCheckoutError extends Error {
+  constructor() {
+    super('The path leaves the checkout');
+  }
+}
+
+/** The real path of `target`; refused unless it resolves (no loop or dangling link) inside `root`. */
+async function resolvedInside(root: string, target: string): Promise<string> {
+  const real = await realpath(target).catch(() => null);
+  if (real === null || !isContainedBy(root, real)) throw new OutsideCheckoutError();
+  return real;
 }
 
 function isContainedBy(root: string, target: string): boolean {
