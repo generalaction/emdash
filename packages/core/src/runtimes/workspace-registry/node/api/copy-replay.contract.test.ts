@@ -74,7 +74,9 @@ describe('workspace registry: a cancelled copy is replayed before setup', () => 
     const gate = new Promise<void>((resolve) => {
       openGate = resolve;
     });
-    const gitContext = createRegistryGitContext();
+    // A fixed budget: by default it has one slot per core, and on one core the held push
+    // would keep the cancelled copy (and so the verbs) waiting, which is not under test here.
+    const gitContext = createRegistryGitContext({ capacity: 4 });
     const run = gitContext.schedule.run.bind(gitContext.schedule);
     gitContext.schedule.run = (<T>(work: GitWork, task: () => Promise<T> | T): Promise<T> => {
       if (work.tier !== 'background') return run(work, task);
@@ -215,6 +217,8 @@ describe('workspace registry: a cancelled copy is replayed before setup', () => 
         success: true,
       });
 
+      // The push may finish now; setup must still have waited for the fresh copy.
+      await fs.writeFile(pushFifo, 'go\n');
       expect((await fs.readFile(setupFifo, 'utf8')).trim()).toBe('present');
       expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
     },
