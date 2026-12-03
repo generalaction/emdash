@@ -1,4 +1,4 @@
-import { ok } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
 import { createManualClock, deferred, type ManualClock } from '@emdash/shared/testing';
 import { ReplicaLog } from '@emdash/wire/live';
@@ -969,6 +969,150 @@ describe('TuiAgentsRuntime', () => {
     expect(order).toEqual(['released', 'disposed']);
     expect(intents.snapshot()).toHaveLength(1);
   });
+
+  describe('resize before the PTY exists (#3585)', () => {
+    it('spawns at a size the view sent while the launch was preparing', async () => {
+      const spillStarted = deferred<void>();
+      const finishSpill = deferred<PromptSpillResult>();
+      const { runtime, spawner } = createRuntime({
+        spillPrompt: async () => {
+          spillStarted.resolve();
+          return finishSpill.promise;
+        },
+      });
+      try {
+        const starting = runtime.startSession(startInput({ cols: 138, rows: 81 }));
+        await spillStarted.promise;
+
+        expect(runtime.resize('conversation-1', 142, 44)).toEqual(ok(undefined));
+        expect(runtime.resize('conversation-1', 142, 45)).toEqual(ok(undefined));
+        finishSpill.resolve({ spilled: false, prompt: 'hello', cleanup: async () => {} });
+        await expect(starting).resolves.toEqual(ok({ outcome: 'started' }));
+
+        expect(spawner.specs[0]).toMatchObject({ cols: 142, rows: 45 });
+        expect(spawner.processes[0]!.resizes).toEqual([]);
+        expect(
+          peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
+        ).toMatchObject({ cols: 142, rows: 45 });
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it('resizes the PTY to a size the view sent while it was spawning', async () => {
+      const { runtime, spawner } = createRuntime();
+      const spawnStarted = deferred<void>();
+      const finishSpawn = deferred<void>();
+      const spawn = spawner.spawn.bind(spawner);
+      // The runtime awaits a spawn, so it may resolve later than the fake's.
+      (spawner as PtySpawner).spawn = async (spec) => {
+        spawnStarted.resolve();
+        await finishSpawn.promise;
+        return spawn(spec);
+      };
+      try {
+        const starting = runtime.startSession(startInput({ cols: 138, rows: 81 }));
+        await spawnStarted.promise;
+
+        expect(runtime.resize('conversation-1', 142, 45)).toEqual(ok(undefined));
+        finishSpawn.resolve();
+        await expect(starting).resolves.toEqual(ok({ outcome: 'started' }));
+
+        expect(spawner.specs[0]).toMatchObject({ cols: 138, rows: 81 });
+        expect(spawner.processes[0]!.resizes).toEqual([{ cols: 142, rows: 45 }]);
+        expect(
+          peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
+        ).toMatchObject({ cols: 142, rows: 45 });
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it('forgets a size sent to a session that is deleted before it spawns', async () => {
+      const spillStarted = deferred<void>();
+      const finishSpill = deferred<PromptSpillResult>();
+      const { runtime, spawner } = createRuntime({
+        spillPrompt: async () => {
+          spillStarted.resolve();
+          return finishSpill.promise;
+        },
+      });
+      try {
+        const starting = runtime.startSession(startInput());
+        await spillStarted.promise;
+        runtime.resize('conversation-1', 142, 45);
+        const deleting = runtime.deleteSession('conversation-1');
+        finishSpill.resolve({ spilled: false, prompt: 'hello', cleanup: async () => {} });
+        await Promise.all([starting, deleting]);
+
+        expect(spawner.processes).toHaveLength(0);
+        expectNoSessionResidue('conversation-1', leakContainers(runtime));
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it('restarts a stopped session at the size the view sent while it was stopped', async () => {
+      const { runtime, spawner } = createRuntime();
+      try {
+        await runtime.startSession(startInput({ cols: 138, rows: 81 }));
+        await runtime.stopSession('conversation-1');
+        expect(runtime.resize('conversation-1', 142, 45)).toEqual(ok(undefined));
+        await runtime.resumeSession(startInput({ cols: 138, rows: 81, sessionId: 'provider' }));
+
+        expect(spawner.specs[1]).toMatchObject({ cols: 142, rows: 45 });
+      } finally {
+        await runtime.dispose();
+      }
+    });
+
+    it('spawns at a size a view sent before the start was requested', async () => {
+      const { runtime, spawner } = createRuntime();
+      const unsubscribe = await runtime
+        .outputLog({ conversationId: 'conversation-1' })
+        .subscribe(() => {});
+      try {
+        expect(runtime.resize('conversation-1', 142, 45)).toEqual(ok(undefined));
+        await runtime.startSession(startInput({ cols: 138, rows: 81 }));
+
+        expect(spawner.specs[0]).toMatchObject({ cols: 142, rows: 45 });
+      } finally {
+        unsubscribe();
+        await runtime.dispose();
+      }
+    });
+
+    it('forgets a size from a view that detaches before any start', async () => {
+      const { runtime } = createRuntime();
+      const unsubscribe = await runtime
+        .outputLog({ conversationId: 'conversation-1' })
+        .subscribe(() => {});
+      runtime.resize('conversation-1', 142, 45);
+      unsubscribe();
+
+      expectNoSessionResidue('conversation-1', leakContainers(runtime));
+      await runtime.dispose();
+    });
+
+    it('still reports not-found for a key with no PTY, launch or view', async () => {
+      const { runtime } = createRuntime();
+      expect(runtime.resize('conversation-1', 142, 45)).toEqual(
+        err({ type: 'not-found', conversationId: 'conversation-1' })
+      );
+      await runtime.dispose();
+    });
+
+    it('resizes a running PTY directly', async () => {
+      const { runtime, spawner } = createRuntime();
+      try {
+        await runtime.startSession(startInput());
+        expect(runtime.resize('conversation-1', 100, 40)).toEqual(ok(undefined));
+        expect(spawner.processes[0]!.resizes).toEqual([{ cols: 100, rows: 40 }]);
+      } finally {
+        await runtime.dispose();
+      }
+    });
+  });
 });
 
 // Property conv.sole-writer / spec §7.4: session facts (spawn, hook-captured provider id,
@@ -1227,6 +1371,7 @@ type RuntimeInternals = {
   stopTeardowns: Map<string, unknown>;
   queuedLaunches: Map<string, unknown>;
   promptSpills: Map<string, unknown>;
+  pendingSizes: Map<string, unknown>;
   registry: { get(key: string): unknown };
 };
 
@@ -1636,6 +1781,7 @@ function leakContainers(runtime: TuiAgentsRuntime): LeakCheckContainer[] {
     mapContainer('stopTeardowns', internals.stopTeardowns),
     mapContainer('queuedLaunches', internals.queuedLaunches),
     mapContainer('promptSpills', internals.promptSpills),
+    mapContainer('pendingSizes', internals.pendingSizes),
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },
     {
       name: 'sessionsList',

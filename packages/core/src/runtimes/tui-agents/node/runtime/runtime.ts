@@ -110,6 +110,11 @@ export class TuiAgentsRuntime {
   private readonly launching = new Set<string>();
   /** Starts and resumes waiting for the key's launch mutex. */
   private readonly queuedLaunches = new Map<string, Set<QueuedLaunch>>();
+  /**
+   * The latest size a view asked for while the key had no PTY (not spawned yet, or exited). A
+   * view sends each size once, so the next spawn uses it, or applies it once the PTY exists.
+   */
+  private readonly pendingSizes = new Map<string, { cols: number; rows: number }>();
   // Never reset, so a restarted key can never reuse a number an older spawn still holds.
   private lastGeneration = 0;
   readonly sessionsLiveModel: TuiSessionsLiveModel;
@@ -256,6 +261,7 @@ export class TuiAgentsRuntime {
           name: 'retained-session',
           run: (key) => {
             this.sessions.delete(key);
+            this.pendingSizes.delete(key);
           },
         },
         {
@@ -509,7 +515,19 @@ export class TuiAgentsRuntime {
 
   resize(conversationId: string, cols: number, rows: number): Result<void, TuiInputError> {
     const active = this.sessions.get(conversationId);
-    if (!active?.pty) return err({ type: 'not-found', conversationId });
+    if (!active?.pty) {
+      // Not spawned yet (launching, or a view already shows its output) or exited: the next
+      // spawn starts at the view's latest size.
+      const known =
+        active ||
+        this.launching.has(conversationId) ||
+        this.queuedLaunches.has(conversationId) ||
+        this.logs.get(conversationId)?.subscribers;
+      if (!known) return err({ type: 'not-found', conversationId });
+      this.pendingSizes.set(conversationId, { cols, rows });
+      return ok(undefined);
+    }
+    this.pendingSizes.delete(conversationId);
     active.pty.resize(cols, rows);
     this.updateSessionSize(conversationId, cols, rows);
     return ok(undefined);
@@ -536,6 +554,7 @@ export class TuiAgentsRuntime {
             this.logs.get(key.conversationId) === log
           ) {
             this.logs.delete(key.conversationId);
+            this.pendingSizes.delete(key.conversationId);
           }
         };
       },
@@ -687,6 +706,8 @@ export class TuiAgentsRuntime {
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       return this.cancelledSpawn(config.input.conversationId);
     }
+    const spawnSize = this.pendingSizes.get(config.input.conversationId) ?? config.input;
+    this.pendingSizes.delete(config.input.conversationId);
     let pty: PtySession;
     try {
       pty = await this.registry.create(
@@ -695,8 +716,8 @@ export class TuiAgentsRuntime {
           invocation: spawnSpec.invocation,
           cwd: config.input.cwd,
           env: spawnSpec.env,
-          cols: config.input.cols,
-          rows: config.input.rows,
+          cols: spawnSize.cols,
+          rows: spawnSize.rows,
         },
         {
           output: session.output,
@@ -796,6 +817,12 @@ export class TuiAgentsRuntime {
     }
 
     session.pty = pty;
+    // A size the view sent while the PTY was spawning.
+    const latestSize = this.pendingSizes.get(config.input.conversationId) ?? spawnSize;
+    this.pendingSizes.delete(config.input.conversationId);
+    if (latestSize.cols !== spawnSize.cols || latestSize.rows !== spawnSize.rows) {
+      pty.resize(latestSize.cols, latestSize.rows);
+    }
     // Lifecycle report (spec §7.4): a resume spawn is optimistically 'loaded' (the CLI owns
     // replay; early exit triggers the fresh-fallback respawn below, which reports
     // 'replaced-by-new'); a fresh-fallback respawn means history was not restored; a plain
@@ -827,8 +854,8 @@ export class TuiAgentsRuntime {
       sessionId: this.currentProviderSessionId(config.input.conversationId, config.input.sessionId),
       status: 'running',
       pid: pty.getPid(),
-      cols: config.input.cols,
-      rows: config.input.rows,
+      cols: latestSize.cols,
+      rows: latestSize.rows,
       resume: isResuming ? { requested: true, outcome: 'resumed' } : resumeState,
       startedAt,
     });
