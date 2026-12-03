@@ -157,6 +157,33 @@ describe('AgentConfigRuntime', () => {
     await runtime.dispose();
   });
 
+  // Guards ed1df6d891 (#1333): a provider whose MCP config cannot be written made save/remove
+  // report success; the failure must reach the caller.
+  it('reports a failed MCP config write or removal instead of success', async () => {
+    const failing = new Error('EACCES: permission denied');
+    const { runtime } = makeRuntime({
+      mcp: {
+        readServers: vi.fn(async () => []),
+        writeServers: vi.fn(async () => {
+          throw failing;
+        }),
+        removeServer: vi.fn(async () => {
+          throw failing;
+        }),
+      } as unknown as NonNullable<CLIAgentPluginProvider['behavior']['mcp']>,
+    });
+    const server: McpServer = {
+      name: 'filesystem',
+      transport: 'stdio',
+      command: 'fs-mcp',
+      providers: ['claude'],
+    };
+
+    expect((await runtime.saveMcpServer(server)).success).toBe(false);
+    expect((await runtime.removeMcpServer('filesystem')).success).toBe(false);
+    await runtime.dispose();
+  });
+
   describe('MCP config files with prototype-like keys', () => {
     const proto = Object.prototype as Record<string, unknown>;
     afterEach(() => {
