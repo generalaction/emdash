@@ -199,8 +199,21 @@ export const commitOptionsSchema = z.object({
 });
 export type CommitOptions = z.infer<typeof commitOptionsSchema>;
 
+/**
+ * A configured remote's name, never a URL or a path: no leading "-", "." or "/", no ":",
+ * backslash, whitespace or NUL, and no empty, "." or ".." segment.
+ */
+export function isPlainRemoteName(value: string): boolean {
+  if (value.length === 0 || /^[-./]/.test(value) || /[:\\\s\u0000]/.test(value)) return false;
+  return !value.split('/').some((segment) => segment === '' || segment === '.' || segment === '..');
+}
+
+export const gitRemoteNameSchema = z
+  .string()
+  .refine(isPlainRemoteName, 'Expected the name of a configured remote');
+
 export const pushOptionsSchema = z.object({
-  remote: safeGitRevisionSchema.optional(),
+  remote: gitRemoteNameSchema.optional(),
   force: z.boolean().optional(),
 });
 export type PushOptions = z.infer<typeof pushOptionsSchema>;
@@ -214,7 +227,7 @@ export const pushJobInputSchema = checkoutSelectorSchema.extend({
 export type PushJobInput = z.infer<typeof pushJobInputSchema>;
 
 export const publishJobInputSchema = checkoutSelectorSchema.extend({
-  remote: safeGitRevisionSchema,
+  remote: gitRemoteNameSchema,
   credentials: gitOperationCredentialsSchema.optional(),
 });
 export type PublishJobInput = z.infer<typeof publishJobInputSchema>;
