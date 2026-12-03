@@ -169,6 +169,15 @@ export class SessionManager {
         this.router.beginLoad(processOwner, acpSessionId, conversationId),
       beginNew: (processOwner) => this.router.beginNew(processOwner),
       abandon: (processOwner, acpSessionId) => this.router.abandon(processOwner, acpSessionId),
+      replaceProcess: (key, connection) => {
+        if (this.connections.peek(key)?.generation !== connection.generation) return;
+        this.deps.logger.warn('SessionManager: replacing an agent process that hung on setup', {
+          processKey: connection.key,
+          generation: connection.generation,
+        });
+        void this.connections.invalidate(key).catch(() => {});
+        this.onProcessClosed(connection.key, connection.generation, null);
+      },
       childTranscriptRoute: (processOwner, conversationId, sessionId) =>
         this.router.childTranscriptRoute(processOwner, conversationId, sessionId),
     });

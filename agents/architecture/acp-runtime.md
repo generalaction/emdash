@@ -34,8 +34,9 @@ not mix cross-session routing with per-session state projection.
   (#3602). While a `newSession` is pending, updates on unknown ids are held and the ones on the
   returned id are delivered to the new conversation when it claims that id, right after the
   response; the rest are dropped. A handshake is held until the agent's request settles (answer,
-  error, or SDK rejection on process exit), not until its caller gives up; each request times out
-  after 60 s (Retry), and an abandoned one releases the handshake after at most 10 s more. Ids of
+  error, or SDK rejection on process exit), not until its caller gives up; a request unanswered
+  after 60 s fails (Retry) and its agent process is replaced, which settles it and moves every
+  waiting setup to a fresh process. Ids of
   aborted or failed requests are abandoned: their late traffic is dropped. A load that received nothing on
   its requested id but saw an id that, at its end, is neither a route nor a live or retired child
   fails with the restore error instead of showing an empty chat; with a replay on the requested

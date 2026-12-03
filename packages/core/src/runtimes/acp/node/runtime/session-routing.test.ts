@@ -16,7 +16,7 @@ import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-supp
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
 import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import { AcpRuntime } from './runtime';
-import { ABANDONED_REQUEST_GRACE_MS, HANDSHAKE_REQUEST_TIMEOUT_MS } from './session-materializer';
+import { HANDSHAKE_REQUEST_TIMEOUT_MS } from './session-materializer';
 import { routeOwnerId } from './session-router';
 
 /** Lets every pending promise and I/O callback run; counted turns, no wall-clock wait. */
@@ -170,7 +170,7 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
     await rt.dispose();
   });
 
-  it('bounds a hung session/load: Retry error, and New Chat proceeds after the grace', async () => {
+  it('bounds a hung session/load: Retry error, and the agent is replaced for the next chat', async () => {
     vi.useFakeTimers();
     const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 600_000 } });
     const rt = new AcpRuntime(h.deps);
@@ -190,9 +190,77 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
           message: expect.stringContaining('did not answer session/load within 60 seconds'),
         },
       });
-      expect(h.agent.newSession).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(ABANDONED_REQUEST_GRACE_MS);
+      // The hung agent is ended; A, which waited behind it, starts on a fresh process.
+      expect(h.children[0]!.kill).toHaveBeenCalled();
       expect(await startA).toEqual(ok({ sessionId: 'session-1' }));
+      expect(h.children).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      await rt.dispose();
+    }
+  });
+
+  it('a retry of a timed-out load never receives the old loadâ€™s late replay (Greptile 1)', async () => {
+    vi.useFakeTimers();
+    const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 600_000 } });
+    const rt = new AcpRuntime(h.deps);
+    const input = makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' });
+    try {
+      const old = deferred<Record<string, never>>();
+      h.agent.loadSession.mockImplementationOnce(() => old.promise);
+      const first = rt.startSession(input, 'resume');
+      await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledOnce());
+      const oldClient = h.client();
+      await vi.advanceTimersByTimeAsync(HANDSHAKE_REQUEST_TIMEOUT_MS + 10_000);
+      expect((await first).success).toBe(false);
+
+      // Retry: its replay arrives, then the old load (still running) replays late.
+      const retry = deferred<Record<string, never>>();
+      h.agent.loadSession.mockImplementationOnce(async () => {
+        await h.client().sessionUpdate({ sessionId: 'session-b', update: commandsUpdate('retry') });
+        return retry.promise;
+      });
+      const second = rt.startSession(input, 'resume');
+      await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledTimes(2));
+      await oldClient.sessionUpdate({ sessionId: 'session-b', update: commandsUpdate('old') });
+      old.resolve({});
+      retry.resolve({});
+      expect(await second).toEqual(ok({ sessionId: 'session-b' }));
+      expect(commandNames(rt, 'conv-b')).toEqual(['from-retry']);
+    } finally {
+      vi.useRealTimers();
+      await rt.dispose();
+    }
+  });
+
+  it('late traffic of an abandoned session/new never fails another chatâ€™s load (Greptile 2)', async () => {
+    vi.useFakeTimers();
+    const h = makeAcpHarness({
+      lifecycle: { connectionIdleTtlMs: 600_000, activationDrainTimeoutMs: 20 },
+    });
+    const rt = new AcpRuntime(h.deps);
+    try {
+      h.agent.newSession.mockImplementationOnce(() => new Promise(() => {}));
+      const startA = rt.startSession(makeStartInput({ conversationId: 'conv-a' }), 'fresh');
+      await vi.waitFor(() => expect(h.agent.newSession).toHaveBeenCalledOnce());
+      const oldClient = h.client();
+      const killing = rt.terminateSession('conv-a');
+      expect((await startA).success).toBe(false);
+      await killing;
+      await vi.advanceTimersByTimeAsync(HANDSHAKE_REQUEST_TIMEOUT_MS + 10_000);
+
+      // B restores an empty session (nothing to replay) while A's request, never answered,
+      // announces commands on the session it is creating.
+      const load = deferred<Record<string, never>>();
+      h.agent.loadSession.mockImplementationOnce(() => load.promise);
+      const startB = rt.startSession(
+        makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' }),
+        'resume'
+      );
+      await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledOnce());
+      await oldClient.sessionUpdate({ sessionId: 'session-a', update: commandsUpdate('a') });
+      load.resolve({});
+      expect(await startB).toEqual(ok({ sessionId: 'session-b' }));
     } finally {
       vi.useRealTimers();
       await rt.dispose();

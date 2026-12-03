@@ -361,6 +361,7 @@ function materializerHarness(
       end: () => {},
     }),
     abandon: () => {},
+    replaceProcess: () => {},
   };
   const materializer = new SessionMaterializer(
     {
