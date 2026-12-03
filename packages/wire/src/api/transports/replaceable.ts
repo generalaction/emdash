@@ -1,5 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
 import {
+  isWireError,
   WireError,
   type ChannelSwitchingTransport,
   type WireMessage,
@@ -81,7 +82,8 @@ export function replaceableTransport(): ReplaceableTransport {
       try {
         target.post(message);
       } catch (error) {
-        if (current === target) detach();
+        // An oversized message failed alone; the channel is fine.
+        if (current === target && !isWireError(error, 'TOO_LARGE')) detach();
         throw error;
       }
     },

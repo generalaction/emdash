@@ -21,6 +21,33 @@ class FakeWritable {
   }
 }
 
+describe('streamTransport invariant S1: every frame the encoder emits, the decoder accepts', () => {
+  it('a > 16 MiB JSON message is refused by the sender and does not tear down the receiver', () => {
+    const senderOut = new FakeWritable();
+    const sender = streamTransport(new FakeReadable(), senderOut);
+    const receiverIn = new FakeReadable();
+    const receiver = streamTransport(receiverIn, new FakeWritable());
+    const received: WireMessage[] = [];
+    let disconnected = false;
+    receiver.onMessage((message) => received.push(message));
+    receiver.onDisconnect(() => {
+      disconnected = true;
+    });
+
+    const big = 'x'.repeat(17 * 1024 * 1024);
+    // The sender fails this one message with a typed error and emits nothing.
+    expect(() => sender.post({ kind: 'result', id: '1', ok: true, value: big })).toThrow(
+      expect.objectContaining({ name: 'WireError', code: 'TOO_LARGE' })
+    );
+    sender.post({ kind: 'result', id: '2', ok: true, value: 'small' });
+    for (const chunk of senderOut.chunks) receiverIn.push(chunk);
+    expect({ delivered: received.length, disconnected }).toEqual({
+      delivered: 1,
+      disconnected: false,
+    });
+  });
+});
+
 describe('streamTransport', () => {
   it('parses length-prefixed messages split across chunks and coalesced in one chunk', () => {
     const senderInput = new FakeReadable();

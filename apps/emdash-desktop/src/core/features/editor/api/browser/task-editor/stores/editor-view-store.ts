@@ -6,6 +6,7 @@ import {
 } from '@emdash/core/primitives/path/api';
 import { type Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
+import { toast } from '@emdash/ui/react/primitives';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { getEditorClient } from '@core/features/editor/api/browser/client';
 import { normalizeFileTreePath } from '@core/features/editor/api/browser/file-tree/tree-utils';
@@ -283,6 +284,10 @@ export class EditorViewStore {
           runInAction(() => {
             this.pendingConflictPath = filePath;
           });
+        }
+        // Other save failures show in the editor itself (conflict, deleted, read-only).
+        if (result.error.type === 'too-large') {
+          toast.error('Save failed', { description: result.error.message });
         }
         log.error('[EditorViewStore] Failed to save file:', filePath, result.error);
       }

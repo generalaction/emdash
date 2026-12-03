@@ -4,11 +4,12 @@ import {
   systemClock,
   type Clock,
   type RetrySchedule,
+  type TimerHandle,
 } from '@emdash/shared/scheduling';
 import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireInstrumentation, WireResyncReason } from '../api/instrumentation';
 import { revokeReceivedCopy } from '../api/ownership';
-import { WireError } from '../api/protocol';
+import { isWireError, WireError } from '../api/protocol';
 
 export type LiveFollowerApplyResult =
   | { ok: true }
@@ -39,6 +40,12 @@ export type LiveResyncFailurePolicy = (
 ) => LiveResyncFailureDecision;
 
 const DEFAULT_RESYNC_RETRY_DELAYS_MS = [250, 1_000, 2_500, 5_000];
+
+/**
+ * After a snapshot was too large to transfer, resyncs triggered by the peer (each change of a value
+ * that may still be too large) start at most this often; the last one is never dropped.
+ */
+const TOO_LARGE_RESYNC_INTERVAL_MS = 1_000;
 
 /**
  * Updates held while a resync refetch is in flight, replayed on top of the new snapshot. Past
@@ -124,6 +131,9 @@ export class LiveFollower<T> {
   /** A held update was refused during replay: the current attempt counts as failed. */
   private replayRefusal: { error: unknown } | undefined;
   private disposed = false;
+  /** When the last resync snapshot was refused as too large; cleared by the next seed. */
+  private tooLargeAt: number | undefined;
+  private tooLargeTimer: TimerHandle | undefined;
   private readonly disposeController = new AbortController();
   private readonly clock: Clock;
 
@@ -184,6 +194,7 @@ export class LiveFollower<T> {
   }
 
   private applySeed(snapshot: LiveSnapshot<T>): void {
+    this.tooLargeAt = undefined;
     this.materializer.seed(snapshot);
     this.generation = snapshot.generation;
     this.sequence = snapshot.sequence;
@@ -323,6 +334,11 @@ export class LiveFollower<T> {
     // refetch when no loop is running. A loop waiting out a retry delay retries now.
     const waiting = this.wakeController;
     if (!this.running) this.needsResync = true;
+    // A local request: not held back by the too-large rate limit, and it serves any trailing
+    // resync that was waiting for it.
+    this.tooLargeAt = undefined;
+    this.tooLargeTimer?.dispose();
+    this.tooLargeTimer = undefined;
     this.kick();
     waiting?.abort();
     return promise;
@@ -362,6 +378,7 @@ export class LiveFollower<T> {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.tooLargeTimer?.dispose();
     this.holding = false;
     this.heldDuringResync = [];
     this.disposeController.abort(this.disposedError());
@@ -377,6 +394,23 @@ export class LiveFollower<T> {
 
   private kick(): void {
     if (this.running || this.disposed) return;
+    const wait =
+      this.tooLargeAt === undefined
+        ? 0
+        : this.tooLargeAt + TOO_LARGE_RESYNC_INTERVAL_MS - this.clock.now();
+    if (wait > 0) {
+      // The last snapshot was too large: one trailing resync at the end of the interval.
+      this.tooLargeTimer ??= this.clock.schedule(
+        wait,
+        () => {
+          this.tooLargeTimer = undefined;
+          this.tooLargeAt = undefined;
+          if (this.needsResync) this.kick();
+        },
+        { unref: true }
+      );
+      return;
+    }
     this.running = true;
     this.holding = true;
     this.loggedDisconnectWait = false;
@@ -424,6 +458,7 @@ export class LiveFollower<T> {
         failure = { error: refusal.error, refused: true };
       } catch (error) {
         if (this.disposed) return this.endEpisode();
+        if (isWireError(error, 'TOO_LARGE')) return this.giveUpTooLarge(error);
         // Re-armed while this refetch was out (invalidate, reattach, a held-update overflow):
         // that trigger asked for a resync after the request was sent, so run it now rather than
         // count this failure or wait. If the transport is still down, the next refetch fails
@@ -536,6 +571,24 @@ export class LiveFollower<T> {
       }
     }
     return !this.disposed;
+  }
+
+  /**
+   * The snapshot is too large to transfer: retrying cannot help, so the episode ends stale at once
+   * whatever the policy (re-arms while the refetch was out are dropped too). The next trigger (an
+   * update, a gap, a reattach, `refresh()`) starts a new episode.
+   */
+  private giveUpTooLarge(error: WireError): void {
+    // Something arrived while the fetch was out (a held update, such as the one that shrank the
+    // value, or a re-arm): it cannot be applied without a base, so fetch again, rate-limited.
+    const arrived = this.needsResync || this.heldDuringResync.length > 0;
+    this.tooLargeAt = this.clock.now();
+    this.resyncAttempt = 0;
+    this.needsResync = true;
+    this.endEpisode();
+    this.heldDuringResync = [];
+    this.settleWaiters((waiter) => waiter.reject(error));
+    if (arrived) this.kick();
   }
 
   private settleWaiters(settle: (waiter: RefreshWaiter) => void): void {

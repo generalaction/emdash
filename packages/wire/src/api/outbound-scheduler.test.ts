@@ -4,7 +4,7 @@ import {
   type OutboundDropEvent,
   type OutboundSchedulerOptions,
 } from './outbound-scheduler';
-import type { WireMessage, WireOutbound } from './protocol';
+import { WireError, type WireMessage, type WireOutbound } from './protocol';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -102,6 +102,24 @@ function label(message: WireMessage): string {
 }
 
 describe('outbound scheduler', () => {
+  it('drops a log update too large for one frame as under backpressure, so its resync is the tail', () => {
+    const h = setup();
+    const encode = h.outbound.encode;
+    h.outbound.encode = (message) => {
+      if (message.kind === 'update' && message.update.sequence === 2) {
+        throw new WireError('TOO_LARGE', 'Wire message is too large');
+      }
+      return encode(message);
+    };
+    h.scheduler.sendDroppable('log:a', update('a', 1), gap('a'));
+    expect(() => h.scheduler.sendDroppable('log:a', update('a', 2), gap('a'))).not.toThrow();
+    h.scheduler.sendDroppable('log:a', update('a', 3), gap('a'));
+    expect(h.written.map(label)).toEqual(['a#1', 'a:gap']);
+    expect(h.drops).toMatchObject([{ lane: 'log:a', reason: 'size' }]);
+    // The client's resync snapshot is this drop's resync: serve() trims it to the log's tail.
+    expect(h.scheduler.resume('log:a')).toBe(true);
+  });
+
   it('writes at once, in order, while the stream takes frames', () => {
     const h = setup();
     h.scheduler.sendDroppable('a', update('a', 1), gap('a'));

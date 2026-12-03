@@ -8,7 +8,7 @@ import {
   type BlobProducer,
 } from './blob-channel';
 import { isDownloadFileOpenResult } from './blob-channel';
-import { trimLiveLogSnapshot } from './channel';
+import { trimLiveLogSnapshot, type LiveSnapshot } from './channel';
 import type { Controller } from './controller';
 import type { WireInstrumentation } from './instrumentation';
 import {
@@ -16,7 +16,14 @@ import {
   type OutboundScheduler,
   type OutboundSchedulerOptions,
 } from './outbound-scheduler';
-import { serializeWireError, WireError, type WireMessage, type WireTransport } from './protocol';
+import {
+  capSerializedError,
+  isWireError,
+  serializeWireError,
+  WireError,
+  type WireMessage,
+  type WireTransport,
+} from './protocol';
 import { formatStructuredCloneFailure, isStructuredCloneError } from './structured-clone';
 
 export type ServeOptions = {
@@ -42,6 +49,12 @@ type ServerAttachment = {
   release: () => Promise<void>;
   disposed: boolean;
 };
+
+/**
+ * A log text this long (UTF-16 units) cannot fit a 16 MiB frame however it escapes (6 bytes per
+ * unit at most): longer snapshots are trimmed to the resync tail rather than refused.
+ */
+const LOG_SNAPSHOT_SAFE_CHARS = Math.floor((15 * 1024 * 1024) / 6);
 
 type PostAttempt = { ok: true } | { ok: false; error: unknown };
 
@@ -99,23 +112,30 @@ export function serve(
     tryPost(message, lane);
   }
 
+  function postOrThrow(message: WireMessage): void {
+    const attempt = tryPost(message);
+    if (!attempt.ok) throw attempt.error;
+  }
+
   /** Posts a live update; a live-log topic's updates may be dropped and resynced. */
   function postUpdate(message: WireMessage & { kind: 'update' }, lane: string | undefined): void {
-    if (!scheduler || lane === undefined) {
-      post(message);
-      return;
-    }
     // The lane keeps the gap builder after the frame is encoded, so it captures strings only,
     // never the message: no update object outlives its encoding (see ownership.ts).
     const { topic, attachId } = message;
+    const gap = (): WireMessage => ({
+      kind: 'topic-gap',
+      topic,
+      attachId: attached.get(topic)?.attachId ?? attachId,
+    });
     try {
-      scheduler.sendDroppable(lane, message, () => ({
-        kind: 'topic-gap',
-        topic,
-        attachId: attached.get(topic)?.attachId ?? attachId,
-      }));
-    } catch {
+      if (!scheduler || lane === undefined) {
+        const attempt = tryPost(message);
+        if (!attempt.ok) throw attempt.error;
+      } else scheduler.sendDroppable(lane, message, gap);
+    } catch (error) {
       // As post(): a frame that cannot be written is dropped; the follower resyncs on the gap.
+      // An update too large for one frame was never sent: say so, or the follower stays stale.
+      if (isWireError(error, 'TOO_LARGE')) post(gap());
     }
   }
 
@@ -126,6 +146,9 @@ export function serve(
   ): ReturnType<typeof serializeWireError> | undefined {
     const lane = resultLanes.get(id);
     const attempt = tryPost({ kind: 'result', id, ok: true, value }, lane);
+    if (!attempt.ok && isWireError(attempt.error, 'TOO_LARGE')) {
+      return postTooLarge(id, context, attempt.error, lane);
+    }
     if (attempt.ok || !isStructuredCloneError(attempt.error)) return undefined;
 
     const serialized = serializeWireError(
@@ -137,6 +160,22 @@ export function serve(
         )}`,
         { cause: attempt.error }
       )
+    );
+    post({ kind: 'result', id, ok: false, ...serialized }, lane);
+    return serialized;
+  }
+
+  /** The reply could not fit one frame: the caller gets this small error reply instead. */
+  function postTooLarge(
+    id: string,
+    context: string,
+    error: WireError,
+    lane: string | undefined
+  ): ReturnType<typeof serializeWireError> {
+    const serialized = serializeWireError(
+      new WireError('TOO_LARGE', `Wire response for ${context} is too large to send`, {
+        cause: error,
+      })
     );
     post({ kind: 'result', id, ok: false, ...serialized }, lane);
     return serialized;
@@ -176,7 +215,8 @@ export function serve(
               createBlobProducer({
                 channel,
                 source: value.data.source,
-                post,
+                // Throws when the frame cannot be sent, so the producer ends the transfer.
+                post: postOrThrow,
                 onClose: () => blobProducers.delete(channel),
               })
             );
@@ -207,7 +247,8 @@ export function serve(
             ? {
                 code: 'CANCELLED' as const,
                 message: 'Wire call cancelled',
-                cause: error === undefined ? undefined : toSerializedError(error),
+                cause:
+                  error === undefined ? undefined : capSerializedError(toSerializedError(error)),
               }
             : serializeWireError(error);
           onEnd?.({
@@ -216,7 +257,11 @@ export function serve(
             errorCode: serialized.code,
             errorMessage: serialized.message,
           });
-          post({ kind: 'result', id, ok: false, ...serialized }, resultLanes.get(id));
+          const lane = resultLanes.get(id);
+          const attempt = tryPost({ kind: 'result', id, ok: false, ...serialized }, lane);
+          if (!attempt.ok && isWireError(attempt.error, 'TOO_LARGE')) {
+            postTooLarge(id, context, attempt.error, lane);
+          }
         }
       )
       .finally(() => {
@@ -284,12 +329,13 @@ export function serve(
           // The client is fetching the snapshot: from here on its updates are needed again.
           const afterDrop = lane ? (scheduler?.resume(lane) ?? false) : false;
           const full = await source.snapshot();
-          const snapshot = afterDrop
-            ? trimLiveLogSnapshot(
-                full,
-                options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
-              )
-            : full;
+          const snapshot =
+            afterDrop || (lane !== undefined && logTextLength(full) > LOG_SNAPSHOT_SAFE_CHARS)
+              ? trimLiveLogSnapshot(
+                  full,
+                  options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
+                )
+              : full;
           instrumentation?.snapshot?.({
             requestId: id,
             topic,
@@ -311,6 +357,11 @@ export function serve(
         throw error;
       }
     });
+  }
+
+  function logTextLength(snapshot: LiveSnapshot<unknown>): number {
+    const text = (snapshot.data as { text?: unknown } | undefined)?.text;
+    return typeof text === 'string' ? text.length : 0;
   }
 
   function detachAll(): void {
