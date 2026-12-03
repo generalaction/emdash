@@ -167,7 +167,9 @@ export class ReplicaState<T> implements LiveSource {
     // Already too large: a new subscriber is told too (after subscribe() returns).
     if (this.tooLarge) {
       queueMicrotask(() => {
-        if (subscribed && this.tooLarge) options.onError?.(this.tooLarge, { retrying: true });
+        if (subscribed && !this.disposed && this.tooLarge) {
+          options.onError?.(this.tooLarge, { retrying: true });
+        }
       });
     }
     return () => {
@@ -255,9 +257,15 @@ export class ReplicaState<T> implements LiveSource {
 
   private handleTooLarge(error: WireError): void {
     if (this.disposed || this.tooLarge) return;
+    // Taken before the error is set: a subscriber added from a callback below is told once, by
+    // subscribe(); one removed meanwhile is not told.
+    const told = [...this.downstream];
     this.tooLarge = error;
     this.errorEmitter.emit(error);
-    for (const options of this.downstream) options.onError?.(error, { retrying: true });
+    for (const options of told) {
+      if (this.disposed) return;
+      if (this.downstream.has(options)) options.onError?.(error, { retrying: true });
+    }
   }
 
   private handleChange(value: T, meta: LiveChangeMeta): void {

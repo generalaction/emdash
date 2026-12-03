@@ -505,6 +505,52 @@ describe('subscribers of a value that becomes too large', () => {
     unsubscribeLater();
     await t.close();
   });
+
+  it.each(['replica.onError', 'a subscriber onError'])(
+    'a subscriber added inside %s while the error is delivered gets it once',
+    async (where) => {
+      const t = await twoHops();
+      const errors: string[] = [];
+      const unsubscribers: (() => void)[] = [];
+      let added = false;
+      const addLate = () => {
+        if (added) return;
+        added = true;
+        unsubscribers.push(
+          t.middle.subscribe(() => {}, {
+            onError: (error) => errors.push((error as WireError).code),
+          })
+        );
+      };
+      if (where === 'replica.onError') unsubscribers.push(t.middle.onError(addLate));
+      else unsubscribers.push(t.middle.subscribe(() => {}, { onError: addLate }));
+      t.state.replace({ text: OVER });
+      await settle(40);
+      expect(t.middle.error?.code).toBe('TOO_LARGE');
+      expect(errors).toEqual(['TOO_LARGE']);
+      for (const unsubscribe of unsubscribers) unsubscribe();
+      await t.close();
+    }
+  );
+
+  it.each(['disposed', 'unsubscribed'])(
+    'a subscriber of a too-large replica gets no error when %s before it is told',
+    async (how) => {
+      const t = await twoHops();
+      t.state.replace({ text: OVER });
+      await settle(40);
+      expect(t.middle.error?.code).toBe('TOO_LARGE');
+      const errors: string[] = [];
+      const unsubscribe = t.middle.subscribe(() => {}, {
+        onError: (error) => errors.push((error as WireError).code),
+      });
+      if (how === 'disposed') void t.middle.dispose();
+      else unsubscribe();
+      await settle();
+      expect(errors).toEqual([]);
+      await t.close();
+    }
+  );
 });
 
 describe('a job whose state cannot be transferred', () => {
