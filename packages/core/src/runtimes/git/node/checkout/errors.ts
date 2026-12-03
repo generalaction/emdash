@@ -1,4 +1,5 @@
 import type { Err } from '@emdash/shared';
+import { redactSecrets } from '@emdash/shared/logger';
 import type { PortableRelativePath } from '#primitives/path/api';
 import { gitErr, type CommitError, type GitCommandError, type PullError } from '#runtimes/git/api';
 import {
@@ -36,9 +37,13 @@ export class GitRevisionValidationError extends Error {
 
 export class GitRemoteUrlValidationError extends Error {
   override readonly name = 'GitRemoteUrlValidationError';
+  /** The rejected URL with secrets redacted, as in Git failures; the message becomes a Wire error. */
+  readonly url: string;
 
-  constructor(readonly url: string) {
-    super(`Invalid git remote URL: unsafe URL '${url}'`);
+  constructor(url: string) {
+    const redacted = redactSecrets(url);
+    super(`Invalid git remote URL: unsafe URL '${redacted}'`);
+    this.url = redacted;
   }
 }
 

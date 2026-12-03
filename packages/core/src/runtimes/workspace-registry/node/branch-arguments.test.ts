@@ -3,15 +3,37 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { executePushBranch } from './background-steps';
+import { executeFetchRefs, executePushBranch } from './background-steps';
 import { executeCreateWorktree } from './create-worktree';
 import { executeDeleteWorktree } from './delete-worktree';
-import { createRegistryGitContext } from './git-context';
+import { createRegistryGitContext, type RegistryGitContext } from './git-context';
+import { observeWorkspaceGitRefs } from './scan/observe-git';
 import { executeUpdateWorktree } from './update-worktree';
 
 // Verify git calls treat branch, ref and remote arguments positionally.
 
 const gitContext = createRegistryGitContext();
+
+/** The real git context, recording the arguments of every buffered git call. */
+function recordingGitContext(calls: string[][]): RegistryGitContext {
+  return {
+    ...gitContext,
+    exec(cwd, options) {
+      const bound = gitContext.exec(cwd, options);
+      return {
+        ...bound,
+        exec: (args, execOptions) => {
+          calls.push(args);
+          return bound.exec(args, execOptions);
+        },
+      };
+    },
+  };
+}
+
+function fetchCalls(calls: string[][]): string[][] {
+  return calls.filter((args) => args[0] === 'fetch');
+}
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -156,5 +178,153 @@ describe('leading-dash branch, ref and remote arguments', () => {
 
     expect(outcome).toEqual({ status: 'succeeded' });
     expect(refExists(origin, 'refs/heads/--dry-run')).toBe(true);
+  });
+
+  it('fetch-refs passes flags first and the remote as a positional argument', async () => {
+    git(repo, 'remote', 'rename', 'origin', 'upstream');
+    const calls: string[][] = [];
+
+    const outcome = await executeFetchRefs({
+      git: recordingGitContext(calls),
+      repositoryPath: repo,
+      baseRef: 'upstream/main',
+    });
+
+    expect(outcome).toEqual({ status: 'succeeded' });
+    expect(fetchCalls(calls)).toEqual([
+      [
+        'fetch',
+        '--prune',
+        '--no-write-fetch-head',
+        '--no-auto-maintenance',
+        '--end-of-options',
+        'upstream',
+      ],
+    ]);
+  });
+
+  it('fetch-refs skips a configured remote whose name starts with "-"', async () => {
+    git(repo, 'remote', 'rename', 'origin', 'upstream');
+    git(repo, 'remote', 'add', '--', '-up', origin);
+    const calls: string[][] = [];
+
+    const outcome = await executeFetchRefs({
+      git: recordingGitContext(calls),
+      repositoryPath: repo,
+      baseRef: 'main',
+    });
+
+    // `git remote` lists "-up" first; the fetch uses the next remote instead.
+    expect(outcome).toEqual({ status: 'succeeded' });
+    expect(fetchCalls(calls).map((args) => args.at(-1))).toEqual(['upstream']);
+    expect(refExists(repo, 'refs/remotes/-up/main')).toBe(false);
+  });
+
+  it('fetch-refs is skipped when the only remote name starts with "-"', async () => {
+    git(repo, 'remote', 'remove', 'origin');
+    git(repo, 'remote', 'add', '--', '-up', origin);
+    const calls: string[][] = [];
+
+    const outcome = await executeFetchRefs({
+      git: recordingGitContext(calls),
+      repositoryPath: repo,
+      baseRef: '-up/main',
+    });
+
+    expect(outcome).toEqual({ status: 'skipped', reason: 'Repository has no remotes' });
+    expect(fetchCalls(calls)).toEqual([]);
+  });
+
+  it('fetch-base passes flags first and the remote and refspec as positional arguments', async () => {
+    git(repo, 'push', '--quiet', 'origin', 'main:refs/heads/feature');
+    git(repo, 'update-ref', '-d', 'refs/remotes/origin/feature');
+    const calls: string[][] = [];
+
+    const result = await executeCreateWorktree({
+      git: recordingGitContext(calls),
+      repositoryPath: repo,
+      worktreePath: path.join(root, 'wt'),
+      branch: 'from-base',
+      baseRef: 'origin/feature',
+      onStage: () => {},
+    });
+
+    expect(result).toMatchObject({ status: 'succeeded' });
+    expect(fetchCalls(calls)).toEqual([
+      [
+        'fetch',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-auto-maintenance',
+        '--end-of-options',
+        'origin',
+        '+refs/heads/feature:refs/remotes/origin/feature',
+      ],
+    ]);
+  });
+
+  it('push-branch without a recorded remote skips a remote whose name starts with "-"', async () => {
+    const mirror = path.join(root, 'mirror.git');
+    git(root, 'init', '--quiet', '--bare', mirror);
+    git(repo, 'remote', 'rename', 'origin', 'upstream');
+    git(repo, 'remote', 'add', '--', '-up', mirror);
+    git(repo, 'branch', 'task');
+
+    const outcome = await executePushBranch({
+      git: gitContext,
+      repositoryPath: repo,
+      branch: 'task',
+    });
+
+    expect(outcome).toEqual({ status: 'succeeded' });
+    expect(refExists(origin, 'refs/heads/task')).toBe(true);
+    expect(refExists(mirror, 'refs/heads/task')).toBe(false);
+  });
+
+  it('push-branch without a recorded remote fails when the only remote name starts with "-"', async () => {
+    git(repo, 'remote', 'remove', 'origin');
+    git(repo, 'remote', 'add', '--', '-up', origin);
+    git(repo, 'branch', 'task');
+
+    const outcome = await executePushBranch({
+      git: gitContext,
+      repositoryPath: repo,
+      branch: 'task',
+    });
+
+    expect(outcome).toEqual({ status: 'failed', message: 'Repository has no remote to push to' });
+    expect(refExists(origin, 'refs/heads/task')).toBe(false);
+  });
+
+  it('a scan reads the upstream URL with the remote as a positional argument', async () => {
+    git(repo, 'branch', '--set-upstream-to=origin/main', 'main');
+    const calls: string[][] = [];
+
+    const observed = await observeWorkspaceGitRefs(recordingGitContext(calls), repo, null);
+
+    expect(observed?.upstream).toEqual({
+      remote: 'origin',
+      mergeRef: 'refs/heads/main',
+      remoteUrl: origin,
+    });
+    expect(calls.filter((args) => args[0] === 'remote')).toEqual([
+      ['remote', 'get-url', '--end-of-options', 'origin'],
+    ]);
+  });
+
+  it('a scan does not pass an upstream remote whose name starts with "-" to git', async () => {
+    git(repo, 'remote', 'add', '--', '-up', origin);
+    git(repo, 'config', 'branch.main.remote', '-up');
+    git(repo, 'config', 'branch.main.merge', 'refs/heads/main');
+    const calls: string[][] = [];
+
+    const observed = await observeWorkspaceGitRefs(recordingGitContext(calls), repo, null);
+
+    expect(observed?.upstream).toEqual({
+      remote: '-up',
+      mergeRef: 'refs/heads/main',
+      remoteUrl: null,
+    });
+    expect(calls.some((args) => args.includes('-up'))).toBe(false);
   });
 });

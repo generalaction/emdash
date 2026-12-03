@@ -9,7 +9,7 @@ import stableConfig from '../../electron-builder.config.ts';
 import {
   duplicateChannelManifests,
   findManifests,
-  mergeUpdateManifests,
+  mergeChannelManifest,
   resolvePublishChannels,
 } from './lib/artifacts.ts';
 import { createReleaseBuildConfig, withReleaseArchConfig } from './lib/build-config.ts';
@@ -195,8 +195,10 @@ try {
     info(`Built ${platform} ${targetList.join(' ')} for ${arch}`);
   }
 
+  // The merged macOS manifests also get their minimum system version here; the R2 copies
+  // below are duplicated from these files, so both feeds carry it.
   for (const [name, manifests] of collectedManifests) {
-    writeFileSync(join(deployDir, 'release', name), mergeUpdateManifests(manifests));
+    writeFileSync(join(deployDir, 'release', name), mergeChannelManifest(name, manifests));
   }
 
   step('Copying release artifacts to app directory');
