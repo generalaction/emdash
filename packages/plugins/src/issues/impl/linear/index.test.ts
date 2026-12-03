@@ -81,6 +81,39 @@ describe('linear issues plugin', () => {
     });
   });
 
+  it('leaves completed and canceled issues out of the issue list', async () => {
+    // Linear's WorkflowState.type values, spelled as in its GraphQL schema.
+    const types = [
+      'triage',
+      'backlog',
+      'unstarted',
+      'started',
+      'completed',
+      'canceled',
+      'duplicate',
+    ];
+    const all = types.map((type, i) =>
+      linearIssueNode({ id: `issue-${i}`, identifier: type, state: { name: type, type } })
+    );
+    // A server that applies the `state.type nin [...]` filter the query sends.
+    rawRequest.mockImplementation(async (query: string) => {
+      const list = /type:\s*\{\s*nin:\s*\[([^\]]*)\]/.exec(query)?.[1] ?? '';
+      const excluded = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+      const nodes = all.filter((node) => !excluded.includes(node.state.type));
+      return { data: { issues: { nodes } } };
+    });
+
+    const result = await issues.listIssues(makeHost(), { limit: 50 });
+
+    expect(result.success && result.data.map((issue) => issue.identifier)).toEqual([
+      'triage',
+      'backlog',
+      'unstarted',
+      'started',
+      'duplicate',
+    ]);
+  });
+
   it('maps branchName from searched Linear issues without activity', async () => {
     rawRequest.mockResolvedValue({
       data: { searchIssues: { nodes: [linearIssueNode()] } },

@@ -152,7 +152,7 @@ const ISSUES_QUERY = `
     issues(
       first: $limit,
       orderBy: updatedAt,
-      filter: { state: { type: { nin: ["completed", "cancelled"] } } }
+      filter: { state: { type: { nin: ["completed", "canceled"] } } }
     ) {
       nodes {
         ...IssueSummary

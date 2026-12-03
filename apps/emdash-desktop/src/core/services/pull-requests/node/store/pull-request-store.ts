@@ -240,8 +240,11 @@ export class PullRequestStore {
       params.push(...input.filters.assigneeUserIds);
     }
     if (input.searchQuery?.trim()) {
-      const query = `%${input.searchQuery.trim()}%`;
-      conditions.push('(title LIKE ? OR identifier LIKE ? OR head_ref_name LIKE ?)');
+      // Escape LIKE wildcards so `_` and `%` in the search text match themselves.
+      const query = `%${input.searchQuery.trim().replace(/[\\%_]/g, '\\$&')}%`;
+      conditions.push(
+        "(title LIKE ? ESCAPE '\\' OR identifier LIKE ? ESCAPE '\\' OR head_ref_name LIKE ? ESCAPE '\\')"
+      );
       params.push(query, query, query);
     }
 
