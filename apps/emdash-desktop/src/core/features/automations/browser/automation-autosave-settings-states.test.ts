@@ -4,7 +4,10 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AutomationFormState } from '@core/features/automations/browser/useAutomationFormState';
+import {
+  useAutomationFormState,
+  type AutomationFormState,
+} from '@core/features/automations/browser/useAutomationFormState';
 import { useAutomationSettingsAutoSave } from '@core/features/automations/browser/useAutomationSettingsAutoSave';
 import type * as EffectiveProviderModule from '@core/features/conversations/api/browser/use-effective-provider';
 import { emptyProviderSettings } from '@core/features/conversations/api/provider-settings';
@@ -66,7 +69,16 @@ const mocks = vi.hoisted(() => ({
       | undefined,
     currentBranch: 'main' as string | null,
     loading: false,
+    isUnborn: false,
   },
+  // Replaces the first project's git context when set.
+  firstProject: null as null | {
+    hasRepository: boolean;
+    defaultBranch: { type: 'local'; branch: string } | undefined;
+    currentBranch: string | null;
+    isUnborn: boolean;
+  },
+  firstAvailableProjectId: 'project-1',
   preferencesReady: true,
   preferences: { version: '1', entries: {} } as {
     version: string;
@@ -259,7 +271,7 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   getProjectSshConnectionId: mocks.getProjectSshConnectionId,
   getProjectSettingsStore: () => settingsStore,
   asAvailableProject: vi.fn(() => ({})),
-  firstAvailableProjectId: () => 'project-1',
+  firstAvailableProjectId: () => mocks.firstAvailableProjectId,
   projectData: () => ({ repositoryWorkspaceId: 'workspace-1' }),
   getProjectStore: vi.fn(() => undefined),
   getProjectViewStore: vi.fn(() => undefined),
@@ -280,18 +292,18 @@ vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
 }));
 
 vi.mock('@core/features/tasks/api/browser/create-task-modal/use-project-git-context', () => ({
-  useProjectGitContext: (projectId: string) => ({
-    defaultBranch:
-      projectId === 'project-2'
-        ? mocks.otherProject.defaultBranch
-        : { type: 'local', branch: 'main' },
-    hasRepository:
-      projectId === 'project-2' ? mocks.otherProject.hasRepository : mocks.hasRepository,
-    isUnborn: false,
-    currentBranch: projectId === 'project-2' ? mocks.otherProject.currentBranch : 'main',
-    repositoryWorkspaceId: 'workspace-1',
-    loading: projectId === 'project-2' && mocks.otherProject.loading,
-  }),
+  useProjectGitContext: (projectId: string) =>
+    projectId === 'project-2'
+      ? { ...mocks.otherProject, repositoryWorkspaceId: 'workspace-1' }
+      : {
+          defaultBranch: { type: 'local', branch: 'main' },
+          hasRepository: mocks.hasRepository,
+          isUnborn: false,
+          currentBranch: 'main',
+          ...mocks.firstProject,
+          repositoryWorkspaceId: 'workspace-1',
+          loading: false,
+        },
 }));
 
 vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
@@ -401,7 +413,10 @@ describe('automation auto-save with the real branch name hook', () => {
       defaultBranch: { type: 'local', branch: 'main' },
       currentBranch: 'main',
       loading: false,
+      isUnborn: false,
     };
+    mocks.firstProject = null;
+    mocks.firstAvailableProjectId = 'project-1';
     opened = { automation, editable: true };
     mocks.updateAutomation.mockClear();
     providerHost.real = false;
@@ -931,6 +946,7 @@ describe('automation auto-save with the real branch name hook', () => {
         defaultBranch: undefined,
         currentBranch: null,
         loading: true,
+        isUnborn: false,
       };
       await act(async () => form().setProjectId('project-2'));
       expect(form().canSave).toBe(false);
@@ -941,6 +957,7 @@ describe('automation auto-save with the real branch name hook', () => {
         defaultBranch: undefined,
         currentBranch: null,
         loading: false,
+        isUnborn: false,
       };
       await rerender();
       await rerender();
@@ -964,25 +981,31 @@ describe('automation auto-save with the real branch name hook', () => {
       },
     };
 
-    it("saves the branch checked out in a project it switches to once that project's HEAD is read", async () => {
-      await openWith(checkingOut);
-      // The branch list is known; the HEAD read is still running.
+    it('saves a switch to a project whose HEAD turns out unborn once that HEAD is read', async () => {
+      await openWith(automation);
+      // The default branch is known; the HEAD read is still running.
       mocks.otherProject = {
         hasRepository: true,
         defaultBranch: { type: 'local', branch: 'main' },
         currentBranch: null,
         loading: true,
+        isUnborn: false,
       };
       await act(async () => form().setProjectId('project-2'));
       expect(mocks.updateAutomation).not.toHaveBeenCalled();
 
-      mocks.otherProject = { ...mocks.otherProject, currentBranch: 'develop', loading: false };
+      mocks.otherProject = {
+        ...mocks.otherProject,
+        currentBranch: 'main',
+        isUnborn: true,
+        loading: false,
+      };
       await rerender();
       await rerender();
 
-      expect(form().workspaceConfig.resolvedConfig.git).toEqual({
-        kind: 'use-branch',
-        branchName: 'develop',
+      expect(form().workspaceConfig.resolvedConfig).toMatchObject({
+        git: { kind: 'none' },
+        workspace: { kind: 'repository-instance' },
       });
       expectStoredMatchesForm(1);
     });
@@ -995,12 +1018,13 @@ describe('automation auto-save with the real branch name hook', () => {
         defaultBranch: { type: 'local', branch: 'main' },
         currentBranch: null,
         loading: false,
+        isUnborn: false,
       };
       await act(async () => form().setProjectId('project-2'));
 
-      expect(saved()[0]!.taskConfig.workspaceConfig.git).toEqual({
-        kind: 'use-branch',
-        branchName: 'main',
+      expect(saved()[0]!.taskConfig.workspaceConfig.git).toMatchObject({
+        kind: 'create-branch',
+        fromBranch: { type: 'local', branch: 'main' },
       });
       expectStoredMatchesForm(1);
     });
@@ -1029,6 +1053,141 @@ describe('automation auto-save with the real branch name hook', () => {
 
       expect(form().provider).toBe('codex');
       expectStoredMatchesForm(1);
+    });
+
+    describe('switching projects', () => {
+      type GitContext = NonNullable<typeof mocks.firstProject>;
+      const plainDirectory: GitContext = {
+        hasRepository: false,
+        defaultBranch: undefined,
+        currentBranch: null,
+        isUnborn: false,
+      };
+      const onDefaultBranch: GitContext = {
+        hasRepository: true,
+        defaultBranch: { type: 'local', branch: 'main' },
+        currentBranch: 'main',
+        isUnborn: false,
+      };
+      const onFeatureBranch: GitContext = { ...onDefaultBranch, currentBranch: 'feature-x' };
+      const unbornHead: GitContext = {
+        hasRepository: true,
+        defaultBranch: undefined,
+        currentBranch: 'main',
+        isUnborn: true,
+      };
+      const checksOutMain: Automation = {
+        ...automation,
+        taskConfig: {
+          ...automation.taskConfig!,
+          workspaceConfig: {
+            version: '2',
+            git: { kind: 'use-branch', branchName: 'main' },
+            workspace: { kind: 'new-worktree' },
+          },
+        },
+      };
+      const withoutBranchName = (config: StoredAutomationTaskConfig['workspaceConfig']) =>
+        config.git.kind === 'create-branch'
+          ? { ...config, git: { ...config.git, branchName: undefined } }
+          : config;
+
+      let created: AutomationFormState | undefined;
+      function NewAutomationProbe() {
+        created = useAutomationFormState();
+        return null;
+      }
+      /** What New Automation stores when it is created directly on the second project. */
+      async function newAutomationOn(target: GitContext) {
+        mocks.otherProject = { ...target, loading: false };
+        mocks.firstAvailableProjectId = 'project-2';
+        const container = document.createElement('div');
+        document.body.append(container);
+        const newRoot = createRoot(container);
+        await act(async () => newRoot.render(React.createElement(NewAutomationProbe)));
+        const config = created!.buildTaskConfig('project-2')!.workspaceConfig;
+        act(() => newRoot.unmount());
+        mocks.firstAvailableProjectId = 'project-1';
+        return withoutBranchName(config);
+      }
+
+      const switches: Array<[string, GitContext, Automation, GitContext, string?]> = [
+        [
+          'a plain directory to a repository on its default branch',
+          plainDirectory,
+          inRepository,
+          onDefaultBranch,
+        ],
+        [
+          'a plain directory to a repository on another branch',
+          plainDirectory,
+          inRepository,
+          onFeatureBranch,
+        ],
+        ['a repository to a plain directory', onDefaultBranch, automation, plainDirectory],
+        [
+          'a repository to a repository on another branch',
+          onDefaultBranch,
+          automation,
+          onFeatureBranch,
+        ],
+        [
+          'a repository checked out by the automation to another repository',
+          onDefaultBranch,
+          checksOutMain,
+          onFeatureBranch,
+        ],
+        [
+          'a repository with no commits to a repository on another branch',
+          unbornHead,
+          inRepository,
+          onFeatureBranch,
+        ],
+        ['a repository to a repository with no commits', onDefaultBranch, automation, unbornHead],
+        [
+          'a repository to a repository on another host',
+          onDefaultBranch,
+          automation,
+          onFeatureBranch,
+          'remote-1',
+        ],
+      ];
+      it("starts from the new project's defaults after the branch mode was changed on the old one", async () => {
+        const expected = await newAutomationOn(onFeatureBranch);
+        await openWith(automation);
+        await act(async () =>
+          form().workspaceConfig.branchSelection.setCreateBranchAndWorktree(false)
+        );
+        expect(saved()[0]!.taskConfig.workspaceConfig.git.kind).toBe('use-branch');
+
+        await act(async () => form().setProjectId('project-2'));
+
+        expect(withoutBranchName(saved()[1]!.taskConfig.workspaceConfig)).toEqual(expected);
+        expectStoredMatchesForm(2);
+      });
+
+      it.each(switches)(
+        'stores what New Automation on the target stores when switching from %s',
+        async (_, source, stored, target, host) => {
+          mocks.getProjectSshConnectionId.mockImplementation((projectId: string) =>
+            projectId === 'project-2' ? host : undefined
+          );
+          const expected = await newAutomationOn(target);
+          mocks.firstProject = source;
+          await openWith(stored);
+
+          await act(async () => form().setProjectId('project-2'));
+          await rerender();
+          // The automations query refetches and hands the view the saved automation.
+          const [patch] = saved();
+          opened = { ...opened, automation: { ...opened.automation, ...patch } };
+          await rerender();
+          await rerender();
+
+          expect(withoutBranchName(saved()[0]!.taskConfig.workspaceConfig)).toEqual(expected);
+          expectStoredMatchesForm(1);
+        }
+      );
     });
 
     it('keeps the form as it saved it when the stored automation refreshes', async () => {
