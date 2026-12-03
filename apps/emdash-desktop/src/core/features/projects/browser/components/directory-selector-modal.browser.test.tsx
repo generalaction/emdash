@@ -325,6 +325,8 @@ describe('DirectorySelectorModal', () => {
       await expect.element(page.getByText('Connection refused', { exact: true })).toBeVisible();
       await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
       await expect.element(page.getByRole('button', { name: 'Open Machines' })).toBeVisible();
+      // a69b78cf31: a "Retrying…" note flickered on the card with each background attempt.
+      expect(page.getByText('Retrying…').query()).toBeNull();
 
       // Suspending (disconnecting) clears the retained failure so a fresh Connect isn't stuck on Retrying.
       await act(async () => {
