@@ -29,7 +29,15 @@ import {
 
 export const MODEL_CONVERSATION = 'conv-model';
 
-export type ModelBounds = { maxPrompts: number; maxPerms: number; maxBg: number };
+export type ModelBounds = {
+  maxPrompts: number;
+  maxPerms: number;
+  maxBg: number;
+  /** A new direct subagent call opens agent activity; an ACP child session does not. */
+  backgroundStartIsForeground?: boolean;
+  /** Offer a teardown (`dispose`) action, after which only late prompt answers arrive. */
+  teardown?: boolean;
+};
 export const DEFAULT_BOUNDS: ModelBounds = { maxPrompts: 3, maxPerms: 2, maxBg: 1 };
 
 export type ModelState = {
@@ -42,6 +50,7 @@ export type ModelState = {
   removed: string[]; // prompt ids the user removed
   resolved: string[]; // permission ids answered by the user
   activated: boolean; // prepareActivation finished
+  disposed: boolean; // SessionCell.dispose ran (activation torn down)
 };
 
 export type Violation = { invariant: string; detail: string };
@@ -64,6 +73,7 @@ export function initialModel(): ModelState {
     removed: [],
     resolved: [],
     activated: false,
+    disposed: false,
   };
 }
 
@@ -174,6 +184,22 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
   const newPromptId = `p${s.submitted}`;
   const canSubmit = s.submitted < bounds.maxPrompts;
 
+  if (s.disposed) {
+    // After teardown only the provider can still answer a prompt that was in flight; the cell
+    // must ignore it (no turn end, no queue drain, no new provider call).
+    if (s.inFlight > 0) {
+      add('promptResult(end_turn)', (st) => {
+        st.s.inFlight -= 1;
+      });
+    }
+    return out;
+  }
+  if (bounds.teardown && (s.activated || phase !== 'starting')) {
+    add('dispose', (st) => {
+      st.s.disposed = true;
+      st.s.quiesceTimer = false;
+    });
+  }
   if (phase === 'closed') return out; // router is invalidated before ProcessClosed; nothing follows.
 
   // ---- activation (SessionCell.prepareActivation / beginReplay / endReplay) ----
@@ -288,7 +314,7 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
   // SessionCell.canAcceptTranscriptEvent drops a new subagent call while cancelling.
   if (s.m.backgroundAgentCount < bounds.maxBg && (phase === 'ready' || phase === 'working')) {
     add('backgroundAgentStarts', (st) => {
-      if (st.s.m.phase.kind === 'ready') {
+      if (st.s.m.phase.kind === 'ready' && bounds.backgroundStartIsForeground !== false) {
         // A new top-level subagent call advances the foreground (routeEvent: start, no owner).
         st.apply({ type: 'AgentActivity', active: true });
         st.s.quiesceTimer = true;
@@ -387,6 +413,7 @@ export function checkState(s: ModelState): Violation[] {
   // At most one turn in flight, and a turn is in flight exactly while working/cancelling.
   if (s.inFlight > 1) v.push({ invariant: 'T3-one-turn-in-flight', detail: `${s.inFlight}` });
   if (
+    !s.disposed &&
     phase !== 'closed' &&
     (s.inFlight === 1) !== (phase === 'working' || phase === 'cancelling')
   ) {
@@ -434,6 +461,7 @@ function key(s: ModelState): string {
     removed: s.removed,
     resolved: s.resolved,
     activated: s.activated,
+    disposed: s.disposed,
   });
 }
 
