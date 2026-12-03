@@ -1,21 +1,21 @@
 /**
- * Property tests: skill operations stay inside the skills directory, and every skill folder that
- * is there today stays listed and removable.
+ * Property tests: skill operations act only on a direct child of the skills directory, and every
+ * skill folder in it is listed and removable.
  *
  * Safety law, for every string used as a skill name and every operation that takes one (install,
- * create, remove) against a real temporary home under `os.tmpdir()` that holds other skills, a
- * skill folder that is a symlink to a directory outside the skills directory, and canary files and
- * directories beside, above and outside it:
- * - nothing outside `.agentskills/<name>` changes (a symlink there counts as the link itself);
- * - nothing outside the skills directory is read, except a direct child's own SKILL.md, which
- *   listing reads through a link the user placed (as `main` does);
- * - install and create accept only a valid new name (`isValidSkillName`) that is not a link;
- *   remove accepts any one-segment folder name (not empty, `.`, `..`, `.emdash`, no separator or
- *   NUL); a rejected name changes nothing.
- * Compatibility law, for every set of folders in the skills directory (any one-segment name,
- * plain or a symlink to a folder outside): every folder `main` lists is listed with the same name
- * and description, and removing the listed skills removes exactly those folders (for a symlink,
- * only the link).
+ * create, remove), against a real temporary home under `os.tmpdir()` holding other skills, a
+ * folder link, a link to an empty folder, a SKILL.md that is a file link, an empty SKILL.md, and
+ * canary files and directories beside, above and outside the skills directory:
+ * - nothing outside `.agentskills/<name>` changes (a link there counts as the link itself);
+ * - nothing outside the skills directory is read, except a direct child's own SKILL.md, which is
+ *   read even through a link, whether the folder or the file is the link;
+ * - install and create accept only a valid new name (`isValidSkillName`) whose folder is not a
+ *   link; remove accepts any one-segment folder name (not empty, `.emdash`, no separator or NUL,
+ *   not ending in a dot or a space); a rejected name changes nothing.
+ * Compatibility law, for every set of folders in the skills directory (any such one-segment name,
+ * plain or a link to a folder outside): every folder with a non-empty SKILL.md is listed with the
+ * name and description from it, and removing the listed skills removes exactly those folders (for
+ * a link, only the link).
  */
 import {
   mkdir,
@@ -45,12 +45,15 @@ const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100))
 const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 const LINKED = 'linked';
+const EMPTY_LINK = 'emptylink';
+const FILE_LINK = 'filelink';
+const EMPTY_MD = 'emptymd';
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const validName = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/).filter(isValidSkillName);
 const skillName = fc.oneof(
   validName,
-  // The names most likely to escape: a symlinked skill and the parent directory.
-  fc.constantFrom(LINKED, '..', ''),
+  // Names that are not a single direct child, and the linked folders of the fixture.
+  fc.constantFrom(LINKED, EMPTY_LINK, FILE_LINK, '..', ''),
   fc.constantFrom(
     '',
     '.',
@@ -67,6 +70,13 @@ const skillName = fc.oneof(
     '.emdash',
     'existing',
     LINKED,
+    EMPTY_LINK,
+    FILE_LINK,
+    EMPTY_MD,
+    '.. ',
+    '. ',
+    'abc.',
+    'abc ',
     'A',
     'x'.repeat(65)
   ),
@@ -91,13 +101,44 @@ afterAll(async () => {
  *   home/notes.txt                  canary beside the skills directory
  *   home/.agentskills.bak/SKILL.md  canary sibling directory
  *   home/.agentskills/existing/SKILL.md
- *   home/.agentskills/linked -> ../../outside/linkdir
+ *   home/.agentskills/linked -> ../../outside/linkdir            (folder link)
+ *   home/.agentskills/emptylink -> ../../outside/emptydir        (link to an empty folder)
+ *   home/.agentskills/filelink/SKILL.md -> outside/file-skill.md (file link)
+ *   home/.agentskills/emptymd/SKILL.md                           (0 bytes, not listed)
  */
+/**
+ * Adds the fixture's skills that `skills` does not hold yet: `existing`, the folder link, the
+ * link to an empty folder, the file link and the empty SKILL.md.
+ */
+async function addFixedSkills(skills: string): Promise<void> {
+  const present = new Set(await readdir(skills).catch(() => [] as string[]));
+  if (!present.has('existing')) {
+    await mkdir(path.join(skills, 'existing'), { recursive: true });
+    await writeFile(path.join(skills, 'existing', 'SKILL.md'), '---\nname: existing\n---\n');
+  }
+  if (!present.has(LINKED)) {
+    await symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED));
+  }
+  if (!present.has(EMPTY_LINK)) {
+    await symlink(path.join('..', '..', 'outside', 'emptydir'), path.join(skills, EMPTY_LINK));
+  }
+  if (!present.has(FILE_LINK)) {
+    await mkdir(path.join(skills, FILE_LINK), { recursive: true });
+    await symlink(
+      path.join('..', '..', '..', 'outside', 'file-skill.md'),
+      path.join(skills, FILE_LINK, 'SKILL.md')
+    );
+  }
+  if (!present.has(EMPTY_MD)) {
+    await mkdir(path.join(skills, EMPTY_MD), { recursive: true });
+    await writeFile(path.join(skills, EMPTY_MD, 'SKILL.md'), '');
+  }
+}
+
 async function makeHome() {
   const root = path.join(base, `r${counter++}`);
   const home = path.join(root, 'home');
   const skills = path.join(home, '.agentskills');
-  await mkdir(path.join(skills, 'existing'), { recursive: true });
   await mkdir(path.join(skills, '.emdash'), { recursive: true });
   await mkdir(path.join(home, '.agentskills.bak'), { recursive: true });
   await mkdir(path.join(root, 'outside', 'linkdir'), { recursive: true });
@@ -106,9 +147,13 @@ async function makeHome() {
   await writeFile(path.join(root, 'outside', 'linkdir', 'SKILL.md'), '---\nname: linked\n---\n');
   await writeFile(path.join(home, 'notes.txt'), 'notes');
   await writeFile(path.join(home, '.agentskills.bak', 'SKILL.md'), 'backup');
-  await writeFile(path.join(skills, 'existing', 'SKILL.md'), '---\nname: existing\n---\n');
+  await mkdir(path.join(root, 'outside', 'emptydir'), { recursive: true });
+  await writeFile(
+    path.join(root, 'outside', 'file-skill.md'),
+    '---\nname: file skill\ndescription: linked file\n---\n'
+  );
   await writeFile(path.join(skills, '.emdash', 'skillssh-installs.json'), '{}');
-  await symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED));
+  await addFixedSkills(skills);
   const reads: string[] = [];
   const deps = {
     agentHost: { fs: recordingFs(createLocalPluginFs(home), reads), homeDir: home },
@@ -194,12 +239,18 @@ function outsideSkill(entries: Map<string, string>, name: string): Map<string, s
 
 /** One path segment naming a direct child: what any existing skill folder can be called. */
 const isFolderName = (name: string) =>
-  name !== '' && name !== '.' && name !== '..' && name !== '.emdash' && !/[/\\\0]/.test(name);
+  name !== '' &&
+  name !== '.emdash' &&
+  !/[/\\\0]/.test(name) &&
+  !name.endsWith('.') &&
+  !name.endsWith(' ');
+/** Install and create never write into a linked folder. */
+const writable = (name: string) => isValidSkillName(name) && name !== LINKED && name !== EMPTY_LINK;
 const acceptedFor = {
-  install: (name: string) => isValidSkillName(name) && name !== LINKED,
-  installById: (name: string) => isValidSkillName(name) && name !== LINKED,
-  // Create makes a new skill only: an existing one is refused.
-  create: (name: string) => isValidSkillName(name) && name !== LINKED && name !== 'existing',
+  install: writable,
+  installById: writable,
+  // Create makes a new skill only: an existing one (SKILL.md present) is refused.
+  create: (name: string) => writable(name) && !['existing', FILE_LINK, EMPTY_MD].includes(name),
   remove: isFolderName,
 };
 
@@ -250,6 +301,22 @@ describe('skill operations by name', () => {
     timeout
   );
 
+  it('install and create write nothing on a file system that cannot resolve links', async () => {
+    const { root, home } = await makeHome();
+    const { realpath: _realpath, ...withoutRealpath } = createLocalPluginFs(home);
+    const deps = {
+      agentHost: { fs: withoutRealpath, homeDir: home },
+      logger: noopLogger,
+    } as unknown as AgentConfigRuntimeDeps;
+    const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+    const before = await snapshot(root);
+    expect((await manager.installSkill({ id: 'fresh', skillMdContent: 'x' })).success).toBe(false);
+    expect((await manager.installSkill({ id: LINKED, skillMdContent: 'x' })).success).toBe(false);
+    expect((await manager.createSkill({ name: 'fresh', description: 'd' })).success).toBe(false);
+    expect(await snapshot(root)).toEqual(before);
+    await rm(root, { recursive: true, force: true });
+  });
+
   it('the plugin fs never deletes its own root', async () => {
     const { root } = await makeHome();
     const fs = createLocalPluginFs(path.join(root, 'home'));
@@ -261,13 +328,16 @@ describe('skill operations by name', () => {
   });
 
   it(
-    'lists every skill folder main lists, and removes exactly the listed folders',
+    'lists every skill folder with its label, and removes exactly the listed folders',
     async () => {
       // Folder names a user can create by hand: any one segment, such as `Bad.Name` or `has space`.
       const folderName = fc
         .string({ minLength: 1, maxLength: 10 })
         .filter(
-          (n) => isFolderName(n) && n !== 'existing' && n !== LINKED && Buffer.byteLength(n) < 200
+          (n) =>
+            isFolderName(n) &&
+            !['existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD].includes(n.toLowerCase()) &&
+            Buffer.byteLength(n) < 200
         );
       const shared = await makeHome();
       let runs = 0;
@@ -278,19 +348,16 @@ describe('skill operations by name', () => {
             selector: (f) => f.name.toLowerCase(),
           }),
           async (folders) => {
-            // One home for all runs: reset the skills directory to `existing` and the link.
+            // One home for all runs: reset the skills directory to the fixture's skills.
             const { root, manager } = shared;
             const skills = path.join(root, 'home', '.agentskills');
+            const fixed = new Set(['.emdash', 'existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD]);
             for (const entry of await readdir(skills)) {
-              if (entry !== '.emdash')
+              if (!fixed.has(entry)) {
                 await rm(path.join(skills, entry), { recursive: true, force: true });
+              }
             }
-            await mkdir(path.join(skills, 'existing'), { recursive: true });
-            await writeFile(
-              path.join(skills, 'existing', 'SKILL.md'),
-              '---\nname: existing\n---\n'
-            );
-            await symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED));
+            await addFixedSkills(skills);
             const run = runs++;
 
             for (const [i, { name, link }] of folders.entries()) {
@@ -304,12 +371,12 @@ describe('skill operations by name', () => {
               );
               if (link) await symlink(target, path.join(skills, name));
             }
-            // What main lists: every folder but `.emdash` with a readable SKILL.md, links included.
-            // What main lists: every folder but `.emdash` with a readable SKILL.md (links included),
+            // Every folder but `.emdash` with a non-empty SKILL.md (links included) is listed,
             // labelled with its frontmatter name and description.
-            const mainLists = [
+            const expectedList = [
               { installId: 'existing', displayName: 'existing', description: '' },
               { installId: LINKED, displayName: 'linked', description: '' },
+              { installId: FILE_LINK, displayName: 'file skill', description: 'linked file' },
               ...folders.map((f, i) => ({
                 installId: f.name,
                 displayName: `s${i}`,
@@ -323,8 +390,8 @@ describe('skill operations by name', () => {
                 description,
               }))
               .sort((a, b) => byCodeUnit(a.installId, b.installId));
-            expect(listed).toEqual(mainLists);
-            const names = mainLists.map((skill) => skill.installId);
+            expect(listed).toEqual(expectedList);
+            const names = expectedList.map((skill) => skill.installId);
 
             // Removing every listed skill removes exactly those folders (a link, not its target).
             const before = await snapshot(root);

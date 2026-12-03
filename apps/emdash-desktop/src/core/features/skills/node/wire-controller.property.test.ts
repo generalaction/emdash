@@ -3,9 +3,9 @@
  *
  * Law: for every string used as a skill name, `install` and `create` forward it exactly when it is
  * a valid new skill name (`isValidSkillName`), and `remove` forwards it exactly when it names a
- * direct child folder (one segment, not empty, `.`, `..` or `.emdash`, no separator or NUL), so
- * every folder the skills list shows, such as `Bad.Name`, can be removed. Otherwise the call is
- * rejected without reaching the host runtime.
+ * direct child folder (one segment, not empty or `.emdash`, no separator or NUL, not ending in a
+ * dot or a space), so every folder the skills list shows, such as `Bad.Name`, can be removed.
+ * Otherwise the call is rejected without reaching the host runtime.
  */
 import { hostRef } from '@emdash/core/primitives/host/api';
 import { isValidSkillName } from '@emdash/core/primitives/skills/api';
@@ -17,12 +17,16 @@ import { createSkillsWireController } from './wire-controller';
 const host = hostRef('remote', 'ssh-1');
 
 const isFolderName = (name: string) =>
-  name !== '' && name !== '.' && name !== '..' && name !== '.emdash' && !/[/\\\0]/.test(name);
+  name !== '' &&
+  name !== '.emdash' &&
+  !/[/\\\0]/.test(name) &&
+  !name.endsWith('.') &&
+  !name.endsWith(' ');
 
 const skillName = fc.oneof(
   fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/),
   fc.constantFrom('', '.', '..', '../x', '/etc', 'a/b', 'a\\b', 'a\u0000b', 'A', 'x'.repeat(65)),
-  fc.constantFrom('Bad.Name', 'UPPER', 'has space', '.emdash', 'C:', '...'),
+  fc.constantFrom('Bad.Name', 'UPPER', 'has space', '.emdash', 'C:', '...', '.. ', 'abc.', 'abc '),
   fc.string({ maxLength: 8 }),
   fc.string({ unit: 'binary', maxLength: 6 })
 );
