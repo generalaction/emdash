@@ -5,6 +5,7 @@ import { AgentDetailSheet } from '@core/features/settings/browser/agents-page/Ag
 
 const mocks = vi.hoisted(() => ({
   installSection: vi.fn(() => null),
+  settingsHosts: [] as unknown[],
   payload: {
     id: 'grok',
     name: 'Grok',
@@ -30,12 +31,13 @@ vi.mock('@emdash/ui/react/primitives', async () => {
 });
 
 vi.mock('@core/features/agents/api/browser/client', () => ({
-  hostRefFromConnectionId: () => ({ kind: 'local' }),
+  hostRefFromConnectionId: (connectionId?: string) =>
+    connectionId ? { kind: 'ssh', connectionId } : { kind: 'local' },
 }));
 
 vi.mock('@core/features/agents/api/browser/use-agent-settings', () => ({
-  useAgentSettings: () => ({
-    value: {},
+  useAgentSettings: (_id: string, host: unknown) => ({
+    value: (mocks.settingsHosts.push(host), {}),
     isOverridden: false,
     isLoading: false,
     update: vi.fn(),
@@ -81,6 +83,7 @@ describe('agent installation documentation', () => {
 
   beforeEach(() => {
     mocks.installSection.mockClear();
+    mocks.settingsHosts = [];
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -103,5 +106,17 @@ describe('agent installation documentation', () => {
       }),
       undefined
     );
+  });
+
+  // 3b9234fa1d: the sheet read agent settings from the local host on a machine page.
+  it("reads agent settings from the sheet's host", async () => {
+    await act(async () => {
+      root.render(<AgentDetailSheet agentId="grok" connectionId="remote-1" onClose={vi.fn()} />);
+    });
+
+    expect(mocks.settingsHosts.length).toBeGreaterThan(0);
+    for (const host of mocks.settingsHosts) {
+      expect(host).toEqual({ kind: 'ssh', connectionId: 'remote-1' });
+    }
   });
 });
