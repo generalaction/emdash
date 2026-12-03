@@ -625,7 +625,7 @@ describe('OpenFileStore', () => {
       expect(h.clearBufferCalls).toEqual([entry.uri]);
     });
 
-    it('reports a write too large for one Wire frame as a write failure and stays dirty', async () => {
+    it('reports a write too large for one Wire frame as too-large and stays dirty', async () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
       bufferHandle(entry).setText('a very large edit');
@@ -634,7 +634,7 @@ describe('OpenFileStore', () => {
         throw new WireError('TOO_LARGE', "Wire call 'files.content.write' is too large to send");
       });
       expect(await h.store.save(entry)).toEqual(
-        err({ type: 'write-failed', message: 'This file is too large to transfer in one piece.' })
+        err({ type: 'too-large', message: 'This file is too large to transfer in one piece.' })
       );
       expect(entry.dirty).toBe(true);
       expect(entry.saving).toBe(false);
