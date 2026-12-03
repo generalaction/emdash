@@ -102,8 +102,20 @@ export class FakeAcpAgent implements AcpAgentApi {
   /** The Client handler the runtime registered via toClient(). Available after connect(). */
   capturedClient: Client | null = null;
 
+  private connection = new AbortController();
+  /** Like the SDK connection's: aborted once the connection closed (`closeConnection`). */
+  get signal(): AbortSignal {
+    return this.connection.signal;
+  }
+
+  /** Closes the current connection the way the SDK does: the signal aborts first. */
+  closeConnection(): void {
+    this.connection.abort(new Error('ACP connection closed'));
+  }
+
   readonly behavior: Pick<IAcpBehavior, 'connect'> = {
     connect: (_io, toClient) => {
+      this.connection = new AbortController();
       this.capturedClient = toClient(this as never);
       return this;
     },

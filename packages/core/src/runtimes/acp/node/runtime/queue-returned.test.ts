@@ -1,0 +1,176 @@
+/**
+ * Minimal variant (issue #3614): queued prompts the agent exited without getting are returned
+ * once, in order, held in the runtime's memory until the composer removes them. What this
+ * variant loses is pinned down at the end.
+ */
+import { createScope } from '@emdash/shared/concurrency';
+import { deferred } from '@emdash/shared/testing';
+import { observe, peek } from '@emdash/wire/state';
+import { describe, expect, it, vi } from 'vitest';
+import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
+import { AcpRuntime } from './runtime';
+
+const CONVERSATION = 'conv-returned';
+
+function sentTexts(h: ReturnType<typeof makeAcpHarness>): string[] {
+  return h.agent.prompt.mock.calls.map(([request]) =>
+    request.prompt.map((block: { type: string; text?: string }) => block.text ?? '').join('')
+  );
+}
+
+const state = (rt: AcpRuntime) => peek(rt.sessionLiveModels(CONVERSATION)!.states.state);
+const returnedTexts = (rt: AcpRuntime) =>
+  state(rt)?.returnedPrompts?.map((prompt) => prompt.text) ?? [];
+
+/** Event-loop turns, not wall-clock time. */
+async function turns(count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Each change of the published list of returned prompts. */
+function publishedReturns(rt: AcpRuntime): string[][] {
+  const seen: string[][] = [];
+  observe(
+    rt.sessionLiveModels(CONVERSATION)!.states.state,
+    (snapshot) => {
+      const texts = snapshot.value?.returnedPrompts?.map((prompt) => prompt.text);
+      if (texts?.length && JSON.stringify(texts) !== JSON.stringify(seen.at(-1))) seen.push(texts);
+    },
+    { scope: createScope({ label: 'test-returned' }) }
+  );
+  return seen;
+}
+
+async function workingWithTwoQueued() {
+  const h = makeAcpHarness({ lifecycle: { activationDrainTimeoutMs: 1000 } });
+  const turn = deferred<{ stopReason: 'end_turn' }>();
+  h.agent.prompt.mockImplementationOnce(async () => turn.promise);
+  const rt = new AcpRuntime(h.deps);
+  const input = makeStartInput({ conversationId: CONVERSATION });
+  await rt.startSession(input, 'resume');
+  const first = rt.sendPrompt(CONVERSATION, { text: 'first' });
+  await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalledTimes(1));
+  for (const text of ['queued one', 'queued two']) {
+    expect(await rt.sendPrompt(CONVERSATION, { text })).toMatchObject({ data: { queued: true } });
+  }
+  const kill = async () => {
+    h.agent.closeConnection();
+    turn.reject(new Error('ACP connection closed'));
+    await first;
+    h.lastChild.emitExit(1);
+    await vi.waitFor(() => expect(returnedTexts(rt)).toHaveLength(2));
+  };
+  return { h, rt, input, turn, first, kill };
+}
+
+/** The first answer ends, the agent is handed `queued one` and says nothing. */
+async function handedSilently() {
+  const queued = await workingWithTwoQueued();
+  const handed = deferred<{ stopReason: 'end_turn' }>();
+  queued.h.agent.prompt.mockImplementationOnce(async () => handed.promise);
+  queued.turn.resolve({ stopReason: 'end_turn' });
+  await queued.first;
+  await vi.waitFor(() => expect(queued.h.agent.prompt).toHaveBeenCalledTimes(2));
+  const close = () => {
+    queued.h.agent.closeConnection();
+    handed.reject(new Error('ACP connection closed'));
+  };
+  return { ...queued, close };
+}
+
+describe('kept: returned once, in order, when the agent exits', () => {
+  it('returns the queued prompts when the agent is killed', async () => {
+    const { h, rt, kill } = await workingWithTwoQueued();
+    await kill();
+    expect(returnedTexts(rt)).toEqual(['queued one', 'queued two']);
+    expect(sentTexts(h)).toEqual(['first']);
+    await rt.dispose();
+  });
+
+  it('exit seen long before the pipe closes: the handed prompt too, published once in order', async () => {
+    const { h, rt, close } = await handedSilently();
+    const seen = publishedReturns(rt);
+    h.lastChild.emitExit(0);
+    await turns(20);
+    close();
+    await vi.waitFor(() => expect(returnedTexts(rt)).toHaveLength(2), { timeout: 3000 });
+    expect(seen).toEqual([['queued one', 'queued two']]);
+    await rt.dispose();
+  });
+
+  it('pipe closes only after the runtime stopped waiting: the handed prompt still comes back', async () => {
+    const { h, rt, close } = await handedSilently();
+    h.lastChild.emitExit(0);
+    await vi.waitFor(() => expect(returnedTexts(rt)).toHaveLength(1), { timeout: 3000 });
+    close();
+    await turns(20);
+    expect(returnedTexts(rt)).toEqual(['queued one', 'queued two']);
+    await rt.dispose();
+  });
+
+  it('a handed prompt the agent started answering is not returned', async () => {
+    const { h, rt, close } = await handedSilently();
+    await h.client().sessionUpdate({
+      sessionId: 'session-1',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'On it' } },
+    });
+    close();
+    h.lastChild.emitExit(0);
+    await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued two']));
+    await rt.dispose();
+  });
+
+  it('the composer takes them with deleteQueuedPrompt, after which they are gone', async () => {
+    const { rt, kill } = await workingWithTwoQueued();
+    await kill();
+    for (const prompt of state(rt)!.returnedPrompts!)
+      rt.deleteQueuedPrompt(CONVERSATION, prompt.id);
+    expect(state(rt)?.returnedPrompts).toBeUndefined();
+    await rt.dispose();
+  });
+});
+
+describe('what this variant loses or leaves as before', () => {
+  it('a renderer reload alone loses nothing: the runtime still holds them', async () => {
+    const { rt, kill } = await workingWithTwoQueued();
+    await kill();
+    // A reloaded renderer reads the same live state again; nothing in the runtime changed.
+    expect(returnedTexts(rt)).toEqual(['queued one', 'queued two']);
+    await rt.dispose();
+  });
+
+  it.each(['app quit', 'runtime restart'])('LOST: %s before the chat has taken them', async () => {
+    const { h, rt, input, kill } = await workingWithTwoQueued();
+    await kill();
+    await rt.dispose(); // both end the runtime process that held them
+    const relaunched = new AcpRuntime(h.deps);
+    await relaunched.reconcile();
+    await relaunched.attachSession({ ...input, sessionId: 'session-1' });
+    expect(state(relaunched)?.returnedPrompts).toBeUndefined();
+    expect(sentTexts(h)).toEqual(['first']);
+    await relaunched.dispose();
+  });
+
+  it('as on main: stopping the chat with messages queued sends them into the teardown', async () => {
+    const { h, rt, turn, first } = await workingWithTwoQueued();
+    h.agent.cancel.mockImplementation(async () => turn.resolve({ stopReason: 'end_turn' }));
+    await rt.stopSession(CONVERSATION);
+    await first;
+    expect(state(rt)?.returnedPrompts).toBeUndefined();
+    expect(sentTexts(h).slice(0, 2)).toEqual(['first', 'queued one']);
+    await rt.dispose();
+  });
+
+  it('as on main: quitting with the agent alive and two queued', async () => {
+    const { h, rt, input, turn } = await workingWithTwoQueued();
+    h.agent.cancel.mockImplementation(async () => turn.resolve({ stopReason: 'end_turn' }));
+    await rt.dispose();
+    const relaunched = new AcpRuntime(h.deps);
+    await relaunched.reconcile();
+    await relaunched.attachSession({ ...input, sessionId: 'session-1' });
+    // Teardown ends the turn and the queue continues into the session: both reach the agent.
+    expect(sentTexts(h)).toEqual(['first', 'queued one', 'queued two']);
+    expect(state(relaunched)?.returnedPrompts).toBeUndefined();
+    await relaunched.dispose();
+  });
+});

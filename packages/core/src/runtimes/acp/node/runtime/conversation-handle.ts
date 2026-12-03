@@ -2,7 +2,7 @@ import type { Lease, Result, Serializable } from '@emdash/shared';
 import { ok, toSerializedError } from '@emdash/shared';
 import { createLifecycleCell, type LifecycleCell, type Scope } from '@emdash/shared/concurrency';
 import { runWithTimeout, type Clock } from '@emdash/shared/scheduling';
-import { acpErr, type AcpSessionStartMode } from '#runtimes/acp/api';
+import { acpErr, type AcpSessionStartMode, type QueuedPrompt } from '#runtimes/acp/api';
 import type { AgentTerminalManager } from '#runtimes/acp/node/agent-ports/terminal-manager';
 import type { SessionConfigCatalog } from '#runtimes/acp/node/session/cell';
 import {
@@ -58,6 +58,8 @@ export class ConversationHandle {
   private disposedValue = false;
   private evictionPromiseValue: Promise<void> | null = null;
   private retainedValue: RetainedPresentation;
+  /** Queued prompts that never reached the agent; in memory until the composer takes them. */
+  private returnedPromptsValue: readonly QueuedPrompt[] = [];
   private desiredRevisionValue = 0;
   private freshRequested = false;
   // An in-flight attachment can carry options read before an explicit selection completed.
@@ -126,6 +128,29 @@ export class ConversationHandle {
 
   get projection(): SessionLiveModels {
     return this.deps.projection;
+  }
+
+  /** Adds returned prompts at the end or, for ones ahead of them in the queue, before `beforeId`. */
+  returnPrompts(prompts: readonly QueuedPrompt[], beforeId?: string): void {
+    const known = new Set(this.returnedPromptsValue.map((prompt) => prompt.id));
+    const added = prompts.filter((prompt) => !known.has(prompt.id));
+    if (added.length === 0) return;
+    const current = [...this.returnedPromptsValue];
+    const at = current.findIndex((prompt) => prompt.id === beforeId);
+    current.splice(at < 0 ? current.length : at, 0, ...added);
+    this.setReturnedPrompts(current);
+  }
+
+  forgetReturnedPrompt(id: string): void {
+    const kept = this.returnedPromptsValue.filter((prompt) => prompt.id !== id);
+    if (kept.length !== this.returnedPromptsValue.length) this.setReturnedPrompts(kept);
+  }
+
+  private setReturnedPrompts(prompts: readonly QueuedPrompt[]): void {
+    this.returnedPromptsValue = prompts;
+    if (this.stateValue === 'suspended' || this.stateValue === 'stopping') this.publishSuspended();
+    const record = this.recordValue;
+    if (record && this.canPublishRecord(record)) this.syncRecord(record);
   }
 
   initializeSuspended(): void {
@@ -589,7 +614,11 @@ export class ConversationHandle {
   }
 
   private publishSuspended(): void {
-    this.deps.projection.source.set({ kind: 'suspended', retained: this.retainedValue });
+    this.deps.projection.source.set({
+      kind: 'suspended',
+      retained: this.retainedValue,
+      returnedPrompts: this.returnedPromptsValue,
+    });
     this.deps.listProjector.suspend(this.descriptor);
   }
 
@@ -602,7 +631,16 @@ export class ConversationHandle {
       this.stateValue === 'materializing'
     );
     return {
-      state: this.stateValue === 'materializing' ? { ...state, canSubmit: true } : state,
+      state:
+        this.stateValue === 'materializing' || this.returnedPromptsValue.length > 0
+          ? {
+              ...state,
+              ...(this.stateValue === 'materializing' ? { canSubmit: true } : {}),
+              ...(this.returnedPromptsValue.length > 0
+                ? { returnedPrompts: [...this.returnedPromptsValue] }
+                : {}),
+            }
+          : state,
       config: {
         ...retainedConfig({ ...this.retainedValue, lastKnownCapabilities }),
         ...(this.stateValue === 'active' && record.cell.configCatalog.kind === 'ready'

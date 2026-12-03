@@ -53,6 +53,11 @@ import {
   asValueSource,
 } from './acp-live-session';
 import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
+import {
+  watchReturnedPrompts,
+  type HandbackComposer,
+  type HandbackDeps,
+} from './returned-prompts-handback';
 
 export interface AgentAffordances {
   isWorking: boolean;
@@ -250,6 +255,14 @@ export class AcpChatStore {
           }));
         });
         void this._rehydrateDraftAttachmentPreviews();
+        if (this._disposed) return;
+        this._scope.add(
+          watchReturnedPrompts(
+            () => this.session?.sessionState.current().returnedPrompts,
+            this._handbackComposer,
+            this._handbackDeps
+          )
+        );
       },
       (error: unknown) => getMementoClient().reportError(error)
     );
@@ -1059,6 +1072,35 @@ export class AcpChatStore {
     const pendingPromptCount = this.chatState.session.state.pendingPrompt ? 1 : 0;
     this.messageCount = committedCount + activeCount + pendingPromptCount;
   }
+
+  /**
+   * Queued prompts the agent exited without getting come back into the composer, after what is
+   * there. Once the draft is saved they are removed from the runtime, which holds them only in
+   * memory. A text already in the draft is not added again (a reload between the two steps).
+   */
+  private readonly _handbackComposer: HandbackComposer = {
+    text: () => this.composerModel.getText(),
+    set: (text, attachments) =>
+      runInAction(() => {
+        this.composerModel.setText(text);
+        this._draftText.set(text);
+        this.addDraftAttachments(attachments.map((ref) => ({ ref })));
+      }),
+    save: () => this._draftHandle.flush(),
+  };
+
+  private readonly _handbackDeps: HandbackDeps = {
+    remove: async (id) =>
+      this.session && !this._disposed ? this.session.deleteQueuedPrompt(id) : { success: true },
+    notify: (count) =>
+      toast.info('The agent stopped before answering your queued messages', {
+        description:
+          count === 1
+            ? 'It is back in the message box.'
+            : `All ${count} are back in the message box.`,
+      }),
+    failed: (error) => this._toastError('Failed to update queued messages', error),
+  };
 
   private _toastError(title: string, error: unknown): void {
     // Wire errors (e.g. a failed restore when sending) are plain objects with a message.

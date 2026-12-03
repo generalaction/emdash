@@ -33,3 +33,25 @@ export function wrapHiddenContext(text: string): string {
 export function isHiddenContextBlock(text: string): boolean {
   return text.startsWith(HIDDEN_CONTEXT_OPEN) && text.endsWith(HIDDEN_CONTEXT_CLOSE);
 }
+
+/**
+ * Appends returned prompts (`SessionState.returnedPrompts`) after a composer draft, blank-line
+ * separated. After a reload between saving the draft and removing them from the runtime, the
+ * same list arrives again: a prompt is skipped while the draft, as it was before this call,
+ * still holds an unclaimed copy of its text, so identical prompts in one list all come back.
+ */
+export function appendReturnedPrompts(
+  draft: string,
+  returned: readonly QueuedPrompt[]
+): { text: string; added: QueuedPrompt[] } {
+  const copies = new Map<string, number>();
+  const added = returned.filter((prompt) => {
+    if (prompt.text === '') return true;
+    const left = copies.get(prompt.text) ?? draft.split(prompt.text).length - 1;
+    copies.set(prompt.text, left - 1);
+    return left <= 0;
+  });
+  if (added.length === 0) return { text: draft, added };
+  const parts = [draft.trimEnd(), ...added.map((prompt) => prompt.text)];
+  return { text: parts.filter((part) => part.trim() !== '').join('\n\n'), added };
+}
