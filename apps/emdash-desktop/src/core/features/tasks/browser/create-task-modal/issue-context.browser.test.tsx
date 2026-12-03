@@ -87,6 +87,7 @@ function Probe({
   const state: InitialConversationState = {
     provider: 'claude',
     setProvider: () => {},
+    providerLoading: false,
     prompt,
     setPrompt,
     issueContext,

@@ -1,5 +1,5 @@
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAgents } from '@core/features/agents/api/browser/use-agents';
 import {
@@ -136,11 +136,20 @@ export function useAutomationFormState(
     initialConversation.setModel(seedModel);
   }
 
-  const { defaultBranch, isUnborn, hasRepository, currentBranch, repositoryWorkspaceId } =
-    useProjectGitContext(effectiveProjectId);
+  const {
+    defaultBranch,
+    isUnborn,
+    hasRepository,
+    currentBranch,
+    repositoryWorkspaceId,
+    loading: gitContextLoading,
+  } = useProjectGitContext(effectiveProjectId);
 
-  // Derive initial workspace config state from stored automation (for edit mode).
-  const wsInitial = useMemo(() => workspaceInitialFromConfig(seedConfig), [seedConfig]);
+  // Seed the workspace settings once, from the automation as it was opened (edit
+  // mode). The form owns them from then on: its own saves refresh the automation,
+  // and re-seeding from that would change defaults such as the branch mode
+  // without an edit, leaving the form different from what was saved.
+  const [wsInitial] = useState(() => workspaceInitialFromConfig(seedConfig));
 
   const taskName = useTaskName({
     generatedName: seedConfig?.taskConfig.name,
@@ -189,10 +198,17 @@ export function useAutomationFormState(
 
   const canSave =
     initialConversation.settingsReady &&
+    !initialConversation.providerLoading &&
     name.trim().length > 0 &&
     prompt.trim().length > 0 &&
     !!provider &&
     providerSupportsAutomationPrompt &&
+    // Until the effect above switches to the chat UI, the form holds a terminal
+    // conversation the provider cannot deliver the prompt to.
+    (!shouldForceChatUi || useChatUi) &&
+    // Whether the project is a repository, and the branch checked out in it, decide
+    // the workspace the form resolves to.
+    !gitContextLoading &&
     !!effectiveProjectId &&
     workspaceConfig.isValid;
   // The base branch and the push remote are decided out of sight in Workspace

@@ -28,6 +28,8 @@ export class AcpSubagentStore {
   /** The runtime has no transcript for this subagent (yet, or any more). */
   unavailable = false;
   historyDropped = false;
+  /** Mirrors whether the transcript shows no turns, which MobX cannot observe directly. */
+  empty = true;
   /** The subagent's own config: its model and thinking level. */
   config: SessionConfigState | null = null;
   /** Its row in the transcript that announced it: title, run state, start and end. */
@@ -54,6 +56,7 @@ export class AcpSubagentStore {
       loading: observable,
       unavailable: observable,
       historyDropped: observable,
+      empty: observable,
       config: observable.ref,
       info: observable.ref,
       retry: action,
@@ -128,11 +131,13 @@ export class AcpSubagentStore {
       this.scope.add(info.onChange((next) => runInAction(() => (this.info = next))));
       this.scope.add(
         state.onChange((next) => {
+          runInAction(() => this.syncEmpty());
           if (next.lifecycle !== 'ready') return;
           const dropped = next.transcript === null;
           runInAction(() => {
             if (dropped) {
               if (!this.historyDropped) this.chatState.transcript.reset();
+              this.syncEmpty();
               this.loading = false;
               this.unavailable = true;
             }
@@ -203,6 +208,12 @@ export class AcpSubagentStore {
       }
       this.unavailable = false;
       this.chatState.transcript.applyPage(page.data);
+      this.syncEmpty();
     });
+  }
+
+  private syncEmpty(): void {
+    const transcript = this.chatState.transcript.state;
+    this.empty = transcript.displayTurns.length === 0 && transcript.activeTurnSnapshot === null;
   }
 }

@@ -71,6 +71,14 @@ vi.mock(
     useWorkspaceConfig: () => ({
       isValid: !mocks.missingBranch && !mocks.branchConflict,
       missingBranch: mocks.missingBranch,
+      setMode: () => {},
+      setPresetId: () => {},
+      setSelectedWorkspaceId: () => {},
+      branchSelection: {
+        setSelectedBranch: () => {},
+        setPushBranch: () => {},
+        setCreateBranchAndWorktree: () => {},
+      },
       branchNameState: {
         branchName: '',
         setBranchName: () => {},
@@ -240,7 +248,10 @@ vi.mock('@core/primitives/logging/browser/logger', () => ({
 vi.mock('@core/features/conversations/api/browser/use-effective-provider', () => ({
   useEffectiveProvider: () => ({
     providerId: mocks.providerId,
-    setProviderOverride: mocks.setProviderOverride,
+    setProviderOverride: (providerId: string | null) => {
+      mocks.setProviderOverride(providerId);
+      if (providerId) mocks.providerId = providerId;
+    },
     createDisabled: false,
   }),
 }));
@@ -645,8 +656,7 @@ describe('useInitialConversationState', () => {
       // A provider change must still autosave when its preferences finish loading empty.
       mocks.updateAutomation.mockClear();
       mocks.preferencesReady = false;
-      mocks.providerId = 'codex';
-      await act(async () => root.render(React.createElement(AutomationEditProbe, { automation })));
+      await act(async () => latestAutomation?.initialConversation.setProvider('codex'));
       expect(mocks.updateAutomation).not.toHaveBeenCalled();
       mocks.preferencesReady = true;
       await act(async () => root.render(React.createElement(AutomationEditProbe, { automation })));

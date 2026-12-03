@@ -143,6 +143,25 @@ const texts = (store: AcpSubagentStore) => {
   );
 };
 
+function renderPanel(store: AcpSubagentStore) {
+  const pane = {
+    resolvedTabs: [
+      { isActive: true, kind: ACP_SUBAGENT_TAB_KIND, resource: { store, retry: vi.fn() } },
+    ],
+  };
+  return render(
+    createElement(
+      'div',
+      { style: { height: 420 } },
+      createElement(
+        PaneContext.Provider,
+        { value: { pane } as unknown as PaneContextValue },
+        createElement(AcpSubagentPanel)
+      )
+    )
+  );
+}
+
 describe('AcpSubagentStore', () => {
   it('asks for the subagent history of its conversation', async () => {
     h = harness();
@@ -216,6 +235,43 @@ describe('AcpSubagentStore', () => {
       expect(h!.store.config?.options?.[0]).toMatchObject({ currentValue: 'haiku' })
     );
     await vi.waitFor(() => expect(h!.store.info).toMatchObject({ outcome: 'completed' }));
+  });
+
+  it('uncovers a live turn that streams in while the history is still loading', async () => {
+    h = harness();
+    let finishLoading: () => void = () => {};
+    h.loadHistory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLoading = () =>
+            resolve(ok({ kind: 'unavailable' }) as ReturnType<typeof ok<HistoryPage>>);
+        })
+    );
+    h.store.bootstrap();
+    await vi.waitFor(() => expect(h!.loadHistory).toHaveBeenCalled());
+    await renderPanel(h.store);
+    await expect.element(page.getByText('Loading subagent…')).toBeVisible();
+
+    h.running({ ...task, items: task.items.slice(0, 1) });
+    await vi.waitFor(() => expect(texts(h!.store)).toEqual(['Read parser.ts']));
+    expect(h.store.loading).toBe(true);
+    await expect.element(page.getByText('Loading subagent…')).not.toBeInTheDocument();
+    await expect.element(page.getByText('Read parser.ts').first()).toBeVisible();
+    finishLoading();
+  });
+
+  it('uncovers a live turn that streams in while the subagent is unavailable', async () => {
+    h = harness();
+    h.store.bootstrap();
+    await vi.waitFor(() => expect(h!.store.unavailable).toBe(true));
+    await renderPanel(h.store);
+    await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+
+    h.running({ ...task, items: task.items.slice(0, 1) });
+    await vi.waitFor(() => expect(texts(h!.store)).toEqual(['Read parser.ts']));
+    expect(h.store.unavailable).toBe(true);
+    await expect.element(page.getByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    await expect.element(page.getByText('Read parser.ts').first()).toBeVisible();
   });
 
   it('opens a subagent whose history was already dropped on the notice, without Retry', async () => {

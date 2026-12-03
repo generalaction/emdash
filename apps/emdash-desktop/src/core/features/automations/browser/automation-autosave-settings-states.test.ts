@@ -1,14 +1,22 @@
+import { formatHostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { PromptEditorRef } from '@emdash/ui/react/components';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AutomationFormState } from '@core/features/automations/browser/useAutomationFormState';
 import { useAutomationSettingsAutoSave } from '@core/features/automations/browser/useAutomationSettingsAutoSave';
+import type * as EffectiveProviderModule from '@core/features/conversations/api/browser/use-effective-provider';
+import { emptyProviderSettings } from '@core/features/conversations/api/provider-settings';
 import type {
   ProviderPreferencePatch,
   ProviderSettingsSnapshot,
 } from '@core/features/conversations/api/provider-settings';
-import type { Automation } from '@core/primitives/automations/api';
+import type {
+  Automation,
+  ConversationConfig,
+  StoredAutomationTaskConfig,
+} from '@core/primitives/automations/api';
 
 // The automation form with the real useWorkspaceConfig and useBranchName: only the
 // project settings store and the surrounding services are faked, so the project
@@ -42,6 +50,23 @@ const mocks = vi.hoisted(() => ({
   providerId: 'claude',
   acpKind: 'supported',
   preferredConversationType: 'pty' as 'acp' | 'pty',
+  // What the automation's project and host have loaded so far.
+  agentsLoaded: true,
+  pushOnCreate: false,
+  hasRepository: true,
+  remotesKnown: true,
+  hasRemote: true,
+  // Another project, picked in the form. While its path inspection and HEAD read
+  // are loading it reads as a repository with no current branch; a folder that
+  // is not a repository has no default branch.
+  otherProject: {
+    hasRepository: true,
+    defaultBranch: { type: 'local', branch: 'main' } as
+      | { type: 'local'; branch: string }
+      | undefined,
+    currentBranch: 'main' as string | null,
+    loading: false,
+  },
   preferencesReady: true,
   preferences: { version: '1', entries: {} } as {
     version: string;
@@ -153,16 +178,34 @@ vi.mock('@core/features/tasks/browser/context-bar/add-context-popover', () => ({
 
 vi.mock('@core/features/agents/api/browser/use-agents', () => ({
   useAgents: () => ({
-    data: [
-      {
-        id: mocks.providerId,
-        capabilities: {
-          acp: { kind: mocks.acpKind },
-          autoApprove: { kind: mocks.autoApproveKind },
-          models: { kind: 'none' },
-        },
-      },
-    ],
+    data: !mocks.agentsLoaded
+      ? undefined
+      : [
+          {
+            id: mocks.providerId,
+            capabilities: {
+              acp: { kind: mocks.acpKind },
+              autoApprove: { kind: mocks.autoApproveKind },
+              models: { kind: 'none' },
+              ...(mocks.providerId === 'kimi' && { prompt: { kind: 'pty-only' } }),
+            },
+          },
+          ...[
+            // Takes its prompt only in the chat UI, like Kimi.
+            { id: 'kimi', capabilities: { prompt: { kind: 'pty-only' } } },
+            { id: 'codex', capabilities: {} },
+          ]
+            .filter((agent) => agent.id !== mocks.providerId)
+            .map(({ id, capabilities }) => ({
+              id,
+              capabilities: {
+                acp: { kind: 'supported' },
+                autoApprove: { kind: 'supported' },
+                models: { kind: 'none' },
+                ...capabilities,
+              },
+            })),
+        ],
   }),
 }));
 
@@ -170,12 +213,38 @@ vi.mock('@core/primitives/logging/browser/logger', () => ({
   log: { warn: vi.fn() },
 }));
 
-vi.mock('@core/features/conversations/api/browser/use-effective-provider', () => ({
-  useEffectiveProvider: () => ({
-    providerId: mocks.providerId,
-    setProviderOverride: mocks.setProviderOverride,
-    createDisabled: false,
-  }),
+vi.mock(
+  '@core/features/conversations/api/browser/use-effective-provider',
+  async (importOriginal) => {
+    const real = await importOriginal<typeof EffectiveProviderModule>();
+    return {
+      useEffectiveProvider: (...args: Parameters<typeof real.useEffectiveProvider>) =>
+        providerHost.real
+          ? real.useEffectiveProvider(...args)
+          : {
+              providerId: mocks.agentsLoaded ? mocks.providerId : null,
+              setProviderOverride: (providerId: string | null) => {
+                mocks.setProviderOverride(providerId);
+                if (providerId) mocks.providerId = providerId;
+              },
+              createDisabled: false,
+            },
+    };
+  }
+);
+
+// The real provider choice, for one host's installed agents: the default agent
+// when it is installed there, otherwise the first agent that is.
+const providerHost = vi.hoisted(() => ({
+  real: false,
+  defaultAgent: 'claude',
+  statuses: {} as Record<string, Array<{ id: string; status: string }> | undefined>,
+}));
+vi.mock('@core/features/agents/api/browser/use-agent-installation-statuses', () => ({
+  useAgentInstallationStatuses: (host: { type: string; id: string }) => {
+    const data = providerHost.statuses[host.type === 'remote' ? host.id : 'local'];
+    return { data, isLoading: data === undefined };
+  },
 }));
 
 // The project settings store as useBranchName reads it: durable data once loaded,
@@ -200,8 +269,10 @@ vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
   useAppSettingsKey: (key: string) => ({
     value:
       key === 'project'
-        ? { branchPrefix: 'app', appendRandomBranchSuffix: true, pushOnCreate: false }
-        : mocks.preferredConversationType,
+        ? { branchPrefix: 'app', appendRandomBranchSuffix: true, pushOnCreate: mocks.pushOnCreate }
+        : key === 'defaultAgent'
+          ? providerHost.defaultAgent
+          : mocks.preferredConversationType,
     isLoading: false,
     isSaving: false,
     updateAsync: async () => {},
@@ -209,26 +280,41 @@ vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
 }));
 
 vi.mock('@core/features/tasks/api/browser/create-task-modal/use-project-git-context', () => ({
-  useProjectGitContext: () => ({
-    defaultBranch: { type: 'local', branch: 'main' },
-    hasRepository: true,
+  useProjectGitContext: (projectId: string) => ({
+    defaultBranch:
+      projectId === 'project-2'
+        ? mocks.otherProject.defaultBranch
+        : { type: 'local', branch: 'main' },
+    hasRepository:
+      projectId === 'project-2' ? mocks.otherProject.hasRepository : mocks.hasRepository,
     isUnborn: false,
-    currentBranch: 'main',
+    currentBranch: projectId === 'project-2' ? mocks.otherProject.currentBranch : 'main',
     repositoryWorkspaceId: 'workspace-1',
+    loading: projectId === 'project-2' && mocks.otherProject.loading,
   }),
 }));
 
 vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
-  getGitRepositoryStore: () => ({
-    baseRemote: { name: 'origin', url: 'https://github.com/acme/repo.git' },
-    pushRemote: { name: 'origin', url: 'https://github.com/acme/repo.git' },
-    remotesObservation: { kind: 'fresh' },
-    localBranches: [],
-  }),
+  getGitRepositoryStore: () => {
+    const origin = { name: 'origin', url: 'https://github.com/acme/repo.git' };
+    const remote = mocks.remotesKnown && mocks.hasRemote ? origin : null;
+    return {
+      baseRemote: remote,
+      pushRemote: remote,
+      remotesObservation: { kind: mocks.remotesKnown ? 'fresh' : 'unavailable' },
+      localBranches: [],
+    };
+  },
 }));
 
 vi.mock('@core/features/tasks/api/browser/create-task-modal/use-project-workspace-options', () => ({
-  useProjectWorkspaceOptions: () => ({ data: [], isLoading: false }),
+  useProjectWorkspaceOptions: () => ({
+    data: [
+      { key: 'root', workspaceId: 'workspace-1', kind: 'repository', branchName: 'main' },
+      { key: 'ws-2', workspaceId: 'ws-2', kind: 'worktree', branchName: 'feature' },
+    ],
+    isLoading: false,
+  }),
 }));
 
 const automation: Automation = {
@@ -263,8 +349,11 @@ const automation: Automation = {
 };
 
 let latest: ReturnType<typeof useAutomationSettingsAutoSave> | undefined;
+let opened: { automation: Automation; editable: boolean } = { automation, editable: true };
+let renders = 0;
 function AutomationEditProbe() {
-  latest = useAutomationSettingsAutoSave(automation);
+  renders += 1;
+  latest = useAutomationSettingsAutoSave(opened.automation, opened.editable);
   return null;
 }
 
@@ -302,7 +391,22 @@ describe('automation auto-save with the real branch name hook', () => {
     mocks.providerId = 'claude';
     mocks.preferredConversationType = 'pty';
     mocks.preferencesReady = true;
+    mocks.agentsLoaded = true;
+    mocks.pushOnCreate = false;
+    mocks.hasRepository = true;
+    mocks.remotesKnown = true;
+    mocks.hasRemote = true;
+    mocks.otherProject = {
+      hasRepository: true,
+      defaultBranch: { type: 'local', branch: 'main' },
+      currentBranch: 'main',
+      loading: false,
+    };
+    opened = { automation, editable: true };
     mocks.updateAutomation.mockClear();
+    providerHost.real = false;
+    providerHost.statuses = {};
+    mocks.getProjectSshConnectionId.mockReset();
     settingsStore.durableDomains = null;
     settingsStore.pageData = { loading: true, error: undefined };
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -363,4 +467,706 @@ describe('automation auto-save with the real branch name hook', () => {
       );
     }
   );
+  describe('while the agents and the project load', () => {
+    const rerender = () => act(async () => root.render(React.createElement(AutomationEditProbe)));
+    const workspace = () => latest!.formState.workspaceConfig;
+    const savedGit = () =>
+      (
+        mocks.updateAutomation.mock.calls as unknown as Array<
+          [{ patch: { taskConfig: StoredAutomationTaskConfig } }]
+        >
+      ).map(([call]) => call.patch.taskConfig.workspaceConfig.git);
+
+    // A create-branch automation saved before the push choice was stored.
+    const withoutPushChoice: Automation = {
+      ...automation,
+      taskConfig: {
+        ...automation.taskConfig!,
+        workspaceConfig: {
+          version: '2',
+          git: {
+            kind: 'create-branch',
+            branchName: 'proj/nightly-stored',
+            fromBranch: { type: 'local', branch: 'main' },
+          },
+          workspace: { kind: 'new-worktree' },
+        },
+      },
+    };
+    const pushing: Automation = {
+      ...automation,
+      taskConfig: {
+        ...automation.taskConfig!,
+        workspaceConfig: {
+          version: '2',
+          git: {
+            kind: 'create-branch',
+            branchName: 'proj/nightly-stored',
+            fromBranch: { type: 'local', branch: 'main' },
+            pushBranch: true,
+          },
+          workspace: { kind: 'new-worktree' },
+        },
+      },
+    };
+
+    /** Opens the automation before anything has loaded and the view can be edited. */
+    async function openLoading(stored: Automation) {
+      succeeded();
+      mocks.agentsLoaded = false;
+      mocks.remotesKnown = false;
+      opened = { automation: stored, editable: false };
+      await rerender();
+    }
+
+    it('does not save the push choice the project no longer allows on open', async () => {
+      // No push remote, and no push choice stored with the automation.
+      mocks.pushOnCreate = true;
+      mocks.hasRemote = false;
+      await openLoading(withoutPushChoice);
+      expect(workspace().branchSelection.pushBranch).toBe(true);
+
+      mocks.agentsLoaded = true;
+      mocks.remotesKnown = true;
+      await rerender();
+      opened.editable = true;
+      await rerender();
+
+      expect(workspace().branchSelection.pushBranch).toBe(false);
+      expect(latest?.formState.canSave).toBe(true);
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+
+    it('does not rewrite a new-worktree automation when the project is not a repository on open', async () => {
+      // The path inspection settles before the view can be edited.
+      await openLoading(automation);
+      mocks.agentsLoaded = true;
+      mocks.remotesKnown = true;
+      mocks.hasRepository = false;
+      await rerender();
+      opened.editable = true;
+      await rerender();
+
+      expect(workspace().resolvedConfig.git).toEqual({ kind: 'none' });
+      expect(latest?.formState.canSave).toBe(true);
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+
+    it('does not save the provider the agents resolve to on open', async () => {
+      await openLoading(automation);
+      expect(latest?.formState.provider).toBeNull();
+      mocks.remotesKnown = true;
+      mocks.agentsLoaded = true;
+      await rerender();
+      opened.editable = true;
+      await rerender();
+
+      expect(latest?.formState.provider).toBe('claude');
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+
+    const hydration: Record<string, () => void> = {
+      agents: () => (mocks.agentsLoaded = true),
+      remotes: () => (mocks.remotesKnown = true),
+      'not a repository': () => (mocks.hasRepository = false),
+      editable: () => (opened.editable = true),
+    };
+    const orders = (names: string[]): string[][] =>
+      names.length <= 1
+        ? [names]
+        : names.flatMap((name) =>
+            orders(names.filter((other) => other !== name)).map((rest) => [name, ...rest])
+          );
+
+    it.each(orders(Object.keys(hydration)).map((order) => [order.join(', '), order]))(
+      'saves nothing when opened, viewed and closed as %s settle',
+      async (_, order) => {
+        mocks.pushOnCreate = true;
+        mocks.hasRemote = false;
+        await openLoading(withoutPushChoice);
+        for (const step of order) {
+          hydration[step]!();
+          await rerender();
+        }
+        await rerender();
+        act(() => root.unmount());
+        root = createRoot(document.getElementById('root') as HTMLDivElement);
+
+        expect(mocks.updateAutomation).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ['load', true],
+      ['are still loading', false],
+    ])(
+      'saves an edit made while the agents and remotes load, once, when the remotes %s',
+      async (_, remotesLoad) => {
+        await openLoading(automation);
+        opened.editable = true;
+        await rerender();
+        await act(async () =>
+          workspace().branchSelection.setSelectedBranch({ type: 'local', branch: 'develop' })
+        );
+        mocks.agentsLoaded = true;
+        await rerender();
+        mocks.remotesKnown = remotesLoad;
+        await rerender();
+        await rerender();
+
+        expect(savedGit()).toEqual([
+          expect.objectContaining({ fromBranch: { type: 'local', branch: 'develop' } }),
+        ]);
+      }
+    );
+
+    it('saves an edit made while the form is invalid once it becomes valid', async () => {
+      mocks.hasRemote = false;
+      await openLoading(pushing);
+      mocks.agentsLoaded = true;
+      mocks.remotesKnown = true;
+      opened.editable = true;
+      await rerender();
+      expect(latest?.formState.canSave).toBe(false);
+
+      await act(async () =>
+        workspace().branchSelection.setSelectedBranch({ type: 'local', branch: 'develop' })
+      );
+      await rerender();
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      mocks.hasRemote = true;
+      await rerender();
+      await rerender();
+
+      expect(savedGit()).toEqual([
+        expect.objectContaining({
+          fromBranch: { type: 'local', branch: 'develop' },
+          pushBranch: true,
+        }),
+      ]);
+    });
+
+    it('shows a value the project changed and saves it only with the next edit', async () => {
+      mocks.pushOnCreate = true;
+      mocks.hasRemote = false;
+      await openLoading(withoutPushChoice);
+      mocks.agentsLoaded = true;
+      mocks.remotesKnown = true;
+      opened.editable = true;
+      await rerender();
+      await rerender();
+      expect(workspace().branchSelection.pushBranch).toBe(false);
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      await act(async () =>
+        workspace().branchSelection.setSelectedBranch({ type: 'local', branch: 'develop' })
+      );
+      await rerender();
+
+      expect(savedGit()).toEqual([
+        expect.objectContaining({
+          fromBranch: { type: 'local', branch: 'develop' },
+          pushBranch: false,
+        }),
+      ]);
+    });
+
+    it('retries a prompt whose save failed on the next blur', async () => {
+      await open([succeeded]);
+      mocks.updateAutomation.mockRejectedValueOnce(new Error('Wire transport disconnected'));
+      await act(async () => latest?.formState.initialConversation.setPrompt('Run the checks'));
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(1);
+
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+      expect(mocks.updateAutomation).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          patch: expect.objectContaining({
+            conversationConfig: expect.objectContaining({ prompt: 'Run the checks' }),
+          }),
+        })
+      );
+
+      // Once it is saved, leaving the prompt again writes nothing.
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries an edit whose save failed when the prompt is left', async () => {
+      await open([succeeded]);
+      mocks.updateAutomation.mockRejectedValueOnce(new Error('Wire transport disconnected'));
+      await act(async () => latest?.formState.initialConversation.setAutoApprove(true));
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(1);
+
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+      expect(mocks.updateAutomation).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          patch: expect.objectContaining({
+            conversationConfig: expect.objectContaining({ autoApprove: true }),
+          }),
+        })
+      );
+    });
+
+    it('saves the prompt on blur only when it changed', async () => {
+      await open([succeeded]);
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      await act(async () => latest?.formState.initialConversation.setPrompt('Run the checks'));
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(1);
+      expect(mocks.updateAutomation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          patch: expect.objectContaining({
+            conversationConfig: expect.objectContaining({ prompt: 'Run the checks' }),
+          }),
+        })
+      );
+    });
+
+    it('does not save an unchanged prompt again before the stored automation refreshes', async () => {
+      await open([succeeded]);
+      await act(async () => latest?.formState.initialConversation.setPrompt('Run the checks'));
+      await act(async () => latest?.handlePromptBlur());
+      await act(async () => latest?.formState.initialConversation.setAutoApprove(true));
+      // Focus leaves the composer again while `automation` still holds the old prompt.
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+    });
+
+    it('saves nothing for an edit that is undone before the form can be saved', async () => {
+      await openLoading(automation);
+      opened.editable = true;
+      await rerender();
+      const select = (branch: string) =>
+        act(async () => workspace().branchSelection.setSelectedBranch({ type: 'local', branch }));
+      await select('develop');
+      await select('main');
+      mocks.agentsLoaded = true;
+      mocks.remotesKnown = true;
+      await rerender();
+      await rerender();
+
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+  });
+  describe('what an edit sets off', () => {
+    const rerender = () => act(async () => root.render(React.createElement(AutomationEditProbe)));
+    const form = () => latest!.formState;
+    const saved = () =>
+      (
+        mocks.updateAutomation.mock.calls as unknown as Array<
+          [
+            {
+              patch: {
+                projectId: string;
+                taskConfig: StoredAutomationTaskConfig;
+                conversationConfig: ConversationConfig;
+              };
+            },
+          ]
+        >
+      ).map(([call]) => call.patch);
+    /** The automation stored by the last save is the one the form shows. */
+    function expectStoredMatchesForm(saves: number) {
+      expect(saved()).toHaveLength(saves);
+      const last = saved().at(-1)!;
+      expect(last.projectId).toBe(form().effectiveProjectId);
+      expect(last.conversationConfig).toEqual(form().buildConversationConfig());
+      expect(last.taskConfig).toEqual(form().buildTaskConfig(form().effectiveProjectId!));
+    }
+    const withConversation = (conversationConfig: ConversationConfig): Automation => ({
+      ...automation,
+      conversationConfig,
+    });
+    const inRepository: Automation = {
+      ...automation,
+      taskConfig: {
+        ...automation.taskConfig!,
+        workspaceConfig: {
+          version: '2',
+          git: { kind: 'none' },
+          workspace: { kind: 'repository-instance', workspaceId: 'workspace-1' },
+        },
+      },
+    };
+    async function openWith(stored: Automation) {
+      succeeded();
+      opened = { automation: stored, editable: true };
+      await rerender();
+      await rerender();
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    }
+
+    it('saves the chat UI a provider needs with the switch to it', async () => {
+      await openWith(automation);
+      await act(async () => form().initialConversation.setProvider('kimi'));
+
+      expect(form().initialConversation.useChatUi).toBe(true);
+      expect(saved().map((patch) => patch.conversationConfig)).toEqual([
+        expect.objectContaining({ provider: 'kimi', type: 'acp' }),
+      ]);
+      expectStoredMatchesForm(1);
+    });
+
+    it('saves nothing when the terminal is chosen for a provider that needs the chat UI', async () => {
+      mocks.providerId = 'kimi';
+      await openWith(
+        withConversation({
+          prompt: 'Run the nightly checks',
+          provider: 'kimi',
+          autoApprove: false,
+          type: 'acp',
+          options: {},
+        })
+      );
+      await act(async () => form().initialConversation.setUseChatUi(false));
+      await rerender();
+
+      expect(form().initialConversation.useChatUi).toBe(true);
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+
+    it('saves the model a provider switch clears', async () => {
+      await openWith(
+        withConversation({
+          prompt: 'Run the nightly checks',
+          provider: 'claude',
+          autoApprove: false,
+          type: 'pty',
+          model: 'opus',
+        })
+      );
+      expect(form().model).toBe('opus');
+      await act(async () => form().initialConversation.setProvider('codex'));
+
+      expect(form().model).toBeNull();
+      expect(saved()[0]!.conversationConfig).not.toHaveProperty('model');
+      expectStoredMatchesForm(1);
+    });
+
+    it("saves the new provider's options once its settings load", async () => {
+      mocks.preferences = {
+        version: '1',
+        entries: {
+          [JSON.stringify([formatHostRef(LOCAL_HOST_REF), 'codex'])]: {
+            ...emptyProviderSettings,
+            acp: { ...emptyProviderSettings.acp, options: { model: 'astra' } },
+          },
+        },
+      };
+      await openWith(
+        withConversation({
+          prompt: 'Run the nightly checks',
+          provider: 'claude',
+          autoApprove: false,
+          type: 'acp',
+          options: { model: 'sonnet' },
+        })
+      );
+      mocks.preferencesReady = false;
+      await act(async () => form().initialConversation.setProvider('codex'));
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+      mocks.preferencesReady = true;
+      await rerender();
+
+      expect(form().initialConversation.options).toEqual({ model: 'astra' });
+      expect(saved()[0]!.conversationConfig).toMatchObject({
+        provider: 'codex',
+        options: { model: 'astra' },
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    it('saves what the chat UI changes about auto-approve and options', async () => {
+      await openWith(
+        withConversation({
+          prompt: 'Run the nightly checks',
+          provider: 'claude',
+          autoApprove: true,
+          type: 'pty',
+        })
+      );
+      await act(async () => form().initialConversation.setUseChatUi(true));
+
+      expect(form().initialConversation.autoApprove).toBe(false);
+      expect(saved()[0]!.conversationConfig).toMatchObject({ type: 'acp', autoApprove: false });
+      expectStoredMatchesForm(1);
+    });
+
+    it('saves the branch the checkout mode falls back to', async () => {
+      await openWith(automation);
+      await act(async () =>
+        form().workspaceConfig.branchSelection.setCreateBranchAndWorktree(false)
+      );
+
+      expect(saved()[0]!.taskConfig.workspaceConfig.git).toEqual({
+        kind: 'use-branch',
+        branchName: 'main',
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    it('saves the workspace a preset resolves to', async () => {
+      await openWith(automation);
+      await act(async () => form().workspaceConfig.setPresetId('repo-root'));
+
+      expect(saved()[0]!.taskConfig.workspaceConfig).toMatchObject({
+        git: { kind: 'none' },
+        workspace: { kind: 'repository-instance' },
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    it('saves a switch to a folder that is not a repository once, as the form settles', async () => {
+      await openWith(automation);
+      // Not visited yet: no default branch, and the path inspection is still running.
+      mocks.otherProject = {
+        hasRepository: true,
+        defaultBranch: undefined,
+        currentBranch: null,
+        loading: true,
+      };
+      await act(async () => form().setProjectId('project-2'));
+      expect(form().canSave).toBe(false);
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      mocks.otherProject = {
+        hasRepository: false,
+        defaultBranch: undefined,
+        currentBranch: null,
+        loading: false,
+      };
+      await rerender();
+      await rerender();
+
+      expect(saved()[0]!.taskConfig.workspaceConfig).toMatchObject({
+        git: { kind: 'none' },
+        workspace: { kind: 'repository-instance' },
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    const checkingOut: Automation = {
+      ...automation,
+      taskConfig: {
+        ...automation.taskConfig!,
+        workspaceConfig: {
+          version: '2',
+          git: { kind: 'use-branch', branchName: 'main' },
+          workspace: { kind: 'new-worktree' },
+        },
+      },
+    };
+
+    it("saves the branch checked out in a project it switches to once that project's HEAD is read", async () => {
+      await openWith(checkingOut);
+      // The branch list is known; the HEAD read is still running.
+      mocks.otherProject = {
+        hasRepository: true,
+        defaultBranch: { type: 'local', branch: 'main' },
+        currentBranch: null,
+        loading: true,
+      };
+      await act(async () => form().setProjectId('project-2'));
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      mocks.otherProject = { ...mocks.otherProject, currentBranch: 'develop', loading: false };
+      await rerender();
+      await rerender();
+
+      expect(form().workspaceConfig.resolvedConfig.git).toEqual({
+        kind: 'use-branch',
+        branchName: 'develop',
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    it("saves a project switch once the project's git context has failed to load", async () => {
+      await openWith(checkingOut);
+      // A failed or disabled HEAD read leaves no current branch and is not loading.
+      mocks.otherProject = {
+        hasRepository: true,
+        defaultBranch: { type: 'local', branch: 'main' },
+        currentBranch: null,
+        loading: false,
+      };
+      await act(async () => form().setProjectId('project-2'));
+
+      expect(saved()[0]!.taskConfig.workspaceConfig.git).toEqual({
+        kind: 'use-branch',
+        branchName: 'main',
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    it("saves the agent installed on a switched project's host once that host's agents are known", async () => {
+      providerHost.real = true;
+      const installed = (ids: string[]) =>
+        ['claude', 'kimi', 'codex'].map((id) => ({
+          id,
+          status: ids.includes(id) ? 'available' : 'missing',
+        }));
+      providerHost.statuses = { local: installed(['claude', 'kimi', 'codex']) };
+      mocks.getProjectSshConnectionId.mockImplementation((projectId: string) =>
+        projectId === 'project-2' ? 'remote-1' : undefined
+      );
+      await openWith(automation);
+      expect(form().provider).toBe('claude');
+
+      await act(async () => form().setProjectId('project-2'));
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      // The default agent is not installed on the other host.
+      providerHost.statuses = { ...providerHost.statuses, 'remote-1': installed(['codex']) };
+      await rerender();
+      await rerender();
+
+      expect(form().provider).toBe('codex');
+      expectStoredMatchesForm(1);
+    });
+
+    it('keeps the form as it saved it when the stored automation refreshes', async () => {
+      await openWith(inRepository);
+      await act(async () => form().setProjectId('project-2'));
+      expectStoredMatchesForm(1);
+      const shown = JSON.stringify(form().workspaceConfig.resolvedConfig);
+
+      // The automations query refetches and hands the view the saved automation.
+      const [patch] = saved();
+      opened = {
+        ...opened,
+        automation: { ...opened.automation, ...patch, revision: opened.automation.revision + 1 },
+      };
+      await rerender();
+      await rerender();
+
+      expect(JSON.stringify(form().workspaceConfig.resolvedConfig)).toBe(shown);
+      expectStoredMatchesForm(1);
+    });
+
+    it('saves an edit in the render it lands in, so closing right after keeps it', async () => {
+      await openWith(automation);
+      const before = renders;
+      await act(async () => form().initialConversation.setAutoApprove(true));
+      // The edit's own render saved it; no further render is needed.
+      expect(renders - before).toBe(1);
+      expect(saved()[0]!.conversationConfig).toMatchObject({ autoApprove: true });
+
+      act(() => root.unmount());
+      root = createRoot(document.getElementById('root') as HTMLDivElement);
+      expect(saved()).toHaveLength(1);
+    });
+
+    it('drops an edit made while the form cannot be saved when the sheet closes', async () => {
+      mocks.hasRemote = false;
+      await openWith({
+        ...automation,
+        taskConfig: {
+          ...automation.taskConfig!,
+          workspaceConfig: {
+            version: '2',
+            git: {
+              kind: 'create-branch',
+              branchName: 'proj/nightly-stored',
+              fromBranch: { type: 'local', branch: 'main' },
+              pushBranch: true,
+            },
+            workspace: { kind: 'new-worktree' },
+          },
+        },
+      });
+      expect(form().canSave).toBe(false);
+      await act(async () =>
+        form().workspaceConfig.branchSelection.setSelectedBranch({
+          type: 'local',
+          branch: 'develop',
+        })
+      );
+      act(() => root.unmount());
+      root = createRoot(document.getElementById('root') as HTMLDivElement);
+
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+
+    it('does not save an environment change that lands after an edit was saved', async () => {
+      await openWith(automation);
+      await act(async () => form().workspaceConfig.branchSelection.setPushBranch(true));
+      expectStoredMatchesForm(1);
+
+      mocks.hasRemote = false;
+      await rerender();
+      mocks.hasRepository = false;
+      await rerender();
+
+      expect(saved()).toHaveLength(1);
+    });
+
+    // Every setter the settings controls call: each edit is saved once, as the form shows it.
+    const setters: Array<[string, Automation, (state: AutomationFormState) => void]> = [
+      ['setProjectId', automation, (state) => state.setProjectId('project-2')],
+      ['setProvider', automation, (state) => state.initialConversation.setProvider('codex')],
+      ['setModel', automation, (state) => state.initialConversation.setModel('opus')],
+      ['setAutoApprove', automation, (state) => state.initialConversation.setAutoApprove(true)],
+      ['setUseChatUi', automation, (state) => state.initialConversation.setUseChatUi(true)],
+      ['setOption', automation, (state) => state.initialConversation.setOption('effort', 'high')],
+      ['setMode', inRepository, (state) => state.workspaceConfig.setMode('new-worktree')],
+      ['setPresetId', automation, (state) => state.workspaceConfig.setPresetId('repo-root')],
+      [
+        'setSelectedWorkspaceId',
+        inRepository,
+        (state) => state.workspaceConfig.setSelectedWorkspaceId('ws-2'),
+      ],
+      [
+        'setSelectedBranch',
+        automation,
+        (state) =>
+          state.workspaceConfig.branchSelection.setSelectedBranch({
+            type: 'local',
+            branch: 'develop',
+          }),
+      ],
+      [
+        'setPushBranch',
+        automation,
+        (state) => state.workspaceConfig.branchSelection.setPushBranch(true),
+      ],
+      [
+        'setCreateBranchAndWorktree',
+        automation,
+        (state) => state.workspaceConfig.branchSelection.setCreateBranchAndWorktree(false),
+      ],
+    ];
+    it.each(setters)(
+      'saves an edit made with %s once, as the form shows it',
+      async (_, stored, set) => {
+        await openWith(stored);
+        const before = JSON.stringify([
+          form().buildConversationConfig(),
+          form().buildTaskConfig(form().effectiveProjectId!),
+          form().effectiveProjectId,
+          form().workspaceConfig.resolvedConfig,
+          form().initialConversation.options,
+        ]);
+        await act(async () => set(form()));
+        await rerender();
+
+        expect(
+          JSON.stringify([
+            form().buildConversationConfig(),
+            form().buildTaskConfig(form().effectiveProjectId!),
+            form().effectiveProjectId,
+            form().workspaceConfig.resolvedConfig,
+            form().initialConversation.options,
+          ])
+        ).not.toBe(before);
+        expectStoredMatchesForm(1);
+      }
+    );
+  });
 });
