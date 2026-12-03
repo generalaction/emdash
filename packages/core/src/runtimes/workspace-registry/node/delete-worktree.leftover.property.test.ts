@@ -12,7 +12,12 @@ import { createRegistryGitContext } from './git-context';
 // repositories, submodule pointers, links out of it) and wherever it sits (inside or around
 // the repository, inside or around a worktree git lists), nothing outside it changes, and it
 // is removed only when it holds no other repository and overlaps no repository or listed
-// worktree. Run count and seed come from tooling/vitest/setup-fast-check.mjs.
+// worktree. The seed, and the run count when FC_NUM_RUNS is set, come from
+// tooling/vitest/setup-fast-check.mjs.
+
+// Each case runs several git processes (~40 ms): without FC_NUM_RUNS this property runs 35
+// cases (about 1.3 s) instead of the global 100; a set FC_NUM_RUNS still applies.
+const DEFAULT_RUNS = process.env.FC_NUM_RUNS ? {} : { numRuns: 35 };
 
 type Placement =
   | 'alone'
@@ -171,7 +176,8 @@ describe('deleting a leftover worktree directory', () => {
         await fs.rm(space, { recursive: true, force: true });
         await fs.rm(path.join(repo, `sub-${run}`), { recursive: true, force: true });
         git(repo, 'worktree', 'prune');
-      })
+      }),
+      DEFAULT_RUNS
     );
   }, 600_000);
 });

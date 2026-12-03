@@ -248,6 +248,31 @@ describe('leftover refusals', () => {
     );
   });
 
+  it('skips another registered repository that is no longer a Git repository', async () => {
+    const leftover = await makeLeftover(repo, path.join(root, 'wt'));
+    // A registered repository directory whose .git was removed.
+    const gone = path.join(root, 'was-a-repo');
+    await fs.mkdir(gone, { recursive: true });
+    await fs.writeFile(path.join(gone, 'README.md'), 'left\n');
+    expect(await refusal(leftover, { otherRepositoryPaths: [gone] })).toBeNull();
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'names another registered repository whose worktrees cannot be listed',
+    async () => {
+      const leftover = await makeLeftover(repo, path.join(root, 'wt'));
+      const other = await makeRepo(path.join(root, 'other'));
+      await fs.chmod(path.join(other, '.git'), 0o000);
+      try {
+        expect(await refusal(leftover, { otherRepositoryPaths: [other] })).toMatch(
+          new RegExp(`^it could not be checked \\(listing the worktrees of ${other} failed: `)
+        );
+      } finally {
+        await fs.chmod(path.join(other, '.git'), 0o755);
+      }
+    }
+  );
+
   it('another registered workspace it contains or sits inside', async () => {
     const leftover = await makeLeftover(repo, path.join(root, 'wt'));
     const registered = path.join(leftover, 'project');

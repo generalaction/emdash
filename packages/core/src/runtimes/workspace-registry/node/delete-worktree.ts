@@ -229,9 +229,19 @@ async function listedWorktrees(
   }
   const listed: string[] = [];
   for (const repo of repositories) {
-    const { stdout } = await execution.git
-      .exec(repo)
-      .exec(['worktree', 'list', '--porcelain', '-z']);
+    let stdout: string;
+    try {
+      // Only this directory: a registered path whose .git is gone never borrows a parent's.
+      const env = { GIT_CEILING_DIRECTORIES: path.dirname(repo) };
+      ({ stdout } = await execution.git
+        .exec(repo)
+        .exec(['worktree', 'list', '--porcelain', '-z'], { env }));
+    } catch (error) {
+      // A readable directory with no .git is not a repository any more: no worktrees.
+      if (repo !== repository && (await isReadableWithoutGit(repo))) continue;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`listing the worktrees of ${repo} failed: ${reason}`);
+    }
     for (const line of stdout.split('\0')) {
       if (!line.startsWith('worktree ')) continue;
       const listedPath = line.slice('worktree '.length);
@@ -239,6 +249,18 @@ async function listedWorktrees(
     }
   }
   return listed;
+}
+
+async function isReadableWithoutGit(directory: string): Promise<boolean> {
+  try {
+    await fs.readdir(directory);
+  } catch {
+    return false;
+  }
+  return fs.lstat(path.join(directory, '.git')).then(
+    () => false,
+    (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
+  );
 }
 
 /**
