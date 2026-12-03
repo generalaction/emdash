@@ -28,10 +28,13 @@ not mix cross-session routing with per-session state projection.
   returns a `SessionRecord` for the handle to adopt. Provisional loading registration and replay
   setup share one cleanup path so failures cannot leave routing residue.
 - `SessionRouter` owns ACP `sessionId` routing and one scoped provisional load route per process
-  generation. The materializer serializes `loadSession` handshakes for each generation, so a
-  provider that reports a rebound session ID still resolves unambiguously. Unknown or stale updates
-  outside that scope are dropped rather than retained across activations; generation invalidation
-  drops provisional and registered routes. Its maps stay private; identifier-only queries support
+  generation. The materializer serializes `loadSession` handshakes for each generation. A load
+  routes only its requested id (ACP replays on it); an unknown id is never adopted by a loading
+  conversation, and an update never changes a conversation's session id (#3602). While any
+  `newSession` on a process is unanswered, updates on unknown ids are held (bounded); each answer
+  claims the ones on its id, right after the response, and the rest are dropped once none is
+  pending. `newSession` takes no lock. Other unknown or stale updates are dropped rather than
+  retained across activations; generation invalidation drops provisional and registered routes. Its maps stay private; identifier-only queries support
   lifecycle leak assertions.
   `SessionsListProjector` composes live handle summaries with lightweight suspended-intent rows.
 - `SessionCell` owns one live activation: the state machine, transcript reducer, permission broker,
@@ -259,9 +262,9 @@ Claude's agent ids are durable (the same id comes back on replay and on a SendMe
 so teardown retires a conversation's child ids with the conversation that owned them: until that
 conversation announces the id again (on any process owner, which reclaims it), traffic on it is
 dropped and no other conversation may adopt it as a root or bind it as a child. At most 1024
-retired ids are kept; beyond that the oldest is forgotten and becomes an unknown id again. Only
-session updates may adopt an unknown id for a conversation being loaded; permission and terminal
-requests never do.
+retired ids are kept; beyond that the oldest is forgotten and becomes an unknown id again. No
+entry point adopts an unknown id as a root; only a registration, a load's requested id or a
+claimed `newSession` id becomes one, each through the same child-id refusal.
 
 **Runs.** Claude Code starts every run of a child with a `session_message` from the parent whose
 `messageId` is the call behind the run: the Agent call for a launch, the call that resumed it

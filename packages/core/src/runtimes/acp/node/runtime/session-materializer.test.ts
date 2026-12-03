@@ -346,6 +346,13 @@ function materializerHarness(
         if (index >= 0) loading.splice(index, 1);
       };
     },
+    beginNew: (processOwner) => ({
+      claim: (sessionId, conversationId) => {
+        routes.push({ processOwner, sessionId, conversationId });
+        return !refusedSessionIds.has(sessionId);
+      },
+      end: () => {},
+    }),
   };
   const materializer = new SessionMaterializer(
     {
