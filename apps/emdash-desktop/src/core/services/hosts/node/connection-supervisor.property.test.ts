@@ -40,12 +40,16 @@ import { createFaultPeer, createSupervisorDriver } from './testing/connection-su
  */
 
 /**
- * Room for the documented wide search (`FC_NUM_RUNS=2000`) on one slow core: law 1 takes about
- * 16 s there. fast-check stops itself (and fails) before Vitest's timeout, so a slow run never
- * leaves an `fc.assert` loop running into the next test.
+ * Timeouts scale with the configured run count (agents/workflows/testing.md): 30 ms per run, at
+ * least 15 s (15 s at the default 100 runs, 60 s at FC_NUM_RUNS=2000; law 1 needs about 6 s for
+ * 2,000 runs on one core). fast-check stops itself, as a failure, at 80% of that, so a slow or
+ * hanging run fails well before Vitest's timeout and never runs into the next test.
  */
-const TEST_TIMEOUT_MS = 180_000;
-const ASSERT_PARAMS = { interruptAfterTimeLimit: 150_000, markInterruptAsFailure: true };
+const TEST_TIMEOUT_MS = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const ASSERT_PARAMS = {
+  interruptAfterTimeLimit: Math.floor(TEST_TIMEOUT_MS * 0.8),
+  markInterruptAsFailure: true,
+};
 
 /**
  * Fake timers for one property run, restored when the run ends. A hook registered for the current
