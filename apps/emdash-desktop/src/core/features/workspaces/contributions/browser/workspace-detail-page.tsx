@@ -41,6 +41,7 @@ import { aggregateWorkspaceStatus } from '../../api/browser/workspace-runtime-st
 import { GitStatsCell } from './git-stats-cell';
 import { WorkspaceRemovalAttentionPanel } from './removal-attention-panel';
 import { RepositoryHeader } from './repository-header';
+import { workspaceDeleteDescription } from './workspace-delete-description';
 import { PathIssueChip, RemovalPill } from './workspace-pills';
 import { workspaceRowLabel } from './workspace-row-label';
 import {
@@ -334,9 +335,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
       const { row } = item;
       const outcome = await openConfirm({
         title: `Delete ${item.name}?`,
-        description: row.hasActiveSessions
-          ? 'This removes the workspace and its linked tasks. Active sessions will be stopped.'
-          : 'This removes the workspace. Linked tasks are deleted with their owned worktrees.',
+        description: workspaceDeleteDescription(item),
         confirmLabel: 'Delete',
         variant: 'destructive',
         // Unchecked default (spec §7.1): removal keeps conversation records.
