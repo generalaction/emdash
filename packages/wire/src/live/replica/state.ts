@@ -164,6 +164,12 @@ export class ReplicaState<T> implements LiveSource {
     this.downstream.add(options);
     this.subscribers += 1;
     let subscribed = true;
+    // Already too large: a new subscriber is told too (after subscribe() returns).
+    if (this.tooLarge) {
+      queueMicrotask(() => {
+        if (subscribed && this.tooLarge) options.onError?.(this.tooLarge, { retrying: true });
+      });
+    }
     return () => {
       if (!subscribed) return;
       subscribed = false;
