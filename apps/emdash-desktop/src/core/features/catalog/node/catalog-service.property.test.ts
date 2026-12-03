@@ -7,8 +7,9 @@
  *    missing locations, success and error statuses), a search settles and issues at most
  *    MAX_REDIRECTS (5) requests.
  * 2. Install identity: for every set of search results (sources and skill paths that differ
- *    only in case, punctuation, nesting or a trailing `SKILL.md`), every listed skill gets a
- *    valid local skill name, and two different skills never get the same install name.
+ *    only in case, punctuation, nesting or a trailing `SKILL.md`), every distinct skill is
+ *    listed exactly once, every listed skill gets a valid local skill name, and two different
+ *    skills never get the same install name.
  *
  * Guards:
  * - 8b87a941ac fix(skills): harden SkillsService against redirect loops (#799).
@@ -20,7 +21,7 @@ import * as fs from 'node:fs';
 import type * as HttpsModule from 'node:https';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { isValidSkillName } from '@emdash/core/primitives/skills/api';
+import { isValidSkillName, normalizeSkillShPath } from '@emdash/core/primitives/skills/api';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -134,6 +135,12 @@ describe('CatalogService.searchSkillSh', () => {
           routes = () => ({ status: 200, body });
           requests = 0;
           const skills = await new CatalogService().searchSkillSh(`query ${queryCounter++}`);
+          // Every distinct generated skill is listed once, so the install-name checks below
+          // cover every result rather than an empty list.
+          const expected = new Set(
+            entries.map((e) => `skillssh:${e.source}/${normalizeSkillShPath(e.skillId)}`)
+          );
+          expect(skills.map((skill) => skill.id).sort()).toEqual([...expected].sort());
           const byInstall = new Map<string, string>();
           for (const skill of skills) {
             const installId = skill.installId!;

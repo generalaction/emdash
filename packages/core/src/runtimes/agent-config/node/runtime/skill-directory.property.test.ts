@@ -2,12 +2,16 @@
  * Property tests: skill operations act only on a direct child of the skills directory, and every
  * skill folder in it is listed and removable.
  *
+ * The skills directory is `~/.agentskills`, a plain folder or a link the user placed to a folder
+ * elsewhere (a dotfiles repository); its resolved location is the boundary. Both kinds are tested.
+ *
  * Safety law, for every string used as a skill name and every operation that takes one (install,
  * create, remove), against a real temporary home under `os.tmpdir()` holding other skills, a
  * folder link, a link to an empty folder, a SKILL.md that is a file link, an empty SKILL.md, and
- * canary files and directories beside, above and outside the skills directory:
- * - nothing outside `.agentskills/<name>` changes (a link there counts as the link itself);
- * - nothing outside the skills directory is read, except a direct child's own SKILL.md, which is
+ * canary files and directories beside, above and beyond the skills directory:
+ * - nothing but the skill's own folder `<skills directory>/<name>` changes (a link there counts
+ *   as the link itself);
+ * - nothing beyond the skills directory is read, except a direct child's own SKILL.md, which is
  *   read even through a link, whether the folder or the file is the link;
  * - install and create accept only a valid new name (`isValidSkillName`) whose folder is not a
  *   link; remove accepts any one-segment folder name (not empty, `.emdash`, no separator or NUL,
@@ -135,11 +139,23 @@ async function addFixedSkills(skills: string): Promise<void> {
   }
 }
 
-async function makeHome() {
+/**
+ * A home whose skills directory is either a plain folder (`home/.agentskills`) or, with
+ * `linkedRoot`, a link to `dotfiles/skills` beside the home, as when skills are kept in a
+ * dotfiles repository. `skillsRel` is the skills directory's real path relative to `root`.
+ */
+async function makeHome(linkedRoot = false) {
   const root = path.join(base, `r${counter++}`);
   const home = path.join(root, 'home');
-  const skills = path.join(home, '.agentskills');
+  const skillsRel = linkedRoot
+    ? path.join('dotfiles', 'skills')
+    : path.join('home', '.agentskills');
+  const skills = path.join(root, skillsRel);
   await mkdir(path.join(skills, '.emdash'), { recursive: true });
+  if (linkedRoot) {
+    await mkdir(home, { recursive: true });
+    await symlink(path.join('..', 'dotfiles', 'skills'), path.join(home, '.agentskills'));
+  }
   await mkdir(path.join(home, '.agentskills.bak'), { recursive: true });
   await mkdir(path.join(root, 'outside', 'linkdir'), { recursive: true });
   await writeFile(path.join(root, 'above.txt'), 'above');
@@ -162,6 +178,7 @@ async function makeHome() {
   return {
     root,
     home,
+    skillsRel,
     reads,
     manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()),
   };
@@ -232,8 +249,12 @@ function equalSnapshots(a: Map<string, string>, b: Map<string, string>): boolean
   return a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
 }
 
-function outsideSkill(entries: Map<string, string>, name: string): Map<string, string> {
-  const own = path.join('home', '.agentskills', name);
+function outsideSkill(
+  entries: Map<string, string>,
+  skillsRel: string,
+  name: string
+): Map<string, string> {
+  const own = path.join(skillsRel, name);
   return new Map([...entries].filter(([rel]) => rel !== own && !rel.startsWith(own + path.sep)));
 }
 
@@ -268,14 +289,19 @@ describe('skill operations by name', () => {
   it(
     'install, create and remove change only .agentskills/<name> and read nothing outside',
     async () => {
-      // One home for every run whose operation changed nothing; a fresh one after any change.
-      let home = await makeHome();
-      let baseline = await snapshot(home.root);
+      // Per kind of skills root, one home for every run whose operation changed nothing; a
+      // fresh one after any change.
+      const homes = [await makeHome(false), await makeHome(true)];
+      const baselines = [await snapshot(homes[0]!.root), await snapshot(homes[1]!.root)];
       await fc.assert(
         fc.asyncProperty(
           fc.constantFrom(...(Object.keys(operations) as Array<keyof typeof operations>)),
           skillName,
-          async (op, name) => {
+          fc.boolean(),
+          async (op, name, linkedRoot) => {
+            const kind = linkedRoot ? 1 : 0;
+            const home = homes[kind]!;
+            const baseline = baselines[kind]!;
             home.reads.length = 0;
             const result = await operations[op](home.manager, name);
             const after = await snapshot(home.root);
@@ -285,18 +311,20 @@ describe('skill operations by name', () => {
               expect(after).toEqual(baseline);
             } else {
               expect(result.success).toBe(true);
-              expect(outsideSkill(after, name)).toEqual(outsideSkill(baseline, name));
+              expect(outsideSkill(after, home.skillsRel, name)).toEqual(
+                outsideSkill(baseline, home.skillsRel, name)
+              );
             }
             if (!equalSnapshots(after, baseline)) {
               await rm(home.root, { recursive: true, force: true });
-              home = await makeHome();
-              baseline = await snapshot(home.root);
+              homes[kind] = await makeHome(linkedRoot);
+              baselines[kind] = await snapshot(homes[kind]!.root);
             }
           }
         ),
         interrupt
       );
-      await rm(home.root, { recursive: true, force: true });
+      for (const home of homes) await rm(home.root, { recursive: true, force: true });
     },
     timeout
   );
@@ -339,7 +367,7 @@ describe('skill operations by name', () => {
             !['existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD].includes(n.toLowerCase()) &&
             Buffer.byteLength(n) < 200
         );
-      const shared = await makeHome();
+      const shared = [await makeHome(false), await makeHome(true)];
       let runs = 0;
       await fc.assert(
         fc.asyncProperty(
@@ -347,10 +375,11 @@ describe('skill operations by name', () => {
             maxLength: 3,
             selector: (f) => f.name.toLowerCase(),
           }),
-          async (folders) => {
-            // One home for all runs: reset the skills directory to the fixture's skills.
-            const { root, manager } = shared;
-            const skills = path.join(root, 'home', '.agentskills');
+          fc.boolean(),
+          async (folders, linkedRoot) => {
+            // One home per kind of skills root for all runs: reset it to the fixture's skills.
+            const { root, manager, skillsRel } = shared[linkedRoot ? 1 : 0]!;
+            const skills = path.join(root, skillsRel);
             const fixed = new Set(['.emdash', 'existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD]);
             for (const entry of await readdir(skills)) {
               if (!fixed.has(entry)) {
@@ -400,7 +429,7 @@ describe('skill operations by name', () => {
             }
             const removed = (rel: string) =>
               names.some((name) => {
-                const own = path.join('home', '.agentskills', name);
+                const own = path.join(skillsRel, name);
                 return rel === own || rel.startsWith(own + path.sep);
               });
             const expected = new Map([...before].filter(([rel]) => !removed(rel)));
@@ -415,7 +444,7 @@ describe('skill operations by name', () => {
         ),
         interrupt
       );
-      await rm(shared.root, { recursive: true, force: true });
+      for (const home of shared) await rm(home.root, { recursive: true, force: true });
     },
     timeout
   );

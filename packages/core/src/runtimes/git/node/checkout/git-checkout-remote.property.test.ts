@@ -5,6 +5,9 @@
  * under `os.tmpdir()` (a work repository whose only remote is `origin`, a bare repository beside
  * it and one above it), the operation either rejects the value or the value is `origin`; the
  * repositories beside and above, and the work repository's config, are never changed.
+ * With no remote given, push uses the destination the repository's own Git configuration names
+ * for the branch (`branch.<name>.remote`), as Git does; that may be a URL, as `gh pr checkout`
+ * sets for a branch of another repository.
  */
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -122,4 +125,43 @@ describe('push and publish remotes', () => {
     },
     timeout
   );
+
+  it('with no remote given, push uses the destination configured for the branch', async () => {
+    const dir = path.join(base, 'configured-upstream');
+    const repo = path.join(dir, 'work');
+    const upstream = path.join(dir, 'upstream.git');
+    await mkdir(repo, { recursive: true });
+    await git('git', ['init', '--bare', '-b', 'main', upstream]);
+    const run = (...args: string[]) => git('git', args, { cwd: repo });
+    await run('init', '-b', 'feature');
+    await run('config', 'user.email', 'test@example.com');
+    await run('config', 'user.name', 'Test User');
+    await run('remote', 'add', 'origin', path.join(base, 'root', 'origin.git'));
+    // A URL upstream that `git remote` does not list, as `gh pr checkout` configures.
+    const url = `file://${upstream}`;
+    await run('config', 'branch.feature.remote', url);
+    await run('config', 'branch.feature.merge', 'refs/heads/feature');
+    await writeFile(path.join(repo, 'file.txt'), 'content\n');
+    await run('add', 'file.txt');
+    await run('commit', '-m', 'feature');
+    const gitDir = path.join(repo, '.git');
+    const featureCheckout = new GitCheckout({
+      identity: {
+        repositoryId: gitDir,
+        objectStoreId: path.join(gitDir, 'objects'),
+        checkoutId: JSON.stringify([repo, gitDir]),
+        checkoutRoot: repo,
+        gitDir,
+        gitCommonDir: gitDir,
+        objectStoreDir: path.join(gitDir, 'objects'),
+      } as CheckoutIdentity,
+      exec: createBoundExec({ file: 'git', cwd: repo }),
+    });
+
+    const result = await featureCheckout.push({});
+    expect(result.success).toBe(true);
+    const head = (await run('rev-parse', 'HEAD')).stdout.trim();
+    const pushed = await git('git', ['rev-parse', 'refs/heads/feature'], { cwd: upstream });
+    expect(pushed.stdout.trim()).toBe(head);
+  });
 });
