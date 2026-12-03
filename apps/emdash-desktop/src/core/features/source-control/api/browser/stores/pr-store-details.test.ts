@@ -435,6 +435,106 @@ describe('PrStore missing review commits', () => {
     expect(resource.data).toBeNull();
   });
 
+  it.each([
+    ['the remote fetch', false],
+    ['the PR-ref fetch', true],
+  ])(
+    'keeps the error and Retry after %s rejects until a retry loads',
+    async (_, rejectRefFetch) => {
+      const h = harness();
+      const disconnected = new Error('Wire transport disconnected');
+      h.gitRepository.fetchRemote.mockImplementation(async (_account, options) => {
+        if (Boolean(options?.refspec) === rejectRefFetch) throw disconnected;
+        return { success: true, data: undefined };
+      });
+      const files = [{ path: 'review.txt', status: 'modified' }];
+      const getChangedFiles = vi
+        .fn()
+        .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+      mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+      const pr = missingHeadPr(h);
+      const resource = h.store.getFiles(pr);
+      await resource.load();
+      expect(resource.error).toBe('Wire transport disconnected');
+      const fetches = h.gitRepository.fetchRemote.mock.calls.length;
+
+      // The next poll or ref change reloads without fetching again.
+      await resource.load();
+      expect(resource.error).toBe('Wire transport disconnected');
+      expect(resource.data).toBeNull();
+      expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(fetches);
+
+      h.gitRepository.fetchRemote.mockResolvedValue({ success: true, data: undefined });
+      getChangedFiles.mockResolvedValue({ success: true, data: { files } });
+      h.store.retryFiles(pr);
+      await vi.waitFor(() => expect(resource.data).toEqual(files));
+      expect(resource.error).toBeUndefined();
+    }
+  );
+
+  it.each([
+    ['an empty error', new Error(''), 'github', 'pull request'],
+    ['an empty string', '', 'github', 'pull request'],
+    ['an empty error for a GitLab merge request', new Error(''), 'gitlab', 'merge request'],
+  ])(
+    'keeps an error and Retry when a fetch rejects with %s',
+    async (_, rejection, provider, kind) => {
+      const h = harness();
+      h.gitRepository.fetchRemote.mockRejectedValue(rejection);
+      mocks.sourceClient.mockResolvedValue({
+        checkout: {
+          getChangedFiles: vi
+            .fn()
+            .mockResolvedValue({ success: false, error: { type: 'missing-commit' } }),
+        },
+      });
+      const resource = h.store.getFiles({ ...missingHeadPr(h), provider } as PullRequest);
+      await resource.load();
+      expect(resource.error).toBe(`Could not fetch the ${kind} files.`);
+      await resource.load();
+      expect(resource.error).toBe(`Could not fetch the ${kind} files.`);
+    }
+  );
+
+  it('keeps the error and Retry after re-reading the range rejects', async () => {
+    const h = harness();
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockRejectedValueOnce(new Error('Wire transport disconnected'))
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(missingHeadPr(h));
+    await resource.load();
+    expect(resource.error).toBe('Wire transport disconnected');
+    await resource.load();
+    expect(resource.error).toBe('Wire transport disconnected');
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets a failed fetch once the files load, and fetches again when commits go missing later', async () => {
+    const h = harness();
+    h.gitRepository.fetchRemote.mockRejectedValueOnce(new Error('Wire transport disconnected'));
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      // The commits arrive another way, then go missing again.
+      .mockResolvedValueOnce({ success: true, data: { files } })
+      .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(missingHeadPr(h));
+    await resource.load();
+    expect(resource.error).toBe('Wire transport disconnected');
+    await resource.load();
+    expect(resource.data).toEqual(files);
+    expect(resource.error).toBeUndefined();
+
+    await resource.load();
+    expect(resource.error).toBeUndefined();
+    expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(3);
+  });
+
   it('fetches the PR ref again when the user retries after a failed fetch', async () => {
     const h = harness();
     h.gitRepository.fetchRemote
