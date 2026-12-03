@@ -158,11 +158,90 @@ describe('host settings contract', () => {
       expect(await currentState()).toEqual({ settings: {}, parseError: true });
     });
 
-    // An update replaces the broken file and recovers.
+    // An update keeps the broken file aside instead of discarding it (#3600).
     const result = await wire.client.update({ tmux: true });
     expect(result).toEqual({
       success: true,
-      data: { settings: { tmux: true }, parseError: false },
+      data: { settings: { tmux: true }, parseError: true },
+    });
+  });
+
+  async function keptAsideFiles(): Promise<string[]> {
+    const names = await fs.readdir(path.dirname(settingsPath));
+    return names.filter((name) => name.startsWith('host-settings.json.unparsable-'));
+  }
+
+  it('keeps an unparsable file aside once and keeps warning until valid settings are saved', async () => {
+    const broken =
+      '{"shellSetup": "source ~/.nvm/nvm.sh", "worktreeRoot": "/custom", "tmux": true,}';
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.writeFile(settingsPath, broken, 'utf8');
+
+    const result = await wire.client.update({ tmux: false });
+    expect(result).toEqual({
+      success: true,
+      data: { settings: { tmux: false }, parseError: true },
+    });
+    const [keptAside] = await keptAsideFiles();
+    expect(keptAside).toBeDefined();
+    const keptAt = path.join(path.dirname(settingsPath), keptAside!);
+    expect(await fs.readFile(keptAt, 'utf8')).toBe(broken);
+    expect(JSON.parse(await fs.readFile(settingsPath, 'utf8'))).toEqual({
+      unparsableFileKeptAt: keptAt,
+      tmux: false,
+    });
+
+    // Later updates (e.g. "Sync local settings" on attach) neither copy again nor clear it.
+    await wire.client.update({ watcherExclude: ['**/dist/**'] });
+    expect(await keptAsideFiles()).toEqual([keptAside]);
+    const after = await wire.client.get();
+    expect(after.success && after.data.parseError).toBe(true);
+
+    // The user saves valid settings: the warning goes away.
+    await fs.writeFile(settingsPath, JSON.stringify({ worktreeRoot: '/custom', tmux: false }));
+    const reread = new HostSettingsRuntime({ settingsPath });
+    try {
+      expect(await reread.get()).toEqual({
+        success: true,
+        data: { settings: { worktreeRoot: '/custom', tmux: false }, parseError: false },
+      });
+    } finally {
+      reread.dispose();
+    }
+  });
+
+  it.each([
+    ['an empty file', ''],
+    ['a JSON array', '[1, 2]'],
+    ['JSON null', 'null'],
+  ])('keeps %s aside before replacing it', async (_label, content) => {
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.writeFile(settingsPath, content, 'utf8');
+
+    const result = await wire.client.update({ shellSetup: 'setup' });
+    expect(result.success && result.data.parseError).toBe(true);
+    const [keptAside] = await keptAsideFiles();
+    expect(keptAside).toBeDefined();
+    const keptAt = path.join(path.dirname(settingsPath), keptAside!);
+    expect(await fs.readFile(keptAt, 'utf8')).toBe(content);
+  });
+
+  it('merges into a file with values from another release without keeping it aside', async () => {
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.writeFile(
+      settingsPath,
+      JSON.stringify({ tmux: 'always', shellSetup: 'setup', futureSetting: [1] }),
+      'utf8'
+    );
+
+    const result = await wire.client.update({ worktreeRoot: '/w' });
+    expect(result.success).toBe(true);
+    expect(await keptAsideFiles()).toEqual([]);
+    expect(JSON.parse(await fs.readFile(settingsPath, 'utf8'))).toEqual({
+      tmux: 'always',
+      shellSetup: 'setup',
+      futureSetting: [1],
+      worktreeRoot: '/w',
     });
   });
 });
