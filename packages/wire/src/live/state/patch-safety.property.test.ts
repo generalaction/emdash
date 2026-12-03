@@ -92,6 +92,44 @@ const base = fc
   .uniqueArray(fc.tuple(fc.constantFrom(...KEYS), json), { maxLength: 4, selector: ([key]) => key })
   .map(record);
 
+/** Every path into `value`, plus one index past the end of each array. */
+function pathsOf(
+  value: unknown,
+  prefix: Array<string | number> = []
+): Array<Array<string | number>> {
+  if (Array.isArray(value)) {
+    return [
+      ...value.flatMap((item, index) => [[...prefix, index], ...pathsOf(item, [...prefix, index])]),
+      [...prefix, value.length],
+    ];
+  }
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.keys(value).flatMap((key) => [
+    [...prefix, key],
+    ...pathsOf((value as Record<string, unknown>)[key], [...prefix, key]),
+  ]);
+}
+
+/** A base with a batch mixing random patches and patches at paths that exist in the base. */
+const baseAndBatch = base.chain((start) => {
+  const paths = pathsOf(start);
+  const existing: fc.Arbitrary<Patch> =
+    paths.length === 0
+      ? patch
+      : fc.oneof(
+          fc.record({
+            op: fc.constantFrom('add' as const, 'replace' as const),
+            path: fc.constantFrom(...paths),
+            value: json,
+          }),
+          fc.record({ op: fc.constant('remove' as const), path: fc.constantFrom(...paths) })
+        );
+  return fc.tuple(
+    fc.constant(start),
+    fc.array(fc.oneof(patch, existing), { minLength: 1, maxLength: 3 })
+  );
+});
+
 function rename(value: unknown, names: Map<string, string>): unknown {
   if (Array.isArray(value)) return value.map((item) => rename(item, names));
   if (typeof value !== 'object' || value === null) return value;
@@ -120,6 +158,48 @@ function canonical(value: unknown): string {
     .join(',')}}`;
 }
 
+/**
+ * True when some patch of the batch, applied in order (on the renamed data, with Immer), addresses
+ * an array element by a segment that is not a canonical index (`0`, `7`, `"12"`; not `"a"`,
+ * `"01"` or `"__proto__"`), or past the end: an `add` index greater than the length, or a
+ * `replace`/`remove` index at or past it. Those are the refusals `applyPatchesSafely` documents
+ * beyond Immer's.
+ */
+function hasInvalidArrayLeaf(start: unknown, patches: Patch[]): boolean {
+  let state = rename(start, INERT);
+  for (const item of renamePatches(patches, INERT)) {
+    const parent = item.path
+      .slice(0, -1)
+      .reduce<unknown>(
+        (node, part) =>
+          typeof node === 'object' && node !== null
+            ? (node as Record<string | number, unknown>)[part]
+            : undefined,
+        state
+      );
+    const last = item.path.at(-1);
+    if (Array.isArray(parent) && !(last === '-' && item.op === 'add')) {
+      const position =
+        typeof last === 'number'
+          ? Number.isSafeInteger(last) && last >= 0 && !Object.is(last, -0)
+            ? last
+            : undefined
+          : /^(?:0|[1-9]\d*)$/.test(String(last))
+            ? Number(last)
+            : undefined;
+      if (position === undefined) return true;
+      const limit = item.op === 'add' ? parent.length : parent.length - 1;
+      if (position > limit) return true;
+    }
+    try {
+      state = applyPatches(state as Record<string, unknown>, [item]);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function attempt<T>(run: () => T): { ok: true; value: T } | { ok: false; error: unknown } {
   try {
     return { ok: true, value: run() };
@@ -142,7 +222,7 @@ const ARRAY_PROTO_KEYS = arrayProtoKeys();
 describe('live-state patch laws', () => {
   it('applyPatchesSafely: no pollution, and reserved keys behave as ordinary data', () => {
     fc.assert(
-      fc.property(base, fc.array(patch, { minLength: 1, maxLength: 3 }), (start, patches) => {
+      fc.property(baseAndBatch, ([start, patches]) => {
         const safe = attempt(() => applyPatchesSafely(structuredClone(start), patches));
         prototypesUntouched();
         const oracle = attempt(() =>
@@ -152,8 +232,10 @@ describe('live-state patch laws', () => {
           )
         );
         prototypesUntouched();
-        // Stricter than Immer by design: an array index past the end is refused, not clamped.
-        const strictIndex = !safe.ok && oracle.ok && /invalid array index/.test(String(safe.error));
+        // Stricter than Immer by design: an array element addressed by something other than a
+        // canonical index, or past the end, is refused rather than clamped or set as a property.
+        // Excused only when the batch really has such a leaf, judged from the actual arrays.
+        const strictIndex = !safe.ok && oracle.ok && hasInvalidArrayLeaf(start, patches);
         if (safe.ok !== oracle.ok && !strictIndex) {
           throw new Error(
             `safe ${safe.ok ? 'accepted' : `refused (${String(safe.error)})`}, renamed Immer ${

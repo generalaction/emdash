@@ -101,6 +101,9 @@ class World {
       },
       {
         seed: (snapshot) => {
+          // Any seed counts, the owner's or a resync's: a follower that recovered from a failed
+          // first snapshot gets the same safety checks and refresh commands.
+          this.seeded = true;
           this.shown = snapshot.data.text;
         },
         apply: (update) => {
@@ -121,10 +124,7 @@ class World {
       }
     );
     this.request(true).then(
-      (snapshot) => {
-        this.seeded = true;
-        this.client.seed(snapshot);
-      },
+      (snapshot) => this.client.seed(snapshot),
       () => this.client.seedFailed()
     );
   }
@@ -302,7 +302,7 @@ const commands = [
   fc.constant(
     command(
       'refresh',
-      (world) => world.seeded,
+      () => true,
       (world) => {
         world.allowance += 1;
         const entry = { settled: false, failed: false };
@@ -317,7 +317,7 @@ const commands = [
   fc.constant(
     command(
       'refreshThenWrite',
-      (world) => world.seeded,
+      () => true,
       (world) => {
         // A caller resuming from `await refresh()` changes the source in the same turn.
         world.allowance += 1;

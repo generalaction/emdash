@@ -10,7 +10,8 @@ import type { WireMessage, WireOutbound } from './protocol';
  * detaches (`discard`):
  *
  * 1. Order: ordered-lane frames are written in post order; each log lane's frames in its post order.
- * 2. Nothing invented, nothing duplicated: every written frame was posted (or is a drop's gap).
+ * 2. Nothing invented, nothing duplicated: every written frame was posted, to the same lane as the
+ *    same kind; an unstamped gap frame is written only for a lane whose drop is not yet signalled.
  * 3. Owed frames are delivered: once the stream drains, every ordered frame, every result and every
  *    non-retrying topic-error was written exactly once, and nothing stays queued.
  * 4. Bounded: a log lane never holds more than `maxBytes` of queued updates.
@@ -38,6 +39,16 @@ const OPTIONS = {
 const LANES = ['log:a', 'log:b'] as const;
 type LaneKey = (typeof LANES)[number];
 
+/** The wire kind each posted record is sent as. */
+const KIND_OF: Record<string, string> = {
+  ordered: 'result',
+  update: 'update',
+  result: 'result',
+  error: 'topic-error',
+  retrying: 'topic-error',
+  gap: 'topic-gap',
+};
+
 type Posted = { index: number; lane: LaneKey | undefined; kind: string; owed: boolean };
 
 const encoder = new TextEncoder();
@@ -53,6 +64,8 @@ class World {
   readonly written: Array<{ index?: number; lane?: string; kind: string }> = [];
   readonly drops: OutboundDropEvent[] = [];
   readonly needGap = new Set<string>();
+  /** Lanes whose drop still owes the client a gap frame (one gap answers any number of drops). */
+  readonly gapsOwed = new Set<string>();
   readonly droppedSinceResume = new Set<string>();
   readonly lastWritten = new Map<string, number>();
   readonly writtenIndexes = new Set<number>();
@@ -85,6 +98,7 @@ class World {
         this.violation ??= new Error(`age drop of a ${event.bytes}-byte backlog in ${event.lane}`);
       }
       this.needGap.add(event.lane);
+      this.gapsOwed.add(event.lane);
       this.droppedSinceResume.add(event.lane);
     },
   });
@@ -98,9 +112,19 @@ class World {
       if (kind !== 'topic-gap' || typeof message['topic'] !== 'string') {
         throw new Error(`invented frame ${JSON.stringify(message)}`);
       }
+      // ...and only for a lane that dropped output it has not yet signalled.
+      if (!this.gapsOwed.has(message['topic'])) {
+        throw new Error(`gap for ${message['topic']}, which dropped nothing unsignalled`);
+      }
+      this.gapsOwed.delete(message['topic']);
       this.needGap.delete(message['topic']);
       this.written.push({ kind, lane: message['topic'] });
       return;
+    }
+    // An indexed frame must be one that was posted, to the same lane, as the same kind.
+    const posted = this.posted[index];
+    if (!posted || posted.lane !== lane || KIND_OF[posted.kind] !== kind) {
+      throw new Error(`invented frame ${index} (${kind} on ${lane ?? 'ordered'})`);
     }
     if (this.writtenIndexes.has(index)) throw new Error(`frame ${index} written twice`);
     this.writtenIndexes.add(index);
@@ -222,6 +246,7 @@ const commands = [
     cmd(`discard(${key})`, (w) => {
       w.scheduler.discard(key);
       w.needGap.delete(key);
+      w.gapsOwed.delete(key);
       w.droppedSinceResume.delete(key);
     })
   ),
