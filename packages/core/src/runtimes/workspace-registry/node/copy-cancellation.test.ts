@@ -302,4 +302,29 @@ describe('a cancelled cp child process', () => {
       expect(alive(pid)).toBe(false);
     }
   );
+
+  it.each([
+    ['missing', null],
+    ['not executable', 0o644],
+  ] as const)('falls back to the in-process copy when cp is %s, and settles', async (_, mode) => {
+    // Only git on PATH (and, for the second case, a cp that cannot be executed).
+    await fs.symlink(
+      execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(),
+      path.join(fakeBin, 'git')
+    );
+    if (mode !== null) await fs.writeFile(path.join(fakeBin, 'cp'), '#!/bin/sh\n', { mode });
+    process.env.PATH = fakeBin;
+    const worktreePath = path.join(root, 'wt');
+    await fs.mkdir(worktreePath);
+
+    const outcome = await executeCopyArtifacts({
+      git: createRegistryGitContext(),
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['dist'],
+    });
+
+    expect(outcome).toMatchObject({ status: 'succeeded', engine: 'copy', entries: 1 });
+    expect(await fs.readFile(path.join(worktreePath, 'dist', 'out.js'), 'utf8')).toBe('out\n');
+  });
 });

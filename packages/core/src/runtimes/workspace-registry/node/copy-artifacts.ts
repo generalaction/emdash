@@ -357,8 +357,19 @@ async function cowClone(
         : null;
   if (flags === null) throw new Error(`No copy-on-write tier on ${process.platform}`);
   signal?.throwIfAborted();
+  // Signalled by pid alone: `cp` copies in-process and starts no descendants (traced on Linux).
   const child = spawn('cp', [...flags, '--', source, destination], {
     stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  // Settles only on `close`; an `error` fails the clone only when the process never started
+  // (a failed kill of a running child must not end the wait). Listened for from the start.
+  const closed = new Promise<[number | null, string | null]>((resolve, reject) => {
+    child.once('close', (code: number | null, killedBy: string | null) =>
+      resolve([code, killedBy])
+    );
+    child.on('error', (error) => {
+      if (child.pid === undefined) reject(error);
+    });
   });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => {
@@ -371,7 +382,7 @@ async function cowClone(
   };
   signal?.addEventListener('abort', stop, { once: true });
   try {
-    const [code, killedBy] = (await once(child, 'close')) as [number | null, string | null];
+    const [code, killedBy] = await closed;
     signal?.throwIfAborted();
     if (code !== 0) throw new Error(`cp exited with ${code ?? killedBy}: ${stderr.trim()}`);
   } finally {
