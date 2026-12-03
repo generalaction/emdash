@@ -11,7 +11,6 @@ import {
   firstAvailableProjectId,
   getProjectSshConnectionId,
   getProjectStore,
-  projectData,
 } from '@core/features/projects/api/browser/stores/project-selectors';
 import { useProjectGitContext } from '@core/features/tasks/api/browser/create-task-modal/use-project-git-context';
 import { useTaskName } from '@core/features/tasks/api/browser/create-task-modal/use-task-name';
@@ -238,24 +237,7 @@ export function useAutomationFormState(
             ? 'Select a workspace in Workspace Settings.'
             : undefined;
 
-  function buildTaskConfig(targetProjectId: string): StoredAutomationTaskConfig | null {
-    const effectiveRepoWsId =
-      projectData(getProjectStore(targetProjectId))?.repositoryWorkspaceId ?? null;
-
-    // Re-resolve with the target project's repositoryWorkspaceId in case it differs.
-    // For most cases effectiveProjectId === targetProjectId so workspaceConfig.resolvedConfig is correct.
-    // We only need to patch if mode=existing/repo-root and the workspace ID is project-specific.
-    const wsConfig = workspaceConfig.resolvedConfig;
-
-    // Patch repository-instance workspace if target project differs.
-    const patchedConfig =
-      wsConfig.workspace.kind === 'repository-instance' && effectiveRepoWsId
-        ? {
-            ...wsConfig,
-            workspace: { kind: 'repository-instance' as const, workspaceId: effectiveRepoWsId },
-          }
-        : wsConfig;
-
+  function buildTaskConfig(): StoredAutomationTaskConfig | null {
     const result: StoredAutomationTaskConfig = {
       version: '1',
       taskConfig: {
@@ -264,7 +246,9 @@ export function useAutomationFormState(
         linkedIssue: seedConfig?.taskConfig.linkedIssue,
         initialStatus: seedConfig?.taskConfig.initialStatus,
       },
-      workspaceConfig: patchedConfig,
+      // The workspace the form shows, the worktree picked under "Reuse an existing
+      // workspace" included: runs resolve it by id and work in its directory.
+      workspaceConfig: workspaceConfig.resolvedConfig,
     };
 
     // Strip MobX Proxy wrappers (e.g. fromBranch coming from getGitRepositoryStore)

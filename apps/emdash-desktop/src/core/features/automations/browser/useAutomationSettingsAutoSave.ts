@@ -38,7 +38,7 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
   function savePatch() {
     if (!editable) return;
     if (!effectiveProjectId || !provider) return;
-    const taskConfig = buildTaskConfig(effectiveProjectId);
+    const taskConfig = buildTaskConfig();
     const conversationConfig = formState.buildConversationConfig();
     if (!taskConfig || !conversationConfig) return;
     try {

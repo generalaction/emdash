@@ -793,7 +793,8 @@ describe('automation auto-save with the real branch name hook', () => {
       const last = saved().at(-1)!;
       expect(last.projectId).toBe(form().effectiveProjectId);
       expect(last.conversationConfig).toEqual(form().buildConversationConfig());
-      expect(last.taskConfig).toEqual(form().buildTaskConfig(form().effectiveProjectId!));
+      expect(last.taskConfig).toEqual(form().buildTaskConfig());
+      expect(last.taskConfig.workspaceConfig).toEqual(form().workspaceConfig.resolvedConfig);
     }
     const withConversation = (conversationConfig: ConversationConfig): Automation => ({
       ...automation,
@@ -1211,7 +1212,7 @@ describe('automation auto-save with the real branch name hook', () => {
         document.body.append(container);
         const newRoot = createRoot(container);
         await act(async () => newRoot.render(React.createElement(NewAutomationProbe)));
-        const config = created!.buildTaskConfig('project-2')!.workspaceConfig;
+        const config = created!.buildTaskConfig()!.workspaceConfig;
         act(() => newRoot.unmount());
         mocks.firstAvailableProjectId = 'project-1';
         return withoutBranchName(config);
@@ -1315,6 +1316,41 @@ describe('automation auto-save with the real branch name hook', () => {
       expectStoredMatchesForm(1);
     });
 
+    const inWorktree: Automation = {
+      ...inRepository,
+      taskConfig: {
+        ...inRepository.taskConfig!,
+        workspaceConfig: {
+          version: '2',
+          git: { kind: 'none' },
+          workspace: { kind: 'repository-instance', workspaceId: 'ws-2' },
+        },
+      },
+    };
+    const savedWorkspaces = () =>
+      saved().map((patch) => patch.taskConfig.workspaceConfig.workspace);
+
+    it('saves the worktree picked to reuse, not the repository root', async () => {
+      await openWith(inRepository);
+      await act(async () => form().workspaceConfig.setSelectedWorkspaceId('ws-2'));
+
+      expect(savedWorkspaces()).toEqual([{ kind: 'repository-instance', workspaceId: 'ws-2' }]);
+      expectStoredMatchesForm(1);
+    });
+
+    it('keeps the worktree an automation reuses when another setting is edited', async () => {
+      await openWith(inWorktree);
+      expect(form().workspaceConfig.selectedWorkspaceId).toBe('ws-2');
+      await act(async () => form().initialConversation.setAutoApprove(true));
+
+      expect(savedWorkspaces()).toEqual([{ kind: 'repository-instance', workspaceId: 'ws-2' }]);
+      // A new automation is created from the same config.
+      expect(form().buildTaskConfig()?.workspaceConfig.workspace).toEqual({
+        kind: 'repository-instance',
+        workspaceId: 'ws-2',
+      });
+    });
+
     it('saves an edit in the render it lands in, so closing right after keeps it', async () => {
       await openWith(automation);
       const before = renders;
@@ -1413,7 +1449,7 @@ describe('automation auto-save with the real branch name hook', () => {
         await openWith(stored);
         const before = JSON.stringify([
           form().buildConversationConfig(),
-          form().buildTaskConfig(form().effectiveProjectId!),
+          form().buildTaskConfig(),
           form().effectiveProjectId,
           form().workspaceConfig.resolvedConfig,
           form().initialConversation.options,
@@ -1424,7 +1460,7 @@ describe('automation auto-save with the real branch name hook', () => {
         expect(
           JSON.stringify([
             form().buildConversationConfig(),
-            form().buildTaskConfig(form().effectiveProjectId!),
+            form().buildTaskConfig(),
             form().effectiveProjectId,
             form().workspaceConfig.resolvedConfig,
             form().initialConversation.options,
