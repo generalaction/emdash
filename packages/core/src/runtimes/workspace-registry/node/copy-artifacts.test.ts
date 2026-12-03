@@ -47,6 +47,9 @@ function contextWithHook(before: (slot: number) => Promise<void> | void): Regist
   return context;
 }
 
+/** Where staging is removed through an open directory handle, see `pinnedDirectory`. */
+const SWAP_AFTER_CHECK_IS_SAFE = process.platform === 'linux';
+
 describe('executeCopyArtifacts', () => {
   let root: string;
   let repoPath: string;
@@ -294,7 +297,9 @@ describe('executeCopyArtifacts', () => {
         ...real,
         ...Object.fromEntries(failing.map((op) => [op, fail])),
         rm: async (target) => {
-          if (++removals === swapAt) {
+          // Only Linux removes through the open directory, so only there may the directory be
+          // swapped after the check; elsewhere the removal must happen in the resolved one.
+          if (++removals === swapAt && SWAP_AFTER_CHECK_IS_SAFE) {
             // The entry's directory is replaced by a link after it was checked.
             const parent = path.join(worktreePath, 'packages', 'a');
             await fs.rename(parent, path.join(worktreePath, 'moved'));
@@ -314,6 +319,11 @@ describe('executeCopyArtifacts', () => {
 
       expect(removals).toBeGreaterThanOrEqual(swapAt);
       expect(await fs.readFile(path.join(elsewhere, name, 'keep'), 'utf8')).toBe('keep\n');
+      if (!SWAP_AFTER_CHECK_IS_SAFE) {
+        await expect(
+          fs.lstat(path.join(worktreePath, 'packages', 'a', name))
+        ).rejects.toMatchObject({ code: 'ENOENT' });
+      }
     }
   );
 });
