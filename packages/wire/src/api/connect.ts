@@ -649,7 +649,8 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     try {
       transport.post(message);
     } catch (error) {
-      if (holdsWhileDisconnected) {
+      // An oversized blob frame fails its own transfer (the caller closes it); the link is fine.
+      if (holdsWhileDisconnected && !isUnsendable(error)) {
         connected = false;
         return;
       }

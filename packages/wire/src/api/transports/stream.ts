@@ -221,7 +221,15 @@ function emitParsedMessage(
 }
 
 function encodeJson(value: unknown): Uint8Array {
-  return encodeText(JSON.stringify(value));
+  let text: string;
+  try {
+    text = JSON.stringify(value);
+  } catch (error) {
+    // Past V8's string limit (about 512 MiB, reachable through escaping) stringify throws.
+    if (!(error instanceof RangeError)) throw error;
+    throw new WireError('TOO_LARGE', 'Wire message is too large to encode', { cause: error });
+  }
+  return encodeText(text);
 }
 
 function concat(left: Bytes, right: Bytes): Bytes {
