@@ -385,6 +385,37 @@ describe('workspace registry deleteWorktree', () => {
     });
   });
 
+  it('a retry finishes a removal git left half done; a registered worktree is refused', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    const created = await createWorktree('ws-repo', 'half');
+    const registeredPath = path.join(root, 'registered');
+    git(repoPath, 'worktree', 'add', '-b', 'registered', registeredPath, 'main');
+    await wire.client.createWorkspace({ workspaceId: 'ws-registered', path: registeredPath });
+    // What a failed `git worktree remove --force` leaves: the admin entry is gone, the
+    // directory (with its .git file) stays.
+    for (const name of ['half', 'registered']) {
+      await fs.rm(path.join(repoPath, '.git', 'worktrees', name), { recursive: true });
+    }
+
+    const retried = await wire.client.deleteWorktree({
+      workspaceId: 'wt-half',
+      deleteBranch: true,
+    });
+    expect(retried).toEqual({ success: true, data: undefined });
+    await expect(fs.stat(created.path)).rejects.toThrow();
+    expect(git(repoPath, 'branch', '--list', 'branch-half')).toBe('');
+    expect((await listRecords())['wt-half']).toBeUndefined();
+
+    // Not created by the registry: never removed by this path.
+    const refused = await wire.client.deleteWorktree({
+      workspaceId: 'ws-registered',
+      deleteBranch: false,
+    });
+    expect(refused).toMatchObject({ success: false, error: { class: 'terminal' } });
+    await expect(fs.stat(path.join(registeredPath, 'README.md'))).resolves.toBeDefined();
+  });
+
   it('a failing teardown fails the delete at the teardown stage; the artifact stays; the retry converges', async () => {
     const repoPath = await makeRepo(root, 'repo');
     await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });

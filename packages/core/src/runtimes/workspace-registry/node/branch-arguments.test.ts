@@ -159,6 +159,7 @@ describe('leading-dash branch, ref and remote arguments', () => {
       worktreePath,
       deleteBranch: true,
       branchHint: '-foo',
+      createdByRegistry: true,
     });
 
     expect(result).toEqual({ status: 'succeeded' });
