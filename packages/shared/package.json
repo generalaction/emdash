@@ -97,6 +97,7 @@
   "devDependencies": {
     "@types/node": "^20.19.42",
     "@typescript/native-preview": "7.0.0-dev.20260609.1",
+    "fast-check": "^4.11.0",
     "tsdown": "^0.22.2",
     "vitest": "^4.1.12"
   },

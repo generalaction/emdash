@@ -34,6 +34,7 @@ const systemNodeAlias = {
 const nodeSetupFiles = [
   resolve(__dirname, '../../tooling/vitest/setup-isolated-home.mjs'),
   resolve(__dirname, 'tooling/vitest/setup-app-config.ts'),
+  resolve(__dirname, '../../tooling/vitest/setup-fast-check.mjs'),
 ];
 
 export default defineConfig({
@@ -113,6 +114,7 @@ export default defineConfig({
         test: {
           name: 'scripts',
           environment: 'node',
+          setupFiles: [resolve(__dirname, '../../tooling/vitest/setup-fast-check.mjs')],
           include: ['scripts/**/*.test.ts'],
         },
       },

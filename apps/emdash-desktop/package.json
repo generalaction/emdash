@@ -120,6 +120,7 @@
     "electron": "45.4.1",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "fast-check": "^4.11.0",
     "framer-motion": "^12.33.0",
     "jsdom": "^31.0.1",
     "katex": "^0.19.1",
