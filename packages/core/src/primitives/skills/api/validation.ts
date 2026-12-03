@@ -8,12 +8,17 @@ export function isValidSkillName(name: string): boolean {
 
 /**
  * A name that can only mean a direct child of the skills directory: one path segment, not `.`,
- * `..` or Emdash's own `.emdash` folder, with no separator or NUL. Any folder the skills
- * directory already holds passes, whatever its name; new skills still need `isValidSkillName`.
+ * `..` or Emdash's own `.emdash` folder, with no separator or NUL, and not ending in a dot or a
+ * space (Windows drops those, which could turn `.. ` into `..`). Any other folder the skills
+ * directory holds passes, whatever its name; new skills still need `isValidSkillName`.
  */
 export function isSkillFolderName(name: string): boolean {
   return (
-    name !== '' && name !== '.' && name !== '..' && name !== '.emdash' && !/[/\\\0]/.test(name)
+    name !== '' &&
+    name !== '.emdash' &&
+    !/[/\\\0]/.test(name) &&
+    !name.endsWith('.') &&
+    !name.endsWith(' ')
   );
 }
 

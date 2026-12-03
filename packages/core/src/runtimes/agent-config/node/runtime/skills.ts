@@ -128,9 +128,9 @@ export class AgentSkillsManager {
 
 /**
  * The directory to write the new or updated skill `name` into, relative to the plugin fs root.
- * Accepts only a valid skill name (`isValidSkillName`), and, where the fs can resolve links, only
- * when the directory does not exist yet or its real path is a direct child of the real skills
- * directory with the same name, so a write never follows a link out of it.
+ * Accepts only a valid skill name (`isValidSkillName`), and only when the directory does not exist
+ * yet or its real path is a direct child of the real skills directory with the same name, so a
+ * write never follows a link out of it. A file system that cannot resolve links gets no write.
  */
 async function writableSkillDirectory(
   fs: PluginFs,
@@ -143,7 +143,7 @@ async function writableSkillDirectory(
 
 /** True when `dir` (a child of the skills directory) does not exist or really is that child. */
 async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Promise<boolean> {
-  if (!fs.realpath) return true;
+  if (!fs.realpath) return false;
   const realDir = await fs.realpath(dir);
   if (realDir === null) return true;
   const realRoot = await fs.realpath(SKILLS_ROOT);
@@ -165,9 +165,10 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   for (const entry of entries) {
     if (!isSkillFolderName(entry)) continue;
     const dir = `${SKILLS_ROOT}/${entry}`;
-    // A child's SKILL.md is read even through a link; writes and deletes never follow links.
+    // A skill's SKILL.md is read even through a link, whether the folder or the file is the link;
+    // writes and deletes never follow links.
     const content = await fs.read(`${dir}/SKILL.md`);
-    if (content === null) continue;
+    if (!content) continue;
     const parsed = parseFrontmatter(content);
     const source = provenance[entry] ? 'skillssh' : 'local';
     const record = provenance[entry];
