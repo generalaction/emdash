@@ -15,6 +15,7 @@ import type {
   ProviderPreferencePatch,
   ProviderSettingsSnapshot,
 } from '@core/features/conversations/api/provider-settings';
+import type * as AutomationsApi from '@core/primitives/automations/api';
 import type {
   Automation,
   ConversationConfig,
@@ -85,6 +86,19 @@ const mocks = vi.hoisted(() => ({
     entries: Record<string, ProviderSettingsSnapshot>;
   },
 }));
+
+// Counts how often the form looks for the schedule's next run.
+const scheduleChecks = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@core/primitives/automations/api', async (importOriginal) => {
+  const real = await importOriginal<typeof AutomationsApi>();
+  return {
+    ...real,
+    assertValidCronTrigger: (trigger: AutomationsApi.TriggerConfig) => {
+      scheduleChecks.count += 1;
+      real.assertValidCronTrigger(trigger);
+    },
+  };
+});
 
 vi.mock('@core/features/tasks/api/browser/create-task-modal/use-task-name', () => ({
   useTaskName: () => ({ effectiveTaskName: 'Review changes' }),
@@ -1505,6 +1519,23 @@ describe('automation auto-save with the real branch name hook', () => {
           conversationConfig: expect.objectContaining({ autoApprove: true }),
         }),
       ]);
+    });
+
+    it('checks the schedule once per schedule change, not on every keystroke', async () => {
+      await openWith({ ...automation, triggerConfig: { expr: '0 9 30 2 *', tz: 'UTC' } });
+      const before = scheduleChecks.count;
+      for (const text of ['R', 'Ru', 'Run the checks']) {
+        await act(async () => form().initialConversation.setPrompt(text));
+      }
+      await act(async () => form().setName('Nightly checks'));
+      await rerender();
+
+      expect(scheduleChecks.count).toBe(before);
+      expect(latest?.saveError).toBe(neverRunsReason);
+
+      await act(async () => form().setCronExpr('0 9 28 2 *'));
+      expect(scheduleChecks.count).toBe(before + 1);
+      expect(latest?.saveError).toBeNull();
     });
 
     it('saves a picked schedule once, on its own', async () => {
