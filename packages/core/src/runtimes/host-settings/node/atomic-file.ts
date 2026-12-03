@@ -39,7 +39,9 @@ export async function writeFileAtomically(filePath: string, data: string): Promi
   );
   try {
     await writeFileFlushed(temporaryPath, data, 'wx', { like: target });
-    await rename(temporaryPath, target);
+    await renameReplacing(temporaryPath, target);
+    // Flush the directory entry too, where the platform allows opening a directory.
+    if (process.platform !== 'win32') await syncDirectory(path.dirname(target)).catch(() => {});
   } catch (error) {
     await rm(temporaryPath, { force: true });
     if (target !== filePath && (error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -49,6 +51,37 @@ export async function writeFileAtomically(filePath: string, data: string): Promi
       );
     }
     throw error;
+  }
+}
+
+/**
+ * On Windows, replacing a file that another program briefly holds open (an editor, antivirus,
+ * the indexer) fails with EPERM, EBUSY or EACCES; retry a few times over about 400 ms.
+ */
+export async function renameReplacing(
+  from: string,
+  to: string,
+  io = { rename, platform: process.platform, delayMs: 40 }
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await io.rename(from, to);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (io.platform !== 'win32' || attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, io.delayMs * attempt));
+    }
+  }
+}
+
+async function syncDirectory(directory: string): Promise<void> {
+  const handle = await open(directory, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
 }
 
@@ -78,7 +111,7 @@ async function matchOwnerAndMode(
   handle: Awaited<ReturnType<typeof open>>,
   like: Stats
 ): Promise<void> {
-  let mode = like.mode & 0o777;
+  let mode = like.mode & 0o7777;
   const created = await handle.stat();
   if (created.uid !== like.uid || created.gid !== like.gid) {
     try {

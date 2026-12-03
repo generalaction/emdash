@@ -101,7 +101,7 @@ export class HostSettingsRuntime {
     try {
       // Merge into the raw file object — not the parsed model — so keys and values
       // this version doesn't know about survive the write (forward compatibility).
-      const raw = await this.readForUpdate();
+      const { raw, keptAside } = await this.readForUpdate();
       for (const key of ['shellSetup', 'worktreeRoot', 'tmux', 'watcherExclude'] as const) {
         const value = input[key];
         if (value === undefined) continue;
@@ -109,7 +109,13 @@ export class HostSettingsRuntime {
         else raw[key] = value;
       }
       await mkdir(path.dirname(this.settingsPath), { recursive: true });
-      await writeFileAtomically(this.settingsPath, `${JSON.stringify(raw, null, 2)}\n`);
+      try {
+        await writeFileAtomically(this.settingsPath, `${JSON.stringify(raw, null, 2)}\n`);
+      } catch (error) {
+        // The unparsable file is still in place: don't leave one copy per failed save.
+        if (keptAside) await rm(keptAside, { force: true });
+        throw error;
+      }
       return ok(await this.refresh());
     } catch (error) {
       return err({
@@ -124,18 +130,18 @@ export class HostSettingsRuntime {
    * and the replacement names that copy, which keeps the parse warning up until the file is
    * saved without that key.
    */
-  private async readForUpdate(): Promise<Record<string, unknown>> {
+  private async readForUpdate(): Promise<{ raw: Record<string, unknown>; keptAside?: string }> {
     let bytes: Buffer;
     try {
       bytes = await readFile(this.settingsPath);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { raw: {} };
       throw error;
     }
     try {
       const parsed: unknown = JSON.parse(bytes.toString('utf8'));
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
+        return { raw: parsed as Record<string, unknown> };
       }
     } catch {
       // Not JSON: keep it aside below.
@@ -149,7 +155,7 @@ export class HostSettingsRuntime {
       throw error;
     }
     this.logger.warn?.(`host settings file did not parse; its content was kept at ${keptAt}`);
-    return { [UNPARSABLE_FILE_KEPT_AT_KEY]: keptAt };
+    return { raw: { [UNPARSABLE_FILE_KEPT_AT_KEY]: keptAt }, keptAside: keptAt };
   }
 
   private refresh(): Promise<HostSettingsState> {

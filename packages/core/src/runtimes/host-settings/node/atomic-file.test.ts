@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { writeFileAtomically, writeFileFlushed } from './atomic-file';
+import { renameReplacing, writeFileAtomically, writeFileFlushed } from './atomic-file';
 
 const helperUrl = pathToFileURL(
   path.join(path.dirname(fileURLToPath(import.meta.url)), 'atomic-file.ts')
@@ -68,7 +68,8 @@ describe('writeFileAtomically', () => {
   }, 60_000);
 });
 
-describe('writeFileAtomically: permissions', () => {
+// POSIX modes and owners; Windows has neither (mode and owner calls are no-ops there).
+describe.skipIf(process.platform === 'win32')('writeFileAtomically: permissions', () => {
   let root: string;
 
   beforeEach(async () => {
@@ -88,11 +89,12 @@ describe('writeFileAtomically: permissions', () => {
     }
   }
 
+  const octal = (value: number) => `0${value.toString(8)}`;
   const cases = [0o022, 0o077].flatMap((mask) =>
-    [0o600, 0o640, 0o644].map((mode) => [mask, mode] as const)
+    [0o600, 0o640, 0o644].map((mode) => [octal(mask), octal(mode), mask, mode] as const)
   );
 
-  it.each(cases)('under umask 0%o keeps an existing file at mode 0%o', async (mask, mode) => {
+  it.each(cases)('under umask %s keeps an existing file at mode %s', async (_m, _o, mask, mode) => {
     const file = path.join(root, 'host-settings.json');
     await fs.writeFile(file, '{}');
     await fs.chmod(file, mode);
@@ -103,7 +105,10 @@ describe('writeFileAtomically: permissions', () => {
     expect(await fs.readFile(file, 'utf8')).toBe('{"tmux":true}\n');
   });
 
-  it.each([0o022, 0o077])('under umask 0%o creates a new file as writeFile would', async (mask) => {
+  it.each([
+    ['022', 0o022],
+    ['077', 0o077],
+  ])('under umask %s creates a new file as writeFile would', async (_label, mask) => {
     const file = path.join(root, 'host-settings.json');
 
     await withUmask(mask, () => writeFileAtomically(file, '{}\n'));
@@ -200,6 +205,7 @@ describe('writeFileAtomically: symbolic links', () => {
   });
 
   it('writes through a link to a file on another file system', async () => {
+    if (!existsSync('/dev/shm')) return; // needs a second mount
     const other = await fs.mkdtemp(path.join('/dev/shm', 'atomic-file-link-'));
     try {
       if ((await fs.stat(other)).dev === (await fs.stat(root)).dev) return; // needs two mounts
@@ -228,5 +234,49 @@ describe('writeFileAtomically: failures', () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('renameReplacing', () => {
+  const failing = (code: string, times: number) => {
+    let calls = 0;
+    const rename = async () => {
+      calls += 1;
+      if (calls <= times) throw Object.assign(new Error(code), { code });
+    };
+    return { rename, calls: () => calls };
+  };
+
+  it.each(['EPERM', 'EBUSY', 'EACCES'])(
+    'retries a Windows rename while another program holds the file (%s)',
+    async (code) => {
+      const io = failing(code, 2);
+      await renameReplacing('a', 'b', { rename: io.rename, platform: 'win32', delayMs: 0 });
+      expect(io.calls()).toBe(3);
+    }
+  );
+
+  it('gives up after five attempts on Windows', async () => {
+    const io = failing('EPERM', 99);
+    await expect(
+      renameReplacing('a', 'b', { rename: io.rename, platform: 'win32', delayMs: 0 })
+    ).rejects.toMatchObject({ code: 'EPERM' });
+    expect(io.calls()).toBe(5);
+  });
+
+  it.each([
+    ['linux', 'EPERM'],
+    ['darwin', 'EBUSY'],
+    ['win32', 'ENOENT'],
+  ])('does not retry on %s for %s', async (platform, code) => {
+    const io = failing(code, 99);
+    await expect(
+      renameReplacing('a', 'b', {
+        rename: io.rename,
+        platform: platform as NodeJS.Platform,
+        delayMs: 0,
+      })
+    ).rejects.toMatchObject({ code });
+    expect(io.calls()).toBe(1);
   });
 });

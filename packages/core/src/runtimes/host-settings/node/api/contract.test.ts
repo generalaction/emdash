@@ -207,9 +207,34 @@ describe('host settings contract', () => {
     });
   });
 
-  it.each([0o600, 0o640, 0o644])(
-    'keeps the mode 0%o of a settings file it replaces or keeps aside, under umask 022',
-    async (mode) => {
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'does not leave a kept-aside copy behind when the save fails',
+    async () => {
+      // The link is in a writable directory (where the copy goes); its target's is read-only.
+      const locked = path.join(root, 'locked');
+      await fs.mkdir(locked);
+      await fs.writeFile(path.join(locked, 'settings.json'), '{"tmux": true,}');
+      await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+      await fs.symlink(path.join(locked, 'settings.json'), settingsPath);
+      await fs.chmod(locked, 0o500);
+      try {
+        const result = await wire.client.update({ tmux: false });
+        expect(result.success).toBe(false);
+        expect(await keptAsideFiles()).toEqual([]);
+        expect(await fs.readFile(settingsPath, 'utf8')).toBe('{"tmux": true,}');
+      } finally {
+        await fs.chmod(locked, 0o700);
+      }
+    }
+  );
+
+  it.skipIf(process.platform === 'win32').each([
+    ['0600', 0o600],
+    ['0640', 0o640],
+    ['0644', 0o644],
+  ])(
+    'keeps the mode %s of a settings file it replaces or keeps aside, under umask 022',
+    async (_label, mode) => {
       const previousUmask = process.umask(0o022);
       try {
         await fs.mkdir(path.dirname(settingsPath), { recursive: true });
