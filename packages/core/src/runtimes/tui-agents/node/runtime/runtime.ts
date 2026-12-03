@@ -119,7 +119,7 @@ export class TuiAgentsRuntime {
   /**
    * The last size a view sent for each conversation. A view sends a size once, so every later
    * PTY of the conversation (start, restart, respawn) starts at it, not at the start estimate.
-   * Removed when the conversation is deleted, when nothing holds it any more, or on dispose.
+   * Kept only while a session, a view or a launch holds the conversation (and until deleted).
    */
   private readonly viewSizes = new Map<string, { cols: number; rows: number }>();
   // Never reset, so a restarted key can never reuse a number an older spawn still holds.
@@ -556,14 +556,8 @@ export class TuiAgentsRuntime {
             this.logs.get(key.conversationId) === log
           ) {
             this.logs.delete(key.conversationId);
-            // Nothing holds the conversation any more; a view that comes back sends its size.
-            if (
-              !this.launching.has(key.conversationId) &&
-              !this.queuedLaunches.has(key.conversationId)
-            ) {
-              this.viewSizes.delete(key.conversationId);
-            }
           }
+          this.forgetViewSizeIfUnheld(key.conversationId);
         };
       },
     };
@@ -969,9 +963,23 @@ export class TuiAgentsRuntime {
     if (pending) return pending;
     const run = this.lifecycle.evict(conversationId, opts).finally(() => {
       if (this.evictions.get(conversationId) === run) this.evictions.delete(conversationId);
+      this.forgetViewSizeIfUnheld(conversationId);
     });
     this.evictions.set(conversationId, run);
     return run;
+  }
+
+  /** No session, view or queued or running launch holds the conversation: forget its size. */
+  private forgetViewSizeIfUnheld(conversationId: string): void {
+    if (
+      this.sessions.has(conversationId) ||
+      this.logs.get(conversationId)?.subscribers ||
+      this.launching.has(conversationId) ||
+      this.queuedLaunches.has(conversationId)
+    ) {
+      return;
+    }
+    this.viewSizes.delete(conversationId);
   }
 
   /** Runs a launch under the key's mutex; `launching` marks it from its claim to its end. */
@@ -981,6 +989,7 @@ export class TuiAgentsRuntime {
         return await launch();
       } finally {
         this.launching.delete(conversationId);
+        this.forgetViewSizeIfUnheld(conversationId);
       }
     });
   }

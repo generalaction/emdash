@@ -358,10 +358,26 @@ class Harness {
       expect(current!.proc.killCount).toBe(0);
     }
 
-    const kept = (this.runtime as unknown as { viewSizes: Map<string, unknown> }).viewSizes;
+    const runtimeState = this.runtime as unknown as {
+      viewSizes: Map<string, unknown>;
+      sessions: Map<string, unknown>;
+      launching: Set<string>;
+      queuedLaunches: Map<string, unknown>;
+    };
     for (const key of KEYS) {
-      // (g) The runtime keeps exactly the last size it accepted since the key's last delete.
-      expect(kept.get(key), `${key} kept size`).toEqual(this.viewSizes.get(key));
+      const held =
+        runtimeState.sessions.has(key) ||
+        runtimeState.launching.has(key) ||
+        runtimeState.queuedLaunches.has(key);
+      // (g) A size is kept only while a session or launch holds the key (no views here), and
+      // then it is the last size accepted since the key's last delete.
+      if (!held) {
+        expect(runtimeState.viewSizes.has(key), `${key} size kept with nothing holding it`).toBe(
+          false
+        );
+        this.viewSizes.delete(key);
+      }
+      expect(runtimeState.viewSizes.get(key), `${key} kept size`).toEqual(this.viewSizes.get(key));
       const last = this.lastOp(key);
       // (d) A deleted session never has a record.
       if (last && (last.kind === 'delete' || last.kind === 'kill') && last.done) {
