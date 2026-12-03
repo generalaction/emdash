@@ -42,7 +42,12 @@ async function hold({ dir, mode, holdMs, timeoutMs }: WorkerRequest): Promise<st
   return overlapNew ? `two new holders: ${process.pid} and ${overlapNew}` : null;
 }
 
-/** Creates a marker with this pid; returns the live holder found instead, if any. */
+/**
+ * Creates a marker with this pid; returns the holder found inside instead, if any. A killed
+ * holder's marker stays behind, and the kernel releases its locks while the process still shows
+ * as running, so an apparently live owner is watched: if it dies, the marker was stale; if it
+ * removes the marker itself, it was holding at the same time.
+ */
 async function enter(marker: string): Promise<string | null> {
   for (;;) {
     try {
@@ -52,10 +57,12 @@ async function enter(marker: string): Promise<string | null> {
       return null;
     } catch {
       const other = Number(await readFile(marker, 'utf8').catch(() => '0'));
-      if (other > 0 && isLive(other)) {
-        // Overwrite so the check stays meaningful, and report the overlap.
-        return String(other);
+      for (let i = 0; i < 400 && other > 0 && isLive(other); i += 1) {
+        const owner = await readFile(marker, 'utf8').catch(() => null);
+        if (owner !== String(other)) return String(other);
+        await new Promise((resolve) => setTimeout(resolve, 5));
       }
+      if (other > 0 && isLive(other)) return String(other);
       await unlink(marker).catch(() => {}); // left by a killed holder
     }
   }
