@@ -77,6 +77,12 @@ interface QueuedLaunch {
 }
 const RESPAWN_DELAY_MS = 500;
 const MAX_UNEXPECTED_RESPAWNS = 1;
+/** node-pty takes a 16-bit signed count on Windows and unsigned on Unix. */
+const MAX_TERMINAL_DIMENSION = 32_767;
+
+function isTerminalDimension(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_TERMINAL_DIMENSION;
+}
 const BUSY_OUTPUT_WINDOW_MS = 60_000;
 const PROMPT_SPILL_CLEANUP_TIMEOUT_MS = 5_000;
 
@@ -110,6 +116,12 @@ export class TuiAgentsRuntime {
   private readonly launching = new Set<string>();
   /** Starts and resumes waiting for the key's launch mutex. */
   private readonly queuedLaunches = new Map<string, Set<QueuedLaunch>>();
+  /**
+   * The last size a view sent for each conversation. A view sends a size once, so every later
+   * PTY of the conversation (start, restart, respawn) starts at it, not at the start estimate.
+   * Kept only while a session, a view or a launch holds the conversation (and until deleted).
+   */
+  private readonly viewSizes = new Map<string, { cols: number; rows: number }>();
   // Never reset, so a restarted key can never reuse a number an older spawn still holds.
   private lastGeneration = 0;
   readonly sessionsLiveModel: TuiSessionsLiveModel;
@@ -468,6 +480,7 @@ export class TuiAgentsRuntime {
 
   async deleteSession(conversationId: string): Promise<Result<void, TuiSessionControlError>> {
     this.cancelQueuedLaunches(conversationId);
+    this.viewSizes.delete(conversationId);
     await this.evict(conversationId, { cause: 'user', intent: 'remove' });
     return ok(undefined);
   }
@@ -509,7 +522,14 @@ export class TuiAgentsRuntime {
 
   resize(conversationId: string, cols: number, rows: number): Result<void, TuiInputError> {
     const active = this.sessions.get(conversationId);
-    if (!active?.pty) return err({ type: 'not-found', conversationId });
+    // Sizes come from a view of the conversation's output, or for its session.
+    if (!active && !this.logs.get(conversationId)?.subscribers) {
+      return err({ type: 'not-found', conversationId });
+    }
+    // Keep only a size a terminal can have; a spawn uses it as given.
+    if (!isTerminalDimension(cols) || !isTerminalDimension(rows)) return ok(undefined);
+    this.viewSizes.set(conversationId, { cols, rows });
+    if (!active?.pty) return ok(undefined);
     active.pty.resize(cols, rows);
     this.updateSessionSize(conversationId, cols, rows);
     return ok(undefined);
@@ -537,6 +557,7 @@ export class TuiAgentsRuntime {
           ) {
             this.logs.delete(key.conversationId);
           }
+          this.forgetViewSizeIfUnheld(key.conversationId);
         };
       },
     };
@@ -563,6 +584,7 @@ export class TuiAgentsRuntime {
     this.sessions.clear();
     this.logs.clear();
     this.configs.clear();
+    this.viewSizes.clear();
     await this.lifecycle.drainIntents();
   }
 
@@ -687,6 +709,7 @@ export class TuiAgentsRuntime {
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       return this.cancelledSpawn(config.input.conversationId);
     }
+    const spawnSize = this.viewSizes.get(config.input.conversationId) ?? config.input;
     let pty: PtySession;
     try {
       pty = await this.registry.create(
@@ -695,8 +718,8 @@ export class TuiAgentsRuntime {
           invocation: spawnSpec.invocation,
           cwd: config.input.cwd,
           env: spawnSpec.env,
-          cols: config.input.cols,
-          rows: config.input.rows,
+          cols: spawnSize.cols,
+          rows: spawnSize.rows,
         },
         {
           output: session.output,
@@ -796,6 +819,11 @@ export class TuiAgentsRuntime {
     }
 
     session.pty = pty;
+    // A size the view sent while the PTY was spawning.
+    const latestSize = this.viewSizes.get(config.input.conversationId) ?? spawnSize;
+    if (latestSize.cols !== spawnSize.cols || latestSize.rows !== spawnSize.rows) {
+      pty.resize(latestSize.cols, latestSize.rows);
+    }
     // Lifecycle report (spec §7.4): a resume spawn is optimistically 'loaded' (the CLI owns
     // replay; early exit triggers the fresh-fallback respawn below, which reports
     // 'replaced-by-new'); a fresh-fallback respawn means history was not restored; a plain
@@ -827,8 +855,8 @@ export class TuiAgentsRuntime {
       sessionId: this.currentProviderSessionId(config.input.conversationId, config.input.sessionId),
       status: 'running',
       pid: pty.getPid(),
-      cols: config.input.cols,
-      rows: config.input.rows,
+      cols: latestSize.cols,
+      rows: latestSize.rows,
       resume: isResuming ? { requested: true, outcome: 'resumed' } : resumeState,
       startedAt,
     });
@@ -935,9 +963,23 @@ export class TuiAgentsRuntime {
     if (pending) return pending;
     const run = this.lifecycle.evict(conversationId, opts).finally(() => {
       if (this.evictions.get(conversationId) === run) this.evictions.delete(conversationId);
+      this.forgetViewSizeIfUnheld(conversationId);
     });
     this.evictions.set(conversationId, run);
     return run;
+  }
+
+  /** No session, view or queued or running launch holds the conversation: forget its size. */
+  private forgetViewSizeIfUnheld(conversationId: string): void {
+    if (
+      this.sessions.has(conversationId) ||
+      this.logs.get(conversationId)?.subscribers ||
+      this.launching.has(conversationId) ||
+      this.queuedLaunches.has(conversationId)
+    ) {
+      return;
+    }
+    this.viewSizes.delete(conversationId);
   }
 
   /** Runs a launch under the key's mutex; `launching` marks it from its claim to its end. */
@@ -947,6 +989,7 @@ export class TuiAgentsRuntime {
         return await launch();
       } finally {
         this.launching.delete(conversationId);
+        this.forgetViewSizeIfUnheld(conversationId);
       }
     });
   }
