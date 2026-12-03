@@ -1,6 +1,7 @@
 // Law: for every sequence of open / request close / force close / close others / move / split /
 // close pane / focus / snapshot round trip over chat, subagent, terminal-style conversation and
-// file tabs, the panes stay a valid layout with one active tab each, no subagent tab outlives a
+// file tabs, the panes, their tabs, active tabs and the focused pane match a model updated by each
+// command, the panes stay a valid layout with one active tab each, no subagent tab outlives a
 // user-closed chat, "close others" keeps exactly the chosen tab, a conversation's attention is
 // acknowledged (markSeen) by a user close of its tab and never by a programmatic close, preview
 // replacement, pane close, snapshot restore or teardown, and snapshots round trip.
@@ -346,9 +347,221 @@ function assertInvariants(world: World): void {
   expect(world.stray, 'acknowledged outside a user close').toEqual([]);
 }
 
+// ── Model ────────────────────────────────────────────────────────────────────
+//
+// The expected layout: panes in order, each with its tabs in order and its active tab, plus the
+// focused pane. Every command applies the expected change here and then compares it with the
+// real PaneLayoutStore, so an operation that does nothing (or the wrong thing) is caught even when
+// the layout stays structurally valid.
+
+type TabKind = 'acp-chat' | 'acp-subagent' | 'conversation' | 'file';
+
+interface ModelTab {
+  readonly kind: TabKind;
+  key: string;
+  conversationId?: string;
+  preview: boolean;
+}
+
+interface ModelPane {
+  tabs: ModelTab[];
+  /** The pane's active tab (the first tab stands in when unset). */
+  active: ModelTab | undefined;
+  /** Tab count the pane's empty-pane auto-close last saw. */
+  seenLength: number;
+}
+
+interface Model {
+  panes: ModelPane[];
+  focused: ModelPane;
+}
+
+const MAX_PANES = 8;
+
+function newModel(): Model {
+  const pane: ModelPane = { tabs: [], active: undefined, seenLength: 0 };
+  return { panes: [pane], focused: pane };
+}
+
+function keyOf(kind: TabKind, args: Record<string, unknown>): string {
+  if (kind === 'file') return String(args.path);
+  if (kind === 'acp-subagent') return `${String(args.conversationId)}:${String(args.sessionId)}`;
+  return String(args.conversationId);
+}
+
+function label(kind: string, key: string, preview: boolean): string {
+  return `${kind}:${key}${preview ? ' (preview)' : ''}`;
+}
+
+/** Panes whose tab list changed during one command, in the order they first changed. */
+type Touched = ModelPane[];
+
+function touch(touched: Touched, pane: ModelPane): void {
+  if (!touched.includes(pane)) touched.push(pane);
+}
+
+function removeTab(pane: ModelPane, tab: ModelTab, touched: Touched): void {
+  const index = pane.tabs.indexOf(tab);
+  if (index === -1) return;
+  pane.tabs.splice(index, 1);
+  if (pane.active === tab) pane.active = pane.tabs[index] ?? pane.tabs[index - 1];
+  touch(touched, pane);
+}
+
+/** A user close: closing a chat also closes its subagent tabs everywhere except `kept`. */
+function userRemoveTab(
+  model: Model,
+  pane: ModelPane,
+  tab: ModelTab,
+  kept: ModelTab | undefined,
+  touched: Touched
+): void {
+  if (!pane.tabs.includes(tab)) return;
+  removeTab(pane, tab, touched);
+  if (tab.kind !== 'acp-chat') return;
+  for (const other of model.panes) {
+    for (const sub of [...other.tabs]) {
+      if (sub.kind === 'acp-subagent' && sub !== kept && sub.conversationId === tab.conversationId)
+        removeTab(other, sub, touched);
+    }
+  }
+}
+
+function moveTab(
+  model: Model,
+  from: ModelPane,
+  tab: ModelTab,
+  to: ModelPane,
+  touched: Touched
+): void {
+  if (from === to) return;
+  removeTab(from, tab, touched);
+  to.tabs.push(tab);
+  to.active = tab;
+  touch(touched, to);
+  model.focused = to;
+}
+
+function closePane(model: Model, pane: ModelPane): void {
+  if (model.panes.length <= 1) return;
+  const index = model.panes.indexOf(pane);
+  if (index === -1) return;
+  const adjacent = model.panes[index < model.panes.length - 1 ? index + 1 : index - 1];
+  model.panes.splice(index, 1);
+  if (model.focused === pane) model.focused = adjacent;
+}
+
+/** After a command, a pane that was emptied closes while others remain. */
+function settle(model: Model, touched: Touched): void {
+  for (const pane of touched) {
+    if (!model.panes.includes(pane) || pane.tabs.length === pane.seenLength) continue;
+    pane.seenLength = pane.tabs.length;
+    if (pane.tabs.length === 0) closePane(model, pane);
+  }
+}
+
+function resolveModelTarget(model: Model, target: TargetChoice): ModelPane {
+  if (target === 'active') return model.focused;
+  if (typeof target === 'object') return model.panes[target.paneIndex % model.panes.length];
+  const index = model.panes.indexOf(model.focused);
+  const adjacent = model.panes[target === 'right' ? index + 1 : index - 1];
+  if (adjacent) {
+    model.focused = adjacent;
+    return adjacent;
+  }
+  if (model.panes.length >= MAX_PANES) return model.focused;
+  const pane: ModelPane = { tabs: [], active: undefined, seenLength: 0 };
+  model.panes.splice(target === 'right' ? index + 1 : index, 0, pane);
+  model.focused = pane;
+  return pane;
+}
+
+function modelOpen(
+  model: Model,
+  kind: TabKind,
+  args: Record<string, unknown>,
+  preview: boolean,
+  target: TargetChoice
+): void {
+  const touched: Touched = [];
+  const key = keyOf(kind, args);
+  const conversationId = args.conversationId as string | undefined;
+  // Single-mount kinds focus (or move to an explicit pane) an already open tab.
+  if (kind !== 'file') {
+    for (const pane of model.panes) {
+      const existing = pane.tabs.find((tab) => tab.kind === kind && tab.key === key);
+      if (!existing) continue;
+      if (!preview) existing.preview = false;
+      const explicit =
+        typeof target === 'object' ? model.panes[target.paneIndex % model.panes.length] : undefined;
+      if (explicit && explicit !== pane) {
+        moveTab(model, pane, existing, explicit, touched);
+        settle(model, touched);
+      } else {
+        model.focused = pane;
+        pane.active = existing;
+      }
+      return;
+    }
+  }
+  const pane = resolveModelTarget(model, target);
+  // A preview open replaces the pane's preview tab of the same kind in place.
+  const previewTab = preview
+    ? pane.tabs.find((tab) => tab.kind === kind && tab.preview)
+    : undefined;
+  if (previewTab) {
+    previewTab.key = key;
+    previewTab.conversationId = conversationId;
+    pane.active = previewTab;
+    return;
+  }
+  const tab: ModelTab = { kind, key, conversationId, preview };
+  pane.tabs.push(tab);
+  pane.active = tab;
+  touch(touched, pane);
+  settle(model, touched);
+}
+
+function describeModel(model: Model) {
+  return {
+    panes: model.panes.map((pane) => {
+      const active = pane.active && pane.tabs.includes(pane.active) ? pane.active : pane.tabs[0];
+      return {
+        tabs: pane.tabs.map((tab) => label(tab.kind, tab.key, tab.preview)),
+        active: active ? pane.tabs.indexOf(active) : -1,
+      };
+    }),
+    focused: model.panes.indexOf(model.focused),
+  };
+}
+
+function describeLayout(layout: PaneLayoutStore) {
+  return {
+    panes: layout.groups.map(({ pane }) => ({
+      tabs: pane.tabOrder.map((tabId) => {
+        const entry = pane.entries.get(tabId);
+        if (!entry) return `missing:${tabId}`;
+        const key = pane.registry.get(entry.kind).resourceKey(entry.state as never);
+        return label(entry.kind, key, entry.isPreview);
+      }),
+      active: pane.tabOrder.indexOf(pane.resolvedActiveTabId ?? ''),
+    })),
+    focused: layout.groups.findIndex((group) => group.paneId === layout.activePaneId),
+  };
+}
+
+function expectModel(model: Model, layout: PaneLayoutStore): void {
+  expect(describeLayout(layout), 'layout matches the model').toEqual(describeModel(model));
+}
+
+/** Invariants on the real world, then the model comparison. */
+function check(model: Model, world: World): void {
+  assertInvariants(world);
+  expectModel(model, world.layout);
+}
+
 // ── Commands ─────────────────────────────────────────────────────────────────
 
-type Model = Record<string, never>;
 type Cmd = fc.Command<Model, World>;
 
 const chatIdArb = fc.constantFrom('c1', 'c2');
@@ -366,40 +579,68 @@ function resolveTarget(layout: PaneLayoutStore, target: TargetChoice) {
 
 class OpenCommand implements Cmd {
   constructor(
-    readonly kind: 'acp-chat' | 'acp-subagent' | 'conversation' | 'file',
+    readonly kind: TabKind,
     readonly args: Record<string, unknown>,
     readonly preview: boolean,
     readonly target: TargetChoice
   ) {}
   check = () => true;
-  run(_m: Model, world: World): void {
-    world.layout.open(this.kind, this.args, {
-      preview: this.preview,
-      target: resolveTarget(world.layout, this.target),
-    });
-    assertInvariants(world);
+  run(model: Model, world: World): void {
+    const target = resolveTarget(world.layout, this.target);
+    world.layout.open(this.kind, this.args, { preview: this.preview, target });
+    modelOpen(model, this.kind, this.args, this.preview, this.target);
+    check(model, world);
   }
   toString = () =>
     `open(${this.kind}, ${JSON.stringify(this.args)}, preview=${this.preview}, ${JSON.stringify(this.target)})`;
 }
 
+/** A tab located in both the model and the real layout (they match before every command). */
+interface Picked {
+  modelPane: ModelPane;
+  modelTab: ModelTab;
+  paneId: string;
+  pane: PaneStore;
+  tabId: string;
+}
+
+function locate(model: Model, world: World, modelPane: ModelPane, modelTab: ModelTab): Picked {
+  const group = world.layout.groups[model.panes.indexOf(modelPane)];
+  return {
+    modelPane,
+    modelTab,
+    paneId: group.paneId,
+    pane: group.pane,
+    tabId: group.pane.tabOrder[modelPane.tabs.indexOf(modelTab)],
+  };
+}
+
+function modelTabs(model: Model): Array<{ pane: ModelPane; tab: ModelTab }> {
+  return model.panes.flatMap((pane) => pane.tabs.map((tab) => ({ pane, tab })));
+}
+
 abstract class PickTabCommand implements Cmd {
   constructor(readonly pick: number) {}
   check = () => true;
-  protected picked(world: World) {
-    const tabs = allTabs(world.layout);
-    return tabs.length === 0 ? undefined : tabs[this.pick % tabs.length];
+  protected picked(model: Model, world: World): Picked | undefined {
+    const tabs = modelTabs(model);
+    if (tabs.length === 0) return undefined;
+    const { pane, tab } = tabs[this.pick % tabs.length];
+    return locate(model, world, pane, tab);
   }
-  abstract run(m: Model, world: World): void;
+  abstract run(model: Model, world: World): void;
 }
 
 class RequestCloseCommand extends PickTabCommand {
-  run(_m: Model, world: World): void {
-    const tab = this.picked(world);
+  run(model: Model, world: World): void {
+    const tab = this.picked(model, world);
     if (!tab) return;
     const resource = tab.pane._resources.get(tab.tabId) as unknown as { uid: number };
     const entry = tab.pane.entries.get(tab.tabId);
     userClose(world, () => tab.pane.requestCloseTab(tab.tabId));
+    const touched: Touched = [];
+    userRemoveTab(model, tab.modelPane, tab.modelTab, undefined, touched);
+    settle(model, touched);
     const record = world.tracked.get(resource.uid);
     if (entry?.kind === 'acp-subagent' || entry?.kind === 'file') {
       expect(record?.closed, 'a user-closed tab gets onClose once').toBe(1);
@@ -412,52 +653,56 @@ class RequestCloseCommand extends PickTabCommand {
       );
       expect(dangling, 'subagent tabs outlive their closed conversation').toEqual([]);
     }
-    assertInvariants(world);
+    check(model, world);
   }
   toString = () => `requestClose(#${this.pick})`;
 }
 
 class ForceCloseCommand extends PickTabCommand {
-  run(_m: Model, world: World): void {
-    const tab = this.picked(world);
+  run(model: Model, world: World): void {
+    const tab = this.picked(model, world);
     if (!tab) return;
     tab.pane.closeTab(tab.tabId);
-    assertInvariants(world);
+    const touched: Touched = [];
+    removeTab(tab.modelPane, tab.modelTab, touched);
+    settle(model, touched);
+    check(model, world);
   }
   toString = () => `forceClose(#${this.pick})`;
 }
 
-function closeOthers(world: World, pane: PaneStore, tabId: string): void {
-  userClose(world, () => pane.closeOthers(tabId));
-  expect(pane.tabOrder, 'close others keeps exactly the chosen tab').toEqual([tabId]);
-  assertInvariants(world);
+function closeOthers(model: Model, world: World, tab: Picked): void {
+  userClose(world, () => tab.pane.closeOthers(tab.tabId));
+  const touched: Touched = [];
+  for (const other of tab.modelPane.tabs.filter((t) => t !== tab.modelTab)) {
+    userRemoveTab(model, tab.modelPane, other, tab.modelTab, touched);
+  }
+  settle(model, touched);
+  expect(tab.pane.tabOrder, 'close others keeps exactly the chosen tab').toEqual([tab.tabId]);
+  check(model, world);
 }
 
 class CloseOthersCommand extends PickTabCommand {
-  run(_m: Model, world: World): void {
-    const tab = this.picked(world);
-    if (tab) closeOthers(world, tab.pane, tab.tabId);
+  run(model: Model, world: World): void {
+    const tab = this.picked(model, world);
+    if (tab) closeOthers(model, world, tab);
   }
   toString = () => `closeOthers(#${this.pick})`;
 }
 
 /** Close others from a subagent tab, preferring one whose chat shares its pane. */
 class CloseOthersFromSubagentCommand extends PickTabCommand {
-  run(_m: Model, world: World): void {
-    const subagents = allTabs(world.layout).filter(
-      ({ pane, tabId }) => pane.entries.get(tabId)?.kind === 'acp-subagent'
-    );
-    const withChat = subagents.filter(({ pane, tabId }) =>
-      pane.tabOrder.some(
-        (other) =>
-          pane.entries.get(other)?.kind === 'acp-chat' &&
-          conversationOf(pane, other) === conversationOf(pane, tabId)
+  run(model: Model, world: World): void {
+    const subagents = modelTabs(model).filter(({ tab }) => tab.kind === 'acp-subagent');
+    const withChat = subagents.filter(({ pane, tab }) =>
+      pane.tabs.some(
+        (other) => other.kind === 'acp-chat' && other.conversationId === tab.conversationId
       )
     );
     const candidates = withChat.length > 0 ? withChat : subagents;
     if (candidates.length === 0) return;
-    const tab = candidates[this.pick % candidates.length];
-    closeOthers(world, tab.pane, tab.tabId);
+    const { pane, tab } = candidates[this.pick % candidates.length];
+    closeOthers(model, world, locate(model, world, pane, tab));
   }
   toString = () => `closeOthersFromSubagent(#${this.pick})`;
 }
@@ -469,24 +714,43 @@ class MoveCommand extends PickTabCommand {
   ) {
     super(pick);
   }
-  run(_m: Model, world: World): void {
-    const tab = this.picked(world);
+  run(model: Model, world: World): void {
+    const tab = this.picked(model, world);
     if (!tab) return;
     const resource = tab.pane._resources.get(tab.tabId);
     const to = world.layout.groups[this.toPane % world.layout.groups.length];
     world.layout.moveTab(tab.tabId, tab.paneId, to.paneId);
+    const touched: Touched = [];
+    moveTab(
+      model,
+      tab.modelPane,
+      tab.modelTab,
+      model.panes[this.toPane % model.panes.length],
+      touched
+    );
+    settle(model, touched);
     const owner = world.layout.groups.find((g) => g.pane.entries.has(tab.tabId));
     expect(owner?.pane._resources.get(tab.tabId), 'a moved tab keeps its resource').toBe(resource);
-    assertInvariants(world);
+    check(model, world);
   }
   toString = () => `move(#${this.pick} -> pane ${this.toPane})`;
 }
 
 class SplitRightCommand implements Cmd {
   check = () => true;
-  run(_m: Model, world: World): void {
+  run(model: Model, world: World): void {
     world.layout.splitRight();
-    assertInvariants(world);
+    const source = model.focused;
+    if (model.panes.length < MAX_PANES && source.tabs.length >= 2) {
+      const active =
+        source.active && source.tabs.includes(source.active) ? source.active : source.tabs[0];
+      const pane: ModelPane = { tabs: [], active: undefined, seenLength: 0 };
+      model.panes.splice(model.panes.indexOf(source) + 1, 0, pane);
+      const touched: Touched = [];
+      moveTab(model, source, active, pane, touched);
+      settle(model, touched);
+    }
+    check(model, world);
   }
   toString = () => 'splitRight()';
 }
@@ -494,9 +758,10 @@ class SplitRightCommand implements Cmd {
 class ClosePaneCommand implements Cmd {
   constructor(readonly index: number) {}
   check = () => true;
-  run(_m: Model, world: World): void {
+  run(model: Model, world: World): void {
     world.layout.closePane(world.layout.groups[this.index % world.layout.groups.length].paneId);
-    assertInvariants(world);
+    closePane(model, model.panes[this.index % model.panes.length]);
+    check(model, world);
   }
   toString = () => `closePane(${this.index})`;
 }
@@ -508,7 +773,7 @@ class FocusCommand implements Cmd {
     readonly reorderTo: number
   ) {}
   check = () => true;
-  run(_m: Model, world: World): void {
+  run(model: Model, world: World): void {
     const group = world.layout.groups[this.paneIndex % world.layout.groups.length];
     world.layout.setActiveGroup(group.paneId);
     const order = group.pane.tabOrder;
@@ -516,7 +781,16 @@ class FocusCommand implements Cmd {
       group.pane.setActiveTab(order[this.tabIndex % order.length]);
       group.pane.reorderTabs(this.tabIndex % order.length, this.reorderTo % order.length);
     }
-    assertInvariants(world);
+    const pane = model.panes[this.paneIndex % model.panes.length];
+    model.focused = pane;
+    if (pane.tabs.length > 0) {
+      const from = this.tabIndex % pane.tabs.length;
+      const to = this.reorderTo % pane.tabs.length;
+      pane.active = pane.tabs[from];
+      const [moved] = pane.tabs.splice(from, 1);
+      pane.tabs.splice(to, 0, moved);
+    }
+    check(model, world);
   }
   toString = () =>
     `focus(pane ${this.paneIndex}, tab ${this.tabIndex}, reorder->${this.reorderTo})`;
@@ -524,13 +798,14 @@ class FocusCommand implements Cmd {
 
 class RoundTripCommand implements Cmd {
   check = () => true;
-  run(_m: Model, world: World): void {
+  run(model: Model, world: World): void {
     const snapshot = JSON.parse(JSON.stringify(world.layout.snapshot));
     const restored = createWorld();
     try {
       restored.layout.restoreSnapshot(snapshot);
       expect(JSON.parse(JSON.stringify(restored.layout.snapshot))).toEqual(snapshot);
       assertInvariants(restored);
+      expectModel(model, restored.layout);
     } finally {
       disposeWorld(restored);
     }
@@ -589,13 +864,15 @@ const commandsArb = fc.commands(
 describe('pane layout model', () => {
   const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
   it(
-    'for every sequence of tab and pane operations, panes stay a valid layout with one active tab each, no subagent tab outlives a user-closed chat, close others keeps the chosen tab, only user closes acknowledge attention, and snapshots round trip',
+    'for every sequence of tab and pane operations, the panes, their tabs, active tabs and the focused pane match the model, no subagent tab outlives a user-closed chat, close others keeps the chosen tab, only user closes acknowledge attention, and snapshots round trip',
     () => {
       fc.assert(
         fc.property(commandsArb, (commands) => {
           const world = createWorld();
           try {
-            fc.modelRun(() => ({ model: {}, real: world }), commands);
+            const model = newModel();
+            expectModel(model, world.layout);
+            fc.modelRun(() => ({ model, real: world }), commands);
           } finally {
             disposeWorld(world);
           }
