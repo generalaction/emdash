@@ -28,7 +28,11 @@
   working-tree files are never deleted (removing by path could hit a concurrent recreation)
 - deleting a worktree the registry created finishes a removal git left half done (admin entry
   gone, directory and its `.git` file still there): the directory is removed only after the
-  checks in `isLeftoverWorktree` pass; registered or adopted worktrees are never removed this way
+  checks in `leftoverRemovalRefusal` pass (no overlap with the repository, a listed worktree or
+  another registered workspace; no nested `.git`, mount point or unreadable directory below
+  it; scan bounded); a refusal says what was found. Registered or adopted worktrees are never
+  removed this way. The Workspaces delete dialog states a worktree's uncommitted changes, or
+  that a worktree Git cannot read may hold some
 - newly created task branches use `git worktree add --no-track`; the selected base ref is a
   starting point, not the branch's upstream
 - gitignored files named in `preservePatterns` are copied from the repository into the new

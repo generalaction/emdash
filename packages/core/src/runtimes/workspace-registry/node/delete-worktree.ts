@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { ExecError, type BoundExec } from '#services/exec/api';
+import { ExecError } from '#services/exec/api';
 import type { RegistryGitContext } from './git-context';
 import { validateWorktreePath } from './worktree-path-safety';
 
@@ -12,9 +12,30 @@ export type DeleteWorktreeExecution = {
   deleteBranch: boolean;
   /** Fallback branch name when the worktree is already gone from disk. */
   branchHint: string | null;
-  /** The registry created this worktree (not adopted or registered from an existing path). */
+  /** The registry created this worktree (see `isCreatedByRegistry`). */
   createdByRegistry: boolean;
+  /** The record's git admin name, when the registry has observed it. */
+  gitAdminName?: string | null;
+  /** Every other registered workspace path, and the other repositories, on this host. */
+  otherWorkspacePaths?: readonly string[];
+  otherRepositoryPaths?: readonly string[];
 };
+
+/** Only `createWorktree` writes `creation`; registered and adopted records have none. */
+export function isCreatedByRegistry(record: {
+  origin: string;
+  creation: unknown;
+  lastCreateOutcome: { status: string } | null;
+}): boolean {
+  return (
+    record.origin === 'registered' &&
+    record.creation !== null &&
+    record.lastCreateOutcome?.status === 'succeeded'
+  );
+}
+
+/** A leftover with more entries than this is refused rather than scanned without end. */
+export const LEFTOVER_SCAN_LIMIT = 2_000_000;
 
 /**
  * The failure class is host-decided here, where the failure is understood (ADR 0006):
@@ -46,7 +67,7 @@ export async function executeDeleteWorktree(
     mutation: 'remove',
   });
   // A removal that failed part-way leaves a directory git no longer knows (see
-  // `isLeftoverWorktree`); only a worktree the registry created may be finished that way.
+  // `leftoverRemovalRefusal`); only a worktree the registry created may be finished that way.
   if (!safe.success && !execution.createdByRegistry) {
     return { status: 'failed', class: 'terminal', message: safe.error.message };
   }
@@ -61,8 +82,13 @@ export async function executeDeleteWorktree(
     execution.worktreePath,
     async (): Promise<DeleteWorktreeExecutionResult | null> => {
       if (!safe.success) {
-        if (!(await isLeftoverWorktree(exec, execution.repositoryPath, execution.worktreePath))) {
-          return { status: 'failed', class: 'terminal', message: safe.error.message };
+        const refusal = await leftoverRemovalRefusal(execution);
+        if (refusal !== null) {
+          return {
+            status: 'failed',
+            class: 'terminal',
+            message: `${safe.error.message}. It was not removed: ${refusal}`,
+          };
         }
         try {
           // Checked immediately before; `fs.rm` unlinks symlinks inside and never follows them.
@@ -124,43 +150,122 @@ async function currentBranch(
 }
 
 /**
- * A directory a failed `git worktree remove` left behind: git already deleted the worktree's
- * admin entry, so the directory is no longer a worktree and plain path validation refuses it.
- * True only when the directory is a real directory (not a link) at exactly this path, its
- * `.git` is a regular file naming `<this repository's real common dir>/worktrees/<entry>`,
- * that entry does not exist, and `git worktree list` does not list the directory.
+ * Why a directory that is not a worktree any more must not be removed as the leftover of a
+ * failed `git worktree remove` (git deletes the admin entry first), or null when it may be.
+ * Checked on real paths immediately before the delete; any check that cannot be completed
+ * refuses. Each reason says what was found, so the user can clean up by hand.
  */
-export async function isLeftoverWorktree(
-  exec: BoundExec,
-  repositoryPath: string,
-  worktreePath: string
-): Promise<boolean> {
+export async function leftoverRemovalRefusal(
+  execution: DeleteWorktreeExecution,
+  scanLimit = LEFTOVER_SCAN_LIMIT
+): Promise<string | null> {
+  const target = execution.worktreePath;
   try {
-    const stat = await fs.lstat(worktreePath);
-    if (!stat.isDirectory() || (await fs.realpath(worktreePath)) !== worktreePath) return false;
-    const dotGit = path.join(worktreePath, '.git');
-    if (!(await fs.lstat(dotGit)).isFile()) return false;
+    if ((await fs.realpath(target)) !== target) return 'its path passes through a symbolic link';
+    const repository = await fs.realpath(execution.repositoryPath);
+    const overlapRepository = overlap(target, repository, 'the repository');
+    if (overlapRepository) return overlapRepository;
+
+    const dotGit = path.join(target, '.git');
+    if (!(await fs.lstat(dotGit)).isFile()) return 'its .git is not a file';
     const gitdir = /^gitdir: (.+)$/u.exec((await fs.readFile(dotGit, 'utf8')).trim())?.[1];
-    if (gitdir === undefined) return false;
-    const adminEntry = path.resolve(worktreePath, gitdir);
+    if (gitdir === undefined) return 'its .git file does not name a Git admin entry';
+    const exec = execution.git.exec(repository);
     const commonDir = (
       await exec.exec(['rev-parse', '--path-format=absolute', '--git-common-dir'])
     ).stdout.trim();
-    const worktreesDir = path.join(await fs.realpath(commonDir), 'worktrees');
-    const adminParent = await fs.realpath(path.dirname(adminEntry)).catch(() => null);
-    if ((adminParent ?? path.dirname(adminEntry)) !== worktreesDir) return false;
-    if (await pathExists(adminEntry)) return false;
-    const listed = (await exec.exec(['worktree', 'list', '--porcelain', '-z'])).stdout
-      .split('\0')
-      .filter((line) => line.startsWith('worktree '))
-      .map((line) => line.slice('worktree '.length));
-    const realListed = await Promise.all(listed.map((p) => fs.realpath(p).catch(() => p)));
-    return (
-      !realListed.includes(worktreePath) && (await fs.realpath(repositoryPath)) !== worktreePath
-    );
-  } catch {
-    return false;
+    const adminEntry = path.resolve(target, gitdir);
+    const [entriesDir, name] = gitdir.split(/[\\/]/).slice(-2);
+    if (
+      entriesDir !== 'worktrees' ||
+      path.dirname(adminEntry) !== path.join(await fs.realpath(commonDir), 'worktrees') ||
+      (execution.gitAdminName != null && name !== execution.gitAdminName)
+    ) {
+      return `its .git file names ${adminEntry}, not this worktree's entry in this repository`;
+    }
+    if (await pathExists(adminEntry)) return `git still has its admin entry ${adminEntry}`;
+
+    for (const listed of await listedWorktrees(execution, repository)) {
+      const found = overlap(target, listed, 'the worktree');
+      if (found) return `${found}, which git still lists`;
+    }
+    for (const other of execution.otherWorkspacePaths ?? []) {
+      const real = await fs.realpath(other).catch(() => path.resolve(other));
+      const found = overlap(target, real, 'the registered workspace');
+      if (found) return found;
+    }
+    return await scanForRefusal(target, scanLimit);
+  } catch (error) {
+    return `it could not be checked (${error instanceof Error ? error.message : String(error)})`;
   }
+}
+
+/** Equal, inside or containing `other`, described; null when the two are disjoint. */
+function overlap(target: string, other: string, what: string): string | null {
+  if (target === other) return `it is ${what} ${other}`;
+  if (isInside(target, other)) return `it is inside ${what} ${other}`;
+  if (isInside(other, target)) return `it contains ${what} ${other}`;
+  return null;
+}
+
+function isInside(candidate: string, parent: string): boolean {
+  const relative = path.relative(parent, candidate);
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+/** Real paths of every worktree git lists for this repository and the other known ones. */
+async function listedWorktrees(
+  execution: DeleteWorktreeExecution,
+  repository: string
+): Promise<string[]> {
+  const repositories = [repository];
+  for (const other of execution.otherRepositoryPaths ?? []) {
+    if (await pathExists(other)) repositories.push(other);
+  }
+  const listed: string[] = [];
+  for (const repo of repositories) {
+    const { stdout } = await execution.git
+      .exec(repo)
+      .exec(['worktree', 'list', '--porcelain', '-z']);
+    for (const line of stdout.split('\0')) {
+      if (!line.startsWith('worktree ')) continue;
+      const listedPath = line.slice('worktree '.length);
+      listed.push(await fs.realpath(listedPath).catch(() => path.resolve(listedPath)));
+    }
+  }
+  return listed;
+}
+
+/**
+ * Walks the directory without following links: refuses a nested `.git` (a repository,
+ * submodule or worktree inside), a mount point, an unreadable directory, or a tree too large
+ * to scan. Links are fine: the delete unlinks them and never descends through them.
+ */
+async function scanForRefusal(root: string, limit: number): Promise<string | null> {
+  const rootDevice = (await fs.lstat(root)).dev;
+  const pending = [root];
+  let seen = 0;
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      const full = path.join(directory, entry.name);
+      if (++seen > limit) {
+        return `it holds more than ${limit} entries, too many to check`;
+      }
+      if (entry.name === '.git' && directory !== root) {
+        return `it contains a nested Git repository, submodule or worktree at ${full}`;
+      }
+      if (!entry.isDirectory()) continue;
+      if ((await fs.lstat(full)).dev !== rootDevice) return `it contains a mount point at ${full}`;
+      pending.push(full);
+    }
+  }
+  return null;
 }
 
 async function pathExists(target: string): Promise<boolean> {
