@@ -1,7 +1,7 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { err, ok, type Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { AutomationsService } from '@core/features/automations/api/node/automations-service';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { projectEvents } from '@core/features/projects/api/node/project-events';
@@ -20,7 +20,7 @@ import {
   liveWorkspaces,
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
+import { storedWorkspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
 import type { MutationError } from '@core/primitives/wire/api/mutations';
 import type { AppDb } from '@core/services/app-db/node/db';
@@ -144,11 +144,16 @@ async function runProjectDeletion(
   // Host-artifact cascade: reachable provenance worktrees remove through the verb,
   // unreachable ones tombstone for the sweep, everything else untracks. This runs while
   // the task rows still exist, because they are how a retry finds the worktrees.
+  // Ownership is checked again right before each removal: the project is hidden by now, so
+  // the user may add the folder again and claim or reuse these rows meanwhile.
   for (const row of registryRows) {
+    const keep = async () => (await loadForeignOwnership(db, projectId))(row);
+    if (await keep()) continue;
     await removeProjectWorkspace(db, dependencies.runtimes, {
       workspace: row,
       host: operationHostRef({ workspace: row, repository }),
       createdAt,
+      keep,
     });
   }
   appDbPokes.workspaces.poke({ projectId });
@@ -170,9 +175,7 @@ async function runProjectDeletion(
 
 /**
  * Tracked registry rows referenced by the project (task workspaces + the repository row)
- * and owned by nothing else. A row is owned elsewhere when another live project has it as
- * its repository, a live task or an automation of another live project uses it, or it has
- * the same path on the same host as such a row. Rows can be shared: a project re-added on
+ * and not owned elsewhere (`loadForeignOwnership`). Rows can be shared: a project re-added on
  * a folder after an interrupted delete, or a duplicate project that the registry backfill
  * retired by tombstoning it onto the survivor's workspace.
  */
@@ -194,54 +197,53 @@ async function loadProjectRegistryRows(
     .from(workspaces)
     .where(and(inArray(workspaces.id, [...candidateIds]), liveWorkspaces()));
 
+  const owned = await loadForeignOwnership(db, project.id);
+  return candidates.filter((row) => !owned(row));
+}
+
+/**
+ * What other live projects own: their repository rows, the workspaces of their live tasks
+ * and of their live automations, and every row for the same directory as one of those
+ * (the registry's own path identity). Returns "is this row owned elsewhere".
+ */
+async function loadForeignOwnership(
+  db: AppDb,
+  projectId: string
+): Promise<(row: WorkspaceRow) => boolean> {
+  const otherLive = and(ne(projects.id, projectId), isNull(projects.deletedAt));
   const otherProjects = await db
     .select({ id: projects.repositoryWorkspaceId })
     .from(projects)
-    .where(and(ne(projects.id, project.id), isNull(projects.deletedAt)));
+    .where(otherLive);
   const otherTasks = await db
     .select({ id: tasks.workspaceId })
     .from(tasks)
     .innerJoin(projects, eq(projects.id, tasks.projectId))
-    .where(
-      and(ne(tasks.projectId, project.id), isNull(tasks.deletedAt), isNull(projects.deletedAt))
-    );
-  // Raw text: only the ids matter, and no stored config may fail the delete by not parsing.
+    .where(and(otherLive, isNull(tasks.deletedAt)));
   const otherAutomations = await db
-    .select({
-      taskConfig: sql<string | null>`${automations.taskConfig}`,
-    })
+    .select({ config: automations.taskConfig })
     .from(automations)
     .innerJoin(projects, eq(projects.id, automations.projectId))
-    .where(
-      and(
-        ne(automations.projectId, project.id),
-        isNull(automations.deletedAt),
-        isNull(projects.deletedAt)
-      )
-    );
-  const ownedIds = new Set(
-    [...otherProjects, ...otherTasks].flatMap((row) => (row.id === null ? [] : [row.id]))
-  );
-  for (const row of otherAutomations) {
-    if (!row.taskConfig) continue;
-    for (const match of row.taskConfig.matchAll(/"workspaceId":"([^"]+)"/g)) {
-      ownedIds.add(match[1]!);
-    }
+    .where(and(otherLive, isNull(automations.deletedAt)));
+  const ids = new Set<string>();
+  for (const { id } of [...otherProjects, ...otherTasks]) if (id) ids.add(id);
+  for (const { config } of otherAutomations) {
+    const target = config?.workspaceConfig.workspace;
+    if (target?.kind === 'repository-instance') ids.add(target.workspaceId);
   }
-  const owned = ownedIds.size
+  const owned = ids.size
     ? await db
         .select()
         .from(workspaces)
-        .where(inArray(workspaces.id, [...ownedIds]))
+        .where(inArray(workspaces.id, [...ids]))
     : [];
-  const ownedPaths = new Set(owned.flatMap((row) => (row.path ? [hostPathKey(row)] : [])));
-  return candidates.filter(
-    (row) => !ownedIds.has(row.id) && !(row.path && ownedPaths.has(hostPathKey(row)))
-  );
+  const paths = new Set(owned.flatMap((row) => pathIdentity(row) ?? []));
+  return (row) => ids.has(row.id) || paths.has(pathIdentity(row) ?? '');
 }
 
-function hostPathKey(row: WorkspaceRow): string {
-  return `${row.location}:${row.sshConnectionId ?? ''}:${workspacePathIdentityKey(row.path ?? '')}`;
+function pathIdentity(row: WorkspaceRow): string | undefined {
+  if (!row.location || !row.path) return undefined;
+  return storedWorkspacePathIdentityKey(row.location, row.sshConnectionId, row.path);
 }
 
 async function purgeProjectLocalState(
