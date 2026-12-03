@@ -1,13 +1,15 @@
 /**
- * Issue #3595: a project delete that stops at any step can be finished, and finishing it
- * leaves the same state as a delete that never stopped.
+ * Issue #3595: every step of a project delete is safe to run twice. A delete that stops at
+ * any step and is requested again for the same project id finishes, and finishing it
+ * leaves the same state as a delete that never stopped. (Nothing requests it unattended;
+ * see `deleteProject`.)
  *
  * The project has an automation attached (the P1b case), two tasks with provenance
  * worktrees, conversations, a terminal, settings, a remote and search index rows. Every
  * awaited dependency call is a gate; the test runs one uninterrupted delete to count
  * them, then for each gate:
  * - crash: the call never settles and the run is abandoned; a fresh module graph (the
- *   next process) runs `resumeProjectDeletions`, as boot does;
+ *   next process) calls `deleteProject` for the same id;
  * - failure: the call throws; the same process calls `deleteProject` again, as the user
  *   would.
  * Afterwards nothing may reference the project (the per-reference list D1 of
@@ -98,8 +100,7 @@ function makeGates(fault?: { at: number; kind: 'crash' | 'failure' }) {
 /** One process: a fresh module graph wired to the shared fixture and host. */
 async function boot(fixture: Fixture, host: Host, gate: () => Promise<void>) {
   vi.resetModules();
-  const { deleteProject, resumeProjectDeletions } =
-    await import('@core/features/projects/node/operations/deleteProject');
+  const { deleteProject } = await import('@core/features/projects/node/operations/deleteProject');
   const { AutomationsService } =
     await import('@core/features/automations/api/node/automations-service');
   const { getProjectById } = await import('@core/features/projects/node/operations/getProjects');
@@ -179,7 +180,6 @@ async function boot(fixture: Fixture, host: Host, gate: () => Promise<void>) {
   };
   return {
     deleteProject: () => deleteProject(dependencies, 'project-1'),
-    resume: () => resumeProjectDeletions(dependencies),
   };
 }
 
@@ -282,7 +282,7 @@ describe('deleteProject: interrupted at any step, then retried (#3595)', () => {
     expect(gateCount).toBeGreaterThan(10);
   });
 
-  it('a crash at any step is finished by the next process with the same end state', async () => {
+  it('a crash at any step is finished by a later delete of the same id, with the same end state', async () => {
     const { state: expected, gateCount } = await uninterrupted();
     for (let at = 1; at <= gateCount; at += 1) {
       const fixture = await freshFixture();
@@ -291,7 +291,7 @@ describe('deleteProject: interrupted at any step, then retried (#3595)', () => {
       void (await boot(fixture, host, crashing.gate)).deleteProject();
       await crashing.faulted;
 
-      await (await boot(fixture, host, makeGates().gate)).resume();
+      await (await boot(fixture, host, makeGates().gate)).deleteProject();
 
       expect({ at, state: snapshot(fixture, host) }).toEqual({ at, state: expected });
       expect(referencesToDeletedProject(fixture)).toEqual(noReferences);
@@ -329,7 +329,8 @@ describe('deleteProject: interrupted at any step, then retried (#3595)', () => {
     const fixture = await freshFixture();
     fixture.sqlite.exec(`UPDATE projects SET deleted_at = '2026-12-03' WHERE id = 'project-1'`);
     const host = makeHost();
-    await (await boot(fixture, host, makeGates().gate)).resume();
+    const result = await (await boot(fixture, host, makeGates().gate)).deleteProject();
+    expect(result.success).toBe(true);
     expect(referencesToDeletedProject(fixture)).toEqual(noReferences);
     expect([...host.deployments]).toEqual(['automation-2']);
   });

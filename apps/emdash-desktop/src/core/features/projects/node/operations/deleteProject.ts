@@ -1,7 +1,7 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { err, ok, type Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { AutomationsService } from '@core/features/automations/api/node/automations-service';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { projectEvents } from '@core/features/projects/api/node/project-events';
@@ -20,11 +20,12 @@ import {
   liveWorkspaces,
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
+import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
 import type { MutationError } from '@core/primitives/wire/api/mutations';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
-import { projects, tasks, type WorkspaceRow } from '@core/services/app-db/node/schema';
+import { automations, projects, tasks, type WorkspaceRow } from '@core/services/app-db/node/schema';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
 
 /**
@@ -55,9 +56,11 @@ export type ProjectDeletionDependencies = {
 const deletionsInFlight = new Set<string>();
 
 /**
- * Deletes a project, or finishes the deletion of one already tombstoned (an earlier
- * attempt failed or the process died). Every step after the tombstone is safe to run
- * again, and the tombstoned row stays until the last step, so a retry finds it.
+ * Deletes a project. An explicit request for a project already tombstoned (an earlier
+ * attempt failed; the renderer restores the project in its list then) finishes it: every
+ * step after the tombstone is safe to run again, and the tombstoned row stays until the
+ * last step, so a retry finds it. Nothing calls this unattended: `deleted_at` is also
+ * set by other code (registry backfill retires duplicate projects with it).
  */
 export async function deleteProject(
   dependencies: ProjectDeletionDependencies,
@@ -71,28 +74,6 @@ export async function deleteProject(
     return await runProjectDeletion(dependencies, projectId);
   } finally {
     deletionsInFlight.delete(projectId);
-  }
-}
-
-/** Finishes every deletion an earlier run tombstoned but did not complete. Never throws. */
-export async function resumeProjectDeletions(
-  dependencies: ProjectDeletionDependencies
-): Promise<void> {
-  const pending = await dependencies.db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(isNotNull(projects.deletedAt));
-  for (const { id } of pending) {
-    const failure = await deleteProject(dependencies, id).then(
-      (result) => (result.success ? undefined : result.error.message),
-      (error: unknown) => String(error)
-    );
-    if (failure) {
-      dependencies.logger.warn('deleteProject: could not finish an interrupted deletion', {
-        projectId: id,
-        error: failure,
-      });
-    }
   }
 }
 
@@ -187,7 +168,14 @@ async function runProjectDeletion(
   return ok(undefined);
 }
 
-/** Tracked registry rows referenced by the project: task workspaces + the repository row. */
+/**
+ * Tracked registry rows referenced by the project (task workspaces + the repository row)
+ * and owned by nothing else. A row is owned elsewhere when another live project has it as
+ * its repository, a live task or an automation of another live project uses it, or it has
+ * the same path on the same host as such a row. Rows can be shared: a project re-added on
+ * a folder after an interrupted delete, or a duplicate project that the registry backfill
+ * retired by tombstoning it onto the survivor's workspace.
+ */
 async function loadProjectRegistryRows(
   db: AppDb,
   project: { id: string; repositoryWorkspaceId: string | null }
@@ -201,10 +189,59 @@ async function loadProjectRegistryRows(
   );
   if (project.repositoryWorkspaceId) candidateIds.add(project.repositoryWorkspaceId);
   if (candidateIds.size === 0) return [];
-  return db
+  const candidates = await db
     .select()
     .from(workspaces)
     .where(and(inArray(workspaces.id, [...candidateIds]), liveWorkspaces()));
+
+  const otherProjects = await db
+    .select({ id: projects.repositoryWorkspaceId })
+    .from(projects)
+    .where(and(ne(projects.id, project.id), isNull(projects.deletedAt)));
+  const otherTasks = await db
+    .select({ id: tasks.workspaceId })
+    .from(tasks)
+    .innerJoin(projects, eq(projects.id, tasks.projectId))
+    .where(
+      and(ne(tasks.projectId, project.id), isNull(tasks.deletedAt), isNull(projects.deletedAt))
+    );
+  // Raw text: only the ids matter, and no stored config may fail the delete by not parsing.
+  const otherAutomations = await db
+    .select({
+      taskConfig: sql<string | null>`${automations.taskConfig}`,
+    })
+    .from(automations)
+    .innerJoin(projects, eq(projects.id, automations.projectId))
+    .where(
+      and(
+        ne(automations.projectId, project.id),
+        isNull(automations.deletedAt),
+        isNull(projects.deletedAt)
+      )
+    );
+  const ownedIds = new Set(
+    [...otherProjects, ...otherTasks].flatMap((row) => (row.id === null ? [] : [row.id]))
+  );
+  for (const row of otherAutomations) {
+    if (!row.taskConfig) continue;
+    for (const match of row.taskConfig.matchAll(/"workspaceId":"([^"]+)"/g)) {
+      ownedIds.add(match[1]!);
+    }
+  }
+  const owned = ownedIds.size
+    ? await db
+        .select()
+        .from(workspaces)
+        .where(inArray(workspaces.id, [...ownedIds]))
+    : [];
+  const ownedPaths = new Set(owned.flatMap((row) => (row.path ? [hostPathKey(row)] : [])));
+  return candidates.filter(
+    (row) => !ownedIds.has(row.id) && !(row.path && ownedPaths.has(hostPathKey(row)))
+  );
+}
+
+function hostPathKey(row: WorkspaceRow): string {
+  return `${row.location}:${row.sshConnectionId ?? ''}:${workspacePathIdentityKey(row.path ?? '')}`;
 }
 
 async function purgeProjectLocalState(
