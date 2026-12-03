@@ -67,6 +67,19 @@ kept local until platform verification finishes. `upload-github-assets.ts` then 
 files, refreshes manifest checksums and sizes, and uploads the artifacts and both manifest variants
 to the exact owned GitHub draft. On macOS this happens only after notarization and stapling.
 
+### Minimum macOS version
+
+The macOS update manifests (`latest-mac.yml`, `v1-stable-mac.yml`, `canary-mac.yml`,
+`v1-canary-mac.yml`) carry `minimumSystemVersion`. electron-updater compares it with
+`os.release()`, the Darwin kernel version, and treats the update as not available on an older
+system, so the app reports that it is up to date. electron-builder does not write this field:
+`build.ts` adds it when it merges the per-architecture macOS manifests (`mergeChannelManifest`),
+and `finalize-release.ts` refuses to publish a macOS manifest without it or a Windows or Linux
+manifest with it. The value and the app bundle's `LSMinimumSystemVersion`
+(`mac.minimumSystemVersion` in both electron-builder configs) live in
+`scripts/release/lib/macos-requirements.ts`. Raise both together when Electron drops a macOS
+version.
+
 ### Rollback-safe R2 promotion
 
 Platform jobs never write the live R2 channel. `scripts/release/finalize-release.ts` first validates

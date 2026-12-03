@@ -1,5 +1,6 @@
 import type { Configuration } from 'electron-builder';
 import { DEB_DEPENDS, RPM_DEPENDS } from './scripts/release/lib/linux-dependencies.ts';
+import { MACOS_MINIMUM_VERSION } from './scripts/release/lib/macos-requirements.ts';
 import {
   APP_ID,
   ARTIFACT_PREFIX,
@@ -52,6 +53,8 @@ const config: Configuration = {
   ],
   mac: {
     category: 'public.app-category.developer-tools',
+    // LSMinimumSystemVersion; the macOS update feeds carry the matching Darwin version.
+    minimumSystemVersion: MACOS_MINIMUM_VERSION,
     hardenedRuntime: true,
     entitlements: 'build/entitlements.mac.plist',
     entitlementsInherit: 'build/entitlements.mac.plist',

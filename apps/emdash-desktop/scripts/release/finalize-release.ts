@@ -5,11 +5,13 @@ import { Octokit } from '@octokit/rest';
 import { S3mini } from 's3mini';
 import {
   updateManifestFiles,
+  updateManifestMinimumSystemVersion,
   updateManifestVersion,
   versionUpdateManifestUrls,
 } from './lib/artifacts.ts';
 import { GITHUB_OWNER, GITHUB_REPO, r2Endpoint, requireEnv } from './lib/config.ts';
 import { fail, info, step } from './lib/log.ts';
+import { manifestMinimumSystemVersion } from './lib/macos-requirements.ts';
 import {
   PromotionCommitUncertainError,
   promoteObjectsWithRollback,
@@ -101,6 +103,16 @@ for (const [manifestName, requiredFiles] of expectedManifestFiles(channel)) {
   const content = new TextDecoder().decode(await downloadAsset(asset.url, token));
   if (updateManifestVersion(content) !== version) {
     fail(`${manifestName} has version ${updateManifestVersion(content)}, expected ${version}`);
+  }
+  // Installed apps skip an update whose minimum system version their OS does not meet; a macOS
+  // manifest without it would offer this release to macOS versions it cannot run on.
+  const minimumSystemVersion = updateManifestMinimumSystemVersion(content);
+  const expectedMinimumSystemVersion = manifestMinimumSystemVersion(manifestName);
+  if (minimumSystemVersion !== expectedMinimumSystemVersion) {
+    fail(
+      `${manifestName} has minimumSystemVersion ${minimumSystemVersion ?? 'unset'}, ` +
+        `expected ${expectedMinimumSystemVersion ?? 'unset'}`
+    );
   }
   const manifestFiles = updateManifestFiles(content);
   const files = new Set(manifestFiles.map((file) => file.url));

@@ -2,6 +2,7 @@ import { copyFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { ARTIFACT_PREFIX, RELEASE_DIR, UPDATE_CHANNEL } from './config.ts';
+import { manifestMinimumSystemVersion } from './macos-requirements.ts';
 
 interface UpdateManifestFile {
   url: string;
@@ -131,6 +132,37 @@ export function mergeUpdateManifests(contents: string[]): string {
 
   merged.files = [...files.values()];
   return stringify(merged, { lineWidth: 0 });
+}
+
+/**
+ * Merges one channel manifest's per-architecture copies and applies the system requirement
+ * that manifest must carry (see {@link manifestMinimumSystemVersion}).
+ */
+export function mergeChannelManifest(name: string, contents: string[]): string {
+  const merged = mergeUpdateManifests(contents);
+  const minimum = manifestMinimumSystemVersion(name);
+  return minimum === undefined ? merged : withMinimumSystemVersion(merged, minimum);
+}
+
+/**
+ * Sets `minimumSystemVersion`, which electron-updater compares with `os.release()` before it
+ * offers an update. The value is written as a string so every YAML reader keeps it one.
+ */
+export function withMinimumSystemVersion(content: string, minimumSystemVersion: string): string {
+  if (!/^\d+\.\d+\.\d+$/.test(minimumSystemVersion)) {
+    throw new Error(`Invalid minimum system version ${minimumSystemVersion}`);
+  }
+  const manifest = parseUpdateManifest(content);
+  manifest.minimumSystemVersion = minimumSystemVersion;
+  return stringify(manifest, { lineWidth: 0 });
+}
+
+export function updateManifestMinimumSystemVersion(content: string): string | undefined {
+  const value = parseUpdateManifest(content).minimumSystemVersion;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string')
+    throw new Error('Update manifest minimumSystemVersion must be a string');
+  return value;
 }
 
 export function updateManifestFileUrls(content: string): string[] {
