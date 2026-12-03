@@ -40,13 +40,8 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     if (!effectiveProjectId || !provider) return;
     const taskConfig = buildTaskConfig(effectiveProjectId);
     const conversationConfig = formState.buildConversationConfig();
-    if (!taskConfig || !conversationConfig) return;
-    try {
-      assertValidCronTrigger(triggerConfig);
-    } catch {
-      return;
-    }
-    if (!name.trim() || !prompt.trim()) return;
+    // canSave covers these, the schedule included, and says why when they fail.
+    if (!taskConfig || !conversationConfig || !name.trim() || !prompt.trim()) return;
     savedPrompt.current = conversationConfig.prompt;
     const attempt = ++saveAttempts.current;
     update
