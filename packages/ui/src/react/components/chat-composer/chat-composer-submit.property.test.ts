@@ -15,7 +15,7 @@
  */
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import fc from 'fast-check';
-import { createRef } from 'react';
+import { createElement, createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { PromptEditorRef } from '../prompt-editor/types';
 import { ChatComposer } from './index';
@@ -40,14 +40,14 @@ describe('ChatComposer Enter submit routing (property)', () => {
           const onSubmit = vi.fn();
           const onSubmitWhileWorking = vi.fn();
           const { getByTestId, unmount } = render(
-            <ChatComposer
-              editorApiRef={editorRef}
-              isWorking={isWorking}
-              canSubmit={canSubmit}
-              disabled={disabled}
-              onSubmit={onSubmit}
-              onSubmitWhileWorking={hasWhileWorking ? onSubmitWhileWorking : undefined}
-            />
+            createElement(ChatComposer, {
+              editorApiRef: editorRef,
+              isWorking,
+              canSubmit,
+              disabled,
+              onSubmit,
+              onSubmitWhileWorking: hasWhileWorking ? onSubmitWhileWorking : undefined,
+            })
           );
           try {
             expect(editorRef.current, 'editor API is set on mount').not.toBeNull();
