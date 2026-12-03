@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 import { acquireFileLock, OLD_LOCK_MAX_AGE_MS, type KernelLockDatabase } from './lock';
 
@@ -61,6 +63,41 @@ describe('acquireFileLock', () => {
     await lock.release();
   });
 
+  it("repairs a corrupt lock database once and takes a dead start's lock file", async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const lockPath = await tempLockPath();
+      await writeFile(`${lockPath}.db`, 'this is not a database, just garbage bytes '.repeat(200));
+      await writeFile(lockPath, `${await deadPid()}\nkernel-locked\n`);
+      const lock = await acquireFileLock(lockPath, once);
+      expect(await readFile(lockPath, 'utf8')).toBe(`${process.pid}\nkernel-locked\n`);
+      await lock.release();
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('removes its lock file before it releases the kernel lock', async () => {
+    const lockPath = await tempLockPath();
+    const lockFileAtClose: boolean[] = [];
+    const openKernelLock = async (path: string): Promise<KernelLockDatabase> => {
+      const db = new Database(path, { timeout: 0 });
+      return {
+        exec: (sql: string) => db.exec(sql),
+        close: () => {
+          lockFileAtClose.push(existsSync(lockPath));
+          db.close();
+        },
+      };
+    };
+    const lock = await acquireFileLock(lockPath, { ...once, openKernelLock });
+    await lock.release();
+    // Otherwise a start could take the kernel lock, remove this lock file as left behind and
+    // take it, and then lose it to this release.
+    expect(lockFileAtClose).toEqual([false]);
+  });
+
   describe("an older server's lock file", () => {
     it('is waited for while its pid is alive and it is recent', async () => {
       const lockPath = await tempLockPath();
@@ -109,13 +146,19 @@ describe('acquireFileLock', () => {
       },
     });
 
-    it.skipIf(process.getuid?.() === 0)(
-      'falls back when the lock database is read-only, where SQLite would not lock it',
-      async () => {
+    const notRoot = process.getuid?.() !== 0;
+
+    it.runIf(notRoot).each([
+      ['an empty', async (_lockPath: string) => undefined],
+      ['a one-page', async (lockPath: string) => (await acquireFileLock(lockPath, once)).release()],
+    ])(
+      'falls back when %s lock database is read-only, where SQLite would not lock it',
+      async (_label, prepare) => {
         const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
         try {
           const lockPath = await tempLockPath();
-          await (await acquireFileLock(lockPath, once)).release();
+          await writeFile(`${lockPath}.db`, '');
+          await prepare(lockPath);
           await chmod(`${lockPath}.db`, 0o444);
           const lock = await acquireFileLock(lockPath, once);
           expect(await readFile(lockPath, 'utf8')).toBe(`${process.pid}\n`);
@@ -123,6 +166,23 @@ describe('acquireFileLock', () => {
           await lock.release();
           expect(String(write.mock.calls[0]?.[0])).toMatch(/^Start lock without kernel locking/);
         } finally {
+          write.mockRestore();
+        }
+      }
+    );
+
+    it.runIf(notRoot)(
+      'fails as before in a read-only directory instead of running unlocked',
+      async () => {
+        const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const lockPath = await tempLockPath();
+        await (await acquireFileLock(lockPath, once)).release();
+        await chmod(dirname(lockPath), 0o500);
+        try {
+          await expect(acquireFileLock(lockPath, once)).rejects.toMatchObject({ code: 'EACCES' });
+          expect(String(write.mock.calls[0]?.[0])).toMatch(/^Start lock without kernel locking/);
+        } finally {
+          await chmod(dirname(lockPath), 0o700);
           write.mockRestore();
         }
       }

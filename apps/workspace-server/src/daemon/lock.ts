@@ -1,4 +1,4 @@
-import { link, mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readFile, stat, truncate, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { errorText, writeStderrLine } from '../stderr';
@@ -60,11 +60,14 @@ async function acquireKernelLock(
   retryMs: number,
   options: FileLockOptions
 ): Promise<KernelLockDatabase | null> {
+  const path = `${lockPath}.db`;
+  const openDatabase = options.openKernelLock ?? openSqlite;
   let db: KernelLockDatabase | undefined;
+  let repaired = false;
   try {
     // Default locking mode on purpose: in EXCLUSIVE mode a waiter keeps the shared lock it took
     // while trying, so two waiters block each other for ever once the holder is gone.
-    db = await (options.openKernelLock ?? openSqlite)(`${lockPath}.db`);
+    db = await openDatabase(path);
     for (;;) {
       try {
         // The write proves the lock: on a read-only database file SQLite opens the file read-only
@@ -72,9 +75,21 @@ async function acquireKernelLock(
         db.exec('BEGIN EXCLUSIVE; PRAGMA user_version = 0');
         return db;
       } catch (error) {
-        if (!(error as { code?: string }).code?.startsWith('SQLITE_BUSY')) throw error;
-        if (Date.now() >= deadline) throw new LockTimeout(lockPath);
-        await sleep(retryMs);
+        const code = (error as { code?: string }).code ?? '';
+        if (code.startsWith('SQLITE_BUSY')) {
+          if (Date.now() >= deadline) throw new LockTimeout(lockPath);
+          await sleep(retryMs);
+        } else if (!repaired && (code === 'SQLITE_NOTADB' || code.startsWith('SQLITE_CORRUPT'))) {
+          // Bad content, not a file-system problem: empty the file once. In place, so every start
+          // keeps locking the same inode, and the lock itself holds nothing worth keeping.
+          repaired = true;
+          db.close();
+          db = undefined;
+          await truncate(path, 0);
+          db = await openDatabase(path);
+        } else {
+          throw error;
+        }
       }
     }
   } catch (error) {

@@ -1,5 +1,5 @@
 import { fork, type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -105,6 +105,29 @@ describe('start lock with real processes', () => {
       await rm(root, { recursive: true, force: true });
     }
   }, 3_600_000);
+
+  it.runIf(process.getuid?.() !== 0).each(['empty', 'one-page'] as const)(
+    'never has two holders with a read-only %s lock database',
+    async (kind) => {
+      const root = await mkdtemp(join(tmpdir(), 'emdash-lock-readonly-'));
+      const pair = [startWorker(), startWorker()];
+      try {
+        const dir = await freshDir(root, 'run');
+        const lockPath = join(dir, 'workspace.sock.lock');
+        await writeFile(`${lockPath}.db`, '');
+        if (kind === 'one-page')
+          await (await acquireFileLock(lockPath, { timeoutMs: 0 })).release();
+        await chmod(`${lockPath}.db`, 0o444);
+        const replies = await Promise.all(
+          pair.map((child) => run(child, { dir, mode: 'new', holdMs: 300, timeoutMs: 10_000 }))
+        );
+        expect(replies.map((reply) => reply?.error)).toEqual([null, null]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
 
   it.each(['old first', 'new first'] as const)(
     'never has two new holders with older-server starts mixed in (%s)',
