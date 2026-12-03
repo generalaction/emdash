@@ -33,7 +33,10 @@ const html = readFileSync(
   resolve(dirname(fileURLToPath(import.meta.url)), '../../../../renderer/index.html'),
   'utf8'
 );
-const prePaintSource = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+// The pre-paint script is the first inline (src-less) script in the document.
+const prePaintSource =
+  [...new DOMParser().parseFromString(html, 'text/html').scripts].find((script) => !script.src)
+    ?.textContent ?? '';
 // The inline script is the pre-paint code the renderer ships; it is evaluated as-is.
 // oxlint-disable-next-line typescript/no-implied-eval
 const runPrePaint = new Function(prePaintSource) as () => void;

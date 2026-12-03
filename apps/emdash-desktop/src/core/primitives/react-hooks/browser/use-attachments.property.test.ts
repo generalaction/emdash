@@ -24,15 +24,19 @@ type Op = { kind: 'add'; count: number } | { kind: 'remove'; index: number } | {
 type Hook = ReturnType<typeof useAttachments>;
 
 interface Model {
-  urls: string[];
+  /** Input files, by creation number, that should be listed now, in order. */
+  files: number[];
   dragDepth: number;
-  /** Preview URLs whose attachment was removed or reset: each must be revoked exactly once. */
-  removed: Set<string>;
+  /** Files whose attachment was removed or reset: each preview URL must be revoked exactly once. */
+  removed: Set<number>;
 }
 
 interface Real {
   current: () => Hook;
-  created: string[];
+  /** Creation number of every input File handed to the hook. */
+  fileIds: Map<File, number>;
+  /** Preview URLs created per file creation number, in creation order. */
+  urlsByFile: Map<number, string[]>;
   revoked: Map<string, number>;
   nextFile: () => File;
 }
@@ -46,11 +50,21 @@ const fakeEvent = () =>
 
 function checkAgreement(model: Model, real: Real) {
   const hook = real.current();
-  expect(hook.attachments.map((a) => a.previewUrl)).toEqual(model.urls);
+  // The listed files are exactly the input files still expected, by identity and order.
+  expect(hook.attachments.map((a) => real.fileIds.get(a.file) ?? -1)).toEqual(model.files);
+  // Every file ever added got exactly one preview URL, and each listing shows its own file's URL.
+  for (const [id, urls] of real.urlsByFile) {
+    expect(urls, `preview URLs created for file ${id}`).toHaveLength(1);
+  }
+  expect(hook.attachments.map((a) => a.previewUrl)).toEqual(
+    model.files.map((id) => real.urlsByFile.get(id)?.[0])
+  );
   expect(hook.isDraggingOver).toBe(model.dragDepth > 0);
-  for (const url of real.created) {
-    const times = real.revoked.get(url) ?? 0;
-    expect(times, `revocations of ${url}`).toBe(model.removed.has(url) ? 1 : 0);
+  for (const [id, urls] of real.urlsByFile) {
+    for (const url of urls) {
+      const times = real.revoked.get(url) ?? 0;
+      expect(times, `revocations of ${url}`).toBe(model.removed.has(id) ? 1 : 0);
+    }
   }
 }
 
@@ -65,20 +79,19 @@ class BatchCommand implements fc.Command<Model, Real> {
       for (const op of this.ops) {
         if (op.kind === 'add') {
           const files = Array.from({ length: op.count }, real.nextFile);
-          const before = real.created.length;
           // addFiles is reached through the picker input change handler.
           hook.handleFileInputChange({
             target: { files, value: 'x' },
           } as unknown as React.ChangeEvent<HTMLInputElement>);
-          model.urls.push(...real.created.slice(before));
+          for (const file of files) model.files.push(real.fileIds.get(file) ?? -1);
         } else if (op.kind === 'remove') {
           hook.removeAttachment(op.index);
-          const [url] = model.urls.splice(op.index, 1);
-          if (url) model.removed.add(url);
+          const [id] = model.files.splice(op.index, 1);
+          if (id !== undefined) model.removed.add(id);
         } else {
           hook.reset();
-          for (const url of model.urls) model.removed.add(url);
-          model.urls = [];
+          for (const id of model.files) model.removed.add(id);
+          model.files = [];
           model.dragDepth = 0;
         }
       }
@@ -132,19 +145,13 @@ const op: fc.Arbitrary<Op> = fc.oneof(
   { weight: 1, arbitrary: fc.constant({ kind: 'reset' as const }) }
 );
 
-let root: Root | null = null;
-let container: HTMLDivElement | null = null;
-
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
+// Backstop only: each attempt restores its own spies in its finally block.
 afterEach(() => {
   vi.restoreAllMocks();
-  if (root) act(() => root?.unmount());
-  root = null;
-  container?.remove();
-  container = null;
 });
 
 // Each run mounts React trees; at high run counts this exceeds Vitest's default timeout.
@@ -170,14 +177,18 @@ describe('useAttachments', () => {
           (cmds) => {
             let urlCounter = 0;
             let fileCounter = 0;
-            const created: string[] = [];
+            const fileIds = new Map<File, number>();
+            const urlsByFile = new Map<number, string[]>();
             const revoked = new Map<string, number>();
-            vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
-              const url = `blob:preview-${urlCounter++}`;
-              created.push(url);
-              return url;
-            });
-            vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url: string) => {
+            const createSpy = vi
+              .spyOn(URL, 'createObjectURL')
+              .mockImplementation((obj: Blob | MediaSource) => {
+                const url = `blob:preview-${urlCounter++}`;
+                const id = obj instanceof File ? (fileIds.get(obj) ?? -1) : -1;
+                urlsByFile.set(id, [...(urlsByFile.get(id) ?? []), url]);
+                return url;
+              });
+            const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url: string) => {
               revoked.set(url, (revoked.get(url) ?? 0) + 1);
             });
 
@@ -186,35 +197,53 @@ describe('useAttachments', () => {
               latest = useAttachments();
               return null;
             }
-            container = document.createElement('div');
+            const container = document.createElement('div');
             document.body.appendChild(container);
-            root = createRoot(container);
-            act(() => root?.render(createElement(Probe)));
-
-            const real: Real = {
-              current: () => {
-                if (!latest) throw new Error('hook not rendered');
-                return latest;
-              },
-              created,
-              revoked,
-              nextFile: () =>
-                new File(['x'], `image-${fileCounter++}.png`, {
-                  type: 'image/png',
-                  lastModified: 1,
-                }),
+            const root: Root = createRoot(container);
+            let mounted = true;
+            const unmount = () => {
+              if (!mounted) return;
+              mounted = false;
+              act(() => root.unmount());
             };
-            const model: Model = { urls: [], dragDepth: 0, removed: new Set() };
-            fc.modelRun(() => ({ model, real }), cmds);
+            try {
+              act(() => root.render(createElement(Probe)));
 
-            act(() => root?.unmount());
-            root = null;
-            container.remove();
-            container = null;
-            for (const url of created) {
-              expect(revoked.get(url) ?? 0, `revocations of ${url} after unmount`).toBe(1);
+              const real: Real = {
+                current: () => {
+                  if (!latest) throw new Error('hook not rendered');
+                  return latest;
+                },
+                fileIds,
+                urlsByFile,
+                revoked,
+                nextFile: () => {
+                  const id = fileCounter++;
+                  const file = new File(['x'], `image-${id}.png`, {
+                    type: 'image/png',
+                    lastModified: 1,
+                  });
+                  fileIds.set(file, id);
+                  return file;
+                },
+              };
+              const model: Model = { files: [], dragDepth: 0, removed: new Set() };
+              fc.modelRun(() => ({ model, real }), cmds);
+
+              unmount();
+              for (const urls of urlsByFile.values()) {
+                for (const url of urls) {
+                  expect(revoked.get(url) ?? 0, `revocations of ${url} after unmount`).toBe(1);
+                }
+              }
+            } finally {
+              // Unmount while the URL spies are still installed, then tear down this attempt so
+              // shrinking retries never leave earlier trees mounted.
+              unmount();
+              container.remove();
+              createSpy.mockRestore();
+              revokeSpy.mockRestore();
             }
-            vi.restoreAllMocks();
           }
         ),
         interrupt
