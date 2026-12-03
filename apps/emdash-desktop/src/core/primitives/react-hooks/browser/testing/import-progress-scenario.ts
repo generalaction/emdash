@@ -62,7 +62,7 @@ export const unmountBeforeImportResolvesArb: fc.Arbitrary<ImportScenario> = fc
 
 /**
  * True when the unmount can land after the progress animation ended but before the import
- * resolved: the window of the live bug in useImportProgress.counterexample.test.ts.
+ * resolved: the window the property does not cover.
  */
 export function unmountsBetweenAnimationEndAndImport(scenario: ImportScenario): boolean {
   const { unmountAtMs, importMs, stepMs } = scenario;

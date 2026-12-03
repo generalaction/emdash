@@ -4,12 +4,10 @@
  * COMPLETE_DELAY_MS (1 s) after both the import has resolved successfully and the 4 s progress
  * animation has ended; it never fires for a failed or throwing import, nor after unmount.
  *
- * Unmounts between the end of the animation and the import resolving are excluded here: that
- * window is a live bug, kept in useImportProgress.counterexample.test.ts.
+ * Unmounts between the end of the animation and the import resolving are not covered here.
  *
- * Guards no shipped fix. 8866320086 (the import step could advance immediately or re-fire
- * completion) fixed the onboarding step added two commits earlier (41540407cd) on the unmerged v1
- * branch (#1764), with no release in between, so it is not claimed.
+ * Covers a regression caught before release: 8866320086 (#1764, the import step could advance
+ * immediately or re-fire completion), which fixed the onboarding step added two commits earlier.
  */
 import fc from 'fast-check';
 import { describe, it, onTestFinished, vi } from 'vitest';
