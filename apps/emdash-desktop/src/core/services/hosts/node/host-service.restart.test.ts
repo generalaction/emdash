@@ -28,7 +28,16 @@ const framed = (output: string) =>
 const proxy = {
   isConnected: true,
   exec: vi.fn(async (command: { command: string; args: string[] }) => {
-    if (command.command === 'uname') return ok('Linux\n');
+    if (command.args[1]?.includes('uname -s')) return framed('Linux\n');
+    if (command.args[1]?.includes('"$HOME"')) return framed('/home/dev');
+    if (command.args[1]?.includes('command -v curl'))
+      return framed(
+        JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
+      );
+    if (command.args[1]?.includes('trap cleanup')) {
+      remote.installs += 1;
+      return ok('');
+    }
     if (command.args[1]?.includes('readlink')) return framed('versions/1.2.3\n');
     if (command.command.endsWith('bin/emdash-workspace-server')) {
       if (command.args[0] === 'start') {
@@ -39,13 +48,6 @@ const proxy = {
     }
     // The manifest read.
     return framed(JSON.stringify({ version: '1.2.3', protocolVersion: PROTOCOL_VERSION }));
-  }),
-  execScript: vi.fn(async (script: string) => {
-    if (script.includes('"$HOME"')) return ok('/home/dev\n');
-    if (script.includes('protocol-'))
-      return ok(JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION }));
-    remote.installs += 1;
-    return ok('');
   }),
 };
 

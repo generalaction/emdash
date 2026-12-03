@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { quoteArg } from '@emdash/core/primitives/exec/api';
 import {
   channelPointerPath,
   parseChannelPointer,
@@ -38,17 +37,19 @@ export class RemoteCommandMissingError extends Error {
   }
 }
 
-/** Runs `script` with `$1` set to `arg`; returns only what it printed inside the frame. */
-async function readFramed(
-  proxy: SshClientProxy,
-  script: string,
-  arg: string,
-  command: string,
+/**
+ * Runs a one-line `script` under `sh` with `args` as `$1`, `$2`, …, whatever the login shell is, and
+ * returns only what it printed inside the frame. Values reach the script only as arguments.
+ */
+export async function readFramed(
+  proxy: Pick<SshClientProxy, 'exec'>,
+  read: { script: string; args: string[]; command: string; what: string },
   options: { signal?: AbortSignal; timeoutMs: number }
-): Promise<{ output: string; status: string }> {
+): Promise<{ output: string; status: string; stderr: string }> {
+  const { script, args, command, what } = read;
   const frame = `printf "%s begin\\n" ${CONTROL_READ_FRAME}; ${script}; printf "\\n%s end %s\\n" ${CONTROL_READ_FRAME} "$s"`;
   const result = await proxy.exec(
-    { command: 'sh', args: ['-c', frame, 'sh', arg] },
+    { command: 'sh', args: ['-c', frame, 'sh', ...args] },
     { ...options, maxStdoutBytes: 4 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }
   );
   const begin = result.stdout.indexOf(`${CONTROL_READ_FRAME} begin\n`);
@@ -61,8 +62,9 @@ async function readFramed(
     throw new RemoteCommandMissingError(status === '127' ? command : 'sh');
   // No complete frame: the read did not run to the end, so it says nothing about the files.
   if (status === undefined)
-    throw new Error(`Could not read ${arg}: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
-  return { output: result.stdout.slice(begin + CONTROL_READ_FRAME.length + 7, end), status };
+    throw new Error(`Could not read ${what}: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
+  const output = result.stdout.slice(begin + CONTROL_READ_FRAME.length + 7, end);
+  return { output, status, stderr: result.stderr };
 }
 
 export type WorkspaceServerInstallErrorCode =
@@ -130,10 +132,11 @@ export class WorkspaceServerInstaller {
   ): Promise<{ protocolMajor: number } | { damaged: string }> {
     const manifest = path.posix.join(layout.versionDirectory(version), 'manifest.json');
     const proxy = await this.ssh.ensureProxy(connectionId);
-    const { output, status } = await readFramed(proxy, MANIFEST_READ_SCRIPT, manifest, 'head', {
-      signal,
-      timeoutMs: 5_000,
-    });
+    const { output, status } = await readFramed(
+      proxy,
+      { script: MANIFEST_READ_SCRIPT, args: [manifest], command: 'head', what: manifest },
+      { signal, timeoutMs: 5_000 }
+    );
     if (status === 'missing') return { damaged: `version ${version} has no manifest.json` };
     if (status === 'not-regular')
       return { damaged: `the manifest.json of version ${version} is not a regular file` };
@@ -154,7 +157,7 @@ export class WorkspaceServerInstaller {
       options.version ?? (await this.availableVersion(options.connectionId, options.signal));
     const command = buildWorkspaceServerInstallCommand(this.baseUrl, selectedVersion);
     const proxy = await this.ssh.ensureProxy(options.connectionId);
-    const result = await proxy.execScript(command, {
+    const result = await proxy.exec(command, {
       signal: options.signal,
       timeoutMs: 5 * 60_000,
       maxStdoutBytes: 256 * 1_024,
@@ -195,9 +198,12 @@ export class WorkspaceServerInstaller {
   ): Promise<string | undefined> {
     const { output, status } = await readFramed(
       proxy,
-      'readlink -- "$1"; s=$?',
-      layout.currentLink,
-      'readlink',
+      {
+        script: 'readlink -- "$1"; s=$?',
+        args: [layout.currentLink],
+        command: 'readlink',
+        what: layout.currentLink,
+      },
       { signal, timeoutMs: 10_000 }
     );
     if (status !== '0') return undefined;
@@ -225,29 +231,25 @@ export class WorkspaceServerInstaller {
   async availableVersion(connectionId: string, signal?: AbortSignal): Promise<string> {
     const expectedProtocolMajor = protocolMajor();
     const proxy = await this.ssh.ensureProxy(connectionId);
-    const result = await proxy.execScript(
+    const read = await readFramed(
+      proxy,
       buildWorkspaceServerChannelPointerCommand(
         this.baseUrl,
         this.releaseChannel,
         expectedProtocolMajor
       ),
-      {
-        signal,
-        timeoutMs: 10_000,
-        maxStdoutBytes: 4_096,
-        maxStderrBytes: 4_096,
-      }
+      { signal, timeoutMs: 10_000 }
     );
-    if (result.exitCode !== 0) {
+    if (read.status !== '0') {
       throw new WorkspaceServerInstallError(
         'artifact-download-failed',
         `Could not resolve the workspace-server ${this.releaseChannel} channel pointer: ${
-          result.stderr.trim() || `exit ${result.exitCode}`
+          read.stderr.trim() || `exit ${read.status}`
         }`
       );
     }
 
-    const pointer = parseChannelPointer(result.stdout, expectedProtocolMajor);
+    const pointer = parseChannelPointer(read.output, expectedProtocolMajor);
     if (!pointer.success) {
       const reason =
         pointer.error.type === 'invalid'
@@ -262,60 +264,54 @@ export class WorkspaceServerInstaller {
   }
 }
 
+// One line, no `!` or single quotes: see MANIFEST_READ_SCRIPT. `$2` is the stable fallback or empty.
+const CHANNEL_POINTER_SCRIPT =
+  'if command -v curl >/dev/null 2>&1; then ' +
+  'if [ -n "$2" ]; then curl -fsSL -- "$1" 2>/dev/null || curl -fsSL -- "$2"; ' +
+  'else curl -fsSL -- "$1"; fi; s=$?; ' +
+  'elif command -v wget >/dev/null 2>&1; then ' +
+  'if [ -n "$2" ]; then wget -qO- -- "$1" 2>/dev/null || wget -qO- -- "$2"; ' +
+  'else wget -qO- -- "$1"; fi; s=$?; ' +
+  'else echo "curl or wget is required to download workspace-server metadata" >&2; s=41; fi';
+
 export function buildWorkspaceServerChannelPointerCommand(
   baseUrl: string,
   channel: ReleaseChannel,
   expectedProtocolMajor: number
-): string {
-  const normalizedBaseUrl = validateInstallBaseUrl(baseUrl);
-  const pointerUrl = new URL(
-    channelPointerPath(channel, expectedProtocolMajor),
-    ensureTrailingSlash(normalizedBaseUrl)
-  );
-  const quotedPointerUrl = quoteArg(pointerUrl.href, 'posix');
-  const stableFallbackUrl =
+): { script: string; args: string[]; command: string; what: string } {
+  const base = ensureTrailingSlash(validateInstallBaseUrl(baseUrl));
+  const pointerUrl = new URL(channelPointerPath(channel, expectedProtocolMajor), base).href;
+  const fallbackUrl =
     channel === 'canary'
-      ? quoteArg(
-          new URL(
-            channelPointerPath('stable', expectedProtocolMajor),
-            ensureTrailingSlash(normalizedBaseUrl)
-          ).href,
-          'posix'
-        )
-      : undefined;
-  const curlCommand = stableFallbackUrl
-    ? `curl -fsSL -- ${quotedPointerUrl} 2>/dev/null || curl -fsSL -- ${stableFallbackUrl}`
-    : `curl -fsSL -- ${quotedPointerUrl}`;
-  const wgetCommand = stableFallbackUrl
-    ? `wget -qO- -- ${quotedPointerUrl} 2>/dev/null || wget -qO- -- ${stableFallbackUrl}`
-    : `wget -qO- -- ${quotedPointerUrl}`;
-  return `set -eu
-if command -v curl >/dev/null 2>&1; then
-  ${curlCommand}
-elif command -v wget >/dev/null 2>&1; then
-  ${wgetCommand}
-else
-  echo "curl or wget is required to download workspace-server metadata" >&2
-  exit 41
-fi`;
+      ? new URL(channelPointerPath('stable', expectedProtocolMajor), base).href
+      : '';
+  return {
+    script: CHANNEL_POINTER_SCRIPT,
+    args: [pointerUrl, fallbackUrl],
+    command: 'curl',
+    what: pointerUrl,
+  };
 }
 
-export function buildWorkspaceServerInstallCommand(baseUrl: string, version: string): string {
+// Runs under `sh` whatever the login shell is, so install.sh gets POSIX syntax everywhere. One line,
+// no `!` or single quotes; the script URL, base URL and version arrive only as `$1`, `$2`, `$3`.
+const INSTALL_SCRIPT =
+  'set -eu; f=${TMPDIR:-/tmp}/emdash-workspace-server-install-$$.sh; ' +
+  'cleanup() { rm -f -- "$f"; }; trap cleanup EXIT HUP INT TERM; ' +
+  'curl -fsSL --output "$f" -- "$1" || exit 41; sh "$f" --base-url "$2" --version "$3"';
+
+export function buildWorkspaceServerInstallCommand(
+  baseUrl: string,
+  version: string
+): { command: string; args: string[] } {
   const normalizedBaseUrl = validateInstallBaseUrl(baseUrl);
   const selectedVersion = validateWorkspaceServerVersion(version);
   const scriptUrl = new URL(`${selectedVersion}/install.sh`, ensureTrailingSlash(normalizedBaseUrl))
     .href;
-  const quotedScriptUrl = quoteArg(scriptUrl, 'posix');
-  const quotedBaseUrl = quoteArg(normalizedBaseUrl, 'posix');
-  const quotedVersion = quoteArg(selectedVersion, 'posix');
-  return `set -eu
-install_script=\${TMPDIR:-/tmp}/emdash-workspace-server-install-$$.sh
-cleanup() { rm -f -- "$install_script"; }
-trap cleanup EXIT HUP INT TERM
-if ! curl -fsSL --output "$install_script" -- ${quotedScriptUrl}; then
-  exit 41
-fi
-sh "$install_script" --base-url ${quotedBaseUrl} --version ${quotedVersion}`;
+  return {
+    command: 'sh',
+    args: ['-c', INSTALL_SCRIPT, 'sh', scriptUrl, normalizedBaseUrl, selectedVersion],
+  };
 }
 
 function validateInstallBaseUrl(value: string): string {

@@ -1,15 +1,16 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { formatCommandLine } from '@emdash/core/primitives/exec/api';
 import { PROTOCOL_VERSION, type WireInitializeResult } from '@emdash/core/workspace-server';
 import { createScope } from '@emdash/shared/concurrency';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HostStateModel } from '../../state-model';
 import { workspaceServerLayout } from '../layout';
-import { WorkspaceServerInstaller } from './installer';
+import { RemoteHostProbe } from './host-probe';
+import { CONTROL_READ_FRAME, WorkspaceServerInstaller } from './installer';
 import { WorkspaceServerProvisioner } from './provisioner';
+import { createNoisyShellRemote } from './testing/noisy-shell-remote';
 
 /**
  * A remote login shell may print before and after every command (a banner or an `echo` in a
@@ -77,57 +78,22 @@ describe.skipIf(process.platform === 'win32')(
         if (manifest === 'oversized') await writeFile(file, Buffer.alloc(1024 * 1024, 0x7b));
         if (manifest === 'unparsable') await writeFile(file, '{');
         const [before, after] = noises[noise];
-        const remote = { installs: [] as string[], starts: 0 };
-        const proxy = {
-          // The login shell prints `before`, runs the command line, prints `after`, keeps its status.
-          exec: (command: { command: string; args: string[] }, options: { timeoutMs?: number }) =>
-            new Promise((resolve) => {
-              const line = formatCommandLine(command, 'posix');
-              execFile(
-                '/bin/sh',
-                [
-                  '-c',
-                  `printf '%s' "$NOISE_BEFORE"; ${line}; s=$?; printf '%s' "$NOISE_AFTER"; exit $s`,
-                ],
-                {
-                  timeout: options.timeoutMs,
-                  env: { ...process.env, NOISE_BEFORE: before, NOISE_AFTER: after },
-                  maxBuffer: 4 * 1024 * 1024,
-                },
-                (error, stdout, stderr) =>
-                  resolve({
-                    stdout,
-                    stderr,
-                    exitCode: error ? (typeof error.code === 'number' ? error.code : 124) : 0,
-                  })
-              );
-            }),
-          // The channel pointer and the installer are not under test here: they answer cleanly.
-          execScript: vi.fn(async (script: string) => {
-            if (script.includes('protocol-'))
-              return {
-                stdout: JSON.stringify({
-                  artifactVersion: '1.2.3',
-                  protocolVersion: PROTOCOL_VERSION,
-                }),
-                stderr: '',
-                exitCode: 0,
-              };
-            remote.installs.push(script);
-            await mkdir(layout.versionDirectory('1.2.3'), { recursive: true });
-            execFileSync('ln', ['-sfn', 'versions/1.2.3', layout.currentLink]);
-            return { stdout: '', stderr: '', exitCode: 0 };
-          }),
-        };
+        const remote = { starts: 0 };
+        const shell = await createNoisyShellRemote({
+          home,
+          before,
+          after,
+          protocolVersion: PROTOCOL_VERSION,
+        });
+        const ssh = { ensureProxy: async () => shell.proxy as never };
         const scope = createScope({ label: 'shell-noise' });
         const model = new HostStateModel();
         const provisioner = new WorkspaceServerProvisioner({
           connectionId: 'ssh-1',
           scope,
-          host: { probe: async () => ({ platform: 'posix', home }) } as never,
-          installer: new WorkspaceServerInstaller({
-            ssh: { ensureProxy: async () => proxy as never },
-          }),
+          // The real platform and home probe, channel pointer and installer, all through the shell.
+          host: new RemoteHostProbe('ssh-1', ssh),
+          installer: new WorkspaceServerInstaller({ ssh, baseUrl: 'https://releases.test/ws' }),
           daemon: { start: async () => void (remote.starts += 1) } as never,
           model,
           wire: {
@@ -143,20 +109,32 @@ describe.skipIf(process.platform === 'win32')(
           (error: unknown) => error
         );
 
+        const installs = await shell.installArgs();
+        // Every command line is one line without `!`, so csh, tcsh and fish login shells run it,
+        // and every read whose output is parsed is framed; install is judged by its exit status.
+        for (const line of shell.lines) {
+          expect(line).not.toMatch(/[\n\r!]/);
+          if (!line.includes('trap cleanup')) expect(line).toContain(CONTROL_READ_FRAME);
+        }
         if (outcome === 'start') {
           expect(result).toBeUndefined();
-          expect(remote.installs).toEqual([]);
+          expect(installs).toEqual([]);
           expect(remote.starts).toBe(1);
         } else if (outcome === 'install and start') {
           expect(result).toBeUndefined();
-          expect(remote.installs).toHaveLength(1);
+          expect(installs).toEqual([
+            '--base-url',
+            'https://releases.test/ws',
+            '--version',
+            '1.2.3',
+          ]);
           expect(remote.starts).toBe(1);
         } else {
           expect(result).toMatchObject({
             manualRecovery: true,
             message: expect.stringContaining('not replaced'),
           });
-          expect(remote.installs).toEqual([]);
+          expect(installs).toEqual([]);
           expect(remote.starts).toBe(0);
         }
         model.dispose();

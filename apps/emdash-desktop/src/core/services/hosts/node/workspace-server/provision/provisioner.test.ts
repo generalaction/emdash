@@ -634,19 +634,19 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
         if (command.args[1]?.includes('readlink'))
           return framed(`versions/${remote.installs.length > 0 ? '1.2.3' : versions[installed]}\n`);
         if (command.args[1]?.includes('head')) return await reads[read]();
+        if (command.args[1]?.includes('command -v curl'))
+          return framed(
+            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
+          );
+        if (command.args[1]?.includes('trap cleanup')) {
+          remote.installs.push(command.args.slice(4).join(' '));
+          return ok('');
+        }
         if (command.args[0] === 'start') {
           remote.starts += 1;
           return ok('');
         }
         throw new Error(`unexpected ${command.command}`);
-      }),
-      execScript: vi.fn(async (script: string) => {
-        if (script.includes('protocol-'))
-          return ok(
-            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
-          );
-        remote.installs.push(script);
-        return ok('');
       }),
     };
     const installer = new WorkspaceServerInstaller({
@@ -680,7 +680,7 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
       case 'install and start':
         expect(result).toBeUndefined();
         expect(remote.installs).toHaveLength(1);
-        expect(remote.installs[0]).toContain('--version 1.2.3');
+        expect(remote.installs[0]).toMatch(/ 1\.2\.3$/);
         expect(remote.starts).toBe(1);
         break;
       case 'retry':
@@ -743,17 +743,17 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     const proxy = {
       exec: vi.fn(async (command: { command: string; args: string[] }) => {
         if (command.args[1]?.includes('readlink')) return framed('versions/9.9.9\n');
+        if (command.args[1]?.includes('command -v curl'))
+          return framed(
+            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
+          );
+        if (command.args[1]?.includes('trap cleanup')) {
+          install(command.args);
+          return ok('');
+        }
         throw Object.assign(new Error('SSH command timed out after 5000ms'), {
           name: 'SshExecTimeoutError',
         });
-      }),
-      execScript: vi.fn(async (script: string) => {
-        if (script.includes('protocol-'))
-          return ok(
-            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
-          );
-        install(script);
-        return ok('');
       }),
     };
     const provisioner = new WorkspaceServerProvisioner({
