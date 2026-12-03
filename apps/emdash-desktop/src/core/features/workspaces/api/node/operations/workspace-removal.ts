@@ -243,8 +243,14 @@ async function removeWorkspaceThroughRegistry(
 export async function removeProjectWorkspace(
   db: AppDb,
   runtimes: WorkspaceRemovalBroker,
-  params: { workspace: WorkspaceRow; host: HostRef; createdAt: number }
-): Promise<'removed' | 'tombstoned' | 'untracked'> {
+  params: {
+    workspace: WorkspaceRow;
+    host: HostRef;
+    createdAt: number;
+    /** Checked again right before the host removal or a tombstone; true leaves the row. */
+    keep?: () => Promise<boolean>;
+  }
+): Promise<'removed' | 'tombstoned' | 'untracked' | 'kept'> {
   const { workspace, host, createdAt } = params;
   const registry = createWorkspaceRegistry(db, {
     now: () => new Date(createdAt).toISOString(),
@@ -265,6 +271,7 @@ export async function removeProjectWorkspace(
     return 'tombstoned' as const;
   };
   const client = await runtimes.client(host);
+  if (await params.keep?.()) return 'kept';
   if (!client.success) return tombstone();
   const removed = await client.data.workspaceRegistry
     .deleteWorktree(
@@ -272,7 +279,7 @@ export async function removeProjectWorkspace(
       { timeoutMs: PROJECT_DELETE_REMOVAL_WAIT_MS }
     )
     .catch(() => ({ success: false as const, error: { type: 'remove-failed' as const } }));
-  if (!removed.success) return tombstone();
+  if (!removed.success) return (await params.keep?.()) ? 'kept' : tombstone();
   registry.untrack([workspace.id], new Date(createdAt).toISOString());
   return 'removed';
 }

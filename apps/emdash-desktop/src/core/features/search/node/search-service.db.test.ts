@@ -40,6 +40,10 @@ describe('SearchService entity index updates', () => {
 
   beforeEach(async () => {
     fixture = await openFixture('empty');
+    // Search only returns entities of live projects; these are the project ids used below.
+    fixture.sqlite.exec(
+      `INSERT INTO projects (id, name) VALUES ('project-1', 'P1'), ('conversation-1', 'P2')`
+    );
     unsubscribe = [];
     const onConversation = conversationEvents.on.bind(conversationEvents);
     vi.spyOn(conversationEvents, 'on').mockImplementation((name, handler) => {
