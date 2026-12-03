@@ -282,8 +282,8 @@ Minors in protocol 13, and what each introduced:
   Settings; the renderer-facing `agents` and `mcp` contracts have no such fields.
 
 A server below 13.3 ignores the optional environment fields and cannot serve the two 13.3
-procedures; against it the Settings → MCP list fails to load. No release has shipped protocol 13
-yet, so such servers are development builds.
+procedures; against it the Settings → MCP list fails to load. The first release with protocol 13
+is workspace server 0.1.18, at 13.3.0, so such servers are development builds.
 
 ## Key Files
 
