@@ -168,6 +168,7 @@ export class SessionManager {
       beginLoad: (processOwner, acpSessionId, conversationId) =>
         this.router.beginLoad(processOwner, acpSessionId, conversationId),
       beginNew: (processOwner) => this.router.beginNew(processOwner),
+      abandon: (processOwner, acpSessionId) => this.router.abandon(processOwner, acpSessionId),
       childTranscriptRoute: (processOwner, conversationId, sessionId) =>
         this.router.childTranscriptRoute(processOwner, conversationId, sessionId),
     });

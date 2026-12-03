@@ -14,7 +14,10 @@ import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
 import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
+import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import { AcpRuntime } from './runtime';
+import { ABANDONED_REQUEST_GRACE_MS, HANDSHAKE_REQUEST_TIMEOUT_MS } from './session-materializer';
+import { routeOwnerId } from './session-router';
 
 /** Lets every pending promise and I/O callback run; counted turns, no wall-clock wait. */
 async function settle(): Promise<void> {
@@ -84,6 +87,186 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
     // ... and A, not B, received A's first command list.
     expect.soft(commandNames(rt, 'conv-a')).toEqual(['from-session-a']);
     expect.soft(commandNames(rt, 'conv-b')).toEqual([]);
+    await rt.dispose();
+  });
+
+  it('keeps the handshake until an aborted load settles, and fences its late updates', async () => {
+    // Review of #3612: abort a restore whose `session/load` the agent is still running, start a
+    // new chat at once, then let the old load finish and replay.
+    const intents = createMemorySessionIntentStore();
+    const h = makeAcpHarness({
+      lifecycle: { connectionIdleTtlMs: 60_000, activationDrainTimeoutMs: 20 },
+      intents,
+    });
+    const rt = new AcpRuntime(h.deps);
+    const load = deferred<Record<string, never>>();
+    h.agent.loadSession.mockImplementationOnce(async () => load.promise);
+    const startB = rt.startSession(
+      makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' }),
+      'resume'
+    );
+    await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledOnce());
+    const stopping = rt.terminateSession('conv-b');
+    expect((await startB).success).toBe(false);
+
+    h.agent.newSession.mockImplementationOnce(async () => {
+      await h
+        .client()
+        .sessionUpdate({ sessionId: 'session-a', update: commandsUpdate('session-a') });
+      return { sessionId: 'session-a' };
+    });
+    const startA = rt.startSession(makeStartInput({ conversationId: 'conv-a' }), 'fresh');
+    await settle();
+    // The agent is still running B's load: A's session/new must wait for it.
+    expect(h.agent.newSession).not.toHaveBeenCalled();
+
+    await h.client().sessionUpdate({ sessionId: 'session-b', update: commandsUpdate('session-b') });
+    load.resolve({});
+    expect(await startA).toEqual(ok({ sessionId: 'session-a' }));
+    await stopping;
+    // B's late replay reached nobody; A got only its own commands. B was terminated, so its
+    // intent is gone; it never names A's session.
+    expect(commandNames(rt, 'conv-a')).toEqual(['from-session-a']);
+    expect([undefined, 'session-b']).toContain(
+      intents.snapshot().find((i) => i.conversationId === 'conv-b')?.sessionId
+    );
+    expect(intents.snapshot().find((i) => i.conversationId === 'conv-a')?.sessionId).toBe(
+      'session-a'
+    );
+    await rt.dispose();
+  });
+
+  it('fences a late session from an aborted session/new off the next load', async () => {
+    const h = makeAcpHarness({
+      lifecycle: { connectionIdleTtlMs: 60_000, activationDrainTimeoutMs: 20 },
+    });
+    const rt = new AcpRuntime(h.deps);
+    const created = deferred<{ sessionId: string }>();
+    h.agent.newSession.mockImplementationOnce(async () => created.promise);
+    const startA = rt.startSession(makeStartInput({ conversationId: 'conv-a' }), 'fresh');
+    await vi.waitFor(() => expect(h.agent.newSession).toHaveBeenCalledOnce());
+    const stopping = rt.terminateSession('conv-a');
+    expect((await startA).success).toBe(false);
+
+    // The agent answers the abandoned request late and announces its commands; meanwhile B loads.
+    const load = deferred<Record<string, never>>();
+    h.agent.loadSession.mockImplementationOnce(async () => load.promise);
+    const startB = rt.startSession(
+      makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' }),
+      'resume'
+    );
+    created.resolve({ sessionId: 'session-orphan' });
+    await settle();
+    expect(h.agent.loadSession).toHaveBeenCalledOnce();
+    await h.client().sessionUpdate({
+      sessionId: 'session-orphan',
+      update: commandsUpdate('session-orphan'),
+    });
+    load.resolve({});
+    // Not adopted, and not mistaken for B's replay under another id.
+    expect(await startB).toEqual(ok({ sessionId: 'session-b' }));
+    expect(commandNames(rt, 'conv-b')).toEqual([]);
+    await stopping;
+    await rt.dispose();
+  });
+
+  it('bounds a hung session/load: Retry error, and New Chat proceeds after the grace', async () => {
+    vi.useFakeTimers();
+    const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 600_000 } });
+    const rt = new AcpRuntime(h.deps);
+    try {
+      h.agent.loadSession.mockImplementationOnce(() => new Promise(() => {}));
+      const startB = rt.startSession(
+        makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' }),
+        'resume'
+      );
+      await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledOnce());
+      const startA = rt.startSession(makeStartInput({ conversationId: 'conv-a' }), 'fresh');
+      await vi.advanceTimersByTimeAsync(HANDSHAKE_REQUEST_TIMEOUT_MS);
+      expect(await startB).toMatchObject({
+        success: false,
+        error: {
+          type: 'invalid_state',
+          message: expect.stringContaining('did not answer session/load within 60 seconds'),
+        },
+      });
+      expect(h.agent.newSession).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(ABANDONED_REQUEST_GRACE_MS);
+      expect(await startA).toEqual(ok({ sessionId: 'session-1' }));
+    } finally {
+      vi.useRealTimers();
+      await rt.dispose();
+    }
+  });
+
+  it('never re-points a chat even if an update on another id were routed to it', async () => {
+    // Defence in depth: the router routes no foreign id to a conversation; if it ever did, the
+    // update is dropped and the chat keeps the session its own new or load gave it.
+    const reports = createRecordingConversationLifecycleReporter();
+    const intents = createMemorySessionIntentStore();
+    const h = makeAcpHarness({
+      lifecycle: { connectionIdleTtlMs: 60_000 },
+      conversationReports: reports,
+      intents,
+    });
+    const rt = new AcpRuntime(h.deps);
+    const input = makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' });
+    expect(await rt.startSession(input, 'resume')).toEqual(ok({ sessionId: 'session-b' }));
+    const connection = rt.connections.peek({ providerId: input.providerId, cwd: input.cwd })!;
+    rt.manager.router.register(
+      routeOwnerId(connection.key, connection.generation),
+      'session-a',
+      'conv-b'
+    );
+    await h.client().sessionUpdate({ sessionId: 'session-a', update: commandsUpdate('session-a') });
+    await settle();
+
+    expect(commandNames(rt, 'conv-b')).toEqual([]);
+    expect(reports.providerIds).toEqual([]);
+    expect(intents.snapshot().find((i) => i.conversationId === 'conv-b')?.sessionId).toBe(
+      'session-b'
+    );
+    h.agent.prompt.mockClear();
+    await rt.sendPrompt('conv-b', { text: 'for B' });
+    expect(h.agent.prompt.mock.calls.map(([request]) => request.sessionId)).toEqual(['session-b']);
+    await rt.dispose();
+  });
+
+  it.each([
+    ['announced before its traffic', true],
+    ['announced after its traffic', false],
+  ])('does not fail a load whose subagent is %s during the replay', async (_name, first) => {
+    const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 60_000 } });
+    const rt = new AcpRuntime(h.deps);
+    const announce = () =>
+      h.client().sessionUpdate({
+        sessionId: 'session-b',
+        update: {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'child-1',
+          state: { state: 'idle' },
+        } as unknown as SessionUpdate,
+      });
+    const childTraffic = () =>
+      h.client().sessionUpdate({
+        sessionId: 'child-1',
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'child' },
+        } as SessionUpdate,
+      });
+    h.agent.loadSession.mockImplementationOnce(async () => {
+      if (first) await announce();
+      await childTraffic();
+      if (!first) await announce();
+      return {};
+    });
+    expect(
+      await rt.startSession(
+        makeStartInput({ conversationId: 'conv-b', sessionId: 'session-b' }),
+        'resume'
+      )
+    ).toEqual(ok({ sessionId: 'session-b' }));
     await rt.dispose();
   });
 
@@ -192,6 +375,8 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
   const starts = new Map<string, Promise<unknown>>();
   const results = new Map<string, unknown>();
   let stray = false;
+  /** Chats whose load was in flight (requested, not answered) when the stray arrived. */
+  const strayDuringLoad = new Set<string>();
   const responded = new Set<number>();
 
   /** Session ids only a new chat may hold: the ones the agent minted. */
@@ -261,6 +446,14 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
       loads.get(`saved-${arg}`)!.answer.resolve({});
     } else if (verb === 'stray') {
       stray = true;
+      for (const chat of chats) {
+        if (
+          loads.has(savedSession(chat)) &&
+          !script.slice(0, script.indexOf(action)).includes(`loaded:${chat.id}`)
+        ) {
+          strayDuringLoad.add(chat.id);
+        }
+      }
       void h.client().sessionUpdate({ sessionId: 'stray', update: commandsUpdate('stray') });
     }
     await settle();
@@ -291,7 +484,15 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
         | { success: boolean; data?: { sessionId: string } }
         | undefined;
       if (!result) return `${chat.id} never finished starting`;
-      if (!result.success) return `${chat.id} failed to start: ${JSON.stringify(result)}`;
+      if (!result.success) {
+        // A load that saw an id nobody claimed fails visibly (Retry), never adopts it.
+        const message = (result as { error?: { message?: string } }).error?.message ?? '';
+        if (strayDuringLoad.has(chat.id) && message.includes('another session id (stray)')) {
+          continue;
+        }
+        return `${chat.id} failed to start: ${JSON.stringify(result)}`;
+      }
+      if (strayDuringLoad.has(chat.id)) return `${chat.id}'s load ignored the stray id`;
       const sessionId = result.data!.sessionId;
       const want = chat.kind === 'load' ? [savedSession(chat)] : minted();
       if (!want.includes(sessionId)) return `${chat.id} started on ${sessionId}`;

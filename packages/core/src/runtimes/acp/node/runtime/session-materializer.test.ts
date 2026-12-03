@@ -350,6 +350,7 @@ function materializerHarness(
       return () => {
         const index = loading.indexOf(conversationId);
         if (index >= 0) loading.splice(index, 1);
+        return [];
       };
     },
     beginNew: (processOwner) => ({
@@ -359,6 +360,7 @@ function materializerHarness(
       },
       end: () => {},
     }),
+    abandon: () => {},
   };
   const materializer = new SessionMaterializer(
     {

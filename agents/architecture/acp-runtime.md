@@ -33,9 +33,14 @@ not mix cross-session routing with per-session state projection.
   adopted by a loading conversation, because it may be another conversation's new session
   (#3602). While a `newSession` is pending, updates on unknown ids are held and the ones on the
   returned id are delivered to the new conversation when it claims that id, right after the
-  response; the rest are dropped. Other unknown or stale updates are dropped rather than retained
-  across activations, and an update whose id is not the conversation's own never changes that
-  conversation's session id; generation invalidation drops provisional and registered routes. Its maps stay private; identifier-only queries support
+  response; the rest are dropped. A handshake is held until the agent's request settles (answer,
+  error, or SDK rejection on process exit), not until its caller gives up; each request times out
+  after 60 s (Retry), and an abandoned one releases the handshake after at most 10 s more. Ids of
+  aborted or failed requests are abandoned: their late traffic is dropped. A load that saw an id
+  that, at its end, is neither a route nor a live or retired child fails with the restore error
+  instead of showing an empty chat. Other unknown or stale updates are dropped rather than
+  retained across activations, and an update whose id is not the conversation's own never changes
+  that conversation's session id; generation invalidation drops provisional and registered routes. Its maps stay private; identifier-only queries support
   lifecycle leak assertions.
   `SessionsListProjector` composes live handle summaries with lightweight suspended-intent rows.
 - `SessionCell` owns one live activation: the state machine, transcript reducer, permission broker,

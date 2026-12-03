@@ -129,6 +129,10 @@ export interface PendingNewSession {
 
 /** Updates held per `session/new`; beyond this the newest are dropped. */
 const HELD_UPDATE_LIMIT = 256;
+/** Abandoned session ids remembered; the oldest entry is dropped beyond this. */
+const ABANDONED_LIMIT = 256;
+/** Unclaimed ids a load remembers; enough to report, bounded against a flood. */
+const LOAD_STRAY_LIMIT = 16;
 
 export class SessionRouter implements InboundRouter {
   private readonly routes = new Map<string, Map<string, string>>();
@@ -147,7 +151,11 @@ export class SessionRouter implements InboundRouter {
   >();
   private nextClaimToken = 1;
   private readonly loadingConversationByOwner = new Map<string, string>();
+  /** Per owner with a load in flight: ids it saw that no route or pending new claimed. */
+  private readonly loadStrays = new Map<string, Set<string>>();
   private readonly pendingNewByOwner = new Map<string, HeldUpdate[]>();
+  /** Sessions of aborted or failed requests, by id: their late traffic is dropped. */
+  private readonly abandoned = new Map<string, string>();
 
   constructor(
     private readonly target: SessionRouteTarget,
@@ -162,6 +170,8 @@ export class SessionRouter implements InboundRouter {
     const processOwner = routeOwnerId(connection.key, connection.generation);
     const resolved = this.resolve(processOwner, params.sessionId);
     if (!resolved) {
+      // An aborted or failed request's session: late traffic belongs to nobody.
+      if (this.abandoned.get(params.sessionId) === processOwner) return;
       // An agent may send on a new session before its `session/new` response is processed.
       const held = this.retiredChildren.has(params.sessionId)
         ? undefined
@@ -170,6 +180,10 @@ export class SessionRouter implements InboundRouter {
         held.push([connection, params, event]);
         return;
       }
+      const strays = this.retiredChildren.has(params.sessionId)
+        ? undefined
+        : this.loadStrays.get(processOwner);
+      if (strays && strays.size < LOAD_STRAY_LIMIT) strays.add(params.sessionId);
       this.logger.warn('SessionManager: sessionUpdate for unknown sessionId', {
         processOwner,
         sessionId: params.sessionId,
@@ -247,6 +261,7 @@ export class SessionRouter implements InboundRouter {
       this.routes.set(processOwner, bySession);
     }
     bySession.set(acpSessionId, conversationId);
+    this.abandoned.delete(acpSessionId);
     return true;
   }
 
@@ -271,7 +286,16 @@ export class SessionRouter implements InboundRouter {
     if (bySession.size === 0) this.routes.delete(processOwner);
   }
 
-  beginLoad(processOwner: string, acpSessionId: string, conversationId: string): () => void {
+  /**
+   * Routes the requested id to `conversationId` for a load. `end` (idempotent) returns the ids
+   * that arrived during the load and are, at its end, neither a route nor a live or retired
+   * child: ACP replays on the requested id, and a child is announced before or during the load.
+   */
+  beginLoad(
+    processOwner: string,
+    acpSessionId: string,
+    conversationId: string
+  ): () => readonly string[] {
     if (this.loadingConversationByOwner.has(processOwner)) {
       throw new Error(`SessionManager: ACP load already active for process owner ${processOwner}`);
     }
@@ -280,13 +304,22 @@ export class SessionRouter implements InboundRouter {
       throw new Error(`SessionManager: ACP session ${acpSessionId} belongs to a subagent`);
     }
     this.loadingConversationByOwner.set(processOwner, conversationId);
+    const strays = new Set<string>();
+    this.loadStrays.set(processOwner, strays);
     let ended = false;
     return () => {
-      if (ended) return;
+      if (ended) return [];
       ended = true;
       if (this.loadingConversationByOwner.get(processOwner) === conversationId) {
         this.loadingConversationByOwner.delete(processOwner);
       }
+      if (this.loadStrays.get(processOwner) === strays) this.loadStrays.delete(processOwner);
+      return [...strays].filter(
+        (id) =>
+          !this.isKnownSessionId(id) &&
+          !this.retiredChildren.has(id) &&
+          this.abandoned.get(id) !== processOwner
+      );
     };
   }
 
@@ -327,6 +360,17 @@ export class SessionRouter implements InboundRouter {
       },
       end: () => drop(take()),
     };
+  }
+
+  /** Drops late traffic on `acpSessionId` until it is registered again. Bounded. */
+  abandon(processOwner: string, acpSessionId: string): void {
+    if (this.isKnownSessionId(acpSessionId)) return;
+    this.abandoned.delete(acpSessionId);
+    this.abandoned.set(acpSessionId, processOwner);
+    if (this.abandoned.size > ABANDONED_LIMIT) {
+      const oldest = this.abandoned.keys().next().value;
+      if (oldest !== undefined) this.abandoned.delete(oldest);
+    }
   }
 
   /**
@@ -393,7 +437,11 @@ export class SessionRouter implements InboundRouter {
       if (retired.processOwner === processOwner) this.retiredChildren.delete(childSessionId);
     }
     this.loadingConversationByOwner.delete(processOwner);
+    this.loadStrays.delete(processOwner);
     this.pendingNewByOwner.delete(processOwner);
+    for (const [sessionId, owner] of this.abandoned) {
+      if (owner === processOwner) this.abandoned.delete(sessionId);
+    }
   }
 
   /**

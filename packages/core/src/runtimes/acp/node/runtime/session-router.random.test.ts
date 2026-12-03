@@ -141,7 +141,15 @@ function runSeed(seed: number): void {
   const children: ModelChild[] = [];
   let ids = 0;
   let runIds = 0;
-  let loading: { end: () => void; conversation: string; name: string } | null = null;
+  let loading: {
+    end: () => readonly string[];
+    conversation: string;
+    name: string;
+    /** Unknown ids sent during the load: what `end` must report (ACP replays on `name`). */
+    strays: Set<string>;
+  } | null = null;
+  /** Sessions of aborted `session/new`s that the agent answered late. */
+  const abandonedIds: string[] = [];
 
   const fail = (message: string): never => {
     throw new Error(`seed ${seed}: ${message}`);
@@ -343,10 +351,17 @@ function runSeed(seed: number): void {
         end: router.beginLoad(OWNERS[0], name, 'conv-loading'),
         conversation: 'conv-loading',
         name,
+        strays: new Set<string>(),
       }));
       if (loading) own('conv-loading', name);
     } else if (action === 9 && loading) {
-      loading.end();
+      const reported = [...loading.end()].sort();
+      const expected = [...loading.strays].sort();
+      if (JSON.stringify(reported) !== JSON.stringify(expected)) {
+        fail(
+          `step ${step}: load reported ${JSON.stringify(reported)}, expected ${JSON.stringify(expected)}`
+        );
+      }
       router.unregister(OWNERS[0], 'conv-loading');
       loading = null;
     } else if (action === 10 && conv.registered && r.chance(0.4)) {
@@ -376,9 +391,16 @@ function runSeed(seed: number): void {
     } else if (action === 12 || action === 13) {
       // An update on a session nobody owns (another chat's new session before its response
       // was processed, a stray id): never delivered now; held while a new session is pending.
-      const id = pendingNew && r.chance(0.6) ? pendingNew.id : `unknown-${ids++}`;
+      // Or late traffic on an aborted request's session: dropped, never a load's stray.
+      const late = abandonedIds.length > 0 && r.chance(0.3);
+      const id = late
+        ? r.pick(abandonedIds)
+        : pendingNew && r.chance(0.6)
+          ? pendingNew.id
+          : `unknown-${ids++}`;
       router.onSessionUpdate(conns[0]!, notification(id, 'early'), { kind: 'ignored' });
-      if (pendingNew) pendingNew.held.push(id);
+      if (pendingNew && !late) pendingNew.held.push(id);
+      else if (loading && !late) loading.strays.add(id);
       want = { conversation: null };
     } else if (action === 14 && !pendingNew) {
       pendingNew = { handle: router.beginNew(OWNERS[0]), id: `new-${ids++}`, held: [] };
@@ -387,7 +409,12 @@ function runSeed(seed: number): void {
       // agent names a child's id, which is refused), or the request failed.
       const outcome = r.int(3);
       if (outcome === 0) {
+        // Aborted or failed; the agent may still answer late, naming the session it made.
         pendingNew.handle.end();
+        if (r.chance(0.5)) {
+          router.abandon(OWNERS[0], pendingNew.id);
+          abandonedIds.push(pendingNew.id);
+        }
         want = { conversation: null };
       } else {
         const named =

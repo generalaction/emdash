@@ -1827,7 +1827,7 @@ describe('AcpRuntime conversation lifecycle reports', () => {
       await rt.dispose();
     }
   });
-  it('keeps the loaded provider session id when a load sees updates under another id', async () => {
+  it('fails a load that replays under another id instead of adopting it or showing it empty', async () => {
     const reports = createRecordingConversationLifecycleReporter();
     const h = makeAcpHarness({ conversationReports: reports });
     const rt = new AcpRuntime(h.deps);
@@ -1844,7 +1844,7 @@ describe('AcpRuntime conversation lifecycle reports', () => {
       return {};
     });
 
-    await rt.startSession(
+    const started = await rt.startSession(
       {
         ...makeStartInput({ conversationId: 'conv-rebind' }),
         sessionId: 'session-old',
@@ -1853,15 +1853,21 @@ describe('AcpRuntime conversation lifecycle reports', () => {
     );
 
     // ACP replays a load on the requested id. Another id may be another conversation's new
-    // session on the same process (#3602), so it is dropped, never adopted.
-    expect(reports.providerIds).toEqual([]);
-    expect(reports.started).toEqual([
-      {
-        conversationId: 'conv-rebind',
-        providerSessionId: 'session-old',
-        resumeOutcome: 'loaded',
+    // session on the same process (#3602), so it is never adopted; and an agent that does
+    // replay elsewhere gets the restore error with Retry, not a silently empty chat.
+    expect(started).toMatchObject({
+      success: false,
+      error: {
+        type: 'invalid_state',
+        message: expect.stringContaining('another session id (session-rebound)'),
       },
-    ]);
+    });
+    expect(reports.providerIds).toEqual([]);
+    expect(reports.started).toEqual([]);
+    const intents = await h.deps.intents.list();
+    expect(intents.success && intents.data.map((i) => i.sessionId)).not.toContain(
+      'session-rebound'
+    );
   });
   it('reports session end exactly once on user stop', async () => {
     const reports = createRecordingConversationLifecycleReporter();
