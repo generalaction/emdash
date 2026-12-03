@@ -434,6 +434,7 @@
     "@typescript/native-preview": "7.0.0-dev.20260609.1",
     "bash-language-server": "5.8.1",
     "drizzle-kit": "^0.31.11",
+    "fast-check": "^4.11.0",
     "node-pty": "1.1.0",
     "tsdown": "^0.22.2",
     "tsx": "^4.22.4",

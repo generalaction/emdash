@@ -97,6 +97,7 @@
     "@agentclientprotocol/claude-agent-acp": "^0.114.0",
     "@agentclientprotocol/codex-acp": "^2.12.1",
     "@typescript/native-preview": "7.0.0-dev.20260609.1",
+    "fast-check": "^4.11.0",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.69.0",
     "rolldown": "~1.1.0",

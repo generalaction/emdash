@@ -43,6 +43,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
+          setupFiles: [resolve(__dirname, '../../tooling/vitest/setup-fast-check.mjs')],
           include: ['src/**/*.test.ts'],
           css: false,
         },

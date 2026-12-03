@@ -68,6 +68,49 @@ can use the Nx cache.
   own environment. The app's `scripts` project and `@emdash/plugins` run the real pnpm/Nx
   toolchain and keep the developer's home.
 
+## Property Tests
+
+Property tests use [fast-check](https://fast-check.dev/), a dev dependency of every package that
+runs Vitest.
+
+- Name the file `*.property.test.ts` and put it next to the code, in the package's existing Vitest
+  project. A desktop property that needs real SQLite is `*.property.db.test.ts`, so it runs in the
+  `main-db` project (which matches `*.db.test.ts` in the directories it lists) and the `node`
+  project skips it. Start it with a comment stating the law and, when it guards past bugs, each fix's hash
+  and one phrase about the bug.
+- Do not pass `numRuns` or `seed` to `fc.assert`. `tooling/vitest/setup-fast-check.mjs`, loaded by
+  every node-environment Vitest project, sets them once: `FC_NUM_RUNS` runs per property
+  (default 100), and the seed from `FC_SEED`, fixed to a constant when `CI` is set and random
+  otherwise. Both variables are Nx test inputs, so a changed value is never served from the
+  cache. Browser projects do not load the file.
+- A repeated `pnpm run test` with nothing changed is answered from the Nx cache, so it samples no
+  new inputs. For a fresh random sample, bypass the cache
+  (`pnpm exec nx test @emdash/core --skip-nx-cache`) or run Vitest directly in the package
+  (`pnpm exec vitest run src/path/to/file.property.test.ts`); for a wider search, add
+  `FC_NUM_RUNS=2000` (or more) to either.
+- A failing property prints the shrunk counterexample and a line such as
+  `{ seed: 573746601, path: "3:1:1:2", endOnFailure: true }`. To replay exactly that case, pass
+  the object as the second argument of the failing `fc.assert` while you debug (do not commit
+  it). To replay the whole run, set `FC_SEED=<seed>` and filter to the test with `-t`.
+- Before handing off, run a new property with `FC_NUM_RUNS=2000`, and keep it under about two
+  seconds at the default 100 runs.
+- No wall-clock waits: drive time with `createManualClock` from `@emdash/shared/testing`, explicit
+  events, or fake timers, never with `setTimeout` sleeps or polling.
+- Do not leave `vi.useFakeTimers()` active around an `fc.assert(fc.asyncProperty(...))`. When a
+  failing counterexample holds a pending promise, fast-check formats it with the global
+  `setTimeout(..., 0)`; under fake timers that never fires, so the test hangs until Vitest's
+  timeout and the seed and counterexample are lost. Prefer `createManualClock`, or install fake
+  timers inside the predicate and restore them in a `finally` (`vi.useRealTimers()`), which also
+  keeps timers from leaking between runs and shrink steps.
+- Test state machines (stores, sessions, queues, registries) model-based with `fc.commands` and
+  `fc.modelRun` (or `fc.asyncModelRun`): each command checks its precondition against a small
+  model, applies itself to the model and the real object, and asserts they agree.
+- Bias generators toward the characters and shapes that matter (separators, quotes, empty
+  values, Unicode) rather than relying on uniform strings to find them.
+- A property claims a past bug only if it fails, with a counterexample recognisable as that bug,
+  when the fix is reverted (`git revert -n <hash>`, or the defect reintroduced by hand). A
+  property that passes with the fix reverted does not guard that bug.
+
 ## CI Notes
 
 - `.github/workflows/code-consistency-check.yml` uses `nx affected` to enforce

@@ -147,6 +147,7 @@
     "@vanilla-extract/vite-plugin": "^5.2.6",
     "@vitejs/plugin-react": "^6.3.0",
     "devicon": "^2.17.0",
+    "fast-check": "^4.11.0",
     "jsdom": "^31.0.1",
     "mobx": "^6.16.1",
     "mobx-react-lite": "^4.1.1",

@@ -56,6 +56,12 @@
         },
         {
           "env": "EMDASH_TEST_BROWSER_IN_CI"
+        },
+        {
+          "env": "FC_NUM_RUNS"
+        },
+        {
+          "env": "FC_SEED"
         }
       ],
       "cache": true

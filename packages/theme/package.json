@@ -57,6 +57,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.42",
+    "fast-check": "^4.11.0",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.66.0",
     "tsdown": "^0.22.2",

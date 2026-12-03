@@ -12,7 +12,10 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    setupFiles: [resolve(__dirname, '../../tooling/vitest/setup-isolated-home.mjs')],
+    setupFiles: [
+      resolve(__dirname, '../../tooling/vitest/setup-isolated-home.mjs'),
+      resolve(__dirname, '../../tooling/vitest/setup-fast-check.mjs'),
+    ],
     include: ['**/*.test.ts', '**/*.test.tsx'],
   },
 });
