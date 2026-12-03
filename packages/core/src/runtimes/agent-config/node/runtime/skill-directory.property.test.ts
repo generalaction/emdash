@@ -7,13 +7,15 @@
  * skill folder that is a symlink to a directory outside the skills directory, and canary files and
  * directories beside, above and outside it:
  * - nothing outside `.agentskills/<name>` changes (a symlink there counts as the link itself);
- * - nothing outside the skills directory is read (every path the operation reads resolves inside);
+ * - nothing outside the skills directory is read, except a direct child's own SKILL.md, which
+ *   listing reads through a link the user placed (as `main` does);
  * - install and create accept only a valid new name (`isValidSkillName`) that is not a link;
  *   remove accepts any one-segment folder name (not empty, `.`, `..`, `.emdash`, no separator or
  *   NUL); a rejected name changes nothing.
  * Compatibility law, for every set of folders in the skills directory (any one-segment name,
- * plain or a symlink to a folder outside): every folder `main` lists is listed, and removing any
- * listed skill removes exactly that folder (for a symlink, only the link).
+ * plain or a symlink to a folder outside): every folder `main` lists is listed with the same name
+ * and description, and removing the listed skills removes exactly those folders (for a symlink,
+ * only the link).
  */
 import {
   mkdir,
@@ -147,6 +149,16 @@ async function readsOutside(home: string, reads: string[]): Promise<string[]> {
   const skills = await realpath(path.join(home, '.agentskills'));
   const outside: string[] = [];
   for (const p of reads) {
+    // Listing may read a direct child's own SKILL.md through a link the user placed there.
+    const [root, child, file, ...rest] = p.split('/');
+    if (
+      root === '.agentskills' &&
+      isFolderName(child ?? '') &&
+      file === 'SKILL.md' &&
+      !rest.length
+    ) {
+      continue;
+    }
     const real = await resolveFrom(home, p);
     if (real !== skills && !real.startsWith(skills + path.sep)) outside.push(p);
   }
@@ -286,23 +298,41 @@ describe('skill operations by name', () => {
                 ? path.join(root, 'outside', `r${run}-t${i}`)
                 : path.join(skills, name);
               await mkdir(target, { recursive: true });
-              await writeFile(path.join(target, 'SKILL.md'), `---\nname: s${i}\n---\n`);
+              await writeFile(
+                path.join(target, 'SKILL.md'),
+                `---\nname: s${i}\ndescription: d${i}\n---\n`
+              );
               if (link) await symlink(target, path.join(skills, name));
             }
             // What main lists: every folder but `.emdash` with a readable SKILL.md, links included.
-            const mainLists = ['existing', LINKED, ...folders.map((f) => f.name)].sort(byCodeUnit);
+            // What main lists: every folder but `.emdash` with a readable SKILL.md (links included),
+            // labelled with its frontmatter name and description.
+            const mainLists = [
+              { installId: 'existing', displayName: 'existing', description: '' },
+              { installId: LINKED, displayName: 'linked', description: '' },
+              ...folders.map((f, i) => ({
+                installId: f.name,
+                displayName: `s${i}`,
+                description: `d${i}`,
+              })),
+            ].sort((a, b) => byCodeUnit(a.installId, b.installId));
             const listed = (await manager.refresh())
-              .map((skill) => skill.installId ?? '')
-              .sort(byCodeUnit);
+              .map(({ installId, displayName, description }) => ({
+                installId: installId ?? '',
+                displayName,
+                description,
+              }))
+              .sort((a, b) => byCodeUnit(a.installId, b.installId));
             expect(listed).toEqual(mainLists);
+            const names = mainLists.map((skill) => skill.installId);
 
             // Removing every listed skill removes exactly those folders (a link, not its target).
             const before = await snapshot(root);
-            for (const name of mainLists) {
+            for (const name of names) {
               expect((await manager.removeSkill(name)).success, name).toBe(true);
             }
             const removed = (rel: string) =>
-              mainLists.some((name) => {
+              names.some((name) => {
                 const own = path.join('home', '.agentskills', name);
                 return rel === own || rel.startsWith(own + path.sep);
               });

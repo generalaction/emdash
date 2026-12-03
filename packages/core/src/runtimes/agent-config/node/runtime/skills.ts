@@ -1,4 +1,4 @@
-import { basename, dirname, sep } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
@@ -150,14 +150,6 @@ async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Prom
   return realRoot !== null && dirname(realDir) === realRoot && basename(realDir) === name;
 }
 
-/** True when `dir` really is that child and its SKILL.md, if any, is a file directly inside it. */
-async function isReadableSkillFile(fs: PluginFs, dir: string, name: string): Promise<boolean> {
-  if (!(await isInsideSkillsRoot(fs, dir, name))) return false;
-  if (!fs.realpath) return true;
-  const [realDir, realFile] = await Promise.all([fs.realpath(dir), fs.realpath(`${dir}/SKILL.md`)]);
-  return realFile === null || (realDir !== null && realFile === `${realDir}${sep}SKILL.md`);
-}
-
 function invalidSkillName(name: string): AgentConfigSkillsError {
   return { type: 'invalid-state', message: `Invalid skill name: "${name}"` };
 }
@@ -173,11 +165,8 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   for (const entry of entries) {
     if (!isSkillFolderName(entry)) continue;
     const dir = `${SKILLS_ROOT}/${entry}`;
-    // Every folder is listed, whatever its name. One that links out of the skills directory (or
-    // whose SKILL.md does) is listed by its folder name without reading what it points to.
-    const content = (await isReadableSkillFile(fs, dir, entry))
-      ? await fs.read(`${dir}/SKILL.md`)
-      : '';
+    // A child's SKILL.md is read even through a link; writes and deletes never follow links.
+    const content = await fs.read(`${dir}/SKILL.md`);
     if (content === null) continue;
     const parsed = parseFrontmatter(content);
     const source = provenance[entry] ? 'skillssh' : 'local';
