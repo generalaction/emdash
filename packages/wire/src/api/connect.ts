@@ -11,6 +11,7 @@ import type { LiveSnapshot, LiveUpdate } from './channel';
 import type { WireInstrumentation } from './instrumentation';
 import { revokeReceivedCopy } from './ownership';
 import {
+  isWireError,
   WireError,
   type SerializedWireError,
   type WireFileMeta,
@@ -429,7 +430,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       transport.post(pendingCall.message);
       pendingCall.posted = true;
     } catch (error) {
-      if (!holdsWhileDisconnected || isStructuredCloneError(error)) {
+      if (!holdsWhileDisconnected || isUnsendable(error)) {
         pending.delete(pendingCall.message.id);
         pendingCall.cleanup();
         pendingCall.reject(createPostError(pendingCall.message, error));
@@ -454,7 +455,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         pendingCall.posted = true;
         flushed.add(id);
       } catch (error) {
-        if (isStructuredCloneError(error)) {
+        if (isUnsendable(error)) {
           pending.delete(id);
           pendingCall.cleanup();
           pendingCall.reject(createPostError(pendingCall.message, error));
@@ -804,7 +805,22 @@ function toWireError(error: unknown): WireError {
   });
 }
 
+/** The message itself cannot be sent; holding and retrying it would fail the same way. */
+function isUnsendable(error: unknown): boolean {
+  return isStructuredCloneError(error) || isWireError(error, 'TOO_LARGE');
+}
+
 function createPostError(message: WireMessage, error: unknown): WireError {
+  if (isWireError(error, 'TOO_LARGE')) {
+    return new WireError(
+      'TOO_LARGE',
+      `Wire ${describeRequest(message)} is too large to send: ${error.message}`,
+      {
+        cause: error,
+        delivery: 'not-sent',
+      }
+    );
+  }
   if (isStructuredCloneError(error)) {
     const callContext = message.kind === 'call' ? `Wire call '${message.path}'` : 'Wire message';
     const inputFailure =
