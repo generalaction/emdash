@@ -6,6 +6,7 @@ import type { BoundExec } from '#services/exec/api';
 import { isLeadingDashRef, LEADING_DASH_REF_MESSAGE, type WorkspaceGitSetup } from '../api/schemas';
 import type { RegistryGitContext } from './git-context';
 import { retryTransientLock } from './git-schedule';
+import { listRemoteNames } from './remote-names';
 import { toWorktreeListEntry, type WorktreeListEntry } from './scan/observe-git';
 import { validateWorktreePath } from './worktree-path-safety';
 
@@ -140,14 +141,16 @@ export async function executeCreateWorktree(
           if (remoteRef) {
             execution.onStage('fetch-base');
             // Hygiene (spec: git concurrency model): no FETCH_HEAD write, no auto
-            // maintenance kicked off on the creation path.
+            // maintenance kicked off on the creation path. Flags first, then stop option
+            // parsing so the remote and refspec stay positional arguments.
             await exec.exec([
               'fetch',
-              remoteRef.remote,
-              `+refs/heads/${remoteRef.branch}:refs/remotes/${remoteRef.remote}/${remoteRef.branch}`,
               '--no-tags',
               '--no-write-fetch-head',
               '--no-auto-maintenance',
+              '--end-of-options',
+              remoteRef.remote,
+              `+refs/heads/${remoteRef.branch}:refs/remotes/${remoteRef.remote}/${remoteRef.branch}`,
             ]);
           }
           // Non-remote-shaped unresolvable refs fall through: add-worktree fails with
@@ -253,7 +256,7 @@ async function parseRemoteRef(
   if (separator <= 0 || separator === baseRef.length - 1) return null;
   const remote = baseRef.slice(0, separator);
   const branch = baseRef.slice(separator + 1);
-  const remotes = (await exec.exec(['remote'])).stdout.trim().split('\n').filter(Boolean);
+  const remotes = await listRemoteNames(exec);
   return remotes.includes(remote) ? { remote, branch } : null;
 }
 

@@ -6,6 +6,7 @@ import { executeCopyArtifacts, type CopyArtifactsOutcome } from './copy-artifact
 import type { RegistryGitContext } from './git-context';
 import { getLifecycleStep, isIncompleteStep } from './lifecycle';
 import type { DurableWorkspaceRecord } from './persistence/record-store';
+import { listRemoteNames } from './remote-names';
 import type { ScanRequest } from './scan/scheduler';
 
 export type BackgroundStepOutcome =
@@ -386,7 +387,7 @@ export async function executeFetchRefs(input: {
     repository: input.repositoryPath,
   });
   try {
-    const remotes = (await exec.exec(['remote'])).stdout.trim().split('\n').filter(Boolean);
+    const remotes = await listRemoteNames(exec);
     if (remotes.length === 0) {
       return { status: 'skipped', reason: 'Repository has no remotes' };
     }
@@ -400,7 +401,15 @@ export async function executeFetchRefs(input: {
           : remotes[0]!;
     // Hygiene (spec: git concurrency model): freshen tracking refs without a
     // FETCH_HEAD write or an auto-maintenance child racing other operations.
-    await exec.exec(['fetch', remote, '--prune', '--no-write-fetch-head', '--no-auto-maintenance']);
+    // Flags first, then stop option parsing so the remote stays a positional argument.
+    await exec.exec([
+      'fetch',
+      '--prune',
+      '--no-write-fetch-head',
+      '--no-auto-maintenance',
+      '--end-of-options',
+      remote,
+    ]);
     return { status: 'succeeded' };
   } catch (error) {
     return { status: 'failed', message: describe(error) };
@@ -409,7 +418,7 @@ export async function executeFetchRefs(input: {
 
 /** Compatibility for pending/failed push steps persisted before the remote was recorded. */
 async function legacyDefaultRemote(exec: BoundExec): Promise<string | null> {
-  const remotes = (await exec.exec(['remote'])).stdout.trim().split('\n').filter(Boolean);
+  const remotes = await listRemoteNames(exec);
   if (remotes.includes('origin')) return 'origin';
   return remotes[0] ?? null;
 }

@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { listGitWorktrees, shortBranchName, type GitWorktreeListEntry } from '#primitives/git/api';
 import type { BoundExec } from '#services/exec/api';
-import type { WorkspaceGitObservations } from '../../api/schemas';
+import { isLeadingDashRef, type WorkspaceGitObservations } from '../../api/schemas';
 import type { RegistryGitContext } from '../git-context';
 
 const EXEC_TIMEOUT_MS = 30_000;
@@ -267,11 +267,15 @@ async function resolveRemoteUrl(
   remote: string,
   cache: RemoteUrlCache | undefined
 ): Promise<string | null> {
+  // A remote name that starts with "-" is never passed to git.
+  if (isLeadingDashRef(remote)) return null;
   const hit = cache?.get(remote);
   if (hit !== undefined) return hit;
   let url: string | null;
   try {
-    const result = await exec.exec(['remote', 'get-url', remote], { timeoutMs: EXEC_TIMEOUT_MS });
+    const result = await exec.exec(['remote', 'get-url', '--end-of-options', remote], {
+      timeoutMs: EXEC_TIMEOUT_MS,
+    });
     url = result.stdout.trim() || null;
   } catch {
     url = null;
