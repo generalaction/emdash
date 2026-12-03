@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutomationFormState } from '@core/features/automations/browser/useAutomationFormState';
 import { useAutomationSettingsAutoSave } from '@core/features/automations/browser/useAutomationSettingsAutoSave';
+import type * as EffectiveProviderModule from '@core/features/conversations/api/browser/use-effective-provider';
 import { emptyProviderSettings } from '@core/features/conversations/api/provider-settings';
 import type {
   ProviderPreferencePatch,
@@ -212,15 +213,38 @@ vi.mock('@core/primitives/logging/browser/logger', () => ({
   log: { warn: vi.fn() },
 }));
 
-vi.mock('@core/features/conversations/api/browser/use-effective-provider', () => ({
-  useEffectiveProvider: () => ({
-    providerId: mocks.agentsLoaded ? mocks.providerId : null,
-    setProviderOverride: (providerId: string | null) => {
-      mocks.setProviderOverride(providerId);
-      if (providerId) mocks.providerId = providerId;
-    },
-    createDisabled: false,
-  }),
+vi.mock(
+  '@core/features/conversations/api/browser/use-effective-provider',
+  async (importOriginal) => {
+    const real = await importOriginal<typeof EffectiveProviderModule>();
+    return {
+      useEffectiveProvider: (...args: Parameters<typeof real.useEffectiveProvider>) =>
+        providerHost.real
+          ? real.useEffectiveProvider(...args)
+          : {
+              providerId: mocks.agentsLoaded ? mocks.providerId : null,
+              setProviderOverride: (providerId: string | null) => {
+                mocks.setProviderOverride(providerId);
+                if (providerId) mocks.providerId = providerId;
+              },
+              createDisabled: false,
+            },
+    };
+  }
+);
+
+// The real provider choice, for one host's installed agents: the default agent
+// when it is installed there, otherwise the first agent that is.
+const providerHost = vi.hoisted(() => ({
+  real: false,
+  defaultAgent: 'claude',
+  statuses: {} as Record<string, Array<{ id: string; status: string }> | undefined>,
+}));
+vi.mock('@core/features/agents/api/browser/use-agent-installation-statuses', () => ({
+  useAgentInstallationStatuses: (host: { type: string; id: string }) => {
+    const data = providerHost.statuses[host.type === 'remote' ? host.id : 'local'];
+    return { data, isLoading: data === undefined };
+  },
 }));
 
 // The project settings store as useBranchName reads it: durable data once loaded,
@@ -246,7 +270,9 @@ vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
     value:
       key === 'project'
         ? { branchPrefix: 'app', appendRandomBranchSuffix: true, pushOnCreate: mocks.pushOnCreate }
-        : mocks.preferredConversationType,
+        : key === 'defaultAgent'
+          ? providerHost.defaultAgent
+          : mocks.preferredConversationType,
     isLoading: false,
     isSaving: false,
     updateAsync: async () => {},
@@ -378,6 +404,9 @@ describe('automation auto-save with the real branch name hook', () => {
     };
     opened = { automation, editable: true };
     mocks.updateAutomation.mockClear();
+    providerHost.real = false;
+    providerHost.statuses = {};
+    mocks.getProjectSshConnectionId.mockReset();
     settingsStore.durableDomains = null;
     settingsStore.pageData = { loading: true, error: undefined };
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -973,6 +1002,32 @@ describe('automation auto-save with the real branch name hook', () => {
         kind: 'use-branch',
         branchName: 'main',
       });
+      expectStoredMatchesForm(1);
+    });
+
+    it("saves the agent installed on a switched project's host once that host's agents are known", async () => {
+      providerHost.real = true;
+      const installed = (ids: string[]) =>
+        ['claude', 'kimi', 'codex'].map((id) => ({
+          id,
+          status: ids.includes(id) ? 'available' : 'missing',
+        }));
+      providerHost.statuses = { local: installed(['claude', 'kimi', 'codex']) };
+      mocks.getProjectSshConnectionId.mockImplementation((projectId: string) =>
+        projectId === 'project-2' ? 'remote-1' : undefined
+      );
+      await openWith(automation);
+      expect(form().provider).toBe('claude');
+
+      await act(async () => form().setProjectId('project-2'));
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      // The default agent is not installed on the other host.
+      providerHost.statuses = { ...providerHost.statuses, 'remote-1': installed(['codex']) };
+      await rerender();
+      await rerender();
+
+      expect(form().provider).toBe('codex');
       expectStoredMatchesForm(1);
     });
 

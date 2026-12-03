@@ -14,6 +14,7 @@ function makeInitialConversationState(
 ): InitialConversationState {
   return {
     provider,
+    providerLoading: false,
     settingsReady: true,
     settings: emptyProviderSettings,
     options: {},

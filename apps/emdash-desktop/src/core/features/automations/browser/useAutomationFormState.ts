@@ -198,6 +198,7 @@ export function useAutomationFormState(
 
   const canSave =
     initialConversation.settingsReady &&
+    !initialConversation.providerLoading &&
     name.trim().length > 0 &&
     prompt.trim().length > 0 &&
     !!provider &&

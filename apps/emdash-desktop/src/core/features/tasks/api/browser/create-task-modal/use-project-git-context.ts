@@ -21,8 +21,10 @@ export type ProjectGitContext = {
   hasRepository: boolean;
   repositoryWorkspaceId: string | null;
   /**
-   * The path inspection or the HEAD read is still running for the first time.
-   * False once they answer or fail, and for a read that is not enabled.
+   * The path inspection, or the HEAD read of a folder that may be a repository,
+   * is still running for the first time. False once they answer or fail, for a
+   * read that is not enabled, and for HEAD once the folder is known not to be a
+   * repository (its HEAD read fails and is retried, which nothing waits for).
    */
   loading: boolean;
 };
@@ -67,14 +69,15 @@ export function useProjectGitContext(projectId: string | undefined): ProjectGitC
   });
 
   const head = headQuery.data;
+  const hasRepository = pathInspectionQuery.data?.error
+    ? true
+    : (pathInspectionQuery.data?.isGitRepo ?? true);
   return {
     defaultBranch: repo?.defaultBranchRef,
     currentBranch: branchNameFromHead(head),
     isUnborn: head?.kind === 'unborn',
-    hasRepository: pathInspectionQuery.data?.error
-      ? true
-      : (pathInspectionQuery.data?.isGitRepo ?? true),
+    hasRepository,
     repositoryWorkspaceId: project?.repositoryWorkspaceId ?? null,
-    loading: pathInspectionQuery.isLoading || headQuery.isLoading,
+    loading: pathInspectionQuery.isLoading || (hasRepository && headQuery.isLoading),
   };
 }

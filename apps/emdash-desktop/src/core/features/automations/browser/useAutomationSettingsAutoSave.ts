@@ -109,8 +109,9 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
   // git information changes what the form shows, but those changes are only
   // written along with the next edit. What an edit sets off is saved with it
   // because canSave stays false until the form has settled: the provider's forced
-  // chat UI, its settings, and the selected project's branch, remotes and
-  // workspaces, and its git context, are all part of canSave.
+  // chat UI, its settings, the agents installed on the project's host, and the
+  // selected project's branch, remotes, workspaces and git context are all part
+  // of canSave.
   const [edits, setEdits] = useState(0);
   const formKey = JSON.stringify([selectionKey, workspaceKey]);
   const autoSave = useRef({ edits, formKey, savedKey: formKey, pending: false });

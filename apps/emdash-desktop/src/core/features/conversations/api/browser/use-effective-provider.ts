@@ -10,6 +10,12 @@ export type EffectiveProvider = {
   providerId: AgentProviderId | null;
   setProviderOverride: (id: AgentProviderId | null) => void;
   createDisabled: boolean;
+  /**
+   * The host's agent installation statuses are still loading for the first
+   * time; until they load, an unset choice falls back to the default agent even
+   * where it is not installed.
+   */
+  availabilityLoading: boolean;
 };
 
 export function useEffectiveProvider(
@@ -30,7 +36,7 @@ export function useEffectiveProvider(
   const defaultProviderId =
     defaultAgentValue && orderedProviderIds.includes(defaultAgentValue) ? defaultAgentValue : null;
 
-  const { data: statuses } = useAgentInstallationStatuses(host);
+  const { data: statuses, isLoading: availabilityLoading } = useAgentInstallationStatuses(host);
   const availabilityKnown = statuses !== undefined;
 
   const installedProviderIds = useMemo(
@@ -47,5 +53,5 @@ export function useEffectiveProvider(
     availabilityKnown,
   });
 
-  return { providerId, setProviderOverride, createDisabled };
+  return { providerId, setProviderOverride, createDisabled, availabilityLoading };
 }
