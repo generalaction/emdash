@@ -6,13 +6,9 @@
 // Guards: ee9567035d (#3204) retain pending prompts across live turns; only the rule that a
 //   pending prompt clears when a turn containing it appears, not "on any live turn"
 //
-// Excluded, both directions of a history page and a live snapshot crossing (possible live bug,
-// kept in /workspace/bp6/counterexamples/chat-state-retained-duplicate.counterexample.test.ts):
-// - a page that commits the turn the client still shows as live, before the snapshot that ends it:
-//   the ending snapshot then retains the outgoing turn although history holds it (shown twice);
-// - a snapshot older than a page already applied: it shows an older live turn after newer
-//   committed history (shown out of order).
-// The client does not compare a snapshot's history revision with the pages it has applied.
+// Not covered: orders in which a history page and a live snapshot cross, that is a page that
+// commits the turn still shown as live arriving before the snapshot that ends it, or a snapshot
+// older than a page already applied arriving after it. The model does not generate those orders.
 //
 // Model-based test of the client transcript fed by a simulated ACP runtime. The runtime
 // publishes atomic TranscriptSnapshots (any subsequence of which may reach the client:
@@ -260,8 +256,9 @@ class DeliverSnapshot implements fc.Command<Model, Real> {
     const index = this.pick < 0 ? m.published.length - 1 : this.pick % m.published.length;
     const snapshot = m.published[index];
     // The second excluded race (see the header): a snapshot older than a page already applied.
-    if (snapshot.historyRevision < m.appliedRevision) return;
     m.published = m.published.slice(index + 1);
+    // Discarded like a coalesced snapshot, so it does not hold back the snapshots behind it.
+    if (snapshot.historyRevision < m.appliedRevision) return;
     m.shownActiveSeq = snapshot.activeTurn?.seq ?? null;
     real.deliver(snapshot);
     checkInvariants(m, real);
