@@ -170,7 +170,7 @@ describe('the recheck of a too-large value', () => {
   });
 
   it('ends when a snapshot of the value is sent: later changes are not held back', async () => {
-    const { manual, state, h } = setup();
+    const { manual, server, state, h } = setup();
     const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), {
       clock: manual,
     });
@@ -182,6 +182,7 @@ describe('the recheck of a too-large value', () => {
     await settle();
     await replica.refresh();
     expect(replica.current()).toEqual({ text: 'shrunk-1' });
+    expect(server.pending).toBe(0);
     state.replace({ text: 'shrunk-2' }); // must arrive now, not when the old timer fires
     await settle(40);
     expect(replica.current()).toEqual({ text: 'shrunk-2' });
@@ -372,5 +373,109 @@ describe('subscribers of a value that becomes too large', () => {
     });
     await replica.dispose();
     h.close();
+  });
+
+  /**
+   * Two hops, as the app reaches a remote file: upstream serve() -> middle ReplicaState (desktop
+   * main) -> downstream serve() -> followers (renderer). Both servers run on the same manual clock.
+   */
+  async function twoHops() {
+    const manual = createManualClock();
+    const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
+    const upstream = link(
+      liveController(new Map([['model', { source: state, kind: 'liveModel' }]])),
+      undefined,
+      { clock: manual }
+    );
+    const middle = new ReplicaState<{ text: string }>(handleFor(upstream.connection, 'model'), {
+      clock: manual,
+    });
+    await middle.ready;
+    const hop2 = serverClock(manual);
+    const downstream = link(
+      liveController(new Map([['model', { source: middle, kind: 'liveModel' }]])),
+      undefined,
+      { clock: hop2.clock }
+    );
+    const followers: ReplicaState<{ text: string }>[] = [];
+    const follow = async () => {
+      const follower = new ReplicaState<{ text: string }>(
+        handleFor(downstream.connection, 'model'),
+        { clock: manual }
+      );
+      followers.push(follower);
+      await follower.ready;
+      return follower;
+    };
+    const view = (follower: ReplicaState<{ text: string }>) =>
+      follower.error ? `error:${follower.error.code}` : `live:${follower.current().text}`;
+    return {
+      manual,
+      state,
+      middle,
+      hop2,
+      follow,
+      view,
+      async close() {
+        for (const follower of followers) await follower.dispose();
+        await middle.dispose();
+        downstream.close();
+        upstream.close();
+        expect([...upstream.disconnects, ...downstream.disconnects]).toEqual([]);
+      },
+    };
+  }
+
+  it.each([1, 3])(
+    '%i follower(s) attaching while the middle is too large recover when it shrinks',
+    async (count) => {
+      const t = await twoHops();
+      t.state.replace({ text: OVER });
+      await settle(40);
+      expect(t.middle.error?.code).toBe('TOO_LARGE');
+      const followers = [];
+      for (let i = 0; i < count; i += 1) followers.push(await t.follow());
+      expect(followers.map(t.view)).toEqual(followers.map(() => 'error:TOO_LARGE'));
+      t.state.replace({ text: 'small again' });
+      await settle(40);
+      await t.manual.advanceBy(1_000);
+      await settle(60);
+      expect(followers.map(t.view)).toEqual(followers.map(() => 'live:small again'));
+      expect(t.hop2.pending).toBe(0);
+      await t.close();
+    }
+  );
+
+  it('a follower attaching after the middle recovered (none attached meanwhile) gets the value', async () => {
+    const t = await twoHops();
+    t.state.replace({ text: OVER });
+    await settle(40);
+    t.state.replace({ text: 'small again' });
+    await settle(40);
+    await t.manual.advanceBy(1_000);
+    await settle(40);
+    expect(t.middle.current()).toEqual({ text: 'small again' });
+    const follower = await t.follow();
+    expect(t.view(follower)).toBe('live:small again');
+    await t.close();
+  });
+
+  it('a follower stays in the error while the middle resyncs still too large, then recovers', async () => {
+    const t = await twoHops();
+    t.state.replace({ text: OVER });
+    await settle(40);
+    const follower = await t.follow();
+    // The middle resyncs (as after a reconnect) while the value is still too large.
+    await t.middle.refresh().catch(() => undefined);
+    await settle(40);
+    await t.manual.advanceBy(5_000);
+    await settle(40);
+    expect(t.view(follower)).toBe('error:TOO_LARGE');
+    t.state.replace({ text: 'small again' });
+    await settle(40);
+    await t.manual.advanceBy(1_000);
+    await settle(60);
+    expect(t.view(follower)).toBe('live:small again');
+    await t.close();
   });
 });

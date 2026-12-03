@@ -620,8 +620,13 @@ export function serve(
                 },
                 {
                   onGap: () => {
-                    // While too large the client gets no updates; the gap comes once it fits.
-                    if (attachment.disposed || attachment.tooLarge) return;
+                    if (attachment.disposed) return;
+                    // While too large a gap is a change like any other (e.g. an onward replica
+                    // reseeded): held, and the throttled check sends the client a gap if it fits.
+                    if (attachment.tooLarge) {
+                      attachment.heldChanges = (attachment.heldChanges ?? 0) + 1;
+                      return recheckTooLarge(attachment, source);
+                    }
                     post({
                       kind: 'topic-gap',
                       topic: message.topic,
