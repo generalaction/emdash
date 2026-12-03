@@ -1,5 +1,5 @@
 import type { PromptAttachment, QueuedPrompt } from '@emdash/core/runtimes/acp/api/client';
-import { observable, reaction, runInAction } from 'mobx';
+import { observable, runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import { watchReturnedPrompts, type ReturnedPromptsStore } from './returned-prompts-handback';
 
@@ -18,21 +18,27 @@ const returned = (id: string, text: string, attachments?: PromptAttachment[]): Q
  */
 function world(
   list: QueuedPrompt[],
-  options: { draft?: string; session?: boolean; onSave?: () => void } = {}
+  options: { draft?: string; session?: boolean; onSave?: () => void; writeFails?: boolean } = {}
 ) {
   const published = observable.box<QueuedPrompt[] | undefined>(list);
   const composer = { text: options.draft ?? '' };
   const draftText = observable.box(options.draft ?? '');
-  // Like the draft memento's autoPersist: a separate reaction marks the draft to save, and the
-  // save (flush) writes only what it has been given.
-  let toSave = options.draft ?? '';
-  reaction(
-    () => draftText.get(),
-    (text) => {
-      toSave = text;
-    }
-  );
+  // Like the draft memento: \`flush\` writes only a value given to \`update\` (its own autoPersist
+  // reaction is left out: the delayed write it schedules may never happen), and can fail.
+  let dirty: string | null = null;
   const saved = { text: options.draft ?? '' };
+  const memento = {
+    update: (value: string) => {
+      dirty = value;
+    },
+    flush: vi.fn(async () => {
+      options.onSave?.();
+      if (dirty === null) return;
+      if (options.writeFails) throw new Error('disk full');
+      saved.text = dirty;
+      dirty = null;
+    }),
+  };
   const attachments: PromptAttachment[] = [];
   const toasts: Array<{ title: string; id: string }> = [];
   const errors: unknown[] = [];
@@ -40,7 +46,7 @@ function world(
     runInAction(() => published.set((published.get() ?? []).filter((prompt) => prompt.id !== id)));
     return { success: true };
   });
-  const store: ReturnedPromptsStore = {
+  const store: ReturnedPromptsStore<string> = {
     conversationId: 'conv-1',
     composer: {
       getText: () => composer.text,
@@ -51,10 +57,8 @@ function world(
     draftText: { set: (text) => draftText.set(text) },
     attachmentIds: () => attachments.map((attachment) => attachment.id),
     addAttachments: (added) => attachments.push(...added),
-    save: async () => {
-      options.onSave?.();
-      saved.text = toSave;
-    },
+    draft: memento,
+    draftValue: () => draftText.get(),
     session: () => (options.session === false ? null : { deleteQueuedPrompt }),
     toast: {
       info: (title, toastOptions) => toasts.push({ title, id: toastOptions.id }),
@@ -66,6 +70,7 @@ function world(
     composer,
     draftText,
     saved,
+    memento,
     attachments,
     toasts,
     errors,
@@ -133,7 +138,9 @@ describe('watchReturnedPrompts', () => {
     });
     const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
     await idle(w);
-    expect(w.saved.text).toBe('first\n\nand this');
+    expect(w.saved.text).toBe('first'); // what was typed later is saved by the draft's own autosave
+    expect(w.draftText.get()).toBe('first\n\nand this');
+    expect(w.deleteQueuedPrompt).toHaveBeenCalledWith('p1');
     dispose();
   });
 
@@ -156,6 +163,34 @@ describe('watchReturnedPrompts', () => {
     await idle(w);
     expect(new Set(w.toasts.map((toast) => toast.id)).size).toBe(1);
     expect(w.saved.text).toBe('second\n\nfirst'); // the stated order limit past the 500 ms wait
+    dispose();
+  });
+});
+
+describe('removal waits for the draft that holds them to be written', () => {
+  it('from a clean draft, writes the draft itself before removing them', async () => {
+    const w = world([returned('p1', 'first')]);
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.saved.text).toBe('first');
+    dispose();
+  });
+
+  it('if the draft cannot be written, nothing is removed from the runtime', async () => {
+    const w = world([returned('p1', 'first'), returned('p2', 'second')], { writeFails: true });
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await vi.waitFor(() => expect(w.errors).toHaveLength(1));
+    expect(w.deleteQueuedPrompt).not.toHaveBeenCalled();
+    expect(w.published.get()?.map((prompt) => prompt.id)).toEqual(['p1', 'p2']);
+    dispose();
+  });
+
+  it('a message whose text the draft holds still brings its image, without its text twice', async () => {
+    const w = world([returned('p1', 'continue', [image('a1')])], { draft: 'continue' });
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.saved.text).toBe('continue');
+    expect(w.attachments.map((attachment) => attachment.id)).toEqual(['a1']);
     dispose();
   });
 });

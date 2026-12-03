@@ -228,18 +228,16 @@ export class AcpChatStore {
         }
       }
     );
-    this._draftHandle.autoPersist(
-      () => ({
-        version: '1' as const,
-        text: this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH),
-        attachments: this.draftAttachments.map(({ ref }) => ({
-          id: ref.id,
-          mimeType: ref.mimeType,
-          name: ref.name,
-        })),
-      }),
-      this._scope
-    );
+    const draftValue = () => ({
+      version: '1' as const,
+      text: this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH),
+      attachments: this.draftAttachments.map(({ ref }) => ({
+        id: ref.id,
+        mimeType: ref.mimeType,
+        name: ref.name,
+      })),
+    });
+    this._draftHandle.autoPersist(draftValue, this._scope);
     void this._draftSpace.ready.then(
       () => {
         runInAction(() => {
@@ -259,7 +257,8 @@ export class AcpChatStore {
             draftText: this._draftText,
             attachmentIds: () => this.draftAttachments.map(({ ref }) => ref.id),
             addAttachments: (added) => this.addDraftAttachments(added.map((ref) => ({ ref }))),
-            save: () => this._draftHandle.flush(),
+            draft: this._draftHandle,
+            draftValue,
             session: () => (this._disposed ? null : this.session),
             toast: { info: toast.info, error: (title, error) => this._toastError(title, error) },
           })

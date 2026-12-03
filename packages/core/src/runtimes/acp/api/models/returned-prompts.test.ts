@@ -114,12 +114,14 @@ describe('appendReturnedPrompts with a message of several paragraphs', () => {
 });
 
 describe('appendReturnedPrompts keeps attachments', () => {
-  it('adds a message whose text the draft holds but whose image it does not', () => {
+  it('brings the image of a message whose text the draft holds, without the text twice', () => {
     const image = { type: 'attachment' as const, id: 'a1', mimeType: 'image/png' as const };
     const prompt = { ...returned('p1', 'continue'), attachments: [image] };
-    expect(appendReturnedPrompts({ text: 'continue', attachmentIds: [] }, [prompt]).added).toEqual([
-      prompt,
-    ]);
+    expect(appendReturnedPrompts({ text: 'continue', attachmentIds: [] }, [prompt])).toEqual({
+      text: 'continue',
+      attachments: [image],
+      added: [prompt],
+    });
     expect(
       appendReturnedPrompts({ text: 'continue', attachmentIds: ['a1'] }, [prompt]).added
     ).toEqual([]);

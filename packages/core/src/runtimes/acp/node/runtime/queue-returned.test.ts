@@ -118,6 +118,17 @@ describe('kept: returned once, in order, when the agent exits', () => {
     await rt.dispose();
   });
 
+  it('stated limit: a window that took the first batch gets the late one on its own', async () => {
+    const { h, rt, close } = await handedSilently();
+    h.lastChild.emitExit(0);
+    await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued two']), { timeout: 3000 });
+    rt.deleteQueuedPrompt(CONVERSATION, state(rt)!.returnedPrompts![0]!.id); // the window took it
+    close(); // the handed prompt fails only now, after the runtime stopped waiting
+    await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued one']));
+    // The window appends it after `queued two`, already in its message box: the order limit.
+    await rt.dispose();
+  });
+
   it('a handed prompt the agent started answering is not returned', async () => {
     const { h, rt, close } = await handedSilently();
     await h.client().sessionUpdate({
