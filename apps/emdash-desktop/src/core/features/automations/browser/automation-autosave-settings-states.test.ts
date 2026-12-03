@@ -927,6 +927,83 @@ describe('automation auto-save with the real branch name hook', () => {
       expectStoredMatchesForm(1);
     });
 
+    describe('checking out a branch that already has a worktree', () => {
+      // A run of the automation checked out "feature" in workspace ws-2.
+      const checksOutFeature: Automation = {
+        ...automation,
+        taskConfig: {
+          ...automation.taskConfig!,
+          workspaceConfig: {
+            version: '2',
+            git: { kind: 'use-branch', branchName: 'feature' },
+            workspace: { kind: 'new-worktree' },
+          },
+        },
+      };
+
+      it('opens without saving and without a blocked reason', async () => {
+        await openWith(checksOutFeature);
+        await rerender();
+
+        expect(form().workspaceConfig.branchConflict?.workspaceId).toBe('ws-2');
+        expect(form().canSave).toBe(true);
+        expect(latest!.saveError).toBeNull();
+        expect(mocks.updateAutomation).not.toHaveBeenCalled();
+      });
+
+      it('saves an auto-approve edit with the stored branch', async () => {
+        await openWith(checksOutFeature);
+        await act(async () => form().initialConversation.setAutoApprove(true));
+
+        expect(saved()[0]!.conversationConfig).toMatchObject({ autoApprove: true });
+        expect(saved()[0]!.taskConfig.workspaceConfig.git).toEqual({
+          kind: 'use-branch',
+          branchName: 'feature',
+        });
+        expectStoredMatchesForm(1);
+      });
+
+      it('saves a prompt edit on blur', async () => {
+        await openWith(checksOutFeature);
+        await act(async () => form().initialConversation.setPrompt('Check the feature branch'));
+        await act(async () => latest!.handlePromptBlur());
+
+        expect(saved()[0]!.conversationConfig).toMatchObject({
+          prompt: 'Check the feature branch',
+        });
+        expectStoredMatchesForm(1);
+      });
+
+      it('says why a newly picked branch with a worktree is not saved', async () => {
+        await openWith(automation);
+        await act(async () =>
+          form().workspaceConfig.branchSelection.setCreateBranchAndWorktree(false)
+        );
+        expect(saved()).toHaveLength(1);
+        await act(async () =>
+          form().workspaceConfig.branchSelection.setSelectedBranch({
+            type: 'local',
+            branch: 'feature',
+          })
+        );
+
+        expect(form().canSave).toBe(false);
+        expect(latest!.saveError).toBe(
+          'feature is already checked out in an existing workspace. Pick another branch or reuse that workspace in Workspace Settings.'
+        );
+        expect(saved()).toHaveLength(1);
+      });
+    });
+
+    it('says why a cleared prompt is not saved', async () => {
+      await openWith(automation);
+      await act(async () => form().initialConversation.setPrompt(''));
+      await act(async () => latest!.handlePromptBlur());
+
+      expect(latest!.saveError).toBe('Add a prompt to save the automation.');
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+    });
+
     it('saves the workspace a preset resolves to', async () => {
       await openWith(automation);
       await act(async () => form().workspaceConfig.setPresetId('repo-root'));

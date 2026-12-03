@@ -189,7 +189,7 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
       ? availability.data.reason
       : // Edits other than the schedule autosave only while the form can be
         // saved; say why they stopped.
-        (saveBlockedReason ?? null);
+        (saveBlockedReason ?? (prompt.trim() ? null : 'Add a prompt to save the automation.'));
 
   return {
     formState: editedFormState,
