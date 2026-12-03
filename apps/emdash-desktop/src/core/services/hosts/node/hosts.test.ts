@@ -209,6 +209,21 @@ describe('Hosts production supervisor ownership', () => {
     });
   });
 
+  // 71c2e2cb00: hosts that were already connected when the host attachment registry started
+  // were never attached. The registry attaches on onReady, so readiness must reach an observer
+  // whether it subscribes before or after the host became ready.
+  it.each(['observer first', 'host ready first'] as const)(
+    'reports a ready SSH host to readiness observers (%s)',
+    async (order) => {
+      const ready = vi.fn();
+      if (order === 'observer first') fixture.service.onReady(ready);
+      fixture.service.lease('ssh-1', fixture.scope);
+      const attachment = await fixture.host().runtime.client();
+      if (order === 'host ready first') fixture.service.onReady(ready);
+      expect(ready).toHaveBeenCalledExactlyOnceWith('ssh-1', attachment);
+    }
+  );
+
   it('initializes the physical candidate before publishing readiness', async () => {
     const release = fixture.peer.stallInitialize();
     const ready = vi.fn();
