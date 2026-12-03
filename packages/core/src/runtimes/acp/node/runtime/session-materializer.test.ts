@@ -240,7 +240,7 @@ describe('SessionMaterializer', () => {
     await setup.scope.dispose();
   });
 
-  it('serializes new-session requests on one process until each id is routed', async () => {
+  it('does not serialize new-session requests that need no provisional routing', async () => {
     const h = makeAcpHarness();
     const firstNew = deferred<{ sessionId: string }>();
     const secondNew = deferred<{ sessionId: string }>();
@@ -272,14 +272,8 @@ describe('SessionMaterializer', () => {
       setup.controller.signal
     );
 
-    // The agent may send on a new session before its response is processed, so the second
-    // request waits until the first session's route is registered (#3602).
-    await vi.waitFor(() => expect(h.agent.newSession).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
-    expect(h.agent.newSession).toHaveBeenCalledTimes(1);
-    firstNew.resolve({ sessionId: 'new-session-1' });
     await vi.waitFor(() => expect(h.agent.newSession).toHaveBeenCalledTimes(2));
-    expect(setup.routes.map((route) => route.sessionId)).toContain('new-session-1');
+    firstNew.resolve({ sessionId: 'new-session-1' });
     secondNew.resolve({ sessionId: 'new-session-2' });
     await Promise.all([first, second]);
     await setup.scope.dispose();
@@ -350,7 +344,6 @@ function materializerHarness(
       return () => {
         const index = loading.indexOf(conversationId);
         if (index >= 0) loading.splice(index, 1);
-        return [];
       };
     },
     beginNew: (processOwner) => ({
@@ -360,8 +353,6 @@ function materializerHarness(
       },
       end: () => {},
     }),
-    abandon: () => {},
-    replaceProcess: () => {},
   };
   const materializer = new SessionMaterializer(
     {

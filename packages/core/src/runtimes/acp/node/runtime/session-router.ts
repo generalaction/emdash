@@ -118,21 +118,14 @@ type HeldUpdate = [AcpConnectionContext, SessionNotification, NormalizedEvent];
 
 /** A `session/new` in flight on a process owner; see `SessionRouter.beginNew`. */
 export interface PendingNewSession {
-  /**
-   * The response named `acpSessionId`: routes it to `conversationId`, then delivers the held
-   * updates on that id in order and drops the rest. False when the id is a subagent's.
-   */
+  /** Routes the answered id to `conversationId`, then delivers the updates held for it. */
   claim(acpSessionId: string, conversationId: string): boolean;
-  /** Drops the held updates if `claim` was not called. Idempotent. */
+  /** The request is over (answered, failed or abandoned). Idempotent. */
   end(): void;
 }
 
-/** Updates held per `session/new`; beyond this the newest are dropped. */
+/** Updates held per process owner while a `session/new` is unanswered. */
 const HELD_UPDATE_LIMIT = 256;
-/** Abandoned session ids remembered; the oldest entry is dropped beyond this. */
-const ABANDONED_LIMIT = 256;
-/** Unclaimed ids a load remembers; enough to report, bounded against a flood. */
-const LOAD_STRAY_LIMIT = 16;
 
 export class SessionRouter implements InboundRouter {
   private readonly routes = new Map<string, Map<string, string>>();
@@ -151,17 +144,7 @@ export class SessionRouter implements InboundRouter {
   >();
   private nextClaimToken = 1;
   private readonly loadingConversationByOwner = new Map<string, string>();
-  /**
-   * Per owner with a load in flight: whether anything arrived on the requested id, and the ids
-   * it saw that no route or pending new claimed.
-   */
-  private readonly loadStrays = new Map<
-    string,
-    { requested: string; replayed: boolean; strays: Set<string> }
-  >();
-  private readonly pendingNewByOwner = new Map<string, HeldUpdate[]>();
-  /** Sessions of aborted or failed requests, by id: their late traffic is dropped. */
-  private readonly abandoned = new Map<string, string>();
+  private readonly pendingNew = new Map<string, { count: number; held: HeldUpdate[] }>();
 
   constructor(
     private readonly target: SessionRouteTarget,
@@ -176,20 +159,14 @@ export class SessionRouter implements InboundRouter {
     const processOwner = routeOwnerId(connection.key, connection.generation);
     const resolved = this.resolve(processOwner, params.sessionId);
     if (!resolved) {
-      // An aborted or failed request's session: late traffic belongs to nobody.
-      if (this.abandoned.get(params.sessionId) === processOwner) return;
-      // An agent may send on a new session before its `session/new` response is processed.
-      const held = this.retiredChildren.has(params.sessionId)
+      // An agent may send on a new session before its `session/new` answer names the id.
+      const pending = this.retiredChildren.has(params.sessionId)
         ? undefined
-        : this.pendingNewByOwner.get(processOwner);
-      if (held && held.length < HELD_UPDATE_LIMIT) {
-        held.push([connection, params, event]);
+        : this.pendingNew.get(processOwner);
+      if (pending && pending.held.length < HELD_UPDATE_LIMIT) {
+        pending.held.push([connection, params, event]);
         return;
       }
-      const load = this.retiredChildren.has(params.sessionId)
-        ? undefined
-        : this.loadStrays.get(processOwner);
-      if (load && load.strays.size < LOAD_STRAY_LIMIT) load.strays.add(params.sessionId);
       this.logger.warn('SessionManager: sessionUpdate for unknown sessionId', {
         processOwner,
         sessionId: params.sessionId,
@@ -201,8 +178,6 @@ export class SessionRouter implements InboundRouter {
       return;
     }
     const conversationId = resolved.conversationId;
-    const load = this.loadStrays.get(processOwner);
-    if (load?.requested === params.sessionId) load.replayed = true;
     this.bindAnnouncedChild(processOwner, params, conversationId, connection);
     this.recordCall(processOwner, conversationId, params.sessionId, connection, event);
     this.target.onSessionUpdate(conversationId, connection, params, event);
@@ -269,7 +244,6 @@ export class SessionRouter implements InboundRouter {
       this.routes.set(processOwner, bySession);
     }
     bySession.set(acpSessionId, conversationId);
-    this.abandoned.delete(acpSessionId);
     return true;
   }
 
@@ -294,17 +268,7 @@ export class SessionRouter implements InboundRouter {
     if (bySession.size === 0) this.routes.delete(processOwner);
   }
 
-  /**
-   * Routes the requested id to `conversationId` for a load. `end` (idempotent) returns, if nothing
-   * arrived on the requested id, the ids that arrived during the load and are, at its end, neither
-   * a route nor a live or retired child: an agent that replayed the session elsewhere. ACP
-   * replays on the requested id, and a child is announced before or during the load.
-   */
-  beginLoad(
-    processOwner: string,
-    acpSessionId: string,
-    conversationId: string
-  ): () => readonly string[] {
+  beginLoad(processOwner: string, acpSessionId: string, conversationId: string): () => void {
     if (this.loadingConversationByOwner.has(processOwner)) {
       throw new Error(`SessionManager: ACP load already active for process owner ${processOwner}`);
     }
@@ -313,76 +277,52 @@ export class SessionRouter implements InboundRouter {
       throw new Error(`SessionManager: ACP session ${acpSessionId} belongs to a subagent`);
     }
     this.loadingConversationByOwner.set(processOwner, conversationId);
-    const load = { requested: acpSessionId, replayed: false, strays: new Set<string>() };
-    this.loadStrays.set(processOwner, load);
     let ended = false;
     return () => {
-      if (ended) return [];
+      if (ended) return;
       ended = true;
       if (this.loadingConversationByOwner.get(processOwner) === conversationId) {
         this.loadingConversationByOwner.delete(processOwner);
       }
-      if (this.loadStrays.get(processOwner) === load) this.loadStrays.delete(processOwner);
-      // Traffic on the requested id means the agent replayed there; other ids are then its
-      // unannounced extras (Grok may replay child sessions so), dropped but no failure.
-      if (load.replayed) return [];
-      return [...load.strays].filter(
-        (id) =>
-          !this.isKnownSessionId(id) &&
-          !this.retiredChildren.has(id) &&
-          this.abandoned.get(id) !== processOwner
-      );
     };
   }
 
   /**
-   * A `session/new` is about to be sent on `processOwner`. Until it is claimed or ended, updates
-   * on session ids nobody owns are held instead of dropped: the agent may send on the new
-   * session before its response is processed. The caller serializes `session/new` and loads per
-   * process owner, so at most one is pending and no load runs meanwhile.
+   * A `session/new` is about to be sent on `processOwner`. While any is unanswered, updates on
+   * ids nobody owns are held; each answer claims those on its id, and what is left when none is
+   * pending is dropped. Nothing is ever adopted by another conversation.
    */
   beginNew(processOwner: string): PendingNewSession {
-    if (this.pendingNewByOwner.has(processOwner)) {
-      throw new Error(`SessionManager: ACP session/new already pending for ${processOwner}`);
+    let pending = this.pendingNew.get(processOwner);
+    if (!pending) {
+      pending = { count: 0, held: [] };
+      this.pendingNew.set(processOwner, pending);
     }
-    const held: HeldUpdate[] = [];
-    this.pendingNewByOwner.set(processOwner, held);
-    const take = () => {
-      if (this.pendingNewByOwner.get(processOwner) !== held) return [];
-      this.pendingNewByOwner.delete(processOwner);
-      return held;
-    };
-    const drop = (updates: HeldUpdate[]) => {
-      if (updates.length === 0) return;
-      this.logger.warn('SessionManager: dropped updates held for a new session', {
+    const state = pending;
+    state.count++;
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      if (--state.count > 0 || this.pendingNew.get(processOwner) !== state) return;
+      this.pendingNew.delete(processOwner);
+      if (state.held.length === 0) return;
+      this.logger.warn('SessionManager: dropped updates held for new sessions', {
         processOwner,
-        sessionIds: [...new Set(updates.map(([, params]) => params.sessionId))],
+        sessionIds: [...new Set(state.held.map(([, params]) => params.sessionId))],
       });
     };
     return {
       claim: (acpSessionId, conversationId) => {
-        const updates = take();
         const routed = this.register(processOwner, acpSessionId, conversationId);
-        const own = routed ? updates.filter(([, params]) => params.sessionId === acpSessionId) : [];
-        drop(updates.filter((update) => !own.includes(update)));
-        for (const [connection, params, event] of own) {
-          this.onSessionUpdate(connection, params, event);
-        }
+        const own = ended ? [] : state.held.filter(([, p]) => p.sessionId === acpSessionId);
+        state.held = state.held.filter((update) => !own.includes(update));
+        end();
+        if (routed) for (const [c, p, e] of own) this.onSessionUpdate(c, p, e);
         return routed;
       },
-      end: () => drop(take()),
+      end,
     };
-  }
-
-  /** Drops late traffic on `acpSessionId` until it is registered again. Bounded. */
-  abandon(processOwner: string, acpSessionId: string): void {
-    if (this.isKnownSessionId(acpSessionId)) return;
-    this.abandoned.delete(acpSessionId);
-    this.abandoned.set(acpSessionId, processOwner);
-    if (this.abandoned.size > ABANDONED_LIMIT) {
-      const oldest = this.abandoned.keys().next().value;
-      if (oldest !== undefined) this.abandoned.delete(oldest);
-    }
   }
 
   /**
@@ -449,11 +389,7 @@ export class SessionRouter implements InboundRouter {
       if (retired.processOwner === processOwner) this.retiredChildren.delete(childSessionId);
     }
     this.loadingConversationByOwner.delete(processOwner);
-    this.loadStrays.delete(processOwner);
-    this.pendingNewByOwner.delete(processOwner);
-    for (const [sessionId, owner] of this.abandoned) {
-      if (owner === processOwner) this.abandoned.delete(sessionId);
-    }
+    this.pendingNew.delete(processOwner);
   }
 
   /**

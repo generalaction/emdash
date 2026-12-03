@@ -168,16 +168,6 @@ export class SessionManager {
       beginLoad: (processOwner, acpSessionId, conversationId) =>
         this.router.beginLoad(processOwner, acpSessionId, conversationId),
       beginNew: (processOwner) => this.router.beginNew(processOwner),
-      abandon: (processOwner, acpSessionId) => this.router.abandon(processOwner, acpSessionId),
-      replaceProcess: (key, connection) => {
-        if (this.connections.peek(key)?.generation !== connection.generation) return;
-        this.deps.logger.warn('SessionManager: replacing an agent process that hung on setup', {
-          processKey: connection.key,
-          generation: connection.generation,
-        });
-        void this.connections.invalidate(key).catch(() => {});
-        this.onProcessClosed(connection.key, connection.generation, null);
-      },
       childTranscriptRoute: (processOwner, conversationId, sessionId) =>
         this.router.childTranscriptRoute(processOwner, conversationId, sessionId),
     });
@@ -686,8 +676,8 @@ export class SessionManager {
     const record = this.recordForCallbacks(conversationId);
     if (!record) return;
     this.lifecycle.recordOutput(conversationId);
-    // A conversation's session id is only what its own new or load returned; the router
-    // never routes another id to it, and this keeps an update from re-homing it if it did.
+    // A conversation's session id is only what its own new or load gave it: an update on
+    // another id never re-points it (#3602).
     if (record.cell.acpSessionId !== params.sessionId) {
       this.deps.logger.warn('SessionManager: dropped update for another session', {
         conversationId,

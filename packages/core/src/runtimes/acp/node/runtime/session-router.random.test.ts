@@ -119,14 +119,6 @@ function runSeed(seed: number): void {
   };
   const router = new SessionRouter(target, noopLogger);
   const conns = [connection(1), connection(2)];
-  const owners: string[] = [...OWNERS];
-  /** The process that loads and new sessions run on; replaced when a request hangs. */
-  let setup = 0;
-  const liveOwners = [0, 1];
-  /** Replaced processes, with the session ids their unfinished requests may still send on. */
-  const dead: { index: number; ids: string[] }[] = [];
-  /** Sessions whose load was cut off by a replacement: a Retry loads them again. */
-  const retryNames: string[] = [];
   const conversations: ModelConversation[] = ['conv-a', 'conv-b'].map((id) => ({
     id,
     ownerIndex: 0,
@@ -137,7 +129,7 @@ function runSeed(seed: number): void {
     stops: [],
     retired: [],
   }));
-  for (const conv of conversations) router.register(owners[0]!, conv.root, conv.id);
+  for (const conv of conversations) router.register(OWNERS[0], conv.root, conv.id);
   /** Every root session id each conversation was given; a root delivery must name one. */
   const ownIds = new Map<string, Set<string>>();
   const own = (conversationId: string, sessionId: string) => {
@@ -145,21 +137,13 @@ function runSeed(seed: number): void {
     ownIds.get(conversationId)!.add(sessionId);
   };
   for (const conv of conversations) own(conv.id, conv.root);
-  let pendingNew: { handle: PendingNewSession; id: string; held: string[] } | null = null;
+  /** Unanswered `session/new`s (up to two at once) and the unknown ids sent while any is. */
+  const pendings: { handle: PendingNewSession; id: string }[] = [];
+  let held: string[] = [];
   const children: ModelChild[] = [];
   let ids = 0;
   let runIds = 0;
-  let loading: {
-    end: () => readonly string[];
-    conversation: string;
-    name: string;
-    /** Unknown ids sent during the load: what `end` must report (ACP replays on `name`). */
-    strays: Set<string>;
-    /** Something arrived on the requested id: then strays are extras, not a failed load. */
-    replayed: boolean;
-  } | null = null;
-  /** Sessions of aborted `session/new`s that the agent answered late. */
-  const abandonedIds: { id: string; index: number }[] = [];
+  let loading: { end: () => void; conversation: string; name: string } | null = null;
 
   const fail = (message: string): never => {
     throw new Error(`seed ${seed}: ${message}`);
@@ -247,7 +231,7 @@ function runSeed(seed: number): void {
     const dueBefore = due.length;
     const conv = r.pick(conversations);
     const bound = children.filter((c) => c.bound && convOf(c).registered);
-    const action = r.int(16);
+    const action = r.int(15);
     let want: { conversation: string | null } | null = null;
 
     if (action === 0 && conv.registered) {
@@ -260,7 +244,7 @@ function runSeed(seed: number): void {
         ? conv.retired.splice(r.int(conv.retired.length), 1)[0]!
         : `child-${ids++}`;
       announceChild(conv, childId);
-      if (!router.activeChildSessionIds(owners[conv.ownerIndex]!, conv.id).includes(childId)) {
+      if (!router.activeChildSessionIds(OWNERS[conv.ownerIndex], conv.id).includes(childId)) {
         fail(`step ${step}: ${conv.id} could not take back its own child ${childId}`);
       }
     } else if ((action === 2 || action === 3) && children.length > 0) {
@@ -333,7 +317,7 @@ function runSeed(seed: number): void {
     } else if (action === 7 && conv.registered) {
       // Stop.
       conv.stops.push(conv.nextCall - 1);
-      for (const claim of router.requestStop(owners[conv.ownerIndex]!, conv.id)) {
+      for (const claim of router.requestStop(OWNERS[conv.ownerIndex], conv.id)) {
         const child = children.find((c) => c.id === claim.childSessionId && c.bound);
         if (!child || child.conversation !== conv.id) {
           fail(`step ${step}: Stop of ${conv.id} claimed ${claim.childSessionId}`);
@@ -344,7 +328,7 @@ function runSeed(seed: number): void {
       // A permission request, sometimes forged from the other connection.
       const child = r.pick(children);
       const forged = r.chance(0.3);
-      const conn = conns[forged ? (child.ownerIndex + 1) % conns.length : child.ownerIndex]!;
+      const conn = conns[forged ? 1 - child.ownerIndex : child.ownerIndex]!;
       void router.onPermissionRequest(conn, permission(child.id));
       const live = child.bound && convOf(child).registered;
       const run = currentRun(child);
@@ -356,34 +340,20 @@ function runSeed(seed: number): void {
         want = { conversation: child.conversation };
     } else if (action === 9 && !loading && r.chance(0.5)) {
       // Another conversation loads on owner 1, sometimes naming a child id.
-      // A Retry loads a session whose load a replacement cut off.
-      const name =
-        retryNames.length > 0 && r.chance(0.3)
-          ? r.pick(retryNames)
-          : children.length > 0 && r.chance(0.5)
-            ? r.pick(children).id
-            : `loaded-${ids++}`;
+      const name = children.length > 0 && r.chance(0.5) ? r.pick(children).id : `loaded-${ids++}`;
       loading = refusedIfChild(() => ({
-        end: router.beginLoad(owners[setup]!, name, 'conv-loading'),
+        end: router.beginLoad(OWNERS[0], name, 'conv-loading'),
         conversation: 'conv-loading',
         name,
-        strays: new Set<string>(),
-        replayed: false,
       }));
       if (loading) own('conv-loading', name);
     } else if (action === 9 && loading) {
-      const reported = [...loading.end()].sort();
-      const expected = loading.replayed ? [] : [...loading.strays].sort();
-      if (JSON.stringify(reported) !== JSON.stringify(expected)) {
-        fail(
-          `step ${step}: load reported ${JSON.stringify(reported)}, expected ${JSON.stringify(expected)}`
-        );
-      }
-      router.unregister(owners[setup]!, 'conv-loading');
+      loading.end();
+      router.unregister(OWNERS[0], 'conv-loading');
       loading = null;
     } else if (action === 10 && conv.registered && r.chance(0.4)) {
       // Teardown while the shared process stays alive.
-      router.unregister(owners[conv.ownerIndex]!, conv.id);
+      router.unregister(OWNERS[conv.ownerIndex], conv.id);
       conv.registered = false;
       for (const child of children) {
         if (child.conversation !== conv.id || !child.bound) continue;
@@ -393,59 +363,47 @@ function runSeed(seed: number): void {
       }
     } else if (action === 11 && !conv.registered) {
       // Reopen, on the same or the other process owner.
-      conv.ownerIndex = r.pick(liveOwners);
+      conv.ownerIndex = r.int(2);
       conv.root = `root-${conv.id}-${ids++}`;
       conv.callNumbers = new Map();
       conv.nextCall = 0;
       conv.stops = [];
-      router.register(owners[conv.ownerIndex]!, conv.root, conv.id);
+      router.register(OWNERS[conv.ownerIndex], conv.root, conv.id);
       own(conv.id, conv.root);
       conv.registered = true;
     } else if (action === 12 && loading && r.chance(0.5)) {
       // A load replays on the requested id: it reaches the loading conversation.
-      router.onSessionUpdate(conns[setup]!, notification(loading.name, 'replay'), {
-        kind: 'ignored',
-      });
-      loading.replayed = true;
+      router.onSessionUpdate(conns[0]!, notification(loading.name, 'replay'), { kind: 'ignored' });
       want = { conversation: loading.conversation };
     } else if (action === 12 || action === 13) {
-      // An update on a session nobody owns (another chat's new session before its response
-      // was processed, a stray id): never delivered now; held while a new session is pending.
-      // Or late traffic on an aborted request's session: dropped, never a load's stray.
-      // It comes from the process that ran the aborted request, which may since be replaced.
-      const late = abandonedIds.length > 0 && r.chance(0.3) ? r.pick(abandonedIds) : null;
-      const id = late ? late.id : pendingNew && r.chance(0.6) ? pendingNew.id : `unknown-${ids++}`;
-      router.onSessionUpdate(conns[late ? late.index : setup]!, notification(id, 'early'), {
-        kind: 'ignored',
-      });
-      if (pendingNew && !late) pendingNew.held.push(id);
-      else if (loading && !late) loading.strays.add(id);
+      // An update on a session nobody owns (a new session before its answer, a stray id, late
+      // traffic of an aborted request): never delivered now; held while a new is pending.
+      const id = pendings.length > 0 && r.chance(0.6) ? r.pick(pendings).id : `unknown-${ids++}`;
+      router.onSessionUpdate(conns[0]!, notification(id, 'early'), { kind: 'ignored' });
+      if (pendings.length > 0) held.push(id);
       want = { conversation: null };
-    } else if (action === 14 && !pendingNew) {
-      pendingNew = { handle: router.beginNew(owners[setup]!), id: `new-${ids++}`, held: [] };
-    } else if (action === 14 && pendingNew) {
-      // The response is processed: the id is claimed for a new conversation (sometimes the
-      // agent names a child's id, which is refused), or the request failed.
+    } else if (action === 14 && (pendings.length === 0 || (pendings.length < 2 && r.chance(0.4)))) {
+      pendings.push({ handle: router.beginNew(OWNERS[0]), id: `new-${ids++}` });
+    } else if (action === 14) {
+      // One answer is processed, in any order: its id is claimed for a new conversation
+      // (sometimes the agent names a child's id, which is refused), or the request failed.
+      const [pending] = pendings.splice(r.int(pendings.length), 1);
       const outcome = r.int(3);
       if (outcome === 0) {
-        // Aborted or failed; the agent may still answer late, naming the session it made.
-        pendingNew.handle.end();
-        if (r.chance(0.5)) {
-          router.abandon(owners[setup]!, pendingNew.id);
-          abandonedIds.push({ id: pendingNew.id, index: setup });
-        }
+        pending!.handle.end();
         want = { conversation: null };
       } else {
         const named =
           outcome === 2 && children.some((c) => c.bound)
             ? r.pick(children.filter((c) => c.bound)).id
-            : pendingNew.id;
-        const convId = `conv-${pendingNew.id}`;
-        const claimed = pendingNew.handle.claim(named, convId);
-        const isChild = named !== pendingNew.id;
+            : pending!.id;
+        const convId = `conv-${pending!.id}`;
+        const claimed = pending!.handle.claim(named, convId);
+        const isChild = named !== pending!.id;
         if (claimed === isChild) fail(`step ${step}: claim of ${named} returned ${claimed}`);
         const added = deliveries.slice(deliveredBefore);
-        const expected = claimed ? pendingNew.held.filter((id) => id === named) : [];
+        const expected = claimed ? held.filter((id) => id === named) : [];
+        held = held.filter((id) => id !== named);
         if (
           added.some((d) => d.conversationId !== convId) ||
           JSON.stringify(added.map((d) => d.rootSessionId)) !== JSON.stringify(expected)
@@ -456,7 +414,7 @@ function runSeed(seed: number): void {
           own(convId, named);
           conversations.push({
             id: convId,
-            ownerIndex: setup,
+            ownerIndex: 0,
             root: named,
             registered: true,
             callNumbers: new Map(),
@@ -466,37 +424,8 @@ function runSeed(seed: number): void {
           });
         }
       }
-      pendingNew = null;
-    } else if (action === 15 && (loading || pendingNew) && r.chance(0.3)) {
-      // A load or new session hangs: its agent process is replaced (all of its routes go), and
-      // setup continues on a new process. The old process may still send on what it ran.
-      const index = setup;
-      router.invalidate(owners[index]!);
-      const deadIds = [loading?.name, pendingNew?.id].filter((id): id is string => !!id);
-      if (loading) retryNames.push(loading.name);
-      loading = null;
-      pendingNew = null;
-      for (const c of conversations) {
-        if (c.ownerIndex !== index) continue;
-        c.registered = false;
-        deadIds.push(c.root);
-      }
-      for (let i = children.length - 1; i >= 0; i--) {
-        if (children[i]!.ownerIndex === index) children.splice(i, 1);
-      }
-      dead.push({ index, ids: deadIds });
-      const generation = conns.length + 1;
-      conns.push(connection(generation));
-      owners.push(`claude:/repo:${generation}`);
-      setup = conns.length - 1;
-      liveOwners.splice(liveOwners.indexOf(index), 1, setup);
-    } else if (action === 15 && dead.length > 0) {
-      // Late traffic from a replaced process (a Retry of the same session may be loading on the
-      // new one): it reaches nobody, is held by no new session and fails no load.
-      const gone = r.pick(dead);
-      const id = gone.ids.length > 0 && r.chance(0.7) ? r.pick(gone.ids) : `unknown-${ids++}`;
-      router.onSessionUpdate(conns[gone.index]!, notification(id, 'late'), { kind: 'ignored' });
-      want = { conversation: null };
+      // With no new session pending, whatever was held is dropped.
+      if (pendings.length === 0) held = [];
     }
 
     // Deliveries reach registered conversations, and the expected one.

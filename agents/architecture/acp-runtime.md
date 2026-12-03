@@ -28,21 +28,13 @@ not mix cross-session routing with per-session state projection.
   returns a `SessionRecord` for the handle to adopt. Provisional loading registration and replay
   setup share one cleanup path so failures cannot leave routing residue.
 - `SessionRouter` owns ACP `sessionId` routing and one scoped provisional load route per process
-  generation. The materializer serializes `loadSession` and `newSession` handshakes for each
-  generation. A load routes only its requested id (ACP replays on it); an unknown id is never
-  adopted by a loading conversation, because it may be another conversation's new session
-  (#3602). While a `newSession` is pending, updates on unknown ids are held and the ones on the
-  returned id are delivered to the new conversation when it claims that id, right after the
-  response; the rest are dropped. A handshake is held until the agent's request settles (answer,
-  error, or SDK rejection on process exit), not until its caller gives up; a request unanswered
-  after 60 s fails (Retry) and its agent process is replaced, which settles it and moves every
-  waiting setup to a fresh process. Ids of
-  aborted or failed requests are abandoned: their late traffic is dropped. A load that received nothing on
-  its requested id but saw an id that, at its end, is neither a route nor a live or retired child
-  fails with the restore error instead of showing an empty chat; with a replay on the requested
-  id, such extras (an agent's unannounced child sessions) are only dropped. Other unknown or stale updates are dropped rather than
-  retained across activations, and an update whose id is not the conversation's own never changes
-  that conversation's session id; generation invalidation drops provisional and registered routes. Its maps stay private; identifier-only queries support
+  generation. The materializer serializes `loadSession` handshakes for each generation. A load
+  routes only its requested id (ACP replays on it); an unknown id is never adopted by a loading
+  conversation, and an update never changes a conversation's session id (#3602). While any
+  `newSession` on a process is unanswered, updates on unknown ids are held (bounded); each answer
+  claims the ones on its id, right after the response, and the rest are dropped once none is
+  pending. `newSession` takes no lock. Other unknown or stale updates are dropped rather than
+  retained across activations; generation invalidation drops provisional and registered routes. Its maps stay private; identifier-only queries support
   lifecycle leak assertions.
   `SessionsListProjector` composes live handle summaries with lightweight suspended-intent rows.
 - `SessionCell` owns one live activation: the state machine, transcript reducer, permission broker,
