@@ -24,7 +24,7 @@ const SEEDS = Number(process.env.TUI_INTERLEAVING_SEEDS ?? 3000);
 const STEPS = 32;
 const KEYS = ['k1', 'k2'] as const;
 type Key = (typeof KEYS)[number];
-type OpKind = 'start' | 'resume' | 'delete' | 'kill' | 'deactivate' | 'idle' | 'stop';
+type OpKind = 'start' | 'resume' | 'delete' | 'kill' | 'deactivate' | 'idle' | 'stop' | 'resize';
 /** Idle threshold given to the runtime; idle sweeps run at random points. */
 const IDLE_MS = 1_000;
 
@@ -64,6 +64,7 @@ interface Spawned {
   /** The runtime generation that was current for the key when this process was spawned. */
   generation: number | undefined;
   exitEmitted: boolean;
+  size: { cols: number; rows: number };
 }
 
 interface Spill {
@@ -90,6 +91,8 @@ class Harness {
   readonly reports = createRecordingConversationLifecycleReporter();
   readonly clock: ManualClock = createManualClock();
   readonly runtime: TuiAgentsRuntime;
+  /** The last size the runtime accepted for each key since its last delete. */
+  readonly viewSizes = new Map<Key, { cols: number; rows: number }>();
   private nextPid = 1000;
   private nextOp = 0;
   private dataSeq = 0;
@@ -127,6 +130,7 @@ class Harness {
             opId,
             generation: this.generationOf(key),
             exitEmitted: false,
+            size: { cols: spec.cols, rows: spec.rows },
           });
           return proc;
         });
@@ -199,6 +203,20 @@ class Harness {
   }
 
   issue(kind: OpKind, key: Key): void {
+    if (kind === 'resize') {
+      // A view's size (synchronous, so not an operation), or one a terminal cannot have.
+      const size =
+        this.random() < 0.15
+          ? { cols: 0, rows: 30 }
+          : {
+              cols: 20 + Math.floor(this.random() * 180),
+              rows: 5 + Math.floor(this.random() * 75),
+            };
+      const result = this.runtime.resize(key, size.cols, size.rows);
+      if (result.success && size.cols > 0) this.viewSizes.set(key, size);
+      return;
+    }
+    if (kind === 'delete') this.viewSizes.delete(key);
     const id = ++this.nextOp;
     const op: Op = { id, key, kind, at: this.clock.now(), done: false };
     this.ops.push(op);
@@ -340,7 +358,10 @@ class Harness {
       expect(current!.proc.killCount).toBe(0);
     }
 
+    const kept = (this.runtime as unknown as { viewSizes: Map<string, unknown> }).viewSizes;
     for (const key of KEYS) {
+      // (g) The runtime keeps exactly the last size it accepted since the key's last delete.
+      expect(kept.get(key), `${key} kept size`).toEqual(this.viewSizes.get(key));
       const last = this.lastOp(key);
       // (d) A deleted session never has a record.
       if (last && (last.kind === 'delete' || last.kind === 'kill') && last.done) {
@@ -356,6 +377,11 @@ class Harness {
         (this.runtime as unknown as { evictions: Map<string, unknown> }).evictions.has(key) ||
         (last?.kind === 'stop' && !last.done);
       if (current && !tearingDown && !current.exitEmitted && !current.proc.isExited) {
+        // (h) A live PTY has the last size the view sent, whenever it was spawned.
+        const size = this.viewSizes.get(key);
+        if (size) {
+          expect(current.proc.resizes.at(-1) ?? current.size, `${key} PTY size`).toEqual(size);
+        }
         expect(current.proc.killCount, `${key} current process killed`).toBe(0);
         expect(internals.registry.get(key)?.getPid()).toBe(current.proc.getPid());
         expect(this.list()[key]?.status).toBe('running');
@@ -392,6 +418,9 @@ class Harness {
         'idle',
         'idle',
         'stop',
+        'resize',
+        'resize',
+        'resize',
       ];
       const kind = kinds[Math.floor(this.random() * kinds.length)]!;
       this.issue(kind, KEYS[Math.floor(this.random() * KEYS.length)]!);
