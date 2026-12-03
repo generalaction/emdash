@@ -1,3 +1,16 @@
+/**
+ * Property test: searching cached pull requests treats the search text literally (real SQLite,
+ * `main-db` project).
+ *
+ * Law: for every set of cached pull requests and every non-blank search text over an alphabet that
+ * includes the LIKE wildcards `_` and `%` and the escape character `\`, the search lists exactly
+ * the pull requests whose title, `#number` or head branch contains the text (ASCII
+ * case-insensitively).
+ *
+ * Guards:
+ * - d195529289 fix(pull-requests): match _ and % literally in pull request search: `_` and `%` in
+ *   the search text acted as wildcards, so searching `feat_x` also listed `feat-x`.
+ */
 import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -74,33 +87,46 @@ function withStore<T>(work: (store: PullRequestStore, repo: string) => T): T {
   const repo = `https://github.com/emdash/run-${runs++}`;
   const store = new PullRequestStore(handle);
   store.registerRepository(repo);
-  return work(store, repo);
+  try {
+    return work(store, repo);
+  } finally {
+    // Also deletes the run's pull requests, so the shared database stays small.
+    store.unregisterRepository(repo);
+  }
 }
 
+// Real SQLite per run: the time limit follows the configured run count
+// (agents/workflows/testing.md).
+const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+
 describe('PullRequestStore.listPullRequests search', () => {
-  // `_`, `%` and `\\` in the search text are literal characters, not LIKE wildcards.
-  it('lists exactly the pull requests whose title, number or branch contains the query', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        prs,
-        text.filter((q) => q.trim().length > 0),
-        async (list, query) => {
-          withStore((store, repo) => {
-            for (const p of list) store.savePullRequest(fixture(repo, p));
-            const { prs: found } = store.listPullRequests({
-              repositoryUrls: [repo],
-              cursor: null,
-              limit: 200,
-              searchQuery: query,
+  it(
+    'lists exactly the pull requests whose title, number or branch contains the query',
+    () => {
+      fc.assert(
+        fc.property(
+          prs,
+          text.filter((q) => q.trim().length > 0),
+          (list, query) => {
+            withStore((store, repo) => {
+              for (const p of list) store.savePullRequest(fixture(repo, p));
+              const { prs: found } = store.listPullRequests({
+                repositoryUrls: [repo],
+                cursor: null,
+                limit: 200,
+                searchQuery: query,
+              });
+              const q = query.trim().toLowerCase();
+              const contains = (p: { title: string; headRefName: string; number: number }) =>
+                [p.title, `#${p.number}`, p.headRefName].some((f) => f.toLowerCase().includes(q));
+              const expected = list.filter(contains).map((p) => `${repo}/pull/${p.number}`);
+              expect(found.map((pr) => pr.url).sort()).toEqual(expected.sort());
             });
-            const q = query.trim().toLowerCase();
-            const contains = (p: { title: string; headRefName: string; number: number }) =>
-              [p.title, `#${p.number}`, p.headRefName].some((f) => f.toLowerCase().includes(q));
-            const expected = list.filter(contains).map((p) => `${repo}/pull/${p.number}`);
-            expect(found.map((pr) => pr.url).sort()).toEqual(expected.sort());
-          });
-        }
-      )
-    );
-  });
+          }
+        ),
+        { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true }
+      );
+    },
+    timeout
+  );
 });

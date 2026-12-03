@@ -1,3 +1,16 @@
+/**
+ * Property test: `parseRepositoryRef` reads every spelling of a remote's ending as the same
+ * repository identity (owner, name, repository URL).
+ *
+ * Law: for every host, owner/repository path of one-segment names (none ending in `.git`), and
+ * https, scp (`git@host:path`) and ssh remote forms, the endings `""`, `.git`, `/`, `//`, `.git/`
+ * and `.git//` parse to the same result as the plain path.
+ *
+ * Guards:
+ * - 5f21b7f0b1 fix(repository): read a remote ending in .git/ as the same repository: `.git` was
+ *   stripped before trailing slashes were trimmed, so `https://github.com/o/r.git/` parsed as
+ *   `o/r.git`.
+ */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { parseRepositoryRef } from './repository-ref';
