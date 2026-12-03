@@ -5,6 +5,7 @@ import type { UpdateInfo } from 'electron-updater';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { updatesContract } from '@core/features/updates/api/contract';
 import { createUpdatesWireController } from '@core/features/updates/node/wire-controller';
+import { log } from '@main/lib/logger';
 import { UpdateService } from './update-service';
 import { formatUpdaterError } from './utils';
 
@@ -53,6 +54,40 @@ afterEach(() => {
 });
 
 describe('desktop update lifecycle', () => {
+  // 7bcc0d4fc9: electron-updater's own log lines dumped raw HTTP error bodies
+  // (whole HTML pages) and unredacted details to the terminal.
+  it('sanitizes what electron-updater logs', () => {
+    const logger = (updater as { logger?: { error(...args: unknown[]): void } }).logger;
+    const error = Object.assign(
+      new Error('HttpError: 404 \n<!DOCTYPE html><html><body>Not Found</body></html>'),
+      { statusCode: 404 }
+    );
+    logger?.error(error, 'Data: <html>secret page</html>');
+
+    expect(log.error).toHaveBeenCalledOnce();
+    const args = vi.mocked(log.error).mock.calls[0]!;
+    expect(args[0]).toBe('[autoUpdater]');
+    expect(args.slice(1).every((arg) => typeof arg === 'string')).toBe(true);
+    const logged = JSON.stringify(args).toLowerCase();
+    for (const fragment of ['<html', '<!doctype', 'secret page']) {
+      expect(logged).not.toContain(fragment);
+    }
+  });
+
+  // 7bcc0d4fc9: the error shown to the user was the raw updater message, HTML body included.
+  it('shows the user a concise updater error without the HTML body', () => {
+    const error = Object.assign(
+      new Error('HttpError: 502 \n<!DOCTYPE html><html><body>Bad Gateway</body></html>'),
+      { statusCode: 502 }
+    );
+    updater.emit('error', error);
+    const shown = service.getState().error ?? '';
+    expect(shown).toContain('502');
+    for (const fragment of ['<html', '<!doctype', 'bad gateway']) {
+      expect(shown.toLowerCase()).not.toContain(fragment);
+    }
+  });
+
   // 84170f207b: update checks could be answered from an HTTP cache and miss the latest release.
   it('asks the update feed to bypass caches', () => {
     expect((updater as { requestHeaders?: Record<string, string> }).requestHeaders).toEqual(
