@@ -1039,6 +1039,16 @@ describe('redaction time on adversarial input', () => {
     ['repeated keys with empty values', 'password:\n'],
     ['repeated keys before serialized carriage returns', 'password:\\r\\r\\r\\n'],
     ['a key before a long run of serialized carriage returns', '\\r', 'password:', 'x'],
+    [
+      'a key before a long run of serialized carriage returns and a line feed',
+      '\\r',
+      'password:',
+      '\\nx',
+    ],
+    ['a key before a long run of carriage returns', '\r', 'password:', 'x'],
+    ['a key before a long run of carriage returns and a line feed', '\r', 'password:', '\nx'],
+    ['repeated keys before carriage-return runs', 'password:\r\r\r\nx\n'],
+    ['repeated keys before carriage-return runs without a line feed', 'password:\r\r\r'],
     ['repeated keys followed by stack frames', 'Error: token:\n    at foo (x.ts:1:1)\n'],
     ['a long stack-frame location', 'a', 'password:\n    at foo (', ':1:1)'],
     ['a lone next-line value followed by blanks and text', ' ', 'password:\nhunter2', 'x'],
@@ -1194,6 +1204,17 @@ describe('multi-megabyte lines', { timeout: 60_000 }, () => {
     expect(redacted).not.toMatch(/2001:db8/);
   });
 
+  it.each([
+    ['carriage returns', ''],
+    ['carriage returns and a line feed', '\nFAKE_VALUE'],
+  ])('scans a key before a long run of %s without withholding', (_shape, tail) => {
+    const input = `password:${fill('\r')}${tail}`;
+    const redacted = redactSecrets(input);
+    expect(redacted).not.toBe(withheldText(input));
+    expect(redacted.startsWith('password:\r')).toBe(true);
+    expect(redacted).not.toContain('FAKE_VALUE');
+  });
+
   it('scans repeated token prefixes without throwing', () => {
     // A dashed prefix repeats into one long token that ends at its last word character.
     expect(redactSecrets(fill('sk-'))).toBe('[REDACTED_OPENAI_KEY]-');
@@ -1203,8 +1224,11 @@ describe('multi-megabyte lines', { timeout: 60_000 }, () => {
     ['escaped quotes in a header value', 'Authorization: "', '\\"'],
     ['many JSON array elements', '"authorization":[', '"a",'],
     ['escapes in a key/value value', 'password=', '\\t'],
-  ])('withholds, rather than throws on or returns, %s', (_shape, head, unit) => {
-    const input = `${head}${fill(unit)}`;
+    // JSON whitespace after a key costs a regex stack entry per serialized escape.
+    ['serialized carriage returns after a key', 'password:', '\\r'],
+    ['serialized carriage returns and a line feed after a key', 'password:', '\\r', '\\nx'],
+  ])('withholds, rather than throws on or returns, %s', (_shape, head, unit, tail = '') => {
+    const input = `${head}${fill(unit)}${tail}`;
     expect(redactAll(input)).toBe(withheldText(input));
   });
 });
@@ -1218,8 +1242,62 @@ describe('serialized line breaks after a key', () => {
     expect(redactSecrets(input)).toBe(input);
   });
 
-  // The serialized form of each input must redact as the raw form does: `\r\r\n` is two breaks
-  // (a lone `\r`, then `\r\n`), raw or serialized.
+  it.each([
+    ['carriage returns', '\r', '\n'],
+    ['serialized carriage returns', '\\r', '\\n'],
+  ])('redacts the value after a long run of %s and a line feed', (_shape, unit, lineFeed) => {
+    const breaks = `${unit.repeat(100_000)}${lineFeed}`;
+    expect(redactSecrets(`password:${breaks}FAKE_VALUE`)).toBe(`password:${breaks}[REDACTED]`);
+  });
+
+  // A run of carriage returns before a line feed is one line ending, as terminal output writes it
+  // (`\r\r\n`), raw or serialized; a lone `\r` or `\n` is a break on its own, and two line feeds
+  // are a blank line, which ends the lookahead.
+  it.each([
+    ['password:\r\r\nFAKE_VALUE', 'password:\r\r\n[REDACTED]'],
+    ['password:\r\r\r\r\n  FAKE_VALUE', 'password:\r\r\r\r\n  [REDACTED]'],
+    ['password\r\r\n:\r\r\nFAKE_VALUE', 'password\r\r\n:\r\r\n[REDACTED]'],
+    ['Authorization:\r\r\n  Bearer FAKE_VALUE', 'Authorization:\r\r\n  [REDACTED]'],
+    ['remote: password:\r\r\nremote:   FAKE_VALUE', 'remote: password:\r\r\nremote:   [REDACTED]'],
+    // Unchanged: a lone `\r`, `\r` runs and `\n\r` without a line feed after them, blank lines.
+    ['password:\rFAKE_VALUE', 'password:\r[REDACTED]'],
+    ['password:\r\nFAKE_VALUE', 'password:\r\n[REDACTED]'],
+    ['password:\r\rFAKE_VALUE', 'password:\r\rFAKE_VALUE'],
+    ['password:\r\r\r', 'password:\r\r\r'],
+    ['password:\n\rFAKE_VALUE', 'password:\n\rFAKE_VALUE'],
+    ['password:\n\nFAKE_VALUE', 'password:\n\nFAKE_VALUE'],
+    ['password:\r\n\r\nFAKE_VALUE', 'password:\r\n\r\nFAKE_VALUE'],
+    ['password:\r\r\n\r\r\nFAKE_VALUE', 'password:\r\r\n\r\r\nFAKE_VALUE'],
+  ])('reads carriage-return runs before a line feed as one break: %j', (input, expected) => {
+    expect(redactSecrets(input)).toBe(expected);
+    expect(JSON.parse(redactSecrets(JSON.stringify({ msg: input })))).toEqual({ msg: expected });
+  });
+
+  // Every CRLF layout redacts the same with longer carriage-return runs before its line feeds.
+  it.each([
+    'password:\r\nFAKE_VALUE',
+    'password:\r\n  FAKE_VALUE',
+    'password\r\n:\r\nFAKE_VALUE',
+    'password:\r\n  "FAKE_VALUE"',
+    'config:\r\n  password: "FAKE_VALUE"\r\n  other: x',
+    '{\r\n  "token" :\r\n    "FAKE_VALUE"\r\n}',
+    'Authorization:\r\n  Digest FAKE_VALUE',
+    'npm ERR! password:\r\nnpm ERR! FAKE_VALUE',
+    'Error: token:\r\n    at foo (x.ts:1:1)',
+    'Missing token:\r\nnext line of prose',
+  ])('redacts %j the same with \\r runs before each \\n', (input) => {
+    const crlf = redactSecrets(input);
+    for (const run of ['\r\r', '\r\r\r\r']) {
+      const longer = input.replaceAll('\r\n', `${run}\n`);
+      const expected = crlf.replaceAll('\r\n', `${run}\n`);
+      expect(redactSecrets(longer)).toBe(expected);
+      expect(JSON.parse(redactSecrets(JSON.stringify({ msg: longer })))).toEqual({
+        msg: expected,
+      });
+    }
+  });
+
+  // The serialized form of each input must redact as the raw form does, at any escape level.
   it.each([
     'password:\r\r\nFAKE_VALUE',
     'password:\r\r\n  FAKE_VALUE',

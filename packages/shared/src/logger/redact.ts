@@ -462,24 +462,35 @@ function redactJwts(value: string): string {
   return replaceTokens(value, 'REDACTED_JWT', find);
 }
 
+/** The length of a serialized escape at `index` (a backslash run, then `letter`), or 0. */
+function escapeLength(value: string, index: number, letter: number): number {
+  let end = index;
+  while (value.charCodeAt(end) === 92) end++;
+  return end > index && value.charCodeAt(end) === letter ? end + 1 - index : 0;
+}
+
 /**
- * A raw or serialized line break at `index`, as its length, or 0. A `\r` takes at most one `\n`
- * right after it, raw or serialized, so `\r\r\n` is two breaks in either form.
+ * A raw or serialized line break at `index`, as its length, or 0. A run of carriage returns
+ * followed by a line feed is one break, as terminal output writes a line ending (`\r\r\n`); a `\r`
+ * not followed that way is a break on its own, as is a lone `\n`. Raw and serialized forms are
+ * read alike, with loops, so a long run is scanned once per call.
  */
 function lineBreakLength(value: string, index: number): number {
   const code = value.charCodeAt(index);
-  if (code === 13) return value.charCodeAt(index + 1) === 10 ? 2 : 1;
   if (code === 10) return 1;
+  if (code === 13) {
+    let end = index + 1;
+    while (value.charCodeAt(end) === 13) end++;
+    return value.charCodeAt(end) === 10 ? end + 1 - index : 1;
+  }
+  const newline = escapeLength(value, index, 110);
+  if (newline > 0) return newline;
+  const first = escapeLength(value, index, 114);
+  if (first === 0) return 0;
   let end = index;
-  while (value.charCodeAt(end) === 92) end++;
-  if (end === index) return 0;
-  const letter = value.charCodeAt(end);
-  if (letter === 110) return end + 1 - index;
-  if (letter !== 114) return 0;
-  // A serialized "\r\n" is one break.
-  let after = end + 1;
-  while (value.charCodeAt(after) === 92) after++;
-  return after > end + 1 && value.charCodeAt(after) === 110 ? after + 1 - index : end + 1 - index;
+  for (let next = first; next > 0; next = escapeLength(value, end, 114)) end += next;
+  const lineFeed = escapeLength(value, end, 110);
+  return lineFeed > 0 ? end + lineFeed - index : first;
 }
 
 /** The start of the line containing `index`: just after the previous raw or serialized break. */
