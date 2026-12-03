@@ -64,6 +64,7 @@ import {
   type DeleteTaskInput,
   type TaskDeletionDependencies,
   type TaskDeletionResult,
+  WORKTREE_NOT_REMOVED,
 } from '../../node/operations/deleteTask';
 import { getDeletePreflight } from '../../node/operations/getDeletePreflight';
 import { getTasks } from '../../node/operations/getTasks';
@@ -556,21 +557,35 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       .where(eq(tasks.id, input.taskId))
       .limit(1);
     const result = await deleteTask(this.dependencies.deletion, input);
-    if (result.success && row) this.notifyTaskDeleted(input.taskId, row.projectId);
+    const deleted = result.success || result.error.type === WORKTREE_NOT_REMOVED;
+    if (deleted && row) this.notifyTaskDeleted(input.taskId, row.projectId);
     return result;
   }
 
   async deleteTask(projectId: string, taskId: string, options?: DeleteTaskOptions): Promise<void> {
+    const worktreeError = await this.deleteTaskReportingWorktree(projectId, taskId, options);
+    if (worktreeError !== null) throw new Error(worktreeError);
+  }
+
+  /** Deletes one task; returns why its worktree stayed on the host when only that failed. */
+  private async deleteTaskReportingWorktree(
+    projectId: string,
+    taskId: string,
+    options?: DeleteTaskOptions
+  ): Promise<string | null> {
     const result = await deleteTask(this.dependencies.deletion, {
       taskId,
       deleteWorktree: options?.deleteWorktree,
       deleteBranch: options?.deleteBranch,
       deleteConversations: options?.deleteConversations,
     });
-    if (!result.success && result.error.type !== 'task-not-found') {
+    const worktreeError =
+      !result.success && result.error.type === WORKTREE_NOT_REMOVED ? result.error.message : null;
+    if (!result.success && result.error.type !== 'task-not-found' && worktreeError === null) {
       throw new Error(result.error.message);
     }
     this.notifyTaskDeleted(taskId, projectId);
+    return worktreeError;
   }
 
   notifyTaskDeleted(taskId: string, projectId: string): void {
@@ -581,16 +596,21 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     projectId: string,
     taskIds: string[],
     options?: DeleteTaskOptions
-  ): Promise<void> {
+  ): Promise<{ worktreeErrors: string[] }> {
     // Notify per deletion: one failure must not suppress taskDeleted for the
     // already-removed tasks, or the renderer rollback would resurrect them.
     const results = await Promise.allSettled(
-      taskIds.map((id) => this.deleteTask(projectId, id, options))
+      taskIds.map((id) => this.deleteTaskReportingWorktree(projectId, id, options))
     );
     const failure = results.find(
       (result): result is PromiseRejectedResult => result.status === 'rejected'
     );
     if (failure) throw failure.reason;
+    return {
+      worktreeErrors: results.flatMap((result) =>
+        result.status === 'fulfilled' && result.value !== null ? [result.value] : []
+      ),
+    };
   }
 
   async archiveTask(

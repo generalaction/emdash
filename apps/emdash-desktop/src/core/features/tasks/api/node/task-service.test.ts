@@ -11,6 +11,7 @@ import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateTaskParams } from '@core/primitives/tasks/api';
 import type * as CreateTaskOperation from '../../node/operations/createTask';
+import type * as DeleteTaskOperation from '../../node/operations/deleteTask';
 import { TaskService } from './task-service';
 import { TaskSessionManager } from './task-session-manager';
 
@@ -32,7 +33,8 @@ vi.mock('../../node/operations/createTask', async (importOriginal) => ({
   createTask: operationMocks.createTask,
 }));
 
-vi.mock('../../node/operations/deleteTask', () => ({
+vi.mock('../../node/operations/deleteTask', async (importOriginal) => ({
+  ...(await importOriginal<typeof DeleteTaskOperation>()),
   deleteTask: operationMocks.deleteTask,
 }));
 
@@ -143,6 +145,32 @@ describe('TaskService offline desktop mutations', () => {
       })
     );
     expect(projects.requireAttached).not.toHaveBeenCalled();
+  });
+
+  it('deleteTasks returns a worktree left on the host instead of failing the deleted task', async () => {
+    const { service } = makeService();
+    const deleted = vi.fn();
+    service.on('task:deleted', deleted);
+    operationMocks.deleteTask.mockResolvedValueOnce(
+      err({ type: 'worktree-not-removed', message: 'worktree stayed' })
+    );
+
+    await expect(service.deleteTasks('project-1', ['task-1', 'task-2'])).resolves.toEqual({
+      worktreeErrors: ['worktree stayed'],
+    });
+    expect(deleted).toHaveBeenCalledTimes(2);
+  });
+
+  it('deleteTask throws when only the worktree stayed, after announcing the deletion', async () => {
+    const { service } = makeService();
+    const deleted = vi.fn();
+    service.on('task:deleted', deleted);
+    operationMocks.deleteTask.mockResolvedValueOnce(
+      err({ type: 'worktree-not-removed', message: 'worktree stayed' })
+    );
+
+    await expect(service.deleteTask('project-1', 'task-1')).rejects.toThrow('worktree stayed');
+    expect(deleted).toHaveBeenCalledWith('task-1', 'project-1');
   });
 
   it('archives through the desktop operation when retained-session teardown is unavailable', async () => {

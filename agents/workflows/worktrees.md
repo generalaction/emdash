@@ -32,6 +32,11 @@
   worktree as a durable background step, using copy-on-write (`cp -c` on APFS,
   `--reflink=auto` on Linux) with a plain-copy fallback; nothing is copied without
   configured patterns
+- deleting, deactivating or cleaning a workspace first stops its running artifact copy and
+  waits (bounded) for it, so nothing is written into a worktree being removed; a stopped copy
+  returns to `pending` and replays on the next activation. A task deleted while its worktree
+  could not be removed shows "Worktree not removed"; the workspace stays under Project →
+  Workspaces for a retry
 - there are no built-in preserve defaults: the `.env` family is no longer copied
   automatically — projects that relied on it must add `preservePatterns` (behavior
   change in workspace-lifecycle-v2; `excludePatterns` was removed at the same time and

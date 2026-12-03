@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkspaceLifecycleStep, WorkspaceLifecycleStepId } from '../api/schemas';
 import {
   BackgroundStepRunner,
+  COPY_STOP_TIMEOUT_MS,
   type BackgroundStepExecutors,
   type BackgroundStepRunnerDeps,
   type BackgroundStepState,
@@ -345,5 +346,68 @@ describe('BackgroundStepRunner', () => {
     expect(sequence('copy-artifacts')).toEqual(['running', 'succeeded']);
     expect(sequence('push-branch')).toEqual(['running', 'failed']);
     expect(sequence('fetch-refs')).toEqual(['running', 'succeeded']);
+  });
+});
+
+describe('BackgroundStepRunner.cancelCopy', () => {
+  it('aborts the running copy, waits for it to stop and leaves the step pending', async () => {
+    let started = () => {};
+    const copyStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let stoppedBeforeCancelReturned = false;
+    const { runner, stepWrites } = harness([repository(), worktree()], {
+      copy: async ({ signal }) => {
+        started();
+        await new Promise((resolve) => signal.addEventListener('abort', resolve));
+        stoppedBeforeCancelReturned = true;
+        return { status: 'failed', message: 'Cancelled' };
+      },
+    });
+    const handle = runner.ensureRunning('ws-1');
+    await copyStarted;
+
+    await runner.cancelCopy('ws-1');
+
+    expect(stoppedBeforeCancelReturned).toBe(true);
+    // Pending again: the next activation replays the copy instead of reporting a failure.
+    expect(stepWrites.map((write) => write.status)).toEqual(['running', 'pending']);
+    await handle.settled;
+  });
+
+  it('gives up waiting after the bound when the copy does not stop', async () => {
+    let started = () => {};
+    const copyStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let finish = () => {};
+    const { runner, clock } = harness([repository(), worktree()], {
+      copy: async () => {
+        started();
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { status: 'failed', message: 'Cancelled' };
+      },
+    });
+    const handle = runner.ensureRunning('ws-1');
+    await copyStarted;
+
+    let returned = false;
+    const cancelled = runner.cancelCopy('ws-1').then(() => {
+      returned = true;
+    });
+    await clock.advanceBy(COPY_STOP_TIMEOUT_MS - 1);
+    expect(returned).toBe(false);
+    await clock.advanceBy(1);
+    await cancelled;
+    expect(returned).toBe(true);
+    finish();
+    await handle.settled;
+  });
+
+  it('returns at once when no run is in flight', async () => {
+    const { runner } = harness([repository(), worktree()], {});
+    await expect(runner.cancelCopy('ws-1')).resolves.toBeUndefined();
   });
 });

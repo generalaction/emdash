@@ -146,16 +146,21 @@ export async function deleteTask(
   const canDeleteOwnedWorktree = workspace?.kind === 'worktree' && workspace.config !== null;
   // The host-artifact half, after the desktop rows committed: the verb call is
   // fail-fast and best-effort here — a failure leaves the workspace row live for a
-  // later explicit removal from the workspaces surface.
+  // later explicit removal from the workspaces surface, and is reported once the task is gone.
+  let removalError: string | null = null;
   if (
     task.workspaceId &&
     !workspaceShared &&
     canDeleteOwnedWorktree &&
     input.deleteWorktree !== false
   ) {
-    await deleteWorkspaceThroughRegistry(db, dependencies.runtimes, task.workspaceId, {
-      deleteBranch: input.deleteBranch ?? false,
-    });
+    const removal = await deleteWorkspaceThroughRegistry(
+      db,
+      dependencies.runtimes,
+      task.workspaceId,
+      { deleteBranch: input.deleteBranch ?? false }
+    );
+    if (!removal.success) removalError = removal.error.message;
     if (workspace?.path && workspaceIsUntracked(db, workspace.id)) {
       const removed = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
       await dependencies.evictFileSearchRoot(removed.path, removed.host);
@@ -163,8 +168,19 @@ export async function deleteTask(
   }
 
   await purgeTaskLocalState(dependencies, task);
+  if (removalError !== null) {
+    return err({
+      type: WORKTREE_NOT_REMOVED,
+      message:
+        'The task was deleted, but its worktree could not be removed. Retry from ' +
+        `Project → Workspaces. ${removalError}`,
+    });
+  }
   return ok(undefined);
 }
+
+/** The task is gone; only its worktree (and branch) remained on the host. */
+export const WORKTREE_NOT_REMOVED = 'worktree-not-removed';
 
 /**
  * The desktop-local stage: conversation cascade plus the task-row delete, one

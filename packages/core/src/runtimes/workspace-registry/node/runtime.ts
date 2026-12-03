@@ -958,6 +958,7 @@ export class WorkspaceRegistryRuntime {
       if ((await this.countSessions(record.path)) > 0) {
         return err({ type: 'workspace-active', workspaceId: input.workspaceId });
       }
+      await this.backgroundSteps.cancelCopy(record.id);
       const preservePatterns = await this.preservePatternsFor(record.id);
       const release = this.muteScans(record.id);
       try {
@@ -1042,10 +1043,14 @@ export class WorkspaceRegistryRuntime {
     // can make an intentional Stop look like a failed process exit.
     const teardown = getLifecycleStep(this.store.get(record.id)?.lifecycle ?? null, 'teardown');
     const settled = teardown?.status === 'succeeded' || teardown?.status === 'failed';
+    // The artifact copy stops before anything removes the worktree (it would otherwise
+    // keep writing into it); started first so scripts gated on the copy are not released.
+    const copyStopped = this.backgroundSteps.cancelCopy(record.id);
     const deactivation = await this.activationManager.deactivate(record.id, {
       workspacePath: record.path,
       runTeardown: !settled && (await isDirectory(record.path)),
     });
+    await copyStopped;
     try {
       await this.killSessions(record.path);
     } catch (error) {

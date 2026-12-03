@@ -38,6 +38,7 @@ export type BackgroundStepExecutors = {
     repositoryPath: string;
     worktreePath: string;
     preservePatterns: readonly string[];
+    signal: AbortSignal;
   }): Promise<CopyArtifactsOutcome>;
   push(input: {
     repositoryPath: string;
@@ -75,6 +76,9 @@ export type BackgroundStepRunnerDeps = {
 /** Debounce window for the advisory fetch-refs step, per repository. */
 const FETCH_DEBOUNCE_MS = 5 * 60_000;
 
+/** How long a removal waits for a cancelled copy to stop before it proceeds anyway. */
+export const COPY_STOP_TIMEOUT_MS = 30_000;
+
 /**
  * The background creation-step chain (spec: registry-runtime-carveout, PR 3): copy,
  * push, and fetch orchestration with durable per-step statuses, replayed idempotently
@@ -94,6 +98,8 @@ export class BackgroundStepRunner {
   private readonly clock: Clock;
   /** In-flight runs, coalesced per workspace id; internal by design. */
   private readonly runs = new Map<string, BackgroundRunHandle>();
+  /** Per in-flight run: aborting it cancels that run's copy step. */
+  private readonly copyAborts = new Map<string, AbortController>();
   /**
    * Debounce stamps for the advisory fetch-refs step, keyed by repository path and
    * stamped only on a succeeded outcome — a failed fetch never suppresses the next
@@ -139,6 +145,8 @@ export class BackgroundStepRunner {
     const copySettled = new Promise<void>((resolve) => {
       resolveCopy = resolve;
     });
+    const abort = new AbortController();
+    this.copyAborts.set(id, abort);
     const settled = work(resolveCopy)
       .catch((error) => {
         this.logger.warn?.(`${what} for '${id}' failed unexpectedly`, { error });
@@ -146,6 +154,7 @@ export class BackgroundStepRunner {
       .finally(() => {
         resolveCopy();
         this.runs.delete(id);
+        if (this.copyAborts.get(id) === abort) this.copyAborts.delete(id);
       });
     const handle: BackgroundRunHandle = { settled, copySettled };
     this.runs.set(id, handle);
@@ -163,6 +172,24 @@ export class BackgroundStepRunner {
     if (!record?.lifecycle) return;
     if (!isIncompleteStep(getLifecycleStep(record.lifecycle, 'copy-artifacts'))) return;
     await this.ensureRunning(id).copySettled;
+  }
+
+  /**
+   * Stops the in-flight artifact copy before its worktree is removed or cleaned: no copy
+   * write starts after this is called, and it resolves once the copy step has settled
+   * (or after `COPY_STOP_TIMEOUT_MS`, when only an already started write can remain).
+   * A cancelled copy returns to `pending`, so the next activation replays it.
+   */
+  async cancelCopy(id: string): Promise<void> {
+    const run = this.runs.get(id);
+    if (!run) return;
+    this.copyAborts.get(id)?.abort();
+    const timeout = new AbortController();
+    await Promise.race([
+      run.copySettled,
+      this.clock.sleep(COPY_STOP_TIMEOUT_MS, { signal: timeout.signal }).catch(() => undefined),
+    ]);
+    timeout.abort();
   }
 
   /**
@@ -253,7 +280,13 @@ export class BackgroundStepRunner {
     try {
       await this.steps.update(id, 'copy-artifacts', { status: 'running' });
       const startedAt = this.clock.now();
-      const outcome = await this.executors.copy({ repositoryPath, worktreePath, preservePatterns });
+      const signal = this.copyAborts.get(id)?.signal ?? AbortSignal.abort();
+      const outcome = await this.executors.copy({
+        repositoryPath,
+        worktreePath,
+        preservePatterns,
+        signal,
+      });
       this.logger.info?.(
         `copy-artifacts for '${id}': ${outcome.status} in ${this.clock.now() - startedAt}ms`,
         {
@@ -263,6 +296,10 @@ export class BackgroundStepRunner {
           ...(outcome.status === 'failed' ? { message: outcome.message } : {}),
         }
       );
+      if (signal.aborted) {
+        await this.steps.update(id, 'copy-artifacts', { status: 'pending' });
+        return;
+      }
       await this.steps.update(id, 'copy-artifacts', {
         ...toStepState(outcome),
         ...(outcome.status === 'succeeded' ? { params: { fileCount: outcome.entries } } : {}),

@@ -15,6 +15,8 @@ export type CopyArtifactsInput = {
   worktreePath: string;
   /** The deliberate selection: gitignored files that ride into the new worktree. */
   preservePatterns: readonly string[];
+  /** Aborted when the worktree is about to be removed: no write starts after it fires. */
+  signal?: AbortSignal;
 };
 
 export type CopyArtifactsOutcome =
@@ -80,8 +82,9 @@ export async function executeCopyArtifacts(
     // budget governs artifact-copy processes too).
     const outcome = await input.git.schedule.run(
       { tier: 'background', repository: input.repositoryPath },
-      () => cloneEntry(input.repositoryPath, input.worktreePath, entry)
+      () => cloneEntry(input.repositoryPath, input.worktreePath, entry, input.signal)
     );
+    if (input.signal?.aborted) return { status: 'failed', message: 'Cancelled' };
     if (outcome.status === 'failed-terminally') {
       errors.push({ entry, message: outcome.message });
       continue;
@@ -147,16 +150,18 @@ type CloneEntryOutcome =
 async function cloneEntry(
   repositoryPath: string,
   worktreePath: string,
-  entry: string
+  entry: string,
+  signal?: AbortSignal
 ): Promise<CloneEntryOutcome> {
   const source = path.join(repositoryPath, entry);
   const destination = path.join(worktreePath, entry);
   const staging = destination + STAGING_SUFFIX;
+  const ready = () => ensureParent(worktreePath, path.dirname(destination), signal);
 
   if (await exists(destination)) return { status: 'existing' };
   try {
+    await ready();
     await rm(staging, { recursive: true, force: true });
-    await mkdir(path.dirname(destination), { recursive: true });
   } catch (error) {
     return { status: 'failed-terminally', message: message(error) };
   }
@@ -169,7 +174,9 @@ async function cloneEntry(
   }
   if (sourceStat.isSymbolicLink()) {
     try {
+      await ready();
       await cloneSymbolicLink(source, staging);
+      await ready();
       await rename(staging, destination);
       return { status: 'cloned-copy' };
     } catch (error) {
@@ -181,15 +188,23 @@ async function cloneEntry(
 
   let tier: 'cow' | 'copy' = 'cow';
   try {
-    await cowClone(source, staging);
+    await ready();
+    await cowClone(source, staging, signal);
   } catch {
     // Attempt-and-fallback (EXDEV/ENOTSUP-class failures included): delete the partial
     // destination and retry once as a plain copy.
     tier = 'copy';
     try {
+      await ready();
       await rm(staging, { recursive: true, force: true });
+      await ready();
       // fs.cp is the portable plain tier (files and directories); symlinks copy as links.
-      await cp(source, staging, { recursive: true, verbatimSymlinks: true });
+      // The filter runs before each entry, so a cancellation stops the copy there.
+      await cp(source, staging, {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: () => !signal?.aborted,
+      });
     } catch (error) {
       await rm(staging, { recursive: true, force: true }).catch(() => undefined);
       return { status: 'failed-terminally', message: message(error) };
@@ -197,6 +212,7 @@ async function cloneEntry(
   }
 
   try {
+    await ready();
     await rename(staging, destination);
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined);
@@ -242,18 +258,36 @@ function linkCopyErrorMessage(error: unknown): string {
  * real error. With `-R`, symlinks are not followed (`-P` is the BSD default; GNU `-a`
  * implies `-d`). No native code (spec: Node/libuv cannot issue clonefile on Darwin).
  */
-async function cowClone(source: string, destination: string): Promise<void> {
+async function cowClone(source: string, destination: string, signal?: AbortSignal): Promise<void> {
   if (process.platform === 'darwin') {
     // Note: modern macOS `cp -c` silently falls back to a plain copy on non-APFS
     // volumes, so the reported 'cow' tier is best-effort on macOS.
-    await execFileAsync('cp', ['-c', '-R', '-P', source, destination]);
+    await execFileAsync('cp', ['-c', '-R', '-P', source, destination], { signal });
     return;
   }
   if (process.platform === 'linux') {
-    await execFileAsync('cp', ['-a', '--reflink=auto', source, destination]);
+    await execFileAsync('cp', ['-a', '--reflink=auto', source, destination], { signal });
     return;
   }
   throw new Error(`No copy-on-write tier on ${process.platform}`);
+}
+
+/**
+ * Runs immediately before each write: makes `directory` exist below `root`, one level at a
+ * time and never creating `root` itself (a worktree removed under a running copy stays
+ * removed), then stops a cancelled copy before the write starts.
+ */
+async function ensureParent(root: string, directory: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  await lstat(root);
+  let current = root;
+  for (const part of path.relative(root, directory).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    await mkdir(current).catch((error: unknown) => {
+      if (errnoCode(error) !== 'EEXIST') throw error;
+    });
+  }
+  signal?.throwIfAborted();
 }
 
 function isContainedBy(root: string, target: string): boolean {

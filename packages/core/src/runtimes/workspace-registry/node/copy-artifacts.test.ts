@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeCopyArtifacts } from './copy-artifacts';
-import { createRegistryGitContext } from './git-context';
+import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 
 const gitContext = createRegistryGitContext();
 
@@ -26,6 +26,24 @@ function git(cwd: string, ...args: string[]): string {
       GIT_TERMINAL_PROMPT: '0',
     },
   }).trim();
+}
+
+/**
+ * A real git context whose n-th budgeted task (0 is the check-ignore filter, then one per
+ * entry) runs `before(n)` first: a cancellation or removal lands exactly between entries.
+ */
+function contextWithHook(before: (slot: number) => Promise<void> | void): RegistryGitContext {
+  const context = createRegistryGitContext();
+  const run = context.schedule.run.bind(context.schedule);
+  let next = 0;
+  context.schedule.run = ((work, task) => {
+    const slot = next++;
+    return run(work, async () => {
+      await before(slot);
+      return await task();
+    });
+  }) as typeof context.schedule.run;
+  return context;
 }
 
 describe('executeCopyArtifacts', () => {
@@ -212,5 +230,40 @@ describe('executeCopyArtifacts', () => {
     expect((await fs.lstat(copied)).isSymbolicLink()).toBe(true);
     expect(await fs.readlink(copied)).toBe(target);
     await expect(fs.stat(copied)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('starts no write once cancelled and leaves no partial entry behind', async () => {
+    const controller = new AbortController();
+    const outcome = await executeCopyArtifacts({
+      git: contextWithHook((slot) => {
+        if (slot === 2) controller.abort();
+      }),
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['.env*', 'dist'],
+      signal: controller.signal,
+    });
+
+    expect(outcome).toEqual({ status: 'failed', message: 'Cancelled' });
+    expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
+    await expect(fs.access(path.join(worktreePath, '.env.local'))).rejects.toThrow();
+    await expect(fs.access(path.join(worktreePath, 'dist'))).rejects.toThrow();
+    expect((await fs.readdir(worktreePath)).filter((name) => name.endsWith('-tmp'))).toEqual([]);
+  });
+
+  it('never recreates a worktree that was removed while the copy ran', async () => {
+    await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
+    await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
+    const outcome = await executeCopyArtifacts({
+      git: contextWithHook(async (slot) => {
+        if (slot === 1) await fs.rm(worktreePath, { recursive: true, force: true });
+      }),
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['.env', 'packages/a/node_modules'],
+    });
+
+    expect(outcome.status).toBe('failed');
+    await expect(fs.lstat(worktreePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
