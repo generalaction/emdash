@@ -22,6 +22,9 @@ import { applyPatchesSafely } from './patch-safety';
  *    re-runs no autorun that read it (it never touched an observable, not even to undo a write);
  *    and each store's serialize() equals the state it holds, own `__proto__` keys included.
  *
+ * Not covered: aliasing through `serialize()`. The plain store returns its own data by design
+ * (callers copy), so a reactive store whose `serialize()` returned the observable itself passes.
+ *
  * Guards:
  * - e5c4ce62a7 refuse prototype-polluting patches and diff keys (a remote host could pollute
  *   prototypes in the desktop)

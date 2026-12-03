@@ -27,6 +27,10 @@ import { LiveLogSource } from './log';
  * hook, with the update delivered in the same turn, and `refreshThenWrite` does the same from a
  * caller resuming from `await refresh()` (both happen with in-process transports).
  *
+ * Not covered: the real materializers. The follower is driven with an appending stand-in, so a
+ * mistake in the log materializer's byte-offset arithmetic or in the live-state patch materializer
+ * passes; so does a change to the refusal backoff (guarded by the refusal fuzz test).
+ *
  * Guards:
  * - 2084f58f4b converge live follower resync under continuous updates (refetch loop never ended)
  * - 83bb29806b drain updates held during resync until none remain (refresh resolved one behind)
@@ -380,6 +384,6 @@ describe('live follower laws (model-based)', () => {
     const focused = commands.filter((arbitrary) =>
       fc.sample(arbitrary, 1).every((cmd) => reentrant.has(cmd.toString()))
     );
-    await fc.assert(lawsHold(focused, 10));
+    await fc.assert(lawsHold(focused, 14));
   });
 });

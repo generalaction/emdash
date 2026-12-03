@@ -9,6 +9,9 @@ import { LiveStateSource } from './state';
  * same (generation, sequence) carry different data. Followers rely on it: an update whose
  * generation and base sequence match their cursor is applied as a continuation.
  *
+ * Not covered: more than one source instance. Two sources created for one topic in the same
+ * millisecond reuse a generation (a known open issue); this property cannot see that.
+ *
  * Guards:
  * - c5ce12aa89 fix(wire): give every LiveStateSource reseed a new generation (two reseeds in one
  *   millisecond reused the generation)

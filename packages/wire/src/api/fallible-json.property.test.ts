@@ -9,8 +9,11 @@ import { fallible } from './define';
  * every data schema S (none, a leaf, or a leaf wrapped up to twice in optional, nullable, a union
  * with undefined, an object field or an array), and every value v that S accepts, the
  * result `ok(v)` and every error result `err(e)` still pass the procedure's output schema after a
- * JSON round trip, which drops properties whose value is undefined; and a success keeps its data
- * as JSON carried it.
+ * JSON round trip, which drops properties whose value is undefined; a success keeps its data as
+ * JSON carried it; and data S rejects is still rejected after the round trip.
+ *
+ * Not covered: input schemas, and nested fields that accept undefined but are required (JSON
+ * cannot carry them; excluded by the generator). A wrong input-schema envelope passes.
  *
  * Guards:
  * - ff962e2571 normalize undefined-accepting fallible data schemas over JSON transports
@@ -105,6 +108,14 @@ describe('fallible() over JSON transports', () => {
           }
           const failure = output.safeParse(roundTrip(err({ type: 'failed', message })));
           if (!failure.success) throw new Error(`${entry.name}: an error result was rejected`);
+          // ...and it still rejects what S rejects: data of the wrong shape after the round trip.
+          const wrong = { sentinel: [message] };
+          const schema = entry.data ?? z.void();
+          if (!schema.safeParse(wrong).success && output.safeParse(roundTrip(ok(wrong))).success) {
+            throw new Error(
+              `${entry.name}: ok(${JSON.stringify(wrong)}) accepted though S rejects it`
+            );
+          }
         }
       )
     );

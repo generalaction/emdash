@@ -11,14 +11,18 @@ import { query, type Query } from './query';
  * write-through `settle`s,
  * observers coming and going, fetches resolving or failing in any order, and clock steps:
  *
- * 1. A completed fetch is shown: once a fetch resolves, the query shows its value unless a
- *    `settle` happened after that fetch started (none here) or a later fetch already committed.
+ * 1. A completed fetch is shown: once a fetch resolves, the query shows its value unless a later
+ *    fetch already committed; and if a `settle` happened after that fetch started, the fetch is
+ *    discarded and the value shown before it resolved stays.
  * 2. Convergence: when a new observer arrives and the system is driven to quiescence (fire
  *    timers, answer every fetch), the query shows the server's value with status `live`,
  *    including after a failed fetch.
  * 3. Every acknowledgement arrives: every mutation id passed to `refresh` appears in the
  *    `mutationIds` of some committed snapshot by quiescence, across superseded, coalesced and
  *    failed fetches.
+ *
+ * Not covered: revalidation timers (`revalidateEveryMs`), lanes and custom equality. A query whose
+ * revalidation timer never re-arms passes.
  *
  * Guards:
  * - f5a52821b1 refetch a query after a failed fetch (a failed query kept its error forever)
@@ -28,12 +32,20 @@ import { query, type Query } from './query';
  *   the query (ids of coalesced or failed fetches were lost)
  */
 
-type Pending = { value: number; resolve: (value: number) => void; reject: (error: Error) => void };
+type Pending = {
+  value: number;
+  /** Settles that had happened when this fetch started. */
+  settlesAtStart: number;
+  resolve: (value: number) => void;
+  reject: (error: Error) => void;
+};
 
 class World {
   readonly clock = createManualClock();
   readonly scope: Scope = createScope({ label: 'property' });
   server = 0;
+  /** Write-through settles so far. */
+  settles = 0;
   readonly pending: Pending[] = [];
   readonly acked = new Set<string>();
   readonly requested = new Set<string>();
@@ -49,7 +61,7 @@ class World {
     },
     fetch: () =>
       new Promise<number>((resolve, reject) =>
-        this.pending.push({ value: this.server, resolve, reject })
+        this.pending.push({ value: this.server, settlesAtStart: this.settles, resolve, reject })
       ),
   });
 
@@ -111,6 +123,7 @@ const commands = [
       (w) => {
         // A mutation handler writes its result through, without a fetch.
         w.server += 100;
+        w.settles += 1;
         w.query.settle(w.server);
       }
     )
@@ -142,13 +155,45 @@ const commands = [
       async (w) => {
         const [fetch] = w.pending.splice(pick % w.pending.length, 1);
         const before = snapshot(w.query).revision;
+        const shownBefore = w.value();
         fetch!.resolve(fetch!.value);
         await flush();
-        // Law 1: a resolved fetch is shown, unless a newer value already committed after it.
         const current = w.value();
+        // Law 1a: a fetch that a settle superseded is discarded: the settled value stays.
+        if (w.settles > fetch!.settlesAtStart) {
+          if (current !== shownBefore) {
+            throw new Error(
+              `fetch of ${fetch!.value}, superseded by a settle, replaced ${shownBefore} with ${current}`
+            );
+          }
+          return;
+        }
+        // Law 1b: otherwise a resolved fetch is shown, unless a newer value already committed.
         if (current !== fetch!.value && !(current !== undefined && current > fetch!.value)) {
           throw new Error(
             `fetch of ${fetch!.value} resolved but the query shows ${current} (revision ${before})`
+          );
+        }
+      }
+    )
+  ),
+  fc.constant(
+    cmd(
+      'settleDuringFetch',
+      (w) => w.pending.length > 0,
+      async (w) => {
+        // A write-through settle lands while a fetch is out; then that fetch resolves.
+        const [fetch] = w.pending.splice(0, 1);
+        w.server += 100;
+        w.settles += 1;
+        w.query.settle(w.server);
+        await flush();
+        const shownBefore = w.value();
+        fetch!.resolve(fetch!.value);
+        await flush();
+        if (w.value() !== shownBefore) {
+          throw new Error(
+            `fetch of ${fetch!.value}, superseded by a settle, replaced ${shownBefore} with ${w.value()}`
           );
         }
       }
@@ -196,7 +241,7 @@ async function quiesce(world: World): Promise<void> {
 describe('query laws (model-based)', () => {
   it('shows completed fetches, converges, and delivers every acknowledgement', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.commands(commands, { maxCommands: 25 }), async (cmds) => {
+      fc.asyncProperty(fc.commands(commands, { maxCommands: 30, size: '+1' }), async (cmds) => {
         const world = new World();
         try {
           await fc.asyncModelRun(() => ({ model: {}, real: world }), cmds);

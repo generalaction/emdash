@@ -11,8 +11,12 @@ import { queuedClient } from './queued-client';
  *
  * - With `retryReadinessOnFailure`, a failed attempt is forgotten: the next call starts a new one.
  *   Concurrent calls share the attempt in flight, every call settles with the outcome of the
- *   attempt it joined, and once an attempt succeeds no new attempt is ever started.
+ *   attempt it joined (and, when it succeeds, with its own input passed through), and once an
+ *   attempt succeeds no new attempt is ever started.
  * - Without it, readiness is attempted once, and every call settles with that one outcome.
+ *
+ * Not covered: a call aborted while it waits for readiness (its signal is honoured only once the
+ * client is ready; a known open issue), and endpoint kinds other than procedures.
  *
  * Guards:
  * - 41a16be3b2 allow retrying failed client readiness (one failed readiness failed every later
@@ -81,8 +85,11 @@ const commands = [
       const call: Call = { attempt: w.expectedAttempt(), outcome: 'pending' };
       w.calls.push(call);
       const before = w.attempts.length;
-      void w.client.ping('x').then(
-        () => (call.outcome = 'ok'),
+      // Each call carries its own input; the ready client echoes it, so a call that resolves
+      // with anything else reached the client with the wrong arguments.
+      const input = `call-${w.calls.length}`;
+      void w.client.ping(input).then(
+        (output) => (call.outcome = output === input ? 'ok' : 'failed'),
         () => (call.outcome = 'failed')
       );
       const started = w.attempts.length - before;

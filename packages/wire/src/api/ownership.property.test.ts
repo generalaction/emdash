@@ -16,6 +16,10 @@ import { streamTransport } from './transports/stream';
  * (`takeReceivedCopy` succeeds) by a listener exactly when that listener is the only one; with
  * several listeners nobody may keep it, so no reader can change what another one copies.
  *
+ * Not covered: ownership past the transport boundary. Removing the revoke in `connect()` for a
+ * topic with several subscribers, the follower's revoke when it holds an update, a replica's revoke
+ * when it has subscribers, or the job replica's copy passes this property.
+ *
  * Guards:
  * - 7c3e0a1120 give each replica its own copy of delivered live updates (receivers shared the
  *   producer's object or one another's)

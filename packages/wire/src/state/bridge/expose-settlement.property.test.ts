@@ -12,10 +12,14 @@ import { expose } from './expose';
  * a sync or an async resolver, warm or cold), a mutation handler that writes the cell any number
  * of times, with or without state turns flushing in between, and then waits on
  * `context.observed(name, revision)` for any revision it wrote (or the one before it started)
- * always settles, and the exposed source then shows the cell's final value.
+ * always settles, and the exposed state then shows the cell's final value, whether a client held it
+ * during the mutation (warm) or acquires it only afterwards (cold).
  *
  * Derived exposures are left out: they violate this law (EXPOSE-ACK, a live bug kept in
  * `expose-coalesced-ack.counterexample.test.ts` on branch invariants/1).
+ *
+ * Not covered: derived, query and family exposures, the `diff` publish mode, and the cursor a
+ * mutation returns. A mutation that settles with the previous publication's cursor passes.
  *
  * Guards:
  * - 7fc3614fdb settle mutations against the async source revision (a state served through an
@@ -78,11 +82,20 @@ describe('expose settlement', () => {
           if (!completed) throw new Error('the mutation never settled');
           const settled = await result;
           if (!settled.success) throw new Error('the mutation failed');
-          if (source) {
-            const shown = (await source.snapshot()).data as { count: number };
+          // Warm or cold, the exposed state must now show the cell: a cold mutation's record is
+          // acquired here, after the fact, and read like any client would.
+          const after = source ? undefined : provider.acquireState({ id: 'one' }, 'value');
+          try {
+            const reader = source ?? (await after!.ready());
+            const shown = (await reader.snapshot()).data as { count: number };
             const want = peek(base).count;
-            if (shown.count !== want)
-              throw new Error(`state shows ${shown.count}, cell has ${want}`);
+            if (shown.count !== want) {
+              throw new Error(
+                `${warm ? 'warm' : 'cold'} state shows ${shown.count}, cell has ${want}`
+              );
+            }
+          } finally {
+            await after?.release();
           }
         } finally {
           await lease?.release();

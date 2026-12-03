@@ -12,7 +12,11 @@ import type { WireError, WireMessage, WireTransport } from './protocol';
  * 1. Delivery evidence: a call that fails carries `delivery: 'not-sent'` exactly when its request
  *    never reached the transport. Callers rely on it to restore a draft only when the message
  *    certainly did not arrive (a failure after sending may still have been acted on).
- * 2. Exactly one settlement: every call settles once, and by `dispose()` every call has settled.
+ * 2. Exactly one settlement: every call settles once, with the value the peer replied when it
+ *    resolves, and by `dispose()` every call has settled.
+ *
+ * Not covered: attach and snapshot requests, blobs and uploads. Dropping `delivery: 'not-sent'`
+ * from a failed attach or snapshot request passes; only procedure calls are made.
  *
  * Guards:
  * - 9b8ff05ffd restore drafts after definite delivery failures (no not-sent evidence on errors)
@@ -23,6 +27,9 @@ type Call = {
   error?: WireError;
   settlements: number;
   abort: AbortController;
+  /** What the peer replied with, and what the caller received. */
+  replied?: unknown;
+  value?: unknown;
 };
 
 class World {
@@ -72,9 +79,10 @@ class World {
     void this.connection
       .call(`p${this.issued}`, {}, { signal: entry.abort.signal, timeoutMs })
       .then(
-        () => {
+        (value) => {
           entry.settlements += 1;
           entry.settled = 'resolved';
+          entry.value = value;
         },
         (error: WireError) => {
           entry.settlements += 1;
@@ -99,6 +107,14 @@ class World {
   check(): void {
     for (const call of this.calls) {
       if (call.settlements > 1) throw new Error('a call settled twice');
+      if (
+        call.settled === 'resolved' &&
+        JSON.stringify(call.value) !== JSON.stringify(call.replied)
+      ) {
+        throw new Error(
+          `a call resolved with ${JSON.stringify(call.value)}; the peer replied ${JSON.stringify(call.replied)}`
+        );
+      }
       if (call.settled !== 'rejected') continue;
       const sent = call.id !== undefined && this.posted.has(call.id);
       const notSent = call.error?.delivery === 'not-sent';
@@ -161,9 +177,13 @@ const commands = [
     cmd(`reply(${pick})`, (w) => {
       const call = w.calls.filter((entry) => entry.id && entry.settled === 'pending')[pick];
       if (!call?.id || !w.up) return;
-      for (const cb of [...w.listeners.message]) {
-        cb({ kind: 'result', id: call.id, ok: false, code: 'HANDLER_ERROR', message: 'no' });
-      }
+      // Odd picks reply with a value, even picks with an error.
+      const message: WireMessage =
+        pick % 2 === 1
+          ? { kind: 'result', id: call.id, ok: true, value: { reply: call.id } }
+          : { kind: 'result', id: call.id, ok: false, code: 'HANDLER_ERROR', message: 'no' };
+      if (message.ok) call.replied = message.value;
+      for (const cb of [...w.listeners.message]) cb(message);
     })
   ),
   fc.constant(cmd('tick', (w) => w.clock.advanceBy(60))),

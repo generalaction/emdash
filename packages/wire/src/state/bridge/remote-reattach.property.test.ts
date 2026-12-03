@@ -15,8 +15,12 @@ import { remote } from './remote';
  * becoming unavailable or available, upstream writes, `refresh()` calls and mutations (which
  * fail while the upstream is unavailable), once the upstream is available and the member is
  * refreshed (after the attachment in flight, if any, has settled), the member shows the upstream
- * value, live. A failed attachment is never kept: each
+ * value, live, and then follows a further upstream change without another refresh (its live
+ * updates are restored, not just its snapshot). A failed attachment is never kept: each
  * later refresh or mutation attaches again.
+ *
+ * Not covered: members with several states (a second state left detached passes), and a refresh
+ * issued while a failing attachment is in flight (a separate, known issue).
  *
  * Guards:
  * - 1119c33254 attach remote members again after a failed attachment (a member whose first
@@ -131,6 +135,21 @@ describe('remote member re-attachment', () => {
             if (shown.status !== 'live' || shown.value?.count !== peek(base).count) {
               throw new Error(
                 `member shows ${JSON.stringify(shown.value)} (${shown.status}); upstream has ${peek(base).count}`
+              );
+            }
+            // Live again, not just refreshed: a change upstream with no refresh must reach the
+            // observed member through its live updates.
+            base.update((previous) => ({ count: previous.count + 100 }));
+            for (let turn = 0; turn < 40; turn += 1) {
+              await settleAsync(4);
+              await new Promise<void>((resolve) => setImmediate(resolve));
+              flushStateTurn();
+              if (snapshot(member.states.value).value?.count === peek(base).count) break;
+            }
+            const followed = snapshot(member.states.value);
+            if (followed.value?.count !== peek(base).count) {
+              throw new Error(
+                `after recovery the member shows ${JSON.stringify(followed.value)}; upstream changed to ${peek(base).count} (no live updates)`
               );
             }
           } finally {

@@ -9,9 +9,13 @@ import { ReplicaState } from './state';
 /**
  * Law of a replica's cursor translation: for every sequence of upstream changes, losses with a
  * reattach (resync), explicit refreshes and deliveries, whenever the replica has applied upstream
- * cursor c, `localCursorFor(c)` is exactly the replica's own local cursor, so a forwarded
+ * cursor c, `localCursorFor(c)` is exactly the replica's own local cursor, and keeps translating
+ * to that local cursor while the replica stays on the same seed, so a forwarded
  * mutation's `settled` (which waits for that local cursor) resolves at once instead of waiting
  * for a cursor ahead of anything the replica will reach.
+ *
+ * Not covered: cursors from before the latest reseed or from another upstream generation (those
+ * translate to the current local cursor by design), and replicas with several states.
  *
  * Guards:
  * - 1fa5ab4d5f translate replica mutation cursors from the latest seed (after a reseed, cursors
@@ -29,6 +33,8 @@ class World {
   push: ((update: LiveUpdate) => void) | undefined;
   reattach: (() => void) | undefined;
   readonly replica: ReplicaState<Model>;
+  /** Upstream cursors seen in the current local generation, with the local cursor each maps to. */
+  seen: Array<{ upstream: { generation: number; sequence: number }; local: string }> = [];
 
   constructor() {
     this.upstream.subscribe((update) => this.inFlight.push(update));
@@ -60,6 +66,19 @@ class World {
           `${translated.generation}:${translated.sequence}, replica is at ` +
           `${local.generation}:${local.sequence}`
       );
+    }
+    // Earlier cursors of the same seed keep translating to where the replica was then, not to
+    // where it is now (a mutation acknowledged at an earlier cursor settles at that cursor).
+    if (this.seen.some((entry) => !entry.local.startsWith(`${local.generation}:`))) this.seen = [];
+    this.seen.push({ upstream: { ...upstream }, local: `${local.generation}:${local.sequence}` });
+    for (const entry of this.seen) {
+      const again = this.replica.localCursorFor(entry.upstream);
+      if (`${again.generation}:${again.sequence}` !== entry.local) {
+        throw new Error(
+          `earlier upstream ${entry.upstream.generation}:${entry.upstream.sequence} now translates ` +
+            `to ${again.generation}:${again.sequence}, it was ${entry.local}`
+        );
+      }
     }
   }
 }
