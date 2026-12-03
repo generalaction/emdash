@@ -1,4 +1,14 @@
-export { formatCommandLine, quoteArg, type Command, type ShellFamily } from './command';
+export {
+  assertFitsOneArgument,
+  CommandTooLongError,
+  formatCommandLine,
+  formatPosixTrampoline,
+  MAX_ARGUMENT_BYTES,
+  quoteArg,
+  UnquotableShellArgumentError,
+  type Command,
+  type ShellFamily,
+} from './command';
 export type {
   EnvSource,
   ExecContextOptions,

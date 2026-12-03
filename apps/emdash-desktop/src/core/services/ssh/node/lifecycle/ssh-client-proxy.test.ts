@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { CommandTooLongError, formatPosixTrampoline } from '@emdash/core/primitives/exec/api';
 import type { Client, ClientChannel } from 'ssh2';
 import { describe, expect, it, vi } from 'vitest';
 import { SshClientProxy } from './ssh-client-proxy';
@@ -106,7 +107,7 @@ describe('SshClientProxy', () => {
     expect(channel.destroy).toHaveBeenCalledOnce();
   });
 
-  it('formats structured commands for the remote POSIX shell', async () => {
+  it('sends a command every login shell reads alike as is', async () => {
     const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
     const exec = vi.fn(
       (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
@@ -128,7 +129,72 @@ describe('SshClientProxy', () => {
     );
   });
 
-  it('passes explicit scripts to the remote shell unchanged', async () => {
+  it('runs a command with a multi-line argument through /bin/sh', async () => {
+    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
+    const exec = vi.fn(
+      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
+        callback(undefined, channel as unknown as ClientChannel)
+    );
+    const proxy = new SshClientProxy('ssh-1');
+    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+
+    const pending = proxy.exec({ command: 'printf', args: ['%s', 'one\ntwo'] });
+    channel.emit('close', 0);
+
+    await expect(pending).resolves.toMatchObject({ exitCode: 0 });
+    expect(exec).toHaveBeenCalledWith(
+      formatPosixTrampoline("printf '%s' 'one\ntwo'"),
+      expect.any(Function)
+    );
+  });
+
+  it('refuses a command longer than one argument, naming its size, before sending anything', async () => {
+    const exec = vi.fn();
+    const proxy = new SshClientProxy('ssh-1');
+    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+
+    const script = `printf %s '${'x'.repeat(200_000)}'`;
+    await expect(proxy.execScript(script)).rejects.toThrow(CommandTooLongError);
+    await expect(proxy.execScript(script)).rejects.toThrow(/The command is 200,\d{3} bytes/);
+    await expect(
+      proxy.exec({ command: 'printf', args: ['%s', 'y'.repeat(140_000)] })
+    ).rejects.toThrow(CommandTooLongError);
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('runs a command with a word starting with = through /bin/sh', async () => {
+    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
+    const exec = vi.fn(
+      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
+        callback(undefined, channel as unknown as ClientChannel)
+    );
+    const proxy = new SshClientProxy('ssh-1');
+    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+
+    const pending = proxy.exec({ command: 'echo', args: ['=sh'] });
+    channel.emit('close', 0);
+
+    await expect(pending).resolves.toMatchObject({ exitCode: 0 });
+    expect(exec).toHaveBeenCalledWith(formatPosixTrampoline('echo =sh'), expect.any(Function));
+  });
+
+  it('sends a command of plain words as is', async () => {
+    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
+    const exec = vi.fn(
+      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
+        callback(undefined, channel as unknown as ClientChannel)
+    );
+    const proxy = new SshClientProxy('ssh-1');
+    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+
+    const pending = proxy.exec({ command: 'cmd.exe', args: ['/d', '/s', '/c', 'ver'] });
+    channel.emit('close', 0);
+
+    await expect(pending).resolves.toMatchObject({ exitCode: 0 });
+    expect(exec).toHaveBeenCalledWith('cmd.exe /d /s /c ver', expect.any(Function));
+  });
+
+  it('runs explicit scripts through /bin/sh whatever the login shell is', async () => {
     const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
     const exec = vi.fn(
       (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
@@ -142,6 +208,6 @@ describe('SshClientProxy', () => {
     channel.emit('close', 0);
 
     await expect(pending).resolves.toMatchObject({ exitCode: 0 });
-    expect(exec).toHaveBeenCalledWith(script, expect.any(Function));
+    expect(exec).toHaveBeenCalledWith(formatPosixTrampoline(script), expect.any(Function));
   });
 });
