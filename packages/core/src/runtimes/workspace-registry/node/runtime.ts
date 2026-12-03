@@ -1401,6 +1401,9 @@ export class WorkspaceRegistryRuntime {
     await this.refreshConfig(succeeded.id, succeeded.path);
     this.store.update(succeeded);
     this.publish(succeeded);
+    // Registered in the turn the record is published: a delete that finds the record also
+    // finds the copy to cancel (the call after the verb returns joins this run).
+    this.backgroundSteps.ensureRunning(succeeded.id);
     return ok(this.toWire(succeeded));
   }
 
