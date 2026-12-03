@@ -233,9 +233,10 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
   });
 
   it.each([
-    ['announced before its traffic', true],
-    ['announced after its traffic', false],
-  ])('does not fail a load whose subagent is %s during the replay', async (_name, first) => {
+    ['announced before its traffic', 'before'],
+    ['announced after its traffic', 'after'],
+    ['never announced (its traffic is dropped)', 'never'],
+  ])('does not fail a load whose subagent is %s during the replay', async (_name, when) => {
     const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 60_000 } });
     const rt = new AcpRuntime(h.deps);
     const announce = () =>
@@ -256,9 +257,16 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
         } as SessionUpdate,
       });
     h.agent.loadSession.mockImplementationOnce(async () => {
-      if (first) await announce();
+      if (when === 'before') await announce();
       await childTraffic();
-      if (!first) await announce();
+      if (when === 'after') await announce();
+      if (when === 'never') {
+        // The parent's own replay (Grok may replay child sessions without announcing them).
+        await h.client().sessionUpdate({
+          sessionId: 'session-b',
+          update: commandsUpdate('session-b'),
+        });
+      }
       return {};
     });
     expect(
@@ -375,8 +383,6 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
   const starts = new Map<string, Promise<unknown>>();
   const results = new Map<string, unknown>();
   let stray = false;
-  /** Chats whose load was in flight (requested, not answered) when the stray arrived. */
-  const strayDuringLoad = new Set<string>();
   const responded = new Set<number>();
 
   /** Session ids only a new chat may hold: the ones the agent minted. */
@@ -446,14 +452,6 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
       loads.get(`saved-${arg}`)!.answer.resolve({});
     } else if (verb === 'stray') {
       stray = true;
-      for (const chat of chats) {
-        if (
-          loads.has(savedSession(chat)) &&
-          !script.slice(0, script.indexOf(action)).includes(`loaded:${chat.id}`)
-        ) {
-          strayDuringLoad.add(chat.id);
-        }
-      }
       void h.client().sessionUpdate({ sessionId: 'stray', update: commandsUpdate('stray') });
     }
     await settle();
@@ -484,15 +482,8 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
         | { success: boolean; data?: { sessionId: string } }
         | undefined;
       if (!result) return `${chat.id} never finished starting`;
-      if (!result.success) {
-        // A load that saw an id nobody claimed fails visibly (Retry), never adopts it.
-        const message = (result as { error?: { message?: string } }).error?.message ?? '';
-        if (strayDuringLoad.has(chat.id) && message.includes('another session id (stray)')) {
-          continue;
-        }
-        return `${chat.id} failed to start: ${JSON.stringify(result)}`;
-      }
-      if (strayDuringLoad.has(chat.id)) return `${chat.id}'s load ignored the stray id`;
+      // A stray during a load that replayed on its own id is dropped; the load succeeds.
+      if (!result.success) return `${chat.id} failed to start: ${JSON.stringify(result)}`;
       const sessionId = result.data!.sessionId;
       const want = chat.kind === 'load' ? [savedSession(chat)] : minted();
       if (!want.includes(sessionId)) return `${chat.id} started on ${sessionId}`;

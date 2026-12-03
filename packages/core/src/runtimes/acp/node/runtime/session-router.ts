@@ -151,8 +151,14 @@ export class SessionRouter implements InboundRouter {
   >();
   private nextClaimToken = 1;
   private readonly loadingConversationByOwner = new Map<string, string>();
-  /** Per owner with a load in flight: ids it saw that no route or pending new claimed. */
-  private readonly loadStrays = new Map<string, Set<string>>();
+  /**
+   * Per owner with a load in flight: whether anything arrived on the requested id, and the ids
+   * it saw that no route or pending new claimed.
+   */
+  private readonly loadStrays = new Map<
+    string,
+    { requested: string; replayed: boolean; strays: Set<string> }
+  >();
   private readonly pendingNewByOwner = new Map<string, HeldUpdate[]>();
   /** Sessions of aborted or failed requests, by id: their late traffic is dropped. */
   private readonly abandoned = new Map<string, string>();
@@ -180,10 +186,10 @@ export class SessionRouter implements InboundRouter {
         held.push([connection, params, event]);
         return;
       }
-      const strays = this.retiredChildren.has(params.sessionId)
+      const load = this.retiredChildren.has(params.sessionId)
         ? undefined
         : this.loadStrays.get(processOwner);
-      if (strays && strays.size < LOAD_STRAY_LIMIT) strays.add(params.sessionId);
+      if (load && load.strays.size < LOAD_STRAY_LIMIT) load.strays.add(params.sessionId);
       this.logger.warn('SessionManager: sessionUpdate for unknown sessionId', {
         processOwner,
         sessionId: params.sessionId,
@@ -195,6 +201,8 @@ export class SessionRouter implements InboundRouter {
       return;
     }
     const conversationId = resolved.conversationId;
+    const load = this.loadStrays.get(processOwner);
+    if (load?.requested === params.sessionId) load.replayed = true;
     this.bindAnnouncedChild(processOwner, params, conversationId, connection);
     this.recordCall(processOwner, conversationId, params.sessionId, connection, event);
     this.target.onSessionUpdate(conversationId, connection, params, event);
@@ -287,9 +295,10 @@ export class SessionRouter implements InboundRouter {
   }
 
   /**
-   * Routes the requested id to `conversationId` for a load. `end` (idempotent) returns the ids
-   * that arrived during the load and are, at its end, neither a route nor a live or retired
-   * child: ACP replays on the requested id, and a child is announced before or during the load.
+   * Routes the requested id to `conversationId` for a load. `end` (idempotent) returns, if nothing
+   * arrived on the requested id, the ids that arrived during the load and are, at its end, neither
+   * a route nor a live or retired child: an agent that replayed the session elsewhere. ACP
+   * replays on the requested id, and a child is announced before or during the load.
    */
   beginLoad(
     processOwner: string,
@@ -304,8 +313,8 @@ export class SessionRouter implements InboundRouter {
       throw new Error(`SessionManager: ACP session ${acpSessionId} belongs to a subagent`);
     }
     this.loadingConversationByOwner.set(processOwner, conversationId);
-    const strays = new Set<string>();
-    this.loadStrays.set(processOwner, strays);
+    const load = { requested: acpSessionId, replayed: false, strays: new Set<string>() };
+    this.loadStrays.set(processOwner, load);
     let ended = false;
     return () => {
       if (ended) return [];
@@ -313,8 +322,11 @@ export class SessionRouter implements InboundRouter {
       if (this.loadingConversationByOwner.get(processOwner) === conversationId) {
         this.loadingConversationByOwner.delete(processOwner);
       }
-      if (this.loadStrays.get(processOwner) === strays) this.loadStrays.delete(processOwner);
-      return [...strays].filter(
+      if (this.loadStrays.get(processOwner) === load) this.loadStrays.delete(processOwner);
+      // Traffic on the requested id means the agent replayed there; other ids are then its
+      // unannounced extras (Grok may replay child sessions so), dropped but no failure.
+      if (load.replayed) return [];
+      return [...load.strays].filter(
         (id) =>
           !this.isKnownSessionId(id) &&
           !this.retiredChildren.has(id) &&

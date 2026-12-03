@@ -147,6 +147,8 @@ function runSeed(seed: number): void {
     name: string;
     /** Unknown ids sent during the load: what `end` must report (ACP replays on `name`). */
     strays: Set<string>;
+    /** Something arrived on the requested id: then strays are extras, not a failed load. */
+    replayed: boolean;
   } | null = null;
   /** Sessions of aborted `session/new`s that the agent answered late. */
   const abandonedIds: string[] = [];
@@ -352,11 +354,12 @@ function runSeed(seed: number): void {
         conversation: 'conv-loading',
         name,
         strays: new Set<string>(),
+        replayed: false,
       }));
       if (loading) own('conv-loading', name);
     } else if (action === 9 && loading) {
       const reported = [...loading.end()].sort();
-      const expected = [...loading.strays].sort();
+      const expected = loading.replayed ? [] : [...loading.strays].sort();
       if (JSON.stringify(reported) !== JSON.stringify(expected)) {
         fail(
           `step ${step}: load reported ${JSON.stringify(reported)}, expected ${JSON.stringify(expected)}`
@@ -387,6 +390,7 @@ function runSeed(seed: number): void {
     } else if (action === 12 && loading && r.chance(0.5)) {
       // A load replays on the requested id: it reaches the loading conversation.
       router.onSessionUpdate(conns[0]!, notification(loading.name, 'replay'), { kind: 'ignored' });
+      loading.replayed = true;
       want = { conversation: loading.conversation };
     } else if (action === 12 || action === 13) {
       // An update on a session nobody owns (another chat's new session before its response
