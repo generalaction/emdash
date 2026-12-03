@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { systemClock } from '@emdash/shared/scheduling';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { executeCopyArtifacts, nodeCopyWriteOps } from './copy-artifacts';
+import { executeCopyArtifacts, nodeCopyWriteOps, type CopyWriteOps } from './copy-artifacts';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 
 const gitContext = createRegistryGitContext();
@@ -268,32 +268,52 @@ describe('executeCopyArtifacts', () => {
     await expect(fs.lstat(worktreePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('cleans up a failed entry only inside the directory it resolved', async () => {
-    await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
-    await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
-    const elsewhere = path.join(root, 'elsewhere');
-    await fs.mkdir(path.join(elsewhere, 'node_modules.emdash-clone-tmp'), { recursive: true });
-    await fs.writeFile(path.join(elsewhere, 'node_modules.emdash-clone-tmp', 'keep'), 'keep\n');
-    const real = nodeCopyWriteOps(systemClock);
-    const failing = async () => {
-      // The entry's directory is replaced by a link while the copy runs, then the copy fails.
-      const parent = path.join(worktreePath, 'packages', 'a');
-      await fs.rename(parent, path.join(worktreePath, 'moved'));
-      await fs.symlink(elsewhere, parent);
-      throw new Error('copy failed');
-    };
+  it.each([
+    // [removal path, entry, failing write operations, which rm call swaps the directory]
+    ['stale staging at the start', 'packages/a/node_modules', [], 1],
+    ['before the plain-copy fallback', 'packages/a/node_modules', ['cloneTree'], 2],
+    ['after a failed plain copy', 'packages/a/node_modules', ['cloneTree', 'copyTree'], 3],
+    ['after a failed rename', 'packages/a/node_modules', ['rename'], 2],
+    ['after a failed link copy', 'packages/a/debug.log', ['symlink'], 2],
+  ] as const)(
+    'removes staging %s only in the directory it resolved',
+    async (_, entry, failing, swapAt) => {
+      await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
+      await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
+      await fs.symlink('/etc/hostname', path.join(repoPath, 'packages', 'a', 'debug.log'));
+      const name = `${path.basename(entry)}.emdash-clone-tmp`;
+      const elsewhere = path.join(root, 'elsewhere');
+      await fs.mkdir(path.join(elsewhere, name), { recursive: true });
+      await fs.writeFile(path.join(elsewhere, name, 'keep'), 'keep\n');
+      const real = nodeCopyWriteOps(systemClock);
+      const fail = async () => {
+        throw new Error('write failed');
+      };
+      let removals = 0;
+      const ops: CopyWriteOps = {
+        ...real,
+        ...Object.fromEntries(failing.map((op) => [op, fail])),
+        rm: async (target) => {
+          if (++removals === swapAt) {
+            // The entry's directory is replaced by a link after it was checked.
+            const parent = path.join(worktreePath, 'packages', 'a');
+            await fs.rename(parent, path.join(worktreePath, 'moved'));
+            await fs.symlink(elsewhere, parent);
+          }
+          await real.rm(target);
+        },
+      };
 
-    const outcome = await executeCopyArtifacts({
-      git: gitContext,
-      repositoryPath: repoPath,
-      worktreePath,
-      preservePatterns: ['packages/a/node_modules'],
-      ops: { ...real, cloneTree: failing, copyTree: failing },
-    });
+      await executeCopyArtifacts({
+        git: gitContext,
+        repositoryPath: repoPath,
+        worktreePath,
+        preservePatterns: [entry],
+        ops,
+      });
 
-    expect(outcome.status).toBe('failed');
-    expect(
-      await fs.readFile(path.join(elsewhere, 'node_modules.emdash-clone-tmp', 'keep'), 'utf8')
-    ).toBe('keep\n');
-  });
+      expect(removals).toBeGreaterThanOrEqual(swapAt);
+      expect(await fs.readFile(path.join(elsewhere, name, 'keep'), 'utf8')).toBe('keep\n');
+    }
+  );
 });

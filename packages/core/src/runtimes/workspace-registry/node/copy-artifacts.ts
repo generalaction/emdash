@@ -1,6 +1,18 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, readlink, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import {
+  cp,
+  lstat,
+  mkdir,
+  open,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { RegistryGitContext } from './git-context';
@@ -195,6 +207,7 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
   const parent = path.dirname(entry);
   let source: string;
   let destination: string;
+  let parentIdentity: { dev: number; ino: number };
   try {
     const sourceParent = await resolvedInside(roots.source, path.join(roots.source, parent));
     source = path.join(sourceParent, path.basename(entry));
@@ -202,6 +215,7 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
       await ensureParent(roots.destination, parent, ops, signal),
       path.basename(entry)
     );
+    parentIdentity = await lstat(path.dirname(destination));
   } catch (error) {
     if (error instanceof OutsideCheckoutError) return { status: 'outside-checkout' };
     return { status: 'failed-terminally', message: message(error) };
@@ -216,16 +230,23 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
     }
   };
 
-  // Error-path cleanup: only while the parent is still the directory resolved above.
-  const discardStaging = async () => {
-    const parentNow = await realpath(path.dirname(destination)).catch(() => null);
-    if (parentNow === path.dirname(destination)) await ops.rm(staging).catch(() => undefined);
+  // Every removal of the staging entry: through the parent resolved above, pinned (see
+  // `pinnedDirectory`); a parent that is no longer that directory is left alone.
+  const removeStaging = async () => {
+    const pinned = await pinnedDirectory(path.dirname(destination), parentIdentity);
+    if (pinned === null) throw new OutsideCheckoutError();
+    try {
+      await ops.rm(path.join(pinned.path, path.basename(staging)));
+    } finally {
+      await pinned.close();
+    }
   };
+  const discardStaging = () => removeStaging().catch(() => undefined);
 
   if (await exists(destination)) return { status: 'existing' };
   try {
     await ready();
-    await ops.rm(staging);
+    await removeStaging();
   } catch (error) {
     return { status: 'failed-terminally', message: message(error) };
   }
@@ -260,7 +281,7 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
     tier = 'copy';
     try {
       await ready();
-      await ops.rm(staging);
+      await removeStaging();
       await ready();
       await ops.copyTree(source, staging, signal);
     } catch (error) {
@@ -416,6 +437,34 @@ async function ensureParent(
   }
   signal?.throwIfAborted();
   return current;
+}
+
+/**
+ * Opens `directory` without following a final link and returns a path that names that open
+ * directory, or null when it is not the directory `identity` was taken from. On Linux the path
+ * goes through `/proc/self/fd`, so later changes to the components of `directory` cannot
+ * redirect it; elsewhere it is `directory` itself, checked just before use.
+ */
+async function pinnedDirectory(
+  directory: string,
+  identity: { dev: number; ino: number }
+): Promise<{ path: string; close(): Promise<void> } | null> {
+  if (process.platform === 'win32') {
+    const now = await lstat(directory).catch(() => null);
+    return now?.dev === identity.dev && now.ino === identity.ino
+      ? { path: directory, close: async () => undefined }
+      : null;
+  }
+  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  const handle = await open(directory, flags).catch(() => null);
+  if (handle === null) return null;
+  const opened = await handle.stat();
+  if (opened.dev !== identity.dev || opened.ino !== identity.ino) {
+    await handle.close();
+    return null;
+  }
+  const pinned = process.platform === 'linux' ? `/proc/self/fd/${handle.fd}` : directory;
+  return { path: pinned, close: () => handle.close() };
 }
 
 /** A path of the entry resolves outside the checkout it must stay in. */
