@@ -48,7 +48,7 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
   function savePatch() {
     if (!editable) return;
     if (!effectiveProjectId || !provider) return;
-    const taskConfig = buildTaskConfig(effectiveProjectId);
+    const taskConfig = buildTaskConfig();
     const conversationConfig = formState.buildConversationConfig();
     // canSave covers these, the schedule included, and says why when they fail.
     if (!taskConfig || !conversationConfig || !name.trim() || !prompt.trim()) return;
