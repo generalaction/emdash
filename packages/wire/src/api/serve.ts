@@ -8,7 +8,7 @@ import {
   type BlobProducer,
 } from './blob-channel';
 import { isDownloadFileOpenResult } from './blob-channel';
-import { trimLiveLogSnapshot } from './channel';
+import { trimLiveLogSnapshot, type LiveSnapshot } from './channel';
 import type { Controller } from './controller';
 import type { WireInstrumentation } from './instrumentation';
 import {
@@ -49,6 +49,12 @@ type ServerAttachment = {
   release: () => Promise<void>;
   disposed: boolean;
 };
+
+/**
+ * A log text this long (UTF-16 units) cannot fit a 16 MiB frame however it escapes (6 bytes per
+ * unit at most): longer snapshots are trimmed to the resync tail rather than refused.
+ */
+const LOG_SNAPSHOT_SAFE_CHARS = Math.floor((15 * 1024 * 1024) / 6);
 
 type PostAttempt = { ok: true } | { ok: false; error: unknown };
 
@@ -241,7 +247,8 @@ export function serve(
             ? {
                 code: 'CANCELLED' as const,
                 message: 'Wire call cancelled',
-                cause: error === undefined ? undefined : capSerializedError(toSerializedError(error)),
+                cause:
+                  error === undefined ? undefined : capSerializedError(toSerializedError(error)),
               }
             : serializeWireError(error);
           onEnd?.({
@@ -322,12 +329,13 @@ export function serve(
           // The client is fetching the snapshot: from here on its updates are needed again.
           const afterDrop = lane ? (scheduler?.resume(lane) ?? false) : false;
           const full = await source.snapshot();
-          const snapshot = afterDrop
-            ? trimLiveLogSnapshot(
-                full,
-                options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
-              )
-            : full;
+          const snapshot =
+            afterDrop || (lane !== undefined && logTextLength(full) > LOG_SNAPSHOT_SAFE_CHARS)
+              ? trimLiveLogSnapshot(
+                  full,
+                  options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
+                )
+              : full;
           instrumentation?.snapshot?.({
             requestId: id,
             topic,
@@ -349,6 +357,11 @@ export function serve(
         throw error;
       }
     });
+  }
+
+  function logTextLength(snapshot: LiveSnapshot<unknown>): number {
+    const text = (snapshot.data as { text?: unknown } | undefined)?.text;
+    return typeof text === 'string' ? text.length : 0;
   }
 
   function detachAll(): void {
