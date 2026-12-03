@@ -15,6 +15,7 @@
 import { ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
 import fc from 'fast-check';
+import { parse as parseTOML } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import {
   mcpServerToRegistration,
@@ -119,6 +120,52 @@ async function canonicalById(fs: PluginFs) {
   return out;
 }
 
+const FILES: Record<ProviderId, { path: string; key: string; format: 'json' | 'toml' }> = {
+  alpha: { path: 'alpha.json', key: 'mcpServers', format: 'json' },
+  beta: { path: 'beta.toml', key: 'mcp_servers', format: 'toml' },
+  gamma: { path: 'gamma.json', key: 'mcp', format: 'json' },
+};
+
+function defined(entry: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined));
+}
+
+/**
+ * How each provider stores a stdio server, written out here from the provider's documented
+ * format (not by calling the adapter):
+ * - alpha (passthrough, `mcpServers` JSON): every field but `name`, `transport` included.
+ * - beta (Codex, `mcp_servers` TOML): every field but `name` and `transport`.
+ * - gamma (OpenCode, `mcp` JSON): `type: "local"`, `command` as one array of the command and its
+ *   arguments, `env` stored as `environment`, `enabled` always written, `cwd`/`timeout` as is.
+ */
+function expectedNative(id: ProviderId, s: McpServer): Record<string, unknown> {
+  const { name: _n, providers: _p, ...fields } = s;
+  if (id === 'alpha') return defined(fields);
+  if (id === 'beta') {
+    const { transport: _t, ...rest } = fields;
+    return defined(rest);
+  }
+  return defined({
+    type: 'local',
+    command: [s.command, ...(s.args ?? [])],
+    enabled: s.enabled ?? true,
+    environment: s.env,
+    cwd: s.cwd,
+    timeout: s.timeout,
+  });
+}
+
+function storedNative(fs: { files: Map<string, string> }, id: ProviderId, name: string): unknown {
+  const { path, key, format } = FILES[id];
+  const content = fs.files.get(path);
+  if (!content) return undefined;
+  const parsed = (format === 'json' ? JSON.parse(content) : parseTOML(content)) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  return parsed[key]?.[name];
+}
+
 describe('AgentMcpConfigManager', () => {
   it('lists each server with its providers and a runnable entry whenever one exists', async () => {
     await fc.assert(
@@ -158,6 +205,11 @@ describe('AgentMcpConfigManager', () => {
               if (n !== server.name) expect(after[id].get(n)).toEqual(value);
             }
             expect(after[id].has(server.name)).toBe(selected.includes(id));
+            // The saved entry is the generated server in that provider's format, not an old or
+            // empty entry under the same name.
+            if (selected.includes(id)) {
+              expect(storedNative(fs, id, server.name)).toEqual(expectedNative(id, server));
+            }
             expect(after[id].size).toBe(
               before[id].size -
                 (before[id].has(server.name) ? 1 : 0) +
