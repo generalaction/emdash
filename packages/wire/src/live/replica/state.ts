@@ -145,7 +145,8 @@ export class ReplicaState<T> implements LiveSource {
 
   async snapshot(): Promise<LiveSnapshot<unknown>> {
     await this.ready;
-    if (this.tooLarge && !this.client.isReady()) throw this.tooLarge;
+    // Too large now, seeded or not: a downstream follower must not take the last value as fresh.
+    if (this.tooLarge) throw this.tooLarge;
     return {
       generation: this.localGeneration,
       sequence: this.localSequence,

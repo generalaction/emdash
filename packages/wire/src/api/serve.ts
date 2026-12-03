@@ -37,12 +37,18 @@ export type ServeOptions = {
 };
 
 /**
- * Checking whether a too-large live value fits again costs a full snapshot and encode. At most one
- * check runs per interval: at least this long, and at least nine times the last check's own cost,
- * so checks take at most a tenth of the time whatever the value's size. A change during the
- * interval gets a trailing check at its end, so a value that shrank is never missed.
+ * Checking whether a too-large live value fits again costs a full encode. At most one check runs
+ * per interval: at least this long, and nine times the last encode's cost (so checks take at most
+ * a tenth of the time), but never longer than the maximum, the longest a value that fits again may
+ * wait to be shown. Only the encode is measured, not the wait for the source's snapshot (a slow
+ * read or a suspended machine must not lengthen the interval). A change during the interval gets a
+ * trailing check at its end, so a value that shrank is never missed.
  */
 const TOO_LARGE_RECHECK_MIN_INTERVAL_MS = 1_000;
+const TOO_LARGE_RECHECK_MAX_INTERVAL_MS = 15_000;
+
+/** The system scheduler with a monotonic `now()`, for measuring and spacing rechecks. */
+const monotonicClock: Clock = { ...systemClock, now: () => performanceNow() };
 
 /**
  * The resync after a dropped log backlog gets this much of the log's retained tail. Enough to
@@ -66,6 +72,8 @@ type ServerAttachment = {
   /** No recheck before this time (see TOO_LARGE_RECHECK_MIN_INTERVAL_MS); its timer, if waiting. */
   nextCheckAt?: number;
   recheckTimer?: TimerHandle;
+  /** Changes held back while too large: a snapshot is fresh only if none came after it. */
+  heldChanges?: number;
 };
 
 /**
@@ -89,7 +97,7 @@ export function serve(
   // Over a byte stream, output is queued and bounded instead of buffered by the stream without
   // limit (#3497): everything in post order, except live-log output, which is queued per topic,
   // may be overtaken and may be dropped. Other transports are posted to directly.
-  const clock = options.clock ?? systemClock;
+  const clock = options.clock ?? monotonicClock;
   const scheduler: OutboundScheduler | undefined = transport.outbound
     ? createOutboundScheduler(transport.outbound, {
         ...options.outbound,
@@ -204,12 +212,15 @@ export function serve(
     }
     attachment.checking = true;
     attachment.checkAgain = false;
-    const start = clock.now();
+    let cost = 0;
     void (async () => {
       try {
         const value = await source.snapshot();
         if (attachment.disposed || !attachment.tooLarge) return;
-        if (fitsOneFrame({ kind: 'result', id: attachment.attachId, ok: true, value })) {
+        const start = clock.now();
+        const fits = fitsOneFrame({ kind: 'result', id: attachment.attachId, ok: true, value });
+        cost = clock.now() - start;
+        if (fits) {
           attachment.tooLarge = false;
           post({ kind: 'topic-gap', topic: attachment.topic, attachId: attachment.attachId });
         }
@@ -217,9 +228,11 @@ export function serve(
         // The source failed: the next change checks again.
       } finally {
         attachment.checking = false;
-        const cost = clock.now() - start;
-        attachment.nextCheckAt =
-          clock.now() + Math.max(TOO_LARGE_RECHECK_MIN_INTERVAL_MS, 9 * cost);
+        const interval = Math.min(
+          TOO_LARGE_RECHECK_MAX_INTERVAL_MS,
+          Math.max(TOO_LARGE_RECHECK_MIN_INTERVAL_MS, 9 * cost)
+        );
+        attachment.nextCheckAt = clock.now() + interval;
         // Changes during the check: a trailing check, after the interval.
         if (attachment.checkAgain && attachment.tooLarge) recheckTooLarge(attachment, source);
       }
@@ -412,6 +425,7 @@ export function serve(
   function replySnapshot(id: string, topic: string): void {
     const start = performanceNow();
     const lane = logLane(topic);
+    let heldAtSnapshot = 0;
     if (lane) resultLanes.set(id, lane);
     replyRequest(
       id,
@@ -424,6 +438,7 @@ export function serve(
             const source = await lease.ready();
             // The client is fetching the snapshot: from here on its updates are needed again.
             const afterDrop = lane ? (scheduler?.resume(lane) ?? false) : false;
+            heldAtSnapshot = attached.get(topic)?.heldChanges ?? 0;
             const full = await source.snapshot();
             const snapshot =
               afterDrop || (lane !== undefined && logTextLength(full) > LOG_SNAPSHOT_SAFE_CHARS)
@@ -456,8 +471,17 @@ export function serve(
       (event) => {
         // The client's follower gave up on this snapshot: hold its updates until the value fits.
         const attachment = attached.get(topic);
-        if (event.errorCode === 'TOO_LARGE' && attachment && !attachment.disposed && !lane) {
-          attachment.tooLarge = true;
+        if (!attachment || attachment.disposed || lane) return;
+        if (event.errorCode === 'TOO_LARGE') attachment.tooLarge = true;
+        else if (event.ok && attachment.tooLarge) {
+          // A snapshot of the value was sent, so it fits: its updates flow again from here.
+          attachment.tooLarge = false;
+          attachment.recheckTimer?.dispose();
+          attachment.recheckTimer = undefined;
+          // A change held back after that snapshot was taken: the client resyncs to it.
+          if ((attachment.heldChanges ?? 0) !== heldAtSnapshot) {
+            post({ kind: 'topic-gap', topic, attachId: attachment.attachId });
+          }
         }
       }
     );
@@ -571,7 +595,10 @@ export function serve(
                 (update) => {
                   // A superseded or detached attachment's late output is not sent.
                   if (attachment.disposed) return;
-                  if (attachment.tooLarge) return recheckTooLarge(attachment, source);
+                  if (attachment.tooLarge) {
+                    attachment.heldChanges = (attachment.heldChanges ?? 0) + 1;
+                    return recheckTooLarge(attachment, source);
+                  }
                   const tooLarge = postUpdate(
                     {
                       kind: 'update',

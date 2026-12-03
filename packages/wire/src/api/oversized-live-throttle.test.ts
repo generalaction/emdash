@@ -1,0 +1,376 @@
+import type { Clock } from '@emdash/shared/scheduling';
+import { createManualClock } from '@emdash/shared/testing';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { ReplicaJob } from '../live/replica/job';
+import { ReplicaState } from '../live/replica/state';
+import { LiveStateSource } from '../live/state/source';
+import { client } from '../rpc/client';
+import { createController } from '../rpc/controller';
+import { expose } from '../state/bridge/expose';
+import { remote } from '../state/bridge/remote';
+import { cell, flushStateTurn, snapshot } from '../state/core';
+import type { LiveSource, LiveSubscribeOptions } from './channel';
+import type { Controller } from './controller';
+import { defineContract, liveModel, liveState } from './define';
+import { handleFor, link, liveController, MiB, settle } from './oversized-test-link';
+import type { WireError } from './protocol';
+
+const OVER = '"'.repeat(9 * MiB); // an 18 MiB frame once escaped
+
+/**
+ * The server's clock: the manual clock's time plus `extra`, which a test bumps synchronously to
+ * make a snapshot or an encode "take" time. Counts the timers still pending.
+ */
+function serverClock(manual: ReturnType<typeof createManualClock>) {
+  let extra = 0;
+  let pending = 0;
+  const clock: Clock = {
+    now: () => manual.now() + extra,
+    schedule(delayMs, callback, options) {
+      pending += 1;
+      let open = true;
+      const close = () => {
+        if (open) pending -= 1;
+        open = false;
+      };
+      const handle = manual.schedule(
+        delayMs,
+        () => {
+          close();
+          callback();
+        },
+        options
+      );
+      return {
+        dispose() {
+          close();
+          handle.dispose();
+        },
+      } as ReturnType<Clock['schedule']>;
+    },
+    sleep: (delayMs, options) => manual.sleep(delayMs, options),
+  };
+  return {
+    clock,
+    spend(ms: number) {
+      extra += ms;
+    },
+    get pending() {
+      return pending;
+    },
+  };
+}
+
+/** A model source whose snapshots and gaps the test controls. */
+function controlled(state: LiveStateSource<{ text: string }>) {
+  let snapshots = 0;
+  let duringSnapshot: (() => void) | undefined;
+  let subscribers = 0;
+  const options: LiveSubscribeOptions[] = [];
+  const source: LiveSource = {
+    snapshot: () => {
+      snapshots += 1;
+      const taken = state.snapshot();
+      duringSnapshot?.();
+      return taken;
+    },
+    subscribe: (cb, subscribeOptions) => {
+      subscribers += 1;
+      if (subscribeOptions) options.push(subscribeOptions);
+      const unsubscribe = state.subscribe(cb);
+      return () => {
+        subscribers -= 1;
+        unsubscribe();
+      };
+    },
+  };
+  return {
+    source,
+    gap: () => options.forEach((o) => o.onGap?.()),
+    set duringSnapshot(fn: (() => void) | undefined) {
+      duringSnapshot = fn;
+    },
+    get snapshots() {
+      return snapshots;
+    },
+    get subscribers() {
+      return subscribers;
+    },
+  };
+}
+
+function setup(onServerEncode?: (kind: string, spend: (ms: number) => void) => void) {
+  const manual = createManualClock();
+  const server = serverClock(manual);
+  const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
+  const model = controlled(state);
+  const h = link(
+    liveController(new Map([['model', { source: model.source, kind: 'liveModel' }]])),
+    undefined,
+    { clock: server.clock },
+    onServerEncode ? (message) => onServerEncode(message.kind, server.spend) : undefined
+  );
+  return { manual, server, state, model, h };
+}
+
+describe('the recheck of a too-large value', () => {
+  it('does not count time spent waiting for the source (a 60 s stall)', async () => {
+    const { manual, server, state, model, h } = setup();
+    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), {
+      clock: manual,
+    });
+    await replica.ready;
+    state.replace({ text: OVER });
+    await settle();
+    await manual.advanceBy(1_000);
+    // The next check's snapshot stalls for a minute (a suspended laptop, a slow git show).
+    model.duringSnapshot = () => server.spend(60_000);
+    state.replace({ text: OVER + '1' });
+    await settle();
+    model.duringSnapshot = undefined;
+    state.replace({ text: 'small again' });
+    await settle();
+    await manual.advanceBy(1_000);
+    await settle(40);
+    expect(replica.current()).toEqual({ text: 'small again' });
+    await replica.dispose();
+    h.close();
+  });
+
+  it.each([
+    [500, 4_500],
+    [5_000, 15_000],
+  ])('waits nine times the encoding cost (%i ms), at most 15 s (%i ms)', async (cost, interval) => {
+    let slow = false;
+    const { manual, state, h } = setup((kind, spend) => {
+      if (slow && kind === 'result') spend(cost);
+    });
+    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), {
+      clock: manual,
+    });
+    await replica.ready;
+    state.replace({ text: OVER });
+    await settle();
+    await manual.advanceBy(1_000);
+    slow = true;
+    state.replace({ text: OVER + '1' }); // a check whose encoding takes `cost`
+    await settle();
+    slow = false;
+    state.replace({ text: 'small again' });
+    await settle();
+    await manual.advanceBy(interval - 100);
+    await settle(40);
+    expect(replica.stale).toBe(true);
+    await manual.advanceBy(100);
+    await settle(40);
+    expect(replica.current()).toEqual({ text: 'small again' });
+    await replica.dispose();
+    h.close();
+  });
+
+  it('ends when a snapshot of the value is sent: later changes are not held back', async () => {
+    const { manual, state, h } = setup();
+    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), {
+      clock: manual,
+    });
+    await replica.ready;
+    state.replace({ text: OVER });
+    await settle();
+    await manual.advanceBy(100);
+    state.replace({ text: 'shrunk-1' }); // held; the check waits for t=1000
+    await settle();
+    await replica.refresh();
+    expect(replica.current()).toEqual({ text: 'shrunk-1' });
+    state.replace({ text: 'shrunk-2' }); // must arrive now, not when the old timer fires
+    await settle(40);
+    expect(replica.current()).toEqual({ text: 'shrunk-2' });
+    await replica.dispose();
+    h.close();
+  });
+
+  it('still reports a value that grew again right after the snapshot that cleared it', async () => {
+    const { manual, state, model, h } = setup();
+    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), {
+      clock: manual,
+    });
+    await replica.ready;
+    state.replace({ text: OVER });
+    await settle();
+    await manual.advanceBy(100);
+    state.replace({ text: 'shrunk' });
+    await settle();
+    // The refresh's snapshot (fits) is taken; right after, the value grows again.
+    model.duringSnapshot = () => state.replace({ text: OVER + '2' });
+    await replica.refresh().catch(() => undefined);
+    model.duringSnapshot = undefined;
+    await settle(40);
+    await manual.advanceBy(1_000);
+    await settle(40);
+    expect({ error: replica.error?.code, stale: replica.stale }).toEqual({
+      error: 'TOO_LARGE',
+      stale: true,
+    });
+    await replica.dispose();
+    h.close();
+  });
+
+  it('keeps a source gap back while the value is too large', async () => {
+    const { manual, state, model, h } = setup();
+    let gaps = 0;
+    await h.connection.attach('model', () => {}, { onReattach: () => (gaps += 1) });
+    state.replace({ text: OVER });
+    await settle();
+    model.gap();
+    await settle();
+    expect(gaps).toBe(0);
+    await manual.advanceBy(60_000);
+    h.close();
+  });
+
+  it('opened on a value already too large, sends nothing for a further oversized change', async () => {
+    const { state, h } = setup();
+    state.replace({ text: OVER });
+    const errors: string[] = [];
+    await h.connection.attach('model', () => {}, {
+      onReattachError: (error) => errors.push(error.code),
+    });
+    await expect(h.connection.snapshot('model')).rejects.toMatchObject({ code: 'TOO_LARGE' });
+    state.replace({ text: OVER + '1' });
+    await settle();
+    expect(errors).toEqual([]);
+    h.close();
+  });
+
+  it.each(['detach', 'disconnect'])('leaves no recheck timer behind on %s', async (end) => {
+    const { manual, server, state, model, h } = setup();
+    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), {
+      clock: manual,
+    });
+    await replica.ready;
+    state.replace({ text: OVER });
+    await settle();
+    state.replace({ text: OVER + '1' }); // arms the recheck timer
+    await settle();
+    expect(server.pending).toBe(1);
+    const snapshots = model.snapshots;
+    if (end === 'detach') await replica.dispose();
+    else h.close();
+    await settle();
+    expect(server.pending).toBe(0);
+    await manual.advanceBy(60_000);
+    await settle();
+    expect(model.snapshots).toBe(snapshots);
+    if (end === 'detach') h.close();
+    else await replica.dispose();
+  });
+});
+
+describe('subscribers of a value that becomes too large', () => {
+  it('remote() opened on a small value shows the error when it grows, then recovers', async () => {
+    const api = defineContract({
+      doc: liveModel({
+        key: z.object({ id: z.string() }),
+        states: { content: liveState({ data: z.object({ text: z.string() }) }) },
+        mutations: {},
+      }),
+    });
+    const manual = createManualClock();
+    const base = cell({ text: 'small' });
+    const controller = createController(api, { doc: expose(api.doc, { content: base }) });
+    const h = link(controller as Controller, undefined, { clock: manual });
+    const content = remote(api.doc, client(api, h.connection).doc, { clock: manual })({
+      id: 'one',
+    }).states.content;
+    const seen: string[] = [];
+    content.__stateNode.observe(
+      () => {
+        const current = snapshot(content);
+        const code = (current.error as WireError | undefined)?.code;
+        seen.push(`${current.status}:${code ?? current.value?.text.slice(0, 5) ?? '-'}`);
+      },
+      { immediate: true }
+    );
+    await settle(40);
+    flushStateTurn();
+    expect(seen.at(-1)).toBe('live:small');
+    base.set({ text: OVER });
+    flushStateTurn();
+    await settle(40);
+    flushStateTurn();
+    expect(seen.at(-1)).toBe('error:TOO_LARGE');
+    base.set({ text: 'again' });
+    flushStateTurn();
+    await manual.advanceBy(1_000);
+    await settle(40);
+    flushStateTurn();
+    expect(seen.at(-1)).toBe('live:again');
+    h.close();
+  });
+
+  it('a second follower of an onward replica that went too large gets the error', async () => {
+    const manual = createManualClock();
+    const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
+    const upstream = link(
+      liveController(new Map([['model', { source: state, kind: 'liveModel' }]])),
+      undefined,
+      { clock: manual }
+    );
+    const middle = new ReplicaState<{ text: string }>(handleFor(upstream.connection, 'model'), {
+      clock: manual,
+    });
+    await middle.ready;
+    state.replace({ text: OVER });
+    await settle(40);
+    expect(middle.error?.code).toBe('TOO_LARGE');
+    // Attaches only now, after the middle replica went too large.
+    const downstream = link(
+      liveController(new Map([['model', { source: middle, kind: 'liveModel' }]]))
+    );
+    const leaf = new ReplicaState<{ text: string }>(handleFor(downstream.connection, 'model'), {
+      clock: manual,
+    });
+    await leaf.ready;
+    expect({ error: leaf.error?.code, stale: leaf.stale }).toEqual({
+      error: 'TOO_LARGE',
+      stale: true,
+    });
+    await leaf.dispose();
+    await middle.dispose();
+    downstream.close();
+    upstream.close();
+  });
+
+  it('a job whose first snapshot is already too large fails and lets go of the source', async () => {
+    const done = {
+      status: 'succeeded',
+      startedAt: 1,
+      finishedAt: 2,
+      progress: [],
+      result: 'x'.repeat(17 * MiB),
+    };
+    const job = controlled(new LiveStateSource(done as never, 1));
+    const h = link(liveController(new Map([['job:1', { source: job.source, kind: 'liveJob' }]])));
+    const replica = new ReplicaJob(
+      {
+        def: { progress: z.unknown(), result: z.unknown(), error: z.unknown() },
+        handle: (id: string) => handleFor(h.connection, `job:${id}`),
+        cancel: async () => {},
+      } as never,
+      '1'
+    );
+    void replica.ready.catch(() => undefined);
+    let outcome = 'pending';
+    replica.result.then(
+      () => (outcome = 'resolved'),
+      (error: WireError) => (outcome = error.code)
+    );
+    await settle(40);
+    expect({ outcome, subscribers: job.subscribers }).toEqual({
+      outcome: 'TOO_LARGE',
+      subscribers: 0,
+    });
+    await replica.dispose();
+    h.close();
+  });
+});
