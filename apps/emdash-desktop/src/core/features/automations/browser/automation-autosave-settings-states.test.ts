@@ -974,6 +974,35 @@ describe('automation auto-save with the real branch name hook', () => {
         expectStoredMatchesForm(1);
       });
 
+      it("does not save a checkout of another project's checked-out branch of the same name", async () => {
+        // The workspace options mock serves every project, so project-2 also has a
+        // "feature" branch checked out in a worktree.
+        await openWith(checksOutFeature);
+        await act(async () => form().setProjectId('project-2'));
+        expect(saved()).toHaveLength(1);
+        expect(saved()[0]!.projectId).toBe('project-2');
+        expect(saved()[0]!.taskConfig.workspaceConfig.git.kind).toBe('create-branch');
+
+        await act(async () =>
+          form().workspaceConfig.branchSelection.setCreateBranchAndWorktree(false)
+        );
+        expect(saved()).toHaveLength(2);
+        await act(async () =>
+          form().workspaceConfig.branchSelection.setSelectedBranch({
+            type: 'local',
+            branch: 'feature',
+          })
+        );
+
+        expect(form().effectiveProjectId).toBe('project-2');
+        expect(form().workspaceConfig.branchConflict?.workspaceId).toBe('ws-2');
+        expect(form().canSave).toBe(false);
+        expect(latest!.saveError).toBe(
+          'feature is already checked out in an existing workspace. Pick another branch or reuse that workspace in Workspace Settings.'
+        );
+        expect(saved()).toHaveLength(2);
+      });
+
       it('says why a newly picked branch with a worktree is not saved', async () => {
         await openWith(automation);
         await act(async () =>
