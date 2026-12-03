@@ -91,7 +91,7 @@ describe.skipIf(process.platform === 'win32')('writeFileAtomically: permissions'
 
   const octal = (value: number) => `0${value.toString(8)}`;
   const cases = [0o022, 0o077].flatMap((mask) =>
-    [0o600, 0o640, 0o644].map((mode) => [octal(mask), octal(mode), mask, mode] as const)
+    [0o600, 0o640, 0o644, 0o2640].map((mode) => [octal(mask), octal(mode), mask, mode] as const)
   );
 
   it.each(cases)('under umask %s keeps an existing file at mode %s', async (_m, _o, mask, mode) => {
@@ -101,7 +101,7 @@ describe.skipIf(process.platform === 'win32')('writeFileAtomically: permissions'
 
     await withUmask(mask, () => writeFileAtomically(file, '{"tmux":true}\n'));
 
-    expect((await fs.stat(file)).mode & 0o777).toBe(mode);
+    expect((await fs.stat(file)).mode & 0o7777).toBe(mode);
     expect(await fs.readFile(file, 'utf8')).toBe('{"tmux":true}\n');
   });
 
@@ -204,21 +204,24 @@ describe('writeFileAtomically: symbolic links', () => {
     expect(await fs.readlink(link)).toBe(target);
   });
 
-  it('writes through a link to a file on another file system', async () => {
-    if (!existsSync('/dev/shm')) return; // needs a second mount
-    const other = await fs.mkdtemp(path.join('/dev/shm', 'atomic-file-link-'));
-    try {
-      if ((await fs.stat(other)).dev === (await fs.stat(root)).dev) return; // needs two mounts
-      const target = path.join(other, 'settings.json');
-      await fs.writeFile(target, '{}');
-      const link = path.join(root, 'host-settings.json');
-      await fs.symlink(target, link);
+  // Needs a second mount: /dev/shm on Linux; macOS and Windows have none at that path.
+  it.skipIf(!existsSync('/dev/shm'))(
+    'writes through a link to a file on another file system',
+    async () => {
+      const other = await fs.mkdtemp(path.join('/dev/shm', 'atomic-file-link-'));
+      try {
+        if ((await fs.stat(other)).dev === (await fs.stat(root)).dev) return; // needs two mounts
+        const target = path.join(other, 'settings.json');
+        await fs.writeFile(target, '{}');
+        const link = path.join(root, 'host-settings.json');
+        await fs.symlink(target, link);
 
-      await expectWrittenThrough(link, target);
-    } finally {
-      await fs.rm(other, { recursive: true, force: true });
+        await expectWrittenThrough(link, target);
+      } finally {
+        await fs.rm(other, { recursive: true, force: true });
+      }
     }
-  });
+  );
 });
 
 describe('writeFileAtomically: failures', () => {
