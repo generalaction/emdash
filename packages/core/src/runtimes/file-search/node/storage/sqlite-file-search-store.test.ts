@@ -166,11 +166,15 @@ describe('SqliteFileSearchStore', () => {
     });
   });
 
+  // Synchronous SQLite work: its time limit can only fire after it returns, so it flags slowness,
+  // never a hang. Loaded runners stall disk I/O for seconds; the work itself takes about 1 s.
   it('finishes an FTS merge that a restart interrupted', () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'emdash-file-search-store-'));
     directories.push(directory);
     const databasePath = path.join(directory, 'file-search.db');
-    const entries = Array.from({ length: 12_000 }, (_, index) => ({
+    // Enough to leave unmerged FTS segments (without the merge after reopening, pages / compact
+    // is about 1.75; with it about 1.01), and small enough to stay far from the time limit.
+    const entries = Array.from({ length: 2_000 }, (_, index) => ({
       path: relative(`src/feature-${index % 30}/file-${index}-handler.ts`),
       kind: 'file' as const,
     }));
@@ -200,7 +204,7 @@ describe('SqliteFileSearchStore', () => {
     while (next.reclaimStep(root.id));
     const pages = reopened.connection.native.pragma('page_count', { simple: true }) as number;
     expect(pages / compact).toBeLessThanOrEqual(1.25);
-  });
+  }, 30_000);
 
   it('applies file and subtree patches atomically to the published generation', () => {
     const store = createStore();
