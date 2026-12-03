@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  queuedPromptSchema,
   sessionConfigStateSchema,
   sessionMcpServerSchema,
   sessionUsageSchema,
@@ -27,4 +28,5 @@ export const persistedIntentV1Schema = z.object({
   initialQueueConsumed: z.boolean().optional(),
   configured: retainedConfiguredSchema,
   presentation: retainedPresentationSchema,
+  returnedPrompts: z.array(queuedPromptSchema).optional(),
 });

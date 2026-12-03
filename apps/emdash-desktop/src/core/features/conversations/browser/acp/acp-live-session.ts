@@ -261,6 +261,10 @@ export class AcpLiveSession {
     return this.client.deleteQueuedPrompt({ conversationId: this.conversationId, id });
   }
 
+  takeReturnedPrompts(ids: string[]): Promise<Result<void, unknown>> {
+    return this.client.takeReturnedPrompts({ conversationId: this.conversationId, ids });
+  }
+
   changeQueuePromptOrder(ids: string[]): Promise<Result<void, unknown>> {
     return this.client.changeQueuePromptOrder({ conversationId: this.conversationId, ids });
   }

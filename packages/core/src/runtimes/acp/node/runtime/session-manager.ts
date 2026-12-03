@@ -26,6 +26,7 @@ import type {
   AcpSessionStartMode,
   HistoryPage,
   NormalizedEvent,
+  QueuedPrompt,
   SessionState,
   TerminalState,
 } from '#runtimes/acp/api';
@@ -98,6 +99,7 @@ export function isAcpWakeFailure(error: unknown): error is AcpWakeFailure {
 
 type SuspendedIntentEntry = {
   unstarted: boolean;
+  returnedPrompts: QueuedPrompt[];
   initialQueueConsumed: boolean;
   descriptor: AcpStartInput;
   retained: RetainedPresentation;
@@ -493,7 +495,13 @@ export class SessionManager {
   }
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {
+    const ending = this.retained.get(conversationId);
+    const record = ending?.readyRecord();
+    const taken = record?.cell.takeUnsentPrompts() ?? [];
+    ending?.returnPrompts(taken);
     await this.evict(conversationId, { cause, intent: 'suspend' });
+    // The prompt in flight, ahead of those, is known not taken only once its request failed.
+    if (record) ending?.returnPrompts(record.cell.takeUnsentPrompts(), taken[0]?.id);
     const entry = this.retained.get(conversationId);
     entry?.suspend();
     return ok();
@@ -768,6 +776,7 @@ export class SessionManager {
   async dispose(): Promise<void> {
     this.lifecycle.dispose();
     const entries = [...this.retained.values()];
+    for (const entry of entries) this.returnUnsentPrompts(entry);
     await Promise.all(entries.map((entry) => entry.dispose()));
     for (const entry of entries) this.removeHandle(entry);
     this.suspendedIntents.clear();
@@ -849,6 +858,22 @@ export class SessionManager {
     };
   }
 
+  /** Forgets returned prompts the client has put back in its composer. */
+  takeReturnedPrompts(conversationId: string, ids: readonly string[]): Result<void, never> {
+    this.getOrRestoreHandle(conversationId)?.takeReturnedPrompts(ids);
+    return ok();
+  }
+
+  /**
+   * Takes the queued prompts that never reached the agent out of a session that is ending,
+   * before its teardown could send them into it, and keeps them for the user.
+   */
+  private returnUnsentPrompts(entry: ConversationHandle): void {
+    // Only an active session: the initial prompts of one still starting have their own retry.
+    const record = entry.readyRecord();
+    if (record) entry.returnPrompts(record.cell.takeUnsentPrompts());
+  }
+
   private createHandle(
     input: AcpStartInput,
     options: {
@@ -857,6 +882,7 @@ export class SessionManager {
       everMaterialized?: boolean;
       retained?: RetainedPresentation;
       unstarted?: boolean;
+      returnedPrompts?: readonly QueuedPrompt[];
     } = { suspended: false }
   ): ConversationHandle {
     const projection = this.sessionHost.models(input.conversationId);
@@ -913,7 +939,8 @@ export class SessionManager {
       options.consumed ?? !input.initialQueue?.length,
       options.everMaterialized ?? (options.suspended || input.sessionId !== null),
       options.retained,
-      options.unstarted
+      options.unstarted,
+      options.returnedPrompts
     );
     this.retained.set(input.conversationId, entry);
     if (options.suspended) entry.initializeSuspended();
@@ -933,6 +960,7 @@ export class SessionManager {
       options: configured.options,
     };
     return {
+      returnedPrompts: parsed.data.returnedPrompts ?? [],
       // Older intents provide no evidence that the initial queue is safe to retry.
       initialQueueConsumed: parsed.data.initialQueueConsumed !== false,
       unstarted:
@@ -960,6 +988,7 @@ export class SessionManager {
       everMaterialized: indexed.descriptor.sessionId !== null,
       retained: indexed.retained,
       unstarted: indexed.unstarted,
+      returnedPrompts: indexed.returnedPrompts,
     });
   }
 
@@ -980,7 +1009,8 @@ export class SessionManager {
       indexed.descriptor,
       indexed.retained,
       indexed.unstarted,
-      indexed.initialQueueConsumed
+      indexed.initialQueueConsumed,
+      indexed.returnedPrompts
     );
     if (
       intent.status === 'suspended' &&
@@ -1159,7 +1189,8 @@ function persistedIntentPayload(
   descriptor: AcpStartInput,
   retained: RetainedPresentation,
   unstarted: boolean,
-  initialQueueConsumed: boolean
+  initialQueueConsumed: boolean,
+  returnedPrompts: readonly QueuedPrompt[]
 ): Serializable {
   return {
     version: '1',
@@ -1171,6 +1202,7 @@ function persistedIntentPayload(
     initialQueueConsumed,
     configured: retained.configured,
     presentation: retained,
+    ...(returnedPrompts.length > 0 ? { returnedPrompts } : {}),
   } as unknown as Serializable;
 }
 

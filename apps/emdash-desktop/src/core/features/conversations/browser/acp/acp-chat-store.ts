@@ -1,5 +1,6 @@
 import type { ChatContext, ChatImageAttachment, ChatState, ChatView } from '@emdash/chat-ui';
 import {
+  mergeReturnedPrompts,
   sessionNotFoundErrorSchema,
   type AcpSessionStartMode,
   type PromptAttachment,
@@ -107,6 +108,8 @@ export class AcpChatStore {
   loadError: AcpLoadError | null = null;
   messageCount = 0;
   private readonly _draftText = observable.box('');
+  /** Returned prompts (queued, never sent) whose text the draft already holds. */
+  private readonly _returnedPromptIds = observable.box<string[]>([]);
   get draftText(): string {
     return this._draftText.get();
   }
@@ -229,7 +232,8 @@ export class AcpChatStore {
     );
     this._draftHandle.autoPersist(
       () => ({
-        version: '1' as const,
+        version: '2' as const,
+        returnedPromptIds: this._returnedPromptIds.get(),
         text: this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH),
         attachments: this.draftAttachments.map(({ ref }) => ({
           id: ref.id,
@@ -242,14 +246,24 @@ export class AcpChatStore {
     void this._draftSpace.ready.then(
       () => {
         runInAction(() => {
-          if (this._disposed || this.draftText !== '' || this.draftAttachments.length > 0) return;
+          if (this._disposed) return;
           const stored = this._draftHandle.value;
+          this._returnedPromptIds.set(stored.returnedPromptIds);
+          if (this.draftText !== '' || this.draftAttachments.length > 0) return;
           this.composerModel.setText(stored.text);
           this.draftAttachments = stored.attachments.map((attachment) => ({
             ref: { type: 'attachment', ...attachment },
           }));
         });
         void this._rehydrateDraftAttachmentPreviews();
+        if (this._disposed) return;
+        this._scope.add(
+          reaction(
+            () => this.session?.sessionState.current().returnedPrompts,
+            (returned) => void this._receiveReturnedPrompts(returned ?? []),
+            { fireImmediately: true }
+          )
+        );
       },
       (error: unknown) => getMementoClient().reportError(error)
     );
@@ -1058,6 +1072,42 @@ export class AcpChatStore {
     const activeCount = state.activeTurnSnapshot?.items.length ?? 0;
     const pendingPromptCount = this.chatState.session.state.pendingPrompt ? 1 : 0;
     this.messageCount = committedCount + activeCount + pendingPromptCount;
+  }
+
+  /**
+   * Queued prompts that never reached the agent before it stopped come back into the composer,
+   * after what is already there; the saved draft records them before the runtime forgets them.
+   */
+  private async _receiveReturnedPrompts(returned: readonly QueuedPrompt[]): Promise<void> {
+    const session = this.session;
+    if (!session || returned.length === 0 || this._disposed) return;
+    const merged = mergeReturnedPrompts(
+      {
+        text: this.composerModel.getText(),
+        attachments: this.draftAttachments.map(({ ref }) => ref),
+        returnedPromptIds: this._returnedPromptIds.get(),
+      },
+      returned
+    );
+    if (merged.added.length > 0) {
+      runInAction(() => {
+        this.composerModel.setText(merged.text);
+        this._draftText.set(merged.text);
+        this.addDraftAttachments(merged.attachments.map((ref) => ({ ref })));
+        this._returnedPromptIds.set([...merged.returnedPromptIds]);
+      });
+      const count = merged.added.length;
+      toast.info('The agent stopped before it got your queued messages', {
+        description:
+          count === 1
+            ? 'It is back in the message box.'
+            : `All ${count} are back in the message box.`,
+      });
+    }
+    await this._draftHandle.flush();
+    if (this._disposed) return;
+    const result = await session.takeReturnedPrompts(returned.map((prompt) => prompt.id));
+    if (!result.success) this._toastError('Failed to update queued messages', result.error);
   }
 
   private _toastError(title: string, error: unknown): void {

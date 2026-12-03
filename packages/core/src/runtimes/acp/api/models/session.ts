@@ -39,6 +39,11 @@ export const sessionStateSchema = z.object({
   lastTurnErrored: z.boolean(),
   /** Prompts accepted while busy; attachments are references, never inline bytes. */
   queuedPrompts: z.array(queuedPromptSchema),
+  /**
+   * Queued prompts that never reached the agent before its session ended, saved until the
+   * client puts them back in the composer and takes them (`takeReturnedPrompts`).
+   */
+  returnedPrompts: z.array(queuedPromptSchema).optional(),
   /** True while agent-originated updates are still arriving outside a user prompt turn. */
   agentTurnActive: z.boolean(),
   /** Count of running background subagents, used for affordances and busy state. */

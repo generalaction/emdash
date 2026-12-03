@@ -18,7 +18,16 @@ const acpDraftV1Schema = z.object({
   ),
 });
 
-export const acpDraftSchema = defineVersionedSchema().initial('1', acpDraftV1Schema).build();
+const acpDraftV2Schema = acpDraftV1Schema.extend({
+  version: z.literal('2'),
+  /** Ids of returned queued prompts (never sent) whose text this draft already holds. */
+  returnedPromptIds: z.array(z.string()),
+});
+
+export const acpDraftSchema = defineVersionedSchema()
+  .initial('1', acpDraftV1Schema)
+  .version('2', acpDraftV2Schema, (v1) => ({ ...v1, version: '2' as const, returnedPromptIds: [] }))
+  .build();
 export type AcpDraftState = typeof acpDraftSchema.Type;
 
 export const acpDraftMemento = defineMemento({
@@ -26,9 +35,10 @@ export const acpDraftMemento = defineMemento({
   subject: conversationSubject,
   schema: acpDraftSchema,
   default: {
-    version: '1' as const,
+    version: '2' as const,
     text: '',
     attachments: [],
+    returnedPromptIds: [],
   },
   retention: { tier: 'persisted', maxAge: days(90), maxEntries: 5_000 },
 });

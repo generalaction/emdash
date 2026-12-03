@@ -12,9 +12,10 @@ describe('ACP draft memento', () => {
 
   it('stores bounded text and attachment refs without attachment bytes', () => {
     const value = {
-      version: '1' as const,
+      version: '2' as const,
       text: 'a'.repeat(ACP_DRAFT_MAX_LENGTH),
       attachments: [{ id: 'attachment-1', mimeType: 'image/png' as const, name: 'image.png' }],
+      returnedPromptIds: ['prompt-1'],
     };
 
     expect(acpDraftSchema.schema.safeParse(value).success).toBe(true);
@@ -31,5 +32,14 @@ describe('ACP draft memento', () => {
         attachments: [{ id: 'attachment-1', mimeType: 'text/plain', bytes: [1, 2, 3] }],
       }).success
     ).toBe(false);
+  });
+
+  it('reads a version 1 draft as holding no returned prompts', () => {
+    const v1 = { version: '1', text: 'draft', attachments: [] };
+    expect(acpDraftSchema.parseJson(JSON.stringify(v1))).toEqual({
+      ...v1,
+      version: '2',
+      returnedPromptIds: [],
+    });
   });
 });

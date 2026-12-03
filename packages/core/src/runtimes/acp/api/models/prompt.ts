@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { promptAttachmentSchema } from './attachments';
+import type { PromptAttachment } from './attachments';
 export type { PromptAttachment } from './attachments';
 
 export const promptInputSchema = z.object({
@@ -32,4 +33,42 @@ export function wrapHiddenContext(text: string): string {
 
 export function isHiddenContextBlock(text: string): boolean {
   return text.startsWith(HIDDEN_CONTEXT_OPEN) && text.endsWith(HIDDEN_CONTEXT_CLOSE);
+}
+
+/** A composer draft that can hold returned prompts (`SessionState.returnedPrompts`). */
+export type DraftWithReturnedPrompts = {
+  text: string;
+  attachments: readonly PromptAttachment[];
+  /** Returned prompts whose text this draft already holds. */
+  returnedPromptIds: readonly string[];
+};
+
+/**
+ * The client half of `takeReturnedPrompts`: appends the returned prompts this draft does not
+ * hold yet after its text (blank-line separated) and their attachments after its own, and
+ * records their ids. Save the result before taking the prompts from the runtime: a prompt is
+ * then never in neither place, and merging the same list again adds nothing.
+ */
+export function mergeReturnedPrompts(
+  draft: DraftWithReturnedPrompts,
+  returned: readonly QueuedPrompt[]
+): DraftWithReturnedPrompts & { added: QueuedPrompt[] } {
+  const held = new Set(draft.returnedPromptIds);
+  const added = returned.filter((prompt) => !held.has(prompt.id));
+  if (added.length === 0) return { ...draft, added };
+  const attachmentIds = new Set(draft.attachments.map((attachment) => attachment.id));
+  const attachments = [...draft.attachments];
+  for (const attachment of added.flatMap((prompt) => prompt.attachments ?? [])) {
+    if (attachmentIds.has(attachment.id)) continue;
+    attachmentIds.add(attachment.id);
+    attachments.push(attachment);
+  }
+  return {
+    text: [draft.text.trimEnd(), ...added.map((prompt) => prompt.text)]
+      .filter((part) => part.trim() !== '')
+      .join('\n\n'),
+    attachments,
+    returnedPromptIds: [...draft.returnedPromptIds, ...added.map((prompt) => prompt.id)],
+    added,
+  };
 }

@@ -122,6 +122,10 @@ const conversationsAcpContract = defineContract({
     acpApiContract.deleteQueuedPrompt.input,
     acpApiContract.deleteQueuedPrompt.output
   ),
+  takeReturnedPrompts: runtimeFallibleProcedure(
+    acpApiContract.takeReturnedPrompts.input,
+    acpApiContract.takeReturnedPrompts.output
+  ),
   changeQueuePromptOrder: runtimeFallibleProcedure(
     acpApiContract.changeQueuePromptOrder.input,
     acpApiContract.changeQueuePromptOrder.output

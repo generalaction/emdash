@@ -72,6 +72,10 @@ export class SessionCell {
   private _acpSessionId: string;
   private configCatalogState: SessionConfigCatalog['kind'] = 'pending';
   private quiesceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Queued prompts dequeued after the connection closed: they never reached the agent. */
+  private unsent: QueuedPrompt[] = [];
+  /** Agent output received; a prompt the agent never answered or reacted to was not taken. */
+  private agentOutputCount = 0;
   private lastRunningAgentCount = 0;
   private readonly effectDriver: MachineEffectDriver<Effect>;
   private preparedPromptEffects: Effect[] | null = null;
@@ -240,6 +244,9 @@ export class SessionCell {
 
   push(event: NormalizedEvent): void {
     if (event.kind === 'ignored') return;
+    if (this.isTranscriptEvent(event) && !(event.kind === 'message' && event.role === 'user')) {
+      this.agentOutputCount += 1;
+    }
     if (event.kind === 'mcp_startup_failure') {
       this.mcpStartupFailures.set(event.server, event.error);
       this.deps.callbacks?.onSessionStateChanged?.();
@@ -471,6 +478,20 @@ export class SessionCell {
     this.applyEvent({ type: 'ProcessClosed', exitCode });
   }
 
+  /**
+   * Takes every queued prompt that has not reached the agent out of this session, in queue
+   * order, so that nothing (not even teardown ending the turn) can send it afterwards.
+   */
+  takeUnsentPrompts(): QueuedPrompt[] {
+    const taken = [...this.unsent, ...this.machine.queuedPrompts];
+    this.unsent = [];
+    // A disposed cell sends nothing; the caller ignores prompts it already holds.
+    if (!this.disposed) {
+      for (const prompt of this.machine.queuedPrompts) this.removeQueuedPrompt(prompt.id);
+    }
+    return taken;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.clearQuiesce();
@@ -525,6 +546,10 @@ export class SessionCell {
       case 'sendPrompt':
         if (this.preparedPromptEffects) {
           this.preparedPromptEffects.push(effect);
+          break;
+        }
+        if (this.deps.agent.signal?.aborted) {
+          this.unsent.push(effect.prompt);
           break;
         }
         this.deps.callbacks?.onSendQueuedPrompt?.(effect.prompt);
@@ -590,6 +615,8 @@ export class SessionCell {
 
     let outcome: TranscriptTurnOutcome;
     let result: Result<SessionPromptResult, AcpSendPromptError>;
+    let handed = false;
+    let outputBefore = 0;
     try {
       const resolvedAttachments =
         acceptance?.resolvedAttachments ??
@@ -618,6 +645,8 @@ export class SessionCell {
         content: promptRequest.prompt,
       });
       acceptance?.onAccepted({ queued: false });
+      handed = !this.deps.agent.signal?.aborted;
+      outputBefore = this.agentOutputCount;
       const response = await this.deps.agent.prompt(promptRequest);
       this.rawLog.record({
         kind: 'prompt_result',
@@ -634,6 +663,12 @@ export class SessionCell {
       });
       outcome = { kind: 'error', reason: 'prompt_failed' };
       result = acpErr.promptFailed(toSerializedError(e));
+      // A queued prompt goes back to the user if the closed connection never wrote it, or if the
+      // agent closed it without a word: a shutting-down agent can drop a prompt it was handed.
+      const silent = this.agentOutputCount === outputBefore;
+      if (!acceptance && (!handed || (silent && this.deps.agent.signal?.aborted))) {
+        this.unsent.push(prompt);
+      }
     }
     // Teardown is bounded, so the provider can answer after this activation was disposed.
     if (this.disposed) {

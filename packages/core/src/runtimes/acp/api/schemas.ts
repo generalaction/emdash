@@ -42,6 +42,10 @@ export const deleteQueuedPromptCommandSchema = z.object({
   conversationId: z.string(),
   id: z.string(),
 });
+export const takeReturnedPromptsCommandSchema = z.object({
+  conversationId: z.string(),
+  ids: z.array(z.string()),
+});
 export const changeQueuePromptOrderCommandSchema = z.object({
   conversationId: z.string(),
   ids: z.array(z.string()),

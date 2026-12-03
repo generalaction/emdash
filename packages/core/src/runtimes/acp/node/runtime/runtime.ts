@@ -111,6 +111,10 @@ export class AcpRuntime {
     return this.manager.removeQueuedPrompt(conversationId, id);
   }
 
+  takeReturnedPrompts(conversationId: string, ids: readonly string[]): Result<void, never> {
+    return this.manager.takeReturnedPrompts(conversationId, ids);
+  }
+
   changeQueuePromptOrder(
     conversationId: string,
     ids: readonly string[]

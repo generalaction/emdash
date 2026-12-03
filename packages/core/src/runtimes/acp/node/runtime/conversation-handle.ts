@@ -2,7 +2,7 @@ import type { Lease, Result, Serializable } from '@emdash/shared';
 import { ok, toSerializedError } from '@emdash/shared';
 import { createLifecycleCell, type LifecycleCell, type Scope } from '@emdash/shared/concurrency';
 import { runWithTimeout, type Clock } from '@emdash/shared/scheduling';
-import { acpErr, type AcpSessionStartMode } from '#runtimes/acp/api';
+import { acpErr, type AcpSessionStartMode, type QueuedPrompt } from '#runtimes/acp/api';
 import type { AgentTerminalManager } from '#runtimes/acp/node/agent-ports/terminal-manager';
 import type { SessionConfigCatalog } from '#runtimes/acp/node/session/cell';
 import {
@@ -81,7 +81,8 @@ export class ConversationHandle {
     public initialQueueConsumed: boolean,
     public everMaterialized: boolean,
     retained?: RetainedPresentation,
-    private unstarted = descriptor.sessionId === null
+    private unstarted = descriptor.sessionId === null,
+    private returnedPromptsValue: readonly QueuedPrompt[] = []
   ) {
     this.conversationId = descriptor.conversationId;
     this.retainedValue =
@@ -126,6 +127,41 @@ export class ConversationHandle {
 
   get projection(): SessionLiveModels {
     return this.deps.projection;
+  }
+
+  /**
+   * Keeps queued prompts that never reached the agent until the client takes them, at the end
+   * or, for ones that were ahead of them in the queue, before the returned prompt `beforeId`.
+   */
+  returnPrompts(prompts: readonly QueuedPrompt[], beforeId?: string): void {
+    const known = new Set(this.returnedPromptsValue.map((prompt) => prompt.id));
+    const added = prompts.filter((prompt) => !known.has(prompt.id));
+    if (added.length === 0) return;
+    const current = [...this.returnedPromptsValue];
+    const at = current.findIndex((prompt) => prompt.id === beforeId);
+    current.splice(at < 0 ? current.length : at, 0, ...added);
+    this.setReturnedPrompts(current);
+  }
+
+  /** Forgets returned prompts the client now holds (in its composer); unknown ids are ignored. */
+  takeReturnedPrompts(ids: readonly string[]): void {
+    const taken = new Set(ids);
+    const kept = this.returnedPromptsValue.filter((prompt) => !taken.has(prompt.id));
+    if (kept.length !== this.returnedPromptsValue.length) this.setReturnedPrompts(kept);
+  }
+
+  private setReturnedPrompts(prompts: readonly QueuedPrompt[]): void {
+    this.returnedPromptsValue = prompts;
+    if (this.stateValue === 'suspended' || this.stateValue === 'stopping') this.publishSuspended();
+    const record = this.recordValue;
+    if (record && this.canPublishRecord(record)) this.syncRecord(record);
+    // Read at write time; on quit the handle is disposed by then, so fall back to this one.
+    const captured = this.intentPayload();
+    if (!captured) return;
+    void this.deps.persistIntent(() => ({
+      ...(this.intentPayload() ?? captured),
+      onPersisted: () => {},
+    }));
   }
 
   initializeSuspended(): void {
@@ -523,6 +559,9 @@ export class ConversationHandle {
         initialQueueConsumed,
         configured: retained.configured,
         presentation: retained,
+        ...(this.returnedPromptsValue.length > 0
+          ? { returnedPrompts: this.returnedPromptsValue }
+          : {}),
       } as unknown as Serializable,
       sessionId,
     };
@@ -589,7 +628,11 @@ export class ConversationHandle {
   }
 
   private publishSuspended(): void {
-    this.deps.projection.source.set({ kind: 'suspended', retained: this.retainedValue });
+    this.deps.projection.source.set({
+      kind: 'suspended',
+      retained: this.retainedValue,
+      returnedPrompts: this.returnedPromptsValue,
+    });
     this.deps.listProjector.suspend(this.descriptor);
   }
 
@@ -602,7 +645,16 @@ export class ConversationHandle {
       this.stateValue === 'materializing'
     );
     return {
-      state: this.stateValue === 'materializing' ? { ...state, canSubmit: true } : state,
+      state:
+        this.stateValue === 'materializing' || this.returnedPromptsValue.length > 0
+          ? {
+              ...state,
+              ...(this.stateValue === 'materializing' ? { canSubmit: true } : {}),
+              ...(this.returnedPromptsValue.length > 0
+                ? { returnedPrompts: [...this.returnedPromptsValue] }
+                : {}),
+            }
+          : state,
       config: {
         ...retainedConfig({ ...this.retainedValue, lastKnownCapabilities }),
         ...(this.stateValue === 'active' && record.cell.configCatalog.kind === 'ready'

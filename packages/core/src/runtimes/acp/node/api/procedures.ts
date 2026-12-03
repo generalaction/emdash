@@ -3,6 +3,7 @@ import type {
   AcpCancelTurnError,
   AcpChangeQueuePromptOrderError,
   AcpDeleteQueuedPromptError,
+  AcpTakeReturnedPromptsError,
   AcpEditQueuedPromptError,
   AcpExportRawLogError,
   AcpExportTranscriptError,
@@ -63,6 +64,12 @@ export function createAcpProcedures(runtime: AcpRuntime) {
       id: string;
     }): Result<void, AcpDeleteQueuedPromptError> {
       return runtime.deleteQueuedPrompt(input.conversationId, input.id);
+    },
+    takeReturnedPrompts(input: {
+      conversationId: string;
+      ids: string[];
+    }): Result<void, AcpTakeReturnedPromptsError> {
+      return runtime.takeReturnedPrompts(input.conversationId, input.ids);
     },
     changeQueuePromptOrder(input: {
       conversationId: string;

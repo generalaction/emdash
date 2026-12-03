@@ -331,6 +331,10 @@ export function createConversationsWireController(
         run(input.conversationId, (client) =>
           client.acp.deleteQueuedPrompt(input, callOptions(meta))
         ),
+      takeReturnedPrompts: (input, meta) =>
+        run(input.conversationId, (client) =>
+          client.acp.takeReturnedPrompts(input, callOptions(meta))
+        ),
       changeQueuePromptOrder: (input, meta) =>
         run(input.conversationId, (client) =>
           client.acp.changeQueuePromptOrder(input, callOptions(meta))

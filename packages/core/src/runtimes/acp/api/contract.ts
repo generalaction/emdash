@@ -14,6 +14,7 @@ import {
   acpCancelTurnErrorSchema,
   acpChangeQueuePromptOrderErrorSchema,
   acpDeleteQueuedPromptErrorSchema,
+  acpTakeReturnedPromptsErrorSchema,
   acpEditQueuedPromptErrorSchema,
   acpExportRawLogErrorSchema,
   acpExportTranscriptErrorSchema,
@@ -31,6 +32,7 @@ import {
   cancelTurnCommandSchema,
   changeQueuePromptOrderCommandSchema,
   deleteQueuedPromptCommandSchema,
+  takeReturnedPromptsCommandSchema,
   editQueuedPromptCommandSchema,
   exportAcpTranscriptCommandSchema,
   exportRawAcpLogCommandSchema,
@@ -83,6 +85,11 @@ export const acpApiContract = defineContract({
   deleteQueuedPrompt: fallible({
     input: deleteQueuedPromptCommandSchema,
     error: acpDeleteQueuedPromptErrorSchema,
+  }),
+  /** The client holds these returned prompts (in its composer): forget them. */
+  takeReturnedPrompts: fallible({
+    input: takeReturnedPromptsCommandSchema,
+    error: acpTakeReturnedPromptsErrorSchema,
   }),
   changeQueuePromptOrder: fallible({
     input: changeQueuePromptOrderCommandSchema,
