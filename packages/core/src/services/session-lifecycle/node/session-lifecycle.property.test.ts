@@ -90,10 +90,14 @@ class Real {
   version = new Map<Key, number>();
   throwBeforeSweep = false;
   pendingWrites = 0;
+  /** Intent writes enqueued since the last drain, and the longest store delay a write can take. */
+  writesSinceDrain = 0;
+  readonly maxLatency: number;
   readonly lifecycle;
 
   constructor(latencies: number[]) {
     const memory = createMemorySessionIntentStore({ now: () => 0 });
+    this.maxLatency = Math.max(0, ...latencies);
     let i = 0;
     const delay = async () => {
       const n = latencies.length ? latencies[i++ % latencies.length] : 0;
@@ -149,14 +153,21 @@ class Real {
 }
 type MemoryStore = ReturnType<typeof createMemorySessionIntentStore>;
 
-/** Settles `p` or fails: a lifecycle operation must never hang. */
-async function settles<T>(p: Promise<T>, what: string): Promise<T> {
+/** Microtasks one queued intent write may take beyond its store delay (queue hand-off, awaits). */
+const WRITE_OVERHEAD_TICKS = 25;
+const BASE_TICKS = 500;
+
+/**
+ * Settles `p` within `limit` microtasks or fails: a lifecycle operation must never hang. The
+ * limit for a drain grows with the writes it has to wait for, which run one after another per key.
+ */
+async function settles<T>(p: Promise<T>, what: string, limit = BASE_TICKS): Promise<T> {
   let done = false;
   const out = p.then((v) => {
     done = true;
     return v;
   });
-  for (let i = 0; i < 500 && !done; i += 1) await Promise.resolve();
+  for (let i = 0; i < limit && !done; i += 1) await Promise.resolve();
   if (!done) throw new Error(`${what} never settled`);
   return out;
 }
@@ -177,7 +188,9 @@ function check(w: World, r: Real): void {
 const drainOp: Op = {
   label: 'drain',
   async run(w, r) {
-    await settles(r.lifecycle.drainIntents(), 'drainIntents');
+    const limit = BASE_TICKS + r.writesSinceDrain * (r.maxLatency + WRITE_OVERHEAD_TICKS);
+    await settles(r.lifecycle.drainIntents(), 'drainIntents', limit);
+    r.writesSinceDrain = 0;
     const trail = w.trail.join(' → ');
     expect(r.pendingWrites, `pending writes after drain: ${trail}`).toBe(0);
     const actual = new Map(r.store.snapshot().map((i) => [i.conversationId, i] as const));
@@ -270,6 +283,7 @@ const ops: Array<fc.Arbitrary<Op>> = [
       // The payload is read when the queued write runs, which is after this call: the last one.
       w.m.stored.set(k, { status: 'active', v });
       r.lifecycle.saveIntent(k);
+      r.writesSinceDrain += 1;
     },
   })),
   fc.constantFrom(...KEYS).map((k) => ({
@@ -278,6 +292,7 @@ const ops: Array<fc.Arbitrary<Op>> = [
       const s = w.m.stored.get(k);
       if (s) w.m.stored.set(k, { ...s, status: 'suspended' });
       r.lifecycle.end(k, 'ended');
+      r.writesSinceDrain += 1;
     },
   })),
   fc
@@ -295,6 +310,7 @@ const ops: Array<fc.Arbitrary<Op>> = [
         const after = r.steps.filter((s) => s === k).length;
         expect(after - before, `evict steps: ${w.trail.join(' → ')}`).toBe(runs ? 1 : 0);
         if (!runs) return;
+        if (intent !== 'keep') r.writesSinceDrain += 1;
         w.m.trackers.delete(k);
         w.m.tombstones.add(k);
         const s = w.m.stored.get(k) ?? null;

@@ -105,6 +105,18 @@ class Real {
           onAccepted: ({ queued }) => {
             if (this.accepted.has(id)) this.errors.push(new Error(`${id} accepted twice`));
             this.accepted.set(id, queued);
+            // The acknowledgment follows the session's decision: a queued prompt is already in
+            // the queue, a sent one has already started its turn.
+            const m = this.cell.machine.current();
+            const inQueue = m.queuedPrompts.some((p) => p.id === id);
+            const started = m.phase.kind === 'working' || m.phase.kind === 'cancelling';
+            if (queued ? !inQueue : inQueue || !started) {
+              this.errors.push(
+                new Error(
+                  `${id} acknowledged as ${queued ? 'queued' : 'sent'} before the session took it`
+                )
+              );
+            }
           },
           resolvedAttachments: [],
         }
