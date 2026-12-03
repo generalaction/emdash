@@ -856,11 +856,14 @@ export class TaskManagerStore {
     });
 
     try {
-      await tasksClient.deleteTasks({
+      const { worktreeErrors } = await tasksClient.deleteTasks({
         projectId: this.projectId,
         taskIds,
         options: opts,
       });
+      for (const description of worktreeErrors) {
+        toast.error('Worktree not removed', { description });
+      }
       removed.forEach((task) => task.dispose());
       for (const id of removed.keys()) {
         this.failedCreateParams.delete(id);

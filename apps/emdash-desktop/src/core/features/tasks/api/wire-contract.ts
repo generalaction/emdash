@@ -64,7 +64,8 @@ export const tasksWireContract = defineContract({
       taskIds: z.array(z.string()),
       options: z.custom<DeleteTaskOptions>().optional(),
     }),
-    output: z.void(),
+    // Tasks that were deleted while their worktree stayed on the host, one message each.
+    output: z.object({ worktreeErrors: z.array(z.string()) }),
     callTimeoutMs: 0,
   }),
   teardownTask: procedure({

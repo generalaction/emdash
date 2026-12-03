@@ -1,5 +1,6 @@
 import { err, ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
+import { toast } from '@emdash/ui/react/primitives';
 import { LiveJobFailedError } from '@emdash/wire/live';
 import { cell } from '@emdash/wire/state';
 import { expose } from '@emdash/wire/state';
@@ -221,7 +222,7 @@ describe('TaskManagerStore lifecycle', () => {
     hostState = { kind: 'ready', hostGeneration: 1 };
     wire = createTaskWire();
     mocks.deleteBySubject.mockResolvedValue(undefined);
-    mocks.deleteTasks.mockResolvedValue(undefined);
+    mocks.deleteTasks.mockResolvedValue({ worktreeErrors: [] });
     mocks.getTasks.mockResolvedValue([]);
     mocks.getProjectManagerStore.mockReturnValue({ projects: new Map() });
   });
@@ -329,6 +330,22 @@ describe('TaskManagerStore lifecycle', () => {
       options: undefined,
     });
     expect(manager.tasks.has('task-1')).toBe(false);
+    manager.dispose();
+  });
+
+  it('shows a worktree the host kept and does not restore the deleted task', async () => {
+    const manager = makeTaskManager();
+    mocks.deleteTasks.mockResolvedValueOnce({ worktreeErrors: ['worktree stayed'] });
+    runInAction(() => {
+      manager.tasks.set('task-1', createUnprovisionedTask(makeTask()));
+    });
+
+    await manager.deleteTasks(['task-1']);
+
+    expect(manager.tasks.has('task-1')).toBe(false);
+    expect(vi.mocked(toast.error)).toHaveBeenCalledWith('Worktree not removed', {
+      description: 'worktree stayed',
+    });
     manager.dispose();
   });
 

@@ -1,12 +1,40 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, readlink, rename, rm, stat, symlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import {
+  cp,
+  lstat,
+  mkdir,
+  open,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+} from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { RegistryGitContext } from './git-context';
 import { resolvePreservedEntries, type PreservedEntries } from './preserve-patterns';
 
-const execFileAsync = promisify(execFile);
+/** How long a cancelled `cp` gets to exit after SIGTERM before it is killed. */
+export const CP_KILL_GRACE_MS = 2_000;
+
+/**
+ * Every operation that writes under the worktree, as a seam: tests inject recording fakes.
+ * Each returns only once its write has finished (a `cp` child has exited).
+ */
+export type CopyWriteOps = {
+  mkdir(target: string): Promise<unknown>;
+  rm(target: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  symlink(target: string, at: string, kind: 'dir' | 'file' | 'junction'): Promise<void>;
+  /** The copy-on-write tier (`cp` child process). */
+  cloneTree(source: string, destination: string, signal?: AbortSignal): Promise<void>;
+  /** The plain in-process tier (`fs.cp`), stopping at the next entry once `signal` fires. */
+  copyTree(source: string, destination: string, signal?: AbortSignal): Promise<void>;
+};
 
 export type CopyArtifactsInput = {
   /** The owning runtime's git context — copy subprocesses take its budget slots. */
@@ -15,6 +43,11 @@ export type CopyArtifactsInput = {
   worktreePath: string;
   /** The deliberate selection: gitignored files that ride into the new worktree. */
   preservePatterns: readonly string[];
+  /** Aborted when the worktree is about to be removed: no write starts after it fires. */
+  signal?: AbortSignal;
+  /** Drives the grace period before a cancelled `cp` is killed. */
+  clock?: Clock;
+  ops?: CopyWriteOps;
 };
 
 export type CopyArtifactsOutcome =
@@ -67,6 +100,22 @@ export async function executeCopyArtifacts(
     return { status: 'failed', message: `Could not filter preserved matches: ${message(error)}` };
   }
 
+  // Every read and write below goes through these resolved roots (see `resolvedInside`).
+  let roots: CheckoutRoots;
+  try {
+    roots = {
+      source: await realpath(input.repositoryPath),
+      destination: await realpath(input.worktreePath),
+    };
+  } catch (error) {
+    return { status: 'failed', message: `Could not resolve the checkouts: ${message(error)}` };
+  }
+
+  const context: CopyContext = {
+    roots,
+    signal: input.signal,
+    ops: input.ops ?? nodeCopyWriteOps(input.clock ?? systemClock),
+  };
   let engine: 'cow' | 'copy' | 'none' = 'none';
   let entries = 0;
   const errors: Array<{ entry: string; message: string }> = [];
@@ -80,8 +129,13 @@ export async function executeCopyArtifacts(
     // budget governs artifact-copy processes too).
     const outcome = await input.git.schedule.run(
       { tier: 'background', repository: input.repositoryPath },
-      () => cloneEntry(input.repositoryPath, input.worktreePath, entry)
+      () => cloneEntry(context, entry)
     );
+    if (input.signal?.aborted) return { status: 'failed', message: 'Cancelled' };
+    if (outcome.status === 'outside-checkout') {
+      warnings.push(`Skipped preserved entry "${entry}": its path leaves the checkout`);
+      continue;
+    }
     if (outcome.status === 'failed-terminally') {
       errors.push({ entry, message: outcome.message });
       continue;
@@ -135,8 +189,12 @@ async function filterIgnored(
   return candidates.filter((candidate) => ignored.has(candidate));
 }
 
+type CheckoutRoots = { source: string; destination: string };
+
+type CopyContext = { roots: CheckoutRoots; signal?: AbortSignal; ops: CopyWriteOps };
+
 type CloneEntryOutcome =
-  | { status: 'cloned-cow' | 'cloned-copy' | 'existing' }
+  | { status: 'cloned-cow' | 'cloned-copy' | 'existing' | 'outside-checkout' }
   | { status: 'failed-terminally'; message: string };
 
 /**
@@ -144,19 +202,51 @@ type CloneEntryOutcome =
  * is trusted (a completed rename is atomic), stale staging is deleted, the best engine
  * is attempted first and a plain copy retried once on any failure.
  */
-async function cloneEntry(
-  repositoryPath: string,
-  worktreePath: string,
-  entry: string
-): Promise<CloneEntryOutcome> {
-  const source = path.join(repositoryPath, entry);
-  const destination = path.join(worktreePath, entry);
+async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEntryOutcome> {
+  const { roots, signal, ops } = context;
+  const parent = path.dirname(entry);
+  let source: string;
+  let destination: string;
+  let parentIdentity: { dev: number; ino: number };
+  try {
+    const sourceParent = await resolvedInside(roots.source, path.join(roots.source, parent));
+    source = path.join(sourceParent, path.basename(entry));
+    destination = path.join(
+      await ensureParent(roots.destination, parent, ops, signal),
+      path.basename(entry)
+    );
+    parentIdentity = await lstat(path.dirname(destination));
+  } catch (error) {
+    if (error instanceof OutsideCheckoutError) return { status: 'outside-checkout' };
+    return { status: 'failed-terminally', message: message(error) };
+  }
   const staging = destination + STAGING_SUFFIX;
+  // Before each write: the parent still resolves to the same directory inside the worktree.
+  const ready = async () => {
+    if (
+      (await ensureParent(roots.destination, parent, ops, signal)) !== path.dirname(destination)
+    ) {
+      throw new OutsideCheckoutError();
+    }
+  };
+
+  // Every removal of the staging entry: through the parent resolved above, pinned (see
+  // `pinnedDirectory`); a parent that is no longer that directory is left alone.
+  const removeStaging = async () => {
+    const pinned = await pinnedDirectory(path.dirname(destination), parentIdentity);
+    if (pinned === null) throw new OutsideCheckoutError();
+    try {
+      await ops.rm(path.join(pinned.path, path.basename(staging)));
+    } finally {
+      await pinned.close();
+    }
+  };
+  const discardStaging = () => removeStaging().catch(() => undefined);
 
   if (await exists(destination)) return { status: 'existing' };
   try {
-    await rm(staging, { recursive: true, force: true });
-    await mkdir(path.dirname(destination), { recursive: true });
+    await ready();
+    await removeStaging();
   } catch (error) {
     return { status: 'failed-terminally', message: message(error) };
   }
@@ -169,11 +259,13 @@ async function cloneEntry(
   }
   if (sourceStat.isSymbolicLink()) {
     try {
-      await cloneSymbolicLink(source, staging);
-      await rename(staging, destination);
+      await ready();
+      await cloneSymbolicLink(source, staging, ops);
+      await ready();
+      await ops.rename(staging, destination);
       return { status: 'cloned-copy' };
     } catch (error) {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      await discardStaging();
       if (await exists(destination)) return { status: 'existing' };
       return { status: 'failed-terminally', message: linkCopyErrorMessage(error) };
     }
@@ -181,25 +273,28 @@ async function cloneEntry(
 
   let tier: 'cow' | 'copy' = 'cow';
   try {
-    await cowClone(source, staging);
+    await ready();
+    await ops.cloneTree(source, staging, signal);
   } catch {
     // Attempt-and-fallback (EXDEV/ENOTSUP-class failures included): delete the partial
     // destination and retry once as a plain copy.
     tier = 'copy';
     try {
-      await rm(staging, { recursive: true, force: true });
-      // fs.cp is the portable plain tier (files and directories); symlinks copy as links.
-      await cp(source, staging, { recursive: true, verbatimSymlinks: true });
+      await ready();
+      await removeStaging();
+      await ready();
+      await ops.copyTree(source, staging, signal);
     } catch (error) {
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      await discardStaging();
       return { status: 'failed-terminally', message: message(error) };
     }
   }
 
   try {
-    await rename(staging, destination);
+    await ready();
+    await ops.rename(staging, destination);
   } catch (error) {
-    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    await discardStaging();
     // A concurrent replay may have landed the entry; that is success, not failure.
     return (await exists(destination))
       ? { status: 'existing' }
@@ -215,7 +310,11 @@ async function cloneEntry(
  * as junctions (which standard users may create); relative directory links remain
  * true symlinks so their target does not get rebound to the source checkout.
  */
-async function cloneSymbolicLink(source: string, destination: string): Promise<void> {
+async function cloneSymbolicLink(
+  source: string,
+  destination: string,
+  ops: CopyWriteOps
+): Promise<void> {
   const target = await readlink(source);
   const targetStat = await stat(source).catch(() => null);
   const targetKind = targetStat?.isDirectory() ? 'dir' : 'file';
@@ -223,7 +322,7 @@ async function cloneSymbolicLink(source: string, destination: string): Promise<v
     process.platform === 'win32' && targetKind === 'dir' && path.isAbsolute(target)
       ? 'junction'
       : targetKind;
-  await symlink(target, destination, linkKind);
+  await ops.symlink(target, destination, linkKind);
 }
 
 function linkCopyErrorMessage(error: unknown): string {
@@ -236,24 +335,153 @@ function linkCopyErrorMessage(error: unknown): string {
   return `Could not recreate symbolic link without dereferencing it: ${message(error)}`;
 }
 
+/** The real write operations: `cp` for the copy-on-write tier, `fs` for the rest. */
+export function nodeCopyWriteOps(clock: Clock): CopyWriteOps {
+  return {
+    mkdir: (target) => mkdir(target),
+    rm: (target) => rm(target, { recursive: true, force: true }),
+    rename,
+    symlink,
+    cloneTree: (source, destination, signal) => cowClone(source, destination, clock, signal),
+    // fs.cp is the portable plain tier (files and directories); symlinks copy as links.
+    // The filter runs before each entry, so a cancellation stops the copy there.
+    copyTree: (source, destination, signal) =>
+      cp(source, destination, {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: () => !signal?.aborted,
+      }),
+  };
+}
+
 /**
  * The best-tier clone: `cp -c` (per-file clonefile) on macOS, `cp -a --reflink=auto`
  * on Linux — the flag already degrades reflink→copy on ext4, so a failure here is a
  * real error. With `-R`, symlinks are not followed (`-P` is the BSD default; GNU `-a`
  * implies `-d`). No native code (spec: Node/libuv cannot issue clonefile on Darwin).
+ * Cancellation sends SIGTERM, then SIGKILL after `CP_KILL_GRACE_MS`; either way this
+ * settles only once the child has exited, so no write of it outlives the call.
  */
-async function cowClone(source: string, destination: string): Promise<void> {
-  if (process.platform === 'darwin') {
-    // Note: modern macOS `cp -c` silently falls back to a plain copy on non-APFS
-    // volumes, so the reported 'cow' tier is best-effort on macOS.
-    await execFileAsync('cp', ['-c', '-R', '-P', source, destination]);
-    return;
+async function cowClone(
+  source: string,
+  destination: string,
+  clock: Clock,
+  signal?: AbortSignal
+): Promise<void> {
+  // Note: modern macOS `cp -c` silently falls back to a plain copy on non-APFS
+  // volumes, so the reported 'cow' tier is best-effort on macOS.
+  const flags =
+    process.platform === 'darwin'
+      ? ['-c', '-R', '-P']
+      : process.platform === 'linux'
+        ? ['-a', '--reflink=auto']
+        : null;
+  if (flags === null) throw new Error(`No copy-on-write tier on ${process.platform}`);
+  signal?.throwIfAborted();
+  // Signalled by pid alone: `cp` copies in-process and starts no descendants (traced on Linux).
+  const child = spawn('cp', [...flags, '--', source, destination], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  // Settles only on `close`; an `error` fails the clone only when the process never started
+  // (a failed kill of a running child must not end the wait). Listened for from the start.
+  const closed = new Promise<[number | null, string | null]>((resolve, reject) => {
+    child.once('close', (code: number | null, killedBy: string | null) =>
+      resolve([code, killedBy])
+    );
+    child.on('error', (error) => {
+      if (child.pid === undefined) reject(error);
+    });
+  });
+  // Awaited below; marked handled now so nothing thrown before that can orphan a rejection.
+  closed.catch(() => undefined);
+  let stderr = '';
+  // Absent when the process could not be started (EMFILE and the like): `closed` rejects.
+  child.stderr?.on('data', (chunk: Buffer) => {
+    if (stderr.length < 4_096) stderr += chunk.toString('utf8');
+  });
+  let killTimer: { dispose(): void } | undefined;
+  const stop = () => {
+    child.kill('SIGTERM');
+    killTimer = clock.schedule(CP_KILL_GRACE_MS, () => child.kill('SIGKILL'));
+  };
+  signal?.addEventListener('abort', stop, { once: true });
+  try {
+    const [code, killedBy] = await closed;
+    signal?.throwIfAborted();
+    if (code !== 0) throw new Error(`cp exited with ${code ?? killedBy}: ${stderr.trim()}`);
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    killTimer?.dispose();
   }
-  if (process.platform === 'linux') {
-    await execFileAsync('cp', ['-a', '--reflink=auto', source, destination]);
-    return;
+}
+
+/**
+ * Runs immediately before each write and returns the real path of the entry's parent: makes
+ * `relative` exist below the (real) `root` one level at a time, resolving each level before
+ * the next is created, and never creates `root` itself (a worktree removed under a running
+ * copy stays removed). A level that resolves outside `root` (a symlink out, a loop, a
+ * dangling link) refuses the entry; a cancelled copy stops before the write starts.
+ */
+async function ensureParent(
+  root: string,
+  relative: string,
+  ops: CopyWriteOps,
+  signal?: AbortSignal
+): Promise<string> {
+  signal?.throwIfAborted();
+  if ((await realpath(root)) !== root) throw new OutsideCheckoutError();
+  let current = root;
+  for (const part of relative.split(/[\\/]/).filter((name) => name !== '' && name !== '.')) {
+    const next = path.join(current, part);
+    await ops.mkdir(next).catch((error: unknown) => {
+      if (errnoCode(error) !== 'EEXIST') throw error;
+    });
+    current = await resolvedInside(root, next);
   }
-  throw new Error(`No copy-on-write tier on ${process.platform}`);
+  signal?.throwIfAborted();
+  return current;
+}
+
+/**
+ * Opens `directory` without following a final link and returns a path that names that open
+ * directory, or null when it is not the directory `identity` was taken from. On Linux the path
+ * goes through `/proc/self/fd`, so later changes to the components of `directory` cannot
+ * redirect it; elsewhere it is `directory` itself, checked just before use.
+ */
+async function pinnedDirectory(
+  directory: string,
+  identity: { dev: number; ino: number }
+): Promise<{ path: string; close(): Promise<void> } | null> {
+  if (process.platform === 'win32') {
+    const now = await lstat(directory).catch(() => null);
+    return now?.dev === identity.dev && now.ino === identity.ino
+      ? { path: directory, close: async () => undefined }
+      : null;
+  }
+  const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  const handle = await open(directory, flags).catch(() => null);
+  if (handle === null) return null;
+  const opened = await handle.stat().catch(() => null);
+  if (opened?.dev !== identity.dev || opened.ino !== identity.ino) {
+    await handle.close();
+    return null;
+  }
+  const pinned = process.platform === 'linux' ? `/proc/self/fd/${handle.fd}` : directory;
+  return { path: pinned, close: () => handle.close() };
+}
+
+/** A path of the entry resolves outside the checkout it must stay in. */
+class OutsideCheckoutError extends Error {
+  constructor() {
+    super('The path leaves the checkout');
+  }
+}
+
+/** The real path of `target`; refused unless it resolves (no loop or dangling link) inside `root`. */
+async function resolvedInside(root: string, target: string): Promise<string> {
+  const real = await realpath(target).catch(() => null);
+  if (real === null || !isContainedBy(root, real)) throw new OutsideCheckoutError();
+  return real;
 }
 
 function isContainedBy(root: string, target: string): boolean {

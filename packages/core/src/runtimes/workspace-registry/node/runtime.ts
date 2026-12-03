@@ -968,6 +968,10 @@ export class WorkspaceRegistryRuntime {
       if ((await this.countSessions(record.path)) > 0) {
         return err({ type: 'workspace-active', workspaceId: input.workspaceId });
       }
+      // A copy that has not stopped may still be writing: refuse like a busy workspace.
+      if (!(await this.backgroundSteps.cancelCopy(record.id))) {
+        return err({ type: 'workspace-active', workspaceId: input.workspaceId });
+      }
       const preservePatterns = await this.preservePatternsFor(record.id);
       const release = this.muteScans(record.id);
       try {
@@ -1047,22 +1051,26 @@ export class WorkspaceRegistryRuntime {
   /** The shared deactivation step; callers must hold the per-workspace claim. */
   private async deactivateLocked(
     record: DurableWorkspaceRecord
-  ): Promise<WorkspaceDeactivationResult> {
+  ): Promise<WorkspaceDeactivationResult & { copyStopped: boolean }> {
     // Stop and await script-plane runs first. Killing their terminal sessions first
     // can make an intentional Stop look like a failed process exit.
     const teardown = getLifecycleStep(this.store.get(record.id)?.lifecycle ?? null, 'teardown');
     const settled = teardown?.status === 'succeeded' || teardown?.status === 'failed';
+    // The artifact copy stops before anything removes the worktree (it would otherwise
+    // keep writing into it); started first so scripts gated on the copy are not released.
+    const copyStopped = this.backgroundSteps.cancelCopy(record.id);
     const deactivation = await this.activationManager.deactivate(record.id, {
       workspacePath: record.path,
       runTeardown: !settled && (await isDirectory(record.path)),
     });
+    const stopped = await copyStopped;
     try {
       await this.killSessions(record.path);
     } catch (error) {
       // Best-effort by contract: teardown must still run.
       this.logger.warn?.(`session cleanup for '${record.path}' failed`, { error });
     }
-    return deactivation;
+    return { ...deactivation, copyStopped: stopped };
   }
 
   /**
@@ -1073,7 +1081,15 @@ export class WorkspaceRegistryRuntime {
   private async deactivateForRemoval(
     record: DurableWorkspaceRecord
   ): Promise<DeleteWorkspaceError | null> {
-    const { teardownFailure } = await this.deactivateLocked(record);
+    const { teardownFailure, copyStopped } = await this.deactivateLocked(record);
+    if (!copyStopped) {
+      // Nothing is removed while the copy may still write into the worktree.
+      return await this.recordRemovalFailure(record.id, {
+        stage: 'remove',
+        class: 'transient',
+        message: 'The workspace is busy: copying preserved files has not stopped yet. Try again.',
+      });
+    }
     if (!teardownFailure) return null;
     return await this.recordRemovalFailure(record.id, {
       stage: 'teardown',
@@ -1395,6 +1411,9 @@ export class WorkspaceRegistryRuntime {
     await this.refreshConfig(succeeded.id, succeeded.path);
     this.store.update(succeeded);
     this.publish(succeeded);
+    // Registered in the turn the record is published: a delete that finds the record also
+    // finds the copy to cancel (the call after the verb returns joins this run).
+    this.backgroundSteps.ensureRunning(succeeded.id);
     return ok(this.toWire(succeeded));
   }
 

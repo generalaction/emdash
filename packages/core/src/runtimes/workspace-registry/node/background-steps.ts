@@ -38,6 +38,7 @@ export type BackgroundStepExecutors = {
     repositoryPath: string;
     worktreePath: string;
     preservePatterns: readonly string[];
+    signal: AbortSignal;
   }): Promise<CopyArtifactsOutcome>;
   push(input: {
     repositoryPath: string;
@@ -75,6 +76,9 @@ export type BackgroundStepRunnerDeps = {
 /** Debounce window for the advisory fetch-refs step, per repository. */
 const FETCH_DEBOUNCE_MS = 5 * 60_000;
 
+/** How long a removal waits for a cancelled copy to stop before it refuses as busy. */
+export const COPY_STOP_TIMEOUT_MS = 30_000;
+
 /**
  * The background creation-step chain (spec: registry-runtime-carveout, PR 3): copy,
  * push, and fetch orchestration with durable per-step statuses, replayed idempotently
@@ -94,6 +98,8 @@ export class BackgroundStepRunner {
   private readonly clock: Clock;
   /** In-flight runs, coalesced per workspace id; internal by design. */
   private readonly runs = new Map<string, BackgroundRunHandle>();
+  /** Per in-flight run: aborting it cancels that run's copy step. */
+  private readonly copyAborts = new Map<string, AbortController>();
   /**
    * Debounce stamps for the advisory fetch-refs step, keyed by repository path and
    * stamped only on a succeeded outcome — a failed fetch never suppresses the next
@@ -107,7 +113,8 @@ export class BackgroundStepRunner {
     this.scans = deps.scans;
     this.git = deps.git;
     this.executors = deps.executors ?? {
-      copy: (input) => executeCopyArtifacts({ git: deps.git, ...input }),
+      copy: (input) =>
+        executeCopyArtifacts({ git: deps.git, clock: deps.clock ?? systemClock, ...input }),
       push: (input) => executePushBranch({ git: deps.git, ...input }),
       fetch: (input) => executeFetchRefs({ git: deps.git, ...input }),
     };
@@ -118,6 +125,22 @@ export class BackgroundStepRunner {
   /** Runs every incomplete background step for one record, coalesced per workspace. */
   ensureRunning(id: string): BackgroundRunHandle {
     const existing = this.runs.get(id);
+    if (existing && this.copyAborts.get(id)?.signal.aborted && this.copyIncomplete(id)) {
+      // The run's copy was cancelled while its push or fetch goes on: copy again now (after
+      // the cancelled copy has stopped), so the artifact gate waits for a fresh copy.
+      return this.register(id, 'replayed artifact copy', async (copySettled) => {
+        await existing.copySettled;
+        const record = this.records.get(id);
+        const parent = record?.parentId ? this.records.get(record.parentId) : undefined;
+        if (record && parent && this.copyIncomplete(id)) {
+          await this.git.schedule.withRepoHold(parent.path, () =>
+            this.executeCopyStep(id, parent.path, record.path).finally(copySettled)
+          );
+        }
+        copySettled();
+        await existing.settled;
+      });
+    }
     if (existing) return existing;
     return this.register(id, 'background creation steps', (copySettled) =>
       this.executeChain(id, copySettled)
@@ -139,15 +162,19 @@ export class BackgroundStepRunner {
     const copySettled = new Promise<void>((resolve) => {
       resolveCopy = resolve;
     });
-    const settled = work(resolveCopy)
+    const abort = new AbortController();
+    this.copyAborts.set(id, abort);
+    const handle: BackgroundRunHandle = { settled: Promise.resolve(), copySettled };
+    handle.settled = work(resolveCopy)
       .catch((error) => {
         this.logger.warn?.(`${what} for '${id}' failed unexpectedly`, { error });
       })
       .finally(() => {
         resolveCopy();
-        this.runs.delete(id);
+        // A replayed copy may have taken the slot: only the run's own entries go.
+        if (this.runs.get(id) === handle) this.runs.delete(id);
+        if (this.copyAborts.get(id) === abort) this.copyAborts.delete(id);
       });
-    const handle: BackgroundRunHandle = { settled, copySettled };
     this.runs.set(id, handle);
     return handle;
   }
@@ -158,11 +185,39 @@ export class BackgroundStepRunner {
    * consuming steps run against whatever exists. Incomplete durable state without an
    * in-flight run (post-restart) triggers a replay first.
    */
+  private copyIncomplete(id: string): boolean {
+    const lifecycle = this.records.get(id)?.lifecycle ?? null;
+    return isIncompleteStep(getLifecycleStep(lifecycle, 'copy-artifacts'));
+  }
+
   async awaitArtifactCopy(id: string): Promise<void> {
     const record = this.records.get(id);
     if (!record?.lifecycle) return;
     if (!isIncompleteStep(getLifecycleStep(record.lifecycle, 'copy-artifacts'))) return;
     await this.ensureRunning(id).copySettled;
+  }
+
+  /**
+   * Stops the in-flight artifact copy before its worktree is removed or cleaned: no copy
+   * write starts after this is called. Resolves `true` once the copy step has settled (every
+   * write it started has finished, a `cp` child has exited), or `false` when it has not
+   * within `COPY_STOP_TIMEOUT_MS`: the copy may still be writing, so callers must not
+   * remove anything. A cancelled copy returns to `pending`, so the next activation replays it.
+   */
+  async cancelCopy(id: string): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (!run) return true;
+    this.copyAborts.get(id)?.abort();
+    const timeout = new AbortController();
+    const stopped = await Promise.race([
+      run.copySettled.then(() => true),
+      this.clock.sleep(COPY_STOP_TIMEOUT_MS, { signal: timeout.signal }).then(
+        () => false,
+        () => false
+      ),
+    ]);
+    timeout.abort();
+    return stopped;
   }
 
   /**
@@ -253,7 +308,13 @@ export class BackgroundStepRunner {
     try {
       await this.steps.update(id, 'copy-artifacts', { status: 'running' });
       const startedAt = this.clock.now();
-      const outcome = await this.executors.copy({ repositoryPath, worktreePath, preservePatterns });
+      const signal = this.copyAborts.get(id)?.signal ?? AbortSignal.abort();
+      const outcome = await this.executors.copy({
+        repositoryPath,
+        worktreePath,
+        preservePatterns,
+        signal,
+      });
       this.logger.info?.(
         `copy-artifacts for '${id}': ${outcome.status} in ${this.clock.now() - startedAt}ms`,
         {
@@ -263,6 +324,10 @@ export class BackgroundStepRunner {
           ...(outcome.status === 'failed' ? { message: outcome.message } : {}),
         }
       );
+      if (signal.aborted) {
+        await this.steps.update(id, 'copy-artifacts', { status: 'pending' });
+        return;
+      }
       await this.steps.update(id, 'copy-artifacts', {
         ...toStepState(outcome),
         ...(outcome.status === 'succeeded' ? { params: { fileCount: outcome.entries } } : {}),

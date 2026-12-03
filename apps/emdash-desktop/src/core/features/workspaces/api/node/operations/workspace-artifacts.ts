@@ -22,7 +22,10 @@ export async function cleanWorkspaceArtifactsThroughRegistry(
 function cleanArtifactsErrorMessage(error: CleanArtifactsError): string {
   switch (error.type) {
     case 'workspace-active':
-      return 'Agents or terminals are running in this workspace. Stop them, then try again.';
+      return (
+        'Agents or terminals are running in this workspace, or preserved files are still being ' +
+        'copied into it. Stop them or wait, then try again.'
+      );
     case 'workspace-missing':
       return 'The workspace folder is missing.';
     case 'workspace-not-found':
