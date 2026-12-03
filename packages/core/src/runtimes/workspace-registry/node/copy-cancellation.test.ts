@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { closeSync, openSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { systemClock } from '@emdash/shared/scheduling';
@@ -184,7 +184,11 @@ describe('artifact copy cancelled at every write operation', () => {
     await fs.mkdir(dry);
     const { calls } = await runWithDeleteAt(dry, { op: 'never' });
     // Every kind of write the copy makes is exercised.
-    expect(new Set(calls)).toEqual(new Set(['mkdir', 'rm', 'rename', 'symlink', 'cloneTree']));
+    // Without a copy-on-write tier (Windows) every entry falls back to the in-process copy.
+    const cow = process.platform === 'linux' || process.platform === 'darwin';
+    expect(new Set(calls)).toEqual(
+      new Set(['mkdir', 'rm', 'rename', 'symlink', 'cloneTree', ...(cow ? [] : ['copyTree'])])
+    );
 
     const points: Point[] = calls.flatMap((_, op) => [
       { op, phase: 'before' as const },
@@ -327,4 +331,30 @@ describe('a cancelled cp child process', () => {
     expect(outcome).toMatchObject({ status: 'succeeded', engine: 'copy', entries: 1 });
     expect(await fs.readFile(path.join(worktreePath, 'dist', 'out.js'), 'utf8')).toBe('out\n');
   });
+
+  it.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
+    'rejects without an unhandled error when cp cannot start for lack of descriptors',
+    async () => {
+      const worktreePath = path.join(root, 'wt');
+      await fs.mkdir(worktreePath);
+      const descriptors: number[] = [];
+      let cloning: Promise<void>;
+      try {
+        // Take every free descriptor, so spawning cp fails with EMFILE.
+        for (;;) descriptors.push(openSync('/dev/null', 'r'));
+      } catch {
+        // EMFILE: none left.
+      } finally {
+        cloning = nodeCopyWriteOps(new ManualClock(0)).cloneTree(
+          path.join(repoPath, 'dist'),
+          path.join(worktreePath, 'dist.emdash-clone-tmp')
+        );
+        // The failure is reported on the next tick: free the descriptors after that.
+        await cloning.catch(() => undefined);
+        for (const fd of descriptors) closeSync(fd);
+      }
+      await expect(cloning).rejects.toMatchObject({ code: 'EMFILE' });
+    },
+    60_000
+  );
 });

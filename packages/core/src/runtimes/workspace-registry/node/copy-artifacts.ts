@@ -392,8 +392,11 @@ async function cowClone(
       if (child.pid === undefined) reject(error);
     });
   });
+  // Awaited below; marked handled now so nothing thrown before that can orphan a rejection.
+  closed.catch(() => undefined);
   let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => {
+  // Absent when the process could not be started (EMFILE and the like): `closed` rejects.
+  child.stderr?.on('data', (chunk: Buffer) => {
     if (stderr.length < 4_096) stderr += chunk.toString('utf8');
   });
   let killTimer: { dispose(): void } | undefined;
@@ -458,8 +461,8 @@ async function pinnedDirectory(
   const flags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
   const handle = await open(directory, flags).catch(() => null);
   if (handle === null) return null;
-  const opened = await handle.stat();
-  if (opened.dev !== identity.dev || opened.ino !== identity.ino) {
+  const opened = await handle.stat().catch(() => null);
+  if (opened?.dev !== identity.dev || opened.ino !== identity.ino) {
     await handle.close();
     return null;
   }
