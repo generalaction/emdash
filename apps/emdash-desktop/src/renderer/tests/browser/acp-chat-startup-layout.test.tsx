@@ -1000,3 +1000,79 @@ it.each([
     }
   }
 );
+
+// Guards 14708a6487 (#3142): while the chat recovers (its live session is not usable), files
+// dropped on the composer must not be uploaded into the dead session.
+it('ignores files dropped on the composer until the live session is usable again', async () => {
+  await page.viewport(1100, 800);
+  Object.assign(fixture, {
+    restored: false,
+    providerId: 'codex',
+    savedOptions: {},
+    settings: undefined,
+    agents: [],
+    pane: undefined,
+    draftComments: undefined,
+  });
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext({ mentionProvider: chatMentionProvider });
+  fixture.context = context;
+  const store = new AcpChatStore('startup-diagnostic', 'project-1', 'task-1');
+  fixture.store = store;
+  const usable = observable.box(false);
+  const upload = vi.spyOn(store, 'uploadAttachment').mockResolvedValue({
+    id: 'att-1',
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    targetPath: '/workspace/notes.txt',
+    pathStyle: 'posix',
+  });
+  runInAction(() => {
+    store.historyLoading = false;
+    store.session = {
+      get usable() {
+        return usable.get();
+      },
+      sessionState: {
+        current: () => ({ canSubmit: true, pendingPermissions: [], queuedPrompts: [] }),
+      },
+      config: { current: () => ({ availableCommands: [] }) },
+      usage: { current: () => null },
+      mcpServers: { current: () => [] },
+      sendPrompt: vi.fn(async () => ok({ queued: false })),
+      dispose: () => {},
+    } as unknown as AcpLiveSession;
+  });
+  const parent = document.createElement('div');
+  parent.style.cssText = 'width:1000px;height:700px;position:relative;font-family:system-ui';
+  parent.className = 'emlight';
+  document.body.append(parent);
+  const root = createRoot(parent);
+  const drop = () =>
+    act(async () => {
+      const target = parent.querySelector('.prompt-editor-content');
+      expect(target).not.toBeNull();
+      const data = new DataTransfer();
+      data.items.add(new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+      target!.dispatchEvent(
+        new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })
+      );
+    });
+  try {
+    await act(async () => root.render(<AcpChatPanel />));
+    await drop();
+    await act(async () => {
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    });
+    expect(upload).not.toHaveBeenCalled();
+
+    await act(async () => runInAction(() => usable.set(true)));
+    await drop();
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+  } finally {
+    await act(async () => root.unmount());
+    store.dispose();
+    context.dispose();
+    parent.remove();
+  }
+});
