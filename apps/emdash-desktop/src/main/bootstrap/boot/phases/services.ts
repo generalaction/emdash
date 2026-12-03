@@ -72,7 +72,10 @@ import {
   loadStoredIntegrationAccounts,
 } from '@core/features/projects/api/node/settings/effective-settings';
 import { ProjectSettingsService } from '@core/features/projects/api/node/settings/project-settings-service';
-import type { ProjectDeletionDependencies } from '@core/features/projects/node/operations/deleteProject';
+import {
+  resumeProjectDeletions,
+  type ProjectDeletionDependencies,
+} from '@core/features/projects/node/operations/deleteProject';
 import {
   getProjectById,
   getProjectByPath,
@@ -863,6 +866,14 @@ export async function bootServices(
     attach: async (host) => {
       if (!isLocalHostRef(host)) await automationsService.sweepDeletionTombstones();
     },
+    detach: () => {},
+  });
+  // A project deletion interrupted by a crash or a failure is finished when a host comes up
+  // (local at boot, a remote one when it connects). Not awaited: it must not hold up the
+  // per-host attachment chain.
+  hostAttachments.register({
+    label: 'project-deletion-resume',
+    attach: () => void resumeProjectDeletions(projectDeletion),
     detach: () => {},
   });
   // "Sync local settings" (spec: release-code-prep §6): mirror the local
