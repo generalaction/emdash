@@ -8,6 +8,7 @@ import { protocolMajor, PROTOCOL_VERSION } from '@emdash/core/workspace-server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceServerLayout } from '../layout';
 import {
+  CONTROL_READ_FRAME,
   buildWorkspaceServerChannelPointerCommand,
   buildWorkspaceServerInstallCommand,
   WorkspaceServerInstaller,
@@ -71,9 +72,7 @@ describe('workspace-server installer command', () => {
 
   it('executes a pinned hosted installer through the SSH proxy', async () => {
     const execScript = vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
-    const exec = vi
-      .fn()
-      .mockResolvedValue({ stdout: 'versions/0.1.0-dev.abc123\n', stderr: '', exitCode: 0 });
+    const exec = vi.fn().mockResolvedValue(framed('versions/0.1.0-dev.abc123\n'));
     const ensureProxy = vi.fn(async () => ({ exec, execScript }) as never);
     const installer = new WorkspaceServerInstaller({
       ssh: { ensureProxy },
@@ -94,7 +93,10 @@ describe('workspace-server installer command', () => {
     );
     expect(execScript.mock.calls[0]?.[0]).toContain('--version 0.1.0-dev.abc123');
     expect(exec).toHaveBeenCalledWith(
-      { command: 'readlink', args: ['--', layout.currentLink] },
+      {
+        command: 'sh',
+        args: ['-c', expect.stringContaining('readlink -- "$1"'), 'sh', layout.currentLink],
+      },
       expect.objectContaining({ timeoutMs: 10_000 })
     );
   });
@@ -104,11 +106,7 @@ describe('workspace-server installer command', () => {
       .fn()
       .mockResolvedValueOnce({ stdout: pointerBody('0.1.0'), stderr: '', exitCode: 0 })
       .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 });
-    const exec = vi.fn().mockResolvedValue({
-      stdout: 'versions/0.1.0\n',
-      stderr: '',
-      exitCode: 0,
-    });
+    const exec = vi.fn().mockResolvedValue(framed('versions/0.1.0\n'));
     const ensureProxy = vi.fn(async () => ({ exec, execScript }) as never);
     const installer = new WorkspaceServerInstaller({
       ssh: { ensureProxy },
@@ -188,11 +186,7 @@ describe('workspace-server installer command', () => {
 
   it('rejects an install that does not select the requested version', async () => {
     const execScript = vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
-    const exec = vi.fn().mockResolvedValue({
-      stdout: 'versions/1.2.2\n',
-      stderr: '',
-      exitCode: 0,
-    });
+    const exec = vi.fn().mockResolvedValue(framed('versions/1.2.2\n'));
     const installer = new WorkspaceServerInstaller({
       ssh: { ensureProxy: vi.fn(async () => ({ exec, execScript }) as never) },
       baseUrl: installBaseUrl,
@@ -231,11 +225,7 @@ describe('workspace-server installer command', () => {
   });
 
   it('rejects a current link that points outside the managed versions directory', async () => {
-    const exec = vi.fn(async () => ({
-      stdout: '/tmp/versions/1.2.3\n',
-      stderr: '',
-      exitCode: 0,
-    }));
+    const exec = vi.fn(async () => framed('/tmp/versions/1.2.3\n'));
     const installer = new WorkspaceServerInstaller({
       ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
     });
@@ -255,33 +245,33 @@ describe('workspace-server installer command', () => {
     }).installedManifest('ssh-1', workspaceServerLayout('/home/devuser'), '1.2.3');
 
   it.each([
-    ['a protocol version', reply(manifestBody('12.2.0')), { protocolMajor: 12 }],
+    ['a protocol version', framed(manifestBody('12.2.0')), { protocolMajor: 12 }],
     [
       'a missing file',
-      reply('emdash-manifest:missing\n', 3),
+      framed('', 'missing'),
       { damaged: expect.stringContaining('no manifest.json') },
     ],
     [
       'a non-regular file',
-      reply('emdash-manifest:not-regular\n', 4),
+      framed('', 'not-regular'),
       { damaged: expect.stringContaining('not a regular file') },
     ],
     [
       'an oversized file',
-      reply(`${manifestBody('13.0.0')}${' '.repeat(16 * 1_024)}`),
+      framed(`${manifestBody('13.0.0')}${' '.repeat(16 * 1_024)}`),
       { damaged: expect.stringContaining('larger than 16 KiB') },
     ],
     [
       'no protocol version',
-      reply('{"version":"1.2.3"}'),
+      framed('{"version":"1.2.3"}'),
       { damaged: expect.stringContaining('not a valid manifest') },
     ],
     [
       'an invalid protocol version',
-      reply(manifestBody('next')),
+      framed(manifestBody('next')),
       { damaged: expect.stringContaining('not a valid manifest') },
     ],
-    ['malformed JSON', reply('{'), { damaged: expect.stringContaining('not a valid manifest') }],
+    ['malformed JSON', framed('{'), { damaged: expect.stringContaining('not a valid manifest') }],
   ])('reads the manifest: %s', async (_name, result, expected) => {
     const exec = vi.fn(async () => result);
 
@@ -303,7 +293,9 @@ describe('workspace-server installer command', () => {
   it.each([
     ['a missing sh or head', () => reply('', 127, 'sh: head: not found')],
     ['an I/O error from head', () => reply('', 1, 'head: error reading: Input/output error')],
-    ['an exit 3 without the marker', () => reply('', 3)],
+    ['no frame at all', () => reply('emdash-manifest:missing\n', 3)],
+    ['a frame that never ends', () => reply(`${CONTROL_READ_FRAME} begin\n{"protocolVersion"`, 1)],
+    ['a status from head', () => framed('partial', '1')],
     [
       'a timeout',
       () => Promise.reject(Object.assign(new Error('timed out'), { name: 'SshExecTimeoutError' })),
@@ -320,6 +312,16 @@ describe('workspace-server installer command', () => {
     await expect(readWith(vi.fn(async () => outcome()))).rejects.toThrow();
   });
 
+  it.each([
+    ['sh', () => reply('', 127, 'bash: line 1: sh: command not found')],
+    ['head', () => framed('', '127')],
+  ])('names a missing %s', async (command, outcome) => {
+    await expect(readWith(vi.fn(async () => outcome()))).rejects.toMatchObject({
+      name: 'RemoteCommandMissingError',
+      command,
+    });
+  });
+
   it.each(['a b', "1.2.3'", '1.2.3\nx', '$(touch pwned)', '-1.2.3', '1.2.3/../../etc'])(
     'never builds a manifest path from an unvalidated version name %j',
     async (version) => {
@@ -334,11 +336,7 @@ describe('workspace-server installer command', () => {
       );
       expect(exec).not.toHaveBeenCalled();
       // The installed name comes from the remote's `current` link and is validated the same way.
-      const readlink = vi.fn(async () => ({
-        stdout: `versions/${version}\n`,
-        stderr: '',
-        exitCode: 0,
-      }));
+      const readlink = vi.fn(async () => framed(`versions/${version}\n`));
       const fromRemote = new WorkspaceServerInstaller({
         ssh: { ensureProxy: vi.fn(async () => ({ exec: readlink }) as never) },
       });
@@ -417,22 +415,36 @@ describe('workspace-server installer command', () => {
       expect(existsSync(path.join(root, 'pwned'))).toBe(false);
     });
 
-    it('fails the attempt when the remote has no head', async () => {
+    it.each(['sh', 'head'])('names %s when the remote PATH lacks it', async (missing) => {
       const layout = await layoutWith('json');
-      const noHead = {
+      // A PATH with nothing on it, or with only `sh`.
+      const bin = path.join(root, `bin-${missing}`);
+      await mkdir(bin, { recursive: true });
+      if (missing === 'head') await symlink('/bin/sh', path.join(bin, 'sh'));
+      const restricted = {
         exec: (command: { command: string; args: string[] }, options: { timeoutMs?: number }) =>
-          localProxy.exec(command, options, { PATH: '/nonexistent' }),
+          localProxy.exec(command, options, { PATH: bin }),
       };
       const installer = new WorkspaceServerInstaller({
-        ssh: { ensureProxy: vi.fn(async () => noHead as never) },
+        ssh: { ensureProxy: vi.fn(async () => restricted as never) },
       });
 
-      await expect(installer.installedManifest('ssh-1', layout, '1.2.3')).rejects.toThrow(
-        /Could not read the workspace-server manifest: .*not found/
-      );
+      await expect(installer.installedManifest('ssh-1', layout, '1.2.3')).rejects.toMatchObject({
+        name: 'RemoteCommandMissingError',
+        command: missing,
+      });
     });
   });
 });
+
+/** What a framed control-plane read prints. */
+function framed(output: string, status = '0') {
+  return {
+    stdout: `${CONTROL_READ_FRAME} begin\n${output}\n${CONTROL_READ_FRAME} end ${status}\n`,
+    stderr: '',
+    exitCode: 0,
+  };
+}
 
 function manifestBody(protocolVersion: string): string {
   return `${JSON.stringify({ name: '@emdash/workspace-server', version: '1.2.3', protocolVersion })}\n`;

@@ -7,6 +7,7 @@ import type { SshConnectionManager } from '@core/primitives/ssh/api/node/ssh-con
 import { createHostService, type HostServiceEntry } from './host-service';
 import { HostStateModel } from './state-model';
 import { createFaultPeer } from './testing/connection-supervisor-fixture';
+import { CONTROL_READ_FRAME } from './workspace-server/provision/installer';
 
 const remote = { running: true, starts: 0, installs: 0 };
 let peer: ReturnType<typeof createFaultPeer>;
@@ -20,13 +21,15 @@ vi.mock('./workspace-server/connect/ssh-streamlocal-transport', () => ({
 }));
 
 const ok = (stdout: string) => ({ stdout, stderr: '', exitCode: 0 });
+const framed = (output: string) =>
+  ok(`${CONTROL_READ_FRAME} begin\n${output}\n${CONTROL_READ_FRAME} end 0\n`);
 
 /** The remote side of the control plane: probe, layout, manifest, launcher and installer. */
 const proxy = {
   isConnected: true,
   exec: vi.fn(async (command: { command: string; args: string[] }) => {
     if (command.command === 'uname') return ok('Linux\n');
-    if (command.command === 'readlink') return ok('versions/1.2.3\n');
+    if (command.args[1]?.includes('readlink')) return framed('versions/1.2.3\n');
     if (command.command.endsWith('bin/emdash-workspace-server')) {
       if (command.args[0] === 'start') {
         remote.starts += 1;
@@ -35,7 +38,7 @@ const proxy = {
       return ok('');
     }
     // The manifest read.
-    return ok(JSON.stringify({ version: '1.2.3', protocolVersion: PROTOCOL_VERSION }));
+    return framed(JSON.stringify({ version: '1.2.3', protocolVersion: PROTOCOL_VERSION }));
   }),
   execScript: vi.fn(async (script: string) => {
     if (script.includes('"$HOME"')) return ok('/home/dev\n');

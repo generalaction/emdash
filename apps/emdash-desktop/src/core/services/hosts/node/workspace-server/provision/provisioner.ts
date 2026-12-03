@@ -21,7 +21,11 @@ import { workspaceServerLayout, type WorkspaceServerLayout } from '../layout';
 import { sshWorkspaceServerTarget } from '../targets';
 import type { RemoteWorkspaceServerDaemon } from './daemon-control';
 import { WINDOWS_SSH_UNSUPPORTED_MESSAGE, type RemoteHostProbe } from './host-probe';
-import { WorkspaceServerInstallError, type WorkspaceServerInstaller } from './installer';
+import {
+  RemoteCommandMissingError,
+  WorkspaceServerInstallError,
+  type WorkspaceServerInstaller,
+} from './installer';
 
 export type WorkspaceServerProvisionErrorCode =
   | 'connection-failed'
@@ -233,7 +237,14 @@ export class WorkspaceServerProvisioner {
       // A damaged installation is repaired only with a version no older than the one it has.
       let version: string | undefined;
       if (damaged && installed !== undefined) {
-        version = await this.deps.installer.availableVersion(connectionId, signal);
+        version = await this.deps.installer
+          .availableVersion(connectionId, signal)
+          .catch((error) => {
+            // As in install(): a pointer that cannot be fetched or read ends the attempt, not a loop.
+            throw error instanceof WorkspaceServerInstallError
+              ? provisionError(error.code, error.message, error)
+              : error;
+          });
         throwIfAborted(signal);
         if (isNewerRelease(installed, version)) {
           throw new WorkspaceServerProvisionError(
@@ -259,7 +270,13 @@ export class WorkspaceServerProvisioner {
       const failure =
         error instanceof WorkspaceServerProvisionError
           ? error
-          : provisionError('connection-failed', 'Workspace-server provisioning failed', error);
+          : error instanceof RemoteCommandMissingError
+            ? new WorkspaceServerProvisionError(
+                'daemon-start-failed',
+                `${error.message}. Emdash needs it to check the workspace server installation; install it, then Retry.`,
+                { cause: error, manualRecovery: true }
+              )
+            : provisionError('connection-failed', 'Workspace-server provisioning failed', error);
       this.deps.model.set(connectionId, {
         status: 'failed',
         error: { code: failure.code, message: failure.message },

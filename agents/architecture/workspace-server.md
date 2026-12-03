@@ -66,7 +66,10 @@ file, over 16 KiB or not a manifest. It is repaired by installing, unless the in
 newer than the one this desktop installs: then nothing is replaced and the Host pauses with the
 damaged message. A read that could not run (a 5 s timeout, a lost connection, a missing `sh` or
 `head`, any other exit) fails only that attempt, which is retried; nothing is installed or started.
-A daemon that does not answer the dial in time is running: it is never
+Both control-plane reads of the installation (`current` and the manifest) print their result inside
+a fixed begin/end frame and only the frame is parsed, so output a login shell prints around a command
+cannot change it; output without a complete frame is a failed read. A missing `sh`, `head` or
+`readlink` pauses the Host with a message naming it. A daemon that does not answer the dial in time is running: it is never
 started, restarted or replaced. Every automatic start counts, including one that installs or repairs
 first: after 3 within 10 minutes the Host pauses for manual recovery with a message saying why. An
 explicit Connect or Retry gets an attempt of its own, even if it lands while an attempt is awaiting

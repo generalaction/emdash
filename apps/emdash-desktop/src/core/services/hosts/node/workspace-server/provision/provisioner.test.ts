@@ -8,7 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { translateHostPreparationError } from '../../runtime-resolution';
 import { HostStateModel } from '../../state-model';
 import { WorkspaceServerProtocolError } from '../connect/protocol';
-import { WorkspaceServerInstallError, WorkspaceServerInstaller } from './installer';
+import {
+  CONTROL_READ_FRAME,
+  WorkspaceServerInstallError,
+  WorkspaceServerInstaller,
+} from './installer';
 import {
   AUTOMATIC_START_LIMIT,
   AUTOMATIC_START_WINDOW_MS,
@@ -574,7 +578,10 @@ function handshake(appVersion = '1.2.3'): WireInitializeResult {
 describe('WorkspaceServerProvisioner with a stopped server: manifest read × installed version', () => {
   const major = Number(PROTOCOL_VERSION.split('.')[0]);
   const ok = (stdout: string, exitCode = 0, stderr = '') => ({ stdout, stderr, exitCode });
-  const manifestOf = (protocolVersion: string) => ok(JSON.stringify({ protocolVersion }));
+  // What a framed control-plane read prints, after a login-shell banner.
+  const framed = (output: string, status = '0') =>
+    ok(`banner\n${CONTROL_READ_FRAME} begin\n${output}\n${CONTROL_READ_FRAME} end ${status}\n`);
+  const manifestOf = (protocolVersion: string) => framed(JSON.stringify({ protocolVersion }));
   const failure = (name: string, message: string) => () =>
     Promise.reject(Object.assign(new Error(message), { name }));
   const reads = {
@@ -583,21 +590,29 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     'ok, newer major': () => manifestOf(`${major + 1}.0.0`),
     timeout: failure('SshExecTimeoutError', 'SSH command timed out after 5000ms'),
     'connection lost': failure('Error', 'Not connected'),
-    'exit 127': () => ok('', 127, 'sh: 1: head: not found'),
-    'file missing': () => ok('emdash-manifest:missing\n', 3),
-    'not a regular file': () => ok('emdash-manifest:not-regular\n', 4),
-    oversized: () => ok(`{"protocolVersion":"${major}.0.0"}${' '.repeat(16 * 1_024)}`),
-    unparsable: () => ok('{'),
+    'no complete frame': () => ok(`banner\n${CONTROL_READ_FRAME} begin\n{"protocol`, 1),
+    'exit 127': () => framed('', '127'),
+    'file missing': () => framed('', 'missing'),
+    'not a regular file': () => framed('', 'not-regular'),
+    oversized: () => framed(`{"protocolVersion":"${major}.0.0"}${' '.repeat(16 * 1_024)}`),
+    unparsable: () => framed('{'),
   } as const;
   type Read = keyof typeof reads;
-  type Expected = 'start' | 'install and start' | 'retry' | 'update Emdash' | 'damaged, kept';
-  const transient: Read[] = ['timeout', 'connection lost', 'exit 127'];
+  type Expected =
+    | 'start'
+    | 'install and start'
+    | 'retry'
+    | 'update Emdash'
+    | 'damaged, kept'
+    | 'missing head';
+  const transient: Read[] = ['timeout', 'connection lost', 'no complete frame'];
   const damaged: Read[] = ['file missing', 'not a regular file', 'oversized', 'unparsable'];
   const versions = { older: '1.0.0', same: '1.2.3', newer: '9.9.9' } as const;
   const expected = (read: Read, installed: keyof typeof versions): Expected => {
     if (read === 'ok, same major') return 'start';
     if (read === 'ok, older major') return 'install and start';
     if (read === 'ok, newer major') return 'update Emdash';
+    if (read === 'exit 127') return 'missing head';
     if (transient.includes(read)) return 'retry';
     if (damaged.includes(read))
       return installed === 'newer' ? 'damaged, kept' : 'install and start';
@@ -616,9 +631,9 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     const proxy = {
       exec: vi.fn(async (command: { command: string; args: string[] }) => {
         // After an install, `current` points at the installed version.
-        if (command.command === 'readlink')
-          return ok(`versions/${remote.installs.length > 0 ? '1.2.3' : versions[installed]}\n`);
-        if (command.command === 'sh') return await reads[read]();
+        if (command.args[1]?.includes('readlink'))
+          return framed(`versions/${remote.installs.length > 0 ? '1.2.3' : versions[installed]}\n`);
+        if (command.args[1]?.includes('head')) return await reads[read]();
         if (command.args[0] === 'start') {
           remote.starts += 1;
           return ok('');
@@ -680,6 +695,15 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
         expect(remote.installs).toEqual([]);
         expect(remote.starts).toBe(0);
         break;
+      case 'missing head':
+        expect(result).toMatchObject({
+          code: 'daemon-start-failed',
+          manualRecovery: true,
+          message: expect.stringContaining('no `head` command'),
+        });
+        expect(remote.installs).toEqual([]);
+        expect(remote.starts).toBe(0);
+        break;
       case 'damaged, kept':
         expect(result).toMatchObject({
           code: 'daemon-start-failed',
@@ -694,13 +718,31 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     await scope.dispose();
   });
 
+  it('a damaged newer installation whose channel pointer cannot be read is kept, not retried forever', async () => {
+    const fixture = createProvisionerFixture({
+      installedVersion: '9.9.9',
+      protocolVersion: undefined,
+    });
+    fixture.installer.availableVersion.mockRejectedValueOnce(
+      new WorkspaceServerInstallError('artifact-download-failed', 'The channel pointer is invalid')
+    );
+    fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+
+    await expect(fixture.provisioner.ensure()).rejects.toMatchObject({
+      code: 'artifact-download-failed',
+    });
+    expect(fixture.installer.install).not.toHaveBeenCalled();
+    expect(fixture.daemon.start).not.toHaveBeenCalled();
+    await fixture.dispose();
+  });
+
   it('the review repro: a manifest read that times out never downgrades a newer major', async () => {
     const scope = createScope({ label: 'provisioner-review-repro' });
     const model = new HostStateModel();
     const install = vi.fn();
     const proxy = {
-      exec: vi.fn(async (command: { command: string }) => {
-        if (command.command === 'readlink') return ok('versions/9.9.9\n');
+      exec: vi.fn(async (command: { command: string; args: string[] }) => {
+        if (command.args[1]?.includes('readlink')) return framed('versions/9.9.9\n');
         throw Object.assign(new Error('SSH command timed out after 5000ms'), {
           name: 'SshExecTimeoutError',
         });

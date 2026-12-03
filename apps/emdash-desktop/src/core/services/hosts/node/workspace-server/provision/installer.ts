@@ -14,12 +14,55 @@ export const DEFAULT_WORKSPACE_SERVER_INSTALL_BASE_URL =
   'https://releases.emdash.sh/workspace-server';
 
 const MANIFEST_MAX_BYTES = 16 * 1_024;
-// Exit 3 and 4 with a marker are the only answers that mean the file itself is missing or wrong.
+/**
+ * A login shell may print before and after any command (a banner, an `echo` in a startup file), so
+ * a read's own output is framed and only the frame is parsed. A fixed token suffices: startup output
+ * does not contain it by accident, and a startup file written to forge it already controls the
+ * account and could change the installation itself.
+ */
+export const CONTROL_READ_FRAME = 'emdash-control-read-3582';
+// Each script sets `s` to its outcome: a status number, or a word only the script can print.
 const MANIFEST_READ_SCRIPT = [
-  'if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo emdash-manifest:missing; exit 3; fi',
-  'if [ ! -f "$1" ]; then echo emdash-manifest:not-regular; exit 4; fi',
-  `exec head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"`,
+  'if [ ! -e "$1" ] && [ ! -L "$1" ]; then s=missing',
+  'elif [ ! -f "$1" ]; then s=not-regular',
+  `else head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"; s=$?; fi`,
 ].join('\n');
+
+/** A command the control plane needs is not on the remote's non-interactive PATH. */
+export class RemoteCommandMissingError extends Error {
+  readonly name = 'RemoteCommandMissingError';
+
+  constructor(readonly command: string) {
+    super(`The machine has no \`${command}\` command on the PATH of an SSH command session`);
+  }
+}
+
+/** Runs `script` with `$1` set to `arg`; returns only what it printed inside the frame. */
+async function readFramed(
+  proxy: SshClientProxy,
+  script: string,
+  arg: string,
+  command: string,
+  options: { signal?: AbortSignal; timeoutMs: number }
+): Promise<{ output: string; status: string }> {
+  const frame = `printf '%s begin\\n' ${CONTROL_READ_FRAME}\n${script}\nprintf '\\n%s end %s\\n' ${CONTROL_READ_FRAME} "$s"`;
+  const result = await proxy.exec(
+    { command: 'sh', args: ['-c', frame, 'sh', arg] },
+    { ...options, maxStdoutBytes: 4 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }
+  );
+  const begin = result.stdout.indexOf(`${CONTROL_READ_FRAME} begin\n`);
+  const end = result.stdout.lastIndexOf(`\n${CONTROL_READ_FRAME} end `);
+  const status =
+    begin >= 0 && end > begin
+      ? result.stdout.slice(end + CONTROL_READ_FRAME.length + 6).split('\n')[0]
+      : undefined;
+  if (status === '127' || (status === undefined && begin < 0 && result.exitCode === 127))
+    throw new RemoteCommandMissingError(status === '127' ? command : 'sh');
+  // No complete frame: the read did not run to the end, so it says nothing about the files.
+  if (status === undefined)
+    throw new Error(`Could not read ${arg}: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
+  return { output: result.stdout.slice(begin + CONTROL_READ_FRAME.length + 7, end), status };
+}
 
 export type WorkspaceServerInstallErrorCode =
   | 'unsupported-platform'
@@ -72,10 +115,11 @@ export class WorkspaceServerInstaller {
   }
 
   /**
-   * Reads an installed artifact's manifest. Only a read that ran and found the file missing, not a
-   * regular file, over the size bound, or not a manifest reports damage. Anything else (a timeout,
-   * a lost connection, a missing `sh` or `head`, any other exit) throws: this attempt failed, and
-   * nothing about the installation is known. The path reaches a constant script as `$1`.
+   * Reads an installed artifact's manifest. Only a framed read that ran and found the file missing,
+   * not a regular file, over the size bound, or not a manifest reports damage. Anything else (a
+   * timeout, a lost connection, no complete frame, any other status) throws: this attempt failed,
+   * and nothing about the installation is known. A missing `sh` or `head` throws
+   * `RemoteCommandMissingError`. The path reaches a constant script as `$1`.
    */
   async installedManifest(
     connectionId: string,
@@ -85,24 +129,18 @@ export class WorkspaceServerInstaller {
   ): Promise<{ protocolMajor: number } | { damaged: string }> {
     const manifest = path.posix.join(layout.versionDirectory(version), 'manifest.json');
     const proxy = await this.ssh.ensureProxy(connectionId);
-    const result = await proxy.exec(
-      { command: 'sh', args: ['-c', MANIFEST_READ_SCRIPT, 'sh', manifest] },
-      { signal, timeoutMs: 5_000, maxStdoutBytes: 2 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }
-    );
-    const marker = result.stdout.trim();
-    if (result.exitCode === 3 && marker === 'emdash-manifest:missing')
-      return { damaged: `version ${version} has no manifest.json` };
-    if (result.exitCode === 4 && marker === 'emdash-manifest:not-regular')
+    const { output, status } = await readFramed(proxy, MANIFEST_READ_SCRIPT, manifest, 'head', {
+      signal,
+      timeoutMs: 5_000,
+    });
+    if (status === 'missing') return { damaged: `version ${version} has no manifest.json` };
+    if (status === 'not-regular')
       return { damaged: `the manifest.json of version ${version} is not a regular file` };
-    if (result.exitCode !== 0) {
-      throw new Error(
-        `Could not read the workspace-server manifest: ${result.stderr.trim() || `exit ${result.exitCode}`}`
-      );
-    }
-    if (Buffer.byteLength(result.stdout) > MANIFEST_MAX_BYTES)
+    if (status !== '0') throw new Error(`Could not read ${manifest}: head exited ${status}`);
+    if (Buffer.byteLength(output) > MANIFEST_MAX_BYTES)
       return { damaged: `the manifest.json of version ${version} is larger than 16 KiB` };
     try {
-      const declared: unknown = JSON.parse(result.stdout)?.protocolVersion;
+      const declared: unknown = JSON.parse(output)?.protocolVersion;
       if (typeof declared === 'string') return { protocolMajor: protocolMajor(declared) };
     } catch {
       // Not a manifest: reported below.
@@ -154,25 +192,23 @@ export class WorkspaceServerInstaller {
     layout: WorkspaceServerLayout,
     signal?: AbortSignal
   ): Promise<string | undefined> {
-    const result = await proxy.exec(
-      { command: 'readlink', args: ['--', layout.currentLink] },
-      {
-        signal,
-        timeoutMs: 10_000,
-        maxStdoutBytes: 4_096,
-        maxStderrBytes: 4_096,
-      }
+    const { output, status } = await readFramed(
+      proxy,
+      'readlink -- "$1"; s=$?',
+      layout.currentLink,
+      'readlink',
+      { signal, timeoutMs: 10_000 }
     );
-    if (result.exitCode !== 0) return undefined;
+    if (status !== '0') return undefined;
 
-    const linkTarget = result.stdout.trim();
+    const linkTarget = output.trim();
     const version = path.posix.basename(linkTarget);
     try {
       validateWorkspaceServerVersion(version);
     } catch (error) {
       throw new WorkspaceServerInstallError(
         'install-failed',
-        `The managed workspace-server current link is invalid: ${result.stdout.trim()}`,
+        `The managed workspace-server current link is invalid: ${linkTarget}`,
         { cause: error }
       );
     }
