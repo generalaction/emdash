@@ -19,8 +19,11 @@ import type { IAcpBehavior } from '#services/agent-plugins/api/plugins';
 import type { ConversationHandle } from './conversation-handle';
 import type { ConnectionLeaseState, SessionRecord } from './conversation-types';
 import { registrationsToAcpMcpServers, summarizeAcpMcpServers } from './mcp-servers';
-import { routeOwnerId, type SessionRouter } from './session-router';
+import { routeOwnerId, type PendingNewSession, type SessionRouter } from './session-router';
 import type { AcpRuntimeDeps, AcpStartInput } from './types';
+
+const SUBAGENT_SESSION_GIVEN =
+  'The agent gave this conversation the session of one of its subagents.';
 
 export type MaterializationStartError = AcpStartError | ConversationNotFoundError;
 
@@ -40,6 +43,7 @@ export interface SessionMaterializerCallbacks {
   /** False when the id is already a subagent's session; the router keeps it with that. */
   registerRoute(processOwner: string, acpSessionId: string, conversationId: string): boolean;
   beginLoad(processOwner: string, acpSessionId: string, conversationId: string): () => void;
+  beginNew(processOwner: string): PendingNewSession;
   childTranscriptRoute?: SessionRouter['childTranscriptRoute'];
 }
 
@@ -180,34 +184,52 @@ export class SessionMaterializer {
       }
 
       if (!record) {
-        let response;
+        // Under the same handshake as loads, so no load is in flight while the agent sends
+        // the new session's first updates; the router holds those until the id is claimed.
+        let releaseHandshake: () => void;
         try {
-          response = await abortable(
-            connection.agent.newSession(this.buildNewSessionRequest(input.cwd, mcpServers)),
-            signal
-          );
-        } catch (error) {
+          releaseHandshake = await this.acquireHandshake(processOwner, signal);
+        } catch {
+          return acpErr.conversationNotFound(entry.conversationId);
+        }
+        const pending = this.callbacks.beginNew(processOwner);
+        try {
+          let response;
+          try {
+            response = await abortable(
+              connection.agent.newSession(this.buildNewSessionRequest(input.cwd, mcpServers)),
+              signal
+            );
+          } catch (error) {
+            if (!this.callbacks.isCurrent(entry, epoch)) {
+              return acpErr.conversationNotFound(entry.conversationId);
+            }
+            if (isAuthRequiredError(error)) throw error;
+            return acpErr.newSessionFailed(toSerializedError(error));
+          }
           if (!this.callbacks.isCurrent(entry, epoch)) {
             return acpErr.conversationNotFound(entry.conversationId);
           }
-          if (isAuthRequiredError(error)) throw error;
-          return acpErr.newSessionFailed(toSerializedError(error));
+          record = this.createRecord(
+            entry,
+            input,
+            connection,
+            connectionLeaseState,
+            response.sessionId,
+            epoch,
+            scope
+          );
+          record.cell.applySessionMeta({
+            configOptions: response.configOptions,
+          });
+          if (!pending.claim(response.sessionId, input.conversationId)) {
+            await this.callbacks.discardRecord(record);
+            return acpErr.invalidState(SUBAGENT_SESSION_GIVEN);
+          }
+        } finally {
+          pending.end();
+          releaseHandshake();
         }
-        if (!this.callbacks.isCurrent(entry, epoch)) {
-          return acpErr.conversationNotFound(entry.conversationId);
-        }
-        record = this.createRecord(
-          entry,
-          input,
-          connection,
-          connectionLeaseState,
-          response.sessionId,
-          epoch,
-          scope
-        );
-        record.cell.applySessionMeta({
-          configOptions: response.configOptions,
-        });
         await this.applyDesiredConfiguration(record, entry, {
           defaults: binding.behavior.newSessionDefaults,
           fresh: true,
@@ -224,9 +246,7 @@ export class SessionMaterializer {
       );
       if (!routed) {
         await this.callbacks.discardRecord(record);
-        return acpErr.invalidState(
-          'The agent gave this conversation the session of one of its subagents.'
-        );
+        return acpErr.invalidState(SUBAGENT_SESSION_GIVEN);
       }
       record.mcpServers = mcpServerSummary;
       record.resumeOutcome = resumeOutcome;

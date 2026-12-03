@@ -114,6 +114,22 @@ type Resolved =
   | { kind: 'child'; childSessionId: string; route: ChildSessionRoute }
   | { kind: 'root'; conversationId: string };
 
+type HeldUpdate = [AcpConnectionContext, SessionNotification, NormalizedEvent];
+
+/** A `session/new` in flight on a process owner; see `SessionRouter.beginNew`. */
+export interface PendingNewSession {
+  /**
+   * The response named `acpSessionId`: routes it to `conversationId`, then delivers the held
+   * updates on that id in order and drops the rest. False when the id is a subagent's.
+   */
+  claim(acpSessionId: string, conversationId: string): boolean;
+  /** Drops the held updates if `claim` was not called. Idempotent. */
+  end(): void;
+}
+
+/** Updates held per `session/new`; beyond this the newest are dropped. */
+const HELD_UPDATE_LIMIT = 256;
+
 export class SessionRouter implements InboundRouter {
   private readonly routes = new Map<string, Map<string, string>>();
   private readonly childRoutes = new Map<string, Map<string, ChildSessionRoute>>();
@@ -131,6 +147,7 @@ export class SessionRouter implements InboundRouter {
   >();
   private nextClaimToken = 1;
   private readonly loadingConversationByOwner = new Map<string, string>();
+  private readonly pendingNewByOwner = new Map<string, HeldUpdate[]>();
 
   constructor(
     private readonly target: SessionRouteTarget,
@@ -143,8 +160,16 @@ export class SessionRouter implements InboundRouter {
     event: NormalizedEvent
   ): void {
     const processOwner = routeOwnerId(connection.key, connection.generation);
-    const resolved = this.resolve(processOwner, params.sessionId, { adoptWhileLoading: true });
+    const resolved = this.resolve(processOwner, params.sessionId);
     if (!resolved) {
+      // An agent may send on a new session before its `session/new` response is processed.
+      const held = this.retiredChildren.has(params.sessionId)
+        ? undefined
+        : this.pendingNewByOwner.get(processOwner);
+      if (held && held.length < HELD_UPDATE_LIMIT) {
+        held.push([connection, params, event]);
+        return;
+      }
       this.logger.warn('SessionManager: sessionUpdate for unknown sessionId', {
         processOwner,
         sessionId: params.sessionId,
@@ -166,7 +191,7 @@ export class SessionRouter implements InboundRouter {
     params: RequestPermissionRequest
   ): Promise<RequestPermissionResponse> {
     const processOwner = routeOwnerId(connection.key, connection.generation);
-    const resolved = this.resolve(processOwner, params.sessionId, { adoptWhileLoading: false });
+    const resolved = this.resolve(processOwner, params.sessionId);
     if (!resolved) return Promise.resolve(CANCELLED_PERMISSION);
     if (resolved.kind === 'child') {
       // A subagent's request goes to the parent conversation's permission UI and is answered
@@ -189,7 +214,7 @@ export class SessionRouter implements InboundRouter {
     params: CreateTerminalRequest
   ): Promise<CreateTerminalResponse> {
     const processOwner = routeOwnerId(connection.key, connection.generation);
-    const resolved = this.resolve(processOwner, params.sessionId, { adoptWhileLoading: false });
+    const resolved = this.resolve(processOwner, params.sessionId);
     if (!resolved) {
       throw new Error(`SessionManager: no conversation for ACP sessionId ${params.sessionId}`);
     }
@@ -266,6 +291,45 @@ export class SessionRouter implements InboundRouter {
   }
 
   /**
+   * A `session/new` is about to be sent on `processOwner`. Until it is claimed or ended, updates
+   * on session ids nobody owns are held instead of dropped: the agent may send on the new
+   * session before its response is processed. The caller serializes `session/new` and loads per
+   * process owner, so at most one is pending and no load runs meanwhile.
+   */
+  beginNew(processOwner: string): PendingNewSession {
+    if (this.pendingNewByOwner.has(processOwner)) {
+      throw new Error(`SessionManager: ACP session/new already pending for ${processOwner}`);
+    }
+    const held: HeldUpdate[] = [];
+    this.pendingNewByOwner.set(processOwner, held);
+    const take = () => {
+      if (this.pendingNewByOwner.get(processOwner) !== held) return [];
+      this.pendingNewByOwner.delete(processOwner);
+      return held;
+    };
+    const drop = (updates: HeldUpdate[]) => {
+      if (updates.length === 0) return;
+      this.logger.warn('SessionManager: dropped updates held for a new session', {
+        processOwner,
+        sessionIds: [...new Set(updates.map(([, params]) => params.sessionId))],
+      });
+    };
+    return {
+      claim: (acpSessionId, conversationId) => {
+        const updates = take();
+        const routed = this.register(processOwner, acpSessionId, conversationId);
+        const own = routed ? updates.filter(([, params]) => params.sessionId === acpSessionId) : [];
+        drop(updates.filter((update) => !own.includes(update)));
+        for (const [connection, params, event] of own) {
+          this.onSessionUpdate(connection, params, event);
+        }
+        return routed;
+      },
+      end: () => drop(take()),
+    };
+  }
+
+  /**
    * Stop pressed for `conversationId`. Synchronously records the high-water mark of the
    * parent calls reported so far, then claims and returns every active child of the
    * conversation not claimed yet: each one's current run was started by a call at or below
@@ -329,26 +393,19 @@ export class SessionRouter implements InboundRouter {
       if (retired.processOwner === processOwner) this.retiredChildren.delete(childSessionId);
     }
     this.loadingConversationByOwner.delete(processOwner);
+    this.pendingNewByOwner.delete(processOwner);
   }
 
   /**
    * The one lookup for every session id an agent sends: a live child first, then a root
-   * route. Only session updates may adopt an unknown id for the conversation being loaded
-   * (a load can rebind the requested id); permission and terminal requests never do.
+   * route. An unknown id is never adopted, not even by a conversation being loaded: it may be
+   * another conversation's new session (ACP replays a load on the requested id).
    */
-  private resolve(
-    processOwner: string,
-    sessionId: string,
-    options: { adoptWhileLoading: boolean }
-  ): Resolved | null {
+  private resolve(processOwner: string, sessionId: string): Resolved | null {
     const route = this.childRoutes.get(processOwner)?.get(sessionId);
     if (route) return { kind: 'child', childSessionId: sessionId, route };
     const conversationId = this.routes.get(processOwner)?.get(sessionId);
-    if (conversationId) return { kind: 'root', conversationId };
-    if (!options.adoptWhileLoading || this.retiredChildren.has(sessionId)) return null;
-    const loading = this.loadingConversationByOwner.get(processOwner);
-    if (!loading || !this.register(processOwner, sessionId, loading)) return null;
-    return { kind: 'root', conversationId: loading };
+    return conversationId ? { kind: 'root', conversationId } : null;
   }
 
   private onChildUpdate(

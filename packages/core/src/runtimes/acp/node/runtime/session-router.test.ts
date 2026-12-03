@@ -18,24 +18,25 @@ describe('SessionRouter', () => {
     expect(target.onSessionUpdate).not.toHaveBeenCalled();
   });
 
-  it('routes the requested and rebound session ids during one scoped load', () => {
+  it('routes only the requested session id during a load and never adopts another', () => {
     const target = targetSpy();
     const router = new SessionRouter(target, noopLogger);
     const connection = context(1);
     const endLoad = router.beginLoad('claude:/repo:1', 'requested', 'conversation-a');
 
     router.onSessionUpdate(connection, notification('requested', 'first'), event('first'));
-    router.onSessionUpdate(connection, notification('rebound', 'first'), event('first'));
+    // An unknown id may be another conversation's new session (#3602): dropped, not adopted.
+    router.onSessionUpdate(connection, notification('other', 'first'), event('first'));
+    router.register('claude:/repo:1', 'other', 'conversation-b');
+    router.onSessionUpdate(connection, notification('other', 'second'), event('second'));
 
-    expect(target.onSessionUpdate).toHaveBeenCalledTimes(2);
-    expect(target.onSessionUpdate.mock.calls.map(([, , params]) => params.sessionId)).toEqual([
-      'requested',
-      'rebound',
+    expect(
+      target.onSessionUpdate.mock.calls.map(([id, , params]) => [id, params.sessionId])
+    ).toEqual([
+      ['conversation-a', 'requested'],
+      ['conversation-b', 'other'],
     ]);
-
     endLoad();
-    router.onSessionUpdate(connection, notification('unknown', 'after'), event('after'));
-    expect(target.onSessionUpdate).toHaveBeenCalledTimes(2);
   });
 
   it('rejects overlapping provisional loads for one process owner', () => {

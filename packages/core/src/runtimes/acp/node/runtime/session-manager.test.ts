@@ -1827,7 +1827,7 @@ describe('AcpRuntime conversation lifecycle reports', () => {
       await rt.dispose();
     }
   });
-  it('reports the rebound provider session id when updates arrive under a new id', async () => {
+  it('keeps the loaded provider session id when a load sees updates under another id', async () => {
     const reports = createRecordingConversationLifecycleReporter();
     const h = makeAcpHarness({ conversationReports: reports });
     const rt = new AcpRuntime(h.deps);
@@ -1852,11 +1852,13 @@ describe('AcpRuntime conversation lifecycle reports', () => {
       'resume'
     );
 
+    // ACP replays a load on the requested id. Another id may be another conversation's new
+    // session on the same process (#3602), so it is dropped, never adopted.
     expect(reports.providerIds).toEqual([]);
     expect(reports.started).toEqual([
       {
         conversationId: 'conv-rebind',
-        providerSessionId: 'session-rebound',
+        providerSessionId: 'session-old',
         resumeOutcome: 'loaded',
       },
     ]);
