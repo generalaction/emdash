@@ -2,6 +2,7 @@ import {
   definePlugin,
   registerPluginBehavior,
 } from '@emdash/core/services/agent-plugins/api/plugins';
+import { promptArguments } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { createNativeAcpBehavior } from '../../helpers/acp-stdio';
 import { buildGooseHookConfig } from './hooks';
 import { icon } from './icon';
@@ -129,7 +130,7 @@ export const provider = registerPluginBehavior(plugin, {
         args.push('-n', ctx.sessionId);
       }
 
-      args.push('-t', ctx.initialPrompt);
+      args.push(...promptArguments(ctx.initialPrompt, '-t'));
 
       if (ctx.extraArgs?.length) {
         args.push(...ctx.extraArgs);

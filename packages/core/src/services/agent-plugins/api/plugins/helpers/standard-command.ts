@@ -25,6 +25,15 @@ export type StandardCommandSpec = {
    * (prompt appended as last arg without a flag). Leave undefined to skip prompt injection.
    */
   initialPromptFlag?: string;
+  /**
+   * How a prompt that starts with `-` is passed. By default it is always delivered as the prompt: a
+   * positional prompt follows `--`, and a flag's value is joined to the flag (`--prompt=…`), the
+   * forms command-line parsers read as the end of options and as a flag's value. A provider whose
+   * CLI was checked to need another form says so here, with the reason: `{ joinedTo }` joins it to
+   * that flag instead (`--prompt=…`); `'leading-space'` starts it with one space; `'as-is'` passes
+   * it unchanged. Other prompts are always passed as they are, after `initialPromptFlag`.
+   */
+  promptForm?: { joinedTo: string } | 'leading-space' | 'as-is';
   /** Whether the initial prompt should be delivered via stdin pipe instead of CLI args. */
   initialPromptViaStdinPipe?: boolean;
   /**
@@ -135,19 +144,22 @@ export function buildStandardCommand(ctx: CommandContext, spec: StandardCommandS
   }
 
   // Initial prompt — only on fresh sessions
+  const promptArgs: string[] = [];
   if (!ctx.isResuming && ctx.initialPrompt) {
     if (spec.initialPromptViaStdinPipe) {
       // Handled later by caller via wrapWithStdinPipe
     } else if (spec.initialPromptFlag !== undefined) {
-      if (spec.initialPromptFlag === '') {
-        args.push(ctx.initialPrompt);
-      } else {
-        args.push(...splitFlag(spec.initialPromptFlag), ctx.initialPrompt);
-      }
+      promptArgs.push(
+        ...promptArguments(ctx.initialPrompt, spec.initialPromptFlag, spec.promptForm)
+      );
     }
   }
 
-  const finalArgs = spec.deduplicateFlags?.length ? dedupeFlags(args, spec.deduplicateFlags) : args;
+  // Only options are deduplicated: a prompt equal to one of them is still the prompt.
+  const finalArgs = [
+    ...(spec.deduplicateFlags?.length ? dedupeFlags(args, spec.deduplicateFlags) : args),
+    ...promptArgs,
+  ];
 
   const command: AgentCommand = { command: ctx.cli, args: finalArgs, env };
 
@@ -157,6 +169,26 @@ export function buildStandardCommand(ctx: CommandContext, spec: StandardCommandS
   }
 
   return command;
+}
+
+/**
+ * The arguments that deliver `prompt` after `flag` ('' for a positional prompt), in the dash-safe
+ * form unless `form` says otherwise. See `StandardCommandSpec.promptForm`. Providers that build
+ * their command by hand use it too.
+ */
+export function promptArguments(
+  prompt: string,
+  flag: string,
+  form?: StandardCommandSpec['promptForm']
+): string[] {
+  const flagArgs = splitFlag(flag);
+  if (!prompt.startsWith('-') || form === 'as-is') return [...flagArgs, prompt];
+  if (form === 'leading-space') return [...flagArgs, ` ${prompt}`];
+  if (form !== undefined) return [`${form.joinedTo}=${prompt}`];
+  const last = flagArgs[flagArgs.length - 1];
+  // A positional prompt, or one after a `--` flag, follows the end of options.
+  if (last === undefined || last === '--') return [...flagArgs.slice(0, -1), '--', prompt];
+  return [...flagArgs.slice(0, -1), `${last}=${prompt}`];
 }
 
 function splitFlag(flag: string): string[] {

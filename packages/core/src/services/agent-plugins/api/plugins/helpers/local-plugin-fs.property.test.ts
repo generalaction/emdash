@@ -1,0 +1,147 @@
+/**
+ * Model-based property of the local plugin filesystem (agent config files: hooks, MCP servers,
+ * workspace trust), for every sequence of writes, reads and deletes, where any write may fail
+ * part-way through (disk full, a crash between writing and renaming):
+ * - a read returns exactly the last content written successfully, or null when there is none;
+ * - a failed write leaves the previous content whole and no temporary file behind;
+ * - reading a path that is not a missing file (a directory) fails instead of reading as empty;
+ * - a path that escapes the root is refused and touches nothing outside it.
+ *
+ * Guards (each fails with the defect put back; the fix was in the desktop's plugin-fs.ts, since
+ * moved here):
+ * - 9b5fb1cba7 (#2744) config files were written in place, so a failed write left them truncated
+ * - 9b5fb1cba7 (#2744) every read error (not only a missing file) read as an empty config
+ */
+import { mkdirSync, mkdtempSync, promises, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import fc from 'fast-check';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { createLocalPluginFs } from './local-plugin-fs';
+
+const PATHS = ['settings.json', 'hooks/emdash.json'];
+const DIRECTORY = 'hooks';
+const ESCAPES = ['../outside.json', 'a/../../outside.json'];
+
+type Model = Map<string, string>;
+type Real = { root: string; fs: ReturnType<typeof createLocalPluginFs>; fail: { next: boolean } };
+
+const realWriteFile = promises.writeFile.bind(promises);
+const parent = mkdtempSync(join(tmpdir(), 'plugin-fs-property-'));
+
+afterEach(() => vi.restoreAllMocks());
+afterAll(() => rmSync(parent, { recursive: true, force: true }));
+
+/** Every file under `dir`, relative to it. */
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1))
+    .sort();
+}
+
+class Write implements fc.AsyncCommand<Model, Real> {
+  constructor(
+    readonly path: string,
+    readonly content: string,
+    readonly fails: boolean
+  ) {}
+  check = () => true;
+  async run(model: Model, real: Real) {
+    real.fail.next = this.fails;
+    const result = await real.fs.write(this.path, this.content).then(
+      () => 'ok',
+      () => 'failed'
+    );
+    expect(result).toBe(this.fails ? 'failed' : 'ok');
+    if (!this.fails) model.set(this.path, this.content);
+    expect(await real.fs.read(this.path)).toBe(model.get(this.path) ?? null);
+    if (this.fails) {
+      expect(filesUnder(real.root).filter((file) => file.endsWith('.tmp'))).toEqual([]);
+    }
+  }
+  toString = () =>
+    `write(${this.path}, ${JSON.stringify(this.content)}${this.fails ? ', fails' : ''})`;
+}
+
+class Read implements fc.AsyncCommand<Model, Real> {
+  constructor(readonly path: string) {}
+  check = () => true;
+  async run(model: Model, real: Real) {
+    expect(await real.fs.read(this.path)).toBe(model.get(this.path) ?? null);
+  }
+  toString = () => `read(${this.path})`;
+}
+
+class Delete implements fc.AsyncCommand<Model, Real> {
+  constructor(readonly path: string) {}
+  check = () => true;
+  async run(model: Model, real: Real) {
+    await real.fs.delete(this.path);
+    model.delete(this.path);
+  }
+  toString = () => `delete(${this.path})`;
+}
+
+class ReadDirectory implements fc.AsyncCommand<Model, Real> {
+  check = (model: Readonly<Model>) => model.has('hooks/emdash.json');
+  async run(_model: Model, real: Real) {
+    await expect(real.fs.read(DIRECTORY)).rejects.toThrow();
+  }
+  toString = () => `read(${DIRECTORY}/)`;
+}
+
+class Escape implements fc.AsyncCommand<Model, Real> {
+  constructor(readonly path: string) {}
+  check = () => true;
+  async run(_model: Model, real: Real) {
+    const before = filesUnder(parent);
+    await expect(real.fs.write(this.path, 'x')).rejects.toThrow();
+    await expect(real.fs.read(this.path)).rejects.toThrow();
+    expect(filesUnder(parent)).toEqual(before);
+  }
+  toString = () => `escape(${this.path})`;
+}
+
+const path = fc.constantFrom(...PATHS);
+const content = fc.string({ minLength: 1, maxLength: 40 });
+const commands = [
+  fc.tuple(path, content, fc.boolean()).map(([p, c, f]) => new Write(p, c, f)),
+  path.map((p) => new Read(p)),
+  path.map((p) => new Delete(p)),
+  fc.constant(new ReadDirectory()),
+  fc.constantFrom(...ESCAPES).map((p) => new Escape(p)),
+];
+
+/** The slow-property timeout from the testing workflow: it scales with the run count. */
+const TIMEOUT = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+
+describe('local plugin fs', () => {
+  it(
+    'matches a map of last successful writes, whatever writes fail',
+    { timeout: TIMEOUT },
+    async () => {
+      let runs = 0;
+      await fc.assert(
+        fc.asyncProperty(fc.commands(commands, { maxCommands: 8 }), async (cmds) => {
+          const root = join(parent, `run-${runs++}`);
+          mkdirSync(root);
+          const fail = { next: false };
+          // A failing write stops after half its content, as a full disk or a crash would.
+          vi.spyOn(promises, 'writeFile').mockImplementation(async (file, data, options) => {
+            if (!fail.next) return realWriteFile(file, data, options);
+            fail.next = false;
+            await realWriteFile(file, String(data).slice(0, String(data).length >> 1), options);
+            throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+          });
+          await fc.asyncModelRun(
+            () => ({ model: new Map(), real: { root, fs: createLocalPluginFs(root), fail } }),
+            cmds
+          );
+          vi.restoreAllMocks();
+        }),
+        { interruptAfterTimeLimit: 0.8 * TIMEOUT, markInterruptAsFailure: true }
+      );
+    }
+  );
+});

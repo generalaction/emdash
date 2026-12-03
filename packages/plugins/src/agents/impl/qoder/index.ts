@@ -76,6 +76,9 @@ export const provider = registerPluginBehavior(plugin, {
       buildStandardCommand(ctx, {
         autoApproveFlag: '--yolo',
         initialPromptFlag: '',
+        // Checked against qodercli: `--` does not cover every prompt there, so a prompt that starts
+        // with `-` is joined to `--prompt-interactive`; the agent receives it unchanged.
+        promptForm: { joinedTo: '--prompt-interactive' },
         resumeFlag: '-r',
         sessionIdFlag: '-r',
         sessionIdOnResumeOnly: true,

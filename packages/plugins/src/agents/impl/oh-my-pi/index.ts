@@ -115,6 +115,9 @@ export const provider = registerPluginBehavior(plugin, {
     buildCommand: (ctx: CommandContext) =>
       buildStandardCommand(ctx, {
         initialPromptFlag: '',
+        // Checked against omp: `--` does not cover every prompt there and it has no prompt flag; one
+        // leading space does. The agent receives the prompt after that space.
+        promptForm: 'leading-space',
         resumeFlag: '--session',
         sessionIdFlag: '--session',
         sessionIdOnResumeOnly: true,
