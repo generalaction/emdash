@@ -413,3 +413,84 @@ describe('BackgroundStepRunner.cancelCopy', () => {
     await expect(runner.cancelCopy('ws-1')).resolves.toBe(true);
   });
 });
+
+describe('BackgroundStepRunner: a cancelled copy is replayed', () => {
+  /** A run whose push stays in flight, with a copy that runs until it is cancelled. */
+  function pushInFlight() {
+    let releasePush = () => {};
+    const copies: Array<{ cancelled: boolean }> = [];
+    const started: Array<() => void> = [];
+    const copyStarted = [0, 1].map(
+      (index) =>
+        new Promise<void>((resolve) => {
+          started[index] = resolve;
+        })
+    );
+    let finishSecondCopy = () => {};
+    const h = harness(
+      [
+        repository(),
+        worktree({
+          lifecycle: {
+            steps: [step('copy-artifacts', 'pending'), step('push-branch', 'pending')],
+            preservePatterns: ['.env'],
+          },
+          creation: { branch: 'feature/x', baseRef: null, requestedPath: '/tmp/repo-wt' },
+        }),
+      ],
+      {
+        copy: async ({ signal }) => {
+          const copy = { cancelled: false };
+          copies.push(copy);
+          started[copies.length - 1]?.();
+          if (copies.length === 1) {
+            await new Promise((resolve) => signal.addEventListener('abort', resolve));
+            copy.cancelled = true;
+            return { status: 'failed', message: 'Cancelled' };
+          }
+          await new Promise<void>((resolve) => {
+            finishSecondCopy = resolve;
+          });
+          return { status: 'succeeded', engine: 'cow', entries: 1, warnings: [] };
+        },
+        push: async () => {
+          await new Promise<void>((resolve) => {
+            releasePush = resolve;
+          });
+          return { status: 'succeeded' };
+        },
+      }
+    );
+    return {
+      ...h,
+      copies,
+      copyStarted,
+      releasePush: () => releasePush(),
+      finishSecondCopy: () => finishSecondCopy(),
+    };
+  }
+
+  it('the artifact gate waits for a fresh copy while the cancelled run still pushes', async () => {
+    const { runner, copies, copyStarted, releasePush, finishSecondCopy } = pushInFlight();
+    const first = runner.ensureRunning('ws-1');
+    await copyStarted[0];
+    expect(await runner.cancelCopy('ws-1')).toBe(true);
+
+    let gateOpen = false;
+    const gate = runner.awaitArtifactCopy('ws-1').then(() => {
+      gateOpen = true;
+    });
+    // Either a fresh copy starts, or (the defect) the gate opens with none.
+    await Promise.race([copyStarted[1], gate]);
+    expect({ copies: copies.length, gateOpen }).toEqual({ copies: 2, gateOpen: false });
+    // A second activation joins the same fresh copy.
+    const again = runner.awaitArtifactCopy('ws-1');
+    finishSecondCopy();
+    await gate;
+    await again;
+    expect(copies).toHaveLength(2);
+
+    releasePush();
+    await first.settled;
+  });
+});

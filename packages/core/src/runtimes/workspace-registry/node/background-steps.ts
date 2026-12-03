@@ -76,7 +76,7 @@ export type BackgroundStepRunnerDeps = {
 /** Debounce window for the advisory fetch-refs step, per repository. */
 const FETCH_DEBOUNCE_MS = 5 * 60_000;
 
-/** How long a removal waits for a cancelled copy to stop before it proceeds anyway. */
+/** How long a removal waits for a cancelled copy to stop before it refuses as busy. */
 export const COPY_STOP_TIMEOUT_MS = 30_000;
 
 /**
@@ -125,6 +125,22 @@ export class BackgroundStepRunner {
   /** Runs every incomplete background step for one record, coalesced per workspace. */
   ensureRunning(id: string): BackgroundRunHandle {
     const existing = this.runs.get(id);
+    if (existing && this.copyAborts.get(id)?.signal.aborted && this.copyIncomplete(id)) {
+      // The run's copy was cancelled while its push or fetch goes on: copy again now (after
+      // the cancelled copy has stopped), so the artifact gate waits for a fresh copy.
+      return this.register(id, 'replayed artifact copy', async (copySettled) => {
+        await existing.copySettled;
+        const record = this.records.get(id);
+        const parent = record?.parentId ? this.records.get(record.parentId) : undefined;
+        if (record && parent && this.copyIncomplete(id)) {
+          await this.git.schedule.withRepoHold(parent.path, () =>
+            this.executeCopyStep(id, parent.path, record.path).finally(copySettled)
+          );
+        }
+        copySettled();
+        await existing.settled;
+      });
+    }
     if (existing) return existing;
     return this.register(id, 'background creation steps', (copySettled) =>
       this.executeChain(id, copySettled)
@@ -148,16 +164,17 @@ export class BackgroundStepRunner {
     });
     const abort = new AbortController();
     this.copyAborts.set(id, abort);
-    const settled = work(resolveCopy)
+    const handle: BackgroundRunHandle = { settled: Promise.resolve(), copySettled };
+    handle.settled = work(resolveCopy)
       .catch((error) => {
         this.logger.warn?.(`${what} for '${id}' failed unexpectedly`, { error });
       })
       .finally(() => {
         resolveCopy();
-        this.runs.delete(id);
+        // A replayed copy may have taken the slot: only the run's own entries go.
+        if (this.runs.get(id) === handle) this.runs.delete(id);
         if (this.copyAborts.get(id) === abort) this.copyAborts.delete(id);
       });
-    const handle: BackgroundRunHandle = { settled, copySettled };
     this.runs.set(id, handle);
     return handle;
   }
@@ -168,6 +185,11 @@ export class BackgroundStepRunner {
    * consuming steps run against whatever exists. Incomplete durable state without an
    * in-flight run (post-restart) triggers a replay first.
    */
+  private copyIncomplete(id: string): boolean {
+    const lifecycle = this.records.get(id)?.lifecycle ?? null;
+    return isIncompleteStep(getLifecycleStep(lifecycle, 'copy-artifacts'));
+  }
+
   async awaitArtifactCopy(id: string): Promise<void> {
     const record = this.records.get(id);
     if (!record?.lifecycle) return;
