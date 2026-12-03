@@ -1462,6 +1462,10 @@ describe('automation auto-save with the real branch name hook', () => {
           ]
         >
       ).map(([call]) => call.patch);
+    const failNextSave = () =>
+      mocks.updateAutomation.mockImplementationOnce(async () => {
+        throw new Error('Wire transport disconnected');
+      });
     async function openWith(stored: Automation) {
       succeeded();
       opened = { automation: stored, editable: true };
@@ -1500,6 +1504,65 @@ describe('automation auto-save with the real branch name hook', () => {
           triggerConfig: { expr: '0 9 28 2 *', tz: 'UTC' },
           conversationConfig: expect.objectContaining({ autoApprove: true }),
         }),
+      ]);
+    });
+
+    it('saves a picked schedule once, on its own', async () => {
+      await openWith(automation);
+      await pick('0 4 * * *');
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toEqual([{ triggerConfig: { expr: '0 4 * * *', tz: 'UTC' } }]);
+    });
+
+    it('retries a schedule whose save failed when the prompt is left', async () => {
+      await openWith(automation);
+      failNextSave();
+      await pick('0 4 * * *');
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toHaveLength(2);
+      expect(patches()[1]).toEqual(
+        expect.objectContaining({
+          triggerConfig: { expr: '0 4 * * *', tz: 'UTC' },
+          conversationConfig: expect.objectContaining({ prompt: 'Run the nightly checks' }),
+        })
+      );
+      // Once it is saved, leaving the prompt again writes nothing.
+      await act(async () => latest?.handlePromptBlur());
+      expect(patches()).toHaveLength(2);
+    });
+
+    it('retries an edit whose save failed even when a schedule save follows it', async () => {
+      await openWith(automation);
+      failNextSave();
+      await act(async () => form().initialConversation.setAutoApprove(true));
+      await pick('0 4 * * *');
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toHaveLength(3);
+      expect(patches()[2]).toEqual(
+        expect.objectContaining({
+          triggerConfig: { expr: '0 4 * * *', tz: 'UTC' },
+          conversationConfig: expect.objectContaining({ autoApprove: true }),
+        })
+      );
+    });
+
+    it('retries a name whose save failed when the prompt is left', async () => {
+      await openWith(automation);
+      failNextSave();
+      await act(async () => form().setName('Weekly'));
+      await act(async () => latest?.handleNameBlur());
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toEqual([
+        { name: 'Weekly' },
+        expect.objectContaining({ name: 'Weekly', triggerConfig: automation.triggerConfig }),
       ]);
     });
   });
