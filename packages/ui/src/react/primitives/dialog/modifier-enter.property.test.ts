@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { Switch as SwitchPrimitive } from '@base-ui/react/switch';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import fc from 'fast-check';
+import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Switch } from '../switch';
 import { Dialog } from './index';
@@ -57,20 +58,26 @@ describe('modified Enter inside dialogs', () => {
   it('swallows the default of Mod/Ctrl/Alt+Enter on the focused dialog control only', () => {
     // Key presses on a plain button change no state, so both dialogs are mounted once.
     const ours = render(
-      <Dialog.Root open>
-        <Dialog.Content>
-          <button type="button">ours</button>
-        </Dialog.Content>
-      </Dialog.Root>
+      createElement(
+        Dialog.Root,
+        { open: true },
+        createElement(Dialog.Content, null, createElement('button', { type: 'button' }, 'ours'))
+      )
     );
     const raw = render(
-      <DialogPrimitive.Root open>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Popup>
-            <button type="button">raw</button>
-          </DialogPrimitive.Popup>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
+      createElement(
+        DialogPrimitive.Root,
+        { open: true },
+        createElement(
+          DialogPrimitive.Portal,
+          null,
+          createElement(
+            DialogPrimitive.Popup,
+            null,
+            createElement('button', { type: 'button' }, 'raw')
+          )
+        )
+      )
     );
     const ourButton = ours.getByText('ours');
     const rawButton = raw.getByText('raw');
@@ -90,8 +97,12 @@ describe('modified Enter inside dialogs', () => {
       // Both switches stay mounted across runs; each press is judged by its own toggle count.
       const ourChange = vi.fn();
       const rawChange = vi.fn();
-      const ours = render(<Switch aria-label="ours" onCheckedChange={ourChange} />);
-      const raw = render(<SwitchPrimitive.Root aria-label="raw" onCheckedChange={rawChange} />);
+      const ours = render(
+        createElement(Switch, { 'aria-label': 'ours', onCheckedChange: ourChange })
+      );
+      const raw = render(
+        createElement(SwitchPrimitive.Root, { 'aria-label': 'raw', onCheckedChange: rawChange })
+      );
       const ourEl = ours.container.querySelector('[data-slot="switch"]');
       const rawEl = raw.container.querySelector('[role="switch"]');
       if (!ourEl || !rawEl) throw new Error('switch not rendered');

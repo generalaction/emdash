@@ -3,7 +3,7 @@
  */
 import { act, cleanup, render } from '@testing-library/react';
 import fc from 'fast-check';
-import { useEffect } from 'react';
+import { createElement, useEffect, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ShowHide } from './index';
 
@@ -42,13 +42,15 @@ describe('ShowHide', () => {
                   unmounts += 1;
                 };
               }, []);
-              return <span data-testid="child" />;
+              return createElement('span', { 'data-testid': 'child' });
             }
-            const view = (visible: boolean) => (
-              <ShowHide visible={visible} lazy={lazy}>
-                <Child />
-              </ShowHide>
-            );
+            const view = (visible: boolean) =>
+              createElement(
+                ShowHide,
+                // The child is passed as createElement's third argument, not as a prop.
+                { visible, lazy } as ComponentProps<typeof ShowHide>,
+                createElement(Child)
+              );
             const { container, rerender, unmount } = render(view(steps[0]));
             let seenVisible = false;
             for (const [i, visible] of steps.entries()) {
