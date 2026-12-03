@@ -1,6 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
-import type { WireMessage, WireOutbound } from './protocol';
+import { isWireError, type WireMessage, type WireOutbound } from './protocol';
 
 /**
  * Per-connection outbound queue for `serve()` over a byte stream (#3497).
@@ -380,7 +380,18 @@ export function createOutboundScheduler(
       const now = clock.now();
       const existing = lanes.get(key);
       if (existing && suppressing(existing, now)) return;
-      const bytes = outbound.encode(message);
+      let bytes: Uint8Array;
+      try {
+        bytes = outbound.encode(message);
+      } catch (error) {
+        if (!isWireError(error, 'TOO_LARGE')) throw error;
+        // Too large for one frame: dropped as under backpressure, so the resync is the log's tail.
+        const lane = laneFor(key);
+        lane.gap = gap;
+        drop(lane, 'size', now);
+        pump();
+        return;
+      }
       if (!blocked && queuedFrames === 0) {
         write(bytes);
         return;

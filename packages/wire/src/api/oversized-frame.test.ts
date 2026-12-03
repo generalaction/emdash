@@ -135,19 +135,30 @@ describe('oversized messages fail one call, never the link', () => {
     h.close();
   });
 
-  it('turns an oversized live update into a gap and keeps the attachment', async () => {
+  it('reports an oversized live value once and gaps when it fits again', async () => {
     const h = link();
     const updates: LiveUpdate[] = [];
+    const errors: string[] = [];
     let gaps = 0;
     await h.connection.attach('state', (update) => updates.push(update), {
       onReattach: () => {
         gaps += 1;
       },
+      onReattachError: (error, context) => errors.push(`${error.code}:${context.retrying}`),
     });
     h.state.replace({ text: 'x'.repeat(MAX_FRAME_BYTES) });
+    h.state.replace({ text: 'y'.repeat(MAX_FRAME_BYTES) });
+    await expect(h.connection.call('echo', 'ok')).resolves.toBe(2);
+    expect({ errors, gaps, updates: updates.length }).toEqual({
+      errors: ['TOO_LARGE:true'],
+      gaps: 0,
+      updates: 0,
+    });
     h.state.replace({ text: 'small' });
     await expect(h.connection.call('echo', 'ok')).resolves.toBe(2);
     expect(gaps).toBe(1);
+    h.state.replace({ text: 'next' });
+    await expect(h.connection.call('echo', 'ok')).resolves.toBe(2);
     expect(updates).toHaveLength(1);
     expect(h.disconnects).toEqual([]);
     h.close();

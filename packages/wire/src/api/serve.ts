@@ -8,7 +8,7 @@ import {
   type BlobProducer,
 } from './blob-channel';
 import { isDownloadFileOpenResult } from './blob-channel';
-import { trimLiveLogSnapshot } from './channel';
+import { trimLiveLogSnapshot, type LiveSnapshot, type LiveSource } from './channel';
 import type { Controller } from './controller';
 import type { WireInstrumentation } from './instrumentation';
 import {
@@ -48,7 +48,17 @@ type ServerAttachment = {
   unsubscribe?: Unsubscribe;
   release: () => Promise<void>;
   disposed: boolean;
+  /** The topic's value is too large for one frame: no updates until it fits (see stopTooLarge). */
+  tooLarge?: boolean;
+  checking?: boolean;
+  checkAgain?: boolean;
 };
+
+/**
+ * A log text this long (UTF-16 units) cannot fit a 16 MiB frame however it escapes (6 bytes per
+ * unit at most): longer snapshots are trimmed to the resync tail rather than refused.
+ */
+const LOG_SNAPSHOT_SAFE_CHARS = Math.floor((15 * 1024 * 1024) / 6);
 
 type PostAttempt = { ok: true } | { ok: false; error: unknown };
 
@@ -111,8 +121,14 @@ export function serve(
     if (!attempt.ok) throw attempt.error;
   }
 
-  /** Posts a live update; a live-log topic's updates may be dropped and resynced. */
-  function postUpdate(message: WireMessage & { kind: 'update' }, lane: string | undefined): void {
+  /**
+   * Posts a live update; a live-log topic's updates may be dropped and resynced. False when the
+   * update is too large for one frame (a log lane resyncs to its trimmed tail instead).
+   */
+  function postUpdate(
+    message: WireMessage & { kind: 'update' },
+    lane: string | undefined
+  ): boolean {
     // The lane keeps the gap builder after the frame is encoded, so it captures strings only,
     // never the message: no update object outlives its encoding (see ownership.ts).
     const { topic, attachId } = message;
@@ -128,8 +144,65 @@ export function serve(
       } else scheduler.sendDroppable(lane, message, gap);
     } catch (error) {
       // As post(): a frame that cannot be written is dropped; the follower resyncs on the gap.
-      // An update too large for one frame was never sent: say so, or the follower stays stale.
-      if (isWireError(error, 'TOO_LARGE')) post(gap());
+      if (isWireError(error, 'TOO_LARGE')) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The topic's value is too large to send. A gap would make the client refetch a snapshot that
+   * is too large as well, again and again; instead it is told once (a retrying TOO_LARGE error),
+   * gets no updates while the value stays too large, and gets a gap once it fits again.
+   */
+  function stopTooLarge(attachment: ServerAttachment, error: unknown): void {
+    attachment.tooLarge = true;
+    const topic = attachment.topic;
+    const cause = new WireError('TOO_LARGE', `Wire live value '${topic}' is too large to send`, {
+      cause: error,
+    });
+    const failure = serializeWireError(cause);
+    post({
+      kind: 'topic-error',
+      topic,
+      attachId: attachment.attachId,
+      error: failure,
+      retrying: true,
+    });
+  }
+
+  /** While too large, each change checks (one at a time, nothing sent) whether it fits now. */
+  function recheckTooLarge(attachment: ServerAttachment, source: LiveSource): void {
+    if (attachment.checking) {
+      attachment.checkAgain = true;
+      return;
+    }
+    attachment.checking = true;
+    void (async () => {
+      try {
+        do {
+          attachment.checkAgain = false;
+          const value = await source.snapshot();
+          if (attachment.disposed || !attachment.tooLarge) return;
+          if (fitsOneFrame({ kind: 'result', id: attachment.attachId, ok: true, value })) {
+            attachment.tooLarge = false;
+            post({ kind: 'topic-gap', topic: attachment.topic, attachId: attachment.attachId });
+            return;
+          }
+        } while (attachment.checkAgain && !attachment.disposed);
+      } catch {
+        // The source failed: the next change checks again.
+      } finally {
+        attachment.checking = false;
+      }
+    })();
+  }
+
+  function fitsOneFrame(message: WireMessage): boolean {
+    try {
+      transport.outbound?.encode(message);
+      return true;
+    } catch (error) {
+      return !isWireError(error, 'TOO_LARGE');
     }
   }
 
@@ -241,7 +314,8 @@ export function serve(
             ? {
                 code: 'CANCELLED' as const,
                 message: 'Wire call cancelled',
-                cause: error === undefined ? undefined : capSerializedError(toSerializedError(error)),
+                cause:
+                  error === undefined ? undefined : capSerializedError(toSerializedError(error)),
               }
             : serializeWireError(error);
           onEnd?.({
@@ -313,42 +387,59 @@ export function serve(
     const start = performanceNow();
     const lane = logLane(topic);
     if (lane) resultLanes.set(id, lane);
-    replyRequest(id, `snapshot '${topic}'`, async (signal) => {
-      if (signal.aborted) throw new WireError('CANCELLED', 'Wire snapshot cancelled');
-      try {
-        const lease = requireLiveLease(controller, topic);
+    replyRequest(
+      id,
+      `snapshot '${topic}'`,
+      async (signal) => {
+        if (signal.aborted) throw new WireError('CANCELLED', 'Wire snapshot cancelled');
         try {
-          const source = await lease.ready();
-          // The client is fetching the snapshot: from here on its updates are needed again.
-          const afterDrop = lane ? (scheduler?.resume(lane) ?? false) : false;
-          const full = await source.snapshot();
-          const snapshot = afterDrop
-            ? trimLiveLogSnapshot(
-                full,
-                options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
-              )
-            : full;
+          const lease = requireLiveLease(controller, topic);
+          try {
+            const source = await lease.ready();
+            // The client is fetching the snapshot: from here on its updates are needed again.
+            const afterDrop = lane ? (scheduler?.resume(lane) ?? false) : false;
+            const full = await source.snapshot();
+            const snapshot =
+              afterDrop || (lane !== undefined && logTextLength(full) > LOG_SNAPSHOT_SAFE_CHARS)
+                ? trimLiveLogSnapshot(
+                    full,
+                    options.outbound?.resyncLogTailBytes ?? RESYNC_LOG_TAIL_BYTES
+                  )
+                : full;
+            instrumentation?.snapshot?.({
+              requestId: id,
+              topic,
+              durationMs: performanceNow() - start,
+              ok: true,
+            });
+            return snapshot;
+          } finally {
+            await lease.release();
+          }
+        } catch (error) {
           instrumentation?.snapshot?.({
             requestId: id,
             topic,
             durationMs: performanceNow() - start,
-            ok: true,
+            ok: false,
+            errorCode: error instanceof WireError ? error.code : 'HANDLER_ERROR',
           });
-          return snapshot;
-        } finally {
-          await lease.release();
+          throw error;
         }
-      } catch (error) {
-        instrumentation?.snapshot?.({
-          requestId: id,
-          topic,
-          durationMs: performanceNow() - start,
-          ok: false,
-          errorCode: error instanceof WireError ? error.code : 'HANDLER_ERROR',
-        });
-        throw error;
+      },
+      (event) => {
+        // The client's follower gave up on this snapshot: hold its updates until the value fits.
+        const attachment = attached.get(topic);
+        if (event.errorCode === 'TOO_LARGE' && attachment && !attachment.disposed && !lane) {
+          attachment.tooLarge = true;
+        }
       }
-    });
+    );
+  }
+
+  function logTextLength(snapshot: LiveSnapshot<unknown>): number {
+    const text = (snapshot.data as { text?: unknown } | undefined)?.text;
+    return typeof text === 'string' ? text.length : 0;
   }
 
   function detachAll(): void {
@@ -453,7 +544,8 @@ export function serve(
                 (update) => {
                   // A superseded or detached attachment's late output is not sent.
                   if (attachment.disposed) return;
-                  postUpdate(
+                  if (attachment.tooLarge) return recheckTooLarge(attachment, source);
+                  const sent = postUpdate(
                     {
                       kind: 'update',
                       topic: message.topic,
@@ -462,6 +554,15 @@ export function serve(
                     },
                     lane
                   );
+                  if (sent) return;
+                  // An event is not state: losing one is a gap, as under backpressure.
+                  if (controller.liveTopicKind?.(message.topic) === 'eventStream') {
+                    post({
+                      kind: 'topic-gap',
+                      topic: message.topic,
+                      attachId: attachment.attachId,
+                    });
+                  } else stopTooLarge(attachment, update);
                 },
                 {
                   onGap: () => {

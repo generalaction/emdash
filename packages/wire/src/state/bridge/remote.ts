@@ -74,6 +74,7 @@ export function remote<Group extends LiveModelDef>(
                     meta: { kind: 'seed' | 'update'; mutationIds?: readonly string[] }
                   ) => void
                 ): () => void;
+                onError?(listener: (error: unknown) => void): () => void;
               };
               target.set(replicaState.current(), {
                 status: 'live',
@@ -88,6 +89,11 @@ export function remote<Group extends LiveModelDef>(
                   });
                 })
               );
+              // The value is too large to transfer: shown as an error until a value that fits.
+              const onError = replicaState.onError?.((error) =>
+                target.set(peek(target), { status: 'error', error })
+              );
+              if (onError) attachmentScope.add(onError);
             }
           })
           .catch((error: unknown) => {

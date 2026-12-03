@@ -8,7 +8,7 @@ import {
 import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireInstrumentation, WireResyncReason } from '../api/instrumentation';
 import { revokeReceivedCopy } from '../api/ownership';
-import { WireError } from '../api/protocol';
+import { isWireError, WireError } from '../api/protocol';
 
 export type LiveFollowerApplyResult =
   | { ok: true }
@@ -78,6 +78,12 @@ type LiveFollowerOptions = {
   onResyncFailed: LiveResyncFailurePolicy;
   onSeeded?: () => void;
   onApplied?: (update: LiveUpdate) => void;
+  /**
+   * A resync snapshot was too large to transfer. The follower gives up at once whatever the
+   * policy (retrying cannot help) and stays stale; the next trigger (the peer's gap once the
+   * value fits again, a reattach, `refresh()`) starts a new episode.
+   */
+  onTooLarge?: (error: WireError) => void;
 };
 
 type RefreshWaiter = {
@@ -424,6 +430,7 @@ export class LiveFollower<T> {
         failure = { error: refusal.error, refused: true };
       } catch (error) {
         if (this.disposed) return this.endEpisode();
+        if (isWireError(error, 'TOO_LARGE')) return this.giveUpTooLarge(error);
         // Re-armed while this refetch was out (invalidate, reattach, a held-update overflow):
         // that trigger asked for a resync after the request was sent, so run it now rather than
         // count this failure or wait. If the transport is still down, the next refetch fails
@@ -536,6 +543,16 @@ export class LiveFollower<T> {
       }
     }
     return !this.disposed;
+  }
+
+  /** Ends the episode stale, without a retry: re-arms while the refetch was out are dropped too. */
+  private giveUpTooLarge(error: WireError): void {
+    this.resyncAttempt = 0;
+    this.needsResync = true;
+    this.endEpisode();
+    this.heldDuringResync = [];
+    this.settleWaiters((waiter) => waiter.reject(error));
+    this.options.onTooLarge?.(error);
   }
 
   private settleWaiters(settle: (waiter: RefreshWaiter) => void): void {
