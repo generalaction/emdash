@@ -171,6 +171,22 @@ describe('RemoteHostWorkspaceServer', () => {
     await fixture.dispose();
   });
 
+  it.each([
+    ['install', true],
+    ['start', true],
+    ['restart', true],
+    ['update', true],
+    ['stop', false],
+    ['refresh', false],
+  ] as const)('%s resets the automatic-start bound: %s', async (action, resets) => {
+    const fixture = createFixture();
+
+    await fixture.operations[action]();
+
+    expect(fixture.provision.resetAutomaticStarts).toHaveBeenCalledTimes(resets ? 1 : 0);
+    await fixture.dispose();
+  });
+
   it.each(['refresh', 'install', 'start', 'stop', 'restart', 'update'] as const)(
     'rejects Windows before the explicit %s operation runs POSIX work',
     async (action) => {
@@ -221,6 +237,7 @@ function createFixture(options: { platform?: 'posix' | 'win32' } = {}) {
   };
   const provision = {
     drop: vi.fn(),
+    resetAutomaticStarts: vi.fn(),
   };
   const operations = new RemoteHostWorkspaceServer({
     connectionId: 'ssh-1',

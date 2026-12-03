@@ -1,5 +1,11 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { formatCommandLine } from '@emdash/core/primitives/exec/api';
 import { protocolMajor, PROTOCOL_VERSION } from '@emdash/core/workspace-server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceServerLayout } from '../layout';
 import {
   buildWorkspaceServerChannelPointerCommand,
@@ -246,8 +252,13 @@ describe('workspace-server installer command', () => {
     ['a protocol version', { stdout: manifestBody('12.2.0'), exitCode: 0 }, 12],
     ['no protocol version', { stdout: '{"version":"1.2.3"}', exitCode: 0 }, undefined],
     ['an invalid protocol version', { stdout: manifestBody('next'), exitCode: 0 }, undefined],
-    ['an unreadable manifest', { stdout: '', exitCode: 1 }, undefined],
+    ['a missing or non-regular manifest', { stdout: '', exitCode: 1 }, undefined],
     ['a malformed manifest', { stdout: '{', exitCode: 0 }, undefined],
+    [
+      'an oversized manifest',
+      { stdout: `${manifestBody('13.0.0')}${' '.repeat(16 * 1_024)}`, exitCode: 0 },
+      undefined,
+    ],
   ])('reads the installed protocol from the manifest: %s', async (_name, reply, expected) => {
     const exec = vi.fn(async () => ({ ...reply, stderr: '' }));
     const installer = new WorkspaceServerInstaller({
@@ -259,11 +270,139 @@ describe('workspace-server installer command', () => {
     ).resolves.toBe(expected);
     expect(exec).toHaveBeenCalledWith(
       {
-        command: 'cat',
-        args: ['--', '/home/devuser/.emdash/workspace-server/versions/1.2.3/manifest.json'],
+        command: 'sh',
+        args: [
+          '-c',
+          expect.stringContaining('test -f "$1"'),
+          'sh',
+          '/home/devuser/.emdash/workspace-server/versions/1.2.3/manifest.json',
+        ],
       },
-      expect.objectContaining({ timeoutMs: 10_000 })
+      expect.objectContaining({ timeoutMs: 5_000 })
     );
+  });
+
+  it.each(['SshExecTimeoutError', 'SshExecOutputOverflowError'])(
+    'treats a manifest read that ends in %s as unreadable',
+    async (name) => {
+      const failure = Object.assign(new Error('bounded read failed'), { name });
+      const installer = new WorkspaceServerInstaller({
+        ssh: {
+          ensureProxy: vi.fn(
+            async () => ({ exec: vi.fn(async () => Promise.reject(failure)) }) as never
+          ),
+        },
+      });
+
+      await expect(
+        installer.installedProtocolMajor('ssh-1', workspaceServerLayout('/home/devuser'), '1.2.3')
+      ).resolves.toBeUndefined();
+    }
+  );
+
+  it('lets a lost SSH connection during the manifest read fail the attempt', async () => {
+    const installer = new WorkspaceServerInstaller({
+      ssh: {
+        ensureProxy: vi.fn(
+          async () =>
+            ({ exec: vi.fn(async () => Promise.reject(new Error('Not connected'))) }) as never
+        ),
+      },
+    });
+
+    await expect(
+      installer.installedProtocolMajor('ssh-1', workspaceServerLayout('/home/devuser'), '1.2.3')
+    ).rejects.toThrow('Not connected');
+  });
+
+  it.each(['a b', "1.2.3'", '1.2.3\nx', '$(touch pwned)', '-1.2.3', '1.2.3/../../etc'])(
+    'never builds a manifest path from an unvalidated version name %j',
+    async (version) => {
+      const exec = vi.fn();
+      const installer = new WorkspaceServerInstaller({
+        ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
+      });
+      const layout = workspaceServerLayout('/home/devuser');
+
+      await expect(installer.installedProtocolMajor('ssh-1', layout, version)).rejects.toThrow(
+        'Invalid workspace-server version'
+      );
+      expect(exec).not.toHaveBeenCalled();
+      // The installed name comes from the remote's `current` link and is validated the same way.
+      const readlink = vi.fn(async () => ({
+        stdout: `versions/${version}\n`,
+        stderr: '',
+        exitCode: 0,
+      }));
+      const fromRemote = new WorkspaceServerInstaller({
+        ssh: { ensureProxy: vi.fn(async () => ({ exec: readlink }) as never) },
+      });
+      await expect(fromRemote.installedVersion('ssh-1', layout)).rejects.toMatchObject({
+        code: 'install-failed',
+      });
+    }
+  );
+
+  describe.skipIf(process.platform === 'win32')('through a real POSIX shell', () => {
+    // The remote runs the formatted command line in its login shell; this runs it in `sh`.
+    let root: string;
+    const localProxy = {
+      exec: (command: { command: string; args: string[] }, options: { timeoutMs?: number }) =>
+        new Promise((resolve) => {
+          execFile(
+            '/bin/sh',
+            ['-c', formatCommandLine(command, 'posix')],
+            { timeout: options.timeoutMs, maxBuffer: 1024 * 1024 * 4 },
+            (error, stdout, stderr) =>
+              resolve({
+                stdout,
+                stderr,
+                exitCode: error ? (typeof error.code === 'number' ? error.code : 124) : 0,
+              })
+          );
+        }),
+    };
+    beforeEach(async () => {
+      root = await mkdtemp(path.join(tmpdir(), 'emdash-manifest-'));
+    });
+    afterEach(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    async function layoutWith(manifest: 'json' | 'large' | 'fifo' | 'missing' | 'empty') {
+      // A home that needs quoting: space, both quotes, command substitutions and a backtick.
+      const home = path.join(root, `h o'm"e$(touch pwned)\`touch pwned2\``);
+      const layout = workspaceServerLayout(home);
+      const directory = layout.versionDirectory('1.2.3');
+      await mkdir(directory, { recursive: true });
+      const file = path.join(directory, 'manifest.json');
+      if (manifest === 'json') await writeFile(file, manifestBody(PROTOCOL_VERSION));
+      if (manifest === 'large') await writeFile(file, Buffer.alloc(1024 * 1024, 0x7b));
+      if (manifest === 'empty') await writeFile(file, '');
+      if (manifest === 'fifo') execFileSync('mkfifo', [file]);
+      return layout;
+    }
+
+    it.each([
+      ['json', protocolMajor()],
+      ['large', undefined],
+      ['fifo', undefined],
+      ['missing', undefined],
+      ['empty', undefined],
+    ] as const)('reads a %s manifest within its bounds', async (manifest, expected) => {
+      const layout = await layoutWith(manifest);
+      const installer = new WorkspaceServerInstaller({
+        ssh: { ensureProxy: vi.fn(async () => localProxy as never) },
+      });
+
+      const started = Date.now();
+      await expect(installer.installedProtocolMajor('ssh-1', layout, '1.2.3')).resolves.toBe(
+        expected
+      );
+      expect(Date.now() - started).toBeLessThan(4_000);
+      expect(existsSync(path.join(process.cwd(), 'pwned'))).toBe(false);
+      expect(existsSync(path.join(root, 'pwned'))).toBe(false);
+    });
   });
 });
 

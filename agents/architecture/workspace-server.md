@@ -59,12 +59,16 @@ provisions again on its next attempt, so automatic recovery, Retry and Connect r
 start path as Restart. When no daemon answers, the installed version's manifest decides and nothing
 is downgraded: a daemon on the desktop's protocol major (older or newer) is started with the current
 launcher; one on a newer major is neither installed over nor started, and the Host blocks with
-`protocol-upgrade-client` as for a running newer daemon; an older major, an unreadable manifest, or
-no installation installs the matching version as before. A daemon that does not answer the dial in
-time is running: it is never started, restarted or replaced. Automatic starts are bounded: after 3
-within 10 minutes the Host pauses for manual recovery. Starts that follow an explicit Connect or
-Retry are not counted and reset the bound. A successful Stop pauses automatic recovery; explicit
-actions (Connect, Retry, Start, Restart, Update) resume it.
+`protocol-upgrade-client` as for a running newer daemon; an older major or no installation installs
+the matching version as before. A damaged installation (a `current` link that fails validation, or a
+manifest that is missing, not a regular file, over 16 KiB, unreadable within 5 s or malformed) is
+repaired the same way. A daemon that does not answer the dial in time is running: it is never
+started, restarted or replaced. Every automatic start counts, including one that installs or repairs
+first: after 3 within 10 minutes the Host pauses for manual recovery with a message saying why. An
+explicit Connect or Retry gets an attempt of its own, even if it lands while an attempt is awaiting
+SSH, provisioning, the handshake, the SSH probe or its retry delay; that attempt verifies the daemon
+again, its start is not counted, and it resets the bound, as do Install, Start, Restart and Update.
+A successful Stop pauses automatic recovery; explicit actions resume it.
 When the daemon must be installed or the user explicitly requests an update, the desktop downloads
 the channel pointer for its protocol major, then downloads and executes that version's immutable
 `apps/workspace-server/install.sh` on the remote with the selected version pinned. Canary desktops

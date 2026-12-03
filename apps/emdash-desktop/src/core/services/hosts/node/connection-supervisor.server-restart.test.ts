@@ -20,27 +20,28 @@ describe('Host supervisor when the workspace server stops', () => {
     sshConnectionId: 'acceptance-host',
     socketPath: '/workspace.sock',
   };
-  let prepare: Mock<(signal: AbortSignal) => Promise<typeof target>>;
-  let explicit: Mock<() => void>;
+  let prepare: Mock<
+    (signal: AbortSignal, options?: { explicit?: boolean }) => Promise<typeof target>
+  >;
+  /** Which prepare calls an explicit Connect or Retry caused, in order. */
+  const explicitFlags = () => prepare.mock.calls.map(([, options]) => options?.explicit === true);
 
   beforeEach(() => {
     vi.useFakeTimers();
     peer = createFaultPeer();
     running = true;
-    explicit = vi.fn();
-    prepare = vi.fn(async (_signal: AbortSignal) => {
+    prepare = vi.fn(async (_signal: AbortSignal, _options?: { explicit?: boolean }) => {
       running = true;
       return target;
     });
     driver = createSupervisorDriver(peer, {
       runtime: {
-        prepare: (signal) => prepare(signal),
+        prepare: (signal, options) => prepare(signal, options),
         open: async () => {
           if (!running) throw new Error('open failed: no such socket');
           return await peer.openTransport();
         },
         cancel() {},
-        explicit,
       },
     });
   });
@@ -65,7 +66,7 @@ describe('Host supervisor when the workspace server stops', () => {
     expect(prepare).toHaveBeenCalledTimes(2);
     expect(driver.state.kind).toBe('ready');
     // Only the initial Connect was explicit: the recovery's start counts as automatic.
-    expect(explicit).toHaveBeenCalledTimes(1);
+    expect(explicitFlags()).toEqual([true, false]);
   });
 
   it('Retry prepares again when the cached target no longer opens', async () => {
@@ -121,7 +122,7 @@ describe('Host supervisor when the workspace server stops', () => {
 
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(peer.opens).toBe(opens);
-    expect(explicit).toHaveBeenCalledTimes(1);
+    expect(explicitFlags()).toEqual([true]);
     expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
   });
 
@@ -158,7 +159,7 @@ describe('Host supervisor when the workspace server stops', () => {
 
       expect(prepare).toHaveBeenCalledTimes(2);
       expect(running).toBe(true);
-      expect(explicit).toHaveBeenCalledTimes(2);
+      expect(explicitFlags()).toEqual([true, true]);
       expect(driver.state.kind).toBe('ready');
     }
   );
@@ -175,13 +176,12 @@ describe('Host supervisor when the workspace server stops', () => {
         probe: () => (probe ??= deferred<void>()).promise,
       },
       runtime: {
-        prepare: (signal) => prepare(signal),
+        prepare: (signal, options) => prepare(signal, options),
         open: async () => {
           if (!running) throw new Error('open failed: no such socket');
           return await peer.openTransport();
         },
         cancel() {},
-        explicit,
       },
     });
     await driver.connect();
@@ -196,6 +196,7 @@ describe('Host supervisor when the workspace server stops', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(prepare).toHaveBeenCalledTimes(2);
+    expect(explicitFlags()).toEqual([true, true]);
     expect(running).toBe(true);
     expect(driver.state.kind).toBe('ready');
   });

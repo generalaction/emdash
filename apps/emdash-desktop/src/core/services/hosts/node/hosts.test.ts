@@ -15,6 +15,7 @@ const ports = vi.hoisted(() => ({
   cancel: vi.fn(async () => {}),
   open: vi.fn(),
   drop: vi.fn(),
+  resetAutomaticStarts: vi.fn(),
   probe: vi.fn(async () => ({ platform: 'posix', home: '/home/test' })),
   install: vi.fn(async (_options: { signal?: AbortSignal }) => {}),
   installedVersion: vi.fn(async () => '1.0.0'),
@@ -47,6 +48,7 @@ vi.mock('./workspace-server/provision/provisioner', async (importOriginal) => ({
     ensure = ports.prepare;
     cancel = ports.cancel;
     drop = ports.drop;
+    resetAutomaticStarts = ports.resetAutomaticStarts;
   },
 }));
 vi.mock('./workspace-server/connect/ssh-streamlocal-transport', () => ({

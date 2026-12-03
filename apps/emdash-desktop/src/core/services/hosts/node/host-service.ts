@@ -127,7 +127,7 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
       },
     },
     runtime: {
-      prepare: (signal) => {
+      prepare: (signal, { explicit }) => {
         scope.signal.throwIfAborted();
         const abort = () => {
           void provisioner.cancel();
@@ -135,7 +135,7 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
         signal.addEventListener('abort', abort, { once: true });
         // The supervisor prepares only when it holds no usable target: verify the daemon again.
         provisioner.drop();
-        return waitWithSignal(provisioner.ensure(), signal).finally(() =>
+        return waitWithSignal(provisioner.ensure({ explicit }), signal).finally(() =>
           signal.removeEventListener('abort', abort)
         );
       },
@@ -146,7 +146,6 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
       cancel: () => {
         void provisioner.cancel();
       },
-      explicit: () => provisioner.markExplicit(),
     },
     client: options.client,
     log: (value, detail) =>

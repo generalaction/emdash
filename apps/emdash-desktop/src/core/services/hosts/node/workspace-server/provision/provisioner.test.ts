@@ -156,8 +156,7 @@ describe('WorkspaceServerProvisioner', () => {
     const stoppedAgain = (explicit: boolean) => {
       fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
       fixture.provisioner.drop();
-      if (explicit) fixture.provisioner.markExplicit();
-      return fixture.provisioner.ensure();
+      return fixture.provisioner.ensure({ explicit });
     };
 
     for (let started = 1; started <= 5; started += 1) await stoppedAgain(true);
@@ -168,6 +167,56 @@ describe('WorkspaceServerProvisioner', () => {
     expect(fixture.daemon.start).toHaveBeenCalledTimes(5 + AUTOMATIC_START_LIMIT);
     await fixture.dispose();
   });
+
+  it('repairs a tampered current link by installing, as for an unreadable manifest', async () => {
+    const fixture = createProvisionerFixture();
+    fixture.installer.installedVersion.mockRejectedValueOnce(
+      new WorkspaceServerInstallError(
+        'install-failed',
+        'The managed workspace-server current link points outside versions/: /tmp/x'
+      )
+    );
+    fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+
+    await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
+
+    expect(fixture.installer.install).toHaveBeenCalledOnce();
+    expect(fixture.daemon.start).toHaveBeenCalledOnce();
+    await fixture.dispose();
+  });
+
+  it.each([
+    ['an unreadable manifest', undefined, 'damaged'],
+    ['an older protocol major', '12.2.0', 'stopped'],
+  ])(
+    'bounds repeated install-and-start over a stopped server with %s',
+    async (_name, protocolVersion, message) => {
+      const clock = createManualClock(1_000);
+      const fixture = createProvisionerFixture({
+        installedVersion: '0.1.17',
+        protocolVersion,
+        clock,
+      });
+      const stoppedAgain = () => {
+        fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
+        fixture.provisioner.drop();
+        return fixture.provisioner.ensure();
+      };
+
+      for (let started = 1; started <= AUTOMATIC_START_LIMIT; started += 1) {
+        await expect(stoppedAgain()).resolves.toMatchObject({ kind: 'ssh' });
+        await clock.advanceBy(60_000);
+      }
+      await expect(stoppedAgain()).rejects.toMatchObject({
+        code: 'daemon-start-failed',
+        manualRecovery: true,
+        message: expect.stringContaining(message),
+      });
+      expect(fixture.daemon.start).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT);
+      expect(fixture.installer.install).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT);
+      await fixture.dispose();
+    }
+  );
 
   it('leaves a running server that does not answer in time alone', async () => {
     const fixture = createProvisionerFixture({ installedVersion: '1.2.3' });
@@ -185,10 +234,10 @@ describe('WorkspaceServerProvisioner', () => {
   it('stops starting a server that keeps stopping until an explicit retry', async () => {
     const clock = createManualClock(1_000);
     const fixture = createProvisionerFixture({ installedVersion: '1.2.3', clock });
-    const stoppedAgain = async () => {
+    const stoppedAgain = async (explicit = false) => {
       fixture.dialOnce.mockRejectedValueOnce(new Error('open failed'));
       fixture.provisioner.drop();
-      return fixture.provisioner.ensure();
+      return fixture.provisioner.ensure({ explicit });
     };
 
     for (let started = 1; started <= AUTOMATIC_START_LIMIT; started += 1) {
@@ -205,10 +254,13 @@ describe('WorkspaceServerProvisioner', () => {
     expect(fixture.status('ssh-1')).toMatchObject({ status: 'failed' });
     expect(fixture.logger.warn).toHaveBeenCalledOnce();
 
-    // The supervisor stops on that failure; the next ensure comes from an explicit retry.
-    fixture.provisioner.markExplicit();
-    await expect(stoppedAgain()).resolves.toMatchObject({ kind: 'ssh' });
-    expect(fixture.daemon.start).toHaveBeenCalledTimes(AUTOMATIC_START_LIMIT + 1);
+    // The supervisor stops on that failure; the next ensure comes from an explicit retry, after
+    // which automatic starts have their full bound again.
+    await expect(stoppedAgain(true)).resolves.toMatchObject({ kind: 'ssh' });
+    for (let started = 1; started <= AUTOMATIC_START_LIMIT; started += 1)
+      await expect(stoppedAgain()).resolves.toMatchObject({ kind: 'ssh' });
+    await expect(stoppedAgain()).rejects.toMatchObject({ manualRecovery: true });
+    expect(fixture.daemon.start).toHaveBeenCalledTimes(2 * AUTOMATIC_START_LIMIT + 1);
     expect(fixture.installer.install).not.toHaveBeenCalled();
     await fixture.dispose();
   });

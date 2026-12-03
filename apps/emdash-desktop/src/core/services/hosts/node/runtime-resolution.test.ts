@@ -34,6 +34,14 @@ describe('translateHostPreparationError', () => {
       runtimeHostUnavailable(host, 'daemon-start-failed', 'Host runtime could not start'),
     ],
     [
+      'daemon start failure that stopped automatic recovery',
+      'provisioning',
+      new WorkspaceServerProvisionError('daemon-start-failed', 'stopped 3 times in 10 minutes', {
+        manualRecovery: true,
+      }),
+      runtimeHostUnavailable(host, 'daemon-start-failed', 'stopped 3 times in 10 minutes'),
+    ],
+    [
       'artifact download failure',
       'provisioning',
       new WorkspaceServerProvisionError('artifact-download-failed', 'raw download failure'),

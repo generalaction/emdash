@@ -79,7 +79,6 @@ export class WorkspaceServerProvisioner {
   private run: EnsureRun | undefined;
   private target: SshWorkspaceServerTarget | undefined;
   private automaticStarts: number[] = [];
-  private explicitStart = false;
   private readonly dialOnce: WorkspaceServerDialer['dialOnce'];
   private readonly clock: Clock;
 
@@ -88,7 +87,8 @@ export class WorkspaceServerProvisioner {
     this.clock = deps.clock ?? systemClock;
   }
 
-  ensure(): Promise<SshWorkspaceServerTarget> {
+  /** `explicit`: a Connect or Retry asked for this run, so its start is not an automatic one. */
+  ensure(options: { explicit?: boolean } = {}): Promise<SshWorkspaceServerTarget> {
     if (this.deps.scope.disposed) return Promise.reject(this.deps.scope.signal.reason);
     const connectionId = this.deps.connectionId;
     const cached = this.target;
@@ -97,7 +97,9 @@ export class WorkspaceServerProvisioner {
     if (existing) return existing.promise;
 
     const runScope = this.deps.scope.child(`ensure:${connectionId}`);
-    const run = runScope.run('provision', (signal) => this.runEnsure(connectionId, signal));
+    const run = runScope.run('provision', (signal) =>
+      this.runEnsure(connectionId, signal, options.explicit === true)
+    );
     const token = Symbol(connectionId);
     const promise = run
       .value()
@@ -121,9 +123,8 @@ export class WorkspaceServerProvisioner {
     return entry.promise;
   }
 
-  /** The next provisioning follows an explicit Connect or Retry: its start is not automatic. */
-  markExplicit(): void {
-    this.explicitStart = true;
+  /** An explicit action started or replaced the server: automatic starts get their full bound. */
+  resetAutomaticStarts(): void {
     this.automaticStarts = [];
   }
 
@@ -148,10 +149,10 @@ export class WorkspaceServerProvisioner {
 
   private async runEnsure(
     connectionId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    explicit: boolean
   ): Promise<SshWorkspaceServerTarget> {
-    const explicit = this.explicitStart;
-    this.explicitStart = false;
+    if (explicit) this.resetAutomaticStarts();
     try {
       // Intentionally quiet until the outcome is known: routine ensures against
       // an already-running server must not flap the published status.
@@ -193,11 +194,20 @@ export class WorkspaceServerProvisioner {
           break;
       }
 
-      const installed = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      // What is wrong with the installation, when it cannot be read: it is repaired by installing.
+      let damaged: string | undefined;
+      let installed: string | undefined;
+      try {
+        installed = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      } catch (error) {
+        if (!(error instanceof WorkspaceServerInstallError)) throw error;
+        damaged = error.message;
+      }
       throwIfAborted(signal);
       // A dial that timed out reached a server that is running but slow: never restart or replace
       // it, and let the connection's own handshake deadline decide.
-      if (installed !== undefined && outcome.error instanceof TimeoutError) return target;
+      if ((installed !== undefined || damaged) && outcome.error instanceof TimeoutError)
+        return target;
       // No server is running. Never downgrade: start an installed server this desktop can talk to,
       // stop at a newer protocol major, and install the matching version over an older one.
       const major =
@@ -210,6 +220,8 @@ export class WorkspaceServerProvisioner {
               signal
             );
       throwIfAborted(signal);
+      if (installed !== undefined && major === undefined)
+        damaged = `version ${installed} has no readable manifest.json`;
       if (major !== undefined && major > protocolMajor()) {
         throw protocolError(
           new WorkspaceServerProtocolError({
@@ -220,9 +232,9 @@ export class WorkspaceServerProvisioner {
           })
         );
       }
-      if (major === protocolMajor()) {
-        if (!explicit) this.countAutomaticStart();
-      } else await this.install(connectionId, layout, signal);
+      // Every automatic start counts, including one that installs or repairs first.
+      if (!explicit) this.countAutomaticStart(damaged);
+      if (major !== protocolMajor()) await this.install(connectionId, layout, signal);
       throwIfAborted(signal);
       await this.start(connectionId, layout, signal);
       throwIfAborted(signal);
@@ -246,7 +258,7 @@ export class WorkspaceServerProvisioner {
   }
 
   /** Bounds automatic starts of an installed server so one that keeps stopping is not looped. */
-  private countAutomaticStart(): void {
+  private countAutomaticStart(damaged: string | undefined): void {
     const now = this.clock.now();
     this.automaticStarts = this.automaticStarts.filter(
       (at) => now - at < AUTOMATIC_START_WINDOW_MS
@@ -255,10 +267,14 @@ export class WorkspaceServerProvisioner {
       // Automatic recovery stops here; the next start comes from an explicit Connect or Retry.
       this.deps.logger?.warn('Workspace server keeps stopping; not starting it automatically', {
         connectionId: this.deps.connectionId,
+        damaged,
       });
+      const window = `${AUTOMATIC_START_LIMIT} times in ${AUTOMATIC_START_WINDOW_MS / 60_000} minutes`;
       throw new WorkspaceServerProvisionError(
         'daemon-start-failed',
-        `The workspace server stopped ${AUTOMATIC_START_LIMIT} times in ${AUTOMATIC_START_WINDOW_MS / 60_000} minutes and was not started again`,
+        damaged
+          ? `The workspace server installation is damaged (${damaged}). It was repaired and started ${window} and is not repaired again automatically. Use Retry; if this repeats, delete ~/.emdash/workspace-server on the machine so it is installed again.`
+          : `The workspace server stopped ${window} and is not started again automatically; use Retry or Start.`,
         { manualRecovery: true }
       );
     }

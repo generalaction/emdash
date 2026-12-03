@@ -13,6 +13,8 @@ import type { WorkspaceServerSshPort } from '../ports';
 export const DEFAULT_WORKSPACE_SERVER_INSTALL_BASE_URL =
   'https://releases.emdash.sh/workspace-server';
 
+const MANIFEST_MAX_BYTES = 16 * 1_024;
+
 export type WorkspaceServerInstallErrorCode =
   | 'unsupported-platform'
   | 'artifact-download-failed'
@@ -63,21 +65,42 @@ export class WorkspaceServerInstaller {
     return await this.installedVersionFromProxy(proxy, layout, signal);
   }
 
-  /** The protocol major an installed artifact declares in its manifest, if readable. */
+  /**
+   * The protocol major an installed artifact declares in its manifest, or undefined when the
+   * manifest is missing, not a regular file, too large, too slow to read or malformed. The path is
+   * passed to a constant script as `$1`, quoted like every other control-plane argument.
+   */
   async installedProtocolMajor(
     connectionId: string,
     layout: WorkspaceServerLayout,
     version: string,
     signal?: AbortSignal
   ): Promise<number | undefined> {
-    const proxy = await this.ssh.ensureProxy(connectionId);
     const manifest = path.posix.join(layout.versionDirectory(version), 'manifest.json');
-    const result = await proxy.exec(
-      { command: 'cat', args: ['--', manifest] },
-      { signal, timeoutMs: 10_000, maxStdoutBytes: 16 * 1_024, maxStderrBytes: 4_096 }
-    );
+    const proxy = await this.ssh.ensureProxy(connectionId);
+    let result;
     try {
-      const declared: unknown = result.exitCode === 0 && JSON.parse(result.stdout)?.protocolVersion;
+      result = await proxy.exec(
+        {
+          command: 'sh',
+          args: [
+            '-c',
+            `test -f "$1" && exec head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"`,
+            'sh',
+            manifest,
+          ],
+        },
+        { signal, timeoutMs: 5_000, maxStdoutBytes: 2 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }
+      );
+    } catch (error) {
+      // The exec's own bounds; any other failure (a lost connection, an abort) fails the attempt.
+      const name = error instanceof Error ? error.name : '';
+      if (name === 'SshExecTimeoutError' || name === 'SshExecOutputOverflowError') return undefined;
+      throw error;
+    }
+    if (result.exitCode !== 0 || result.stdout.length > MANIFEST_MAX_BYTES) return undefined;
+    try {
+      const declared: unknown = JSON.parse(result.stdout)?.protocolVersion;
       return typeof declared === 'string' ? protocolMajor(declared) : undefined;
     } catch {
       return undefined;
