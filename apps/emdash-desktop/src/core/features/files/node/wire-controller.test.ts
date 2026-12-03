@@ -8,10 +8,10 @@ import {
 import type { RuntimeResolveError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import type { LiveSource } from '@emdash/wire/rpc';
-import { encodeTopic, isDownloadFileOpenResult } from '@emdash/wire/rpc';
+import { encodeTopic, isDownloadFileOpenResult, WireError } from '@emdash/wire/rpc';
 import { describe, expect, it, vi } from 'vitest';
 import { filesWireContract } from '../api';
-import { createFilesWireController } from './wire-controller';
+import { createFilesWireController, gitContentModel } from './wire-controller';
 
 const remoteHost = hostRef('remote', 'ssh-2');
 
@@ -200,3 +200,27 @@ function liveSource(data: unknown): LiveSource {
     subscribe: () => () => {},
   };
 }
+
+describe('gitContentModel', () => {
+  const path = 'big.txt' as never;
+  const text = { kind: 'text', oid: 'abc', byteSize: 2, content: 'hi' } as never;
+
+  it('shows content the host cannot send in one piece as too large, not the last value', () => {
+    const error = new WireError('TOO_LARGE', "Wire live value 'x' is too large to send");
+    expect(gitContentModel({ status: 'error', value: text, error }, path)).toEqual({
+      kind: 'too-large',
+      path,
+      byteSize: 0,
+      limit: 0,
+    });
+  });
+
+  it('keeps the last value for other errors and maps live values', () => {
+    const error = new WireError('DISCONNECTED', 'gone');
+    expect(gitContentModel({ status: 'error', value: text, error }, path)).toMatchObject({
+      kind: 'text',
+      content: 'hi',
+    });
+    expect(gitContentModel({ status: 'live', value: text }, path)).toMatchObject({ kind: 'text' });
+  });
+});
