@@ -174,8 +174,9 @@ async function runProjectDeletion(
 }
 
 /**
- * Tracked registry rows referenced by the project (task workspaces + the repository row)
- * and not owned elsewhere (`loadForeignOwnership`). Rows can be shared: a project re-added on
+ * Tracked registry rows referenced by the project: task workspaces + the repository row.
+ * All of them give session cleanup its paths; which ones may be removed is decided per row
+ * by `loadForeignOwnership` in the removal loop. Rows can be shared: a project re-added on
  * a folder after an interrupted delete, or a duplicate project that the registry backfill
  * retired by tombstoning it onto the survivor's workspace.
  */
@@ -192,13 +193,10 @@ async function loadProjectRegistryRows(
   );
   if (project.repositoryWorkspaceId) candidateIds.add(project.repositoryWorkspaceId);
   if (candidateIds.size === 0) return [];
-  const candidates = await db
+  return db
     .select()
     .from(workspaces)
     .where(and(inArray(workspaces.id, [...candidateIds]), liveWorkspaces()));
-
-  const owned = await loadForeignOwnership(db, project.id);
-  return candidates.filter((row) => !owned(row));
 }
 
 /**
