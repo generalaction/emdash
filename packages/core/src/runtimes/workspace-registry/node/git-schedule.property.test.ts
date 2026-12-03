@@ -33,8 +33,6 @@ import {
 //   ExecError message, so a lock line followed by more than ~2,000 characters of output
 //   (or redacted) was not retried.
 
-const params = { seed: 0x95a3, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 const SPELLINGS = ['/r/repo', '/r/repo/', '/r/x/../repo', '/r/./repo'];
 const CAPACITY = 1;
 const HEADROOM = 1;
@@ -255,8 +253,7 @@ describe('GitSchedule + WorktreeWriteLocks (fc.commands)', () => {
         }
         expect(model.ops.every((op) => op.state === 'done')).toBe(true);
         expect(real.idles.every((idle) => idle.resolved)).toBe(true);
-      }),
-      params
+      })
     );
   });
 });
@@ -273,8 +270,7 @@ describe('isTransientLockError (property)', () => {
           const error = new ExecError('git', ['worktree', 'add'], 128, '', stderr);
           expect(isTransientLockError(error)).toBe(lock !== undefined);
         }
-      ),
-      params
+      )
     );
   });
 });

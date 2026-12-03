@@ -15,8 +15,6 @@ import { listRepositoryWorktrees } from './observe-git';
 // - 4cbe308519 (#3454 part): newline-split parsing truncated worktree paths containing a
 //   newline and shifted every later record.
 
-const params = { seed: 0x3454, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 type ModelWorktree = {
   path: string;
   branch: string | null;
@@ -118,8 +116,7 @@ describe('listRepositoryWorktrees (property)', () => {
             }))
           );
         }
-      ),
-      params
+      )
     );
   });
 });

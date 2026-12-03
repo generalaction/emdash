@@ -15,7 +15,6 @@ import { getCommitFiles } from './log';
 // - f8450bd7c3 (#3243): commit file lookup parsed git's quoted, escaped display paths as
 //   names, so files with special characters were missing or misnamed in a commit's list.
 
-const params = { seed: 0x3243, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
 // The status a reader of `git diff-tree --name-status` expects for each code.
 const STATUS_OF = { A: 'added', M: 'modified', D: 'deleted', R100: 'renamed' } as const;
 
@@ -130,8 +129,7 @@ describe('getCommitFiles (property)', () => {
             }))
           );
         }
-      ),
-      params
+      )
     );
   });
 });

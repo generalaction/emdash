@@ -16,8 +16,6 @@ import { resolveRootIdentity } from './identity';
 //   distinct directories differing only by normalization or case shared one root, and
 //   reads/writes of one landed in the other.
 
-const params = { seed: 0x3547, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 let base: string;
 let counter = 0;
 
@@ -75,8 +73,7 @@ describe('resolveRootIdentity (property)', () => {
         if (!idA.success || !idB.success) throw new Error('resolve failed');
         const sameDirectory = (await realpath(a)) === (await realpath(b));
         expect(idA.data.rootId === idB.data.rootId).toBe(sameDirectory);
-      }),
-      params
+      })
     );
   });
 });

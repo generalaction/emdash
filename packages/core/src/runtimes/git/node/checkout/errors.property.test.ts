@@ -11,8 +11,6 @@ import { assertSafeGitRemoteUrl, GitRemoteUrlValidationError } from './errors';
 // - 513bfbe017 (#3576): the rejected URL was echoed verbatim into the error message, which
 //   becomes a Wire error, so a token-bearing URL reached the desktop and its logs.
 
-const params = { seed: 0x3576, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 const secretArb = fc.stringMatching(/^[A-Za-z0-9_]{12,32}$/);
 const urlArb = fc.record({
   dashes: fc.constantFrom('-', '--', '--upload-pack='),
@@ -39,8 +37,7 @@ describe('assertSafeGitRemoteUrl (property)', () => {
         for (const text of [error.message, error.url]) {
           expect(text).not.toContain(password);
         }
-      }),
-      params
+      })
     );
   });
 });

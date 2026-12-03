@@ -17,8 +17,6 @@ import { getLog } from './log';
 // - 4cbb650dbb: a tag name containing a comma (`v1,2`) was truncated when parsing
 //   decorations.
 
-const params = { seed: 0x3258, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 type ModelCommit = {
   hash: string;
   parents: string[];
@@ -137,8 +135,7 @@ describe('getLog (property)', () => {
             }))
           );
         }
-      ),
-      params
+      )
     );
   });
 });

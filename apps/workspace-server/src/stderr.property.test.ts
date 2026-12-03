@@ -13,8 +13,6 @@ import { errorText, writeStderrLine } from './stderr';
 // - 4155493734, 56d4600b28 (#3456): startup/status failures were written to stderr (the
 //   daemon's log file) unredacted, so credentials in error messages were persisted.
 
-const params = { seed: 0x3456, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -65,8 +63,7 @@ describe('writeStderrLine (property)', () => {
         expect(written).toContain(leak.keeps);
         if (!leak.toEndOfLine) expect(written.endsWith(`${leak.keeps} ${after}\n`)).toBe(true);
         expect(written).not.toContain(leak.secret);
-      }),
-      params
+      })
     );
   });
 });

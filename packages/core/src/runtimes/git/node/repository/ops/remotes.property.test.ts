@@ -13,8 +13,6 @@ import { computeRemotesState } from './remotes';
 // - d21ac9d0b9 / 8094afe2c8 (#3515): remote URLs/paths containing spaces were dropped by
 //   the `\S+` regex, so local-path remotes such as `/Users/me/My Repos/x` vanished.
 
-const params = { seed: 0x3515, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 function remoteExec(stdout: string): BoundExec {
   const fail = () => {
     throw new Error('unexpected git execution');
@@ -70,8 +68,7 @@ describe('computeRemotesState (property)', () => {
           const state = await computeRemotesState(remoteExec(`${stdout}\n`));
           expect(state.remotes).toEqual(remotes.map(({ name, url }) => ({ name, url })));
         }
-      ),
-      params
+      )
     );
   });
 });

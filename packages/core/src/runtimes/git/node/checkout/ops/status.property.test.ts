@@ -16,8 +16,6 @@ import { buildStatusState } from './status';
 // - caeb3a0a0d (#3483): a file named `__proto__` replaced the dictionary's prototype and
 //   vanished from the changes view.
 
-const params = { seed: 0x3483, numRuns: Number(process.env.FC_NUM_RUNS ?? 100) };
-
 const PROTO_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'];
 
 const segmentArb = fc.oneof(
@@ -128,8 +126,7 @@ describe('git status porcelain v2 pipeline (property)', () => {
         expect(parsed.map(({ headOid: _h, indexOid: _i, ...rest }) => rest)).toEqual(
           entries.map(expected)
         );
-      }),
-      params
+      })
     );
   });
 
@@ -144,8 +141,7 @@ describe('git status porcelain v2 pipeline (property)', () => {
           expect(Object.prototype.hasOwnProperty.call(state.entries, currentPath)).toBe(true);
           expect(state.entries[currentPath as keyof typeof state.entries]?.path).toBe(currentPath);
         }
-      }),
-      params
+      })
     );
   });
 });
