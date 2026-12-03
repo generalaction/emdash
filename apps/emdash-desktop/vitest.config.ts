@@ -60,6 +60,7 @@ export default defineConfig({
             'src/renderer/tests/browser/**',
             'src/main/db/tests/migrations/**',
             'src/main/db/legacy-port/**/*.test.ts',
+            'src/main/bootstrap/**/*.db.test.ts',
             'src/main/core/**/*.db.test.ts',
           ],
         },
@@ -77,6 +78,7 @@ export default defineConfig({
           include: [
             'src/core/features/**/*.db.test.ts',
             'src/core/services/**/*.db.test.ts',
+            'src/main/bootstrap/**/*.db.test.ts',
             'src/main/core/**/*.db.test.ts',
             'src/main/db/legacy-port/**/*.test.ts',
             'src/main/host/**/*.db.test.ts',

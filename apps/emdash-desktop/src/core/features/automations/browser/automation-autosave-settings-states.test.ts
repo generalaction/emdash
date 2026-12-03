@@ -324,6 +324,11 @@ vi.mock('@core/features/tasks/api/browser/create-task-modal/use-project-workspac
     data: [
       { key: 'root', workspaceId: 'workspace-1', kind: 'repository', branchName: 'main' },
       { key: 'ws-2', workspaceId: 'ws-2', kind: 'worktree', branchName: 'feature' },
+      // A worktree of an archived task, one a deleted task left, and one adopted from
+      // outside Emdash: the picker lists them all.
+      { key: 'ws-archived', workspaceId: 'ws-archived', kind: 'worktree', branchName: 'old' },
+      { key: 'ws-unlinked', workspaceId: 'ws-unlinked', kind: 'worktree', branchName: 'left' },
+      { key: 'ws-adopted', workspaceId: 'ws-adopted', kind: 'worktree', branchName: 'outside' },
     ],
     isLoading: false,
   }),
@@ -1337,6 +1342,30 @@ describe('automation auto-save with the real branch name hook', () => {
       expect(savedWorkspaces()).toEqual([{ kind: 'repository-instance', workspaceId: 'ws-2' }]);
       expectStoredMatchesForm(1);
     });
+
+    it.each(['workspace-1', 'ws-2', 'ws-archived', 'ws-unlinked', 'ws-adopted'])(
+      'stores %s when it is picked to reuse',
+      async (workspaceId) => {
+        await openWith({
+          ...inRepository,
+          taskConfig: {
+            ...inRepository.taskConfig!,
+            workspaceConfig: {
+              version: '2',
+              git: { kind: 'none' },
+              workspace: {
+                kind: 'repository-instance',
+                workspaceId: workspaceId === 'ws-2' ? 'workspace-1' : 'ws-2',
+              },
+            },
+          },
+        });
+        await act(async () => form().workspaceConfig.setSelectedWorkspaceId(workspaceId));
+
+        expect(savedWorkspaces()).toEqual([{ kind: 'repository-instance', workspaceId }]);
+        expectStoredMatchesForm(1);
+      }
+    );
 
     it('keeps the worktree an automation reuses when another setting is edited', async () => {
       await openWith(inWorktree);

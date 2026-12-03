@@ -101,6 +101,7 @@ import {
   deactivateWorkspaceParticipants,
 } from '@core/features/workspaces/api/node/lifecycle-participants';
 import { WorkspacePlacementResolver } from '@core/features/workspaces/api/node/placement/workspace-placement-resolver';
+import { resolveProjectWorkspaceTarget } from '@core/features/workspaces/api/node/project-workspace-target';
 import { WorkspaceCreations } from '@core/features/workspaces/api/node/registry-verbs';
 import { acquireWorkspaceRuntime } from '@core/features/workspaces/api/node/runtime-access';
 import type { TaskProviderOpts } from '@core/features/workspaces/api/node/workspace-factory';
@@ -467,7 +468,8 @@ export async function bootServices(
             const attached = projectManager.requireAttached(project.id);
             return attached.success ? attached.data.repoFacts.get() : null;
           },
-          resolveWorkspace: (workspaceId) => workspaceIdentity.resolve(workspaceId),
+          resolveProjectWorkspace: (project, workspaceId) =>
+            resolveProjectWorkspaceTarget(db, project, workspaceId),
           resolveWorktreePool: (project) => workspacePlacement.resolveWorktreePool(project),
         },
         automation
