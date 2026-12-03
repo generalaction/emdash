@@ -1037,6 +1037,8 @@ describe('redaction time on adversarial input', () => {
     ['many short failing folded lines', 'Authorization: x\n  a=b  ,  c d\n'],
     ['a long run of spaces', ' '],
     ['repeated keys with empty values', 'password:\n'],
+    ['repeated keys before serialized carriage returns', 'password:\\r\\r\\r\\n'],
+    ['a key before a long run of serialized carriage returns', '\\r', 'password:', 'x'],
     ['repeated keys followed by stack frames', 'Error: token:\n    at foo (x.ts:1:1)\n'],
     ['a long stack-frame location', 'a', 'password:\n    at foo (', ':1:1)'],
     ['a lone next-line value followed by blanks and text', ' ', 'password:\nhunter2', 'x'],
@@ -1204,6 +1206,40 @@ describe('multi-megabyte lines', { timeout: 60_000 }, () => {
   ])('withholds, rather than throws on or returns, %s', (_shape, head, unit) => {
     const input = `${head}${fill(unit)}`;
     expect(redactAll(input)).toBe(withheldText(input));
+  });
+});
+
+describe('serialized line breaks after a key', () => {
+  it.each([
+    ['carriage returns', '\\r'],
+    ['double-escaped carriage returns', '\\\\r'],
+  ])('scans a long run of serialized %s without withholding the line', (_shape, unit) => {
+    const input = `password:${unit.repeat(100_000)}x`;
+    expect(redactSecrets(input)).toBe(input);
+  });
+
+  // The serialized form of each input must redact as the raw form does: `\r\r\n` is two breaks
+  // (a lone `\r`, then `\r\n`), raw or serialized.
+  it.each([
+    'password:\r\r\nFAKE_VALUE',
+    'password:\r\r\n  FAKE_VALUE',
+    'password:\r\r\r\nFAKE_VALUE',
+    'password:\r\rFAKE_VALUE',
+    'password:\r\nFAKE_VALUE',
+    'password:\r\n  FAKE_VALUE',
+    'password:\rFAKE_VALUE',
+    'password\r\n:\r\nFAKE_VALUE',
+    'token:\r\n\r\nFAKE_VALUE',
+    'Authorization:\r\r\n  Bearer FAKE_VALUE',
+    'remote: password:\r\r\nremote:   FAKE_VALUE',
+  ])('treats serialized line breaks as the raw ones: %j', (input) => {
+    expect(JSON.parse(redactSecrets(JSON.stringify({ msg: input })))).toEqual({
+      msg: redactSecrets(input),
+    });
+    const nested = JSON.stringify({ msg: JSON.stringify({ msg: input }) });
+    expect(JSON.parse(JSON.parse(redactSecrets(nested)).msg)).toEqual({
+      msg: redactSecrets(input),
+    });
   });
 });
 

@@ -462,7 +462,10 @@ function redactJwts(value: string): string {
   return replaceTokens(value, 'REDACTED_JWT', find);
 }
 
-/** A raw or serialized line break at `index`, as its length, or 0. */
+/**
+ * A raw or serialized line break at `index`, as its length, or 0. A `\r` takes at most one `\n`
+ * right after it, raw or serialized, so `\r\r\n` is two breaks in either form.
+ */
 function lineBreakLength(value: string, index: number): number {
   const code = value.charCodeAt(index);
   if (code === 13) return value.charCodeAt(index + 1) === 10 ? 2 : 1;
@@ -474,8 +477,9 @@ function lineBreakLength(value: string, index: number): number {
   if (letter === 110) return end + 1 - index;
   if (letter !== 114) return 0;
   // A serialized "\r\n" is one break.
-  const next = lineBreakLength(value, end + 1);
-  return end + 1 - index + (next > 0 && value.charCodeAt(end + next) === 110 ? next : 0);
+  let after = end + 1;
+  while (value.charCodeAt(after) === 92) after++;
+  return after > end + 1 && value.charCodeAt(after) === 110 ? after + 1 - index : end + 1 - index;
 }
 
 /** The start of the line containing `index`: just after the previous raw or serialized break. */
