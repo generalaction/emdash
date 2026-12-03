@@ -94,6 +94,13 @@ class MemoryPluginFs implements PluginFs {
     }
     return [...entries].sort();
   }
+
+  /** No links in memory: a path that exists (as a file or a folder of files) is its own real path. */
+  async realpath(path: string): Promise<string | null> {
+    const prefix = `${path}/`;
+    const exists = [...this.files.keys()].some((key) => key === path || key.startsWith(prefix));
+    return exists ? `/memory/${path}` : null;
+  }
 }
 
 describe('AgentConfigRuntime', () => {

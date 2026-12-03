@@ -6,6 +6,22 @@ export function isValidSkillName(name: string): boolean {
   return /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) && !name.includes('--');
 }
 
+/**
+ * A name that can only mean a direct child of the skills directory: one path segment, not `.`,
+ * `..` or Emdash's own `.emdash` folder, with no separator or NUL, and not ending in a dot or a
+ * space (Windows drops those, which could turn `.. ` into `..`). Any other folder the skills
+ * directory holds passes, whatever its name; new skills still need `isValidSkillName`.
+ */
+export function isSkillFolderName(name: string): boolean {
+  return (
+    name !== '' &&
+    name !== '.emdash' &&
+    !/[/\\\0]/.test(name) &&
+    !name.endsWith('.') &&
+    !name.endsWith(' ')
+  );
+}
+
 export function parseFrontmatter(content: string): {
   frontmatter: SkillFrontmatter;
   body: string;

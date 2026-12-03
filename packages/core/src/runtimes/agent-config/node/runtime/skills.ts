@@ -1,6 +1,8 @@
+import { basename, dirname } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
+  isSkillFolderName,
   isValidSkillName,
   parseFrontmatter,
   type CatalogSkill,
@@ -54,14 +56,10 @@ export class AgentSkillsManager {
     payload: SkillInstallPayload
   ): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     const installId = payload.installId ?? payload.id;
-    if (!isValidSkillName(installId)) {
-      return err({ type: 'invalid-state', message: `Invalid skill name: "${installId}"` });
-    }
     try {
-      await this.deps.agentHost.fs.write(
-        `${SKILLS_ROOT}/${installId}/SKILL.md`,
-        payload.skillMdContent
-      );
+      const dir = await writableSkillDirectory(this.deps.agentHost.fs, installId);
+      if (!dir.success) return dir;
+      await this.deps.agentHost.fs.write(`${dir.data}/SKILL.md`, payload.skillMdContent);
       if (
         payload.source === 'skillssh' &&
         payload.sourceRef &&
@@ -84,6 +82,9 @@ export class AgentSkillsManager {
 
   async removeSkill(name: string): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
+      // Any listed skill can be removed, whatever its folder name. The name is one path segment, so
+      // this deletes the child itself; for a symlink that is the link, never what it points to.
+      if (!isSkillFolderName(name)) return err(invalidSkillName(name));
       await this.deps.agentHost.fs.delete(`${SKILLS_ROOT}/${name}`);
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
       if (installs[name]) {
@@ -101,16 +102,15 @@ export class AgentSkillsManager {
     description: string;
     content?: string;
   }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
-    if (!isValidSkillName(input.name)) {
-      return err({ type: 'invalid-state', message: `Invalid skill name: "${input.name}"` });
-    }
     try {
-      const existing = await this.deps.agentHost.fs.exists(`${SKILLS_ROOT}/${input.name}/SKILL.md`);
+      const dir = await writableSkillDirectory(this.deps.agentHost.fs, input.name);
+      if (!dir.success) return dir;
+      const existing = await this.deps.agentHost.fs.exists(`${dir.data}/SKILL.md`);
       if (existing) {
         return err({ type: 'invalid-state', message: `Skill "${input.name}" already exists` });
       }
       await this.deps.agentHost.fs.write(
-        `${SKILLS_ROOT}/${input.name}/SKILL.md`,
+        `${dir.data}/SKILL.md`,
         generateSkillMd(input.name, input.description, input.content)
       );
       return ok(await this.refresh());
@@ -126,6 +126,34 @@ export class AgentSkillsManager {
   }
 }
 
+/**
+ * The directory to write the new or updated skill `name` into, relative to the plugin fs root.
+ * Accepts only a valid skill name (`isValidSkillName`), and only when the directory does not exist
+ * yet or its real path is a direct child of the real skills directory with the same name, so a
+ * write never follows a link out of it. A file system that cannot resolve links gets no write.
+ */
+async function writableSkillDirectory(
+  fs: PluginFs,
+  name: string
+): Promise<Result<string, AgentConfigSkillsError>> {
+  if (!isValidSkillName(name)) return err(invalidSkillName(name));
+  const dir = `${SKILLS_ROOT}/${name}`;
+  return (await isInsideSkillsRoot(fs, dir, name)) ? ok(dir) : err(invalidSkillName(name));
+}
+
+/** True when `dir` (a child of the skills directory) does not exist or really is that child. */
+async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Promise<boolean> {
+  if (!fs.realpath) return false;
+  const realDir = await fs.realpath(dir);
+  if (realDir === null) return true;
+  const realRoot = await fs.realpath(SKILLS_ROOT);
+  return realRoot !== null && dirname(realDir) === realRoot && basename(realDir) === name;
+}
+
+function invalidSkillName(name: string): AgentConfigSkillsError {
+  return { type: 'invalid-state', message: `Invalid skill name: "${name}"` };
+}
+
 function toIoError(error: unknown): AgentConfigSkillsError {
   return { type: 'io', message: error instanceof Error ? error.message : String(error) };
 }
@@ -135,8 +163,11 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const provenance = await readSkillShInstalls(fs);
   const skills: CatalogSkill[] = [];
   for (const entry of entries) {
-    if (entry === '.emdash') continue;
-    const content = await fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`);
+    if (!isSkillFolderName(entry)) continue;
+    const dir = `${SKILLS_ROOT}/${entry}`;
+    // A skill's SKILL.md is read even through a link, whether the folder or the file is the link;
+    // writes and deletes never follow links.
+    const content = await fs.read(`${dir}/SKILL.md`);
     if (!content) continue;
     const parsed = parseFrontmatter(content);
     const source = provenance[entry] ? 'skillssh' : 'local';

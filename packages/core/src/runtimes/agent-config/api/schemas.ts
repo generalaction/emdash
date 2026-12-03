@@ -3,6 +3,7 @@ import { mcpServerSchema } from '#primitives/mcp/api';
 import {
   catalogSkillSchema,
   createSkillInputSchema,
+  skillFolderNameSchema,
   skillInstallPayloadSchema,
 } from '#primitives/skills/api';
 import { agentAuthStatusSchema } from '#services/agent-plugins/api/plugins/capabilities/auth';
@@ -122,7 +123,12 @@ export const markUrlHandledCommandSchema = providerCommandSchema.extend({ urlId:
 
 export const mcpServerListSchema = z.array(mcpServerSchema);
 export const installedSkillsSchema = z.array(catalogSkillSchema);
-export { createSkillInputSchema, mcpServerSchema, skillInstallPayloadSchema };
+export {
+  createSkillInputSchema,
+  mcpServerSchema,
+  skillFolderNameSchema,
+  skillInstallPayloadSchema,
+};
 
 export type AgentConfigError = z.infer<typeof agentConfigErrorSchema>;
 export type AgentConfigAuthError = z.infer<typeof agentConfigAuthErrorSchema>;
