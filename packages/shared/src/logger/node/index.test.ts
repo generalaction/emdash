@@ -146,7 +146,7 @@ describe('createPinoLogger structural redaction', () => {
     });
   });
 
-  it('keeps the fallback text scan when the walk exceeds its node budget', () => {
+  it('withholds the fields and keeps the message text scan when the walk exceeds its node budget', () => {
     const writes: string[] = [];
     const logger = createPinoLogger({
       destination: { write: (line) => void writes.push(redactAll(line)) },
@@ -156,10 +156,11 @@ describe('createPinoLogger structural redaction', () => {
 
     expect(writes).toHaveLength(1);
     expect(JSON.parse(writes[0]).msg).toBe('Authorization: [REDACTED]');
-    expect(JSON.parse(writes[0]).items).toHaveLength(5000);
+    expect(JSON.parse(writes[0]).items).toBeUndefined();
+    expect(JSON.parse(writes[0]).redaction).toBe(FIELDS_WITHHELD);
   });
 
-  it('writes non-plain values as prepareFields does, without throwing', () => {
+  it('writes non-plain values as prepareFields does, a buffer as a summary, without throwing', () => {
     const lines: string[] = [];
     const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
     class Private {
@@ -191,12 +192,14 @@ describe('createPinoLogger structural redaction', () => {
       url: {},
       box: {},
       nested: { url: {}, box: {} },
-      buffer: { 0: 104, 1: 105 },
+      buffer: '[Buffer: 2 bytes]',
       date: {},
       custom: {},
     });
     expect(JSON.parse(lines[0])).toEqual(
-      expect.objectContaining(JSON.parse(JSON.stringify(prepareFields(values))))
+      expect.objectContaining(
+        JSON.parse(JSON.stringify(prepareFields({ ...values, buffer: '[Buffer: 2 bytes]' })))
+      )
     );
   });
 
@@ -249,17 +252,14 @@ describe('createPinoLogger structural redaction', () => {
     });
   });
 
-  it('writes an over-budget line as prepareFields does, keeping an Error', () => {
+  it('withholds the fields of an over-budget line, keeping its message', () => {
     const lines: string[] = [];
     const logger = createPinoLogger({ destination: { write: (line) => void lines.push(line) } });
 
     logger.warn('over budget', { error: new Error('boom'), pad: new Array(5000).fill(0) });
 
-    expect(JSON.parse(lines[0]).error).toMatchObject({
-      name: 'Error',
-      message: 'boom',
-      stack: expect.stringContaining('boom'),
-    });
+    expect(JSON.parse(lines[0])).toMatchObject({ msg: 'over budget', redaction: FIELDS_WITHHELD });
+    expect(JSON.parse(lines[0]).error).toBeUndefined();
   });
 
   it('writes an own toJSON object by its fields and redacts arrays under auth', () => {

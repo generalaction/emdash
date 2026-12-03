@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createPinoLogger } from './node';
-import { prepareFields } from './prepare';
-import { redactAll } from './redact';
-import { redactFields } from './redact-fields';
+import { redactAll, withheldText } from './redact';
+import { FIELDS_WITHHELD, redactFields } from './redact-fields';
 
 const REDACTED_NAMES = [
   'password',
@@ -196,11 +195,89 @@ describe('redactFields header pairs', () => {
 });
 
 describe('redactFields bounds', () => {
-  it('counts a sparse array by its length and falls back to prepareFields', () => {
-    const value = { items: new Array(5000), apiKey: 'value-1' };
-    expect(redactFields(value)).toEqual(prepareFields(value));
+  const OVER_BUDGET = /node budget/;
+  const credentials = {
+    dbPassword: 'FAKE_DB_VALUE',
+    privateKey: 'FAKE_PRIVATE_VALUE',
+    AWS_SECRET_ACCESS_KEY: 'FAKE_AWS_VALUE',
+  };
+  const fakeValues = /FAKE_(?:DB|PRIVATE|AWS)_VALUE/;
+  const redactedCredentials = {
+    dbPassword: '[REDACTED]',
+    privateKey: '[REDACTED]',
+    AWS_SECRET_ACCESS_KEY: '[REDACTED]',
+  };
+
+  function logLines(log: (logger: ReturnType<typeof createPinoLogger>) => void): string[] {
+    const lines: string[] = [];
+    const logger = createPinoLogger({
+      destination: { write: (line) => void lines.push(redactAll(line)) },
+    });
+    expect(() => log(logger)).not.toThrow();
+    return lines;
+  }
+
+  it('counts a sparse array by its length and fails rather than writing it unredacted', () => {
+    expect(() => redactFields({ items: new Array(5000), apiKey: 'value-1' })).toThrow(OVER_BUDGET);
     const nested = { arr: Array.from({ length: 2047 }, () => new Array(2047)) };
-    expect(redactFields({ ...nested, pad: 1 })).toEqual(prepareFields({ ...nested, pad: 1 }));
+    expect(() => redactFields({ ...nested, pad: 1 })).toThrow(OVER_BUDGET);
+  });
+
+  it('summarises binary views by type and size instead of walking each byte', () => {
+    const value = {
+      config: credentials,
+      payload: Buffer.alloc(5 * 1024, 1),
+      floats: new Float64Array(3),
+      view: new DataView(new ArrayBuffer(16)),
+    };
+    expect(redactFields(value)).toEqual({
+      config: redactedCredentials,
+      payload: '[Buffer: 5120 bytes]',
+      floats: '[Float64Array: 24 bytes]',
+      view: '[DataView: 16 bytes]',
+    });
+    const lines = logLines((logger) => logger.warn('binary', value));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(fakeValues);
+    expect(JSON.parse(lines[0])).toMatchObject({ config: redactedCredentials });
+  });
+
+  it('withholds fields that are still over budget instead of writing them unredacted', () => {
+    const value = { config: credentials, items: Array.from({ length: 5000 }, (_, i) => i) };
+    expect(() => redactFields(value)).toThrow(OVER_BUDGET);
+    const lines = logLines((logger) => logger.warn('over budget', value));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(fakeValues);
+    expect(JSON.parse(lines[0])).toMatchObject({
+      msg: 'over budget',
+      redaction: FIELDS_WITHHELD,
+    });
+  });
+
+  it('withholds a JSON message that is over budget', () => {
+    const message = JSON.stringify({ config: credentials, items: new Array(5000).fill(0) });
+    expect(redactFields(message)).toBe(withheldText(message));
+    const lines = logLines((logger) => logger.warn(message));
+    expect(lines[0]).not.toMatch(fakeValues);
+    expect(JSON.parse(lines[0]).msg).toBe(withheldText(message));
+  });
+
+  it('withholds a very deep object without overflowing the stack', () => {
+    let deep: Record<string, unknown> = { dbPassword: 'FAKE_DB_VALUE' };
+    for (let i = 0; i < 200_000; i++) deep = { child: deep };
+    expect(() => redactFields(deep)).toThrow(OVER_BUDGET);
+    const lines = logLines((logger) => logger.warn('deep', { deep }));
+    expect(lines[0]).not.toMatch(fakeValues);
+    expect(JSON.parse(lines[0])).toMatchObject({ msg: 'deep', redaction: FIELDS_WITHHELD });
+  });
+
+  it('never redacts less over budget than within it', () => {
+    const within = { config: credentials, items: new Array(100).fill(0) };
+    const over = { config: credentials, items: new Array(5000).fill(0) };
+    for (const value of [within, over]) {
+      const lines = logLines((logger) => logger.warn('compare', value));
+      expect(lines[0]).not.toMatch(fakeValues);
+    }
   });
 });
 

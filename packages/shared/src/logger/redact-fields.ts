@@ -1,15 +1,17 @@
 import { REDACTED, isSecret } from '../secret';
-import { normalizePaths, prepareFields } from './prepare';
-import { credentialField, credentialHeaderName } from './redact';
+import { normalizePaths } from './prepare';
+import { credentialField, credentialHeaderName, withheldText } from './redact';
 
-// Deliberate bounds: past MAX_NODES the value is prepared as before this walk (`prepareFields`)
-// and the destination's text scan is the net; JSON nested deeper than MAX_JSON_DEPTH is left to
-// the text scan. A JSON string with a redacted field is re-serialized, so its numbers and
-// whitespace may change form; one with nothing redacted is kept verbatim.
+// Deliberate bounds: a value with more than MAX_NODES nodes is withheld rather than written with
+// less redaction (see `redactFields`); a binary view counts as one node, written as a summary. JSON
+// nested deeper than MAX_JSON_DEPTH, or beyond MAX_JSON_CHARS in total, is left to the text scan.
+// A JSON string with a redacted field is re-serialized, so its numbers and whitespace may change
+// form; one with nothing redacted is kept verbatim.
 const MAX_NODES = 4096;
 const MAX_JSON_DEPTH = 8;
 const MAX_JSON_CHARS = 64 * 1024;
 const OVER_BUDGET = Symbol('log redaction budget exhausted');
+const OVER_BUDGET_MESSAGE = `log fields exceed the redaction node budget (${MAX_NODES})`;
 
 export const FIELDS_WITHHELD = '[REDACTED: log fields withheld because redaction failed]';
 
@@ -40,10 +42,20 @@ function isAncestor(value: object, ancestors: Ancestors): boolean {
   return false;
 }
 
+/** A binary view (Buffer, typed array, DataView) as its type and size, not its bytes. */
+function binarySummary(view: ArrayBufferView): string {
+  const name: unknown = Object.getPrototypeOf(view)?.constructor?.name;
+  return `[${typeof name === 'string' && name ? name : 'Binary'}: ${view.byteLength} bytes]`;
+}
+
 /**
- * Prepare a snapshot for logging: what `prepareFields` writes, with credential fields replaced.
- * Header pairs (`{ name, value }`) are matched in arrays; `[name, value]` tuples are not.
- * Failures other than the node budget propagate to the caller, which withholds the fields.
+ * Prepare a snapshot for logging: what `prepareFields` writes, with credential fields replaced and
+ * binary views summarised. Header pairs (`{ name, value }`) are matched in arrays; `[name, value]`
+ * tuples are not.
+ *
+ * A value over the node budget is never written with less redaction than one within it: a string
+ * (a JSON message too large to walk) is withheld, keeping its length; anything else throws, like
+ * any other failure, and the caller withholds the fields.
  */
 export function redactFields(input: unknown): unknown {
   let remaining = MAX_NODES;
@@ -72,6 +84,10 @@ export function redactFields(input: unknown): unknown {
         changed = true;
         continue;
       }
+      if (ArrayBuffer.isView(value)) {
+        setField(target, key, binarySummary(value));
+        continue;
+      }
 
       // As in `prepareFields`: an Error keeps name, message, stack and cause; any other object
       // (class instance, URL, Date, Buffer) keeps only its own enumerable fields.
@@ -85,9 +101,8 @@ export function redactFields(input: unknown): unknown {
             }
           : (value as Fields);
       const array = Array.isArray(value);
-      // An array (sparse or not) or a typed array counts by its length before anything is allocated.
-      const length =
-        array || ArrayBuffer.isView(value) ? Number(Reflect.get(value, 'length')) || 0 : 0;
+      // An array, sparse or not, counts by its length before anything is allocated.
+      const length = array ? value.length : 0;
       if (length + pending.length > remaining) throw OVER_BUDGET;
       const keys = array ? Array.from({ length }, (_, i) => String(i)) : Object.keys(source);
       if (keys.length + pending.length > remaining) throw OVER_BUDGET;
@@ -169,7 +184,8 @@ export function redactFields(input: unknown): unknown {
   try {
     return walk(input, 0).value;
   } catch (error) {
-    if (error === OVER_BUDGET) return prepareFields(input);
-    throw error;
+    if (error !== OVER_BUDGET) throw error;
+    if (typeof input === 'string') return withheldText(input);
+    throw new RangeError(OVER_BUDGET_MESSAGE);
   }
 }
