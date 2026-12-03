@@ -183,6 +183,12 @@ export function useWorkspaceConfig(opts: {
    * block it.
    */
   branchNameUnused?: boolean;
+  /**
+   * A branch the caller already stores a checkout of (an automation saved with it).
+   * A worktree for it is reported in `branchConflict` but does not make the form
+   * invalid: refusing it would only block saving the caller's other fields.
+   */
+  storedCheckoutBranch?: string;
   resetKey?: unknown;
   initial?: WorkspaceConfigInitial;
 }): WorkspaceConfigState {
@@ -198,6 +204,7 @@ export function useWorkspaceConfig(opts: {
     linkedIssue,
     createBranchAndWorktreeDefault = true,
     branchNameUnused = false,
+    storedCheckoutBranch,
     resetKey,
     initial,
   } = opts;
@@ -441,7 +448,10 @@ export function useWorkspaceConfig(opts: {
 
     // new-worktree — checkout existing branch
     if (!branchSelection.createBranchAndWorktree) {
-      return branchSelection.selectedBranch !== undefined && !branchConflict;
+      return (
+        branchSelection.selectedBranch !== undefined &&
+        (!branchConflict || branchSelection.selectedBranch.branch === storedCheckoutBranch)
+      );
     }
 
     // new-worktree — create new branch
@@ -464,6 +474,7 @@ export function useWorkspaceConfig(opts: {
     branchSelection.selectedBranch,
     branchSelection.createBranchAndWorktree,
     branchConflict,
+    storedCheckoutBranch,
   ]);
   const isValid = presetValid && !missingPushRemote && !pushRemotePending;
 

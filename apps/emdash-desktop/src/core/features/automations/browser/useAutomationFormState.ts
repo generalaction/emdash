@@ -167,6 +167,13 @@ export function useAutomationFormState(
     taskName: taskName.effectiveTaskName || name,
     linkedIssue: null,
     branchNameUnused: true,
+    // A worktree for the branch the automation already checks out (one of its own
+    // runs made it, say) must not stop the automation's other settings from saving.
+    storedCheckoutBranch:
+      seed?.projectId === effectiveProjectId &&
+      seedConfig?.workspaceConfig.git.kind === 'use-branch'
+        ? seedConfig.workspaceConfig.git.branchName
+        : undefined,
     resetKey: effectiveProjectId,
     initial: wsInitial,
   });
@@ -210,15 +217,26 @@ export function useAutomationFormState(
     !gitContextLoading &&
     !!effectiveProjectId &&
     workspaceConfig.isValid;
-  // The base branch and the push remote are decided out of sight in Workspace
-  // Settings, so they are the blockers worth explaining.
+  // What Workspace Settings decides is out of sight from the prompt, so every
+  // workspace blocker that outlasts loading is explained.
+  const { branchConflict } = workspaceConfig;
+  const conflictHolder = branchConflict?.taskName
+    ? `task ${branchConflict.taskName}`
+    : 'an existing workspace';
   const saveBlockedReason = workspaceConfig.missingBranch
     ? MISSING_BRANCH_REASON
     : workspaceConfig.missingPushRemote
       ? workspaceConfig.stalePushRemote
         ? `Pinned push remote "${workspaceConfig.stalePushRemote}" no longer exists.`
         : MISSING_PUSH_REMOTE_REASON
-      : undefined;
+      : workspaceConfig.isValid || gitContextLoading || workspaceConfig.workspaceOptionsLoading
+        ? undefined
+        : branchConflict
+          ? `${branchConflict.branchName} is already checked out in ${conflictHolder}. ` +
+            'Pick another branch or reuse that workspace in Workspace Settings.'
+          : workspaceConfig.mode === 'existing'
+            ? 'Select a workspace in Workspace Settings.'
+            : undefined;
 
   function buildTaskConfig(targetProjectId: string): StoredAutomationTaskConfig | null {
     const effectiveRepoWsId =
