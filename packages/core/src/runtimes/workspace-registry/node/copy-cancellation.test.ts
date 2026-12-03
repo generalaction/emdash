@@ -307,7 +307,8 @@ describe('a cancelled cp child process', () => {
     }
   );
 
-  it.each([
+  // POSIX only: a shell and a `#!/bin/sh` cp.
+  it.skipIf(process.platform === 'win32').each([
     ['missing', null],
     ['not executable', 0o644],
   ] as const)('falls back to the in-process copy when cp is %s, and settles', async (_, mode) => {
