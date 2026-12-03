@@ -214,15 +214,49 @@ function pemLabelEnd(value: string, start: number): number {
 }
 
 /**
- * Replaces each `-----BEGIN <label>-----` … `-----END <label>-----` block in one forward pass. After
- * a BEGIN line the next `-----` must open the END line; otherwise scanning resumes from there. A lazy
- * regex instead rescans to the end of the input from every BEGIN line, which is quadratic on a line
- * of repeated BEGIN headers.
+ * The end of the first `-----END <label>-----` line starting at or after `from`, or -1. A candidate
+ * without a valid label is skipped, so dash runs inside the block (a PGP `Comment:` line, a dashed
+ * divider) do not end the search.
+ */
+function pemEndLineEnd(value: string, from: number): number {
+  for (let at = value.indexOf(PEM_END, from); at !== -1; at = value.indexOf(PEM_END, at + 1)) {
+    const end = pemLabelEnd(value, at + PEM_END.length);
+    if (end !== -1) return end;
+  }
+  return -1;
+}
+
+/**
+ * The end of the string a block with no END line sits in: the first quote after `from` with an even
+ * run of backslashes before it (one that closes a JSON string at the top level, whatever escape
+ * level the block is at), or the end of the text. Stopping there keeps a serialized line valid JSON.
+ */
+function enclosingStringEnd(value: string, from: number): number {
+  let backslashes = 0;
+  for (let index = from; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code === 34 && backslashes % 2 === 0) return index;
+    backslashes = code === 92 ? backslashes + 1 : 0;
+  }
+  return value.length;
+}
+
+/**
+ * Replaces each `-----BEGIN <label>-----` … `-----END <label>-----` block in one forward pass, with
+ * the pairing of v1.2.13's `/-----BEGIN[^-\n]{1,40}-----[\s\S]+?-----END[^-\n]{1,40}-----/`: each
+ * BEGIN line runs to the first END line after at least one character of body. That lazy regex
+ * rescanned to the end of the input from every BEGIN line with no END after it, which is quadratic
+ * on a line of repeated BEGIN headers; here, once no END line follows a position, none is looked
+ * for again.
+ *
+ * A BEGIN line with no END line after it (a truncated key) is redacted to the end of its string,
+ * where v1.2.13 wrote it in full.
  */
 function redactPemBlocks(value: string): string {
   let redacted = '';
   let copiedUpTo = 0;
   let searchFrom = 0;
+  let noEndLineFrom = value.length + 1;
   for (;;) {
     const begin = value.indexOf(PEM_BEGIN, searchFrom);
     if (begin === -1) break;
@@ -231,12 +265,10 @@ function redactPemBlocks(value: string): string {
       searchFrom = begin + PEM_BEGIN.length;
       continue;
     }
-    const next = value.indexOf(PEM_DASHES, bodyStart);
-    if (next === -1) break;
-    const end = value.startsWith(PEM_END, next) ? pemLabelEnd(value, next + PEM_END.length) : -1;
-    if (end === -1 || next === bodyStart) {
-      searchFrom = next;
-      continue;
+    let end = bodyStart + 1 < noEndLineFrom ? pemEndLineEnd(value, bodyStart + 1) : -1;
+    if (end === -1) {
+      noEndLineFrom = Math.min(noEndLineFrom, bodyStart + 1);
+      end = enclosingStringEnd(value, bodyStart);
     }
     redacted += `${value.slice(copiedUpTo, begin)}[REDACTED_PEM_BLOCK]`;
     copiedUpTo = searchFrom = end;

@@ -624,15 +624,121 @@ describe('PEM blocks', () => {
     expect(JSON.parse(redactAll(line))).toEqual({ msg: 'key:\n[REDACTED_PEM_BLOCK]\ndone' });
   });
 
-  it('redacts the block that follows an unterminated BEGIN line', () => {
-    expect(redactSecrets(`-----BEGIN CERTIFICATE-----\nMIIB\n${key}`)).toBe(
-      '-----BEGIN CERTIFICATE-----\nMIIB\n[REDACTED_PEM_BLOCK]'
+  it('redacts from the first BEGIN line to the next END line, as v1.2.13 did', () => {
+    expect(redactSecrets(`-----BEGIN CERTIFICATE-----\nMIIB\n${key}\nafter`)).toBe(
+      '[REDACTED_PEM_BLOCK]\nafter'
     );
   });
 
   it('leaves dashed text that is not a PEM block alone', () => {
     const text = '-----BEGIN-----\n----- not a key -----\n-----END X-----';
     expect(redactSecrets(text)).toBe(text);
+  });
+
+  it.each([
+    [
+      'a comment line with dash runs',
+      [
+        armor('BEGIN', 'PGP MESSAGE'),
+        'Comment: ----- exported -----',
+        '',
+        'FAKEPGPBODY',
+        armor('END', 'PGP MESSAGE'),
+      ],
+    ],
+    [
+      'a dashed divider',
+      [
+        armor('BEGIN', 'PRIVATE KEY'),
+        'FAKEKEYPART',
+        '----------',
+        'FAKEKEYPART',
+        armor('END', 'PRIVATE KEY'),
+      ],
+    ],
+    [
+      'a dash run joined to the END line',
+      [armor('BEGIN', 'PRIVATE KEY'), `FAKEKEYPART-${armor('END', 'PRIVATE KEY')}`],
+    ],
+    [
+      'a dash run that looks like an END line without a label',
+      [
+        armor('BEGIN', 'PRIVATE KEY'),
+        'FAKEKEYPART-----END-----',
+        'FAKEKEYPART',
+        armor('END', 'PRIVATE KEY'),
+      ],
+    ],
+  ])('redacts a block with %s, raw and serialized', (_shape, lines) => {
+    const block = lines.join('\n');
+    expect(redactSecrets(`before\n${block}\nafter`)).toBe('before\n[REDACTED_PEM_BLOCK]\nafter');
+    const line = JSON.stringify({ msg: `before\n${block}\nafter`, n: 1 });
+    expect(JSON.parse(redactAll(line))).toEqual({
+      msg: 'before\n[REDACTED_PEM_BLOCK]\nafter',
+      n: 1,
+    });
+    const nested = JSON.stringify({ msg: JSON.stringify({ key: block }) });
+    expect(JSON.parse(redactAll(nested))).toEqual({
+      msg: JSON.stringify({ key: '[REDACTED_PEM_BLOCK]' }),
+    });
+  });
+
+  // Unlike v1.2.13, which wrote a BEGIN line with no END line after it in full: the block runs to
+  // the end of the enclosing JSON string (the first unescaped quote), or of the text.
+  it('redacts a BEGIN line with no END line up to the end of its string', () => {
+    const truncated = `${armor('BEGIN', 'PRIVATE KEY')}\nFAKEKEYPART\nFAKEKEYPART`;
+    expect(redactSecrets(`key: ${truncated}`)).toBe('key: [REDACTED_PEM_BLOCK]');
+    const line = JSON.stringify({ msg: `key "a": ${truncated}`, other: 'kept', n: 1 });
+    expect(JSON.parse(redactAll(line))).toEqual({
+      msg: 'key "a": [REDACTED_PEM_BLOCK]',
+      other: 'kept',
+      n: 1,
+    });
+    const quoted = JSON.stringify({ msg: `${truncated}\n"quoted" \\ tail`, other: 'kept' });
+    expect(JSON.parse(redactAll(quoted))).toEqual({ msg: '[REDACTED_PEM_BLOCK]', other: 'kept' });
+  });
+
+  // v1.2.13's PEM rule, verbatim (`-----BEGIN[^-\n]{1,40}-----[\s\S]+?-----END[^-\n]{1,40}-----`),
+  // with the unterminated-block rule above as the alternative when no END line follows: the
+  // reference the linear scan must reproduce on any input. Quadratic, so only for short inputs.
+  const REFERENCE_PEM =
+    /-----BEGIN[^-\n]{1,40}-----(?:[\s\S]+?-----END[^-\n]{1,40}-----|(?:[^"\\]|\\[\s\S]?)*)/g;
+  const referencePem = (value: string) => value.replace(REFERENCE_PEM, '[REDACTED_PEM_BLOCK]');
+
+  it('matches the v1.2.13 rule on generated armor-like text, raw and serialized', () => {
+    const pieces = [
+      '-----',
+      '-',
+      '-----BEGIN',
+      '-----END',
+      'BEGIN',
+      'END',
+      ' K',
+      ' L',
+      ' '.repeat(41),
+      'x',
+      '\n',
+      '\r',
+      '\\',
+      '"',
+      '-----BEGIN K-----',
+      '-----END K-----',
+    ];
+    let state = 7;
+    const next = () => {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+      return state / 2 ** 32;
+    };
+    const mismatches: string[] = [];
+    for (let i = 0; i < 20_000 && mismatches.length < 5; i++) {
+      let input = '';
+      for (let n = 1 + Math.floor(next() * 12); n > 0; n--)
+        input += pieces[Math.floor(next() * pieces.length)];
+      for (const text of [input, JSON.stringify(input)]) {
+        if (redactSecrets(text) !== referencePem(text)) mismatches.push(text);
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 });
 
@@ -872,6 +978,14 @@ describe('redaction time on adversarial input', () => {
     ['repeated BEGIN lines', '-----BEGIN X-----'],
     ['repeated BEGIN lines without labels', '-----BEGIN'],
     ['BEGIN lines and dashes', '-----BEGIN X----------'],
+    ['BEGIN lines followed by dash runs', '-----BEGIN X-----\n-----\n'],
+    ['BEGIN lines each ended by a quote', '-----BEGIN X-----a"'],
+    ['BEGIN lines each ended by an escaped quote', '-----BEGIN X-----a\\"'],
+    ['END-like runs without a label after a BEGIN line', '-----END-----', '-----BEGIN X-----'],
+    ['END-like runs with an overlong label', `-----END ${'a'.repeat(41)}`, '-----BEGIN X-----'],
+    ['backslash runs after a BEGIN line', '\\', '-----BEGIN X-----'],
+    ['blocks with dashed dividers', '-----BEGIN X-----\n----------\n-----END X-----\n'],
+    ['blocks with dashed comments', '-----BEGIN X-----\nComment: -----\na\n-----END X-----'],
     ['a dotted run', 'a.'],
     ['a dashed run', 'a-'],
     ['an email-like run', 'a@a.'],
