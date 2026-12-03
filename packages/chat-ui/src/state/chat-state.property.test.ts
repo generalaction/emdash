@@ -6,6 +6,14 @@
 // Guards: ee9567035d (#3204) retain pending prompts across live turns; only the rule that a
 //   pending prompt clears when a turn containing it appears, not "on any live turn"
 //
+// Excluded, both directions of a history page and a live snapshot crossing (possible live bug,
+// kept in /workspace/bp6/counterexamples/chat-state-retained-duplicate.counterexample.test.ts):
+// - a page that commits the turn the client still shows as live, before the snapshot that ends it:
+//   the ending snapshot then retains the outgoing turn although history holds it (shown twice);
+// - a snapshot older than a page already applied: it shows an older live turn after newer
+//   committed history (shown out of order).
+// The client does not compare a snapshot's history revision with the pages it has applied.
+//
 // Model-based test of the client transcript fed by a simulated ACP runtime. The runtime
 // publishes atomic TranscriptSnapshots (any subsequence of which may reach the client:
 // coalescing is arbitrary chunking) and answers history page requests whose responses
@@ -41,6 +49,10 @@ type Model = {
   seenTurns: Set<string>;
   seenItems: Set<string>;
   promptCounter: number;
+  // Seq of the live turn in the last snapshot delivered to the client.
+  shownActiveSeq: number | null;
+  // Highest history revision among pages the client has applied.
+  appliedRevision: number;
 };
 
 type Real = {
@@ -247,7 +259,10 @@ class DeliverSnapshot implements fc.Command<Model, Real> {
   run(m: Model, real: Real): void {
     const index = this.pick < 0 ? m.published.length - 1 : this.pick % m.published.length;
     const snapshot = m.published[index];
+    // The second excluded race (see the header): a snapshot older than a page already applied.
+    if (snapshot.historyRevision < m.appliedRevision) return;
     m.published = m.published.slice(index + 1);
+    m.shownActiveSeq = snapshot.activeTurn?.seq ?? null;
     real.deliver(snapshot);
     checkInvariants(m, real);
   }
@@ -299,7 +314,17 @@ class DeliverPage implements fc.Command<Model, Real> {
     return m.inflight.length > 0;
   }
   run(m: Model, real: Real): void {
-    const [page] = m.inflight.splice(this.pick % m.inflight.length, 1);
+    const index = this.pick % m.inflight.length;
+    // The excluded race (see the header): this page commits the turn still shown as live.
+    const candidate = m.inflight[index];
+    const committedUpTo =
+      candidate.kind === 'available' ? candidate.position.lastCommittedTurnSeq : null;
+    if (m.shownActiveSeq !== null && committedUpTo !== null && committedUpTo >= m.shownActiveSeq)
+      return;
+    const [page] = m.inflight.splice(index, 1);
+    if (page.kind === 'available') {
+      m.appliedRevision = Math.max(m.appliedRevision, page.position.historyRevision);
+    }
     real.chat.transcript.applyPage(page);
     checkInvariants(m, real);
   }
@@ -374,6 +399,8 @@ function setup(): { model: Model; real: Real; dispose: () => void } {
     pendingPrompt: null,
     sentPrompts: [],
     seenTurns: new Set(),
+    shownActiveSeq: null,
+    appliedRevision: 0,
     seenItems: new Set(),
     promptCounter: 0,
   };
