@@ -285,7 +285,8 @@ export class EditorViewStore {
             this.pendingConflictPath = filePath;
           });
         }
-        if (result.error.type === 'write-failed') {
+        // Other save failures show in the editor itself (conflict, deleted, read-only).
+        if (result.error.type === 'too-large') {
           toast.error('Save failed', { description: result.error.message });
         }
         log.error('[EditorViewStore] Failed to save file:', filePath, result.error);

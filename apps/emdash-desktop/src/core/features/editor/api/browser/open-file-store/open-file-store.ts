@@ -60,7 +60,9 @@ export type SaveFileError =
   | { type: 'readonly' }
   | { type: 'no-etag' }
   | { type: 'conflict' }
-  | { type: 'write-failed'; message: string };
+  | { type: 'write-failed'; message: string }
+  /** The write would not fit one Wire frame (remote hosts only); nothing was sent. */
+  | { type: 'too-large'; message: string };
 
 /**
  * The observable per-file view consumers get from the store: content status,
@@ -363,8 +365,7 @@ export class OpenFileStore {
           if (isTooLargeToTransfer(error)) return null;
           throw error;
         });
-      if (!invocation)
-        return err({ type: 'write-failed' as const, message: TOO_LARGE_TO_TRANSFER });
+      if (!invocation) return err({ type: 'too-large' as const, message: TOO_LARGE_TO_TRANSFER });
       if (!invocation.result.success) {
         const failure = invocation.result.error;
         if (failure.type === 'etag-mismatch') {
