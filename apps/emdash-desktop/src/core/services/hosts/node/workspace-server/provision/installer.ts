@@ -22,11 +22,12 @@ const MANIFEST_MAX_BYTES = 16 * 1_024;
  */
 export const CONTROL_READ_FRAME = 'emdash-control-read-3582';
 // Each script sets `s` to its outcome: a status number, or a word only the script can print.
-const MANIFEST_READ_SCRIPT = [
-  'if [ ! -e "$1" ] && [ ! -L "$1" ]; then s=missing',
-  'elif [ ! -f "$1" ]; then s=not-regular',
-  `else head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"; s=$?; fi`,
-].join('\n');
+// One line without `!` or single quotes: csh and tcsh login shells reject a newline inside the
+// quoted argument and expand `!` in it.
+const MANIFEST_READ_SCRIPT =
+  'if [ -f "$1" ]; then ' +
+  `head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"; s=$?; ` +
+  'elif [ -e "$1" ] || [ -L "$1" ]; then s=not-regular; else s=missing; fi';
 
 /** A command the control plane needs is not on the remote's non-interactive PATH. */
 export class RemoteCommandMissingError extends Error {
@@ -45,7 +46,7 @@ async function readFramed(
   command: string,
   options: { signal?: AbortSignal; timeoutMs: number }
 ): Promise<{ output: string; status: string }> {
-  const frame = `printf '%s begin\\n' ${CONTROL_READ_FRAME}\n${script}\nprintf '\\n%s end %s\\n' ${CONTROL_READ_FRAME} "$s"`;
+  const frame = `printf "%s begin\\n" ${CONTROL_READ_FRAME}; ${script}; printf "\\n%s end %s\\n" ${CONTROL_READ_FRAME} "$s"`;
   const result = await proxy.exec(
     { command: 'sh', args: ['-c', frame, 'sh', arg] },
     { ...options, maxStdoutBytes: 4 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }

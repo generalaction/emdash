@@ -281,7 +281,7 @@ describe('workspace-server installer command', () => {
         command: 'sh',
         args: [
           '-c',
-          expect.stringContaining('[ ! -f "$1" ]'),
+          expect.stringContaining('if [ -f "$1" ]'),
           'sh',
           '/home/devuser/.emdash/workspace-server/versions/1.2.3/manifest.json',
         ],
@@ -311,6 +311,28 @@ describe('workspace-server installer command', () => {
   ])('fails the attempt instead of reporting damage on %s', async (_name, outcome) => {
     await expect(readWith(vi.fn(async () => outcome()))).rejects.toThrow();
   });
+
+  it.each(['current', 'manifest'] as const)(
+    'sends the %s read as one line that csh and tcsh accept',
+    async (read) => {
+      const exec = vi.fn(async (_command: { command: string; args: string[] }) =>
+        framed(read === 'current' ? 'versions/1.2.3\n' : manifestBody('13.0.0'))
+      );
+      const installer = new WorkspaceServerInstaller({
+        ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
+      });
+      const layout = workspaceServerLayout('/home/devuser');
+
+      if (read === 'current') await installer.installedVersion('ssh-1', layout);
+      else await installer.installedManifest('ssh-1', layout, '1.2.3');
+
+      const [command] = exec.mock.calls[0]!;
+      const line = formatCommandLine(command, 'posix');
+      // csh and tcsh reject a newline inside a quoted argument and expand `!` even within quotes.
+      expect(line).not.toMatch(/[\n\r!]/);
+      expect(command.args[1]).toContain(CONTROL_READ_FRAME);
+    }
+  );
 
   it.each([
     ['sh', () => reply('', 127, 'bash: line 1: sh: command not found')],
