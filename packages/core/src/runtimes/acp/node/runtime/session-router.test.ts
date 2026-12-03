@@ -6,6 +6,39 @@ import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source'
 import { SessionRouter, type SessionRouteTarget } from './session-router';
 
 describe('SessionRouter', () => {
+  it('forgets a pending session/new when its process generation is invalidated', () => {
+    // The process can exit (or be invalidated) before its in-flight session/new rejects: the
+    // dead generation must not keep holding updates, and the next generation works normally.
+    const target = targetSpy();
+    const warn = vi.fn();
+    const router = new SessionRouter(target, { ...noopLogger, warn });
+    const dead = 'claude:/repo:1';
+    const pendingOnDead = router.beginNew(dead);
+    router.invalidate(dead);
+    const pendingNew = (router as unknown as { pendingNew: Map<string, unknown> }).pendingNew;
+    expect(pendingNew.has(dead)).toBe(false);
+
+    // A new chat on the replacement generation gets its own early update.
+    const live = 'claude:/repo:2';
+    const pending = router.beginNew(live);
+    router.onSessionUpdate(context(2), notification('new-2', 'early'), event('early'));
+    expect(pending.claim('new-2', 'conversation-n')).toBe(true);
+    expect(
+      target.onSessionUpdate.mock.calls.map(([id, , params]) => [id, params.sessionId])
+    ).toEqual([['conversation-n', 'new-2']]);
+
+    // Late traffic of the dead generation is dropped (logged), not held.
+    warn.mockClear();
+    router.onSessionUpdate(context(1), notification('late-1', 'late'), event('late'));
+    expect(warn).toHaveBeenCalledWith(
+      'SessionManager: sessionUpdate for unknown sessionId',
+      expect.objectContaining({ processOwner: dead, sessionId: 'late-1' })
+    );
+    pendingOnDead.end();
+    expect(pendingNew.size).toBe(0);
+    expect(target.onSessionUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it('drops unknown updates instead of retaining them for a later registration', () => {
     const target = targetSpy();
     const router = new SessionRouter(target, noopLogger);

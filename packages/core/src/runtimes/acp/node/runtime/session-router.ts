@@ -389,6 +389,7 @@ export class SessionRouter implements InboundRouter {
       if (retired.processOwner === processOwner) this.retiredChildren.delete(childSessionId);
     }
     this.loadingConversationByOwner.delete(processOwner);
+    this.pendingNew.delete(processOwner);
   }
 
   /**
