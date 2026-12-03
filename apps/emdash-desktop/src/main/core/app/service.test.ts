@@ -1,7 +1,7 @@
 import type * as ChildProcess from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { LOCAL_HOST_REF, hostRef } from '@emdash/core/primitives/host/api';
@@ -291,6 +291,59 @@ describe('AppService.openIn', () => {
       }
     }
   );
+
+  describe.skipIf(process.platform === 'win32')('macOS launch chains (stub CLIs)', () => {
+    let bin: string;
+    let launched: string;
+
+    beforeEach(async () => {
+      setPlatform('darwin');
+      const { exec } = await vi.importActual<typeof ChildProcess>('node:child_process');
+      mocks.exec.mockImplementation(exec);
+      bin = await realpath(await mkdtemp(path.join(os.tmpdir(), 'emdash-open-in-mac-')));
+      launched = path.join(bin, 'launched.log');
+      mocks.launchEnv = { PATH: `${bin}:/usr/bin:/bin` };
+    });
+
+    afterEach(async () => {
+      await rm(bin, { recursive: true, force: true });
+    });
+
+    async function stub(name: string): Promise<void> {
+      await writeFile(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${launched}"\n`, {
+        mode: 0o755,
+      });
+    }
+
+    // de8f7df2c2 (#522): `open -b` alone does not open the folder in an already running VS Code.
+    it('opens VS Code through the code CLI, else a new app instance with the folder', async () => {
+      const target = path.join(bin, 'my project');
+      await mkdir(target);
+      await stub('open');
+      await appService.openIn({ app: 'vscode', path: target });
+      expect(await readFile(launched, 'utf8')).toBe(
+        `open -n -b com.microsoft.VSCode --args ${target}\n`
+      );
+
+      await rm(launched);
+      await stub('code');
+      await appService.openIn({ app: 'vscode', path: target });
+      expect(await readFile(launched, 'utf8')).toBe(`code ${target}\n`);
+    });
+
+    // aaf16c690c, 6abf359dc1 (#476): the Ghostty CLI does not launch the macOS UI, and a
+    // --working-directory flag is overridden by existing windows; open the folder itself.
+    // 6abf359dc1 is guarded for its macOS CLI half only; its Linux `--working-directory=` half is
+    // not tested (this example runs the macOS chain).
+    it('opens the folder in Ghostty through LaunchServices, without a working-directory flag', async () => {
+      const target = path.join(bin, 'my project');
+      await mkdir(target);
+      await stub('open');
+      await stub('ghostty');
+      await appService.openIn({ app: 'ghostty', path: target });
+      expect(await readFile(launched, 'utf8')).toBe(`open -b com.mitchellh.ghostty ${target}\n`);
+    });
+  });
 
   it('falls back to devenv on PATH when vswhere is missing', async () => {
     mocks.execFile.mockImplementation(
