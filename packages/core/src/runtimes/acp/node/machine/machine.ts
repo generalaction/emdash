@@ -189,7 +189,10 @@ export function evolve(
 
     case 'ReplayEnded': {
       if (s.phase.kind !== 'replaying') return warn(s, `ReplayEnded in phase '${s.phase.kind}'`);
-      const { queuedPrompts, effects: queueEffects } = dequeuePromptEffects(s.queuedPrompts);
+      const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+        ...s,
+        phase: { kind: 'ready' },
+      });
       return {
         state: { ...s, phase: { kind: 'ready' }, queuedPrompts },
         effects: [
@@ -202,7 +205,10 @@ export function evolve(
 
     case 'SessionReady': {
       if (s.phase.kind !== 'starting') return warn(s, `SessionReady in phase '${s.phase.kind}'`);
-      const { queuedPrompts, effects: queueEffects } = dequeuePromptEffects(s.queuedPrompts);
+      const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+        ...s,
+        phase: { kind: 'ready' },
+      });
       return {
         state: { ...s, phase: { kind: 'ready' }, queuedPrompts },
         effects: [{ type: 'state' }, ...queueEffects],
@@ -256,10 +262,10 @@ export function evolve(
     case 'QueueReordered': {
       const byId = new Map(s.queuedPrompts.map((prompt) => [prompt.id, prompt]));
       const reordered = ev.ids.map((id) => byId.get(id)!).filter(Boolean);
-      const { queuedPrompts, effects: queueEffects } =
-        s.phase.kind === 'ready' && !s.agentTurnActive && s.backgroundAgentCount === 0
-          ? dequeuePromptEffects(reordered)
-          : { queuedPrompts: reordered, effects: [] as Effect[] };
+      const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+        ...s,
+        queuedPrompts: reordered,
+      });
       return {
         state: { ...s, queuedPrompts },
         effects: [{ type: 'state' }, ...queueEffects],
@@ -270,10 +276,11 @@ export function evolve(
       const active = activeTurnFromPhase(s.phase);
       if (!active) return warn(s, `TurnEnded with no active turn (phase: '${s.phase.kind}')`);
       const stopReason = ev.outcome.kind === 'stopped' ? ev.outcome.stopReason : null;
-      const { queuedPrompts, effects: queueEffects } =
-        s.backgroundAgentCount === 0
-          ? dequeuePromptEffects(s.queuedPrompts)
-          : { queuedPrompts: s.queuedPrompts, effects: [] as Effect[] };
+      const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+        ...s,
+        phase: { kind: 'ready' },
+        agentTurnActive: false,
+      });
       return {
         state: {
           ...s,
@@ -297,10 +304,10 @@ export function evolve(
 
     case 'AgentActivity': {
       const wasActive = s.agentTurnActive;
-      const { queuedPrompts, effects: queueEffects } =
-        !ev.active && s.phase.kind === 'ready' && s.backgroundAgentCount === 0
-          ? dequeuePromptEffects(s.queuedPrompts)
-          : { queuedPrompts: s.queuedPrompts, effects: [] as Effect[] };
+      const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+        ...s,
+        agentTurnActive: ev.active,
+      });
       return {
         state: { ...s, agentTurnActive: ev.active, queuedPrompts },
         effects: [
@@ -311,10 +318,10 @@ export function evolve(
     }
 
     case 'AgentsChanged': {
-      const { queuedPrompts, effects: queueEffects } =
-        ev.runningCount === 0 && s.phase.kind === 'ready'
-          ? dequeuePromptEffects(s.queuedPrompts)
-          : { queuedPrompts: s.queuedPrompts, effects: [] as Effect[] };
+      const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+        ...s,
+        backgroundAgentCount: ev.runningCount,
+      });
       return {
         state: { ...s, backgroundAgentCount: ev.runningCount, queuedPrompts },
         effects: [{ type: 'state' }, ...queueEffects],
@@ -331,12 +338,19 @@ export function evolve(
         cancelled: true,
       }));
       if (s.phase.kind !== 'working') {
+        // Stop ends the agent's own turn the way a cancelled prompt result ends a prompted one:
+        // the queue continues. With background agents, settling them (AgentsChanged 0) does it.
+        const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
+          ...s,
+          agentTurnActive: false,
+        });
         return {
-          state: { ...s, agentTurnActive: false, pendingPermissions: [] },
+          state: { ...s, agentTurnActive: false, pendingPermissions: [], queuedPrompts },
           effects: [
             ...drainEffects,
             { type: 'settleAgents', scope: 'all', status: 'failed' },
             { type: 'state' },
+            ...queueEffects,
           ],
         };
       }
@@ -391,14 +405,20 @@ function makeTurn(s: SessionMachineState): ControlTurn {
   return { id: makeTurnId(s.conversationId, s.nextTurnIndex) };
 }
 
-function dequeuePromptEffects(queuedPrompts: readonly QueuedPrompt[]): {
+/**
+ * Hands the head of the queue to the cell when `next` (the state the event leads to) can start
+ * it: `decide(Prompt)` must start the prompt, or it would be queued again behind the others.
+ */
+function dequeueIfIdle(next: SessionMachineState): {
   queuedPrompts: readonly QueuedPrompt[];
   effects: Effect[];
 } {
-  const [next, ...rest] = queuedPrompts;
-  return next
-    ? { queuedPrompts: rest, effects: [{ type: 'sendPrompt', prompt: next }] }
-    : { queuedPrompts, effects: [] };
+  const idle =
+    next.phase.kind === 'ready' && !next.agentTurnActive && next.backgroundAgentCount === 0;
+  const [head, ...rest] = next.queuedPrompts;
+  return idle && head
+    ? { queuedPrompts: rest, effects: [{ type: 'sendPrompt', prompt: head }] }
+    : { queuedPrompts: next.queuedPrompts, effects: [] };
 }
 
 export function isPromptReady(lifecycle: SessionLifecycle): boolean {
