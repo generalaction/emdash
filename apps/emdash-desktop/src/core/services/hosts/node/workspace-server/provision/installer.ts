@@ -14,6 +14,12 @@ export const DEFAULT_WORKSPACE_SERVER_INSTALL_BASE_URL =
   'https://releases.emdash.sh/workspace-server';
 
 const MANIFEST_MAX_BYTES = 16 * 1_024;
+// Exit 3 and 4 with a marker are the only answers that mean the file itself is missing or wrong.
+const MANIFEST_READ_SCRIPT = [
+  'if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo emdash-manifest:missing; exit 3; fi',
+  'if [ ! -f "$1" ]; then echo emdash-manifest:not-regular; exit 4; fi',
+  `exec head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"`,
+].join('\n');
 
 export type WorkspaceServerInstallErrorCode =
   | 'unsupported-platform'
@@ -66,45 +72,42 @@ export class WorkspaceServerInstaller {
   }
 
   /**
-   * The protocol major an installed artifact declares in its manifest, or undefined when the
-   * manifest is missing, not a regular file, too large, too slow to read or malformed. The path is
-   * passed to a constant script as `$1`, quoted like every other control-plane argument.
+   * Reads an installed artifact's manifest. Only a read that ran and found the file missing, not a
+   * regular file, over the size bound, or not a manifest reports damage. Anything else (a timeout,
+   * a lost connection, a missing `sh` or `head`, any other exit) throws: this attempt failed, and
+   * nothing about the installation is known. The path reaches a constant script as `$1`.
    */
-  async installedProtocolMajor(
+  async installedManifest(
     connectionId: string,
     layout: WorkspaceServerLayout,
     version: string,
     signal?: AbortSignal
-  ): Promise<number | undefined> {
+  ): Promise<{ protocolMajor: number } | { damaged: string }> {
     const manifest = path.posix.join(layout.versionDirectory(version), 'manifest.json');
     const proxy = await this.ssh.ensureProxy(connectionId);
-    let result;
-    try {
-      result = await proxy.exec(
-        {
-          command: 'sh',
-          args: [
-            '-c',
-            `test -f "$1" && exec head -c ${MANIFEST_MAX_BYTES + 1} -- "$1"`,
-            'sh',
-            manifest,
-          ],
-        },
-        { signal, timeoutMs: 5_000, maxStdoutBytes: 2 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }
+    const result = await proxy.exec(
+      { command: 'sh', args: ['-c', MANIFEST_READ_SCRIPT, 'sh', manifest] },
+      { signal, timeoutMs: 5_000, maxStdoutBytes: 2 * MANIFEST_MAX_BYTES, maxStderrBytes: 4_096 }
+    );
+    const marker = result.stdout.trim();
+    if (result.exitCode === 3 && marker === 'emdash-manifest:missing')
+      return { damaged: `version ${version} has no manifest.json` };
+    if (result.exitCode === 4 && marker === 'emdash-manifest:not-regular')
+      return { damaged: `the manifest.json of version ${version} is not a regular file` };
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `Could not read the workspace-server manifest: ${result.stderr.trim() || `exit ${result.exitCode}`}`
       );
-    } catch (error) {
-      // The exec's own bounds; any other failure (a lost connection, an abort) fails the attempt.
-      const name = error instanceof Error ? error.name : '';
-      if (name === 'SshExecTimeoutError' || name === 'SshExecOutputOverflowError') return undefined;
-      throw error;
     }
-    if (result.exitCode !== 0 || result.stdout.length > MANIFEST_MAX_BYTES) return undefined;
+    if (Buffer.byteLength(result.stdout) > MANIFEST_MAX_BYTES)
+      return { damaged: `the manifest.json of version ${version} is larger than 16 KiB` };
     try {
       const declared: unknown = JSON.parse(result.stdout)?.protocolVersion;
-      return typeof declared === 'string' ? protocolMajor(declared) : undefined;
+      if (typeof declared === 'string') return { protocolMajor: protocolMajor(declared) };
     } catch {
-      return undefined;
+      // Not a manifest: reported below.
     }
+    return { damaged: `the manifest.json of version ${version} is not a valid manifest` };
   }
 
   async install(options: WorkspaceServerInstallOptions): Promise<void> {

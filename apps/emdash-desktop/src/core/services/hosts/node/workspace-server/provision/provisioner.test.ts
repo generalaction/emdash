@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { translateHostPreparationError } from '../../runtime-resolution';
 import { HostStateModel } from '../../state-model';
 import { WorkspaceServerProtocolError } from '../connect/protocol';
-import { WorkspaceServerInstallError } from './installer';
+import { WorkspaceServerInstallError, WorkspaceServerInstaller } from './installer';
 import {
   AUTOMATIC_START_LIMIT,
   AUTOMATIC_START_WINDOW_MS,
@@ -105,7 +105,7 @@ describe('WorkspaceServerProvisioner', () => {
 
       await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
 
-      expect(fixture.installer.installedProtocolMajor).toHaveBeenCalledWith(
+      expect(fixture.installer.installedManifest).toHaveBeenCalledWith(
         'ssh-1',
         expect.objectContaining({ home: '/home/devuser' }),
         '0.1.17',
@@ -225,7 +225,7 @@ describe('WorkspaceServerProvisioner', () => {
     await expect(fixture.provisioner.ensure()).resolves.toMatchObject({ kind: 'ssh' });
 
     expect(fixture.installer.install).not.toHaveBeenCalled();
-    expect(fixture.installer.installedProtocolMajor).not.toHaveBeenCalled();
+    expect(fixture.installer.installedManifest).not.toHaveBeenCalled();
     expect(fixture.daemon.start).not.toHaveBeenCalled();
     expect(fixture.daemon.restart).not.toHaveBeenCalled();
     await fixture.dispose();
@@ -501,9 +501,11 @@ function createProvisionerFixture(
     install: vi.fn(async () => {}),
     availableVersion: vi.fn(async () => '1.2.3'),
     installedVersion: vi.fn(async (): Promise<string | undefined> => options.installedVersion),
-    installedProtocolMajor: vi.fn(async (): Promise<number | undefined> => {
+    installedManifest: vi.fn(async (): Promise<{ protocolMajor: number } | { damaged: string }> => {
       const declared = 'protocolVersion' in options ? options.protocolVersion : PROTOCOL_VERSION;
-      return declared === undefined ? undefined : Number(declared.split('.')[0]);
+      return declared === undefined
+        ? { damaged: 'version 0.1.17 has no manifest.json' }
+        : { protocolMajor: Number(declared.split('.')[0]) };
     }),
   };
   const daemon = {
@@ -564,3 +566,167 @@ function handshake(appVersion = '1.2.3'): WireInitializeResult {
     server: { appVersion, daemonId: 'daemon', startedAt: 1 },
   };
 }
+
+/**
+ * What a stopped server's installation leads to, with the real installer reading a fake remote
+ * (#3582 review). The desktop installs 1.2.3 on its own protocol major.
+ */
+describe('WorkspaceServerProvisioner with a stopped server: manifest read × installed version', () => {
+  const major = Number(PROTOCOL_VERSION.split('.')[0]);
+  const ok = (stdout: string, exitCode = 0, stderr = '') => ({ stdout, stderr, exitCode });
+  const manifestOf = (protocolVersion: string) => ok(JSON.stringify({ protocolVersion }));
+  const failure = (name: string, message: string) => () =>
+    Promise.reject(Object.assign(new Error(message), { name }));
+  const reads = {
+    'ok, same major': () => manifestOf(`${major}.0.0`),
+    'ok, older major': () => manifestOf(`${major - 1}.0.0`),
+    'ok, newer major': () => manifestOf(`${major + 1}.0.0`),
+    timeout: failure('SshExecTimeoutError', 'SSH command timed out after 5000ms'),
+    'connection lost': failure('Error', 'Not connected'),
+    'exit 127': () => ok('', 127, 'sh: 1: head: not found'),
+    'file missing': () => ok('emdash-manifest:missing\n', 3),
+    'not a regular file': () => ok('emdash-manifest:not-regular\n', 4),
+    oversized: () => ok(`{"protocolVersion":"${major}.0.0"}${' '.repeat(16 * 1_024)}`),
+    unparsable: () => ok('{'),
+  } as const;
+  type Read = keyof typeof reads;
+  type Expected = 'start' | 'install and start' | 'retry' | 'update Emdash' | 'damaged, kept';
+  const transient: Read[] = ['timeout', 'connection lost', 'exit 127'];
+  const damaged: Read[] = ['file missing', 'not a regular file', 'oversized', 'unparsable'];
+  const versions = { older: '1.0.0', same: '1.2.3', newer: '9.9.9' } as const;
+  const expected = (read: Read, installed: keyof typeof versions): Expected => {
+    if (read === 'ok, same major') return 'start';
+    if (read === 'ok, older major') return 'install and start';
+    if (read === 'ok, newer major') return 'update Emdash';
+    if (transient.includes(read)) return 'retry';
+    if (damaged.includes(read))
+      return installed === 'newer' ? 'damaged, kept' : 'install and start';
+    throw new Error(read);
+  };
+  const cases = (Object.keys(reads) as Read[]).flatMap((read) =>
+    (Object.keys(versions) as (keyof typeof versions)[]).map(
+      (installed) => [read, installed, expected(read, installed)] as const
+    )
+  );
+
+  it.each(cases)('read %s, installed %s → %s', async (read, installed, outcome) => {
+    const scope = createScope({ label: 'provisioner-table' });
+    const model = new HostStateModel();
+    const remote = { installs: [] as string[], starts: 0 };
+    const proxy = {
+      exec: vi.fn(async (command: { command: string; args: string[] }) => {
+        // After an install, `current` points at the installed version.
+        if (command.command === 'readlink')
+          return ok(`versions/${remote.installs.length > 0 ? '1.2.3' : versions[installed]}\n`);
+        if (command.command === 'sh') return await reads[read]();
+        if (command.args[0] === 'start') {
+          remote.starts += 1;
+          return ok('');
+        }
+        throw new Error(`unexpected ${command.command}`);
+      }),
+      execScript: vi.fn(async (script: string) => {
+        if (script.includes('protocol-'))
+          return ok(
+            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
+          );
+        remote.installs.push(script);
+        return ok('');
+      }),
+    };
+    const installer = new WorkspaceServerInstaller({
+      ssh: { ensureProxy: async () => proxy as never },
+    });
+    const dialOnce = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('open failed: connect failed'))
+      .mockResolvedValue(handshake());
+    const provisioner = new WorkspaceServerProvisioner({
+      connectionId: 'ssh-1',
+      scope,
+      host: { probe: async () => ({ platform: 'posix', home: '/home/devuser' }) } as never,
+      installer,
+      daemon: { start: async () => void (remote.starts += 1) } as never,
+      model,
+      wire: { dialOnce },
+    });
+
+    const result = await provisioner.ensure().then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    switch (outcome) {
+      case 'start':
+        expect(result).toBeUndefined();
+        expect(remote.installs).toEqual([]);
+        expect(remote.starts).toBe(1);
+        break;
+      case 'install and start':
+        expect(result).toBeUndefined();
+        expect(remote.installs).toHaveLength(1);
+        expect(remote.installs[0]).toContain('--version 1.2.3');
+        expect(remote.starts).toBe(1);
+        break;
+      case 'retry':
+        expect(result).toMatchObject({ code: 'connection-failed', manualRecovery: false });
+        expect(remote.installs).toEqual([]);
+        expect(remote.starts).toBe(0);
+        break;
+      case 'update Emdash':
+        expect(
+          translateHostPreparationError(hostRef('remote', 'ssh-1'), 'provisioning', result)
+        ).toMatchObject({ reason: 'protocol-upgrade-client' });
+        expect(remote.installs).toEqual([]);
+        expect(remote.starts).toBe(0);
+        break;
+      case 'damaged, kept':
+        expect(result).toMatchObject({
+          code: 'daemon-start-failed',
+          manualRecovery: true,
+          message: expect.stringMatching(/damaged .*9\.9\.9 is newer than 1\.2\.3.*not replaced/),
+        });
+        expect(remote.installs).toEqual([]);
+        expect(remote.starts).toBe(0);
+        break;
+    }
+    model.dispose();
+    await scope.dispose();
+  });
+
+  it('the review repro: a manifest read that times out never downgrades a newer major', async () => {
+    const scope = createScope({ label: 'provisioner-review-repro' });
+    const model = new HostStateModel();
+    const install = vi.fn();
+    const proxy = {
+      exec: vi.fn(async (command: { command: string }) => {
+        if (command.command === 'readlink') return ok('versions/9.9.9\n');
+        throw Object.assign(new Error('SSH command timed out after 5000ms'), {
+          name: 'SshExecTimeoutError',
+        });
+      }),
+      execScript: vi.fn(async (script: string) => {
+        if (script.includes('protocol-'))
+          return ok(
+            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
+          );
+        install(script);
+        return ok('');
+      }),
+    };
+    const provisioner = new WorkspaceServerProvisioner({
+      connectionId: 'ssh-1',
+      scope,
+      host: { probe: async () => ({ platform: 'posix', home: '/home/devuser' }) } as never,
+      installer: new WorkspaceServerInstaller({ ssh: { ensureProxy: async () => proxy as never } }),
+      daemon: { start: vi.fn() } as never,
+      model,
+      wire: { dialOnce: vi.fn().mockRejectedValue(new Error('open failed: connect failed')) },
+    });
+
+    await expect(provisioner.ensure()).rejects.toMatchObject({ code: 'connection-failed' });
+    expect(install).not.toHaveBeenCalled();
+    model.dispose();
+    await scope.dispose();
+  });
+});

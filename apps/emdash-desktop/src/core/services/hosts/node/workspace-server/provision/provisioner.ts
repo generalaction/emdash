@@ -1,4 +1,5 @@
 import {
+  isNewerRelease,
   PROTOCOL_VERSION,
   protocolMajor,
   type WireInitializeResult,
@@ -194,7 +195,8 @@ export class WorkspaceServerProvisioner {
           break;
       }
 
-      // What is wrong with the installation, when it cannot be read: it is repaired by installing.
+      // Positive evidence that the installation is damaged (an invalid `current` link, or a manifest
+      // that is missing, not a regular file, oversized or not a manifest); never a failed read.
       let damaged: string | undefined;
       let installed: string | undefined;
       try {
@@ -210,18 +212,14 @@ export class WorkspaceServerProvisioner {
         return target;
       // No server is running. Never downgrade: start an installed server this desktop can talk to,
       // stop at a newer protocol major, and install the matching version over an older one.
-      const major =
+      // A failed read throws: the attempt is retried and nothing is installed or started.
+      const manifest =
         installed === undefined
           ? undefined
-          : await this.deps.installer.installedProtocolMajor(
-              connectionId,
-              layout,
-              installed,
-              signal
-            );
+          : await this.deps.installer.installedManifest(connectionId, layout, installed, signal);
       throwIfAborted(signal);
-      if (installed !== undefined && major === undefined)
-        damaged = `version ${installed} has no readable manifest.json`;
+      if (manifest && 'damaged' in manifest) damaged = manifest.damaged;
+      const major = manifest && 'protocolMajor' in manifest ? manifest.protocolMajor : undefined;
       if (major !== undefined && major > protocolMajor()) {
         throw protocolError(
           new WorkspaceServerProtocolError({
@@ -232,9 +230,22 @@ export class WorkspaceServerProvisioner {
           })
         );
       }
+      // A damaged installation is repaired only with a version no older than the one it has.
+      let version: string | undefined;
+      if (damaged && installed !== undefined) {
+        version = await this.deps.installer.availableVersion(connectionId, signal);
+        throwIfAborted(signal);
+        if (isNewerRelease(installed, version)) {
+          throw new WorkspaceServerProvisionError(
+            'daemon-start-failed',
+            `The workspace server installation is damaged (${damaged}). Version ${installed} is newer than ${version}, which this app installs, so it was not replaced. Update Emdash, or repair the installation on the machine, then Retry.`,
+            { manualRecovery: true }
+          );
+        }
+      }
       // Every automatic start counts, including one that installs or repairs first.
       if (!explicit) this.countAutomaticStart(damaged);
-      if (major !== protocolMajor()) await this.install(connectionId, layout, signal);
+      if (major !== protocolMajor()) await this.install(connectionId, layout, signal, version);
       throwIfAborted(signal);
       await this.start(connectionId, layout, signal);
       throwIfAborted(signal);

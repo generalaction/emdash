@@ -145,4 +145,21 @@ describe('Host supervisor explicit actions during recovery', () => {
     expect(calls).toEqual([{ explicit: false }]);
     expect(driver.state.kind).toBe('ready');
   });
+
+  it('an explicit Connect provisions again instead of reopening the cached target', async () => {
+    await driver.connect();
+    await driver.disconnect();
+    // The server stopped while the machine was disconnected; the cached target is now dead.
+    running = false;
+    calls.length = 0;
+    const opens = peer.opens;
+
+    await driver.managed.pin();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    // The Connect's own attempt verified the daemon first, so its start is the explicit one.
+    expect(calls[0]).toEqual({ explicit: true });
+    expect(peer.opens).toBe(opens + 1);
+    expect(driver.state.kind).toBe('ready');
+  });
 });

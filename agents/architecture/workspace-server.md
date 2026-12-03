@@ -60,9 +60,13 @@ start path as Restart. When no daemon answers, the installed version's manifest 
 is downgraded: a daemon on the desktop's protocol major (older or newer) is started with the current
 launcher; one on a newer major is neither installed over nor started, and the Host blocks with
 `protocol-upgrade-client` as for a running newer daemon; an older major or no installation installs
-the matching version as before. A damaged installation (a `current` link that fails validation, or a
-manifest that is missing, not a regular file, over 16 KiB, unreadable within 5 s or malformed) is
-repaired the same way. A daemon that does not answer the dial in time is running: it is never
+the matching version as before. A damaged installation is one with positive evidence: a `current`
+link that fails validation, or a manifest read that ran and found the file missing, not a regular
+file, over 16 KiB or not a manifest. It is repaired by installing, unless the installed version is
+newer than the one this desktop installs: then nothing is replaced and the Host pauses with the
+damaged message. A read that could not run (a 5 s timeout, a lost connection, a missing `sh` or
+`head`, any other exit) fails only that attempt, which is retried; nothing is installed or started.
+A daemon that does not answer the dial in time is running: it is never
 started, restarted or replaced. Every automatic start counts, including one that installs or repairs
 first: after 3 within 10 minutes the Host pauses for manual recovery with a message saying why. An
 explicit Connect or Retry gets an attempt of its own, even if it lands while an attempt is awaiting
