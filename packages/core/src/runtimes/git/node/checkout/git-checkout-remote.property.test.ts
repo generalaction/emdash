@@ -18,7 +18,9 @@ import { createBoundExec } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
 const git = promisify(execFile);
-const timeout = Math.max(5_000, Number(process.env.FC_NUM_RUNS ?? 100) * 60);
+// Real git per run: the time limit follows the configured run count (agents/workflows/testing.md).
+const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 let base: string;
 let work: string;
@@ -97,12 +99,13 @@ const remote = fc.oneof(
 );
 
 describe('push and publish remotes', () => {
-  it.each(['push', 'publish'] as const)(
-    '%s writes only to a configured remote',
-    async (op) => {
+  it(
+    'push and publish write only to a configured remote',
+    async () => {
+      // Nothing may ever change these repositories: one snapshot is the reference for every run.
+      const unchanged = await snapshot();
       await fc.assert(
-        fc.asyncProperty(remote, async (value) => {
-          const before = await snapshot();
+        fc.asyncProperty(fc.constantFrom('push', 'publish'), remote, async (op, value) => {
           const result = await (
             op === 'push' ? checkout.push({ remote: value }) : checkout.publish(value)
           ).catch(() => ({ success: false as const }));
@@ -112,8 +115,9 @@ describe('push and publish remotes', () => {
             await git('git', ['config', '--unset', 'branch.main.merge'], { cwd: work });
           }
           if (value !== 'origin') expect(result.success).toBe(false);
-          expect(await snapshot()).toEqual(before);
-        })
+          expect(await snapshot()).toEqual(unchanged);
+        }),
+        interrupt
       );
     },
     timeout

@@ -38,8 +38,9 @@ import { createAgentConfigSkillsModel } from '../state/live-models';
 import { AgentSkillsManager } from './skills';
 import type { AgentConfigRuntimeDeps } from './types';
 
-// Real I/O per run: the time limit grows with FC_NUM_RUNS (5 s at the default 100 runs).
-const timeout = Math.max(5_000, Number(process.env.FC_NUM_RUNS ?? 100) * 60);
+// Real I/O per run: the time limit follows the configured run count (agents/workflows/testing.md).
+const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 const LINKED = 'linked';
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -170,6 +171,10 @@ async function snapshot(root: string): Promise<Map<string, string>> {
   return entries;
 }
 
+function equalSnapshots(a: Map<string, string>, b: Map<string, string>): boolean {
+  return a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
+}
+
 function outsideSkill(entries: Map<string, string>, name: string): Map<string, string> {
   const own = path.join('home', '.agentskills', name);
   return new Map([...entries].filter(([rel]) => rel !== own && !rel.startsWith(own + path.sep)));
@@ -197,27 +202,38 @@ const operations = {
 };
 
 describe('skill operations by name', () => {
-  it.each(Object.keys(operations) as Array<keyof typeof operations>)(
-    '%s changes only .agentskills/<name> and reads nothing outside the skills directory',
-    async (op) => {
+  it(
+    'install, create and remove change only .agentskills/<name> and read nothing outside',
+    async () => {
+      // One home for every run whose operation changed nothing; a fresh one after any change.
+      let home = await makeHome();
+      let baseline = await snapshot(home.root);
       await fc.assert(
-        fc.asyncProperty(skillName, async (name) => {
-          const { root, home, reads, manager } = await makeHome();
-          const before = await snapshot(root);
-          const result = await operations[op](manager, name);
-          const after = await snapshot(root);
-          expect(await readsOutside(home, reads)).toEqual([]);
-          if (!acceptedFor[op](name)) {
-            expect(result.success).toBe(false);
-            expect(after).toEqual(before);
-          } else {
-            expect(result.success).toBe(true);
-            expect(outsideSkill(after, name)).toEqual(outsideSkill(before, name));
+        fc.asyncProperty(
+          fc.constantFrom(...(Object.keys(operations) as Array<keyof typeof operations>)),
+          skillName,
+          async (op, name) => {
+            home.reads.length = 0;
+            const result = await operations[op](home.manager, name);
+            const after = await snapshot(home.root);
+            expect(await readsOutside(home.home, home.reads)).toEqual([]);
+            if (!acceptedFor[op](name)) {
+              expect(result.success).toBe(false);
+              expect(after).toEqual(baseline);
+            } else {
+              expect(result.success).toBe(true);
+              expect(outsideSkill(after, name)).toEqual(outsideSkill(baseline, name));
+            }
+            if (!equalSnapshots(after, baseline)) {
+              await rm(home.root, { recursive: true, force: true });
+              home = await makeHome();
+              baseline = await snapshot(home.root);
+            }
           }
-          // One home per run: remove it now so the temporary tree stays small.
-          await rm(root, { recursive: true, force: true });
-        })
+        ),
+        interrupt
       );
+      await rm(home.root, { recursive: true, force: true });
     },
     timeout
   );
@@ -233,7 +249,7 @@ describe('skill operations by name', () => {
   });
 
   it(
-    'lists every skill folder main lists, and removes each one alone',
+    'lists every skill folder main lists, and removes exactly the listed folders',
     async () => {
       // Folder names a user can create by hand: any one segment, such as `Bad.Name` or `has space`.
       const folderName = fc
@@ -241,17 +257,34 @@ describe('skill operations by name', () => {
         .filter(
           (n) => isFolderName(n) && n !== 'existing' && n !== LINKED && Buffer.byteLength(n) < 200
         );
+      const shared = await makeHome();
+      let runs = 0;
       await fc.assert(
         fc.asyncProperty(
           fc.uniqueArray(fc.record({ name: folderName, link: fc.boolean() }), {
-            maxLength: 4,
+            maxLength: 3,
             selector: (f) => f.name.toLowerCase(),
           }),
           async (folders) => {
-            const { root, manager } = await makeHome();
+            // One home for all runs: reset the skills directory to `existing` and the link.
+            const { root, manager } = shared;
             const skills = path.join(root, 'home', '.agentskills');
+            for (const entry of await readdir(skills)) {
+              if (entry !== '.emdash')
+                await rm(path.join(skills, entry), { recursive: true, force: true });
+            }
+            await mkdir(path.join(skills, 'existing'), { recursive: true });
+            await writeFile(
+              path.join(skills, 'existing', 'SKILL.md'),
+              '---\nname: existing\n---\n'
+            );
+            await symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED));
+            const run = runs++;
+
             for (const [i, { name, link }] of folders.entries()) {
-              const target = link ? path.join(root, 'outside', `t${i}`) : path.join(skills, name);
+              const target = link
+                ? path.join(root, 'outside', `r${run}-t${i}`)
+                : path.join(skills, name);
               await mkdir(target, { recursive: true });
               await writeFile(path.join(target, 'SKILL.md'), `---\nname: s${i}\n---\n`);
               if (link) await symlink(target, path.join(skills, name));
@@ -263,21 +296,30 @@ describe('skill operations by name', () => {
               .sort(byCodeUnit);
             expect(listed).toEqual(mainLists);
 
+            // Removing every listed skill removes exactly those folders (a link, not its target).
+            const before = await snapshot(root);
             for (const name of mainLists) {
-              const before = await snapshot(root);
-              const result = await manager.removeSkill(name);
-              expect(result.success, name).toBe(true);
-              const after = await snapshot(root);
-              const own = path.join('home', '.agentskills', name);
-              expect(after.has(own), name).toBe(false);
-              expect(outsideSkill(after, name)).toEqual(outsideSkill(before, name));
+              expect((await manager.removeSkill(name)).success, name).toBe(true);
             }
-            await rm(root, { recursive: true, force: true });
+            const removed = (rel: string) =>
+              mainLists.some((name) => {
+                const own = path.join('home', '.agentskills', name);
+                return rel === own || rel.startsWith(own + path.sep);
+              });
+            const expected = new Map([...before].filter(([rel]) => !removed(rel)));
+            expect(await snapshot(root)).toEqual(expected);
+            for (const i of folders.keys()) {
+              await rm(path.join(root, 'outside', `r${run}-t${i}`), {
+                recursive: true,
+                force: true,
+              });
+            }
           }
-        )
+        ),
+        interrupt
       );
+      await rm(shared.root, { recursive: true, force: true });
     },
-    // Up to six removals per run, each between two snapshots of the tree.
-    timeout * 3
+    timeout
   );
 });

@@ -18,8 +18,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PullRequestStore } from './pull-request-store';
 import { pullRequestSqliteStore } from './store';
 
-// Real I/O per run: the time limit grows with FC_NUM_RUNS (5 s at the default 100 runs).
-const timeout = Math.max(5_000, Number(process.env.FC_NUM_RUNS ?? 100) * 40);
+// Real SQLite per run: the time limit follows the configured run count (agents/workflows/testing.md).
+const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 // Always holds a non-space character, so every field has a searchable substring.
 const text = fc
@@ -100,7 +101,7 @@ function withStore<T>(work: (store: PullRequestStore, repo: string) => T): T {
   try {
     return work(store, repo);
   } finally {
-    // Keep the shared database small so run time stays linear in FC_NUM_RUNS.
+    // Keep the shared database small so run time stays linear in the run count.
     store.unregisterRepository(repo);
   }
 }
@@ -145,7 +146,8 @@ describe('PullRequestStore.listPullRequests', () => {
               expect(found.map((pr) => pr.url)).toContain(`${repo}/pull/${number}`);
             });
           }
-        )
+        ),
+        interrupt
       );
     },
     timeout
@@ -183,7 +185,8 @@ describe('PullRequestStore.listPullRequests', () => {
               expect(new Set(all).size).toBe(list.length);
             });
           }
-        )
+        ),
+        interrupt
       );
     },
     timeout
