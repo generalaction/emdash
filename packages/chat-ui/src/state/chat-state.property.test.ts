@@ -101,9 +101,16 @@ function checkInvariants(m: Model, real: Real): void {
   // Never duplicated.
   expect(new Set(turnIds).size, `duplicate turns ${turnIds.join(',')}`).toBe(turnIds.length);
   expect(new Set(itemIds).size, `duplicate items ${itemIds.join(',')}`).toBe(itemIds.length);
-  // Never reordered.
+  // Never reordered: turns by seq, and each turn's items in the runtime's order. The runtime only
+  // appends items, so a turn shown from any earlier snapshot or page is a prefix of it.
   const seqs = turns.map((turn) => turn.seq);
   expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+  for (const turn of turns) {
+    const runtime = [...m.history, ...(m.active ? [m.active] : [])].find((t) => t.id === turn.id);
+    const runtimeIds = runtime?.items.map((item) => item.id) ?? [];
+    const shownIds = turn.items.map((item) => item.id);
+    expect(shownIds, `items of ${turn.id}`).toEqual(runtimeIds.slice(0, shownIds.length));
+  }
   // Continuity: nothing once shown disappears (the runtime never deletes turns or items).
   const visibleTurnIds = new Set(turnIds);
   const visibleItemIds = new Set(itemIds);
@@ -115,6 +122,13 @@ function checkInvariants(m: Model, real: Real): void {
   for (const promptId of m.sentPrompts) {
     expect(promptOccurrences(real, promptId, turns), `prompt ${promptId} shown`).toBe(1);
   }
+  // The pending prompt is acknowledged once a turn containing it is shown, and not before.
+  const pending = m.pendingPrompt;
+  const shown = turns.some((turn) =>
+    turn.items.some((item) => item.kind === 'message' && item.promptId === pending)
+  );
+  if (pending !== null && shown) m.pendingPrompt = null;
+  expect(real.chat.session.state.pendingPrompt?.id ?? null, 'pending prompt').toBe(m.pendingPrompt);
 }
 
 // ── Runtime commands ──────────────────────────────────────────────────────────
@@ -341,14 +355,18 @@ const deliverPage = fc.nat(7).map((pick) => new DeliverPage(pick));
 // Delivery commands are listed twice to weight them: the interesting cases are the
 // interleavings, not long runtime histories. Turn starts (handoffs) are weighted too: a turn the
 // client shows live and then sees committed or replaced is the handoff 8c84106375 is about.
+// Prompts and the turns that answer them are weighted so that a later prompt, sent once the
+// first is acknowledged, follows in a good share of the scenarios.
 const endTurn = fc
   .constantFrom<'done' | 'cancelled'>('done', 'cancelled')
   .map((outcome) => new EndTurn(outcome));
 const startTurn = fc.boolean().map((fromPrompt) => new StartTurn(fromPrompt));
 const commands = [
   fc.constant(new SendPrompt()),
+  fc.constant(new SendPrompt()),
   startTurn,
   startTurn,
+  fc.constant(new StartTurn(true)),
   fc
     .tuple(fc.boolean(), fc.constantFrom('a', 'b', ' c'))
     .map(([newItem, text]) => new Stream(newItem, text)),
@@ -412,8 +430,9 @@ function setup(): { model: Model; real: Real; dispose: () => void } {
   };
 }
 
-// Full-length command lists: short ones rarely show a turn live and then hand it off.
-const commandsArb = fc.commands(commands, { maxCommands: 30, size: 'max' });
+// Full-length command lists: short ones rarely show a turn live and then hand it off, or get to
+// a second prompt.
+const commandsArb = fc.commands(commands, { maxCommands: 50, size: 'max' });
 const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 
 function runScenario(cmds: Iterable<fc.Command<Model, Real>>): void {

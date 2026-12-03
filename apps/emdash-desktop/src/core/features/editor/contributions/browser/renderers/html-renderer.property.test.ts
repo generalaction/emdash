@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-// Laws: (1) for every page of scripts and stylesheets, an element the preview rewrites carries no
-// integrity and runs exactly the bytes of the file it names, and an element it leaves alone keeps
-// every attribute; (2) for every sequence of resource reads, once one is skipped for the total
-// budget no later one loads, and loaded bytes never exceed the budget.
+// Laws: for every page of scripts and stylesheets, each resource's fate follows from its file and
+// the budget (unreadable: left alone; over the per-resource limit: removed; loads in reference
+// order until one would cross the total budget, after which every later one is removed), and
+// (1) an element the preview loads becomes a data URL without integrity that runs exactly the
+// bytes of the file it names, and an element it leaves alone keeps every attribute; (2) loaded
+// bytes never exceed the budget.
 // Guards: 13b00f2821 (#3479) drop integrity when the preview rewrites a script or stylesheet (law 1)
 // Guards: 831eef1939 (#3479) load preview code from data URLs so it runs byte-for-byte unchanged
 //   (law 1; only the HTML-preview half, not the issue-context half)
@@ -138,7 +140,7 @@ async function preview(files: readonly WorkspaceFile[], refs: readonly Ref[]) {
 }
 
 type Outcome =
-  | { kind: 'loaded'; source: string; el: Element }
+  | { kind: 'loaded'; source: string; dataUrl: boolean; el: Element }
   | { kind: 'unchanged'; el: Element }
   | { kind: 'removed' };
 
@@ -151,30 +153,80 @@ function outcomeOf(ref: Ref, index: number, after: Document): Outcome {
   if (url?.startsWith('data:')) {
     const base64 = url.slice(url.indexOf(',') + 1);
     const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-    return { kind: 'loaded', source: new TextDecoder().decode(bytes), el };
+    return { kind: 'loaded', source: new TextDecoder().decode(bytes), dataUrl: true, el };
   }
   // Inlined code (no src): what the browser runs is the element's text.
-  return { kind: 'loaded', source: el.textContent ?? '', el };
+  return { kind: 'loaded', source: el.textContent ?? '', dataUrl: false, el };
 }
 
-function attributesOf(el: Element): Array<[string, string]> {
-  return Array.from(el.attributes, (attr): [string, string] => [attr.name, attr.value]);
+function attributesOf(el: Element, without: readonly string[] = []): Array<[string, string]> {
+  return Array.from(el.attributes, (attr): [string, string] => [attr.name, attr.value]).filter(
+    ([name]) => !without.includes(name)
+  );
+}
+
+/**
+ * Walks the page's distinct (kind, file) resources in first-reference order, the order the
+ * preview reads them, and checks each element's fate against the one derived from its file and
+ * the budget: unreadable -> left alone; over the per-resource limit -> removed; would cross the
+ * total budget -> removed, and every later resource removed too; otherwise loaded. Every
+ * reference to one resource shares its fate. Returns the loaded bytes.
+ */
+function expectFates(files: readonly WorkspaceFile[], refs: readonly Ref[], after: Document) {
+  const fates = new Map<string, Outcome['kind']>();
+  let accepted = 0;
+  let latched = false;
+  for (const [index, ref] of refs.entries()) {
+    const key = `${ref.kind}:${ref.file}`;
+    const actual = outcomeOf(ref, index, after).kind;
+    const label = `r${index} ${fileName(ref)}`;
+    const shared = fates.get(key);
+    if (shared !== undefined) {
+      expect(actual, `${label} differs from its first reference`).toBe(shared);
+      continue;
+    }
+    fates.set(key, actual);
+    const file = files[ref.file] ?? null;
+    let expected: Outcome['kind'];
+    if (latched) expected = 'removed';
+    else if (file === null) expected = 'unchanged';
+    else if (file.totalSize > MAX_HTML_PREVIEW_RESOURCE_BYTES) expected = 'removed';
+    else if (accepted + file.totalSize > MAX_HTML_PREVIEW_TOTAL_BYTES) {
+      expected = 'removed';
+      latched = true;
+    } else expected = 'loaded';
+    // Resources are read in small batches; once the budget is exactly full, the preview may skip
+    // the rest at the next batch instead of reading it, and then nothing after it loads.
+    if (accepted >= MAX_HTML_PREVIEW_TOTAL_BYTES && actual === 'removed' && expected !== actual) {
+      expected = 'removed';
+      latched = true;
+    }
+    expect(actual, label).toBe(expected);
+    if (actual === 'loaded') accepted += file?.totalSize ?? 0;
+  }
+  return accepted;
 }
 
 describe('processHtmlForPreview properties', () => {
   it(
-    'for every page of scripts and stylesheets, a rewritten element carries no integrity and runs exactly the file it names, and an element left alone keeps every attribute',
+    'for every page of scripts and stylesheets, each resource gets the fate its file and the budget give it, a rewritten element is a data URL without integrity that runs exactly the file it names, and an element left alone keeps every attribute',
     async () => {
       await fc.assert(
         fc.asyncProperty(pageArb, async ({ files, refs }) => {
           const { before, after } = await preview(files, refs);
+          expectFates(files, refs, after);
           for (const [index, ref] of refs.entries()) {
             const outcome = outcomeOf(ref, index, after);
+            const original = before.getElementById(`r${index}`)!;
             if (outcome.kind === 'loaded') {
               expect(outcome.el.hasAttribute('integrity')).toBe(false);
               expect(outcome.source).toBe(files[ref.file]?.content);
+              expect(outcome.dataUrl, `r${index} is loaded from a data URL`).toBe(true);
+              const url = ref.kind === 'script' ? 'src' : 'href';
+              expect(attributesOf(outcome.el, [url])).toEqual(
+                attributesOf(original, [url, 'integrity'])
+              );
             } else if (outcome.kind === 'unchanged') {
-              const original = before.getElementById(`r${index}`)!;
               expect(attributesOf(outcome.el)).toEqual(attributesOf(original));
             }
           }
@@ -186,34 +238,13 @@ describe('processHtmlForPreview properties', () => {
   );
 
   it(
-    'for every sequence of resource reads, once one is skipped for the total budget no later resource loads, loaded bytes never exceed the budget, and the first skip really would have crossed it',
+    'for every sequence of resource reads, the resources that load are exactly those that fit, in order, until one would cross the total budget, after which none loads, and loaded bytes never exceed the budget',
     async () => {
       await fc.assert(
         fc.asyncProperty(pageArb, async ({ files, refs }) => {
           const { after } = await preview(files, refs);
-          // Each distinct (kind, file) in first-reference order, with what happened to it.
-          const seen = new Set<string>();
-          let accepted = 0;
-          let skipped = false;
-          for (const [index, ref] of refs.entries()) {
-            const key = `${ref.kind}:${ref.file}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            const file = files[ref.file] ?? null;
-            const outcome = outcomeOf(ref, index, after);
-            const fits = file !== null && file.totalSize <= MAX_HTML_PREVIEW_RESOURCE_BYTES;
-            if (outcome.kind === 'loaded') {
-              expect(skipped).toBe(false);
-              accepted += file?.totalSize ?? 0;
-              expect(accepted).toBeLessThanOrEqual(MAX_HTML_PREVIEW_TOTAL_BYTES);
-            } else if (outcome.kind === 'removed' && fits && !skipped) {
-              expect(
-                accepted >= MAX_HTML_PREVIEW_TOTAL_BYTES ||
-                  accepted + file.totalSize > MAX_HTML_PREVIEW_TOTAL_BYTES
-              ).toBe(true);
-              skipped = true;
-            }
-          }
+          const accepted = expectFates(files, refs, after);
+          expect(accepted).toBeLessThanOrEqual(MAX_HTML_PREVIEW_TOTAL_BYTES);
         }),
         interrupt
       );
