@@ -145,10 +145,9 @@ describe('parseRepositoryRef remote URL forms', () => {
     ['git@github.com:owner/repo', 'github.com', 'owner/repo'],
     ['git@github.com:/owner/repo/', 'github.com', 'owner/repo'],
     ['git@gitlab.com:group/sub/repo.git', 'gitlab.com', 'group/sub/repo'],
-    // `.git` is only stripped at the very end, before trailing slashes are removed. This
-    // matches main; a `.git/` remote keeps the suffix in the repository name.
-    ['https://github.com/owner/repo.git/', 'github.com', 'owner/repo.git'],
-    ['git@github.com:owner/repo.git/', 'github.com', 'owner/repo.git'],
+    // Trailing slashes are trimmed before `.git` is stripped: `repo.git/` is `repo`.
+    ['https://github.com/owner/repo.git/', 'github.com', 'owner/repo'],
+    ['git@github.com:owner/repo.git/', 'github.com', 'owner/repo'],
   ])('parses %s', (input, host, nameWithOwner) => {
     expect(parseRepositoryRef(input)).toMatchObject({
       host,

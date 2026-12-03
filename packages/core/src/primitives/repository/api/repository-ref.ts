@@ -31,7 +31,8 @@ const isSlash = isOneOf('/');
 
 function normalizeSlug(slug: string): string | null {
   // trimWhile, not /\/+$/: the end-anchored regex is quadratic on long slash runs.
-  const value = trimWhile(stripGitSuffix(slug.trim()), isSlash);
+  // Trim slashes before stripping `.git`, so `o/r.git/` is `o/r`, not `o/r.git`.
+  const value = stripGitSuffix(trimWhile(slug.trim(), isSlash));
   if (!value || value.includes('\\')) return null;
   const parts = value.split('/').filter(Boolean);
   if (parts.length < 2) return null;

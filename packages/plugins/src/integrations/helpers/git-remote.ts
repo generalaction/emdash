@@ -8,7 +8,8 @@ function stripGitSuffix(value: string): string {
 }
 
 function normalizeSlug(slug: string): string | null {
-  const value = stripGitSuffix(slug.trim()).replace(/^\/+/, '').replace(/\/+$/, '');
+  // Trim slashes before stripping `.git`, so `o/r.git/` is `o/r`, not `o/r.git`.
+  const value = stripGitSuffix(slug.trim().replace(/^\/+/, '').replace(/\/+$/, ''));
   if (!value || value.includes('\\')) return null;
   const parts = value.split('/').filter(Boolean);
   if (parts.length < 2) return null;
