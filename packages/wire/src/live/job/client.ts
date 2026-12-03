@@ -66,6 +66,7 @@ export class LiveJobClient<P, R, E> {
       (state, meta) => this.handleState(state, meta),
       {
         onResyncFailed: deps.onResyncFailed,
+        onTooLarge: (error) => this.fail(error),
         instrumentation: deps.instrumentation,
         logger: deps.logger,
         topic: deps.topic,
@@ -102,6 +103,16 @@ export class LiveJobClient<P, R, E> {
   /** The owner's first snapshot failed; see `LiveFollower.seedFailed`. */
   seedFailed(): void {
     this.model.seedFailed();
+  }
+
+  /**
+   * The job's state cannot be transferred (`TOO_LARGE`): its result will never arrive, so it
+   * rejects with that error now. No-op once the job settled.
+   */
+  fail(error: Error): void {
+    if (this.settled) return;
+    this.settled = true;
+    this.rejectResult(error);
   }
 
   /** Triggers a resync without exposing a promise; failures follow the policy. */

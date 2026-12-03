@@ -85,6 +85,12 @@ type LiveFollowerOptions = {
   onResyncFailed: LiveResyncFailurePolicy;
   onSeeded?: () => void;
   onApplied?: (update: LiveUpdate) => void;
+  /**
+   * A resync snapshot was too large to transfer. The follower gives up at once whatever the
+   * policy (retrying cannot help) and stays stale; the next trigger (the peer's gap once the
+   * value fits again, a reattach, `refresh()`) starts a new episode.
+   */
+  onTooLarge?: (error: WireError) => void;
 };
 
 type RefreshWaiter = {
@@ -573,11 +579,7 @@ export class LiveFollower<T> {
     return !this.disposed;
   }
 
-  /**
-   * The snapshot is too large to transfer: retrying cannot help, so the episode ends stale at once
-   * whatever the policy (re-arms while the refetch was out are dropped too). The next trigger (an
-   * update, a gap, a reattach, `refresh()`) starts a new episode.
-   */
+  /** Ends the episode stale, without a retry: re-arms while the refetch was out are dropped too. */
   private giveUpTooLarge(error: WireError): void {
     // Something arrived while the fetch was out (a held update, such as the one that shrank the
     // value, or a re-arm): it cannot be applied without a base, so fetch again, rate-limited.
@@ -588,6 +590,7 @@ export class LiveFollower<T> {
     this.endEpisode();
     this.heldDuringResync = [];
     this.settleWaiters((waiter) => waiter.reject(error));
+    this.options.onTooLarge?.(error);
     if (arrived) this.kick();
   }
 

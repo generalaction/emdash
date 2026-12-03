@@ -5,7 +5,7 @@ import type { LiveSource } from './channel';
 import { connect } from './connect';
 import type { Controller, LiveTopicKind } from './controller';
 import { WireError } from './protocol';
-import { serve } from './serve';
+import { serve, type ServeOptions } from './serve';
 import { replaceableTransport } from './transports/replaceable';
 import { streamTransport } from './transports/stream';
 
@@ -69,7 +69,8 @@ export function refusingBlobChunks(transport: ReturnType<typeof streamTransport>
 /** serve() and connect(replaceable(stream)) over a pipe pair, as desktop and workspace server. */
 export function link(
   controller: Controller,
-  refuseBlobChunks: 'client' | 'server' | undefined = undefined
+  refuseBlobChunks: 'client' | 'server' | undefined = undefined,
+  serveOptions: Omit<ServeOptions, 'instrumentation'> = {}
 ) {
   const toClient = pipe();
   const toServer = pipe();
@@ -84,6 +85,7 @@ export function link(
   clientTransport.onDisconnect(() => disconnects.push('client'));
   let snapshots = 0;
   const stop = serve(serverTransport, controller, {
+    ...serveOptions,
     instrumentation: { snapshot: () => (snapshots += 1) },
   });
   const transport = replaceableTransport();

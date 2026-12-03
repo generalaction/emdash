@@ -2,10 +2,17 @@ import { createEmitter, type Unsubscribe } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import type { Clock } from '@emdash/shared/scheduling';
 import type { z } from 'zod';
-import type { LiveCursor, LiveSnapshot, LiveSource, LiveUpdate } from '../../api/channel';
+import type {
+  LiveCursor,
+  LiveSnapshot,
+  LiveSource,
+  LiveSubscribeOptions,
+  LiveUpdate,
+} from '../../api/channel';
 import type { LiveClientHandle } from '../../api/client';
 import type { WireInstrumentation } from '../../api/instrumentation';
 import { revokeReceivedCopy } from '../../api/ownership';
+import { WireError } from '../../api/protocol';
 import { resyncRetry, type LiveResyncFailurePolicy } from '../follower';
 import { LiveStateClient, type LiveChangeMeta } from '../state';
 import { LiveStateWaiters } from '../state/waiters';
@@ -34,6 +41,11 @@ export class ReplicaState<T> implements LiveSource {
   /** Downstream subscribers, which receive the same update objects this replica applies. */
   private subscribers = 0;
   private readonly changeEmitter = createEmitter<ReplicaStateChange<T>>();
+  private readonly errorEmitter = createEmitter<WireError>();
+  /** Subscribe options of downstream subscribers (served onward): errors and gaps go to them. */
+  private readonly downstream = new Set<LiveSubscribeOptions>();
+  /** The value is too large to transfer; cleared by the next seed. */
+  private tooLarge: WireError | undefined;
   private readonly client: LiveStateClient<T>;
   private readonly store: StateStore<T>;
   private readonly localWaiters: LiveStateWaiters;
@@ -63,19 +75,31 @@ export class ReplicaState<T> implements LiveSource {
         onResyncFailed: deps.onResyncFailed ?? resyncRetry(),
         onSeeded: () => this.handleSeeded(),
         onApplied: (update) => this.handleApplied(update),
+        onTooLarge: (error) => this.handleTooLarge(error),
       }
     );
     this.detachPromise = handle.attach((update) => this.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
+      // A retrying TOO_LARGE: the peer stops sending updates until the value fits, then gaps.
+      onReattachError: (error) => {
+        if (error.code === 'TOO_LARGE') this.handleTooLarge(error);
+      },
     });
     const firstSnapshot = handle.snapshot();
     // A failed first snapshot leaves the follower to resync on the next update, as before.
     void firstSnapshot.catch(() => {
       if (!this.disposed) this.client.seedFailed();
     });
-    this.ready = Promise.all([firstSnapshot, this.detachPromise]).then(([snapshot]) =>
-      this.seed(snapshot)
+    // A first value too large to transfer is a state, not a failure: the replica is ready but
+    // unseeded and in error, stays attached, and the peer's gap seeds it once the value fits.
+    const seededOrTooLarge = firstSnapshot.then(
+      (snapshot) => () => this.seed(snapshot),
+      (error: unknown) => {
+        if (!(error instanceof WireError) || error.code !== 'TOO_LARGE') throw error;
+        return () => this.handleTooLarge(error);
+      }
     );
+    this.ready = Promise.all([seededOrTooLarge, this.detachPromise]).then(([settle]) => settle());
   }
 
   current(): T {
@@ -86,9 +110,22 @@ export class ReplicaState<T> implements LiveSource {
     return this.client.cursor;
   }
 
-  /** True while a resync is needed or in flight, including after a give-up. */
+  /** True while a resync is needed or in flight, including after a give-up or a too-large value. */
   get stale(): boolean {
-    return this.client.stale;
+    return this.client.stale || this.tooLarge !== undefined;
+  }
+
+  /** Set while the value is too large to transfer; `current()` throws if it was never seeded. */
+  get error(): WireError | undefined {
+    return this.tooLarge;
+  }
+
+  /**
+   * The value became too large to transfer (`TOO_LARGE`): the replica keeps its last value, is
+   * stale, and does not retry on its own. A later value that fits reseeds it (`onChange`).
+   */
+  onError(cb: (error: WireError) => void): Unsubscribe {
+    return this.errorEmitter.subscribe(cb);
   }
 
   seed(snapshot: LiveSnapshot<T>): void {
@@ -108,6 +145,7 @@ export class ReplicaState<T> implements LiveSource {
 
   async snapshot(): Promise<LiveSnapshot<unknown>> {
     await this.ready;
+    if (this.tooLarge && !this.client.isReady()) throw this.tooLarge;
     return {
       generation: this.localGeneration,
       sequence: this.localSequence,
@@ -116,14 +154,20 @@ export class ReplicaState<T> implements LiveSource {
     };
   }
 
-  subscribe(cb: (update: LiveUpdate) => void): Unsubscribe {
+  /**
+   * Served onward, a downstream follower sees what this replica sees: a too-large value as a
+   * retrying error, and each reseed (a new local generation) as a gap, so it resyncs at once.
+   */
+  subscribe(cb: (update: LiveUpdate) => void, options: LiveSubscribeOptions = {}): Unsubscribe {
     const unsubscribe = this.emitter.subscribe(cb);
+    this.downstream.add(options);
     this.subscribers += 1;
     let subscribed = true;
     return () => {
       if (!subscribed) return;
       subscribed = false;
       this.subscribers -= 1;
+      this.downstream.delete(options);
       unsubscribe();
     };
   }
@@ -171,6 +215,7 @@ export class ReplicaState<T> implements LiveSource {
     this.client.dispose();
     this.emitter.clear();
     this.changeEmitter.clear();
+    this.errorEmitter.clear();
     (await this.detachPromise)();
   }
 
@@ -180,9 +225,11 @@ export class ReplicaState<T> implements LiveSource {
    * upstream cursor, so `localCursorFor` must translate from that cursor.
    */
   private handleSeeded(): void {
+    this.tooLarge = undefined;
     this.upstreamBase = this.client.cursor;
     this.localGeneration = nextGeneration(this.localGeneration);
     this.localSequence = 0;
+    for (const options of this.downstream) options.onGap?.();
   }
 
   /** Re-emits the applied update under local numbering before the change fans out. */
@@ -197,6 +244,13 @@ export class ReplicaState<T> implements LiveSource {
       delta: update.delta,
       mutationIds: update.mutationIds,
     });
+  }
+
+  private handleTooLarge(error: WireError): void {
+    if (this.disposed || this.tooLarge) return;
+    this.tooLarge = error;
+    this.errorEmitter.emit(error);
+    for (const options of this.downstream) options.onError?.(error, { retrying: true });
   }
 
   private handleChange(value: T, meta: LiveChangeMeta): void {
