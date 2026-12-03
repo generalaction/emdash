@@ -29,8 +29,11 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
   const availability = useAutomationTargetAvailability(effectiveProjectId);
 
   // Focus leaving the prompt is not an edit: blur saves only a prompt that
-  // differs from the one last saved (the stored one until this view saves).
+  // differs from the one last saved (the stored one until this view saves), so a
+  // blur while a save is in flight sends nothing more. A failed save forgets it,
+  // so the next blur saves the form again and retries the edit that failed.
   const savedPrompt = useRef(automation.conversationConfig?.prompt?.trim());
+  const saveAttempts = useRef(0);
 
   function savePatch() {
     if (!editable) return;
@@ -45,15 +48,21 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     }
     if (!name.trim() || !prompt.trim()) return;
     savedPrompt.current = conversationConfig.prompt;
-    void update.mutateAsync({
-      id: automation.id,
-      patch: {
-        triggerConfig,
-        conversationConfig,
-        taskConfig,
-        projectId: effectiveProjectId,
-      },
-    });
+    const attempt = ++saveAttempts.current;
+    update
+      .mutateAsync({
+        id: automation.id,
+        patch: {
+          triggerConfig,
+          conversationConfig,
+          taskConfig,
+          projectId: effectiveProjectId,
+        },
+      })
+      .catch(() => {
+        // A later save supersedes this one; its own outcome decides.
+        if (attempt === saveAttempts.current) savedPrompt.current = undefined;
+      });
   }
 
   function setCronExpr(expr: string) {
@@ -101,7 +110,7 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
   // written along with the next edit. What an edit sets off is saved with it
   // because canSave stays false until the form has settled: the provider's forced
   // chat UI, its settings, and the selected project's branch, remotes and
-  // workspaces are all part of canSave.
+  // workspaces, and its git context, are all part of canSave.
   const [edits, setEdits] = useState(0);
   const formKey = JSON.stringify([selectionKey, workspaceKey]);
   const autoSave = useRef({ edits, formKey, savedKey: formKey, pending: false });

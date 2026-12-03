@@ -136,8 +136,14 @@ export function useAutomationFormState(
     initialConversation.setModel(seedModel);
   }
 
-  const { defaultBranch, isUnborn, hasRepository, currentBranch, repositoryWorkspaceId } =
-    useProjectGitContext(effectiveProjectId);
+  const {
+    defaultBranch,
+    isUnborn,
+    hasRepository,
+    currentBranch,
+    repositoryWorkspaceId,
+    loading: gitContextLoading,
+  } = useProjectGitContext(effectiveProjectId);
 
   // Seed the workspace settings once, from the automation as it was opened (edit
   // mode). The form owns them from then on: its own saves refresh the automation,
@@ -199,6 +205,9 @@ export function useAutomationFormState(
     // Until the effect above switches to the chat UI, the form holds a terminal
     // conversation the provider cannot deliver the prompt to.
     (!shouldForceChatUi || useChatUi) &&
+    // Whether the project is a repository, and the branch checked out in it, decide
+    // the workspace the form resolves to.
+    !gitContextLoading &&
     !!effectiveProjectId &&
     workspaceConfig.isValid;
   // The base branch and the push remote are decided out of sight in Workspace

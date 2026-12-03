@@ -55,13 +55,16 @@ const mocks = vi.hoisted(() => ({
   hasRepository: true,
   remotesKnown: true,
   hasRemote: true,
-  // Another project, picked in the form. Until its path inspection settles it
-  // reads as a repository; a folder that is not one has no default branch.
+  // Another project, picked in the form. While its path inspection and HEAD read
+  // are loading it reads as a repository with no current branch; a folder that
+  // is not a repository has no default branch.
   otherProject: {
     hasRepository: true,
     defaultBranch: { type: 'local', branch: 'main' } as
       | { type: 'local'; branch: string }
       | undefined,
+    currentBranch: 'main' as string | null,
+    loading: false,
   },
   preferencesReady: true,
   preferences: { version: '1', entries: {} } as {
@@ -259,8 +262,9 @@ vi.mock('@core/features/tasks/api/browser/create-task-modal/use-project-git-cont
     hasRepository:
       projectId === 'project-2' ? mocks.otherProject.hasRepository : mocks.hasRepository,
     isUnborn: false,
-    currentBranch: 'main',
+    currentBranch: projectId === 'project-2' ? mocks.otherProject.currentBranch : 'main',
     repositoryWorkspaceId: 'workspace-1',
+    loading: projectId === 'project-2' && mocks.otherProject.loading,
   }),
 }));
 
@@ -366,7 +370,12 @@ describe('automation auto-save with the real branch name hook', () => {
     mocks.hasRepository = true;
     mocks.remotesKnown = true;
     mocks.hasRemote = true;
-    mocks.otherProject = { hasRepository: true, defaultBranch: { type: 'local', branch: 'main' } };
+    mocks.otherProject = {
+      hasRepository: true,
+      defaultBranch: { type: 'local', branch: 'main' },
+      currentBranch: 'main',
+      loading: false,
+    };
     opened = { automation, editable: true };
     mocks.updateAutomation.mockClear();
     settingsStore.durableDomains = null;
@@ -634,6 +643,45 @@ describe('automation auto-save with the real branch name hook', () => {
       ]);
     });
 
+    it('retries a prompt whose save failed on the next blur', async () => {
+      await open([succeeded]);
+      mocks.updateAutomation.mockRejectedValueOnce(new Error('Wire transport disconnected'));
+      await act(async () => latest?.formState.initialConversation.setPrompt('Run the checks'));
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(1);
+
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+      expect(mocks.updateAutomation).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          patch: expect.objectContaining({
+            conversationConfig: expect.objectContaining({ prompt: 'Run the checks' }),
+          }),
+        })
+      );
+
+      // Once it is saved, leaving the prompt again writes nothing.
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries an edit whose save failed when the prompt is left', async () => {
+      await open([succeeded]);
+      mocks.updateAutomation.mockRejectedValueOnce(new Error('Wire transport disconnected'));
+      await act(async () => latest?.formState.initialConversation.setAutoApprove(true));
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(1);
+
+      await act(async () => latest?.handlePromptBlur());
+      expect(mocks.updateAutomation).toHaveBeenCalledTimes(2);
+      expect(mocks.updateAutomation).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          patch: expect.objectContaining({
+            conversationConfig: expect.objectContaining({ autoApprove: true }),
+          }),
+        })
+      );
+    });
+
     it('saves the prompt on blur only when it changed', async () => {
       await open([succeeded]);
       await act(async () => latest?.handlePromptBlur());
@@ -849,18 +897,81 @@ describe('automation auto-save with the real branch name hook', () => {
     it('saves a switch to a folder that is not a repository once, as the form settles', async () => {
       await openWith(automation);
       // Not visited yet: no default branch, and the path inspection is still running.
-      mocks.otherProject = { hasRepository: true, defaultBranch: undefined };
+      mocks.otherProject = {
+        hasRepository: true,
+        defaultBranch: undefined,
+        currentBranch: null,
+        loading: true,
+      };
       await act(async () => form().setProjectId('project-2'));
       expect(form().canSave).toBe(false);
       expect(mocks.updateAutomation).not.toHaveBeenCalled();
 
-      mocks.otherProject = { hasRepository: false, defaultBranch: undefined };
+      mocks.otherProject = {
+        hasRepository: false,
+        defaultBranch: undefined,
+        currentBranch: null,
+        loading: false,
+      };
       await rerender();
       await rerender();
 
       expect(saved()[0]!.taskConfig.workspaceConfig).toMatchObject({
         git: { kind: 'none' },
         workspace: { kind: 'repository-instance' },
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    const checkingOut: Automation = {
+      ...automation,
+      taskConfig: {
+        ...automation.taskConfig!,
+        workspaceConfig: {
+          version: '2',
+          git: { kind: 'use-branch', branchName: 'main' },
+          workspace: { kind: 'new-worktree' },
+        },
+      },
+    };
+
+    it("saves the branch checked out in a project it switches to once that project's HEAD is read", async () => {
+      await openWith(checkingOut);
+      // The branch list is known; the HEAD read is still running.
+      mocks.otherProject = {
+        hasRepository: true,
+        defaultBranch: { type: 'local', branch: 'main' },
+        currentBranch: null,
+        loading: true,
+      };
+      await act(async () => form().setProjectId('project-2'));
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+
+      mocks.otherProject = { ...mocks.otherProject, currentBranch: 'develop', loading: false };
+      await rerender();
+      await rerender();
+
+      expect(form().workspaceConfig.resolvedConfig.git).toEqual({
+        kind: 'use-branch',
+        branchName: 'develop',
+      });
+      expectStoredMatchesForm(1);
+    });
+
+    it("saves a project switch once the project's git context has failed to load", async () => {
+      await openWith(checkingOut);
+      // A failed or disabled HEAD read leaves no current branch and is not loading.
+      mocks.otherProject = {
+        hasRepository: true,
+        defaultBranch: { type: 'local', branch: 'main' },
+        currentBranch: null,
+        loading: false,
+      };
+      await act(async () => form().setProjectId('project-2'));
+
+      expect(saved()[0]!.taskConfig.workspaceConfig.git).toEqual({
+        kind: 'use-branch',
+        branchName: 'main',
       });
       expectStoredMatchesForm(1);
     });

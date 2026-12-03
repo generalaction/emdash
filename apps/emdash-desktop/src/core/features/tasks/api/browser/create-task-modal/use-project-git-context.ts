@@ -20,6 +20,11 @@ export type ProjectGitContext = {
   isUnborn: boolean;
   hasRepository: boolean;
   repositoryWorkspaceId: string | null;
+  /**
+   * The path inspection or the HEAD read is still running for the first time.
+   * False once they answer or fail, and for a read that is not enabled.
+   */
+  loading: boolean;
 };
 
 function branchNameFromHead(head: CheckoutHeadState | undefined): string | null {
@@ -70,5 +75,6 @@ export function useProjectGitContext(projectId: string | undefined): ProjectGitC
       ? true
       : (pathInspectionQuery.data?.isGitRepo ?? true),
     repositoryWorkspaceId: project?.repositoryWorkspaceId ?? null,
+    loading: pathInspectionQuery.isLoading || headQuery.isLoading,
   };
 }
