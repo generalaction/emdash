@@ -20,10 +20,10 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
   const { mode: viewMode } = useChangesViewMode('pr');
 
   const prNumber = getPrNumber(pr) ?? undefined;
-  const baseRef = commitRef(pr.baseRefOid);
-  const modifiedRef = commitRef(pr.headRefOid);
   const filesResource = prStore.getFiles(pr);
-  const prFiles = filesResource.data ?? [];
+  const prFiles = filesResource.data?.files ?? [];
+  const baseRef = commitRef(prStore.getFileDiffBaseOid(pr));
+  const modifiedRef = commitRef(pr.headRefOid);
 
   const prefetchPrDiff = usePrefetchDiffModels('pr', baseRef, modifiedRef);
 

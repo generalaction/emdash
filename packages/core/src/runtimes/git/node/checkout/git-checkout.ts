@@ -13,6 +13,7 @@ import {
   type CommitFile,
   type CommitOptions,
   type DiffTarget,
+  type MergeBaseRange,
   type DownloadError,
   type DownloadMeta,
   type GitChange,
@@ -28,7 +29,10 @@ import {
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 import { blame as readBlame } from '#runtimes/git/node/checkout/ops/blame';
 import { readGitFileContent } from '#runtimes/git/node/checkout/ops/content';
-import { getChangedFiles as readChangedFiles } from '#runtimes/git/node/checkout/ops/diff';
+import {
+  getMergeBase as readMergeBase,
+  getChangedFiles as readChangedFiles,
+} from '#runtimes/git/node/checkout/ops/diff';
 import { readGitBlobDownload } from '#runtimes/git/node/checkout/ops/download';
 import { computeHeadState } from '#runtimes/git/node/checkout/ops/head';
 import {
@@ -229,6 +233,10 @@ export class GitCheckout {
 
   async getChangedFiles(base: DiffTarget): Promise<GitChange[]> {
     return readChangedFiles(this.exec, base, (filePath) => this.toRelativePath(filePath));
+  }
+
+  getMergeBase(range: MergeBaseRange): Promise<string> {
+    return readMergeBase(this.exec, range);
   }
 
   // -- Content / history reads ----------------------------------------------------

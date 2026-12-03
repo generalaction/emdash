@@ -13,6 +13,7 @@ import {
   type Commit,
   type CommitFile,
   type DiffTarget,
+  type MergeBaseRange,
   type DownloadError,
   type DownloadMeta,
   type GitChange,
@@ -116,6 +117,11 @@ export class CheckoutResource {
   getChangedFiles(target: DiffTarget): Promise<GitChange[]> {
     this.assertActive();
     return this.commands.getChangedFiles(target);
+  }
+
+  getMergeBase(range: MergeBaseRange): Promise<string> {
+    this.assertActive();
+    return this.commands.getMergeBase(range);
   }
 
   getFile(

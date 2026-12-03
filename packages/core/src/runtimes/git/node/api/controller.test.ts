@@ -426,6 +426,50 @@ describe('createGitController', () => {
     }
   });
 
+  it('reports the merge base with the changed files of a merge-base range', async () => {
+    const repo = await makeRepo();
+    const git = async (...args: string[]) =>
+      (await execFileAsync('git', args, { cwd: repo })).stdout.trim();
+    const forkPoint = await git('rev-parse', 'HEAD');
+    await git('checkout', '-q', '-b', 'pr');
+    await writeFile(path.join(repo, 'tracked.txt'), 'pr\n', 'utf8');
+    await git('commit', '-q', '-am', 'pr');
+    const head = await git('rev-parse', 'HEAD');
+    await git('checkout', '-q', 'main');
+    await writeFile(path.join(repo, 'main.txt'), 'main\n', 'utf8');
+    await git('add', 'main.txt');
+    await git('commit', '-q', '-m', 'main moves on');
+    const baseTip = await git('rev-parse', 'HEAD');
+    const runtime = new GitRuntime({ watcher: createNoopWatcher() });
+    const { client: wire, dispose } = makeClient(runtime);
+
+    try {
+      const range = unwrap(
+        await wire.checkout.getChangedFiles({
+          ...checkoutSelector(repo),
+          target: {
+            kind: 'merge-base',
+            base: { kind: 'commit', sha: baseTip },
+            head: { kind: 'commit', sha: head },
+          },
+        })
+      );
+      expect(range.mergeBase).toBe(forkPoint);
+      expect(range.files.map((file) => file.path)).toEqual(['tracked.txt']);
+      const working = unwrap(
+        await wire.checkout.getChangedFiles({
+          ...checkoutSelector(repo),
+          target: { kind: 'working-vs-head' },
+        })
+      );
+      expect(working.mergeBase).toBeUndefined();
+    } finally {
+      dispose();
+      await runtime.dispose();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   it('returns selector resolution failures through fallible procedures', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-resolution-'));
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });

@@ -278,9 +278,30 @@ describe('PrStore missing review commits', () => {
         noTags: true,
       });
       expect(getChangedFiles).toHaveBeenCalledTimes(2);
-      expect(resource.data).toEqual(files);
+      expect(resource.data?.files).toEqual(files);
     }
   );
+
+  it('opens file diffs at the merge base the file list was diffed from, not the base tip', async () => {
+    const h = harness();
+    const pr = { ...h.pr, baseRefOid: 'base-tip', headRefOid: 'head', changedFiles: 1 };
+    const files = [{ path: 'f.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: { files, mergeBase: 'fork-point' } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    await h.store.getFiles(pr).load();
+    expect(getChangedFiles).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: {
+          kind: 'merge-base',
+          base: { kind: 'commit', sha: 'base-tip' },
+          head: { kind: 'commit', sha: 'head' },
+        },
+      })
+    );
+    expect(h.store.getFileDiffBaseOid(pr)).toBe('fork-point');
+  });
 
   it('fetches the PR head into a hidden ref at most once per PR head', async () => {
     const h = harness();
@@ -307,7 +328,7 @@ describe('PrStore missing review commits', () => {
       noTags: true,
     });
     expect(getChangedFiles).toHaveBeenCalledTimes(3);
-    expect(resource.data).toEqual([]);
+    expect(resource.data?.files).toEqual([]);
   });
 
   it('deletes the hidden ref when a fetch completes after the PR turned merged, and catches rejections', async () => {
@@ -467,7 +488,7 @@ describe('PrStore missing review commits', () => {
       h.gitRepository.fetchRemote.mockResolvedValue({ success: true, data: undefined });
       getChangedFiles.mockResolvedValue({ success: true, data: { files } });
       h.store.retryFiles(pr);
-      await vi.waitFor(() => expect(resource.data).toEqual(files));
+      await vi.waitFor(() => expect(resource.data?.files).toEqual(files));
       expect(resource.error).toBeUndefined();
     }
   );
@@ -527,7 +548,7 @@ describe('PrStore missing review commits', () => {
     await resource.load();
     expect(resource.error).toBe('Wire transport disconnected');
     await resource.load();
-    expect(resource.data).toEqual(files);
+    expect(resource.data?.files).toEqual(files);
     expect(resource.error).toBeUndefined();
 
     await resource.load();
@@ -558,7 +579,7 @@ describe('PrStore missing review commits', () => {
     expect(resource.error).toBeDefined();
 
     h.store.retryFiles(pr);
-    await vi.waitFor(() => expect(resource.data).toEqual(files));
+    await vi.waitFor(() => expect(resource.data?.files).toEqual(files));
     expect(resource.error).toBeUndefined();
     expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(4);
     expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(4, ...prRefFetch);
@@ -612,7 +633,7 @@ describe('PrStore missing review commits', () => {
     const pushed = h.store.getFiles({ ...pr, headRefOid: 'head-2' });
     await pushed.load();
     expect(prRefFetches(h)).toHaveLength(2);
-    expect(pushed.data).toEqual(files);
+    expect(pushed.data?.files).toEqual(files);
   });
 
   it('fetches a GitHub fork PR head from the base remote', async () => {
@@ -630,7 +651,7 @@ describe('PrStore missing review commits', () => {
     await resource.load();
     expect(h.gitRepository.fetchRemote).toHaveBeenCalledTimes(2);
     expect(h.gitRepository.fetchRemote).toHaveBeenNthCalledWith(2, ...prRefFetch);
-    expect(resource.data).toEqual(files);
+    expect(resource.data?.files).toEqual(files);
   });
 
   it('does not fetch the PR ref when fetching the base remote fails', async () => {
@@ -763,7 +784,7 @@ describe('PrStore missing review commits', () => {
 
     h.association.setAssociation([{ ...h.pr }], { kind: 'unknown' });
     expect(h.store.getFiles(pr)).toBe(resource);
-    expect(resource.data).toEqual(files);
+    expect(resource.data?.files).toEqual(files);
     expect(getChangedFiles).toHaveBeenCalledTimes(loads);
   });
 
@@ -799,6 +820,6 @@ describe('PrStore missing review commits', () => {
       changedFiles: 1,
     });
     await resource.load();
-    expect(resource.data).toEqual(files);
+    expect(resource.data?.files).toEqual(files);
   });
 });
