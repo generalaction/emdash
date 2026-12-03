@@ -163,7 +163,7 @@ export class WorkspaceActivationManager {
       // Prepare chains after the artifact copy (spec: copy-artifacts → prepare →
       // active), so a dep-installing prepare runs against cloned node_modules. A
       // terminal clone failure resolves the gate — prepare degrades to a real install.
-      await this.awaitArtifacts(id);
+      await this.awaitArtifactsUnlessStopped(id, state);
       if (!this.isCurrent(id, state)) return;
       const outcome = await this.runScript(id, state, 'prepare', scripts.prepare);
       if (!this.isCurrent(id, state)) return;
@@ -241,6 +241,20 @@ export class WorkspaceActivationManager {
     this.active.clear();
   }
 
+  /**
+   * The artifact gate, released early when this activation is stopped: deactivation
+   * aborts the controller and then awaits `state.background`, so a copy that has not
+   * settled must never hold it.
+   */
+  private awaitArtifactsUnlessStopped(id: string, state: ActiveState): Promise<void> {
+    const { signal } = state.controller;
+    if (signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => resolve(), { once: true });
+      this.awaitArtifacts(id).then(resolve, resolve);
+    });
+  }
+
   private async runBackgroundChain(
     id: string,
     state: ActiveState,
@@ -249,7 +263,7 @@ export class WorkspaceActivationManager {
     if (scripts.setup || scripts.run) {
       // Setup and run (dev servers) consume dependencies: wait for the artifact copy
       // to settle. Never gates activation itself — this chain is already background.
-      await this.awaitArtifacts(id);
+      await this.awaitArtifactsUnlessStopped(id, state);
       if (!this.isCurrent(id, state)) return;
     }
     let setupSucceeded = true;

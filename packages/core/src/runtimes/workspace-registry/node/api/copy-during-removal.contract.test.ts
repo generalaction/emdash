@@ -59,6 +59,7 @@ describe('workspace registry: artifact copy during removal', () => {
   let openGate: () => void;
   let copyParked: Promise<void>;
   let verbWaitsForCopy: Promise<void>;
+  let clock: ManualClock;
   const inFlight: Array<Promise<unknown>> = [];
 
   beforeEach(async () => {
@@ -80,7 +81,7 @@ describe('workspace registry: artifact copy during removal', () => {
       inFlight.push(result.catch(() => undefined));
       return result;
     }) as typeof gitContext.schedule.run;
-    const clock = new ManualClock(10_000);
+    clock = new ManualClock(10_000);
     const sleep = clock.sleep.bind(clock);
     let waiting = () => {};
     verbWaitsForCopy = new Promise<void>((resolve) => {
@@ -194,5 +195,50 @@ describe('workspace registry: artifact copy during removal', () => {
     expect((await fs.readdir(worktreePath)).filter((name) => name.endsWith('-tmp'))).toEqual([]);
     const record = (await records())['ws-wt'];
     expect(getLifecycleStep(record?.lifecycle ?? null, 'copy-artifacts')?.status).toBe('pending');
+  });
+
+  it('a delete whose copy does not stop in time refuses as busy and removes nothing', async () => {
+    // The copy stays parked on its budget slot, so it cannot observe the cancellation.
+    const deleting = wire.client.deleteWorktree({ workspaceId: 'ws-wt', deleteBranch: true });
+    await verbWaitsForCopy;
+    await clock.advanceBy(COPY_STOP_TIMEOUT_MS);
+
+    const refused = await deleting;
+    expect(refused).toMatchObject({
+      success: false,
+      error: {
+        type: 'remove-failed',
+        class: 'transient',
+        message: expect.stringContaining('busy'),
+      },
+    });
+    expect(await exists(path.join(worktreePath, 'README.md'))).toBe(true);
+    expect(git(repoPath, 'branch', '--list', 'feature/wt')).not.toBe('');
+    expect((await records())['ws-wt']?.lastRemovalAttempt).toMatchObject({ class: 'transient' });
+
+    // Once the copy has stopped (writing nothing), the retry finishes.
+    const retried = await settleAgainstCopy(
+      wire.client.deleteWorktree({ workspaceId: 'ws-wt', deleteBranch: true })
+    );
+    expect(retried).toMatchObject({ success: true });
+    expect(await exists(worktreePath)).toBe(false);
+  });
+
+  it('deactivating with setup scripts settles even while the copy cannot stop', async () => {
+    await fs.writeFile(
+      path.join(worktreePath, '.emdash.json'),
+      JSON.stringify({ scripts: { setup: 'true', run: 'true' } })
+    );
+    await wire.client.refresh({ workspaceId: 'ws-wt' });
+    expect(await wire.client.activateWorkspace({ workspaceId: 'ws-wt' })).toMatchObject({
+      success: true,
+    });
+
+    // The activation's setup chain waits for the parked copy; deactivation must not.
+    const deactivating = wire.client.deactivateWorkspace({ workspaceId: 'ws-wt' });
+    await verbWaitsForCopy;
+    await clock.advanceBy(COPY_STOP_TIMEOUT_MS);
+
+    expect(await deactivating).toMatchObject({ success: true });
   });
 });

@@ -367,7 +367,7 @@ describe('BackgroundStepRunner.cancelCopy', () => {
     const handle = runner.ensureRunning('ws-1');
     await copyStarted;
 
-    await runner.cancelCopy('ws-1');
+    expect(await runner.cancelCopy('ws-1')).toBe(true);
 
     expect(stoppedBeforeCancelReturned).toBe(true);
     // Pending again: the next activation replays the copy instead of reporting a failure.
@@ -394,13 +394,15 @@ describe('BackgroundStepRunner.cancelCopy', () => {
     await copyStarted;
 
     let returned = false;
-    const cancelled = runner.cancelCopy('ws-1').then(() => {
+    const cancelled = runner.cancelCopy('ws-1').then((stopped) => {
       returned = true;
+      return stopped;
     });
     await clock.advanceBy(COPY_STOP_TIMEOUT_MS - 1);
     expect(returned).toBe(false);
     await clock.advanceBy(1);
-    await cancelled;
+    // Not stopped: the caller must not remove anything.
+    expect(await cancelled).toBe(false);
     expect(returned).toBe(true);
     finish();
     await handle.settled;
@@ -408,6 +410,6 @@ describe('BackgroundStepRunner.cancelCopy', () => {
 
   it('returns at once when no run is in flight', async () => {
     const { runner } = harness([repository(), worktree()], {});
-    await expect(runner.cancelCopy('ws-1')).resolves.toBeUndefined();
+    await expect(runner.cancelCopy('ws-1')).resolves.toBe(true);
   });
 });

@@ -958,7 +958,10 @@ export class WorkspaceRegistryRuntime {
       if ((await this.countSessions(record.path)) > 0) {
         return err({ type: 'workspace-active', workspaceId: input.workspaceId });
       }
-      await this.backgroundSteps.cancelCopy(record.id);
+      // A copy that has not stopped may still be writing: refuse like a busy workspace.
+      if (!(await this.backgroundSteps.cancelCopy(record.id))) {
+        return err({ type: 'workspace-active', workspaceId: input.workspaceId });
+      }
       const preservePatterns = await this.preservePatternsFor(record.id);
       const release = this.muteScans(record.id);
       try {
@@ -1038,7 +1041,7 @@ export class WorkspaceRegistryRuntime {
   /** The shared deactivation step; callers must hold the per-workspace claim. */
   private async deactivateLocked(
     record: DurableWorkspaceRecord
-  ): Promise<WorkspaceDeactivationResult> {
+  ): Promise<WorkspaceDeactivationResult & { copyStopped: boolean }> {
     // Stop and await script-plane runs first. Killing their terminal sessions first
     // can make an intentional Stop look like a failed process exit.
     const teardown = getLifecycleStep(this.store.get(record.id)?.lifecycle ?? null, 'teardown');
@@ -1050,14 +1053,14 @@ export class WorkspaceRegistryRuntime {
       workspacePath: record.path,
       runTeardown: !settled && (await isDirectory(record.path)),
     });
-    await copyStopped;
+    const stopped = await copyStopped;
     try {
       await this.killSessions(record.path);
     } catch (error) {
       // Best-effort by contract: teardown must still run.
       this.logger.warn?.(`session cleanup for '${record.path}' failed`, { error });
     }
-    return deactivation;
+    return { ...deactivation, copyStopped: stopped };
   }
 
   /**
@@ -1068,7 +1071,15 @@ export class WorkspaceRegistryRuntime {
   private async deactivateForRemoval(
     record: DurableWorkspaceRecord
   ): Promise<DeleteWorkspaceError | null> {
-    const { teardownFailure } = await this.deactivateLocked(record);
+    const { teardownFailure, copyStopped } = await this.deactivateLocked(record);
+    if (!copyStopped) {
+      // Nothing is removed while the copy may still write into the worktree.
+      return await this.recordRemovalFailure(record.id, {
+        stage: 'remove',
+        class: 'transient',
+        message: 'The workspace is busy: copying preserved files has not stopped yet. Try again.',
+      });
+    }
     if (!teardownFailure) return null;
     return await this.recordRemovalFailure(record.id, {
       stage: 'teardown',

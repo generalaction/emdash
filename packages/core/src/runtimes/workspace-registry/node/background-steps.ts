@@ -113,7 +113,8 @@ export class BackgroundStepRunner {
     this.scans = deps.scans;
     this.git = deps.git;
     this.executors = deps.executors ?? {
-      copy: (input) => executeCopyArtifacts({ git: deps.git, ...input }),
+      copy: (input) =>
+        executeCopyArtifacts({ git: deps.git, clock: deps.clock ?? systemClock, ...input }),
       push: (input) => executePushBranch({ git: deps.git, ...input }),
       fetch: (input) => executeFetchRefs({ git: deps.git, ...input }),
     };
@@ -176,20 +177,25 @@ export class BackgroundStepRunner {
 
   /**
    * Stops the in-flight artifact copy before its worktree is removed or cleaned: no copy
-   * write starts after this is called, and it resolves once the copy step has settled
-   * (or after `COPY_STOP_TIMEOUT_MS`, when only an already started write can remain).
-   * A cancelled copy returns to `pending`, so the next activation replays it.
+   * write starts after this is called. Resolves `true` once the copy step has settled (every
+   * write it started has finished, a `cp` child has exited), or `false` when it has not
+   * within `COPY_STOP_TIMEOUT_MS`: the copy may still be writing, so callers must not
+   * remove anything. A cancelled copy returns to `pending`, so the next activation replays it.
    */
-  async cancelCopy(id: string): Promise<void> {
+  async cancelCopy(id: string): Promise<boolean> {
     const run = this.runs.get(id);
-    if (!run) return;
+    if (!run) return true;
     this.copyAborts.get(id)?.abort();
     const timeout = new AbortController();
-    await Promise.race([
-      run.copySettled,
-      this.clock.sleep(COPY_STOP_TIMEOUT_MS, { signal: timeout.signal }).catch(() => undefined),
+    const stopped = await Promise.race([
+      run.copySettled.then(() => true),
+      this.clock.sleep(COPY_STOP_TIMEOUT_MS, { signal: timeout.signal }).then(
+        () => false,
+        () => false
+      ),
     ]);
     timeout.abort();
+    return stopped;
   }
 
   /**

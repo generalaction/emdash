@@ -33,8 +33,10 @@
   `--reflink=auto` on Linux) with a plain-copy fallback; nothing is copied without
   configured patterns
 - deleting, deactivating or cleaning a workspace first stops its running artifact copy and
-  waits (bounded) for it, so nothing is written into a worktree being removed; a stopped copy
-  returns to `pending` and replays on the next activation. A task deleted while its worktree
+  waits for it (a cancelled `cp` is awaited until it exits), so nothing is written into a
+  worktree being removed; if the copy has not stopped within 30 s, the delete or clean is refused
+  as busy and nothing is removed. A stopped copy returns to `pending` and replays on the next
+  activation; deactivation no longer waits for an unfinished copy. A task deleted while its worktree
   could not be removed shows "Worktree not removed"; the workspace stays under Project →
   Workspaces for a retry
 - there are no built-in preserve defaults: the `.env` family is no longer copied
