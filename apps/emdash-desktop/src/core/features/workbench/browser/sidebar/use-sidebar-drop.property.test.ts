@@ -8,8 +8,9 @@ import { useSidebarDrop } from './use-sidebar-drop';
 
 // Law: dropping N folders on the sidebar, whatever order their inspect / create calls settle in,
 // navigates exactly once to the first folder *in drop order* that became a project (never when
-// none did), raises one error toast per folder that could not be inspected, was not a directory
-// or threw, and announces "Projects added" iff more than one project was added.
+// none did), raises one "Cannot add project" toast per folder that could not be inspected, was not
+// a directory or threw (naming that folder and the reason), and announces "Projects added" with
+// the number of added projects iff more than one project was added.
 //
 // Guards 6f527374c9 (PR#1884), all three parts: the drop navigated to the last added project
 // instead of the first; a folder whose add threw was only logged, not toasted; and adding several
@@ -117,9 +118,19 @@ describe('useSidebarDrop', () => {
           act(() => root.unmount());
 
           const added = paths.filter((p) => outcomeByPath.get(p) === 'added');
-          const failed = paths.filter((p) =>
-            ['inspect-error', 'not-directory', 'throws'].includes(outcomeByPath.get(p) ?? '')
-          );
+          const expectedErrors = paths.flatMap((p) => {
+            const name = p.slice(p.lastIndexOf('/') + 1);
+            switch (outcomeByPath.get(p)) {
+              case 'inspect-error':
+                return [`Could not inspect ${name}: boom`];
+              case 'not-directory':
+                return ['Drop a folder to add it as a project.'];
+              case 'throws':
+                return [`Failed to add ${name} as a project.`];
+              default:
+                return [];
+            }
+          });
           if (added.length > 0) {
             expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({
               viewId: 'project',
@@ -128,8 +139,21 @@ describe('useSidebarDrop', () => {
           } else {
             expect(mocks.navigate).not.toHaveBeenCalled();
           }
-          expect(mocks.toast.error).toHaveBeenCalledTimes(failed.length);
-          expect(mocks.toast).toHaveBeenCalledTimes(added.length > 1 ? 1 : 0);
+          // Failure toasts settle in any order, so compare them as a sorted multiset.
+          const errorCalls = mocks.toast.error.mock.calls as [string, { description: string }][];
+          expect(errorCalls.map(([title]) => title)).toEqual(
+            expectedErrors.map(() => 'Cannot add project')
+          );
+          expect(errorCalls.map(([, opts]) => opts.description).sort()).toEqual(
+            [...expectedErrors].sort()
+          );
+          if (added.length > 1) {
+            expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('Projects added', {
+              description: `${added.length} projects added.`,
+            });
+          } else {
+            expect(mocks.toast).not.toHaveBeenCalled();
+          }
         }
       )
     );
