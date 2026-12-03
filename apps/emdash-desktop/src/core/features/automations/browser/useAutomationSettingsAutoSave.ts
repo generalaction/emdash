@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Automation } from '@core/primitives/automations/api';
-import type { TriggerConfig } from '@core/primitives/automations/api';
+import type { TriggerConfig, UpdateAutomationPatch } from '@core/primitives/automations/api';
 import { assertValidCronTrigger } from '@core/primitives/automations/api';
 import { formatAutomationError } from './automation-run-format';
 import { useAutomationTargetAvailability, useUpdateAutomation } from './use-automations';
@@ -30,39 +30,39 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
 
   // Focus leaving the prompt is not an edit: blur saves only a prompt that
   // differs from the one last saved (the stored one until this view saves), so a
-  // blur while a save is in flight sends nothing more. A failed save forgets it,
-  // so the next blur saves the form again and retries the edit that failed.
+  // blur while a save is in flight sends nothing more. A failed save of any kind
+  // (the whole form, the schedule, the name) forgets it, so the next blur saves the
+  // whole form again, which carries every field, and retries what failed.
   const savedPrompt = useRef(automation.conversationConfig?.prompt?.trim());
-  const saveAttempts = useRef(0);
+  const formSaves = useRef(0);
+
+  function send(patch: UpdateAutomationPatch, wholeForm: boolean) {
+    // Only a later save of the whole form supersedes a failed one: it carries
+    // every field, so its own outcome decides.
+    const attempt = wholeForm ? ++formSaves.current : formSaves.current;
+    update.mutateAsync({ id: automation.id, patch }).catch(() => {
+      if (attempt === formSaves.current) savedPrompt.current = undefined;
+    });
+  }
 
   function savePatch() {
     if (!editable) return;
     if (!effectiveProjectId || !provider) return;
     const taskConfig = buildTaskConfig(effectiveProjectId);
     const conversationConfig = formState.buildConversationConfig();
-    if (!taskConfig || !conversationConfig) return;
-    try {
-      assertValidCronTrigger(triggerConfig);
-    } catch {
-      return;
-    }
-    if (!name.trim() || !prompt.trim()) return;
+    // canSave covers these, the schedule included, and says why when they fail.
+    if (!taskConfig || !conversationConfig || !name.trim() || !prompt.trim()) return;
     savedPrompt.current = conversationConfig.prompt;
-    const attempt = ++saveAttempts.current;
-    update
-      .mutateAsync({
-        id: automation.id,
-        patch: {
-          triggerConfig,
-          conversationConfig,
-          taskConfig,
-          projectId: effectiveProjectId,
-        },
-      })
-      .catch(() => {
-        // A later save supersedes this one; its own outcome decides.
-        if (attempt === saveAttempts.current) savedPrompt.current = undefined;
-      });
+    send(
+      {
+        name: name.trim(),
+        triggerConfig,
+        conversationConfig,
+        taskConfig,
+        projectId: effectiveProjectId,
+      },
+      true
+    );
   }
 
   function setCronExpr(expr: string) {
@@ -77,7 +77,7 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     } catch {
       return;
     }
-    void update.mutateAsync({ id: automation.id, patch: { triggerConfig: nextTrigger } });
+    send({ triggerConfig: nextTrigger }, false);
   }
 
   // These controls live inside the initialConversation sub-hook. Persist changes
@@ -180,7 +180,7 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     if (!editable) return;
     const trimmed = name.trim();
     if (!trimmed || trimmed === automation.name) return;
-    void update.mutateAsync({ id: automation.id, patch: { name: trimmed } });
+    send({ name: trimmed }, false);
   }
 
   const saveError = update.error

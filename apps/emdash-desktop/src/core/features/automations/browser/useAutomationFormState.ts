@@ -1,9 +1,10 @@
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAgents } from '@core/features/agents/api/browser/use-agents';
 import {
   DEFAULT_CRON_STATE,
+  neverRunsReason,
   toCron,
 } from '@core/features/automations/browser/CronPicker/cron-utils';
 import {
@@ -25,7 +26,7 @@ import { useInitialConversationState } from '@core/features/tasks/contributions/
 import { agentSupportsAcp, agentSupportsInitialPromptDelivery } from '@core/primitives/agents/api';
 import type { Automation, ConversationConfig } from '@core/primitives/automations/api';
 import type { StoredAutomationTaskConfig, TriggerConfig } from '@core/primitives/automations/api';
-import { getLocalTimeZone } from '@core/primitives/automations/api';
+import { assertValidCronTrigger, getLocalTimeZone } from '@core/primitives/automations/api';
 import type { BuiltinAutomationTemplate } from './automation-template';
 
 const DEFAULT_CRON = toCron(DEFAULT_CRON_STATE);
@@ -202,7 +203,24 @@ export function useAutomationFormState(
     }
   }, [setUseChatUi, shouldForceChatUi, useChatUi]);
 
+  const triggerConfig: TriggerConfig = { expr: cronExpr.trim(), tz: cronTz };
+  // Every save of the whole form carries the schedule, and the runtime refuses a
+  // schedule that never runs (an automation stored with one, say), so it holds the
+  // form like any other blocker, and says why. Finding the next run takes about
+  // 0.5 ms, and 3 ms for a schedule that never runs, so it is done once per
+  // schedule, not on every keystroke in the prompt or the name.
+  const { expr: triggerExpr, tz: triggerTz } = triggerConfig;
+  const scheduleError = useMemo(() => {
+    try {
+      assertValidCronTrigger({ expr: triggerExpr, tz: triggerTz });
+      return undefined;
+    } catch {
+      return neverRunsReason(triggerExpr);
+    }
+  }, [triggerExpr, triggerTz]);
+
   const canSave =
+    !scheduleError &&
     initialConversation.settingsReady &&
     !initialConversation.providerLoading &&
     name.trim().length > 0 &&
@@ -223,7 +241,7 @@ export function useAutomationFormState(
   const conflictHolder = branchConflict?.taskName
     ? `task ${branchConflict.taskName}`
     : 'an existing workspace';
-  const saveBlockedReason = workspaceConfig.missingBranch
+  const workspaceBlockedReason = workspaceConfig.missingBranch
     ? MISSING_BRANCH_REASON
     : workspaceConfig.missingPushRemote
       ? workspaceConfig.stalePushRemote
@@ -237,6 +255,7 @@ export function useAutomationFormState(
           : workspaceConfig.mode === 'existing'
             ? 'Select a workspace in Workspace Settings.'
             : undefined;
+  const saveBlockedReason = scheduleError ?? workspaceBlockedReason;
 
   function buildTaskConfig(targetProjectId: string): StoredAutomationTaskConfig | null {
     const effectiveRepoWsId =
@@ -272,8 +291,6 @@ export function useAutomationFormState(
     // algorithm rejects Proxy objects with a DataCloneError.
     return JSON.parse(JSON.stringify(result)) as StoredAutomationTaskConfig;
   }
-
-  const triggerConfig: TriggerConfig = { expr: cronExpr.trim(), tz: cronTz };
 
   function buildConversationConfig(): ConversationConfig | null {
     if (!provider || !initialConversation.settingsReady) return null;

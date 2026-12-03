@@ -15,6 +15,7 @@ import type {
   ProviderPreferencePatch,
   ProviderSettingsSnapshot,
 } from '@core/features/conversations/api/provider-settings';
+import type * as AutomationsApi from '@core/primitives/automations/api';
 import type {
   Automation,
   ConversationConfig,
@@ -85,6 +86,19 @@ const mocks = vi.hoisted(() => ({
     entries: Record<string, ProviderSettingsSnapshot>;
   },
 }));
+
+// Counts how often the form looks for the schedule's next run.
+const scheduleChecks = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@core/primitives/automations/api', async (importOriginal) => {
+  const real = await importOriginal<typeof AutomationsApi>();
+  return {
+    ...real,
+    assertValidCronTrigger: (trigger: AutomationsApi.TriggerConfig) => {
+      scheduleChecks.count += 1;
+      real.assertValidCronTrigger(trigger);
+    },
+  };
+});
 
 vi.mock('@core/features/tasks/api/browser/create-task-modal/use-task-name', () => ({
   useTaskName: () => ({ effectiveTaskName: 'Review changes' }),
@@ -593,12 +607,22 @@ describe('automation auto-save with the real branch name hook', () => {
             orders(names.filter((other) => other !== name)).map((rest) => [name, ...rest])
           );
 
-    it.each(orders(Object.keys(hydration)).map((order) => [order.join(', '), order]))(
-      'saves nothing when opened, viewed and closed as %s settle',
-      async (_, order) => {
+    // Stored before the schedule was checked: every year on February 30th never runs.
+    const neverRuns: Automation = {
+      ...withoutPushChoice,
+      triggerConfig: { expr: '0 9 30 2 *', tz: 'UTC' },
+    };
+    it.each(
+      orders(Object.keys(hydration)).flatMap((order) => [
+        [order.join(', '), 'a schedule that runs', withoutPushChoice, order] as const,
+        [order.join(', '), 'a schedule that never runs', neverRuns, order] as const,
+      ])
+    )(
+      'saves nothing when opened, viewed and closed as %s settle, with %s',
+      async (_, _schedule, stored, order) => {
         mocks.pushOnCreate = true;
         mocks.hasRemote = false;
-        await openLoading(withoutPushChoice);
+        await openLoading(stored);
         for (const step of order) {
           hydration[step]!();
           await rerender();
@@ -1433,5 +1457,144 @@ describe('automation auto-save with the real branch name hook', () => {
         expectStoredMatchesForm(1);
       }
     );
+  });
+
+  describe('the schedule', () => {
+    const rerender = () => act(async () => root.render(React.createElement(AutomationEditProbe)));
+    const form = () => latest!.formState;
+    const patches = () =>
+      (
+        mocks.updateAutomation.mock.calls as unknown as Array<
+          [
+            {
+              patch: {
+                name?: string;
+                triggerConfig?: { expr: string };
+                conversationConfig?: ConversationConfig;
+              };
+            },
+          ]
+        >
+      ).map(([call]) => call.patch);
+    const failNextSave = () =>
+      mocks.updateAutomation.mockImplementationOnce(async () => {
+        throw new Error('Wire transport disconnected');
+      });
+    async function openWith(stored: Automation) {
+      succeeded();
+      opened = { automation: stored, editable: true };
+      await rerender();
+      await rerender();
+    }
+    const pick = (expr: string) => act(async () => latest!.setCronExpr(expr));
+    const neverRunsReason =
+      'February has no 30th, so this schedule never runs. Pick another day to save your changes.';
+
+    it('says why an automation stored with a schedule that never runs cannot be saved', async () => {
+      await openWith({ ...automation, triggerConfig: { expr: '0 9 30 2 *', tz: 'UTC' } });
+
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+      expect(form().canSave).toBe(false);
+      expect(latest?.saveError).toBe(neverRunsReason);
+    });
+
+    it('holds an edit made while the schedule never runs and saves it once a day is picked', async () => {
+      await openWith(automation);
+      // Picked before the picker offered only the days a month has, or stored so.
+      await act(async () => form().setCronExpr('0 9 30 2 *'));
+      await rerender();
+      await act(async () => form().initialConversation.setAutoApprove(true));
+      await rerender();
+      expect(mocks.updateAutomation).not.toHaveBeenCalled();
+      expect(latest?.saveError).toBe(neverRunsReason);
+
+      await pick('0 9 28 2 *');
+      await rerender();
+
+      expect(latest?.saveError).toBeNull();
+      expect(patches()).toEqual([
+        { triggerConfig: { expr: '0 9 28 2 *', tz: 'UTC' } },
+        expect.objectContaining({
+          triggerConfig: { expr: '0 9 28 2 *', tz: 'UTC' },
+          conversationConfig: expect.objectContaining({ autoApprove: true }),
+        }),
+      ]);
+    });
+
+    it('checks the schedule once per schedule change, not on every keystroke', async () => {
+      await openWith({ ...automation, triggerConfig: { expr: '0 9 30 2 *', tz: 'UTC' } });
+      const before = scheduleChecks.count;
+      for (const text of ['R', 'Ru', 'Run the checks']) {
+        await act(async () => form().initialConversation.setPrompt(text));
+      }
+      await act(async () => form().setName('Nightly checks'));
+      await rerender();
+
+      expect(scheduleChecks.count).toBe(before);
+      expect(latest?.saveError).toBe(neverRunsReason);
+
+      await act(async () => form().setCronExpr('0 9 28 2 *'));
+      expect(scheduleChecks.count).toBe(before + 1);
+      expect(latest?.saveError).toBeNull();
+    });
+
+    it('saves a picked schedule once, on its own', async () => {
+      await openWith(automation);
+      await pick('0 4 * * *');
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toEqual([{ triggerConfig: { expr: '0 4 * * *', tz: 'UTC' } }]);
+    });
+
+    it('retries a schedule whose save failed when the prompt is left', async () => {
+      await openWith(automation);
+      failNextSave();
+      await pick('0 4 * * *');
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toHaveLength(2);
+      expect(patches()[1]).toEqual(
+        expect.objectContaining({
+          triggerConfig: { expr: '0 4 * * *', tz: 'UTC' },
+          conversationConfig: expect.objectContaining({ prompt: 'Run the nightly checks' }),
+        })
+      );
+      // Once it is saved, leaving the prompt again writes nothing.
+      await act(async () => latest?.handlePromptBlur());
+      expect(patches()).toHaveLength(2);
+    });
+
+    it('retries an edit whose save failed even when a schedule save follows it', async () => {
+      await openWith(automation);
+      failNextSave();
+      await act(async () => form().initialConversation.setAutoApprove(true));
+      await pick('0 4 * * *');
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toHaveLength(3);
+      expect(patches()[2]).toEqual(
+        expect.objectContaining({
+          triggerConfig: { expr: '0 4 * * *', tz: 'UTC' },
+          conversationConfig: expect.objectContaining({ autoApprove: true }),
+        })
+      );
+    });
+
+    it('retries a name whose save failed when the prompt is left', async () => {
+      await openWith(automation);
+      failNextSave();
+      await act(async () => form().setName('Weekly'));
+      await act(async () => latest?.handleNameBlur());
+      await rerender();
+      await act(async () => latest?.handlePromptBlur());
+
+      expect(patches()).toEqual([
+        { name: 'Weekly' },
+        expect.objectContaining({ name: 'Weekly', triggerConfig: automation.triggerConfig }),
+      ]);
+    });
   });
 });

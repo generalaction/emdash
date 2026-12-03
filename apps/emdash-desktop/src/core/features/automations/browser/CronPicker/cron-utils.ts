@@ -189,6 +189,36 @@ export function toCron(state: CronState): string {
 }
 
 /**
+ * The days a yearly schedule can pick in `month` (1-12). February has a 29th: the
+ * scheduler runs "every year on February 29th" only in leap years.
+ */
+export function daysInMonth(month: number): number {
+  if (month === 2) return 29;
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+/**
+ * Keeps a yearly schedule on a day its month has. A month switch moves a day the new
+ * month lacks to its last day, and February to the 28th, which comes every year.
+ */
+export function clampMonthDay(state: CronState): CronState {
+  if (state.period !== 'year' || state.monthDay <= daysInMonth(state.month)) return state;
+  return { ...state, monthDay: state.month === 2 ? 28 : daysInMonth(state.month) };
+}
+
+/** Why a schedule that never runs cannot be saved. */
+export function neverRunsReason(expr: string): string {
+  const state = parseCron(expr);
+  if (state?.period === 'year' && state.monthDay > daysInMonth(state.month)) {
+    return (
+      `${MONTH_LABELS[state.month - 1]} has no ${ordinal(state.monthDay)}, so this schedule ` +
+      'never runs. Pick another day to save your changes.'
+    );
+  }
+  return 'This schedule never runs. Pick another schedule to save your changes.';
+}
+
+/**
  * When changing period, carry forward compatible fields and set sensible defaults
  * for newly relevant fields.
  */

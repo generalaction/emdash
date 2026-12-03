@@ -3,6 +3,8 @@ import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@core/primitives/styling/browser/cn';
 import {
   changePeriod,
+  clampMonthDay,
+  daysInMonth,
   DEFAULT_CRON_STATE,
   MONTH_LABELS,
   ordinal,
@@ -202,7 +204,7 @@ export function CronPicker({ value, onChange, className }: CronPickerProps) {
   const { state, parseError } = useCronState(value);
 
   function emit(next: CronState) {
-    onChange(toCron(next));
+    onChange(toCron(clampMonthDay(next)));
   }
 
   function handlePeriodChange(period: string) {
@@ -238,6 +240,11 @@ export function CronPicker({ value, onChange, className }: CronPickerProps) {
   const showWeekDay = period === 'week';
   const showTime = period === 'day' || period === 'week' || period === 'month' || period === 'year';
   const showHourMinute = period === 'hour';
+  // A monthly schedule skips months without its day; a yearly one offers only the
+  // days its month has.
+  const dayCount = period === 'year' ? daysInMonth(month) : 31;
+  const dayLabel = (d: number) =>
+    period === 'year' && month === 2 && d === 29 ? '29th (leap years only)' : ordinal(d);
 
   return (
     <div className={cn('flex flex-col gap-1.5 border p-2 rounded-md', className)}>
@@ -282,11 +289,11 @@ export function CronPicker({ value, onChange, className }: CronPickerProps) {
             <InlineSelect
               value={String(monthDay)}
               onValueChange={handleMonthDayChange}
-              renderValue={(v) => ordinal(parseInt(v, 10))}
+              renderValue={(v) => dayLabel(parseInt(v, 10))}
             >
-              {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+              {Array.from({ length: dayCount }, (_, i) => i + 1).map((d) => (
                 <Select.Item key={d} value={String(d)}>
-                  {ordinal(d)}
+                  {dayLabel(d)}
                 </Select.Item>
               ))}
             </InlineSelect>
