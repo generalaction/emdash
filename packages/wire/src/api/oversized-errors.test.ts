@@ -213,4 +213,29 @@ describe('frame size edge cases', () => {
     expect(h.disconnects).toEqual([]);
     h.close();
   });
+
+  it('caps the cause of a cancelled call whose handler rejects with a huge error', async () => {
+    const h = link(
+      liveController(new Map(), (_path, _input, meta) => {
+        return new Promise((_resolve, reject) => {
+          meta?.signal?.addEventListener('abort', () => reject(new Error('E'.repeat(17 * MiB))), {
+            once: true,
+          });
+        });
+      })
+    );
+    const abort = new AbortController();
+    const call = h.connection.call('slow', {}, { signal: abort.signal });
+    await settle();
+    const framesBefore = h.toClient.frames.length;
+    abort.abort();
+    await expect(call).rejects.toMatchObject({ code: 'CANCELLED' });
+    await settle();
+    // The server still answers the cancelled call, with a small frame.
+    const replies = h.toClient.frames.slice(framesBefore);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toBeLessThan(MAX_ERROR_FRAME_BYTES);
+    expect(h.disconnects).toEqual([]);
+    h.close();
+  });
 });

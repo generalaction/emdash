@@ -174,7 +174,7 @@ function world(seed: number, maxHeldCalls: number) {
     });
     const serverTransport = streamTransport(toServer as never, writer(toClient));
     const clientTransport = streamTransport(toClient as never, writer(toServer));
-    const stop = serve(serverTransport, controller);
+    const stop = serve(serverTransport, controller, { clock });
     transport.install(clientTransport);
     channel = {
       close() {
@@ -251,6 +251,8 @@ async function run(seed: number, maxHeldCalls: number) {
       attach: (push: never, options?: never) => w.connection.attach(topic, push, options),
     }) as never;
   const replica = new ReplicaState<{ text: string }>(handle('model'), { clock: w.clock });
+  const modelErrors: WireError[] = [];
+  replica.onError((error) => modelErrors.push(error));
   const logReplica = new ReplicaLog(handle('log'));
   await Promise.all([replica.ready, logReplica.ready]);
   const jobReplicas: ReplicaJob[] = [];
@@ -278,9 +280,7 @@ async function run(seed: number, maxHeldCalls: number) {
     else if (r < 0.64 && w.up) {
       // As in production, a job replica exists only once its start call succeeded (link up).
       const topic = `job:${jobs++}`;
-      // Jobs with results over the limit are reported by the follow-up (fix/oversized-live-values);
-      // here their result would stay pending, as on main, so only small results are mixed in.
-      w.random();
+      const big = w.random() < 0.5;
       w.jobs.set(
         topic,
         new LiveStateSource({ status: 'running', startedAt: 1, progress: [], progressCount: 0 }, 1)
@@ -297,7 +297,7 @@ async function run(seed: number, maxHeldCalls: number) {
         startedAt: 1,
         finishedAt: 2,
         progress: [],
-        result: 'done',
+        result: big ? PLAIN_OVER : 'done',
       });
     } else if (r < 0.69) {
       track('upload', w.api.upload({}, { name: 'f', mimeType: 'text/plain', source: failing() }));
@@ -357,11 +357,14 @@ async function run(seed: number, maxHeldCalls: number) {
     expect(outcome.result).not.toBe('err:TIMEOUT');
   }
 
-  // The model subscription: either fresh with the source's value, or stale (too large).
+  // The model subscription: either fresh with the source's value, or too large (reported).
   const value = w.model.snapshot().data as { text: string };
   const tooLarge = value.text.length > 1024;
   if (tooLarge) {
-    expect({ stale: replica.stale }).toEqual({ stale: true });
+    expect({ stale: replica.stale, reported: modelErrors.length > 0 }).toEqual({
+      stale: true,
+      reported: true,
+    });
   } else {
     expect({ current: replica.current().text.slice(0, 20), stale: replica.stale }).toEqual({
       current: value.text.slice(0, 20),

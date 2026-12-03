@@ -7,11 +7,13 @@ import {
 } from '@emdash/core/primitives/path/api';
 import type { RuntimeResolveError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
+import { createScope } from '@emdash/shared/concurrency';
 import type { LiveSource } from '@emdash/wire/rpc';
-import { encodeTopic, isDownloadFileOpenResult } from '@emdash/wire/rpc';
+import { encodeTopic, isDownloadFileOpenResult, WireError } from '@emdash/wire/rpc';
+import { cell, flushStateTurn, snapshot } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
 import { filesWireContract } from '../api';
-import { createFilesWireController } from './wire-controller';
+import { createFilesWireController, gitContentModel, mirrorGitContent } from './wire-controller';
 
 const remoteHost = hostRef('remote', 'ssh-2');
 
@@ -200,3 +202,57 @@ function liveSource(data: unknown): LiveSource {
     subscribe: () => () => {},
   };
 }
+
+describe('gitContentModel', () => {
+  const path = 'big.txt' as never;
+  const text = { kind: 'text', oid: 'abc', byteSize: 2, content: 'hi' } as never;
+
+  it('shows content the host cannot send in one piece as too large, not the last value', () => {
+    const error = new WireError('TOO_LARGE', "Wire live value 'x' is too large to send");
+    expect(gitContentModel({ status: 'error', value: text, error }, path)).toEqual({
+      kind: 'too-large',
+      path,
+      byteSize: 0,
+      limit: 0,
+    });
+  });
+
+  it('keeps the last value for other errors and maps live values', () => {
+    const error = new WireError('DISCONNECTED', 'gone');
+    expect(gitContentModel({ status: 'error', value: text, error }, path)).toMatchObject({
+      kind: 'text',
+      content: 'hi',
+    });
+    expect(gitContentModel({ status: 'live', value: text }, path)).toMatchObject({ kind: 'text' });
+  });
+});
+
+describe('mirrorGitContent', () => {
+  it('turns a TOO_LARGE error into a live too-large value and recovers with the next value', async () => {
+    const scope = createScope({ label: 'test' });
+    const upstream = cell<unknown>(undefined);
+    const path = 'big.txt' as never;
+    const view = mirrorGitContent(upstream as never, path, scope);
+    upstream.set({ kind: 'text', oid: 'a', byteSize: 2, content: 'hi' }, { status: 'live' });
+    flushStateTurn();
+    expect(snapshot(view)).toMatchObject({
+      status: 'live',
+      value: { kind: 'text', content: 'hi' },
+    });
+    const tooLarge = new WireError('TOO_LARGE', "Wire live value 'x' is too large to send");
+    upstream.set(snapshot(upstream).value, { status: 'error', error: tooLarge });
+    flushStateTurn();
+    expect(snapshot(view)).toMatchObject({ status: 'live', value: { kind: 'too-large', path } });
+    upstream.set({ kind: 'text', oid: 'b', byteSize: 3, content: 'hi!' }, { status: 'live' });
+    flushStateTurn();
+    expect(snapshot(view)).toMatchObject({
+      status: 'live',
+      value: { kind: 'text', content: 'hi!' },
+    });
+    const other = new WireError('DISCONNECTED', 'gone');
+    upstream.set(snapshot(upstream).value, { status: 'error', error: other });
+    flushStateTurn();
+    expect(snapshot(view)).toMatchObject({ status: 'error', error: other });
+    await scope.dispose();
+  });
+});

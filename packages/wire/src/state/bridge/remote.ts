@@ -74,11 +74,19 @@ export function remote<Group extends LiveModelDef>(
                     meta: { kind: 'seed' | 'update'; mutationIds?: readonly string[] }
                   ) => void
                 ): () => void;
+                onError?(listener: (error: unknown) => void): () => void;
+                error?: unknown;
               };
-              target.set(replicaState.current(), {
-                status: 'live',
-                generation: replicaState.cursor?.generation,
-              });
+              // Opened on a value already too large to transfer: an error until a value fits,
+              // with the subscriptions below in place so that value arrives.
+              if (replicaState.error) {
+                target.set(peek(target), { status: 'error', error: replicaState.error });
+              } else {
+                target.set(replicaState.current(), {
+                  status: 'live',
+                  generation: replicaState.cursor?.generation,
+                });
+              }
               attachmentScope.add(
                 replicaState.onChange((value, meta) => {
                   target.set(value, {
@@ -88,6 +96,11 @@ export function remote<Group extends LiveModelDef>(
                   });
                 })
               );
+              // The value is too large to transfer: shown as an error until a value that fits.
+              const onError = replicaState.onError?.((error) =>
+                target.set(peek(target), { status: 'error', error })
+              );
+              if (onError) attachmentScope.add(onError);
             }
           })
           .catch((error: unknown) => {
