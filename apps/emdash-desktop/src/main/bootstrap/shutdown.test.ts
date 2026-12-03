@@ -180,22 +180,63 @@ describe('shutdown coordinator', () => {
     expect(harness.exit).toHaveBeenCalledWith(0);
   });
 
-  it('revokes renderer capability when the renderer starts loading', async () => {
+  it('keeps prompting after iframe and webview loads in the window', async () => {
     const harness = createHarness();
+    // Electron emits these on the main window for an HTML preview iframe or a browser tab.
     harness.window.emitWebContents('did-start-loading');
+    harness.window.emitWebContents('did-start-navigation', { isMainFrame: false });
+    harness.window.emitWebContents('did-frame-navigate', {}, 'about:srcdoc', 200, 'OK', false);
+    harness.window.emitWebContents('did-navigate-in-page', {}, 'app://emdash/#x', true);
+    harness.window.emitWebContents('did-fail-load', {}, -2, 'ERR_FAILED', 'https://x.test', false);
+    harness.window.emitWebContents('did-stop-loading');
+
+    const pending = harness.coordinator.handleQuitRequested();
+    const confirmation = await harness.nextEvent('quit-confirmation-requested');
+    harness.coordinator.resolveQuitConfirmation(confirmation.requestId, false);
+    await pending;
+
+    expect(harness.runCleanup).not.toHaveBeenCalled();
+    expect(harness.coordinator.state).toBe('idle');
+  });
+
+  it.each([
+    [
+      'a main-frame navigation or reload',
+      'did-navigate',
+      [{}, 'app://emdash/index.html', 200, 'OK'],
+    ],
+    ['a failed main-frame load', 'did-fail-load', [{}, -2, 'ERR_FAILED', 'app://emdash/', true]],
+    ['the renderer process is gone', 'render-process-gone', [{}, { reason: 'crashed' }]],
+  ])('skips renderer stages after %s', async (_name, event, args) => {
+    const harness = createHarness();
+    harness.window.emitWebContents(event, ...args);
 
     await harness.coordinator.handleQuitRequested();
 
     expect(harness.events).toEqual([]);
     expect(harness.runCleanup).toHaveBeenCalledOnce();
+    expect(harness.exit).toHaveBeenCalledWith(0);
   });
 
-  it('cancels a pending confirmation when the renderer starts loading', async () => {
+  it('prompts again once the reloaded renderer reports ready', async () => {
+    const harness = createHarness();
+    harness.window.emitWebContents('did-navigate', {}, 'app://emdash/index.html', 200, 'OK');
+    harness.coordinator.markShutdownReady();
+
+    const pending = harness.coordinator.handleQuitRequested();
+    const confirmation = await harness.nextEvent('quit-confirmation-requested');
+    harness.coordinator.resolveQuitConfirmation(confirmation.requestId, false);
+    await pending;
+
+    expect(harness.runCleanup).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending confirmation when the main frame navigates', async () => {
     const harness = createHarness();
     const pending = harness.coordinator.handleQuitRequested();
     const confirmation = await harness.nextEvent('quit-confirmation-requested');
 
-    harness.window.emitWebContents('did-start-loading');
+    harness.window.emitWebContents('did-navigate', {}, 'app://emdash/index.html', 200, 'OK');
     await pending;
 
     expect(harness.events).toContainEqual({
@@ -326,11 +367,11 @@ interface FakeWindow {
   readonly window: BrowserWindow;
   readonly show: ReturnType<typeof vi.fn>;
   readonly focus: ReturnType<typeof vi.fn>;
-  emitWebContents(event: string): void;
+  emitWebContents(event: string, ...args: unknown[]): void;
 }
 
 function createFakeWindow(id: number): FakeWindow {
-  const webContentsListeners = new Map<string, () => void>();
+  const webContentsListeners = new Map<string, (...args: unknown[]) => void>();
   const windowListeners = new Map<string, () => void>();
   const show = vi.fn();
   const focus = vi.fn();
@@ -343,7 +384,7 @@ function createFakeWindow(id: number): FakeWindow {
     webContents: {
       id,
       isDestroyed: () => false,
-      on: (event: string, listener: () => void) => {
+      on: (event: string, listener: (...args: unknown[]) => void) => {
         webContentsListeners.set(event, listener);
       },
     },
@@ -355,7 +396,7 @@ function createFakeWindow(id: number): FakeWindow {
     window,
     show,
     focus,
-    emitWebContents: (event) => webContentsListeners.get(event)?.(),
+    emitWebContents: (event, ...args) => webContentsListeners.get(event)?.(...args),
   };
 }
 

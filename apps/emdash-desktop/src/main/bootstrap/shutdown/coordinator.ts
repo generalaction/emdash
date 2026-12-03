@@ -197,7 +197,13 @@ export function createShutdownCoordinator(
     watchWindow(window) {
       activeWindow = window;
       const webContentsId = window.webContents.id;
-      window.webContents.on('did-start-loading', () => invalidateRenderer(webContentsId));
+      // Only a new main-frame document replaces the renderer that registered. Iframe and
+      // <webview> loads (and in-page navigations) also emit 'did-start-loading', so that
+      // event cannot be used here. A failed main-frame load commits an error page.
+      window.webContents.on('did-navigate', () => invalidateRenderer(webContentsId));
+      window.webContents.on('did-fail-load', (_event, _code, _description, _url, isMainFrame) => {
+        if (isMainFrame) invalidateRenderer(webContentsId);
+      });
       window.webContents.on('render-process-gone', () => invalidateRenderer(webContentsId));
       window.on('closed', () => {
         invalidateRenderer(webContentsId);
