@@ -56,7 +56,7 @@ type HostWorkspaceServerDeps = {
   daemon: Pick<RemoteWorkspaceServerDaemon, 'start' | 'stop'>;
   wire: Pick<WorkspaceServerDialer, 'dialOnce' | 'invalidateConnection'>;
   /** Cached provisioned targets; dropped whenever an operation changes daemon state. */
-  provision: { drop(): void };
+  provision: { drop(): void; resetAutomaticStarts(): void };
   clock?: Clock;
 };
 
@@ -107,6 +107,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     const connectionId = this.deps.connectionId;
     return this.serialized(connectionId, 'install', async (signal) => {
       this.deps.provision.drop();
+      this.deps.provision.resetAutomaticStarts();
       const layout = await this.resolveLayout(signal);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
@@ -133,6 +134,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     const connectionId = this.deps.connectionId;
     return this.serialized(connectionId, 'start', async (signal) => {
       this.deps.provision.drop();
+      this.deps.provision.resetAutomaticStarts();
       const { layout, version } = await this.resolveInstalled(connectionId, signal);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
@@ -174,6 +176,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     const connectionId = this.deps.connectionId;
     return this.serialized(connectionId, 'restart', async (signal) => {
       this.deps.provision.drop();
+      this.deps.provision.resetAutomaticStarts();
       const { layout, version } = await this.resolveInstalled(connectionId, signal);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
@@ -201,6 +204,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     const connectionId = this.deps.connectionId;
     return this.serialized(connectionId, 'update', async (signal) => {
       this.deps.provision.drop();
+      this.deps.provision.resetAutomaticStarts();
       const layout = await this.resolveLayout(signal);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {

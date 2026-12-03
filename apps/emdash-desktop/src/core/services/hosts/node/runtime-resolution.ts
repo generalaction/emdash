@@ -43,10 +43,11 @@ export function translateHostPreparationError(
           : 'protocol-upgrade-server'
       );
     }
-    return unavailable(
-      host,
-      error.code === 'protocol-incompatible' ? 'runtime-unavailable' : error.code
-    );
+    const reason = error.code === 'protocol-incompatible' ? 'runtime-unavailable' : error.code;
+    // Automatic recovery has stopped: the user needs the specific reason, not the generic one.
+    return error.manualRecovery
+      ? runtimeHostUnavailable(host, reason, error.message)
+      : unavailable(host, reason);
   }
   return unavailable(host, phase === 'connecting' ? 'connection-failed' : 'runtime-unavailable');
 }

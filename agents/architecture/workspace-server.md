@@ -54,7 +54,29 @@ and current operation; cancelled work is fenced before continuing to another dae
 Managed Linux and macOS installations use `~/.emdash/workspace-server/` with immutable version
 directories,
 an atomic `current` symlink, staging and install-lock paths, and an explicitly selected socket under
-`run/`. When the daemon is absent or the user explicitly requests an update, the desktop downloads
+`run/`. When the connection to a ready daemon is lost, the supervisor drops its cached target and
+provisions again on its next attempt, so automatic recovery, Retry and Connect reach the same
+start path as Restart. When no daemon answers, the installed version's manifest decides and nothing
+is downgraded: a daemon on the desktop's protocol major (older or newer) is started with the current
+launcher; one on a newer major is neither installed over nor started, and the Host blocks with
+`protocol-upgrade-client` as for a running newer daemon; an older major or no installation installs
+the matching version as before. A damaged installation is one with positive evidence: a `current`
+link that fails validation, or a manifest read that ran and found the file missing, not a regular
+file, over 16 KiB or not a manifest. It is repaired by installing, unless the installed version is
+newer than the one this desktop installs: then nothing is replaced and the Host pauses with the
+damaged message. A read that could not run (a 5 s timeout, a lost connection, a missing `sh` or
+`head`, any other exit) fails only that attempt, which is retried; nothing is installed or started.
+Both control-plane reads of the installation (`current` and the manifest) print their result inside
+a fixed begin/end frame and only the frame is parsed, so output a login shell prints around a command
+cannot change it; output without a complete frame is a failed read. A missing `sh`, `head` or
+`readlink` pauses the Host with a message naming it. A daemon that does not answer the dial in time is running: it is never
+started, restarted or replaced. Every automatic start counts, including one that installs or repairs
+first: after 3 within 10 minutes the Host pauses for manual recovery with a message saying why. An
+explicit Connect or Retry gets an attempt of its own, even if it lands while an attempt is awaiting
+SSH, provisioning, the handshake, the SSH probe or its retry delay; that attempt verifies the daemon
+again, its start is not counted, and it resets the bound, as do Install, Start, Restart and Update.
+A successful Stop pauses automatic recovery; explicit actions resume it.
+When the daemon must be installed or the user explicitly requests an update, the desktop downloads
 the channel pointer for its protocol major, then downloads and executes that version's immutable
 `apps/workspace-server/install.sh` on the remote with the selected version pinned. Canary desktops
 fall back to the stable pointer when no canary pointer exists. The script detects the host OS and
