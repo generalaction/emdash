@@ -170,6 +170,34 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
     await rt.dispose();
   });
 
+  it('a failed session/new leaves nothing held: a later new chat still gets its first updates', async () => {
+    // If a failed request stayed pending, unknown updates would be held from then on and fill
+    // the bounded hold, and a later new chat would lose its first command list.
+    const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 60_000 } });
+    const rt = new AcpRuntime(h.deps);
+    expect(await rt.startSession(makeStartInput({ conversationId: 'conv-a' }), 'fresh')).toEqual(
+      ok({ sessionId: 'session-1' })
+    );
+    h.agent.newSession.mockRejectedValueOnce(new Error('agent refused'));
+    expect(
+      (await rt.startSession(makeStartInput({ conversationId: 'conv-x' }), 'fresh')).success
+    ).toBe(false);
+    for (let i = 0; i < 300; i++) {
+      await h.client().sessionUpdate({ sessionId: `stray-${i}`, update: commandsUpdate('stray') });
+    }
+    h.agent.newSession.mockImplementationOnce(async () => {
+      await h
+        .client()
+        .sessionUpdate({ sessionId: 'session-c', update: commandsUpdate('session-c') });
+      return { sessionId: 'session-c' };
+    });
+    expect(await rt.startSession(makeStartInput({ conversationId: 'conv-c' }), 'fresh')).toEqual(
+      ok({ sessionId: 'session-c' })
+    );
+    expect(commandNames(rt, 'conv-c')).toEqual(['from-session-c']);
+    await rt.dispose();
+  });
+
   it('a hung load delays no new chat; another load waits for it, as on main', async () => {
     const h = makeAcpHarness({
       lifecycle: { connectionIdleTtlMs: 60_000, activationDrainTimeoutMs: 20 },
@@ -330,10 +358,12 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
     await rt.dispose();
   });
 
-  describe('every ordering of new, load, their updates and their responses on one process', () => {
-    // A stray update (a session nobody owns) is placed at every point with two chats only;
-    // with three it multiplies the orderings without reaching a new code path.
-    const scenarios: { name: string; chats: Chat[]; stray?: boolean }[] = [
+  describe('orderings of new, load, their updates and their responses on one process', () => {
+    // Every ordering for a new chat and a loading chat, with a stray update at every point. The
+    // three-chat scenarios have 504 and 3 360 orderings, each needing its own runtime: a
+    // fixed-seed sample runs (ACP_ROUTING_ORDERINGS=all runs every one), and the explicit test
+    // above pins both early updates before either answer, answered in reverse.
+    const scenarios: { name: string; chats: Chat[]; stray?: boolean; sample?: number }[] = [
       {
         name: 'a new chat and a loading chat',
         chats: [
@@ -349,6 +379,7 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
           { id: 'conv-b', kind: 'load' },
           { id: 'conv-c', kind: 'load' },
         ],
+        sample: SAMPLE,
       },
       {
         name: 'two new chats and a loading chat',
@@ -357,43 +388,96 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
           { id: 'conv-b', kind: 'load' },
           { id: 'conv-c', kind: 'new' },
         ],
+        sample: SAMPLE,
       },
     ];
-    for (const { name, chats, stray = false } of scenarios) {
+    for (const { name, chats, stray = false, sample } of scenarios) {
       it(`routes each update to its owner or drops it: ${name}`, async () => {
+        const all = orderings(chats, stray);
+        const chosen = sample && !EXHAUSTIVE ? sampled(all, sample) : all;
         const failures: string[] = [];
-        let complete = 0;
-        let nodes = 0;
-        const explore = async (script: string[]): Promise<void> => {
-          if (failures.length >= 3) return;
-          nodes++;
+        for (const script of chosen) {
           const run = await runScript(chats, script, stray);
           try {
-            if (run.failure) {
-              failures.push(`${script.join(' â†’ ')}: ${run.failure}`);
-              return;
-            }
-            if (run.enabled.length === 0) {
-              const failure = await run.finish();
-              complete++;
-              if (failure) failures.push(`${script.join(' â†’ ')}: ${failure}`);
-            }
+            const failure = run.failure ?? (await run.finish());
+            if (failure) failures.push(`${script.join(' â†’ ')}: ${failure}`);
           } finally {
             await run.dispose();
           }
-          for (const action of run.enabled) await explore([...script, action]);
-        };
-        await explore([]);
+          if (failures.length >= 3) break;
+        }
         expect(failures).toEqual([]);
-        // Guards the enumeration itself: it reached complete orderings, and every prefix ran.
-        expect(complete).toBeGreaterThan(chats.length);
-        expect(nodes).toBeGreaterThan(complete);
-      }, 120_000);
+        expect(chosen.length).toBe(
+          sample && !EXHAUSTIVE ? Math.min(sample, all.length) : all.length
+        );
+      }, 60_000);
     }
   });
 });
 
 type Chat = { id: string; kind: 'new' | 'load' };
+
+const EXHAUSTIVE = process.env.ACP_ROUTING_ORDERINGS === 'all';
+/** Orderings run per three-chat scenario (out of 504 and 3 360). */
+const SAMPLE = 300;
+
+/**
+ * Every complete ordering, from a model of the runtime: a new chat's `session/new` is sent when
+ * it starts; loads on one process are sent one after another, each when the previous one is
+ * answered; a load replays before it is answered. Chats of the same kind are interchangeable,
+ * so they start in list order.
+ */
+function orderings(chats: Chat[], withStray: boolean): string[][] {
+  const out: string[][] = [];
+  const walk = (script: string[]) => {
+    const has = (action: string) => script.includes(action);
+    const started = chats.filter((c) => has(`start:${c.id}`));
+    const news = started.filter((c) => c.kind === 'new');
+    const next: string[] = [];
+    for (const chat of chats) {
+      const before = chats.slice(0, chats.indexOf(chat)).filter((c) => c.kind === chat.kind);
+      if (!has(`start:${chat.id}`) && before.every((c) => has(`start:${c.id}`))) {
+        next.push(`start:${chat.id}`);
+      }
+    }
+    news.forEach((_, i) => {
+      if (!has(`early:${i + 1}`)) next.push(`early:${i + 1}`);
+      if (!has(`respond:${i + 1}`)) next.push(`respond:${i + 1}`);
+    });
+    const loadOrder = script
+      .filter((a) => a.startsWith('start:'))
+      .map((a) => a.slice('start:'.length))
+      .filter((id) => chats.find((c) => c.id === id)!.kind === 'load');
+    for (const id of loadOrder) {
+      if (!has(`replay:${id}`)) next.push(`replay:${id}`);
+      else if (!has(`loaded:${id}`)) next.push(`loaded:${id}`);
+      if (!has(`loaded:${id}`)) break;
+    }
+    if (withStray && started.length > 0 && !has('stray')) next.push('stray');
+    if (next.length === 0) out.push(script);
+    for (const action of next) walk([...script, action]);
+  };
+  walk([]);
+  return out;
+}
+
+/** `count` orderings picked with a fixed seed (mulberry32), so every run checks the same ones. */
+function sampled(all: string[][], count: number): string[][] {
+  let a = 3602;
+  const random = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pool = [...all];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+  }
+  return pool.slice(0, count);
+}
 
 function commandNames(rt: AcpRuntime, conversationId: string): string[] {
   const config = peek(rt.sessionLiveModels(conversationId)!.states.config);
@@ -468,8 +552,32 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
     return null;
   };
 
+  /** What the agent or the user can do next, given the requests the runtime has sent. */
+  const enabledAfter = (done: string[]): string[] => {
+    const enabled: string[] = [];
+    for (const chat of chats) if (!starts.has(chat.id)) enabled.push(`start:${chat.id}`);
+    news.forEach((call, i) => {
+      if (!call.early) enabled.push(`early:${i + 1}`);
+      if (!responded.has(i + 1)) enabled.push(`respond:${i + 1}`);
+    });
+    for (const chat of chats) {
+      const load = loads.get(savedSession(chat));
+      if (!load) continue;
+      if (!load.replayed) enabled.push(`replay:${chat.id}`);
+      else if (!done.includes(`loaded:${chat.id}`)) enabled.push(`loaded:${chat.id}`);
+    }
+    if (withStray && !stray && starts.size > 0) enabled.push('stray');
+    return enabled;
+  };
+
   let failure: string | null = null;
-  for (const action of script) {
+  for (const [step, action] of script.entries()) {
+    // The ordering was generated from a model of when the runtime sends its requests; the
+    // runtime must agree, or the ordering is not one that can happen.
+    if (!enabledAfter(script.slice(0, step)).includes(action)) {
+      failure = `ordering not possible: ${action} at step ${step}`;
+      break;
+    }
     const [verb, arg = ''] = action.split(':');
     if (verb === 'start') {
       const chat = chats.find((c) => c.id === arg)!;
@@ -511,20 +619,8 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
     if (failure) break;
   }
 
-  const enabled: string[] = [];
-  if (!failure) {
-    for (const chat of chats) if (!starts.has(chat.id)) enabled.push(`start:${chat.id}`);
-    news.forEach((call, i) => {
-      if (!call.early) enabled.push(`early:${i + 1}`);
-      if (!responded.has(i + 1)) enabled.push(`respond:${i + 1}`);
-    });
-    for (const chat of chats) {
-      const load = loads.get(savedSession(chat));
-      if (!load) continue;
-      if (!load.replayed) enabled.push(`replay:${chat.id}`);
-      else if (!script.includes(`loaded:${chat.id}`)) enabled.push(`loaded:${chat.id}`);
-    }
-    if (withStray && !stray && starts.size > 0) enabled.push('stray');
+  if (!failure && enabledAfter(script).length > 0) {
+    failure = `ordering ended early: ${enabledAfter(script).join(', ')} still possible`;
   }
 
   /** At the end: every start succeeded with its own id, updates went to their owners. */
@@ -558,7 +654,6 @@ async function runScript(chats: Chat[], script: string[], withStray: boolean) {
 
   return {
     failure,
-    enabled,
     finish,
     dispose: async () => {
       for (const call of news) call.answer.resolve({ sessionId: 'late' });

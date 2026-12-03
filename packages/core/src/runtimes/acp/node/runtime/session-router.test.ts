@@ -527,6 +527,28 @@ describe('SessionRouter', () => {
         expect(target.onSessionUpdate).not.toHaveBeenCalled();
       });
 
+      it('does not let a retired child crowd out a new session’s early updates', () => {
+        // A closed conversation's subagent may keep streaming. While a new session is pending,
+        // its traffic must not fill the bounded hold and push the new session's updates out.
+        const { target, router, connection } = launchedDurable();
+        router.unregister(owner, 'conversation-a');
+        const pending = router.beginNew(owner);
+        for (let i = 0; i < 300; i++) {
+          router.onSessionUpdate(
+            connection,
+            notification('agent-x', 'tool_call'),
+            tool(`t${i}`, null)
+          );
+        }
+        router.onSessionUpdate(connection, notification('new-1', 'commands'), event('early'));
+        target.onSessionUpdate.mockClear();
+
+        expect(pending.claim('new-1', 'conversation-n')).toBe(true);
+        expect(
+          target.onSessionUpdate.mock.calls.map(([id, , params]) => [id, params.sessionId])
+        ).toEqual([['conversation-n', 'new-1']]);
+      });
+
       it('forgets the oldest retired id beyond the bound', () => {
         const target = targetSpy();
         const router = new SessionRouter(target, noopLogger);
