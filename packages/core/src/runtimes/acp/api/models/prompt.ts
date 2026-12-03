@@ -37,21 +37,27 @@ export function isHiddenContextBlock(text: string): boolean {
 /**
  * Appends returned prompts (`SessionState.returnedPrompts`) after a composer draft, blank-line
  * separated. After a reload between saving the draft and removing them from the runtime, the
- * same list arrives again: a prompt is skipped while the draft, as it was before this call,
- * still holds an unclaimed copy of its text, so identical prompts in one list all come back.
+ * same list arrives again: a prompt is skipped only if the draft holds its paragraphs, whole and
+ * in a row, not already claimed by another prompt of this list, or, without text, holds all its
+ * attachments. When in doubt it is added: a visible duplicate, never a silent drop.
  */
 export function appendReturnedPrompts(
-  draft: string,
+  draft: { text: string; attachmentIds: readonly string[] },
   returned: readonly QueuedPrompt[]
 ): { text: string; added: QueuedPrompt[] } {
-  const copies = new Map<string, number>();
+  const split = (text: string) => text.split(/\n\s*\n/).map((part) => part.trim());
+  const paragraphs = split(draft.text);
   const added = returned.filter((prompt) => {
-    if (prompt.text === '') return true;
-    const left = copies.get(prompt.text) ?? draft.split(prompt.text).length - 1;
-    copies.set(prompt.text, left - 1);
-    return left <= 0;
+    if (prompt.text.trim() === '') {
+      const ids = (prompt.attachments ?? []).map((attachment) => attachment.id);
+      return ids.length === 0 || !ids.every((id) => draft.attachmentIds.includes(id));
+    }
+    const own = split(prompt.text);
+    const at = paragraphs.findIndex((_, i) => own.every((part, j) => paragraphs[i + j] === part));
+    if (at >= 0) paragraphs.splice(at, own.length);
+    return at < 0;
   });
-  if (added.length === 0) return { text: draft, added };
-  const parts = [draft.trimEnd(), ...added.map((prompt) => prompt.text)];
+  if (added.length === 0) return { text: draft.text, added };
+  const parts = [draft.text.trimEnd(), ...added.map((prompt) => prompt.text)];
   return { text: parts.filter((part) => part.trim() !== '').join('\n\n'), added };
 }

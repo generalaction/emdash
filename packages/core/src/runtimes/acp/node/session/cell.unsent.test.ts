@@ -101,32 +101,3 @@ describe('SessionCell unsent prompts on a healthy connection', () => {
     cell.dispose();
   });
 });
-
-describe('SessionCell unsent prompts taken twice', () => {
-  it('a prompt found unsent after two takes goes to the first taker (a stop can run twice)', async () => {
-    const { cell, agent, fail } = workingCell();
-    let failHanded!: (error: Error) => void;
-    vi.mocked(agent.prompt).mockReturnValueOnce(
-      new Promise((_resolve, reject) => {
-        failHanded = reject;
-      })
-    );
-    const first = cell.prompt({ text: 'first' }, userPrompt());
-    await cell.prompt({ text: 'P1' });
-    fail(new Error('the first turn ended badly')); // the connection is still open
-    await first;
-    await vi.waitFor(() => expect(agent.prompt).toHaveBeenCalledTimes(2)); // P1 handed
-    const firstTaker = vi.fn();
-    const secondTaker = vi.fn();
-    expect(cell.takeUnsentPrompts(firstTaker)).toEqual([]);
-    expect(cell.takeUnsentPrompts(secondTaker)).toEqual([]);
-    agent.closeConnection();
-    failHanded(new Error('ACP connection closed'));
-    await vi.waitFor(() => expect(firstTaker).toHaveBeenCalledOnce());
-    expect(firstTaker.mock.calls[0]![0].map((prompt: { text: string }) => prompt.text)).toEqual([
-      'P1',
-    ]);
-    expect(secondTaker).not.toHaveBeenCalled();
-    cell.dispose();
-  });
-});

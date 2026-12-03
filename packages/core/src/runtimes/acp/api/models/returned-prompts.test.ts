@@ -6,7 +6,7 @@ const returned = (id: string, text: string) => ({ id, text, createdAt: 0, update
 
 describe('appendReturnedPrompts', () => {
   it('appends in order after an existing draft, blank-line separated', () => {
-    const { text, added } = appendReturnedPrompts('my draft\n', [
+    const { text, added } = appendReturnedPrompts({ text: 'my draft\n', attachmentIds: [] }, [
       returned('p1', 'first'),
       returned('p2', 'second'),
     ]);
@@ -14,25 +14,29 @@ describe('appendReturnedPrompts', () => {
     expect(added.map((prompt) => prompt.id)).toEqual(['p1', 'p2']);
   });
 
-  it('does not add a text the draft already holds (the same list again after a reload)', () => {
-    const once = appendReturnedPrompts('', [returned('p1', 'first')]).text;
-    const again = appendReturnedPrompts(`${once} and more`, [
+  it('does not add a message the draft holds as its own paragraph (the same list after a reload)', () => {
+    const once = appendReturnedPrompts({ text: '', attachmentIds: [] }, [
+      returned('p1', 'first'),
+    ]).text;
+    const again = appendReturnedPrompts({ text: `${once}\n\nand more`, attachmentIds: [] }, [
       returned('p1', 'first'),
       returned('p2', 'second'),
     ]);
-    expect(again.text).toBe('first and more\n\nsecond');
+    expect(again.text).toBe('first\n\nand more\n\nsecond');
   });
 
   it('adds it again if the user reworded it before such a reload (the remaining duplicate)', () => {
-    expect(appendReturnedPrompts('the first, reworded', [returned('p1', 'first!')]).text).toBe(
-      'the first, reworded\n\nfirst!'
-    );
+    expect(
+      appendReturnedPrompts({ text: 'the first, reworded', attachmentIds: [] }, [
+        returned('p1', 'first!'),
+      ]).text
+    ).toBe('the first, reworded\n\nfirst!');
   });
 });
 
 describe('appendReturnedPrompts with identical texts', () => {
   it('returns both of two queued messages with the same text', () => {
-    const { text, added } = appendReturnedPrompts('', [
+    const { text, added } = appendReturnedPrompts({ text: '', attachmentIds: [] }, [
       returned('p1', 'continue'),
       returned('p2', 'continue'),
     ]);
@@ -42,13 +46,15 @@ describe('appendReturnedPrompts with identical texts', () => {
 
   it('adds neither again when both are already in the draft from an earlier hand-back', () => {
     const list = [returned('p1', 'continue'), returned('p2', 'continue')];
-    const once = appendReturnedPrompts('', list).text;
-    expect(appendReturnedPrompts(once, list).text).toBe(once);
+    const once = appendReturnedPrompts({ text: '', attachmentIds: [] }, list).text;
+    expect(appendReturnedPrompts({ text: once, attachmentIds: [] }, list).text).toBe(once);
   });
 
   it('a copy the user typed counts as one of them (what the user gets: one of the two)', () => {
     const list = [returned('p1', 'continue'), returned('p2', 'continue')];
-    expect(appendReturnedPrompts('continue', list).text).toBe('continue\n\ncontinue');
+    expect(appendReturnedPrompts({ text: 'continue', attachmentIds: [] }, list).text).toBe(
+      'continue\n\ncontinue'
+    );
   });
 });
 
@@ -71,5 +77,38 @@ describe('sessionStateSchema', () => {
       canCancel: false,
     };
     expect(sessionStateSchema.parse(state).returnedPrompts).toEqual([returned('p1', 'first')]);
+  });
+});
+
+describe('appendReturnedPrompts never drops a distinct message', () => {
+  it.each([
+    ['please fix the bug soon', 'fix'],
+    ['I ran the tests', 'test'],
+    ['look', 'ok'],
+    ['discontinue it', 'continue'],
+  ])('a draft "%s" does not swallow the queued "%s"', (draft, text) => {
+    expect(
+      appendReturnedPrompts({ text: draft, attachmentIds: [] }, [returned('p1', text)])
+    ).toMatchObject({ text: `${draft}\n\n${text}` });
+  });
+
+  it('an image-only message already in the draft (same attachment) is not added again', () => {
+    const image = { type: 'attachment' as const, id: 'a1', mimeType: 'image/png' as const };
+    const prompt = { ...returned('p1', ''), attachments: [image] };
+    expect(appendReturnedPrompts({ text: '', attachmentIds: ['a1'] }, [prompt]).added).toEqual([]);
+    expect(appendReturnedPrompts({ text: '', attachmentIds: [] }, [prompt]).added).toEqual([
+      prompt,
+    ]);
+  });
+});
+
+describe('appendReturnedPrompts with a message of several paragraphs', () => {
+  it('recognises it as a whole after a reload, and still adds a different one', () => {
+    const list = [returned('p1', 'first part\n\nsecond part')];
+    const once = appendReturnedPrompts({ text: 'mine', attachmentIds: [] }, list).text;
+    expect(appendReturnedPrompts({ text: once, attachmentIds: [] }, list).added).toEqual([]);
+    expect(
+      appendReturnedPrompts({ text: 'first part\n\nother', attachmentIds: [] }, list).added
+    ).toEqual(list);
   });
 });

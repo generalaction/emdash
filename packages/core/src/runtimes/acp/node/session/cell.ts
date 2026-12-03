@@ -497,7 +497,7 @@ export class SessionCell {
   takeUnsentPrompts(onLate: (prompts: QueuedPrompt[]) => void): QueuedPrompt[] {
     const taken = [...this.unsent, ...this.machine.queuedPrompts];
     this.unsent = [];
-    this.onLateUnsent ??= onLate; // the first taker keeps them (stop can run twice on an exit)
+    this.onLateUnsent = onLate;
     for (const prompt of this.machine.queuedPrompts) this.removeQueuedPrompt(prompt.id);
     return taken;
   }

@@ -53,11 +53,7 @@ import {
   asValueSource,
 } from './acp-live-session';
 import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
-import {
-  watchReturnedPrompts,
-  type HandbackComposer,
-  type HandbackDeps,
-} from './returned-prompts-handback';
+import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
   isWorking: boolean;
@@ -257,11 +253,16 @@ export class AcpChatStore {
         void this._rehydrateDraftAttachmentPreviews();
         if (this._disposed) return;
         this._scope.add(
-          watchReturnedPrompts(
-            () => this.session?.sessionState.current().returnedPrompts,
-            this._handbackComposer,
-            this._handbackDeps
-          )
+          watchReturnedPrompts(() => this.session?.sessionState.current().returnedPrompts, {
+            conversationId: this.conversationId,
+            composer: this.composerModel,
+            draftText: this._draftText,
+            attachmentIds: () => this.draftAttachments.map(({ ref }) => ref.id),
+            addAttachments: (added) => this.addDraftAttachments(added.map((ref) => ({ ref }))),
+            save: () => this._draftHandle.flush(),
+            session: () => (this._disposed ? null : this.session),
+            toast: { info: toast.info, error: (title, error) => this._toastError(title, error) },
+          })
         );
       },
       (error: unknown) => getMementoClient().reportError(error)
@@ -1078,30 +1079,6 @@ export class AcpChatStore {
    * there. Once the draft is saved they are removed from the runtime, which holds them only in
    * memory. A text already in the draft is not added again (a reload between the two steps).
    */
-  private readonly _handbackComposer: HandbackComposer = {
-    text: () => this.composerModel.getText(),
-    set: (text, attachments) =>
-      runInAction(() => {
-        this.composerModel.setText(text);
-        this._draftText.set(text);
-        this.addDraftAttachments(attachments.map((ref) => ({ ref })));
-      }),
-    save: () => this._draftHandle.flush(),
-  };
-
-  private readonly _handbackDeps: HandbackDeps = {
-    remove: async (id) =>
-      this.session && !this._disposed ? this.session.deleteQueuedPrompt(id) : { success: true },
-    notify: (count) =>
-      toast.info('The agent stopped before answering your queued messages', {
-        description:
-          count === 1
-            ? 'It is back in the message box.'
-            : `All ${count} are back in the message box.`,
-      }),
-    failed: (error) => this._toastError('Failed to update queued messages', error),
-  };
-
   private _toastError(title: string, error: unknown): void {
     // Wire errors (e.g. a failed restore when sending) are plain objects with a message.
     const message =

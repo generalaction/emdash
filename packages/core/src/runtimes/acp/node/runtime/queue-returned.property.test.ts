@@ -116,7 +116,9 @@ class World {
     await this.open();
     const returned = this.state()?.returnedPrompts ?? [];
     if (returned.length === 0) return;
-    this.draft = { text: appendReturnedPrompts(this.draft!.text, returned).text };
+    this.draft = {
+      text: appendReturnedPrompts({ text: this.draft!.text, attachmentIds: [] }, returned).text,
+    };
     this.saved = { ...this.draft };
     if (!takeAfterSaving) return;
     for (const prompt of returned) this.rt.deleteQueuedPrompt(CONVERSATION, prompt.id);
@@ -211,7 +213,8 @@ class World {
         await this.putBack(true);
         break;
       case 'editDraft':
-        if (this.draft) this.draft = { ...this.draft, text: `${this.draft.text} typed` };
+        // Typing a new paragraph; rewording a returned one is the stated duplicate case.
+        if (this.draft) this.draft = { ...this.draft, text: `${this.draft.text}\n\ntyped` };
         break;
       case 'send': {
         if (!this.draft || this.draft.text.trim() === '' || !this.attached) break;
@@ -238,9 +241,10 @@ class World {
     const draft = this.draft ?? this.saved;
     const queue = this.state()?.queuedPrompts ?? [];
     // One the draft already shows is only waiting to be removed: the next hand-back skips it.
-    const returned = (this.state()?.returnedPrompts ?? []).filter(
-      (prompt) => !draft.text.includes(prompt.text)
-    );
+    const returned = appendReturnedPrompts(
+      { text: draft.text, attachmentIds: [] },
+      this.state()?.returnedPrompts ?? []
+    ).added;
     const delivered = this.taken;
     const count = (texts: readonly string[], token: string) =>
       texts.reduce((total, text) => total + text.split(token).length - 1, 0);

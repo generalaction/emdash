@@ -776,8 +776,8 @@ export class SessionManager {
         continue;
       }
       record.connectionLeaseState.release = false;
+      // Its `closed` effect ends the session (onRecordClosed → stop).
       record.cell.processClosed(exitCode);
-      void this.stop(record.input.conversationId, 'process-exited');
     }
   }
 

@@ -1,11 +1,7 @@
 import type { PromptAttachment, QueuedPrompt } from '@emdash/core/runtimes/acp/api/client';
 import { observable, runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  handBackReturnedPrompts,
-  watchReturnedPrompts,
-  type HandbackComposer,
-} from './returned-prompts-handback';
+import { watchReturnedPrompts, type ReturnedPromptsStore } from './returned-prompts-handback';
 
 const image = (id: string) => ({ type: 'attachment' as const, id, mimeType: 'image/png' as const });
 const returned = (id: string, text: string, attachments?: PromptAttachment[]): QueuedPrompt => ({
@@ -16,93 +12,145 @@ const returned = (id: string, text: string, attachments?: PromptAttachment[]): Q
   ...(attachments ? { attachments } : {}),
 });
 
-/** A composer whose draft is written to `saved` only by `save()`, like the memento flush. */
-function composer(text = '', onSave?: () => void) {
-  const state = { text, attachments: [] as PromptAttachment[], saved: text };
-  const c: HandbackComposer = {
-    text: () => state.text,
-    set: (next, attachments) => {
-      state.text = next;
-      state.attachments.push(...attachments);
+/**
+ * The parts of the chat store the hand-back uses. The draft memento saves `draftText` (not the
+ * composer), and the runtime republishes the shrinking list on every removal, as it does.
+ */
+function world(
+  list: QueuedPrompt[],
+  options: { draft?: string; session?: boolean; onSave?: () => void } = {}
+) {
+  const published = observable.box<QueuedPrompt[] | undefined>(list);
+  const composer = { text: options.draft ?? '' };
+  const draftText = { value: options.draft ?? '' };
+  const saved = { text: options.draft ?? '' };
+  const attachments: PromptAttachment[] = [];
+  const toasts: Array<{ title: string; id: string }> = [];
+  const errors: unknown[] = [];
+  const deleteQueuedPrompt = vi.fn(async (id: string) => {
+    runInAction(() => published.set((published.get() ?? []).filter((prompt) => prompt.id !== id)));
+    return { success: true };
+  });
+  const store: ReturnedPromptsStore = {
+    conversationId: 'conv-1',
+    composer: {
+      getText: () => composer.text,
+      setText: (text) => {
+        composer.text = text;
+      },
     },
-    save: vi.fn(async () => {
-      onSave?.();
-      state.saved = state.text;
-    }),
+    draftText: {
+      set: (text) => {
+        draftText.value = text;
+      },
+    },
+    attachmentIds: () => attachments.map((attachment) => attachment.id),
+    addAttachments: (added) => attachments.push(...added),
+    save: async () => {
+      options.onSave?.();
+      saved.text = draftText.value;
+    },
+    session: () => (options.session === false ? null : { deleteQueuedPrompt }),
+    toast: {
+      info: (title, toastOptions) => toasts.push({ title, id: toastOptions.id }),
+      error: (_title, error) => errors.push(error),
+    },
   };
-  return { c, state };
+  return {
+    published,
+    composer,
+    draftText,
+    saved,
+    attachments,
+    toasts,
+    errors,
+    deleteQueuedPrompt,
+    store,
+  };
 }
 
-const deps = (remove = vi.fn(async (_id: string) => ({ success: true }))) => ({
-  remove,
-  notify: vi.fn(),
-  failed: vi.fn(),
-});
+const settle = () => vi.waitFor(() => {});
+async function idle(w: ReturnType<typeof world>) {
+  await vi.waitFor(() => expect(w.published.get() ?? []).toEqual([]));
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
 
-describe('handBackReturnedPrompts', () => {
-  it('appends after an existing draft with attachments, saves, then removes from the runtime', async () => {
-    const { c, state } = composer('my draft');
-    const d = deps();
-    await handBackReturnedPrompts(
-      [returned('p1', 'first', [image('a1')]), returned('p2', 'second')],
-      c,
-      d
-    );
-    expect(state.saved).toBe('my draft\n\nfirst\n\nsecond');
-    expect(state.attachments.map((attachment) => attachment.id)).toEqual(['a1']);
-    expect(d.remove.mock.calls.map(([id]) => id)).toEqual(['p1', 'p2']);
-    expect(d.notify).toHaveBeenCalledWith(2);
+describe('watchReturnedPrompts', () => {
+  it('appends after the draft, saves the draft text, removes each once, one notice', async () => {
+    const w = world([returned('p1', 'first', [image('a1')]), returned('p2', 'second')], {
+      draft: 'my draft',
+    });
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.saved.text).toBe('my draft\n\nfirst\n\nsecond');
+    expect(w.attachments.map((attachment) => attachment.id)).toEqual(['a1']);
+    expect(w.deleteQueuedPrompt.mock.calls.map(([id]) => id)).toEqual(['p1', 'p2']);
+    expect(w.toasts).toEqual([
+      { title: 'The agent stopped before answering your queued messages', id: 'returned-conv-1' },
+    ]);
+    dispose();
+  });
+
+  it('one hand-back at a time: two image-only messages give one notice and one removal each', async () => {
+    const w = world([returned('p1', '', [image('a1')]), returned('p2', '', [image('a2')])]);
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.deleteQueuedPrompt.mock.calls.map(([id]) => id)).toEqual(['p1', 'p2']);
+    expect(w.toasts).toHaveLength(1);
+    dispose();
   });
 
   it('a reload between saving and removing does not add them twice', async () => {
-    const list = [returned('p1', 'continue'), returned('p2', 'continue')];
-    const first = composer();
-    const reloaded = vi.fn(async () => {
-      throw new Error('window reloaded');
+    const w = world([returned('p1', 'continue'), returned('p2', 'continue')], {
+      draft: 'continue\n\ncontinue', // saved before the reload
     });
-    await handBackReturnedPrompts(list, first.c, deps(reloaded));
-    // The new window starts from the saved draft; the runtime still has both.
-    const again = composer(first.state.saved);
-    const d = deps();
-    await handBackReturnedPrompts(list, again.c, d);
-    expect(again.state.saved).toBe('continue\n\ncontinue');
-    expect(d.notify).not.toHaveBeenCalled();
-    expect(d.remove).toHaveBeenCalledTimes(2);
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.saved.text).toBe('continue\n\ncontinue');
+    expect(w.toasts).toEqual([]);
+    dispose();
   });
 
-  it('does not reject when the chat is deleted during the hand-back', async () => {
-    const { c, state } = composer();
-    const d = deps(
-      vi.fn(async () => {
-        throw new Error("Conversation 'x' was not found");
-      })
-    );
-    await expect(handBackReturnedPrompts([returned('p1', 'first')], c, d)).resolves.toBe(undefined);
-    expect(state.saved).toBe('first');
-    expect(d.failed).toHaveBeenCalledOnce();
+  it('a chat deleted during the hand-back is reported, not thrown, and the draft is kept', async () => {
+    const w = world([returned('p1', 'first')]);
+    w.deleteQueuedPrompt.mockRejectedValueOnce(new Error("Conversation 'conv-1' was not found"));
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await vi.waitFor(() => expect(w.errors).toHaveLength(1));
+    expect(w.saved.text).toBe('first');
+    dispose();
   });
 
-  it('keeps what the user types while the hand-back is saving', async () => {
-    const typing = composer('', () => {
-      typing.state.text += '\n\nand this';
+  it('keeps what the user types while the draft is being saved', async () => {
+    const w = world([returned('p1', 'first')], {
+      onSave: () => {
+        w.draftText.value += '\n\nand this';
+      },
     });
-    const d = deps();
-    await handBackReturnedPrompts([returned('p1', 'first')], typing.c, d);
-    expect(typing.state.saved).toBe('first\n\nand this');
-    expect(d.remove).toHaveBeenCalledWith('p1');
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.saved.text).toBe('first\n\nand this');
+    dispose();
   });
-});
 
-describe('watchReturnedPrompts', () => {
-  it('hands back what the session state already holds and what arrives later', async () => {
-    const state = observable.box<QueuedPrompt[] | undefined>([returned('p1', 'first')]);
-    const { c, state: draft } = composer();
-    const d = deps();
-    const dispose = watchReturnedPrompts(() => state.get(), c, d);
-    await vi.waitFor(() => expect(d.remove).toHaveBeenCalledWith('p1'));
-    runInAction(() => state.set([returned('p2', 'second')]));
-    await vi.waitFor(() => expect(d.remove).toHaveBeenCalledWith('p2'));
-    expect(draft.saved).toBe('first\n\nsecond');
+  it('without a session it fills the draft and leaves the runtime list for later', async () => {
+    const w = world([returned('p1', 'first')], { session: false });
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await vi.waitFor(() => expect(w.saved.text).toBe('first'));
+    await settle();
+    expect(w.deleteQueuedPrompt).not.toHaveBeenCalled();
+    expect(w.errors).toEqual([]);
+    expect(w.published.get()).toHaveLength(1);
+    dispose();
+  });
+
+  it('a message found unsent later updates the same notice instead of adding one', async () => {
+    const w = world([returned('p2', 'second')]);
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    runInAction(() => w.published.set([returned('p1', 'first')]));
+    await idle(w);
+    expect(new Set(w.toasts.map((toast) => toast.id)).size).toBe(1);
+    expect(w.saved.text).toBe('second\n\nfirst'); // the stated order limit past the 500 ms wait
     dispose();
   });
 });
