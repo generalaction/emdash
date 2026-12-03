@@ -16,6 +16,9 @@ import type { WireMessage, WireTransport } from './protocol';
  * subscriber when X is the topic's live attachment, and to nobody otherwise; an unsubscribed,
  * aborted or rejected subscriber never receives anything again.
  *
+ * Not covered: the server side and reconnects. `serve()` no longer stamping attach ids on its
+ * frames passes (frames here are stamped by the test), as do `topic-gap` and `topic-error` frames.
+ *
  * Guards:
  * - 65f0d06603 ignore topic frames from an attachment the client already left (a frame in flight
  *   for a closed attachment was applied to a newer one)

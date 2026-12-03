@@ -21,6 +21,9 @@ import type { WireMessage, WireOutbound } from './protocol';
  * 7. Resync accounting: `resume(lane)` returns true exactly when the lane dropped output since its
  *    last `resume` or `discard`, so serve() answers that snapshot with the bounded tail.
  *
+ * Not covered: `serve()` around the queue (its lane routing, gap stamping and snapshot trimming)
+ * and fairness between lanes. A quantum large enough to serve one lane to exhaustion passes.
+ *
  * Guards:
  * - 082f26b41c bound and fairly schedule output queued for a slow stream (unbounded backlog; the
  *   size bound only: fairness between lanes is not a law here)

@@ -19,7 +19,11 @@ import { applyPatchesSafely } from './patch-safety';
  *    the end is refused (documented) where Immer clamps it.
  * 3. Stores agree: the plain, immutable-MobX and reactive-MobX stores all accept or all refuse a
  *    batch, and end in the same state; a refused batch leaves the reactive store unchanged and
- *    re-runs no autorun that read it (it never touched an observable, not even to undo a write).
+ *    re-runs no autorun that read it (it never touched an observable, not even to undo a write);
+ *    and each store's serialize() equals the state it holds, own `__proto__` keys included.
+ *
+ * Not covered: aliasing through `serialize()`. The plain store returns its own data by design
+ * (callers copy), so a reactive store whose `serialize()` returned the observable itself passes.
  *
  * Guards:
  * - e5c4ce62a7 refuse prototype-polluting patches and diff keys (a remote host could pollute
@@ -332,6 +336,11 @@ function storesAgree(start: Record<string, Json>, batch: Patch[]): void {
     dispose();
     if (!outcome.ok && (after !== before || runs !== runsBefore)) {
       throw new Error(`${name}: a refused batch changed the state or re-ran an autorun`);
+    }
+    // serialize() hands out plain data with the same own keys, `__proto__` included.
+    const serialized = canonical(store.serialize());
+    if (serialized !== after) {
+      throw new Error(`${name}: serialize() gives ${serialized}, the store holds ${after}`);
     }
     return { name, ok: outcome.ok, state: after };
   });
