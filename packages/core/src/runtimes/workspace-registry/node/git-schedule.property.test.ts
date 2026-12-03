@@ -29,7 +29,7 @@ import {
 // Guards:
 // - 95a3705d55: the idle gate and writer locks were keyed by the raw path string, so two
 //   spellings of one repository/worktree got separate gates and separate writer locks.
-// - c51024cc87 (#3?? part of 4e9f50fec4): lock-retry matched the redacted, truncated
+// - c51024cc87 (in 4e9f50fec4): lock-retry matched the redacted, truncated
 //   ExecError message, so a lock line followed by more than ~2,000 characters of output
 //   (or redacted) was not retried.
 
