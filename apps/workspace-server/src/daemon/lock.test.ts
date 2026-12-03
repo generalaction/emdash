@@ -1,14 +1,10 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  acquireFileLock,
-  readProcessStartIdentity,
-  UNIDENTIFIED_LOCK_MAX_AGE_MS,
-  type FileLock,
-} from './lock';
+import { acquireFileLock, LOCK_HOST, readProcessStartIdentity, type FileLock } from './lock';
+import { parseLockRecord, UNIDENTIFIED_LOCK_MAX_AGE_MS } from './lock-protocol';
 
 // timeoutMs: 0 makes every acquisition a single attempt: a lock is either taken over at
 // once or the acquisition fails, so no test waits on the clock.
@@ -25,7 +21,7 @@ async function deadPid(): Promise<number> {
   return child.pid!;
 }
 
-function lockContent(pid: number, identity: string, host = hostname()): string {
+function lockContent(pid: number, identity: string, host = LOCK_HOST): string {
   return `${pid}\n${host}\n${identity}\nnonce\n`;
 }
 
@@ -66,6 +62,28 @@ describe('acquireFileLock', () => {
     await lock.release();
   });
 
+  it('waits for a live owner whose start identity cannot be read until the age bound', async () => {
+    const lockPath = await tempLockPath();
+    await writeFile(lockPath, lockContent(process.pid, 'recorded'));
+    const unreadable = { ...once, processStartIdentity: async () => null };
+
+    await expect(acquireFileLock(lockPath, unreadable)).rejects.toThrow(/Timed out/);
+    await backdate(lockPath, UNIDENTIFIED_LOCK_MAX_AGE_MS + 1_000);
+    const lock = await acquireFileLock(lockPath, unreadable);
+    await lock.release();
+  });
+
+  it('never shows the lock without its owner record, and leaves no files behind', async () => {
+    const lockPath = await tempLockPath();
+    await writeFile(lockPath, lockContent(await deadPid(), 'boot:1'));
+
+    const lock = await acquireFileLock(lockPath, once);
+    expect(await readdir(dirname(lockPath))).toEqual(['workspace.sock.lock']);
+    expect(parseLockRecord(await readFile(lockPath, 'utf8'))?.pid).toBe(process.pid);
+    await lock.release();
+    expect(await readdir(dirname(lockPath))).toEqual([]);
+  });
+
   it('lets exactly one of two starts take over the same abandoned lock', async () => {
     for (let round = 0; round < 50; round += 1) {
       const lockPath = await tempLockPath();
@@ -87,7 +105,7 @@ describe('acquireFileLock', () => {
   describe('a lock without an owner identity (older server, other machine, mid-write)', () => {
     it.each([
       ['an older server', `${process.pid}\n`],
-      ['another machine', lockContent(process.pid, 'boot:1', `not-${hostname()}`)],
+      ['another machine', lockContent(process.pid, 'boot:1', `not-${LOCK_HOST}`)],
       ['an empty file', ''],
     ])('from %s is kept while recent and taken over once old', async (_label, content) => {
       const lockPath = await tempLockPath();

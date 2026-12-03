@@ -1,17 +1,20 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { link, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { readlinkSync } from 'node:fs';
+import { link, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
-import { isProcessAlive } from './pid-file';
-
-/**
- * A lock whose owner can't be identified (written by an older server, by another machine
- * sharing this home directory, or caught mid-write) counts as abandoned once its file is
- * this old. A start holds the lock for its probe, spawn and health wait: a few seconds.
- */
-export const UNIDENTIFIED_LOCK_MAX_AGE_MS = 2 * 60_000;
+import {
+  formatLockRecord,
+  initialStarter,
+  isAbandoned,
+  recordedOwnerPid,
+  stepLock,
+  type FileSnapshot,
+  type LockOp,
+  type LockResult,
+} from './lock-protocol';
 
 export type FileLockOptions = {
   timeoutMs?: number;
@@ -24,6 +27,9 @@ export type FileLock = {
   release(): Promise<void>;
 };
 
+/** This machine, and on Linux this pid namespace: where a recorded pid can be checked. */
+export const LOCK_HOST = `${hostname()}${linuxPidNamespace()}`;
+
 export async function acquireFileLock(
   lockPath: string,
   options: FileLockOptions = {}
@@ -32,76 +38,111 @@ export async function acquireFileLock(
   const retryMs = options.retryMs ?? 50;
   const startIdentity = options.processStartIdentity ?? readProcessStartIdentity;
   const deadline = performance.now() + timeoutMs;
+  const id = randomUUID();
   const identity = (await startIdentity(process.pid)) ?? '';
-  // The nonce tells this lock apart from any other, even one left by the same pid.
-  const content = `${process.pid}\n${hostname()}\n${identity}\n${randomUUID()}\n`;
+  const record = formatLockRecord({ pid: process.pid, host: LOCK_HOST, identity, id });
+  const names = { lock: lockPath, temporary: `${lockPath}.${id}.tmp`, record };
 
   await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
 
-  while (true) {
-    try {
-      const handle = await open(lockPath, 'wx');
-      await handle.writeFile(content);
-      await handle.close();
-      return {
-        async release() {
-          const current = await readFile(lockPath, 'utf8').catch(() => null);
-          if (current === content) await unlink(lockPath).catch(() => {});
-        },
-      };
-    } catch (error) {
-      if (!isAlreadyExistsError(error)) throw error;
+  let starter = initialStarter;
+  let result: LockResult = null;
+  for (;;) {
+    const next = stepLock(starter, result, names);
+    starter = next.starter;
+    const { op } = next;
+    if (op.type === 'acquired') {
+      return { release: () => releaseFileLock(lockPath, record) };
     }
-    const held = await readLock(lockPath);
-    if (held && (await isAbandoned(held, startIdentity))) {
-      await removeAbandonedLock(lockPath, held.content);
-      continue;
-    }
-    if (performance.now() >= deadline) {
+    if (op.type === 'failed') {
       throw new Error(`Timed out acquiring workspace daemon lock: ${lockPath}`);
     }
-    await sleep(retryMs);
+    if (op.type === 'retry') {
+      if (performance.now() >= deadline) result = 'timeout';
+      else {
+        if (op.sleep) await sleep(retryMs);
+        result = 'continue';
+      }
+      continue;
+    }
+    result = await runLockOp(op, startIdentity);
   }
 }
 
-async function readLock(lockPath: string): Promise<{ content: string; mtimeMs: number } | null> {
-  try {
-    const [content, info] = await Promise.all([readFile(lockPath, 'utf8'), stat(lockPath)]);
-    return { content, mtimeMs: info.mtimeMs };
-  } catch {
-    return null;
-  }
+/** Removes the lock only while it still holds this owner's record. */
+async function releaseFileLock(lockPath: string, record: string): Promise<void> {
+  if ((await snapshotFile(lockPath))?.content === record) await unlink(lockPath).catch(() => {});
 }
 
-async function isAbandoned(
-  held: { content: string; mtimeMs: number },
+async function runLockOp(
+  op: LockOp,
   startIdentity: (pid: number) => Promise<string | null>
-): Promise<boolean> {
-  const [pidLine = '', host = '', recorded = ''] = held.content.split('\n');
-  if (/^\d+$/.test(pidLine) && host === hostname() && recorded) {
-    const pid = Number(pidLine);
-    if (!isProcessAlive(pid)) return true;
-    const current = await startIdentity(pid);
-    if (current !== null) return current !== recorded;
+): Promise<LockResult> {
+  switch (op.type) {
+    case 'snapshot':
+      return snapshotFile(op.path);
+    case 'judge': {
+      const pid = recordedOwnerPid(op.content, LOCK_HOST);
+      const alive = pid !== null && isOwnerAlive(pid);
+      const owner =
+        pid === null ? null : { alive, identity: alive ? await startIdentity(pid) : null };
+      const context = { host: LOCK_HOST, now: Date.now() };
+      return isAbandoned(op.content, op.mtimeMs, context, owner) ? 'abandoned' : 'held';
+    }
+    case 'create':
+    case 'link':
+    case 'rename':
+    case 'unlink':
+      try {
+        if (op.type === 'create') await writeFile(op.path, op.content ?? '', { flag: 'wx' });
+        else if (op.type === 'link') await link(op.path, op.to ?? '');
+        else if (op.type === 'rename') await rename(op.path, op.to ?? '');
+        else await unlink(op.path);
+        return 'ok';
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EEXIST') return 'exists';
+        if (code === 'ENOENT') return 'missing';
+        throw error;
+      }
+    default:
+      throw new TypeError(`Unexpected lock op ${op.type}`);
   }
-  return Date.now() - held.mtimeMs > UNIDENTIFIED_LOCK_MAX_AGE_MS;
 }
 
-/**
- * Moves the lock aside rather than unlinking it, so of two starts breaking the same
- * abandoned lock, the one that moved the other's fresh lock instead puts it back.
- */
-async function removeAbandonedLock(lockPath: string, abandoned: string): Promise<void> {
-  const aside = `${lockPath}.abandoned-${randomUUID()}`;
+/** Inode, content and mtime of one file, read through one descriptor. */
+async function snapshotFile(path: string): Promise<FileSnapshot | null> {
+  let handle;
   try {
-    await rename(lockPath, aside);
+    handle = await open(path, 'r');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    return { ino: info.ino, content: await handle.readFile('utf8'), mtimeMs: info.mtimeMs };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** EPERM means the pid exists but belongs to another user; the start identity decides. */
+function isOwnerAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function linuxPidNamespace(): string {
+  try {
+    return process.platform === 'linux' ? `:${readlinkSync('/proc/self/ns/pid')}` : '';
   } catch {
-    return;
+    return '';
   }
-  if ((await readFile(aside, 'utf8').catch(() => null)) !== abandoned) {
-    await link(aside, lockPath).catch(() => {});
-  }
-  await unlink(aside).catch(() => {});
 }
 
 /** Linux: boot id and start time in clock ticks. macOS: `ps` start time, in UTC. */
@@ -118,6 +159,7 @@ export async function readProcessStartIdentity(pid: number): Promise<string | nu
     }
     const { stdout } = await promisify(execFile)('ps', ['-o', 'lstart=', '-p', String(pid)], {
       env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' },
+      timeout: 5_000,
     });
     return stdout.trim() || null;
   } catch {
@@ -136,12 +178,6 @@ export async function withFileLock<T>(
   } finally {
     await lock.release();
   }
-}
-
-function isAlreadyExistsError(error: unknown): boolean {
-  return (
-    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EEXIST'
-  );
 }
 
 function sleep(ms: number): Promise<void> {
