@@ -287,7 +287,12 @@ export class AutomationScheduler {
           continue;
         }
 
-        const claimed = this.transitions.claimQueued(run.id, now);
+        // Resolve the settings at fire time: an edit that kept the schedule must still apply.
+        const claimed = this.transitions.claimQueued(
+          run.id,
+          now,
+          automationRunConfigSnapshotSchema.parse(deployment)
+        );
         if (!claimed) continue;
         madeProgress = true;
         this.startWorker(claimed);

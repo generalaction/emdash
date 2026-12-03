@@ -304,6 +304,120 @@ describe('AutomationScheduler', () => {
     expect(replacement?.id).not.toBe(original.id);
     expect(replacement?.scheduledAt).toBe(START + 31 * MINUTE);
   });
+  it('fires a scheduled run with the settings deployed after it was scheduled (#3598)', async () => {
+    const harness = await createHarness({});
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const edited = deployment({
+      revision: 2,
+      name: 'Nightly v2',
+      agent: {
+        type: 'tui',
+        start: {
+          providerId: 'codex',
+          model: 'gpt-5',
+          autoApprove: false,
+          initialPrompt: 'prompt v2',
+        },
+      },
+      workspace: {
+        kind: 'directory',
+        path: { host: LOCAL_HOST_REF, path: { root: { kind: 'posix' }, segments: ['other'] } },
+      },
+    });
+    harness.deploymentStore.upsertDeployment(edited, START);
+    harness.scheduler.reconcile();
+
+    await harness.clock.advanceBy(MINUTE);
+    await harness.scheduler.idle();
+
+    expect(harness.execute).toHaveBeenCalledTimes(1);
+    const run = harness.execute.mock.calls[0]![0];
+    expect(run.scheduledAt).toBe(START + MINUTE);
+    expect(run.configSnapshot).toEqual({
+      name: edited.name,
+      schedule: edited.schedule,
+      agent: edited.agent,
+      workspace: edited.workspace,
+    });
+    expect(harness.runStore.getRun(run.id)?.configSnapshot).toEqual(run.configSnapshot);
+  });
+  it('keeps the settings a run started with when an edit lands during the run', async () => {
+    let release: (() => void) | undefined;
+    const harness = await createHarness({
+      execute: (_run, signal) =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+          signal.addEventListener('abort', () => resolve());
+        }),
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    await harness.clock.advanceBy(MINUTE);
+    expect(harness.execute).toHaveBeenCalledTimes(1);
+    const started = harness.execute.mock.calls[0]![0];
+
+    const edited = deployment({ revision: 2, name: 'Edited mid-run' });
+    harness.deploymentStore.upsertDeployment(edited, START + MINUTE);
+    harness.scheduler.reconcile();
+    release?.();
+    await harness.scheduler.idle();
+
+    expect(started.configSnapshot.name).toBe('Nightly');
+    expect(harness.runStore.getRun(started.id)?.configSnapshot).toEqual(started.configSnapshot);
+  });
+  it('claims a queued manual run with the settings current when capacity frees up', async () => {
+    let release: (() => void) | undefined;
+    const harness = await createHarness({
+      deployments: [deployment(), deployment({ automationId: 'auto-2' })],
+      maxConcurrentRuns: 1,
+      execute: (run, signal) =>
+        run.automationId === 'auto-1'
+          ? new Promise<void>((resolve) => {
+              release = resolve;
+              signal.addEventListener('abort', () => resolve());
+            })
+          : Promise.resolve(),
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    harness.scheduler.runNow(deployment());
+    await vi.waitFor(() => {
+      expect(harness.execute).toHaveBeenCalledTimes(1);
+    });
+    const waiting = harness.scheduler.runNow(deployment({ automationId: 'auto-2' }));
+    expect(waiting.status).toBe('queued');
+
+    harness.deploymentStore.upsertDeployment(
+      deployment({ automationId: 'auto-2', revision: 2, name: 'Queued edit' }),
+      START
+    );
+    release?.();
+    await harness.scheduler.idle();
+
+    expect(harness.execute).toHaveBeenCalledTimes(2);
+    expect(harness.execute.mock.calls[1]![0].configSnapshot.name).toBe('Queued edit');
+  });
+  it('does not fire a scheduled run whose automation was disabled before it was due', async () => {
+    const harness = await createHarness({});
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const scheduled = harness.runStore.getScheduledRun('auto-1');
+    harness.deploymentStore.upsertDeployment(deployment({ revision: 2, enabled: false }), START);
+
+    await harness.clock.advanceBy(MINUTE);
+    await harness.scheduler.idle();
+
+    expect(harness.execute).not.toHaveBeenCalled();
+    expect(harness.runStore.getRun(scheduled!.id)).toMatchObject({
+      status: 'skipped',
+      error: { step: 'queue', code: 'automation_disabled' },
+    });
+  });
   it('cancelRun returns null only for unknown runs and is idempotent for terminal runs', async () => {
     const harness = await createHarness({});
     schedulers.push(harness.scheduler);

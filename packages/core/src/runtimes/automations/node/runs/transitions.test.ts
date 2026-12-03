@@ -80,7 +80,7 @@ describe('AutomationRunTransitions', () => {
     const inserted = runStore.insertRun(newRun());
     expect(inserted).not.toBeNull();
     const queued = transitions.markQueued('run-1');
-    const claimed = transitions.claimQueued('run-1', 2000);
+    const claimed = transitions.claimQueued('run-1', 2000, configSnapshot);
     const starting = transitions.markStartingSession('run-1', {
       workspace: worktree,
       branchName: 'emdash-abc',
@@ -108,10 +108,10 @@ describe('AutomationRunTransitions', () => {
   it('reports every successful transition and nothing on a lost race', () => {
     runStore.insertRun(newRun());
     transitions.markQueued('run-1');
-    transitions.claimQueued('run-1', 2000);
+    transitions.claimQueued('run-1', 2000, configSnapshot);
     expect(changed.map((run) => run.status)).toEqual(['queued', 'provisioning_workspace']);
     // Second claim loses the CAS: no transition, no report.
-    expect(transitions.claimQueued('run-1', 2500)).toBeNull();
+    expect(transitions.claimQueued('run-1', 2500, configSnapshot)).toBeNull();
     expect(changed).toHaveLength(2);
   });
   it('returns null when the source status does not match', () => {
@@ -123,7 +123,7 @@ describe('AutomationRunTransitions', () => {
   it('fails a run from any non-terminal status but never from a terminal one', () => {
     runStore.insertRun(newRun());
     transitions.markQueued('run-1');
-    transitions.claimQueued('run-1', 2000);
+    transitions.claimQueued('run-1', 2000, configSnapshot);
     const failed = transitions.markFailed(
       'run-1',
       { step: 'provision_workspace', code: 'worktree_create_failed' },
@@ -144,7 +144,7 @@ describe('AutomationRunTransitions', () => {
     expect(skipped?.status).toBe('skipped');
     runStore.insertRun(newRun({ id: 'run-2', scheduledAt: 1500 }));
     transitions.markQueued('run-2');
-    transitions.claimQueued('run-2', 2000);
+    transitions.claimQueued('run-2', 2000, configSnapshot);
     expect(
       transitions.markSkipped('run-2', { step: 'queue', code: 'automation_deleted' }, 2500)
     ).toBeNull();
@@ -155,17 +155,17 @@ describe('AutomationRunTransitions', () => {
     const cancelled = transitions.markCancelled('run-1', 2000);
     expect(cancelled?.status).toBe('cancelled');
     expect(cancelled?.finishedAt).toBe(2000);
-    expect(transitions.claimQueued('run-1', 2500)).toBeNull();
+    expect(transitions.claimQueued('run-1', 2500, configSnapshot)).toBeNull();
     expect(transitions.markCancelled('run-1', 3000)).toBeNull();
     runStore.insertRun(newRun({ id: 'run-2', scheduledAt: 1500 }));
     transitions.markQueued('run-2');
-    transitions.claimQueued('run-2', 2000);
+    transitions.claimQueued('run-2', 2000, configSnapshot);
     expect(transitions.markCancelled('run-2', 2500)?.status).toBe('cancelled');
   });
   it('interrupts in-flight runs with the step matching their stuck status', () => {
     runStore.insertRun(newRun());
     transitions.markQueued('run-1');
-    transitions.claimQueued('run-1', 2000);
+    transitions.claimQueued('run-1', 2000, configSnapshot);
     const stuck = runStore.getRun('run-1');
     expect(stuck?.status).toBe('provisioning_workspace');
     if (!stuck) throw new Error('run missing');

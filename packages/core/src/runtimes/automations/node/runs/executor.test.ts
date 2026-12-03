@@ -70,7 +70,7 @@ function claimedRun(
   });
   if (!inserted) throw new Error('insert failed');
   transitions.markQueued(inserted.id);
-  const claimed = transitions.claimQueued(inserted.id, 2000);
+  const claimed = transitions.claimQueued(inserted.id, 2000, configSnapshot);
   if (!claimed) throw new Error('claim failed');
   return claimed;
 }
