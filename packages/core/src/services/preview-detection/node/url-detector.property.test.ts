@@ -1,0 +1,90 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  wireTerminalUrlDetector,
+  type DetectedPreviewUrl,
+  type TerminalOutputSource,
+} from './url-detector';
+
+/*
+ * Law of preview detection from terminal output: for every loopback dev-server URL u (http or
+ * https; localhost, 127.0.0.1, 0.0.0.0 or [::1]; any port; a path whose brackets are balanced;
+ * an optional query) printed with text before it and followed by any run of sentence
+ * punctuation and unmatched closing brackets (`.`, `,`, `)`, `]`, quotes, ...), the detector
+ * reports exactly one server: u's protocol, host and port, and u's own path and query.
+ *
+ * Guards:
+ * - f9b5135bf9 (#2544) the detector built the preview URL from the raw match, so a URL followed
+ *   by punctuation in terminal output, such as `(see http://localhost:3000/foo)` or
+ *   `http://localhost:3000/.`, was reported with the punctuation in its path.
+ */
+
+const word = fc.stringMatching(/^[A-Za-z0-9_~-]{1,6}$/);
+const host = fc.constantFrom(
+  { text: 'localhost', reported: 'localhost' as const },
+  { text: '127.0.0.1', reported: '127.0.0.1' as const },
+  { text: '0.0.0.0', reported: '127.0.0.1' as const },
+  { text: '[::1]', reported: '::1' as const }
+);
+const pathPart = fc.oneof(
+  word,
+  word.map((w) => `${w}(${w})`),
+  word.map((w) => `${w}[${w}]`)
+);
+const url = fc.record({
+  scheme: fc.constantFrom('http', 'https'),
+  host,
+  port: fc.integer({ min: 10, max: 65535 }),
+  path: fc.array(pathPart, { maxLength: 4 }),
+  query: fc.option(
+    word.map((w) => `?q=${w}`),
+    { nil: '' }
+  ),
+});
+const punctuation = fc.string({
+  unit: fc.constantFrom(',', '.', '!', '?', ';', ':', "'", '"', '<', '>', '}', ')', ']'),
+  minLength: 1,
+  maxLength: 6,
+});
+const prefix = fc.constantFrom('', 'Local: ', 'ready on ', '(see ', '  ➜  Local:   ');
+const suffix = fc.constantFrom('', '\n', ' and more\n', '\r\n');
+
+function fakePty(): TerminalOutputSource & { emit(data: string): void } {
+  const handlers: Array<(data: string) => void> = [];
+  return {
+    onData: (handler) => handlers.push(handler),
+    onExit: () => {},
+    emit: (data) => handlers.forEach((handler) => handler(data)),
+  };
+}
+
+describe('terminal preview URL detection properties', () => {
+  it('reports a URL followed by punctuation with the URL’s own path', () => {
+    fc.assert(
+      fc.property(url, punctuation, prefix, suffix, (u, trailing, before, after) => {
+        const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
+        const expected = new URL(text);
+        const pty = fakePty();
+        const detected: DetectedPreviewUrl[] = [];
+        wireTerminalUrlDetector({
+          pty,
+          probeLocalPorts: false,
+          onDetected: (server) => {
+            detected.push(server);
+          },
+        });
+
+        pty.emit(`${before}${text}${trailing}${after}`);
+
+        expect(detected).toEqual([
+          {
+            protocol: `${u.scheme}:`,
+            host: u.host.reported,
+            port: u.port,
+            urlPath: `${expected.pathname}${expected.search}`,
+          },
+        ]);
+      })
+    );
+  });
+});
