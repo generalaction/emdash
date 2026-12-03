@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { systemClock } from '@emdash/shared/scheduling';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { executeCopyArtifacts } from './copy-artifacts';
+import { executeCopyArtifacts, nodeCopyWriteOps } from './copy-artifacts';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 
 const gitContext = createRegistryGitContext();
@@ -265,5 +266,34 @@ describe('executeCopyArtifacts', () => {
 
     expect(outcome.status).toBe('failed');
     await expect(fs.lstat(worktreePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('cleans up a failed entry only inside the directory it resolved', async () => {
+    await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
+    await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
+    const elsewhere = path.join(root, 'elsewhere');
+    await fs.mkdir(path.join(elsewhere, 'node_modules.emdash-clone-tmp'), { recursive: true });
+    await fs.writeFile(path.join(elsewhere, 'node_modules.emdash-clone-tmp', 'keep'), 'keep\n');
+    const real = nodeCopyWriteOps(systemClock);
+    const failing = async () => {
+      // The entry's directory is replaced by a link while the copy runs, then the copy fails.
+      const parent = path.join(worktreePath, 'packages', 'a');
+      await fs.rename(parent, path.join(worktreePath, 'moved'));
+      await fs.symlink(elsewhere, parent);
+      throw new Error('copy failed');
+    };
+
+    const outcome = await executeCopyArtifacts({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['packages/a/node_modules'],
+      ops: { ...real, cloneTree: failing, copyTree: failing },
+    });
+
+    expect(outcome.status).toBe('failed');
+    expect(
+      await fs.readFile(path.join(elsewhere, 'node_modules.emdash-clone-tmp', 'keep'), 'utf8')
+    ).toBe('keep\n');
   });
 });

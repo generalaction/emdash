@@ -216,6 +216,12 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
     }
   };
 
+  // Error-path cleanup: only while the parent is still the directory resolved above.
+  const discardStaging = async () => {
+    const parentNow = await realpath(path.dirname(destination)).catch(() => null);
+    if (parentNow === path.dirname(destination)) await ops.rm(staging).catch(() => undefined);
+  };
+
   if (await exists(destination)) return { status: 'existing' };
   try {
     await ready();
@@ -238,7 +244,7 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
       await ops.rename(staging, destination);
       return { status: 'cloned-copy' };
     } catch (error) {
-      await ops.rm(staging).catch(() => undefined);
+      await discardStaging();
       if (await exists(destination)) return { status: 'existing' };
       return { status: 'failed-terminally', message: linkCopyErrorMessage(error) };
     }
@@ -258,7 +264,7 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
       await ready();
       await ops.copyTree(source, staging, signal);
     } catch (error) {
-      await ops.rm(staging).catch(() => undefined);
+      await discardStaging();
       return { status: 'failed-terminally', message: message(error) };
     }
   }
@@ -267,7 +273,7 @@ async function cloneEntry(context: CopyContext, entry: string): Promise<CloneEnt
     await ready();
     await ops.rename(staging, destination);
   } catch (error) {
-    await ops.rm(staging).catch(() => undefined);
+    await discardStaging();
     // A concurrent replay may have landed the entry; that is success, not failure.
     return (await exists(destination))
       ? { status: 'existing' }
