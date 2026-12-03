@@ -1,5 +1,6 @@
 // Model-based property for the entity search index kept by SearchService: after any sequence
-// of entity events, the index holds exactly one current row per live entity.
+// of entity events, the index holds exactly one current row per live entity. Each event is a
+// command that updates a small model and checks the index against it right after it runs.
 //
 // Guards:
 // - 600fa83e76 (#3236, the event-upsert part) repeated creates and renames left duplicate and
@@ -73,60 +74,59 @@ const op: fc.Arbitrary<Op> = fc.oneof(
 
 const key = (kind: Kind, id: string) => `${kind}:${id}`;
 
-/** What the index should hold after the operations: one row per live entity. */
-function model(ops: Op[]): Row[] {
-  const rows = new Map<string, Row>();
-  for (const o of ops) {
-    switch (o.type) {
-      case 'project:created':
-        rows.set(key('project', o.id), {
-          kind: 'project',
-          id: o.id,
-          projectId: null,
-          taskId: null,
-          title: o.title,
-        });
-        break;
-      case 'project:renamed': {
-        const row = rows.get(key('project', o.id));
-        if (row) row.title = o.title;
-        break;
-      }
-      case 'project:deleted':
-        for (const [k, row] of rows) {
-          if ((row.kind === 'project' && row.id === o.id) || row.projectId === o.id) rows.delete(k);
-        }
-        break;
-      case 'task:created':
-      case 'task:updated':
-        rows.set(key('task', o.id), {
-          kind: 'task',
-          id: o.id,
-          projectId: o.projectId,
-          taskId: null,
-          title: o.title,
-        });
-        break;
-      case 'task:deleted':
-      case 'task:archived':
-        rows.delete(key('task', o.id));
-        break;
-      case 'conversation:created':
-      case 'conversation:renamed':
-        rows.set(key('conversation', o.id), {
-          kind: 'conversation',
-          id: o.id,
-          projectId: o.projectId,
-          taskId: o.taskId,
-          title: o.title,
-        });
-        break;
-      case 'conversation:deleted':
-        rows.delete(key('conversation', o.id));
-        break;
+/** The model: one row per live entity, keyed by kind and id. */
+type Model = Map<string, Row>;
+
+/** Applies one event to the model: what the index should hold afterwards. */
+function applyToModel(rows: Model, o: Op): void {
+  switch (o.type) {
+    case 'project:created':
+      rows.set(key('project', o.id), {
+        kind: 'project',
+        id: o.id,
+        projectId: null,
+        taskId: null,
+        title: o.title,
+      });
+      break;
+    case 'project:renamed': {
+      const row = rows.get(key('project', o.id));
+      if (row) row.title = o.title;
+      break;
     }
+    case 'project:deleted':
+      for (const [k, row] of rows) {
+        if ((row.kind === 'project' && row.id === o.id) || row.projectId === o.id) rows.delete(k);
+      }
+      break;
+    case 'task:created':
+    case 'task:updated':
+      rows.set(key('task', o.id), {
+        kind: 'task',
+        id: o.id,
+        projectId: o.projectId,
+        taskId: null,
+        title: o.title,
+      });
+      break;
+    case 'task:deleted':
+    case 'task:archived':
+      rows.delete(key('task', o.id));
+      break;
+    case 'conversation:created':
+    case 'conversation:renamed':
+      rows.set(key('conversation', o.id), {
+        kind: 'conversation',
+        id: o.id,
+        projectId: o.projectId,
+        taskId: o.taskId,
+        title: o.title,
+      });
+      break;
+    case 'conversation:deleted':
+      rows.delete(key('conversation', o.id));
+      break;
   }
-  return sortRows([...rows.values()]);
 }
 
 function sortRows(rows: Row[]): Row[] {
@@ -271,17 +271,35 @@ describe('search index (property)', () => {
     );
   }
 
+  /** One entity event: applied to the model and emitted to the service, then the rows compared. */
+  class EventCommand implements fc.Command<Model, void> {
+    constructor(readonly op: Op) {}
+    check(): boolean {
+      return true;
+    }
+    run(model: Model): void {
+      applyToModel(model, this.op);
+      apply(this.op);
+      expect(indexRows(), `index after ${this.toString()}`).toEqual(sortRows([...model.values()]));
+    }
+    toString(): string {
+      return JSON.stringify(this.op);
+    }
+  }
+
   // Real SQLite per run: about 1 ms a run, so it scales with FC_NUM_RUNS.
   const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
   it(
-    'for every sequence of entity events, the index holds exactly one current row per live entity',
+    'for every sequence of entity events, the index holds exactly one current row per live entity after each event',
     () => {
       fc.assert(
-        fc.property(fc.array(op, { maxLength: 25 }), (ops) => {
-          fixture.sqlite.exec('DELETE FROM search_index');
-          for (const o of ops) apply(o);
-          expect(indexRows()).toEqual(model(ops));
-        }),
+        fc.property(
+          fc.commands([op.map((o) => new EventCommand(o))], { maxCommands: 25 }),
+          (cmds) => {
+            fixture.sqlite.exec('DELETE FROM search_index');
+            fc.modelRun(() => ({ model: new Map<string, Row>(), real: undefined }), cmds);
+          }
+        ),
         { interruptAfterTimeLimit: Math.floor(timeout * 0.8), markInterruptAsFailure: true }
       );
     },

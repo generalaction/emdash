@@ -1,5 +1,7 @@
 // Model-based property for Resource load/reload/dispose sequencing: a reload request is never
-// lost, `loading` stays true until no fetch is due, and nothing fetches after dispose.
+// lost, `loading` stays true until no fetch is due, and nothing fetches after dispose. Each
+// command updates a small model and checks the resource against it right after it runs,
+// including every `loading` change it caused.
 //
 // Guards:
 // - 3d704f0e84 (#2246) a reload requested during an in-flight load was dropped, so stale data stayed
@@ -17,41 +19,160 @@ const flushTasks = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-type Cmd =
-  | { type: 'load' }
-  | { type: 'invalidate' }
-  | { type: 'event' }
-  | { type: 'dispose' }
-  | { type: 'settleOne' };
+/**
+ * The model: fetches started so far, whether one is in flight and a reload is queued behind it,
+ * the data and error of the last completed fetch, and whether the resource was disposed.
+ */
+type Model = {
+  fetches: number;
+  inFlight: boolean;
+  queued: boolean;
+  disposed: boolean;
+  data: number | null;
+  error: string | undefined;
+};
 
-const cmd: fc.Arbitrary<Cmd> = fc.oneof(
-  { arbitrary: fc.constant({ type: 'load' as const }), weight: 2 },
-  { arbitrary: fc.constant({ type: 'invalidate' as const }), weight: 2 },
-  { arbitrary: fc.constant({ type: 'event' as const }), weight: 2 },
-  { arbitrary: fc.constant({ type: 'dispose' as const }), weight: 1 },
-  { arbitrary: fc.constant({ type: 'settleOne' as const }), weight: 4 }
+type Real = {
+  s: fc.Scheduler;
+  resource: Resource<number>;
+  /** Fires the subscribed event, if still subscribed. */
+  emit: () => void;
+  /** Every `loading` value observed, in order; cleared by each command. */
+  loadingChanges: boolean[];
+  /** Fetches started by the resource. */
+  fetches: () => number;
+  failures: boolean[];
+};
+
+const fails = (real: Real, n: number) => real.failures[n % real.failures.length];
+
+/** Starts a fetch in the model: `loading` turns on if it was off. */
+function startFetch(model: Model, changes: boolean[]): void {
+  model.fetches += 1;
+  model.inFlight = true;
+  changes.push(true);
+}
+
+/** A reload request (invalidate, or a 'reload' event): queued behind an in-flight fetch. */
+function requestReload(model: Model, changes: boolean[]): void {
+  if (model.disposed) return;
+  if (model.inFlight) model.queued = true;
+  else startFetch(model, changes);
+}
+
+async function runAndCheck(
+  model: Model,
+  real: Real,
+  expectedChanges: boolean[],
+  act: () => void | Promise<void>
+): Promise<void> {
+  real.loadingChanges.length = 0;
+  await act();
+  await flushTasks();
+  expect(real.loadingChanges, 'loading changes').toEqual(expectedChanges);
+  expect(real.fetches(), 'fetches started').toBe(model.fetches);
+  expect(real.s.count(), 'fetches in flight').toBe(model.inFlight ? 1 : 0);
+  expect(real.resource.loading, 'loading').toBe(model.inFlight);
+  expect(real.resource.data, 'data').toBe(model.data);
+  expect(real.resource.error, 'error').toBe(model.error);
+}
+
+type Cmd = fc.AsyncCommand<Model, Real>;
+
+/** A direct load() joins an in-flight fetch by design, so it is not a reload. */
+class LoadCommand implements Cmd {
+  // A direct load() after dispose is an explicit request, not covered by the law.
+  check = (model: Readonly<Model>) => !model.disposed;
+  async run(model: Model, real: Real): Promise<void> {
+    const changes: boolean[] = [];
+    if (!model.inFlight) startFetch(model, changes);
+    await runAndCheck(model, real, changes, () => void real.resource.load());
+  }
+  toString = () => 'load';
+}
+
+class ReloadCommand implements Cmd {
+  constructor(readonly via: 'invalidate' | 'event') {}
+  check = () => true;
+  async run(model: Model, real: Real): Promise<void> {
+    const changes: boolean[] = [];
+    requestReload(model, changes);
+    await runAndCheck(model, real, changes, () =>
+      this.via === 'invalidate' ? real.resource.invalidate() : real.emit()
+    );
+  }
+  toString = () => this.via;
+}
+
+/** dispose(), optionally followed in the same tick by a reload request. */
+class DisposeCommand implements Cmd {
+  constructor(readonly then: 'invalidate' | 'event' | null) {}
+  check = () => true;
+  async run(model: Model, real: Real): Promise<void> {
+    model.disposed = true;
+    model.queued = false;
+    await runAndCheck(model, real, [], () => {
+      real.resource.dispose();
+      if (this.then === 'invalidate') real.resource.invalidate();
+      else if (this.then === 'event') real.emit();
+    });
+  }
+  toString = () => (this.then ? `dispose+${this.then}` : 'dispose');
+}
+
+/** Completes the in-flight fetch; a queued reload then starts the next one without a gap. */
+class SettleCommand implements Cmd {
+  check = () => true;
+  async run(model: Model, real: Real): Promise<void> {
+    const changes: boolean[] = [];
+    if (model.inFlight) {
+      const n = model.fetches;
+      if (fails(real, n)) model.error = `fetch ${n} failed`;
+      else {
+        model.data = n;
+        model.error = undefined;
+      }
+      model.inFlight = false;
+      if (model.queued) {
+        model.queued = false;
+        model.fetches += 1;
+        model.inFlight = true;
+      } else changes.push(false);
+    }
+    await runAndCheck(model, real, changes, async () => {
+      if (real.s.count() > 0) await real.s.waitOne();
+    });
+  }
+  toString = () => 'settle';
+}
+
+const commands = fc.commands(
+  [
+    fc.constant(new LoadCommand()),
+    fc.constantFrom('invalidate' as const, 'event' as const).map((via) => new ReloadCommand(via)),
+    fc.constantFrom('invalidate' as const, 'event' as const).map((via) => new ReloadCommand(via)),
+    fc
+      .constantFrom(null, 'invalidate' as const, 'event' as const)
+      .map((then) => new DisposeCommand(then)),
+    fc.constant(new SettleCommand()),
+    fc.constant(new SettleCommand()),
+    fc.constant(new SettleCommand()),
+  ],
+  { maxCommands: 14 }
 );
-
-// Every step of the run in order: what the caller did, and what the resource did.
-type Step =
-  | { kind: 'trigger'; cmd: Cmd['type'] | 'start' }
-  | { kind: 'fetch-start'; n: number }
-  | { kind: 'loading'; value: boolean };
 
 describe('Resource (property)', () => {
   it('for every interleaving of loads, reloads, events, dispose and fetch completions, a reload is never lost, loading stays true until no fetch is due, and nothing fetches after dispose', async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.scheduler(),
-        fc.array(cmd, { maxLength: 14 }),
+        commands,
         fc.array(fc.boolean(), { minLength: 20, maxLength: 20 }),
         async (s, cmds, failures) => {
-          const steps: Step[] = [];
           let fetches = 0;
           let emit: (() => void) | undefined;
           const resource = new Resource<number>(() => {
             const n = ++fetches;
-            steps.push({ kind: 'fetch-start', n });
             const fail = failures[n % failures.length];
             return s.schedule(Promise.resolve(), `fetch ${n}${fail ? ' fails' : ''}`).then(() => {
               if (fail) throw new Error(`fetch ${n} failed`);
@@ -69,82 +190,44 @@ describe('Resource (property)', () => {
               onEvent: 'reload',
             },
           ]);
+          const loadingChanges: boolean[] = [];
+          let first = true;
           const stopWatching = autorun(() => {
-            steps.push({ kind: 'loading', value: resource.loading });
+            const loading = resource.loading;
+            if (first) first = false;
+            else loadingChanges.push(loading);
           });
-
-          steps.push({ kind: 'trigger', cmd: 'start' });
-          resource.start();
-          let disposed = false;
-          for (const c of cmds) {
-            if (c.type === 'settleOne') {
-              if (s.count() > 0) await s.waitOne();
-              continue;
+          const real: Real = {
+            s,
+            resource,
+            emit: () => emit?.(),
+            loadingChanges,
+            fetches: () => fetches,
+            failures,
+          };
+          const model: Model = {
+            fetches: 0,
+            inFlight: false,
+            queued: false,
+            disposed: false,
+            data: null,
+            error: undefined,
+          };
+          try {
+            // start() subscribes to the event and loads once.
+            const startChanges: boolean[] = [];
+            startFetch(model, startChanges);
+            await runAndCheck(model, real, startChanges, () => resource.start());
+            await fc.asyncModelRun(() => ({ model, real }), cmds);
+            // Settle what is left: each completion is still checked against the model.
+            const settle = new SettleCommand();
+            for (let guard = 0; guard < 100 && model.inFlight; guard += 1) {
+              await settle.run(model, real);
             }
-            // A direct load() after dispose is an explicit request, not covered by the law.
-            if (disposed && c.type === 'load') continue;
-            steps.push({ kind: 'trigger', cmd: c.type });
-            if (c.type === 'load') void resource.load();
-            else if (c.type === 'invalidate') resource.invalidate();
-            else if (c.type === 'event') emit?.();
-            else {
-              resource.dispose();
-              disposed = true;
-            }
+            expect(resource.loading, 'loading once everything settled').toBe(false);
+          } finally {
+            stopWatching();
           }
-          for (let guard = 0; guard < 100 && s.count() > 0; guard += 1) await s.waitAll();
-          // Let the trailing `finally` and any queued reload run.
-          await flushTasks();
-          for (let guard = 0; guard < 100 && s.count() > 0; guard += 1) {
-            await s.waitAll();
-            await flushTasks();
-          }
-          stopWatching();
-
-          // 1. Nothing fetches after dispose.
-          const disposeAt = steps.findIndex(
-            (step) => step.kind === 'trigger' && step.cmd === 'dispose'
-          );
-          if (disposeAt !== -1) {
-            expect(
-              steps.slice(disposeAt).filter((step) => step.kind === 'fetch-start'),
-              'fetches after dispose'
-            ).toEqual([]);
-          }
-
-          // 2. Unless disposed, the last reload request (invalidate or event) is followed by a
-          //    fetch that started after it, so its data is never older than the request.
-          //    (A direct load() joins an in-flight fetch by design, so it is not a reload.)
-          let lastReload = -1;
-          steps.forEach((step, index) => {
-            if (step.kind === 'trigger' && (step.cmd === 'invalidate' || step.cmd === 'event')) {
-              lastReload = index;
-            }
-          });
-          if (disposeAt === -1 && lastReload !== -1) {
-            expect(
-              steps.slice(lastReload).some((step) => step.kind === 'fetch-start'),
-              'reload request without a later fetch'
-            ).toBe(true);
-          }
-
-          // 3. `loading` only turns on because of a caller's request: once it falls to false,
-          //    the next fetch is preceded by a trigger.
-          let sawFalseSinceTrigger = false;
-          let loadingNow = false;
-          for (const step of steps) {
-            if (step.kind === 'trigger') sawFalseSinceTrigger = false;
-            else if (step.kind === 'loading') {
-              loadingNow = step.value;
-              if (!step.value) sawFalseSinceTrigger = true;
-            } else {
-              expect(sawFalseSinceTrigger, `fetch ${step.n} started after loading went false`).toBe(
-                false
-              );
-            }
-          }
-          // 4. When everything has settled nothing is loading.
-          expect(loadingNow).toBe(false);
         }
       )
     );
