@@ -4,6 +4,7 @@ import {
   catalogSkillSchema,
   createSkillInputSchema,
   skillInstallPayloadSchema,
+  skillNameSchema,
 } from '#primitives/skills/api';
 import { agentAuthStatusSchema } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import { runtimeUnavailableErrorSchema } from '#workspace-server/shared/schemas';
@@ -122,7 +123,7 @@ export const markUrlHandledCommandSchema = providerCommandSchema.extend({ urlId:
 
 export const mcpServerListSchema = z.array(mcpServerSchema);
 export const installedSkillsSchema = z.array(catalogSkillSchema);
-export { createSkillInputSchema, mcpServerSchema, skillInstallPayloadSchema };
+export { createSkillInputSchema, mcpServerSchema, skillInstallPayloadSchema, skillNameSchema };
 
 export type AgentConfigError = z.infer<typeof agentConfigErrorSchema>;
 export type AgentConfigAuthError = z.infer<typeof agentConfigAuthErrorSchema>;

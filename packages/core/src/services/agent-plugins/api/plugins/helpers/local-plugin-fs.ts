@@ -44,7 +44,10 @@ export function createLocalPluginFs(root: string): PluginFs {
       }
     },
     async delete(path: string): Promise<void> {
-      await fs.rm(resolveSafe(path), { force: true, recursive: true });
+      const abs = resolveSafe(path);
+      // The root is where every plugin path lives; it is never itself a delete target.
+      if (abs === absRoot) throw new Error(`Plugin fs: refusing to delete the root: ${path}`);
+      await fs.rm(abs, { force: true, recursive: true });
     },
     async exists(path: string): Promise<boolean> {
       try {
@@ -59,6 +62,14 @@ export function createLocalPluginFs(root: string): PluginFs {
         return await fs.readdir(resolveSafe(path));
       } catch {
         return [];
+      }
+    },
+    async realpath(path: string): Promise<string | null> {
+      try {
+        return await fs.realpath(resolveSafe(path));
+      } catch (error: unknown) {
+        if (isFileNotFoundException(error)) return null;
+        throw error;
       }
     },
   };

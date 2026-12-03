@@ -1,3 +1,4 @@
+import { basename, dirname } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
@@ -54,14 +55,10 @@ export class AgentSkillsManager {
     payload: SkillInstallPayload
   ): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     const installId = payload.installId ?? payload.id;
-    if (!isValidSkillName(installId)) {
-      return err({ type: 'invalid-state', message: `Invalid skill name: "${installId}"` });
-    }
     try {
-      await this.deps.agentHost.fs.write(
-        `${SKILLS_ROOT}/${installId}/SKILL.md`,
-        payload.skillMdContent
-      );
+      const dir = await skillDirectory(this.deps.agentHost.fs, installId);
+      if (!dir.success) return dir;
+      await this.deps.agentHost.fs.write(`${dir.data}/SKILL.md`, payload.skillMdContent);
       if (
         payload.source === 'skillssh' &&
         payload.sourceRef &&
@@ -84,7 +81,9 @@ export class AgentSkillsManager {
 
   async removeSkill(name: string): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
-      await this.deps.agentHost.fs.delete(`${SKILLS_ROOT}/${name}`);
+      const dir = await skillDirectory(this.deps.agentHost.fs, name);
+      if (!dir.success) return dir;
+      await this.deps.agentHost.fs.delete(dir.data);
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
       if (installs[name]) {
         delete installs[name];
@@ -101,16 +100,15 @@ export class AgentSkillsManager {
     description: string;
     content?: string;
   }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
-    if (!isValidSkillName(input.name)) {
-      return err({ type: 'invalid-state', message: `Invalid skill name: "${input.name}"` });
-    }
     try {
-      const existing = await this.deps.agentHost.fs.exists(`${SKILLS_ROOT}/${input.name}/SKILL.md`);
+      const dir = await skillDirectory(this.deps.agentHost.fs, input.name);
+      if (!dir.success) return dir;
+      const existing = await this.deps.agentHost.fs.exists(`${dir.data}/SKILL.md`);
       if (existing) {
         return err({ type: 'invalid-state', message: `Skill "${input.name}" already exists` });
       }
       await this.deps.agentHost.fs.write(
-        `${SKILLS_ROOT}/${input.name}/SKILL.md`,
+        `${dir.data}/SKILL.md`,
         generateSkillMd(input.name, input.description, input.content)
       );
       return ok(await this.refresh());
@@ -126,6 +124,29 @@ export class AgentSkillsManager {
   }
 }
 
+/**
+ * The directory of the skill `name`, relative to the plugin fs root. Accepts only a name that is
+ * one plain path segment (`isValidSkillName`), and, where the fs can resolve links, only when the
+ * directory's real path is a direct child of the real skills directory. Every operation that
+ * reads, writes or deletes a skill by name goes through here first.
+ */
+async function skillDirectory(
+  fs: PluginFs,
+  name: string
+): Promise<Result<string, AgentConfigSkillsError>> {
+  const invalid = err({ type: 'invalid-state' as const, message: `Invalid skill name: "${name}"` });
+  if (!isValidSkillName(name)) return invalid;
+  const dir = `${SKILLS_ROOT}/${name}`;
+  if (!fs.realpath) return ok(dir);
+  const realDir = await fs.realpath(dir);
+  if (realDir === null) return ok(dir);
+  const realRoot = await fs.realpath(SKILLS_ROOT);
+  if (realRoot === null || dirname(realDir) !== realRoot || basename(realDir) !== name) {
+    return invalid;
+  }
+  return ok(dir);
+}
+
 function toIoError(error: unknown): AgentConfigSkillsError {
   return { type: 'io', message: error instanceof Error ? error.message : String(error) };
 }
@@ -136,7 +157,9 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const skills: CatalogSkill[] = [];
   for (const entry of entries) {
     if (entry === '.emdash') continue;
-    const content = await fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`);
+    const dir = await skillDirectory(fs, entry);
+    if (!dir.success) continue;
+    const content = await fs.read(`${dir.data}/SKILL.md`);
     if (!content) continue;
     const parsed = parseFrontmatter(content);
     const source = provenance[entry] ? 'skillssh' : 'local';
