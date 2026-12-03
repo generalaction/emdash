@@ -257,11 +257,8 @@ export function serve(
             errorCode: serialized.code,
             errorMessage: serialized.message,
           });
-          const lane = resultLanes.get(id);
-          const attempt = tryPost({ kind: 'result', id, ok: false, ...serialized }, lane);
-          if (!attempt.ok && isWireError(attempt.error, 'TOO_LARGE')) {
-            postTooLarge(id, context, attempt.error, lane);
-          }
+          // Every error is capped (serializeWireError), so its reply always fits one frame.
+          post({ kind: 'result', id, ok: false, ...serialized }, resultLanes.get(id));
         }
       )
       .finally(() => {
