@@ -117,8 +117,14 @@ export async function runImportScenario({
         mounted = false;
         unmountedAt = elapsed;
       }
+      // Stop exactly at the unmount time when it falls inside this step, so a timer due later
+      // in the step cannot fire before the unmount it should have been cancelled by.
+      const untilUnmount =
+        mounted && unmountAtMs !== undefined && unmountAtMs > elapsed
+          ? unmountAtMs - elapsed
+          : stepMs;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(stepMs);
+        await vi.advanceTimersByTimeAsync(Math.min(stepMs, untilUnmount));
       });
     }
 
@@ -133,7 +139,8 @@ export async function runImportScenario({
     for (const at of completions) {
       expect(at, 'not before both finished plus the delay').toBeGreaterThanOrEqual(due);
       expect(at, 'within a frame of the due time').toBeLessThanOrEqual(due + FRAME_SLACK_MS);
-      expect(at, 'never after unmount').toBeLessThan(unmountedAt);
+      // Timers due exactly at the unmount time run before it (the advance reaches them first).
+      expect(at, 'never after unmount').toBeLessThanOrEqual(unmountedAt);
     }
   } finally {
     if (mounted) await act(async () => root.unmount());
