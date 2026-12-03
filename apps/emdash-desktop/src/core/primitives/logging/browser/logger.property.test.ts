@@ -46,31 +46,40 @@ class Point {
   }
 }
 
-/** Values the port cannot clone or the host cannot JSON-encode, plus hostile ones. */
+/**
+ * Values the port cannot clone or the host cannot JSON-encode, plus hostile ones. Each sample builds
+ * its own objects, so nothing one sample does to a value reaches another sample or a shrink step.
+ */
 const exoticArb: fc.Arbitrary<unknown> = fc.oneof(
-  fc.constantFrom(
-    () => 1,
-    function named() {},
-    class Klass {},
-    Symbol('tag'),
-    Symbol.iterator,
-    10n,
-    -(2n ** 70n),
-    new Map([['k', () => 1]]),
-    new Set([Symbol('s')]),
-    new Date(0),
-    new Uint8Array([1, 2]),
-    new WeakMap(),
-    Promise.resolve(1)
-  ),
+  fc
+    .constantFrom<() => unknown>(
+      () => () => 1,
+      () => function named() {},
+      () => class Klass {},
+      () => Symbol('tag'),
+      () => Symbol.iterator,
+      () => 10n,
+      () => -(2n ** 70n),
+      () => new Map([['k', () => 1]]),
+      () => new Set([Symbol('s')]),
+      () => new Date(0),
+      () => new Uint8Array([1, 2]),
+      () => new WeakMap(),
+      () => Promise.resolve(1)
+    )
+    .map((make) => make()),
   fc.string().map((message) => new Error(message)),
   fc.string().map((message) => new TypeError(message, { cause: Symbol('cause') })),
   fc
     .tuple(
       fc.integer(),
-      fc.constantFrom<unknown>(10n, Symbol('p'), () => 0)
+      fc.constantFrom<() => unknown>(
+        () => 10n,
+        () => Symbol('p'),
+        () => () => 0
+      )
     )
-    .map(([x, y]) => new Point(x, y)),
+    .map(([x, y]) => new Point(x, y())),
   fc.constant(null).map(() => {
     const hostile: Record<string, unknown> = {};
     Object.defineProperty(hostile, 'boom', {
@@ -100,12 +109,30 @@ const { tree } = fc.letrec<{ tree: unknown; node: unknown }>((tie) => ({
   ),
 }));
 
+/**
+ * A fresh object that holds `value`'s data and a `self` cycle; the generated value is never written
+ * to, since fast-check reuses it while shrinking. Plain, null-prototype and class objects are
+ * copied (getters copied, not called); built-ins with internal slots (Map, Date, Error, boxed
+ * primitives, ...) cannot be, so they sit in a plain holder that carries the cycle.
+ */
+function withSelfCycle(value: object): object {
+  const proto: unknown = Object.getPrototypeOf(value);
+  const copyable = proto === Object.prototype || proto === null || proto === Point.prototype;
+  const copy = (
+    copyable
+      ? Object.create(proto as object | null, Object.getOwnPropertyDescriptors(value))
+      : { value }
+  ) as Record<string, unknown>;
+  copy.self = copy;
+  return copy;
+}
+
 /** Optionally ties the value into a cycle (through an object or an Error's cause). */
 const valueArb = fc
   .tuple(tree, fc.constantFrom('none', 'object', 'error'))
   .map(([value, cycle]) => {
     if (cycle === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
-      (value as Record<string, unknown>).self = value;
+      return withSelfCycle(value);
     }
     if (cycle === 'error') {
       const error = new Error('cyclic', { cause: value });

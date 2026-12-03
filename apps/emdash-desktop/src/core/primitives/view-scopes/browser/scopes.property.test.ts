@@ -153,55 +153,6 @@ describe('view scope laws', () => {
   it(
     'for every interleaving of navigation, focus and overlay open/reopen/focus/close/stale close, the newest open overlay is active while any is open, once none is open the active path equals that of the same navigation and focus without overlays, and palette discovery under one overlay resolves against it',
     () => {
-      type Op =
-        | { kind: 'navigate'; task: number }
-        | { kind: 'focus'; target: number }
-        | { kind: 'openOverlay'; overlay: number }
-        | { kind: 'focusOverlay'; overlay: number }
-        | { kind: 'closeOverlay'; overlay: number }
-        | { kind: 'staleClose'; pick: number }
-        | { kind: 'disposeFocused'; target: number };
-      // Weighted toward reopening an open overlay and then calling its stale disposer, the case the
-      // generation-bound disposer exists for.
-      const opArb: fc.Arbitrary<Op> = fc.oneof(
-        {
-          arbitrary: fc.nat({ max: 1 }).map((task) => ({ kind: 'navigate' as const, task })),
-          weight: 1,
-        },
-        {
-          arbitrary: fc.nat({ max: 3 }).map((target) => ({ kind: 'focus' as const, target })),
-          weight: 2,
-        },
-        {
-          arbitrary: fc
-            .nat({ max: 1 })
-            .map((overlay) => ({ kind: 'openOverlay' as const, overlay })),
-          weight: 4,
-        },
-        {
-          arbitrary: fc
-            .nat({ max: 1 })
-            .map((overlay) => ({ kind: 'focusOverlay' as const, overlay })),
-          weight: 2,
-        },
-        {
-          arbitrary: fc
-            .nat({ max: 1 })
-            .map((overlay) => ({ kind: 'closeOverlay' as const, overlay })),
-          weight: 2,
-        },
-        {
-          arbitrary: fc.nat({ max: 3 }).map((pick) => ({ kind: 'staleClose' as const, pick })),
-          weight: 3,
-        },
-        {
-          arbitrary: fc
-            .nat({ max: 3 })
-            .map((target) => ({ kind: 'disposeFocused' as const, target })),
-          weight: 1,
-        }
-      );
-
       /** window > task0 > {term0, term1}; window > task1 > {term2, term3}; overlays are parentless. */
       function createWorld(domIndex: number) {
         const dom = freshDom(
@@ -248,72 +199,154 @@ describe('view scope laws', () => {
         return { dom, scopes, hits, tasks, terminals, overlays, focusIn };
       }
 
+      type World = ReturnType<typeof createWorld>;
+      /** The real side: the world with overlays, and the same navigation and focus without them. */
+      type Real = { withOverlays: World; ambientOnly: World };
+      type Model = {
+        /** Current disposer of each open overlay. */
+        open: Map<number, () => void>;
+        /** Open overlays, most recently (re)activated last. */
+        openOrder: number[];
+        /** Disposers superseded by a reopen of the same overlay. */
+        stale: Array<() => void>;
+      };
+
+      /**
+       * Checked after every command. A stale disposer (from before a reopen) must not close the
+       * overlay's newer activation: while any overlay is open, the most recently opened one is the
+       * whole active path; once none is open, the path is the ambient one; under exactly one
+       * overlay, palette discovery below the capture resolves like the ambient world does.
+       */
+      function checkAgainstModel(model: Readonly<Model>, real: Real): void {
+        const expectedPath =
+          model.openOrder.length > 0
+            ? [`overlay${model.openOrder.at(-1)}`]
+            : pathNames(real.ambientOnly.scopes);
+        expect(pathNames(real.withOverlays.scopes)).toEqual(expectedPath);
+        if (model.open.size === 1) {
+          expect(probe(real.withOverlays.scopes, true, real.withOverlays.hits)).toBe(
+            probe(real.ambientOnly.scopes, false, real.ambientOnly.hits)
+          );
+        }
+      }
+
+      const bothWorlds = (real: Real) => [real.withOverlays, real.ambientOnly];
+
+      class NavigateCommand implements fc.Command<Model, Real> {
+        constructor(readonly task: number) {}
+        check = () => true;
+        run(model: Model, real: Real): void {
+          for (const world of bothWorlds(real)) world.scopes.activate(world.tasks[this.task]);
+          checkAgainstModel(model, real);
+        }
+        toString = () => `navigate(task${this.task})`;
+      }
+
+      class FocusCommand implements fc.Command<Model, Real> {
+        constructor(readonly target: number) {}
+        check = () => true;
+        run(model: Model, real: Real): void {
+          for (const world of bothWorlds(real)) world.focusIn(`term${this.target}`);
+          checkAgainstModel(model, real);
+        }
+        toString = () => `focus(term${this.target})`;
+      }
+
+      class DisposeFocusedCommand implements fc.Command<Model, Real> {
+        constructor(readonly target: number) {}
+        check = () => true;
+        run(model: Model, real: Real): void {
+          for (const world of bothWorlds(real)) {
+            if (!world.terminals[this.target].isDisposed) world.terminals[this.target].dispose();
+          }
+          checkAgainstModel(model, real);
+        }
+        toString = () => `dispose(term${this.target})`;
+      }
+
+      class OpenOverlayCommand implements fc.Command<Model, Real> {
+        constructor(readonly overlay: number) {}
+        check = () => true;
+        run(model: Model, real: Real): void {
+          const previous = model.open.get(this.overlay);
+          if (previous) model.stale.push(previous);
+          without(model.openOrder, this.overlay).push(this.overlay);
+          model.open.set(
+            this.overlay,
+            real.withOverlays.scopes.activateCapture(real.withOverlays.overlays[this.overlay])
+          );
+          checkAgainstModel(model, real);
+        }
+        toString = () => `open(overlay${this.overlay})`;
+      }
+
+      class FocusOverlayCommand implements fc.Command<Model, Real> {
+        constructor(readonly overlay: number) {}
+        check = () => true;
+        run(model: Model, real: Real): void {
+          // Also models a closing dialog that still receives focus during its exit.
+          real.withOverlays.focusIn(`overlay${this.overlay}`);
+          checkAgainstModel(model, real);
+        }
+        toString = () => `focusIn(overlay${this.overlay})`;
+      }
+
+      class CloseOverlayCommand implements fc.Command<Model, Real> {
+        constructor(readonly overlay: number) {}
+        check = (model: Readonly<Model>) => model.open.has(this.overlay);
+        run(model: Model, real: Real): void {
+          model.open.get(this.overlay)?.();
+          model.open.delete(this.overlay);
+          without(model.openOrder, this.overlay);
+          checkAgainstModel(model, real);
+        }
+        toString = () => `close(overlay${this.overlay})`;
+      }
+
+      class StaleCloseCommand implements fc.Command<Model, Real> {
+        constructor(readonly pick: number) {}
+        check = (model: Readonly<Model>) => model.stale.length > 0;
+        run(model: Model, real: Real): void {
+          model.stale[this.pick % model.stale.length]();
+          checkAgainstModel(model, real);
+        }
+        toString = () => `staleClose(${this.pick})`;
+      }
+
+      // Weighted toward reopening an open overlay and then calling its stale disposer, the case the
+      // generation-bound disposer exists for.
+      const commandArb: fc.Arbitrary<fc.Command<Model, Real>> = fc.oneof(
+        { arbitrary: fc.nat({ max: 1 }).map((task) => new NavigateCommand(task)), weight: 1 },
+        { arbitrary: fc.nat({ max: 3 }).map((target) => new FocusCommand(target)), weight: 2 },
+        {
+          arbitrary: fc.nat({ max: 1 }).map((overlay) => new OpenOverlayCommand(overlay)),
+          weight: 4,
+        },
+        {
+          arbitrary: fc.nat({ max: 1 }).map((overlay) => new FocusOverlayCommand(overlay)),
+          weight: 2,
+        },
+        {
+          arbitrary: fc.nat({ max: 1 }).map((overlay) => new CloseOverlayCommand(overlay)),
+          weight: 2,
+        },
+        { arbitrary: fc.nat({ max: 3 }).map((pick) => new StaleCloseCommand(pick)), weight: 3 },
+        {
+          arbitrary: fc.nat({ max: 3 }).map((target) => new DisposeFocusedCommand(target)),
+          weight: 1,
+        }
+      );
+
       fc.assert(
-        fc.property(fc.array(opArb, { maxLength: 25 }), (ops) => {
-          const withOverlays = createWorld(1);
-          const ambientOnly = createWorld(2);
-          const open = new Map<number, () => void>();
-          /** Open overlays, most recently (re)activated last. */
-          const openOrder: number[] = [];
-          const stale: Array<() => void> = [];
+        fc.property(fc.commands([commandArb], { maxCommands: 25 }), (commands) => {
+          const real: Real = { withOverlays: createWorld(1), ambientOnly: createWorld(2) };
+          const model: Model = { open: new Map(), openOrder: [], stale: [] };
           try {
-            for (const op of ops) {
-              switch (op.kind) {
-                case 'navigate':
-                  for (const world of [withOverlays, ambientOnly]) {
-                    world.scopes.activate(world.tasks[op.task]);
-                  }
-                  break;
-                case 'focus':
-                  for (const world of [withOverlays, ambientOnly])
-                    world.focusIn(`term${op.target}`);
-                  break;
-                case 'disposeFocused':
-                  for (const world of [withOverlays, ambientOnly]) {
-                    if (!world.terminals[op.target].isDisposed)
-                      world.terminals[op.target].dispose();
-                  }
-                  break;
-                case 'openOverlay': {
-                  const previous = open.get(op.overlay);
-                  if (previous) stale.push(previous);
-                  without(openOrder, op.overlay).push(op.overlay);
-                  open.set(
-                    op.overlay,
-                    withOverlays.scopes.activateCapture(withOverlays.overlays[op.overlay])
-                  );
-                  break;
-                }
-                case 'focusOverlay':
-                  // Also models a closing dialog that still receives focus during its exit.
-                  withOverlays.focusIn(`overlay${op.overlay}`);
-                  break;
-                case 'closeOverlay':
-                  open.get(op.overlay)?.();
-                  open.delete(op.overlay);
-                  without(openOrder, op.overlay);
-                  break;
-                case 'staleClose':
-                  if (stale.length > 0) stale[op.pick % stale.length]();
-                  break;
-              }
-              // A stale disposer (from before a reopen) must not close the overlay's newer
-              // activation: while any overlay is open, the most recently opened one is active.
-              if (openOrder.length > 0) {
-                expect(pathNames(withOverlays.scopes)).toEqual([`overlay${openOrder.at(-1)}`]);
-              }
-              if (open.size === 0) {
-                expect(pathNames(withOverlays.scopes)).toEqual(pathNames(ambientOnly.scopes));
-              } else if (open.size === 1) {
-                expect(probe(withOverlays.scopes, true, withOverlays.hits)).toBe(
-                  probe(ambientOnly.scopes, false, ambientOnly.hits)
-                );
-              }
-            }
-            for (const close of open.values()) close();
-            expect(pathNames(withOverlays.scopes)).toEqual(pathNames(ambientOnly.scopes));
+            fc.modelRun(() => ({ model, real }), commands);
+            for (const close of model.open.values()) close();
+            expect(pathNames(real.withOverlays.scopes)).toEqual(pathNames(real.ambientOnly.scopes));
           } finally {
-            for (const world of [withOverlays, ambientOnly]) world.scopes.dispose();
+            for (const world of bothWorlds(real)) world.scopes.dispose();
           }
         }),
         { interruptAfterTimeLimit: Math.floor(timeout * 0.8), markInterruptAsFailure: true }
