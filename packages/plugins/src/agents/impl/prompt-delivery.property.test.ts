@@ -4,11 +4,15 @@
  *   argument, and changes nothing else; a stdin-pipe prompt reaches the agent byte for byte through
  *   a real shell; a PTY-only provider's command never carries it;
  * - resuming never carries the prompt;
+ * - no launch is in one-shot print mode (`-p`, `--print`) unless `-p` is the declared prompt flag;
+ * - a stored model id the provider offered before launches as one it offers now;
  * - a provider that resumes by id resumes the captured provider session, never the conversation id.
  *
  * Guards (each fails with the defect put back):
  * - 52befe115d, d5df8f4a7a (#565, #1948) OpenCode prompt passed with `-p` instead of `--prompt`
  * - d77b77b431 (#2413) Continue launched in headless `-p` mode instead of a positional prompt
+ * - 8d7155487a (#960) Cursor's auto-approve flag was `-p` (print mode), so the TUI exited
+ * - aa4e6aa2df (#2848) Amp launched a stored legacy mode (`-m deep`) the CLI no longer accepts
  * - ee580f676f (#2594) Jules and Freebuff given the prompt as an argv positional they reject
  * - 0231e28220 (#3152) Claude resumed the conversation id after an in-session `/resume` switch
  * - da9d5ff2eb (#3234) Antigravity resumed `--conversation=<conversation id>`, unknown to agy
@@ -303,6 +307,66 @@ describe('initial prompt delivery', () => {
           expect(carriers[0] === captured || carriers[0].endsWith(`=${captured}`)).toBe(true);
           expect(command.args.some((arg) => arg.includes(fields.sessionId))).toBe(false);
         })
+      );
+    }
+  );
+
+  /** Flags that switch an agent CLI to one-shot print/headless mode, which exits after a reply. */
+  const PRINT_MODE_FLAGS = ['-p', '--print', '--headless', '--non-interactive'];
+
+  it.each(providers)('%s never launches the TUI in print mode', (id) => {
+    const plugin = pluginRegistry.get(id)!;
+    const capability = plugin.capabilities.prompt;
+    const promptFlag = capability.kind === 'argv' ? splitFlag(capability.flag ?? '') : [];
+    fc.assert(
+      fc.property(
+        fc.option(promptText, { nil: undefined }),
+        contextFields,
+        fc.boolean(),
+        (prompt, fields, isResuming) => {
+          const command = plugin.behavior.prompt!.buildCommand({
+            cli,
+            isResuming,
+            initialPrompt: prompt,
+            ...fields,
+          });
+          command.args.forEach((arg, i) => {
+            if (!PRINT_MODE_FLAGS.includes(arg)) return;
+            // Only as the declared prompt flag, right before the prompt.
+            expect(promptFlag).toEqual([arg]);
+            expect(command.args[i + 1]).toBe(prompt);
+          });
+        }
+      )
+    );
+  });
+
+  /** Model ids a provider offered before and users may still have stored. */
+  const RETIRED_MODELS: Record<string, string[]> = { amp: ['deep', 'rush', 'smart'] };
+
+  it.each(Object.keys(RETIRED_MODELS))(
+    '%s launches every model it offers or offered as a model it offers now',
+    (id) => {
+      const plugin = pluginRegistry.get(id)!;
+      const models = plugin.capabilities.models;
+      const offered = models.kind === 'selectable' ? Object.keys(models.modelOptions ?? {}) : [];
+      expect(offered.length).toBeGreaterThan(0);
+      fc.assert(
+        fc.property(
+          fc.constantFrom(...offered, ...RETIRED_MODELS[id]),
+          contextFields,
+          (model, fields) => {
+            const { args } = plugin.behavior.prompt!.buildCommand({
+              cli,
+              isResuming: false,
+              ...fields,
+              model,
+            });
+            const at = args.indexOf('-m');
+            expect(at).toBeGreaterThanOrEqual(0);
+            expect(offered).toContain(args[at + 1]);
+          }
+        )
       );
     }
   );
