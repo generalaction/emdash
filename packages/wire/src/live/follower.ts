@@ -334,8 +334,11 @@ export class LiveFollower<T> {
     // refetch when no loop is running. A loop waiting out a retry delay retries now.
     const waiting = this.wakeController;
     if (!this.running) this.needsResync = true;
-    // A local request: not held back by the too-large rate limit.
+    // A local request: not held back by the too-large rate limit, and it serves any trailing
+    // resync that was waiting for it.
     this.tooLargeAt = undefined;
+    this.tooLargeTimer?.dispose();
+    this.tooLargeTimer = undefined;
     this.kick();
     waiting?.abort();
     return promise;
@@ -576,12 +579,16 @@ export class LiveFollower<T> {
    * update, a gap, a reattach, `refresh()`) starts a new episode.
    */
   private giveUpTooLarge(error: WireError): void {
+    // Something arrived while the fetch was out (a held update, such as the one that shrank the
+    // value, or a re-arm): it cannot be applied without a base, so fetch again, rate-limited.
+    const arrived = this.needsResync || this.heldDuringResync.length > 0;
     this.tooLargeAt = this.clock.now();
     this.resyncAttempt = 0;
     this.needsResync = true;
     this.endEpisode();
     this.heldDuringResync = [];
     this.settleWaiters((waiter) => waiter.reject(error));
+    if (arrived) this.kick();
   }
 
   private settleWaiters(settle: (waiter: RefreshWaiter) => void): void {

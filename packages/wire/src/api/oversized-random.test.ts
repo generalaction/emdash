@@ -79,11 +79,19 @@ function world(seed: number, maxHeldCalls: number) {
   let activeSubscriptions = 0;
   let snapshots = 0;
   const slow: Array<() => void> = [];
+  /** Runs once, right after the server took the next model snapshot (see the shrink operation). */
+  const hooks: { afterModelSnapshot?: () => void } = {};
 
   const counted = (source: LiveSource): LiveSource => ({
     snapshot: () => {
       snapshots += 1;
-      return source.snapshot();
+      const taken = source.snapshot();
+      if (source === model && hooks.afterModelSnapshot) {
+        const hook = hooks.afterModelSnapshot;
+        hooks.afterModelSnapshot = undefined;
+        hook();
+      }
+      return taken;
     },
     subscribe: (cb, options) => {
       activeSubscriptions += 1;
@@ -180,6 +188,7 @@ function world(seed: number, maxHeldCalls: number) {
   return {
     random,
     clock,
+    hooks,
     model,
     log,
     jobs,
@@ -301,6 +310,27 @@ async function run(seed: number, maxHeldCalls: number) {
             result.success ? result.data.bytes() : result
           )
       );
+    } else if (r < 0.79 && w.up) {
+      // The value is too large and a refresh fetches it; the value shrinks right after the server
+      // took that snapshot: before its error reply goes out, or in the same tick as the reply.
+      w.model.replace({ text: QUOTES_OVER });
+      await settle(5);
+      const small = `shrunk ${op}`;
+      const sameTick = w.random() < 0.5;
+      w.hooks.afterModelSnapshot = () => {
+        if (sameTick) queueMicrotask(() => w.model.replace({ text: small }));
+        else w.model.replace({ text: small });
+      };
+      track('refresh', replica.refresh());
+      await settle(20);
+      await w.clock.advanceBy(1_000);
+      await settle(30);
+      w.hooks.afterModelSnapshot = undefined;
+      // No later change, reconnect or refresh: the shrink alone must have reached the replica.
+      expect({ value: replica.current().text, stale: replica.stale }).toEqual({
+        value: small,
+        stale: false,
+      });
     } else if (r < 0.84) w.disconnect();
     else if (r < 0.94) w.reconnect();
     else await w.clock.advanceBy(10_000);
