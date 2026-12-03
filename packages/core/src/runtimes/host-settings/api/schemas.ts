@@ -50,10 +50,21 @@ export type ParseHostSettingsResult =
   | { success: true; data: HostSettings }
   | { success: false; data: HostSettings; error: unknown };
 
+/**
+ * Written by an update that replaced a file that did not parse; its value is the path the
+ * old content was kept at. The parse warning stays on until the file is saved without it.
+ */
+export const UNPARSABLE_FILE_KEPT_AT_KEY = 'unparsableFileKeptAt';
+
 /** Lenient parse: a broken file degrades to empty defaults plus the error flag. */
 export function parseHostSettings(content: string): ParseHostSettingsResult {
   try {
-    return { success: true, data: hostSettingsSchema.parse(JSON.parse(content)) };
+    const json: unknown = JSON.parse(content);
+    const data = hostSettingsSchema.parse(json);
+    if (typeof json === 'object' && json !== null && UNPARSABLE_FILE_KEPT_AT_KEY in json) {
+      return { success: false, data, error: new Error('An unparsable file was kept aside') };
+    }
+    return { success: true, data };
   } catch (error) {
     return { success: false, data: {}, error };
   }

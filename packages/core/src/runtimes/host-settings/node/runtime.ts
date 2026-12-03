@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
@@ -15,9 +15,11 @@ import { hostSettingsContract } from '../api/contract';
 import type { HostSettingsError } from '../api/errors';
 import {
   parseHostSettings,
+  UNPARSABLE_FILE_KEPT_AT_KEY,
   type HostSettingsState,
   type UpdateHostSettingsInput,
 } from '../api/schemas';
+import { writeFileAtomically, writeFileFlushed } from './atomic-file';
 
 /** The single key in the config model — one settings file per host. */
 const HOST_KEY = 'host';
@@ -97,18 +99,9 @@ export class HostSettingsRuntime {
     input: UpdateHostSettingsInput
   ): Promise<Result<HostSettingsState, HostSettingsError>> {
     try {
-      // Merge into the raw file object — not the parsed model — so keys this
-      // version doesn't know about survive the write (forward compatibility).
-      // A present-but-broken file can't be merged; the update replaces it.
-      let raw: Record<string, unknown> = {};
-      try {
-        const parsed: unknown = JSON.parse(await readFile(this.settingsPath, 'utf8'));
-        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          raw = parsed as Record<string, unknown>;
-        }
-      } catch {
-        // Missing or unparseable: start from empty.
-      }
+      // Merge into the raw file object — not the parsed model — so keys and values
+      // this version doesn't know about survive the write (forward compatibility).
+      const { raw, keptAside } = await this.readForUpdate();
       for (const key of ['shellSetup', 'worktreeRoot', 'tmux', 'watcherExclude'] as const) {
         const value = input[key];
         if (value === undefined) continue;
@@ -116,7 +109,13 @@ export class HostSettingsRuntime {
         else raw[key] = value;
       }
       await mkdir(path.dirname(this.settingsPath), { recursive: true });
-      await writeFile(this.settingsPath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+      try {
+        await writeFileAtomically(this.settingsPath, `${JSON.stringify(raw, null, 2)}\n`);
+      } catch (error) {
+        // The unparsable file is still in place: don't leave one copy per failed save.
+        if (keptAside) await rm(keptAside, { force: true });
+        throw error;
+      }
       return ok(await this.refresh());
     } catch (error) {
       return err({
@@ -124,6 +123,39 @@ export class HostSettingsRuntime {
         message: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  /**
+   * A file that is not a JSON object can't be merged. Its bytes are kept aside next to it
+   * and the replacement names that copy, which keeps the parse warning up until the file is
+   * saved without that key.
+   */
+  private async readForUpdate(): Promise<{ raw: Record<string, unknown>; keptAside?: string }> {
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(this.settingsPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { raw: {} };
+      throw error;
+    }
+    try {
+      const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { raw: parsed as Record<string, unknown> };
+      }
+    } catch {
+      // Not JSON: keep it aside below.
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const keptAt = `${this.settingsPath}.unparsable-${stamp}`;
+    try {
+      await writeFileFlushed(keptAt, bytes, 'wx', { like: this.settingsPath });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await rm(keptAt, { force: true });
+      throw error;
+    }
+    this.logger.warn?.(`host settings file did not parse; its content was kept at ${keptAt}`);
+    return { raw: { [UNPARSABLE_FILE_KEPT_AT_KEY]: keptAt }, keptAside: keptAt };
   }
 
   private refresh(): Promise<HostSettingsState> {
