@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readlinkSync } from 'node:fs';
-import { link, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   formatLockRecord,
@@ -11,6 +11,7 @@ import {
   isAbandoned,
   recordedOwnerPid,
   stepLock,
+  UNIDENTIFIED_LOCK_MAX_AGE_MS,
   type FileSnapshot,
   type LockOp,
   type LockResult,
@@ -52,6 +53,7 @@ export async function acquireFileLock(
     starter = next.starter;
     const { op } = next;
     if (op.type === 'acquired') {
+      await removeDeadLeftovers(lockPath);
       return { release: () => releaseFileLock(lockPath, record) };
     }
     if (op.type === 'failed') {
@@ -66,6 +68,27 @@ export async function acquireFileLock(
       continue;
     }
     result = await runLockOp(op, startIdentity);
+  }
+}
+
+/**
+ * Starts killed mid-acquire leave `.tmp` and `.reclaim-*` files. The holder removes those whose
+ * recorded pid is dead (or, without a record, that are past the age bound). It skips the start
+ * identity, which on macOS costs a `ps` per file; a file whose pid was reused stays until that
+ * process exits. Gates only matter for the lock file they were taken for, which the holder has
+ * replaced, so this can't free a live takeover.
+ */
+async function removeDeadLeftovers(lockPath: string): Promise<void> {
+  const directory = dirname(lockPath);
+  for (const name of await readdir(directory).catch(() => [])) {
+    if (!name.startsWith(`${basename(lockPath)}.`) || !/\.(tmp|reclaim-\d+-\d+)$/.test(name))
+      continue;
+    const file = await snapshotFile(join(directory, name)).catch(() => null);
+    if (!file) continue;
+    const pid = recordedOwnerPid(file.content, LOCK_HOST);
+    const unidentifiedAge = Date.now() - file.mtimeMs;
+    const gone = pid === null ? unidentifiedAge > UNIDENTIFIED_LOCK_MAX_AGE_MS : !isOwnerAlive(pid);
+    if (gone) await unlink(join(directory, name)).catch(() => {});
   }
 }
 

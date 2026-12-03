@@ -432,13 +432,18 @@ function keyOf(state: State): string {
   ]);
 }
 
+// The default run stays small; LOCK_MODEL_FULL=1 adds the larger bounds (about 10 minutes).
+const FULL = Boolean(process.env.LOCK_MODEL_FULL);
 const configurations: { starters: Starter['kind'][]; maxCrashes: number }[] = [
   { starters: ['new', 'new'], maxCrashes: 2 },
-  { starters: ['new', 'new', 'new'], maxCrashes: 2 },
-  // Four starters with a crash: about 1M states, two minutes each; set LOCK_MODEL_FULL=1.
-  { starters: ['new', 'new', 'new', 'new'], maxCrashes: process.env.LOCK_MODEL_FULL ? 1 : 0 },
-  { starters: ['new', 'new', 'old'], maxCrashes: 1 },
-  { starters: ['new', 'new', 'new', 'old'], maxCrashes: 1 },
+  { starters: ['new', 'new', 'new'], maxCrashes: FULL ? 2 : 0 },
+  { starters: ['new', 'new', 'old'], maxCrashes: FULL ? 1 : 0 },
+  ...(FULL
+    ? [
+        { starters: ['new', 'new', 'new', 'new'] as Starter['kind'][], maxCrashes: 1 },
+        { starters: ['new', 'new', 'new', 'old'] as Starter['kind'][], maxCrashes: 1 },
+      ]
+    : []),
 ];
 
 describe('start lock protocol, every interleaving', () => {

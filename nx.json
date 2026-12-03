@@ -62,6 +62,12 @@
         },
         {
           "env": "FC_SEED"
+        },
+        {
+          "env": "LOCK_MODEL_FULL"
+        },
+        {
+          "env": "LOCK_STRESS_ROUNDS"
         }
       ],
       "cache": true

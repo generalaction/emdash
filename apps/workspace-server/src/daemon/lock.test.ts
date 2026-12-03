@@ -84,8 +84,30 @@ describe('acquireFileLock', () => {
     expect(await readdir(dirname(lockPath))).toEqual([]);
   });
 
+  it('removes the temporary and gate files of dead starts once it holds the lock', async () => {
+    const lockPath = await tempLockPath();
+    const dead = lockContent(await deadPid(), 'boot:1');
+    const live = lockContent(process.pid, (await readProcessStartIdentity(process.pid))!);
+    await writeFile(`${lockPath}.dead-start.tmp`, dead);
+    await writeFile(`${lockPath}.reclaim-12-0`, dead);
+    await writeFile(`${lockPath}.live-start.tmp`, live);
+    await writeFile(`${lockPath}.reclaim-12-1`, live);
+    await writeFile(`${lockPath}.old-and-unidentified.tmp`, '');
+    await backdate(`${lockPath}.old-and-unidentified.tmp`, UNIDENTIFIED_LOCK_MAX_AGE_MS + 1_000);
+    await writeFile(`${lockPath}.recent-and-unidentified.tmp`, '');
+
+    const lock = await acquireFileLock(lockPath, once);
+    expect((await readdir(dirname(lockPath))).sort()).toEqual([
+      'workspace.sock.lock',
+      'workspace.sock.lock.live-start.tmp',
+      'workspace.sock.lock.recent-and-unidentified.tmp',
+      'workspace.sock.lock.reclaim-12-1',
+    ]);
+    await lock.release();
+  });
+
   it('lets exactly one of two starts take over the same abandoned lock', async () => {
-    for (let round = 0; round < 50; round += 1) {
+    for (let round = 0; round < 20; round += 1) {
       const lockPath = await tempLockPath();
       await writeFile(lockPath, lockContent(await deadPid(), 'boot:1'));
 

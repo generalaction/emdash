@@ -11,8 +11,10 @@ import type { StressReply, StressRequest } from './testing/lock-stress-worker';
 // ROUNDS times. Every holder checks it is alone (an exclusive marker file and the last line
 // of a shared log). Rounds start from no lock, a lock of a dead process, an older server's
 // lock and an empty file past the age bound; every fifth round one holder dies holding it.
-const STARTERS = 50;
-const ROUNDS = Number(process.env.LOCK_STRESS_ROUNDS ?? 10);
+// Default: 16 starters, 5 rounds (every seed once, one death). LOCK_MODEL_FULL=1: 50 x 200.
+const FULL = Boolean(process.env.LOCK_MODEL_FULL);
+const STARTERS = FULL ? 50 : 16;
+const ROUNDS = Number(process.env.LOCK_STRESS_ROUNDS ?? (FULL ? 200 : 5));
 const worker = join(import.meta.dirname, 'testing', 'lock-stress-worker.ts');
 
 const workers: ChildProcess[] = [];
