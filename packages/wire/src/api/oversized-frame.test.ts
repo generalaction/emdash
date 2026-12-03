@@ -109,10 +109,11 @@ describe('oversized messages fail one call, never the link', () => {
     h.close();
   });
 
-  it('fails an oversized error reply with TOO_LARGE instead of leaving the caller waiting', async () => {
+  it('caps an oversized error reply instead of leaving the caller waiting', async () => {
     const h = link();
     const error = await failure(h.connection.call('fail', { size: 17 * MiB }));
-    expect(error.code).toBe('TOO_LARGE');
+    expect(error.code).toBe('HANDLER_ERROR');
+    expect(error.message.length).toBeLessThan(10 * 1024);
     await expect(h.connection.call('echo', 'ok')).resolves.toBe(2);
     expect(h.disconnects).toEqual([]);
     h.close();

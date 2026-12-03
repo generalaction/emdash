@@ -17,6 +17,7 @@ import {
   type OutboundSchedulerOptions,
 } from './outbound-scheduler';
 import {
+  capSerializedError,
   isWireError,
   serializeWireError,
   WireError,
@@ -103,6 +104,11 @@ export function serve(
 
   function post(message: WireMessage, lane?: string): void {
     tryPost(message, lane);
+  }
+
+  function postOrThrow(message: WireMessage): void {
+    const attempt = tryPost(message);
+    if (!attempt.ok) throw attempt.error;
   }
 
   /** Posts a live update; a live-log topic's updates may be dropped and resynced. */
@@ -203,7 +209,8 @@ export function serve(
               createBlobProducer({
                 channel,
                 source: value.data.source,
-                post,
+                // Throws when the frame cannot be sent, so the producer ends the transfer.
+                post: postOrThrow,
                 onClose: () => blobProducers.delete(channel),
               })
             );
@@ -234,7 +241,7 @@ export function serve(
             ? {
                 code: 'CANCELLED' as const,
                 message: 'Wire call cancelled',
-                cause: error === undefined ? undefined : toSerializedError(error),
+                cause: error === undefined ? undefined : capSerializedError(toSerializedError(error)),
               }
             : serializeWireError(error);
           onEnd?.({

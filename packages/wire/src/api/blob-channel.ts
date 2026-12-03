@@ -1,6 +1,12 @@
 import { createMailbox, MailboxClosedError } from '@emdash/shared/concurrency';
 import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
-import { WireError, type WireFileMeta, type WireTransport } from './protocol';
+import {
+  capWireErrorText,
+  isWireError,
+  WireError,
+  type WireFileMeta,
+  type WireTransport,
+} from './protocol';
 
 export const BLOB_CHUNK_SIZE = 64 * 1024;
 export const BLOB_WINDOW = 16;
@@ -118,7 +124,12 @@ export function createBlobProducer(options: {
   function safePost(message: Parameters<WireTransport['post']>[0]): void {
     try {
       options.post(message);
-    } catch {
+    } catch (error) {
+      // A frame too large to send ends this transfer; tell the consumer, which would wait for it.
+      if (isWireError(error, 'TOO_LARGE') && message.kind !== 'blob-error') {
+        const failure = { code: 'TOO_LARGE' as const, message: capWireErrorText(error.message) };
+        safePost({ kind: 'blob-error', channel: options.channel, error: failure });
+      }
       close();
     }
   }
@@ -145,10 +156,10 @@ export function createBlobProducer(options: {
         channel: options.channel,
         error:
           error instanceof WireError
-            ? { code: error.code, message: error.message }
+            ? { code: error.code, message: capWireErrorText(error.message) }
             : {
                 code: 'HANDLER_ERROR',
-                message: error instanceof Error ? error.message : String(error),
+                message: capWireErrorText(error instanceof Error ? error.message : String(error)),
               },
       });
       closeWithoutReturn();

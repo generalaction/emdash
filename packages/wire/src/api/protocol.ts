@@ -215,19 +215,36 @@ export type SerializedWireError = {
   delivery?: 'not-sent';
 };
 
+/**
+ * Error text sent on the wire is capped (in UTF-16 units; at most 6 bytes each once escaped), far
+ * below the frame limit: an error must never be the message that is too large to send.
+ */
+const MAX_WIRE_ERROR_TEXT = 8 * 1024;
+
+export function capWireErrorText(text: string): string {
+  if (text.length <= MAX_WIRE_ERROR_TEXT) return text;
+  return `${text.slice(0, MAX_WIRE_ERROR_TEXT)}… [${text.length - MAX_WIRE_ERROR_TEXT} more characters]`;
+}
+
+export function capSerializedError(error: SerializedError): SerializedError {
+  return {
+    name: capWireErrorText(error.name),
+    message: capWireErrorText(error.message),
+    ...(error.stack === undefined ? {} : { stack: capWireErrorText(error.stack) }),
+  };
+}
+
 export function serializeWireError(error: unknown): SerializedWireError {
   if (error instanceof WireError) {
     return {
       code: error.code,
-      message: error.message,
+      message: capWireErrorText(error.message),
       cause: serializeCause(error.cause),
       ...(error.delivery ? { delivery: error.delivery } : {}),
     };
   }
-  if (error instanceof Error) {
-    return { code: 'HANDLER_ERROR', message: error.message, cause: toSerializedError(error) };
-  }
-  return { code: 'HANDLER_ERROR', message: String(error), cause: toSerializedError(error) };
+  const message = capWireErrorText(error instanceof Error ? error.message : String(error));
+  return { code: 'HANDLER_ERROR', message, cause: capSerializedError(toSerializedError(error)) };
 }
 
 export function isWireError(error: unknown, code?: WireErrorCode): error is WireError {
@@ -296,8 +313,7 @@ export function isWireMessage(value: unknown): value is WireMessage {
 
 function serializeCause(cause: unknown): SerializedError | undefined {
   if (cause === undefined) return undefined;
-  if (isSerializedError(cause)) return cause;
-  return toSerializedError(cause);
+  return capSerializedError(isSerializedError(cause) ? cause : toSerializedError(cause));
 }
 
 function isSerializedError(value: unknown): value is SerializedError {
