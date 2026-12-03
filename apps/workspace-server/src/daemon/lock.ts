@@ -42,8 +42,11 @@ export async function acquireFileLock(
     kernel?.close();
     throw error;
   }
+  let released = false;
   return {
     async release() {
+      if (released) return;
+      released = true;
       // While the kernel lock is held, no other start can have replaced this lock file.
       await unlink(lockPath).catch(() => {});
       kernel?.close();
@@ -64,10 +67,12 @@ async function acquireKernelLock(
     db = await (options.openKernelLock ?? openSqlite)(`${lockPath}.db`);
     for (;;) {
       try {
-        db.exec('BEGIN EXCLUSIVE');
+        // The write proves the lock: on a read-only database file SQLite opens the file read-only
+        // and BEGIN EXCLUSIVE succeeds without locking anything; the write then fails instead.
+        db.exec('BEGIN EXCLUSIVE; PRAGMA user_version = 0');
         return db;
       } catch (error) {
-        if ((error as { code?: string }).code !== 'SQLITE_BUSY') throw error;
+        if (!(error as { code?: string }).code?.startsWith('SQLITE_BUSY')) throw error;
         if (Date.now() >= deadline) throw new LockTimeout(lockPath);
         await sleep(retryMs);
       }
@@ -93,7 +98,10 @@ async function takeLockFile(
   // Under the kernel lock the record is written first and linked in, so a start killed midway
   // never leaves an empty lock file; `<lock>.new` is only used by the kernel-lock holder.
   const staged = `${lockPath}.new`;
-  if (kernelLocked) await writeFile(staged, `${process.pid}\n${KERNEL_LOCKED}\n`);
+  if (kernelLocked) {
+    await unlink(staged).catch(() => {});
+    await writeFile(staged, `${process.pid}\n${KERNEL_LOCKED}\n`);
+  }
   for (;;) {
     try {
       if (kernelLocked) {
@@ -109,7 +117,9 @@ async function takeLockFile(
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     if (kernelLocked && (await isLeftBehind(lockPath))) {
-      await unlink(lockPath).catch(() => {});
+      await unlink(lockPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
       continue;
     }
     if (Date.now() >= deadline) throw new LockTimeout(lockPath);

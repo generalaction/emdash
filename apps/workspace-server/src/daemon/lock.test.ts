@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,6 +39,25 @@ describe('acquireFileLock', () => {
     const lockPath = await tempLockPath();
     await writeFile(lockPath, `${process.pid}\nkernel-locked\n`);
     const lock = await acquireFileLock(lockPath, once);
+    await lock.release();
+  });
+
+  it("does not remove a later start's lock file when released twice", async () => {
+    const lockPath = await tempLockPath();
+    const first = await acquireFileLock(lockPath, once);
+    await first.release();
+    const second = await acquireFileLock(lockPath, once);
+    await first.release();
+    expect(await readFile(lockPath, 'utf8')).toBe(`${process.pid}\nkernel-locked\n`);
+    await second.release();
+  });
+
+  it('replaces a read-only staging file left behind', async () => {
+    const lockPath = await tempLockPath();
+    await writeFile(`${lockPath}.new`, 'stale');
+    await chmod(`${lockPath}.new`, 0o444);
+    const lock = await acquireFileLock(lockPath, once);
+    expect(await readFile(lockPath, 'utf8')).toBe(`${process.pid}\nkernel-locked\n`);
     await lock.release();
   });
 
@@ -89,6 +108,25 @@ describe('acquireFileLock', () => {
         };
       },
     });
+
+    it.skipIf(process.getuid?.() === 0)(
+      'falls back when the lock database is read-only, where SQLite would not lock it',
+      async () => {
+        const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+          const lockPath = await tempLockPath();
+          await (await acquireFileLock(lockPath, once)).release();
+          await chmod(`${lockPath}.db`, 0o444);
+          const lock = await acquireFileLock(lockPath, once);
+          expect(await readFile(lockPath, 'utf8')).toBe(`${process.pid}\n`);
+          await expect(acquireFileLock(lockPath, once)).rejects.toThrow(/Timed out/);
+          await lock.release();
+          expect(String(write.mock.calls[0]?.[0])).toMatch(/^Start lock without kernel locking/);
+        } finally {
+          write.mockRestore();
+        }
+      }
+    );
 
     it.each(['open', 'lock'] as const)(
       'falls back to the lock file alone when %s fails, as before',

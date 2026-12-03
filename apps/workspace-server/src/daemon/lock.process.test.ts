@@ -53,8 +53,10 @@ describe('start lock with real processes', () => {
       for (let round = 0; round < (FULL ? 50 : 3); round += 1) {
         const dir = await freshDir(root, String(round));
         const child = startWorker();
-        await new Promise<void>((holding) => {
-          void run(child, { dir, mode: 'new', holdMs: 60_000, timeoutMs: 5_000 }, holding);
+        await new Promise<void>((holding, failed) => {
+          void run(child, { dir, mode: 'new', holdMs: 60_000, timeoutMs: 5_000 }, holding).then(
+            (reply) => failed(new Error(`worker ended before holding: ${JSON.stringify(reply)}`))
+          );
         });
         child.kill('SIGKILL');
         await new Promise((exited) => child.once('exit', exited));
@@ -81,7 +83,10 @@ describe('start lock with real processes', () => {
         const replies = pool.map((child) =>
           run(child, { dir, mode: 'new', holdMs: 1, timeoutMs: 20_000 })
         );
-        for (const victim of pool.filter(() => Math.random() < 0.15)) {
+        // At least one kill per round, at a random point.
+        const victims = pool.filter(() => Math.random() < 0.15);
+        if (victims.length === 0) victims.push(pool[Math.floor(Math.random() * pool.length)]!);
+        for (const victim of victims) {
           setTimeout(() => victim.kill('SIGKILL'), Math.random() * 40);
           kills += 1;
         }
