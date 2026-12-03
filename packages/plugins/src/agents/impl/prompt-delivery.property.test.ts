@@ -187,15 +187,28 @@ describe('initial prompt delivery', () => {
           case 'argv': {
             expect(command.command).toBe(cli);
             // Delivering the prompt adds exactly the declared flag and the prompt, as one
-            // argument, and changes nothing else.
-            const added = [...splitFlag(capability.flag ?? ''), prompt];
-            if (PROMPT_MODE_SUBCOMMAND.has(id)) {
-              expect(containsRun(command.args, added)).toBe(true);
-            } else {
-              expect(insertionsOf(withoutPrompt.args, command.args, added)).toBeGreaterThanOrEqual(
-                1
-              );
+            // argument, and changes nothing else. A prompt that starts with `-` may instead take
+            // the dash-safe form: after `--`, joined to its flag or to a long prompt flag, or after
+            // one space.
+            const flag = splitFlag(capability.flag ?? '');
+            const forms = [[...flag, prompt]];
+            if (prompt.startsWith('-')) {
+              const last = flag[flag.length - 1];
+              forms.push([...flag, ` ${prompt}`]);
+              if (last === undefined || last === '--')
+                forms.push([...flag.slice(0, -1), '--', prompt]);
+              else forms.push([...flag.slice(0, -1), `${last}=${prompt}`]);
+              const joined = command.args.find((arg) => /^--[a-z-]+=/.test(arg));
+              if (joined !== undefined && joined.slice(joined.indexOf('=') + 1) === prompt) {
+                forms.push([joined]);
+              }
             }
+            const delivered = forms.some((added) =>
+              PROMPT_MODE_SUBCOMMAND.has(id)
+                ? containsRun(command.args, added)
+                : insertionsOf(withoutPrompt.args, command.args, added) >= 1
+            );
+            expect(delivered).toBe(true);
             break;
           }
           case 'stdin-pipe': {

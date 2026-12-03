@@ -64,6 +64,8 @@ export const provider = registerPluginBehavior(plugin, {
     buildCommand: (ctx) =>
       buildStandardCommand(ctx, {
         initialPromptFlag: '--task',
+        // Checked against junie: it reads the word after `--task` as the prompt, whatever it starts with.
+        promptForm: 'as-is',
         sessionIdFlag: '--session-id',
       }),
   },

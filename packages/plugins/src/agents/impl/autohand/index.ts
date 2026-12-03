@@ -38,6 +38,9 @@ export const provider = registerPluginBehavior(plugin, {
       buildStandardCommand(ctx, {
         autoApproveFlag: '--unrestricted',
         initialPromptFlag: '-p',
+        // Checked against autohand: its parser keeps the `=` of `-p=…`, so a prompt that starts
+        // with `-` is joined to the long flag; the agent receives it unchanged.
+        promptForm: { joinedTo: '--prompt' },
       }),
   },
 });
