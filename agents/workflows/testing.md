@@ -94,6 +94,8 @@ runs Vitest.
   it). To replay the whole run, set `FC_SEED=<seed>` and filter to the test with `-t`.
 - Before handing off, run a new property with `FC_NUM_RUNS=2000`, and keep it under about two
   seconds at the default 100 runs.
+- A slow property's timeout: `Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100))`
+  ms, never a fixed long one, with `interruptAfterTimeLimit` at 80% of it and `markInterruptAsFailure`.
 - No wall-clock waits: drive time with `createManualClock` from `@emdash/shared/testing`, explicit
   events, or fake timers, never with `setTimeout` sleeps or polling.
 - Do not leave `vi.useFakeTimers()` active around an `fc.assert(fc.asyncProperty(...))`. When a
