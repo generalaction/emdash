@@ -410,13 +410,13 @@ export function geminiMcpAdapter(configPath = '.gemini/settings.json') {
       const entry = deepClone(s) as Record<string, unknown>;
       delete entry.name;
       if (entry.type === 'http') {
-        const url = (entry.url as string) ?? '';
-        const baseHeaders = (entry.headers as Record<string, string>) ?? {};
-        const headers: Record<string, string> = { ...baseHeaders };
+        // Keep every other field (timeout, enabled, oauth, trust, ...) so saving does not drop them.
+        const { type: _t, transport: _tr, url, headers: baseHeaders, ...rest } = entry;
+        const headers: Record<string, string> = {
+          ...((baseHeaders as Record<string, string>) ?? {}),
+        };
         ensureHeader(headers, 'Accept', INJECTED_ACCEPT);
-        const result: Record<string, unknown> = { httpUrl: url, headers };
-        if (entry.env) result.env = entry.env;
-        return result;
+        return { ...rest, httpUrl: (url as string) ?? '', headers };
       }
       delete entry.type;
       return entry;
