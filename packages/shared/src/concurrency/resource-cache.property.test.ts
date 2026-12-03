@@ -38,6 +38,7 @@ type Real = {
   leases: Held[];
   cancelPending: boolean;
 };
+/** The number of open leases. */
 type Model = { leases: number };
 
 /** Let promise chains inside the cache run to completion. */
@@ -77,10 +78,12 @@ class Acquire implements fc.AsyncCommand<Model, Real> {
 class Release implements fc.AsyncCommand<Model, Real> {
   constructor(readonly pick: number) {}
   check = (model: Readonly<Model>) => model.leases > 0;
-  async run(_model: Model, real: Real) {
+  async run(model: Model, real: Real) {
+    // The model counts open leases: a release it allows always has one to release.
     const open = real.leases.filter((held) => !held.released);
-    if (!open.length) return;
+    expect(open.length).toBe(model.leases);
     const held = open[this.pick % open.length];
+    model.leases -= 1;
     held.released = true;
     await held.lease.release();
     if (real.cancelPending && !real.leases.some((h) => h.key === held.key && !h.released)) {

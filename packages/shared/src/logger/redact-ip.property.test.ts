@@ -3,7 +3,8 @@
  * text form (full, `::`-compressed, upper case, IPv4-embedded, with a zone, bracketed with a port,
  * after a `key:` or before a `:port`), and every IPv4 address, in any surrounding text, raw and
  * serialized:
- * - no group of the address survives;
+ * - the address, and nothing around it, is replaced by `[REDACTED_IP]` (a port or `key:` prefix
+ *   outside the address is kept), so no group of it survives;
  * - clock times and ratios (`12:34:56`, `1:2`) are not masked.
  *
  * Guards (each fails with the defect put back):
@@ -17,13 +18,17 @@ import { redactAll } from './redact';
 /** A group that is not all zeros, so it is never written away by `::` compression. */
 const group = fc.stringMatching(/^[1-9a-f][0-9a-f]{3}$/);
 
-type Address = { text: string; groups: string[] };
+/** `masked` is the address text as redaction writes it. */
+type Address = { text: string; groups: string[]; masked: string; embedsV4?: boolean };
+
+const IP = '[REDACTED_IP]';
 
 const ipv6 = fc
   .tuple(
     fc.array(group, { minLength: 8, maxLength: 8 }),
     fc.nat(7),
-    fc.nat(8),
+    // At most seven zero groups: `::` alone holds no group to mask.
+    fc.nat(7),
     fc.boolean(),
     fc.boolean(),
     fc.tuple(fc.nat(255), fc.nat(255), fc.nat(255), fc.nat(255))
@@ -45,7 +50,12 @@ const ipv6 = fc
     if (tail) text = text.endsWith(':') ? `${text}${tail}` : `${text}:${tail}`;
     if (upper) text = text.toUpperCase();
     const significant = parts.filter((g) => g !== '0');
-    return { text, groups: upper ? significant.map((g) => g.toUpperCase()) : significant };
+    return {
+      text,
+      groups: upper ? significant.map((g) => g.toUpperCase()) : significant,
+      masked: IP,
+      embedsV4: tail !== '',
+    };
   });
 
 const ipv6Form = fc
@@ -55,11 +65,16 @@ const ipv6Form = fc
       case 'zone':
         return { ...address, text: `${address.text}%eth0` };
       case 'bracket-port':
-        return { ...address, text: `[${address.text}]:8443` };
+        return { ...address, text: `[${address.text}]:8443`, masked: `${IP}:8443` };
       case 'key':
-        return { ...address, text: `host:${address.text}` };
+        return { ...address, text: `host:${address.text}`, masked: `host:${IP}` };
       case 'port':
-        return { ...address, text: `${address.text}:22` };
+        // `:22` is one more hex group unless the address ends in an IPv4 part.
+        return {
+          ...address,
+          text: `${address.text}:22`,
+          masked: address.embedsV4 ? `${IP}:22` : IP,
+        };
       default:
         return address;
     }
@@ -72,7 +87,11 @@ const ipv4 = fc
     fc.nat(255),
     fc.integer({ min: 1, max: 255 })
   )
-  .map((octets): Address => ({ text: octets.join('.'), groups: [octets.join('.')] }));
+  .map((octets): Address => ({
+    text: octets.join('.'),
+    groups: octets.map(String).filter((octet) => octet.length > 1),
+    masked: IP,
+  }));
 
 const before = fc.constantFrom('', 'connect to ', 'addr=', '(', '"', 'peer ', '\n', 'from: ');
 const after = fc.constantFrom('', ' failed', ')', '"', ',', '.', '\n');
@@ -91,6 +110,7 @@ describe('IP address redaction', () => {
         fc.integer({ min: 0, max: 1 }),
         (address, lead, tail, depth) => {
           const out = redactAll(serialize(`${lead}${address.text}${tail}`, depth));
+          expect(out).toBe(serialize(`${lead}${address.masked}${tail}`, depth));
           // Placeholders are set aside first: `[REDACTED_IP]` itself spells the group `EDAC`.
           const kept = out.replace(/\[REDACTED(?:_[A-Z_]+)?\]/g, '\u0000');
           for (const g of address.groups) expect(kept).not.toContain(g);

@@ -336,7 +336,9 @@ const otherField = fc.oneof(
     'broken: {"secret":"',
     'path C:\\temp\\new'
   ),
-  fc.string({ unit: 'grapheme-ascii', maxLength: 10 })
+  // No address, path or e-mail characters, so redaction leaves the field as written (`::` is an
+  // address).
+  fc.string({ unit: 'grapheme-ascii', maxLength: 10 }).filter((text) => !/[:@./]/.test(text))
 );
 const level = fc.record({
   wrapper: fc.constantFrom<Wrapper>('object', 'array', 'string', 'fields'),
@@ -372,6 +374,83 @@ function expectRedacted(input: string, output: string, secret: string): void {
   }
 }
 
+/** Plain text that every JSON level writes unchanged, to find where a level's content sits. */
+const MARK = 'ZqMARKqZ';
+
+/**
+ * Where redaction removes more than the value, so the text after it and the inner levels are not
+ * checked (both are the same on main and kept as they are):
+ * - a header-style value (one that runs to the end of its line) ending directly at the closing
+ *   quote of a string nested inside another string: the inner closing quote is removed too;
+ * - a value followed by a line break written as a `\u000a` / `\u000d` escape: the text after the
+ *   break on that line is removed too.
+ */
+function removesMoreThanValue(s: Shape, tail: string, nesting: Level[]): boolean {
+  const endsNestedString =
+    s.lineValue === true && tail === '' && nesting[0]?.wrapper === 'string' && nesting.length >= 2;
+  const unicodeBreakAfter =
+    /^[\r\n]/.test(tail) && nesting.length > 0 && nesting[0].style !== 'short';
+  return endsNestedString || unicodeBreakAfter;
+}
+
+/** The field of `parsed` that holds the next level's text, and its other fields. */
+function unwrap(parsed: unknown, level: Level): { text: unknown; rest: unknown } {
+  switch (level.wrapper) {
+    case 'object': {
+      const { msg, ...rest } = parsed as Record<string, unknown>;
+      return { text: msg, rest };
+    }
+    case 'array': {
+      const [other, msg, ...more] = parsed as unknown[];
+      return { text: msg, rest: [other, ...more] };
+    }
+    case 'string':
+      return { text: parsed, rest: undefined };
+    case 'fields': {
+      const { msg, ...rest } = parsed as Record<string, unknown>;
+      return { text: msg, rest };
+    }
+  }
+}
+
+/**
+ * Checks that redaction kept the log line around the secret. Always: the output is not empty,
+ * everything before the shape (`lead`, with every level's opening and other fields) is byte for
+ * byte intact, and the outer level still parses as what it was (the same keys, the other fields
+ * unchanged, the message still text). Outside the two cases where redaction removes more than the
+ * value (`removesMoreThanValue`), also: everything after the shape (`tail`, with every level's
+ * closing) is intact, and every level parses, down to text that starts with `lead` and ends with
+ * `tail`.
+ */
+function expectLineKept(
+  output: string,
+  lead: string,
+  tail: string,
+  nesting: Level[],
+  removesMore: boolean
+): void {
+  expect(output).not.toBe('');
+  const [before] = serialize(`${lead}${MARK}`, nesting).split(MARK);
+  expect(output.startsWith(before), `start changed: ${JSON.stringify(output)}`).toBe(true);
+  if (nesting.length > 0) {
+    const outer = nesting[nesting.length - 1];
+    const original = unwrap(JSON.parse(serialize(MARK, nesting)), outer);
+    const kept = unwrap(JSON.parse(output), outer);
+    expect(kept.rest).toEqual(original.rest);
+    expect(typeof kept.text).toBe('string');
+  }
+  if (removesMore) return;
+  const [, after] = serialize(`${MARK}${tail}`, nesting).split(MARK);
+  expect(output.endsWith(after), `end changed: ${JSON.stringify(output)}`).toBe(true);
+  let text: unknown = output;
+  for (const level of [...nesting].reverse()) {
+    text = unwrap(JSON.parse(text as string), level).text;
+    expect(typeof text).toBe('string');
+  }
+  const inner = text as string;
+  expect(inner.startsWith(lead) && inner.endsWith(tail), JSON.stringify(inner)).toBe(true);
+}
+
 /**
  * A value on the next line is read across a break written as `\n` (not `\u000a`), and not at the
  * end of a JSON string that is the whole content of another JSON string.
@@ -403,6 +482,7 @@ describe('log redaction', () => {
             const out = redact(line);
             expect(out).not.toBe(withheldText(line));
             expectRedacted(line, out, s.secret);
+            expectLineKept(out, lead, tail, nesting, removesMoreThanValue(s, tail, nesting));
             expect(redact(out)).toBe(out);
           }
         }
@@ -459,6 +539,15 @@ describe('log redaction', () => {
             const line = serialize(`${lead}${space}${s.text}`, nesting);
             const out = redactAll(line);
             expectRedacted(line, out, s.secret);
+            // A random lead may hold text `redactAll` masks itself (an address); then only the
+            // levels around it are checked.
+            expectLineKept(
+              out,
+              redactAll(lead) === lead ? `${lead}${space}` : '',
+              '',
+              nesting,
+              removesMoreThanValue(s, '', nesting)
+            );
             expect(redactAll(out)).toBe(out);
           }
         ),
