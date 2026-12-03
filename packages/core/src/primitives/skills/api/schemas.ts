@@ -1,9 +1,14 @@
 import { z } from 'zod';
-import { isValidSkillName } from './validation';
+import { isSkillFolderName, isValidSkillName } from './validation';
 
 /** A skill name as stored on disk: one plain path segment, see `isValidSkillName`. */
 export const skillNameSchema = z.string().refine(isValidSkillName, {
   message: 'Invalid skill name',
+});
+
+/** The folder of an existing skill: one path segment naming a direct child, see `isSkillFolderName`. */
+export const skillFolderNameSchema = z.string().refine(isSkillFolderName, {
+  message: 'Invalid skill folder name',
 });
 
 export const skillFrontmatterSchema = z.object({

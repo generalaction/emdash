@@ -1,7 +1,8 @@
-import { basename, dirname } from 'node:path';
+import { basename, dirname, sep } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
+  isSkillFolderName,
   isValidSkillName,
   parseFrontmatter,
   type CatalogSkill,
@@ -56,7 +57,7 @@ export class AgentSkillsManager {
   ): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     const installId = payload.installId ?? payload.id;
     try {
-      const dir = await skillDirectory(this.deps.agentHost.fs, installId);
+      const dir = await writableSkillDirectory(this.deps.agentHost.fs, installId);
       if (!dir.success) return dir;
       await this.deps.agentHost.fs.write(`${dir.data}/SKILL.md`, payload.skillMdContent);
       if (
@@ -81,9 +82,10 @@ export class AgentSkillsManager {
 
   async removeSkill(name: string): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
-      const dir = await skillDirectory(this.deps.agentHost.fs, name);
-      if (!dir.success) return dir;
-      await this.deps.agentHost.fs.delete(dir.data);
+      // Any listed skill can be removed, whatever its folder name. The name is one path segment, so
+      // this deletes the child itself; for a symlink that is the link, never what it points to.
+      if (!isSkillFolderName(name)) return err(invalidSkillName(name));
+      await this.deps.agentHost.fs.delete(`${SKILLS_ROOT}/${name}`);
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
       if (installs[name]) {
         delete installs[name];
@@ -101,7 +103,7 @@ export class AgentSkillsManager {
     content?: string;
   }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
-      const dir = await skillDirectory(this.deps.agentHost.fs, input.name);
+      const dir = await writableSkillDirectory(this.deps.agentHost.fs, input.name);
       if (!dir.success) return dir;
       const existing = await this.deps.agentHost.fs.exists(`${dir.data}/SKILL.md`);
       if (existing) {
@@ -125,26 +127,39 @@ export class AgentSkillsManager {
 }
 
 /**
- * The directory of the skill `name`, relative to the plugin fs root. Accepts only a name that is
- * one plain path segment (`isValidSkillName`), and, where the fs can resolve links, only when the
- * directory's real path is a direct child of the real skills directory. Every operation that
- * reads, writes or deletes a skill by name goes through here first.
+ * The directory to write the new or updated skill `name` into, relative to the plugin fs root.
+ * Accepts only a valid skill name (`isValidSkillName`), and, where the fs can resolve links, only
+ * when the directory does not exist yet or its real path is a direct child of the real skills
+ * directory with the same name, so a write never follows a link out of it.
  */
-async function skillDirectory(
+async function writableSkillDirectory(
   fs: PluginFs,
   name: string
 ): Promise<Result<string, AgentConfigSkillsError>> {
-  const invalid = err({ type: 'invalid-state' as const, message: `Invalid skill name: "${name}"` });
-  if (!isValidSkillName(name)) return invalid;
+  if (!isValidSkillName(name)) return err(invalidSkillName(name));
   const dir = `${SKILLS_ROOT}/${name}`;
-  if (!fs.realpath) return ok(dir);
+  return (await isInsideSkillsRoot(fs, dir, name)) ? ok(dir) : err(invalidSkillName(name));
+}
+
+/** True when `dir` (a child of the skills directory) does not exist or really is that child. */
+async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Promise<boolean> {
+  if (!fs.realpath) return true;
   const realDir = await fs.realpath(dir);
-  if (realDir === null) return ok(dir);
+  if (realDir === null) return true;
   const realRoot = await fs.realpath(SKILLS_ROOT);
-  if (realRoot === null || dirname(realDir) !== realRoot || basename(realDir) !== name) {
-    return invalid;
-  }
-  return ok(dir);
+  return realRoot !== null && dirname(realDir) === realRoot && basename(realDir) === name;
+}
+
+/** True when `dir` really is that child and its SKILL.md, if any, is a file directly inside it. */
+async function isReadableSkillFile(fs: PluginFs, dir: string, name: string): Promise<boolean> {
+  if (!(await isInsideSkillsRoot(fs, dir, name))) return false;
+  if (!fs.realpath) return true;
+  const [realDir, realFile] = await Promise.all([fs.realpath(dir), fs.realpath(`${dir}/SKILL.md`)]);
+  return realFile === null || (realDir !== null && realFile === `${realDir}${sep}SKILL.md`);
+}
+
+function invalidSkillName(name: string): AgentConfigSkillsError {
+  return { type: 'invalid-state', message: `Invalid skill name: "${name}"` };
 }
 
 function toIoError(error: unknown): AgentConfigSkillsError {
@@ -156,11 +171,14 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const provenance = await readSkillShInstalls(fs);
   const skills: CatalogSkill[] = [];
   for (const entry of entries) {
-    if (entry === '.emdash') continue;
-    const dir = await skillDirectory(fs, entry);
-    if (!dir.success) continue;
-    const content = await fs.read(`${dir.data}/SKILL.md`);
-    if (!content) continue;
+    if (!isSkillFolderName(entry)) continue;
+    const dir = `${SKILLS_ROOT}/${entry}`;
+    // Every folder is listed, whatever its name. One that links out of the skills directory (or
+    // whose SKILL.md does) is listed by its folder name without reading what it points to.
+    const content = (await isReadableSkillFile(fs, dir, entry))
+      ? await fs.read(`${dir}/SKILL.md`)
+      : '';
+    if (content === null) continue;
     const parsed = parseFrontmatter(content);
     const source = provenance[entry] ? 'skillssh' : 'local';
     const record = provenance[entry];

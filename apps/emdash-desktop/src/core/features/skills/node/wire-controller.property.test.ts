@@ -1,9 +1,11 @@
 /**
- * Property test: the skills Wire procedures pass on only plain skill names.
+ * Property test: the skills Wire procedures pass on only names that stay one path segment.
  *
- * Law: for every string used as a skill name, `install`, `remove` and `create` either reject it
- * without reaching the host runtime, or the name is one plain path segment
- * (`isValidSkillName`) and the call is forwarded unchanged.
+ * Law: for every string used as a skill name, `install` and `create` forward it exactly when it is
+ * a valid new skill name (`isValidSkillName`), and `remove` forwards it exactly when it names a
+ * direct child folder (one segment, not empty, `.`, `..` or `.emdash`, no separator or NUL), so
+ * every folder the skills list shows, such as `Bad.Name`, can be removed. Otherwise the call is
+ * rejected without reaching the host runtime.
  */
 import { hostRef } from '@emdash/core/primitives/host/api';
 import { isValidSkillName } from '@emdash/core/primitives/skills/api';
@@ -14,9 +16,13 @@ import { createSkillsWireController } from './wire-controller';
 
 const host = hostRef('remote', 'ssh-1');
 
+const isFolderName = (name: string) =>
+  name !== '' && name !== '.' && name !== '..' && name !== '.emdash' && !/[/\\\0]/.test(name);
+
 const skillName = fc.oneof(
   fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/),
   fc.constantFrom('', '.', '..', '../x', '/etc', 'a/b', 'a\\b', 'a\u0000b', 'A', 'x'.repeat(65)),
+  fc.constantFrom('Bad.Name', 'UPPER', 'has space', '.emdash', 'C:', '...'),
   fc.string({ maxLength: 8 }),
   fc.string({ unit: 'binary', maxLength: 6 })
 );
@@ -33,7 +39,7 @@ function setup() {
 }
 
 describe('skills Wire procedures', () => {
-  it('forward only plain skill names', async () => {
+  it('forward only one-segment names: a valid new name, or any existing folder to remove', async () => {
     await fc.assert(
       fc.asyncProperty(
         skillName,
@@ -56,7 +62,7 @@ describe('skills Wire procedures', () => {
             agentConfig.installSkill.mock.calls.length +
             agentConfig.removeSkill.mock.calls.length +
             agentConfig.createSkill.mock.calls.length;
-          if (isValidSkillName(name)) {
+          if (op === 'remove' ? isFolderName(name) : isValidSkillName(name)) {
             expect(forwarded).toBe(1);
           } else {
             expect(result.success).toBe(false);

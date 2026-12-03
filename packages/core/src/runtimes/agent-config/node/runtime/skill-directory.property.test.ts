@@ -1,15 +1,19 @@
 /**
- * Property tests: skill operations by name touch only that skill's own directory.
+ * Property tests: skill operations stay inside the skills directory, and every skill folder that
+ * is there today stays listed and removable.
  *
- * Law, for every string used as a skill name and every operation that takes one (install,
- * create, remove) against a real temporary home under `os.tmpdir()` that holds other skills,
- * a skill directory that is a symlink to a directory outside the skills directory, and canary
- * files and directories beside and above the skills directory:
- * - the operation is rejected and changes nothing, unless the name is one plain path segment
- *   (`isValidSkillName`) whose real path is a direct child of the skills directory;
- * - when it is accepted, nothing outside `.agentskills/<name>/` changes.
- * And listing installed skills returns only such names, never one whose directory resolves
- * elsewhere.
+ * Safety law, for every string used as a skill name and every operation that takes one (install,
+ * create, remove) against a real temporary home under `os.tmpdir()` that holds other skills, a
+ * skill folder that is a symlink to a directory outside the skills directory, and canary files and
+ * directories beside, above and outside it:
+ * - nothing outside `.agentskills/<name>` changes (a symlink there counts as the link itself);
+ * - nothing outside the skills directory is read (every path the operation reads resolves inside);
+ * - install and create accept only a valid new name (`isValidSkillName`) that is not a link;
+ *   remove accepts any one-segment folder name (not empty, `.`, `..`, `.emdash`, no separator or
+ *   NUL); a rejected name changes nothing.
+ * Compatibility law, for every set of folders in the skills directory (any one-segment name,
+ * plain or a symlink to a folder outside): every folder `main` lists is listed, and removing any
+ * listed skill removes exactly that folder (for a symlink, only the link).
  */
 import {
   mkdir,
@@ -17,6 +21,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -26,6 +31,7 @@ import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PluginFs } from '#primitives/plugin-fs/api';
 import { isValidSkillName } from '#primitives/skills/api';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers/local-plugin-fs';
 import { createAgentConfigSkillsModel } from '../state/live-models';
@@ -36,6 +42,7 @@ import type { AgentConfigRuntimeDeps } from './types';
 const timeout = Math.max(5_000, Number(process.env.FC_NUM_RUNS ?? 100) * 60);
 
 const LINKED = 'linked';
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const validName = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/).filter(isValidSkillName);
 const skillName = fc.oneof(
   validName,
@@ -99,11 +106,50 @@ async function makeHome() {
   await writeFile(path.join(skills, 'existing', 'SKILL.md'), '---\nname: existing\n---\n');
   await writeFile(path.join(skills, '.emdash', 'skillssh-installs.json'), '{}');
   await symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED));
+  const reads: string[] = [];
   const deps = {
-    agentHost: { fs: createLocalPluginFs(home), homeDir: home },
+    agentHost: { fs: recordingFs(createLocalPluginFs(home), reads), homeDir: home },
     logger: noopLogger,
   } as unknown as AgentConfigRuntimeDeps;
-  return { root, manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()) };
+  return {
+    root,
+    home,
+    reads,
+    manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()),
+  };
+}
+
+/** The plugin fs, recording every path whose content or listing is read. */
+function recordingFs(fs: PluginFs, reads: string[]): PluginFs {
+  return {
+    ...fs,
+    read: (p) => (reads.push(p), fs.read(p)),
+    list: (p) => (reads.push(p), fs.list(p)),
+  };
+}
+
+/** The real path of `p` (relative to `home`), resolving its longest existing prefix. */
+async function resolveFrom(home: string, p: string): Promise<string> {
+  let existing = path.resolve(home, p);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return path.join(await realpath(existing), ...rest);
+    } catch {
+      rest.unshift(path.basename(existing));
+      existing = path.dirname(existing);
+    }
+  }
+}
+
+async function readsOutside(home: string, reads: string[]): Promise<string[]> {
+  const skills = await realpath(path.join(home, '.agentskills'));
+  const outside: string[] = [];
+  for (const p of reads) {
+    const real = await resolveFrom(home, p);
+    if (real !== skills && !real.startsWith(skills + path.sep)) outside.push(p);
+  }
+  return outside;
 }
 
 /** Every entry under `root` (links not followed): relative path -> content or link target. */
@@ -129,7 +175,16 @@ function outsideSkill(entries: Map<string, string>, name: string): Map<string, s
   return new Map([...entries].filter(([rel]) => rel !== own && !rel.startsWith(own + path.sep)));
 }
 
-const accepted = (name: string) => isValidSkillName(name) && name !== LINKED;
+/** One path segment naming a direct child: what any existing skill folder can be called. */
+const isFolderName = (name: string) =>
+  name !== '' && name !== '.' && name !== '..' && name !== '.emdash' && !/[/\\\0]/.test(name);
+const acceptedFor = {
+  install: (name: string) => isValidSkillName(name) && name !== LINKED,
+  installById: (name: string) => isValidSkillName(name) && name !== LINKED,
+  // Create makes a new skill only: an existing one is refused.
+  create: (name: string) => isValidSkillName(name) && name !== LINKED && name !== 'existing',
+  remove: isFolderName,
+};
 
 const operations = {
   install: (m: AgentSkillsManager, name: string) =>
@@ -143,18 +198,20 @@ const operations = {
 
 describe('skill operations by name', () => {
   it.each(Object.keys(operations) as Array<keyof typeof operations>)(
-    '%s touches only .agentskills/<name>/ of an accepted name',
+    '%s changes only .agentskills/<name> and reads nothing outside the skills directory',
     async (op) => {
       await fc.assert(
         fc.asyncProperty(skillName, async (name) => {
-          const { root, manager } = await makeHome();
+          const { root, home, reads, manager } = await makeHome();
           const before = await snapshot(root);
           const result = await operations[op](manager, name);
           const after = await snapshot(root);
-          if (!accepted(name)) {
+          expect(await readsOutside(home, reads)).toEqual([]);
+          if (!acceptedFor[op](name)) {
             expect(result.success).toBe(false);
             expect(after).toEqual(before);
           } else {
+            expect(result.success).toBe(true);
             expect(outsideSkill(after, name)).toEqual(outsideSkill(before, name));
           }
           // One home per run: remove it now so the temporary tree stays small.
@@ -175,9 +232,52 @@ describe('skill operations by name', () => {
     expect(await snapshot(root)).toEqual(before);
   });
 
-  it('lists only skills whose directory is inside the skills directory', async () => {
-    const { manager } = await makeHome();
-    const listed = await manager.refresh();
-    expect(listed.map((skill) => skill.installId)).toEqual(['existing']);
-  });
+  it(
+    'lists every skill folder main lists, and removes each one alone',
+    async () => {
+      // Folder names a user can create by hand: any one segment, such as `Bad.Name` or `has space`.
+      const folderName = fc
+        .string({ minLength: 1, maxLength: 10 })
+        .filter(
+          (n) => isFolderName(n) && n !== 'existing' && n !== LINKED && Buffer.byteLength(n) < 200
+        );
+      await fc.assert(
+        fc.asyncProperty(
+          fc.uniqueArray(fc.record({ name: folderName, link: fc.boolean() }), {
+            maxLength: 4,
+            selector: (f) => f.name.toLowerCase(),
+          }),
+          async (folders) => {
+            const { root, manager } = await makeHome();
+            const skills = path.join(root, 'home', '.agentskills');
+            for (const [i, { name, link }] of folders.entries()) {
+              const target = link ? path.join(root, 'outside', `t${i}`) : path.join(skills, name);
+              await mkdir(target, { recursive: true });
+              await writeFile(path.join(target, 'SKILL.md'), `---\nname: s${i}\n---\n`);
+              if (link) await symlink(target, path.join(skills, name));
+            }
+            // What main lists: every folder but `.emdash` with a readable SKILL.md, links included.
+            const mainLists = ['existing', LINKED, ...folders.map((f) => f.name)].sort(byCodeUnit);
+            const listed = (await manager.refresh())
+              .map((skill) => skill.installId ?? '')
+              .sort(byCodeUnit);
+            expect(listed).toEqual(mainLists);
+
+            for (const name of mainLists) {
+              const before = await snapshot(root);
+              const result = await manager.removeSkill(name);
+              expect(result.success, name).toBe(true);
+              const after = await snapshot(root);
+              const own = path.join('home', '.agentskills', name);
+              expect(after.has(own), name).toBe(false);
+              expect(outsideSkill(after, name)).toEqual(outsideSkill(before, name));
+            }
+            await rm(root, { recursive: true, force: true });
+          }
+        )
+      );
+    },
+    // Up to six removals per run, each between two snapshots of the tree.
+    timeout * 3
+  );
 });

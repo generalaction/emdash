@@ -1,5 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { isValidSkillName } from '@emdash/core/primitives/skills/api';
+import { isSkillFolderName, isValidSkillName } from '@emdash/core/primitives/skills/api';
 import { err, type Result } from '@emdash/shared';
 import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
@@ -27,7 +27,7 @@ export function createSkillsWireController(options: CreateSkillsWireControllerOp
       );
     },
     remove: async (input, meta) => {
-      if (!isValidSkillName(input.name)) return invalidSkillName(input.name);
+      if (!isSkillFolderName(input.name)) return invalidSkillName(input.name);
       return await withAgentConfigResult(options.runtimes, input.host, (client) =>
         client.removeSkill(withoutHost(input), callOptions(meta))
       );
@@ -76,7 +76,10 @@ function withoutHost<T extends { host: HostRef }>(input: T): Omit<T, 'host'> {
   return rest;
 }
 
-/** Skill names reach the host only as one plain path segment (`isValidSkillName`). */
+/**
+ * Skill names reach the host only as one path segment: a valid new name for install and create,
+ * any existing folder name for remove.
+ */
 function invalidSkillName(name: string) {
   return err({ type: 'invalid-state' as const, message: `Invalid skill name: "${name}"` });
 }
