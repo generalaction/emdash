@@ -5,6 +5,7 @@ import { LiveLogSource } from '@emdash/wire/live';
 import { type LiveSource } from '@emdash/wire/rpc';
 import { peek } from '@emdash/wire/state';
 import { currentAgentEnvPlatform, mergeAgentEnvLayers } from '#primitives/agent-env/api';
+import { passesThroughCmd } from '#primitives/exec/api';
 import { applyGitCredentialsToEnv } from '#primitives/git-credentials/api';
 import type {
   PersistedTuiAgentStartInput,
@@ -66,7 +67,7 @@ import {
 import type { EvictOptions } from '#services/session-lifecycle/api';
 import { createSessionLifecycle } from '#services/session-lifecycle/node';
 import { TuiAgentStates } from './agent-state';
-import { spillLargePrompt, type PromptSpillResult } from './prompt-spill';
+import { spillLargePrompt, spillPromptForCmd, type PromptSpillResult } from './prompt-spill';
 import type { TuiAgentsRuntimeDeps, TuiSessionConfig } from './types';
 
 const RESUME_FALLBACK_WINDOW_MS = 3_000;
@@ -358,6 +359,7 @@ export class TuiAgentsRuntime {
       const generation = this.claimGeneration(input.conversationId);
       this.lifecycle.recordInput(input.conversationId);
       const preparedInput = await this.preparePromptInput(input, generation);
+      if (!preparedInput) return this.promptNotDeliverable(input.conversationId);
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
       }
@@ -414,6 +416,7 @@ export class TuiAgentsRuntime {
       const intent = input.sessionId ? 'resume' : 'fresh';
       const preparedInput =
         intent === 'fresh' ? await this.preparePromptInput(input, generation) : input;
+      if (!preparedInput) return this.promptNotDeliverable(input.conversationId);
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
       }
@@ -656,15 +659,10 @@ export class TuiAgentsRuntime {
       startedAt: number;
     }
   ): Promise<Result<void, TuiStartError>> {
-    const commandResult = await this.deps.agentHost.buildPromptCommand(config.input.providerId, {
-      extraArgs: config.input.extraArgs,
-      autoApprove: config.input.autoApprove ?? false,
-      initialPrompt: isResuming ? undefined : config.input.initialPrompt,
-      sessionId: config.input.conversationId,
-      providerSessionId: config.input.sessionId ?? undefined,
-      isResuming,
-      model: config.input.model ?? '',
-    });
+    const commandResult = await this.deps.agentHost.buildPromptCommand(
+      config.input.providerId,
+      promptCommandContext(config.input, isResuming)
+    );
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       return this.cancelledSpawn(config.input.conversationId);
     }
@@ -876,13 +874,15 @@ export class TuiAgentsRuntime {
   private async preparePromptInput(
     input: TuiAgentStartInput,
     generation: number
-  ): Promise<TuiAgentStartInput> {
+  ): Promise<TuiAgentStartInput | null> {
     if (!input.initialPrompt) return input;
     await this.cleanupPromptSpill(input.conversationId);
+    // cmd.exe changes some characters on a command line it reads: only a plain prompt goes there.
+    const throughCmd = await this.promptPassesThroughCmd(input);
     const spill = await (
       this.deps.spillPrompt ??
       ((prompt) =>
-        spillLargePrompt(prompt, {
+        (throughCmd ? spillPromptForCmd : spillLargePrompt)(prompt, {
           onError: (error, promptLength) =>
             this.deps.logger.warn('Failed to spill large TUI prompt; passing it inline', {
               conversationId: input.conversationId,
@@ -891,6 +891,7 @@ export class TuiAgentsRuntime {
             }),
         }))
     )(input.initialPrompt);
+    if (spill.refused) return null;
     if (spill.spilled) {
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         // Evicted while spilling: the eviction could not see this file, so remove it here.
@@ -900,6 +901,28 @@ export class TuiAgentsRuntime {
       this.promptSpills.set(input.conversationId, spill);
     }
     return spill.prompt === input.initialPrompt ? input : { ...input, initialPrompt: spill.prompt };
+  }
+
+  /** Whether the launch plan for this agent puts its command line through cmd.exe. */
+  private async promptPassesThroughCmd(input: TuiAgentStartInput): Promise<boolean> {
+    if ((this.deps.platform ?? process.platform) !== 'win32') return false;
+    const probe = await this.deps.agentHost.buildPromptCommand(
+      input.providerId,
+      promptCommandContext(input, false)
+    );
+    if (!probe.success) return false;
+    const env = { ...(await this.deps.env()), ...probe.data.env } as Record<string, string>;
+    return passesThroughCmd((await this.spawnSpec(probe.data, input, env)).invocation);
+  }
+
+  private promptNotDeliverable(conversationId: string) {
+    return err({
+      type: 'spawn-failed' as const,
+      conversationId,
+      message:
+        'The first prompt could not be delivered exactly: it needs a file in a temp folder ' +
+        'whose path has only letters, digits and simple punctuation, and none was available.',
+    });
   }
 
   private async cleanupPromptSpill(conversationId: string): Promise<void> {
@@ -1446,4 +1469,16 @@ function maxNullable(a: number | null, b: number | null | undefined): number | n
   if (a === null) return b ?? null;
   if (b === null || b === undefined) return a;
   return Math.max(a, b);
+}
+
+function promptCommandContext(input: TuiAgentStartInput, isResuming: boolean) {
+  return {
+    extraArgs: input.extraArgs,
+    autoApprove: input.autoApprove ?? false,
+    initialPrompt: isResuming ? undefined : input.initialPrompt,
+    sessionId: input.conversationId,
+    providerSessionId: input.sessionId ?? undefined,
+    isResuming,
+    model: input.model ?? '',
+  };
 }

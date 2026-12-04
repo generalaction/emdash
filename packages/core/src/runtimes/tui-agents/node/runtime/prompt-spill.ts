@@ -13,6 +13,8 @@ export type PromptSpillResult = {
   prompt: string;
   spilled: boolean;
   cleanup: () => Promise<void>;
+  /** No file could be written where its pointer stays plain: the prompt must not be sent. */
+  refused?: true;
 };
 
 export type PromptSpillDeps = {
@@ -21,6 +23,7 @@ export type PromptSpillDeps = {
   writeContextFile?: (filePath: string, contents: string) => Promise<void>;
   removeTempDir?: (directory: string) => Promise<void>;
   onError?: (error: unknown, promptLength: number) => void;
+  pointerMessage?: (filePath: string) => string;
 };
 
 export type StalePromptCleanupDeps = {
@@ -69,7 +72,7 @@ export async function spillLargePrompt(
     await writeContextFile(filePath, prompt);
     const createdDirectory = directory;
     return {
-      prompt: buildPromptPointerMessage(filePath),
+      prompt: (deps.pointerMessage ?? buildPromptPointerMessage)(filePath),
       spilled: true,
       cleanup: () => removeTempDir(createdDirectory),
     };
@@ -111,4 +114,47 @@ export async function cleanupStalePromptSpills(deps: StalePromptCleanupDeps = {}
   } catch (error) {
     deps.onError?.(error);
   }
+}
+
+/**
+ * Characters that cmd.exe hands on unchanged inside a quoted argument and that the program's
+ * argument parser reads back unchanged: ASCII letters and digits, space, and punctuation that is
+ * not special to either (`.,:;?'` and backtick, `$*+=@#~-_/[]{}`).
+ */
+const CMD_PLAIN = /^[A-Za-z0-9 .,:;?'`$*+=@#~_/[\]{}-]*$/;
+
+export function isCmdPlain(text: string): boolean {
+  return CMD_PLAIN.test(text);
+}
+
+/**
+ * For a command line that cmd.exe reads: a plain prompt within the inline limit stays on the line;
+ * any other prompt goes to a file under the first temp root whose path is plain, and the line gets
+ * a plain pointer to it (with `/` separators). With no such root the result is `refused`.
+ */
+export async function spillPromptForCmd(
+  prompt: string,
+  deps: PromptSpillDeps & {
+    tempRoots?: string[];
+    makeTempDir?: (root: string) => Promise<string>;
+  } = {}
+): Promise<PromptSpillResult> {
+  if (isCmdPlain(prompt) && prompt.length <= (deps.maxChars ?? MAX_INLINE_PROMPT_CHARS)) {
+    return { prompt, spilled: false, cleanup: noopCleanup };
+  }
+  const systemTemp = process.env.SystemRoot && join(process.env.SystemRoot, 'Temp');
+  for (const root of deps.tempRoots ?? [tmpdir(), ...(systemTemp ? [systemTemp] : [])]) {
+    const slashed = (path: string) => path.replaceAll('\\', '/');
+    if (!isCmdPlain(slashed(join(root, `${TEMP_DIR_PREFIX}XXXXXX`, CONTEXT_FILE_NAME)))) continue;
+    const spill = await spillLargePrompt(prompt, {
+      ...deps,
+      maxChars: -1,
+      createTempDir: () => (deps.makeTempDir ?? ((at) => mkdtemp(join(at, TEMP_DIR_PREFIX))))(root),
+      pointerMessage: (filePath) =>
+        `The task description has been written to a file. Read the file at ${slashed(filePath)} ` +
+        `and complete the task described in it.`,
+    });
+    if (spill.spilled) return spill;
+  }
+  return { prompt, spilled: false, cleanup: noopCleanup, refused: true };
 }
