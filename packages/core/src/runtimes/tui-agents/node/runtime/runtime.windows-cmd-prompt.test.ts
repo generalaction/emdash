@@ -55,7 +55,8 @@ function createRuntime(
     intents: createMemorySessionIntentStore(),
     spawner,
     platform,
-    ...(fileExists ? { fileExists } : {}),
+    // No file on the machine running the tests decides how the agent is found.
+    fileExists: fileExists ?? (() => false),
     ...(spillPrompt ? { spillPrompt } : {}),
     logger: noopLogger,
   });
@@ -115,10 +116,13 @@ describe('TuiAgentsRuntime on Windows with a shell setup', () => {
 
   it('refuses to start, sending nothing, when no plain folder can hold the prompt file', async () => {
     const base = await mkdtemp(join(tmpdir(), 'cmd-spill-roots-'));
-    const saved = { TMPDIR: process.env.TMPDIR, SystemRoot: process.env.SystemRoot };
+    // tmpdir() reads TMPDIR on POSIX systems and TEMP or TMP on Windows: set all three.
+    const saved = Object.fromEntries(
+      ['TMPDIR', 'TEMP', 'TMP', 'SystemRoot'].map((key) => [key, process.env[key]])
+    );
     try {
       await mkdir(join(base, 'Jörg'));
-      process.env.TMPDIR = join(base, 'Jörg');
+      for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = join(base, 'Jörg');
       delete process.env.SystemRoot;
       const { runtime, spawner } = createRuntime('win32', CMD_ENV);
       const result = await runtime.startSession(input('say "hi"', 'set READY=1'));

@@ -1,6 +1,6 @@
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 /** Keep provider argv comfortably below the lowest practical OS command-line limit. */
 export const MAX_INLINE_PROMPT_CHARS = 16_384;
@@ -13,6 +13,11 @@ export const MAX_CMD_PROMPT_CHARS = 4_096;
 const TEMP_DIR_PREFIX = 'emdash-tui-prompt-';
 const CONTEXT_FILE_NAME = 'task-context.md';
 const STALE_PROMPT_AGE_MS = 24 * 60 * 60 * 1_000;
+/**
+ * Folders made outside `tmpdir()`, in Windows' shared Temp folder, which a standard user cannot
+ * list: their paths are kept in this file in the user's own temp folder for the stale sweep.
+ */
+const defaultFallbackRecord = () => join(tmpdir(), 'emdash-tui-prompt-folders.txt');
 
 export type PromptSpillResult = {
   prompt: string;
@@ -37,6 +42,7 @@ export type StalePromptCleanupDeps = {
   statTempEntry?: (name: string) => Promise<{ mtimeMs: number }>;
   removeTempEntry?: (name: string) => Promise<void>;
   onError?: (error: unknown) => void;
+  fallbackRecord?: string;
 };
 
 const noopCleanup = (): Promise<void> => Promise.resolve();
@@ -104,6 +110,7 @@ export async function cleanupStalePromptSpills(deps: StalePromptCleanupDeps = {}
     ((name: string) => rm(join(tmpdir(), name), { recursive: true, force: true }));
 
   try {
+    await sweepRecordedFolders(deps.fallbackRecord ?? defaultFallbackRecord(), deps.now);
     const entries = await listTempEntries();
     await Promise.all(
       entries.flatMap((entry) => {
@@ -120,6 +127,24 @@ export async function cleanupStalePromptSpills(deps: StalePromptCleanupDeps = {}
   } catch (error) {
     deps.onError?.(error);
   }
+}
+
+/**
+ * Removes the recorded folders older than a day that are provably this user's prompt folders (the
+ * name pattern, and the owner where the platform reports one), and keeps the newer ones recorded.
+ */
+async function sweepRecordedFolders(record: string, now = Date.now): Promise<void> {
+  const listed = await readFile(record, 'utf8').catch(() => '');
+  const keep: string[] = [];
+  for (const folder of new Set(listed.split('\n').filter(Boolean))) {
+    const metadata = await stat(folder).catch(() => undefined);
+    if (!metadata?.isDirectory() || !basename(folder).startsWith(TEMP_DIR_PREFIX)) continue;
+    if (now() - metadata.mtimeMs < STALE_PROMPT_AGE_MS) keep.push(folder);
+    else if (!process.getuid || metadata.uid === process.getuid()) {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }
+  if (listed) await writeFile(record, keep.map((folder) => `${folder}\n`).join(''));
 }
 
 /**
@@ -152,6 +177,7 @@ export async function spillPromptForCmd(
   deps: PromptSpillDeps & {
     tempRoots?: string[];
     makeTempDir?: (root: string) => Promise<string>;
+    fallbackRecord?: string;
   } = {}
 ): Promise<PromptSpillResult> {
   if (fitsCmdLine(prompt, deps.maxChars)) return { prompt, spilled: false, cleanup: noopCleanup };
@@ -159,14 +185,21 @@ export async function spillPromptForCmd(
   for (const root of deps.tempRoots ?? [tmpdir(), ...(systemTemp ? [systemTemp] : [])]) {
     const slashed = (path: string) => path.replaceAll('\\', '/');
     if (!isCmdPlain(slashed(join(root, `${TEMP_DIR_PREFIX}XXXXXX`, CONTEXT_FILE_NAME)))) continue;
+    let folder: string | undefined;
     const spill = await spillLargePrompt(prompt, {
       ...deps,
       maxChars: -1,
-      createTempDir: () => (deps.makeTempDir ?? ((at) => mkdtemp(join(at, TEMP_DIR_PREFIX))))(root),
+      createTempDir: async () =>
+        (folder = await (deps.makeTempDir ?? ((at) => mkdtemp(join(at, TEMP_DIR_PREFIX))))(root)),
       pointerMessage: (filePath) =>
         `The task description has been written to a file. Read the file at ${slashed(filePath)} ` +
         `and complete the task described in it.`,
     });
+    if (spill.spilled && folder && root === systemTemp && !deps.tempRoots) {
+      await appendFile(deps.fallbackRecord ?? defaultFallbackRecord(), `${folder}\n`, {
+        mode: 0o600,
+      }).catch((error: unknown) => deps.onError?.(error, prompt.length));
+    }
     if (spill.spilled) return spill;
   }
   return { prompt, spilled: false, cleanup: noopCleanup, refused: true };
