@@ -262,7 +262,7 @@ describe('plan preview fade', () => {
 });
 
 describe('pinned prompts in overflowing chats', () => {
-  it.each(['reopen', 'history acknowledgment', 'resize'] as const)(
+  it.each(['reopen', 'history acknowledgment', 'resize', 'composer growth'] as const)(
     'preserves the prompt position after %s',
     async (handoff) => {
       const ctx = createChatContext({ theme: DEFAULT_THEME });
@@ -315,9 +315,19 @@ describe('pinned prompts in overflowing chats', () => {
 
       const host = document.createElement('div');
       host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:280px;';
-      if (handoff === 'resize') host.style.height = '720px';
+      const startsFitting = handoff === 'resize' || handoff === 'composer growth';
+      if (startsFitting) host.style.height = '720px';
       document.body.appendChild(host);
-      const view = createChatView({ context: ctx, state, parent: host, pinUserMessages: true });
+      const composer = document.createElement('div');
+      composer.style.height = '40px';
+      const view = createChatView({
+        context: ctx,
+        state,
+        parent: host,
+        pinUserMessages: true,
+        composer: handoff === 'composer growth' ? 'slot' : undefined,
+      });
+      view.composerSlot?.appendChild(composer);
       const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
       const inset = (id: string) => {
         const card = host.querySelector<HTMLElement>(`[data-chat-canvas] [data-user-card="${id}"]`);
@@ -327,14 +337,15 @@ describe('pinned prompts in overflowing chats', () => {
       };
 
       try {
-        await expect.poll(() => scroll.clientHeight).toBe(handoff === 'resize' ? 720 : 280);
+        await expect.poll(() => scroll.clientHeight).toBe(startsFitting ? 720 : 280);
         state.session.setPendingPrompt({ id: 'optimistic-prompt', text: 'Hello', attachments: [] });
         view.setScrollMode(pinTopMode('optimistic-prompt'));
 
-        if (handoff === 'resize') {
+        if (startsFitting) {
           await expect.poll(() => inset('optimistic-prompt')).toBeGreaterThan(32);
           expect(scroll.scrollHeight).toBe(scroll.clientHeight);
-          host.style.height = '280px';
+          if (handoff === 'composer growth') composer.style.height = '440px';
+          else host.style.height = '280px';
           await expect.poll(() => inset('optimistic-prompt')).toBe(8);
         } else {
           await expect.poll(() => inset('optimistic-prompt')).toBe(8);
@@ -367,6 +378,41 @@ describe('pinned prompts in overflowing chats', () => {
       }
     }
   );
+
+  it('pins the optimistic user card when its top scrolls out of view', async () => {
+    const ctx = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(ctx);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:280px;';
+    document.body.appendChild(host);
+    const view = createChatView({ context: ctx, state, parent: host, pinUserMessages: true });
+    const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
+    const pending = {
+      id: 'long-pending-prompt',
+      text: Array.from({ length: 25 }, (_, i) => `Paragraph ${i + 1} of the pending prompt.`).join(
+        '\n\n'
+      ),
+    };
+
+    try {
+      state.session.setPendingPrompt(pending);
+      state.expandedUserId.set(pending.id);
+      await expect.poll(() => scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight + 64);
+      view.scrollToBottom();
+      await expect
+        .poll(
+          () =>
+            host.querySelector('[aria-hidden="true"] [data-user-card="long-pending-prompt"]')
+              ?.textContent
+        )
+        .toContain('Paragraph 1 of the pending prompt.');
+    } finally {
+      view.dispose();
+      state.dispose();
+      ctx.dispose();
+      host.remove();
+    }
+  });
 });
 
 describe('ChatView.setModel', () => {

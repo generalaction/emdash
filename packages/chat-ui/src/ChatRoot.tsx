@@ -325,7 +325,13 @@ export function ChatRoot(props: ChatRootProps) {
   // composer === 'slot') or by the external padBottom prop.
   // TRANSCRIPT_VERTICAL_PADDING is added on both paths so there is always
   // 32px of breathing room below the last row.
-  const [slotPadBottom, setSlotPadBottom] = createSignal(0);
+  const [slotPadBottom, setSlotPadBottomSignal] = createSignal(0);
+  const setSlotPadBottom = (height: number) => {
+    if (height === untrack(slotPadBottom)) return;
+    // Composer growth can turn a fitting transcript into an overflowing one.
+    needsProject = true;
+    setSlotPadBottomSignal(height);
+  };
   const padBottom = () => {
     if (props.composer === 'slot') return slotPadBottom() + TRANSCRIPT_VERTICAL_PADDING;
     const v = props.padBottom;
@@ -572,10 +578,23 @@ export function ChatRoot(props: ChatRootProps) {
     setCommittedUnitsVersion((v) => v + 1);
   });
 
+  const pendingUserMessage = createMemo(() => {
+    const prompt = state().session.state.pendingPrompt;
+    if (!prompt) return undefined;
+    return {
+      kind: 'message',
+      role: 'user',
+      id: prompt.id,
+      seq: 0,
+      text: prompt.text,
+      attachments: prompt.attachments,
+    } as const satisfies ChatMessage;
+  });
+
   const activeUnits = createMemo(() => {
     committedUnitsVersion();
     const at = state().transcript.state.activeTurnSnapshot;
-    const pendingPrompt = state().session.state.pendingPrompt;
+    const pendingPrompt = pendingUserMessage();
     if ((!at || at.items.length === 0) && !pendingPrompt)
       return [] as ReturnType<typeof flattenTier>;
     const prevKind =
@@ -587,16 +606,7 @@ export function ChatRoot(props: ChatRootProps) {
           id: `pending:${pendingPrompt.id}:turn`,
           seq: 0,
           initiator: 'user',
-          items: [
-            {
-              kind: 'message',
-              id: pendingPrompt.id,
-              seq: 0,
-              role: 'user',
-              text: pendingPrompt.text,
-              attachments: pendingPrompt.attachments,
-            } as TranscriptTurn['items'][number],
-          ],
+          items: [pendingPrompt as TranscriptTurn['items'][number]],
         } satisfies TranscriptTurn)
       : null;
     const turns = [...(at ? [at] : []), ...(pendingTurn ? [pendingTurn] : [])];
@@ -1712,16 +1722,14 @@ export function ChatRoot(props: ChatRootProps) {
                   {(ps) => {
                     // Resolve the ChatMessage reactively via itemId (stable) so
                     // a stale unit-index lookup can never hand a wrong item to
-                    // PinnedUserMessage. findItemById searches committed-then-active
-                    // so live active-turn user messages resolve too.
+                    // PinnedUserMessage. The optimistic card has no transcript item yet.
                     const pinnedItem = (): ChatMessage | undefined => {
                       const itemId = ps().itemId;
                       if (!itemId) return undefined;
-                      const transcript = state().transcript;
-                      const item = transcript.findItemById(itemId);
-                      return item && item.kind === 'message' && item.role === 'user'
-                        ? (item as ChatMessage)
-                        : undefined;
+                      const item = state().transcript.findItemById(itemId);
+                      if (item?.kind === 'message' && item.role === 'user') return item;
+                      const pending = pendingUserMessage();
+                      return pending?.id === itemId ? pending : undefined;
                     };
                     return (
                       <Show when={pinnedItem()}>
