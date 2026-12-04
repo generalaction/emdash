@@ -157,6 +157,21 @@ describe('lifecycle control', () => {
     expect(completed.lastTurnErrored).toBe(false);
   });
 
+  it('clears pending permission requests when a turn ends', () => {
+    const pending = evolve(makeWorking(), { type: 'PermissionRequested', request: permRequest });
+    const { state, effects } = evolve(pending.state, {
+      type: 'TurnEnded',
+      outcome: { kind: 'stopped', stopReason: 'end_turn' },
+    });
+
+    expect(state.pendingPermissions).toEqual([]);
+    expect(effects).toContainEqual({
+      type: 'permissionResolved',
+      requestId: 'req-1',
+      cancelled: true,
+    });
+  });
+
   it('drains one queued prompt when a turn ends', () => {
     const queued = { id: 'prompt-2', text: 'queued', createdAt: 200, updatedAt: 200 };
     const s0 = evolve(makeWorking(), { type: 'PromptQueued', prompt: queued }).state;

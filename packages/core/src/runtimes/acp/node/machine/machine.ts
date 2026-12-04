@@ -276,6 +276,12 @@ export function evolve(
       const active = activeTurnFromPhase(s.phase);
       if (!active) return warn(s, `TurnEnded with no active turn (phase: '${s.phase.kind}')`);
       const stopReason = ev.outcome.kind === 'stopped' ? ev.outcome.stopReason : null;
+      // A request still unanswered when the turn ends can never be answered: clear it, as Stop does.
+      const drainEffects: Effect[] = s.pendingPermissions.map((p) => ({
+        type: 'permissionResolved' as const,
+        requestId: p.requestId,
+        cancelled: true,
+      }));
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
         phase: { kind: 'ready' },
@@ -289,8 +295,10 @@ export function evolve(
           lastTurnErrored: ev.outcome.kind === 'errored',
           queuedPrompts,
           agentTurnActive: false,
+          pendingPermissions: [],
         },
         effects: [
+          ...drainEffects,
           { type: 'state' },
           { type: 'agentEvent', phase: ev.outcome.kind === 'errored' ? 'error' : 'stop' },
           { type: 'settleAgents', scope: 'turn', status: 'completed' },
