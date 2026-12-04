@@ -1,22 +1,29 @@
 /**
- * Property test: installed skills are linked into the agents' own skill folders, and only our own
- * links there are ever changed.
+ * Model-based property test: installed skills are linked into the agents' own skill folders, and
+ * only the app's own links there are ever changed.
  *
- * Locations: `~/.agents/skills` always, `~/.claude/skills` only when `~/.claude` exists. Model, per
- * name and location: `ours` (a link to that skill in the resolved skills directory), `foreign`
- * (anything else: a user's own skill folder or a link elsewhere) or `absent`. For every sequence of
- * install, create, remove and listing, against a real temporary home (plain or linked skills
- * directory; with or without `~/.claude`), after every step:
- * - a listed skill with a valid name has our link wherever the location was absent or ours (a stale
- *   link of ours to another entry of the skills directory is replaced);
- * - a foreign entry is never changed, and a removed skill leaves no link of ours;
- * - the listing reports each location as linked or skipped accordingly;
- * - nothing is created under `~/.claude` when it does not exist.
+ * Locations: `~/.agents/skills` always, `~/.claude/skills` only when `~/.claude` exists. An entry
+ * there is the app's own link only when it is a link whose target, as written, is exactly
+ * `<resolved skills directory>/<same name>`. Anything else is foreign.
+ *
+ * The model holds the skills in the store and, per location and name, `ours`, a foreign entry
+ * (with its exact content), or nothing. Commands, against a real temporary home (plain or linked
+ * skills directory, with or without `~/.claude`):
+ * - app: install, create, remove, list, two installs interleaved with a listing;
+ * - user: place a foreign entry (own folder, link elsewhere, an alias link to another skill in the
+ *   store, relative links, trailing-slash, `//` and `/./` spellings of our target), delete a store
+ *   folder by hand, make an agent folder fail writes (EACCES, EPERM, EROFS, ENOSPC, ENOTDIR,
+ *   ELOOP), or swap an entry for a real folder the moment the app next writes or removes it.
+ * After every command the agent folders equal the model, and every listing reports each location
+ * as linked (ours), skipped (foreign) or failed (with the error code). Every operation succeeds.
  */
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
+  readFile,
   readlink,
   realpath,
   rm,
@@ -28,7 +35,8 @@ import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isValidSkillName } from '#primitives/skills/api';
+import type { PluginFs } from '#primitives/plugin-fs/api';
+import type { CatalogSkill } from '#primitives/skills/api';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers/local-plugin-fs';
 import { createAgentConfigSkillsModel } from '../state/live-models';
 import { AgentSkillsManager } from './skills';
@@ -38,12 +46,73 @@ import type { AgentConfigRuntimeDeps } from './types';
 const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
-type Entry = 'ours' | 'foreign' | 'absent';
-const POOL = ['alpha', 'beta', 'existing', 'linked', 'taken', 'foreign', 'stale', 'user-own'];
+const NAMES = ['alpha', 'beta', 'existing', 'taken', 'alias'] as const;
 const LOCATIONS = [
-  { label: '~/.agents/skills', rel: path.join('.agents', 'skills'), claude: false },
-  { label: '~/.claude/skills', rel: path.join('.claude', 'skills'), claude: true },
-];
+  { label: '~/.agents/skills', rel: '.agents/skills' },
+  { label: '~/.claude/skills', rel: '.claude/skills' },
+] as const;
+const CODES = ['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'ENOTDIR', 'ELOOP'] as const;
+const FOREIGN_KINDS = [
+  'dir',
+  'elsewhere',
+  'alias',
+  'relative',
+  'relative-cwd',
+  'trailing',
+  'double',
+  'dot',
+] as const;
+
+type Slot = 'ours' | { dir: string } | { link: string };
+type Model = {
+  withClaude: boolean;
+  store: Set<string>;
+  agents: Map<string, Slot>; // `${location}/${name}`
+  failing: Map<number, string>; // location -> error code of every write there
+  armed: Set<number>; // locations whose next write or removal meets a swapped-in folder
+};
+type Real = {
+  home: string;
+  root: string;
+  storeDir: string;
+  realStore: string;
+  manager: AgentSkillsManager;
+  failing: Map<number, string>;
+  armed: Set<number>;
+  swapped: string[];
+};
+
+const keyOf = (loc: number, name: string) => `${loc}/${name}`;
+const locs = (m: Model) => (m.withClaude ? [0, 1] : [0]);
+const skillMd = (name: string) => `---\nname: ${name}\ndescription: d\n---\n`;
+
+/**
+ * The plugin fs with the user's interference: writes into a failing location throw its code, and
+ * in an armed location the entry the app next writes or removes is first replaced by a real folder.
+ */
+function interferingFs(fs: PluginFs, real: () => Real): PluginFs {
+  const before = async (p: string) => {
+    const r = real();
+    const loc = LOCATIONS.findIndex((l) => p.startsWith(`${l.rel}/`));
+    if (loc < 0) return;
+    const key = keyOf(loc, p.slice(LOCATIONS[loc]!.rel.length + 1));
+    const code = r.failing.get(loc);
+    if (code) throw Object.assign(new Error(code), { code });
+    if (r.armed.delete(loc)) {
+      r.swapped.push(key);
+      // One synchronous step, as another process would do it: nothing of ours runs in between.
+      rmSync(path.join(r.home, p), { force: true });
+      mkdirSync(path.join(r.home, p), { recursive: true });
+      writeFileSync(path.join(r.home, p, 'SKILL.md'), 'swapped');
+    }
+  };
+  return {
+    ...fs,
+    symlink: async (t, p) => (await before(p), fs.symlink!(t, p)),
+    removeLink: async (p) => (await before(p), fs.removeLink!(p)),
+    delete: async (p) => (await before(p), fs.delete(p)),
+  };
+}
 
 let base: string;
 let counter = 0;
@@ -54,163 +123,303 @@ afterAll(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-const skillMd = (name: string) => `---\nname: ${name}\ndescription: d\n---\n`;
-
-/**
- * root/home/.agentskills (or a link to root/dotfiles/skills): existing, taken, foreign, stale and
- * `linked` (a link to root/outside/linkdir). Agent folders: a user's own `taken` folder in both,
- * `user-own` in Claude's, a foreign link `foreign` and our stale link `stale` in the shared one.
- */
+/** Store: `existing`, `taken`. Agent folders: the user's own `taken`, and `user-own` in Claude's. */
 async function makeHome(linkedRoot: boolean, withClaude: boolean) {
   const root = path.join(base, `r${counter++}`);
   const home = path.join(root, 'home');
-  const skills = path.join(root, linkedRoot ? 'dotfiles/skills' : 'home/.agentskills');
-  await mkdir(path.join(root, 'outside', 'linkdir'), { recursive: true });
-  await writeFile(path.join(root, 'outside', 'linkdir', 'SKILL.md'), skillMd('linked'));
-  for (const name of ['existing', 'taken', 'foreign', 'stale']) {
-    await mkdir(path.join(skills, name), { recursive: true });
-    await writeFile(path.join(skills, name, 'SKILL.md'), skillMd(name));
+  const storeDir = path.join(root, linkedRoot ? 'dotfiles/skills' : 'home/.agentskills');
+  await mkdir(path.join(root, 'outside'), { recursive: true });
+  for (const name of ['existing', 'taken']) {
+    await mkdir(path.join(storeDir, name), { recursive: true });
+    await writeFile(path.join(storeDir, name, 'SKILL.md'), skillMd(name));
   }
-  await symlink(path.join(root, 'outside', 'linkdir'), path.join(skills, 'linked'));
   await mkdir(home, { recursive: true });
-  if (linkedRoot) await symlink(skills, path.join(home, '.agentskills'));
-  const realSkills = await realpath(skills);
-  const agents = path.join(home, '.agents', 'skills');
-  await mkdir(path.join(agents, 'taken'), { recursive: true });
-  await writeFile(path.join(agents, 'taken', 'SKILL.md'), 'user skill');
-  await symlink(path.join(root, 'outside', 'linkdir'), path.join(agents, 'foreign'));
-  await symlink(path.join(realSkills, 'gone'), path.join(agents, 'stale'));
-  if (withClaude) {
-    for (const name of ['taken', 'user-own']) {
-      await mkdir(path.join(home, '.claude', 'skills', name), { recursive: true });
-      await writeFile(path.join(home, '.claude', 'skills', name, 'SKILL.md'), 'user skill');
-    }
+  if (linkedRoot) await symlink(storeDir, path.join(home, '.agentskills'));
+  const model: Model = {
+    withClaude,
+    store: new Set(['existing', 'taken']),
+    agents: new Map(),
+    failing: new Map(),
+    armed: new Set(),
+  };
+  for (const loc of locs(model)) {
+    await mkdir(path.join(home, LOCATIONS[loc]!.rel, 'taken'), { recursive: true });
+    await writeFile(path.join(home, LOCATIONS[loc]!.rel, 'taken', 'SKILL.md'), 'user skill');
+    model.agents.set(keyOf(loc, 'taken'), { dir: 'user skill' });
   }
+  if (withClaude) {
+    await mkdir(path.join(home, '.claude/skills/user-own'), { recursive: true });
+    await writeFile(path.join(home, '.claude/skills/user-own/SKILL.md'), 'own');
+    model.agents.set(keyOf(1, 'user-own'), { dir: 'own' });
+  }
+  const real: Real = {
+    home,
+    root,
+    storeDir,
+    realStore: await realpath(storeDir),
+    manager: undefined as unknown as AgentSkillsManager,
+    failing: new Map(),
+    armed: new Set(),
+    swapped: [],
+  };
   const deps = {
-    agentHost: { fs: createLocalPluginFs(home), homeDir: home },
+    agentHost: { fs: interferingFs(createLocalPluginFs(home), () => real), homeDir: home },
     logger: noopLogger,
   } as unknown as AgentConfigRuntimeDeps;
+  real.manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+  return { model, real };
+}
+
+/** What a listing does: swapped entries are foreign, missing links appear, orphans of ours go. */
+function settle(m: Model, r: Real) {
+  for (const key of r.swapped.splice(0)) {
+    m.armed.delete(Number(key.split('/')[0]));
+    m.agents.set(key, { dir: 'swapped' });
+  }
+  for (const loc of locs(m)) {
+    for (const name of m.store) {
+      if (!m.agents.has(keyOf(loc, name)) && !m.failing.has(loc)) {
+        m.agents.set(keyOf(loc, name), 'ours');
+      }
+    }
+  }
+  for (const [key, slot] of m.agents) {
+    const [loc, name] = key.split('/') as [string, string];
+    if (slot === 'ours' && !m.store.has(name) && !m.failing.has(Number(loc))) m.agents.delete(key);
+  }
+}
+
+/** The agent folders on disk equal the model; each listed skill reports its locations. */
+async function check(m: Model, r: Real, listings: CatalogSkill[][]) {
+  for (const loc of locs(m)) {
+    const dir = path.join(r.home, LOCATIONS[loc]!.rel);
+    const names = await readdir(dir).catch(() => [] as string[]);
+    const expected = [...m.agents.keys()].filter((k) => k.startsWith(`${loc}/`));
+    expect(names.map((n) => keyOf(loc, n)).sort()).toEqual(expected.sort());
+    for (const name of names) {
+      const full = path.join(dir, name);
+      const stat = await lstat(full);
+      const target = stat.isSymbolicLink() ? await readlink(full) : null;
+      const actual: Slot | 'file' =
+        target === path.join(r.realStore, name)
+          ? 'ours'
+          : target !== null
+            ? { link: target }
+            : stat.isDirectory()
+              ? { dir: await readFile(path.join(full, 'SKILL.md'), 'utf-8') }
+              : 'file';
+      expect(actual, `${loc}/${name}`).toEqual(m.agents.get(keyOf(loc, name)));
+    }
+  }
+  if (!m.withClaude) expect(await lstat(path.join(r.home, '.claude')).catch(() => null)).toBeNull();
+  for (const listed of listings) {
+    for (const skill of listed) {
+      const name = skill.installId ?? '';
+      const expected = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
+      for (const loc of locs(m)) {
+        const slot = m.agents.get(keyOf(loc, name));
+        const { label } = LOCATIONS[loc]!;
+        if (slot === 'ours') expected.linked.push(label);
+        else if (slot) expected.skipped.push(label);
+        else expected.failed.push(`${label} (${m.failing.get(loc)})`);
+      }
+      expect(skill.agentLinks, name).toEqual(expected);
+    }
+  }
+}
+
+type Cmd = fc.AsyncCommand<Model, Real>;
+function succeeded<T>(result: { success: boolean; data?: T }): T {
+  expect(result.success).toBe(true);
+  return result.data as T;
+}
+
+/** An app operation: run it, then the model takes a listing's effect, then compare. */
+function appCommand(
+  label: string,
+  run: (m: Model, r: Real) => Promise<CatalogSkill[][]>,
+  pre: (m: Model) => void = () => {}
+): Cmd {
   return {
-    root,
-    home,
-    realSkills,
-    manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()),
+    check: () => true,
+    async run(m, r) {
+      pre(m);
+      const listings = await run(m, r);
+      if (listings.length) settle(m, r); // a refused create lists nothing
+      await check(m, r, listings);
+    },
+    toString: () => label,
   };
 }
 
-async function entryOf(
-  home: string,
-  rel: string,
-  name: string,
-  realSkills: string
-): Promise<Entry> {
-  const full = path.join(home, rel, name);
-  const stat = await lstat(full).catch(() => null);
-  if (!stat) return 'absent';
-  const ours = stat.isSymbolicLink() && (await readlink(full)) === path.join(realSkills, name);
-  return ours ? 'ours' : 'foreign';
+const installOne = (r: Real, n: string) =>
+  r.manager.installSkill({ id: n, skillMdContent: skillMd(n) }).then(succeeded<CatalogSkill[]>);
+const install = (n: string) =>
+  appCommand(
+    `install ${n}`,
+    async (_m, r) => [await installOne(r, n)],
+    (m) => m.store.add(n)
+  );
+const create = (n: string) =>
+  appCommand(`create ${n}`, async (m, r) => {
+    const result = await r.manager.createSkill({ name: n, description: 'd' });
+    // Creating a skill that is already in the store is refused; anything else succeeds.
+    expect(result.success, `create ${n}`).toBe(!m.store.has(n));
+    m.store.add(n);
+    return result.success ? [result.data] : [];
+  });
+const remove = (n: string) =>
+  appCommand(`remove ${n}`, async (m, r) => {
+    m.store.delete(n);
+    // Our link stays, and is reported, where the location fails writes or is swapped meanwhile.
+    const stuck = locs(m)
+      .filter((loc) => m.agents.get(keyOf(loc, n)) === 'ours')
+      .filter((loc) => m.failing.has(loc) || m.armed.has(loc));
+    const { skills, notice } = succeeded<{ skills: CatalogSkill[]; notice?: string }>(
+      await r.manager.removeSkill(n)
+    );
+    expect(notice === undefined, `notice: ${notice}`).toBe(stuck.length === 0);
+    for (const loc of stuck) expect(notice).toContain(LOCATIONS[loc]!.label);
+    return [skills];
+  });
+const list = appCommand('list', async (_m, r) => [await r.manager.refresh()]);
+const interleave = (a: string, b: string) =>
+  appCommand(
+    `install ${a} || install ${b} || list`,
+    async (_m, r) =>
+      Promise.all([installOne(r, a), installOne(r, b), r.manager.refresh()]).then((l) =>
+        a === b ? [l[2]] : l
+      ),
+    (m) => (m.store.add(a), m.store.add(b))
+  );
+
+/** A user's action: it changes the disk and the model the same way; the app does nothing. */
+function userCommand(
+  label: string,
+  pre: (m: Model) => boolean,
+  act: (m: Model, r: Real) => Promise<void>
+): Cmd {
+  return {
+    check: pre,
+    async run(m, r) {
+      await act(m, r);
+      await check(m, r, []);
+    },
+    toString: () => label,
+  };
 }
 
-/** A link of ours to another entry of the skills directory counts as ours to be replaced. */
-async function initialEntry(home: string, rel: string, name: string, realSkills: string) {
-  const full = path.join(home, rel, name);
-  const target = await readlink(full).catch(() => null);
-  if (target !== null && path.dirname(target) === realSkills) return 'ours' as Entry;
-  return entryOf(home, rel, name, realSkills);
-}
+const placeForeign = (loc: number, n: string, kind: (typeof FOREIGN_KINDS)[number]) =>
+  userCommand(
+    `place ${kind} at ${loc}/${n}`,
+    (m) => locs(m).includes(loc) && !m.agents.has(keyOf(loc, n)),
+    async (m, r) => {
+      const dir = path.join(r.home, LOCATIONS[loc]!.rel);
+      const full = path.join(dir, n);
+      const ours = path.join(r.realStore, n);
+      await mkdir(dir, { recursive: true });
+      if (kind === 'dir') {
+        await mkdir(full);
+        await writeFile(path.join(full, 'SKILL.md'), 'user skill');
+        m.agents.set(keyOf(loc, n), { dir: 'user skill' });
+        return;
+      }
+      const target = {
+        elsewhere: path.join(r.root, 'outside'),
+        alias: path.join(r.realStore, n === 'existing' ? 'alpha' : 'existing'),
+        relative: path.relative(dir, ours),
+        'relative-cwd': path.relative(process.cwd(), ours),
+        trailing: `${ours}/`,
+        double: `${r.realStore}//${n}`,
+        dot: `${r.realStore}/./${n}`,
+      }[kind];
+      await symlink(target, full);
+      m.agents.set(keyOf(loc, n), { link: target });
+    }
+  );
+const deleteByHand = (n: string) =>
+  userCommand(
+    `delete store ${n} by hand`,
+    (m) => m.store.has(n),
+    async (m, r) => {
+      await rm(path.join(r.storeDir, n), { recursive: true, force: true });
+      m.store.delete(n);
+    }
+  );
+const setFailing = (loc: number, code: string | null) =>
+  userCommand(
+    `location ${loc} ${code ?? 'writable'}`,
+    (m) => locs(m).includes(loc),
+    async (m, r) => {
+      for (const map of [m.failing, r.failing]) {
+        if (code) map.set(loc, code);
+        else map.delete(loc);
+      }
+    }
+  );
+const armSwap = (loc: number) =>
+  userCommand(
+    `swap in a folder at the next write in ${loc}`,
+    (m) => locs(m).includes(loc),
+    async (m, r) => {
+      m.armed.add(loc);
+      r.armed.add(loc);
+    }
+  );
+
+const nameArb = fc.constantFrom(...NAMES);
+const locArb = fc.constantFrom(0, 1);
+const commands = fc.commands(
+  [
+    nameArb.map(install),
+    nameArb.map(create),
+    nameArb.map(remove),
+    fc.constant(list),
+    fc.tuple(nameArb, nameArb).map(([a, b]) => interleave(a, b)),
+    fc
+      .tuple(locArb, nameArb, fc.constantFrom(...FOREIGN_KINDS))
+      .map(([l, n, k]) => placeForeign(l, n, k)),
+    nameArb.map(deleteByHand),
+    fc.tuple(locArb, fc.option(fc.constantFrom(...CODES))).map(([l, c]) => setFailing(l, c)),
+    locArb.map(armSwap),
+  ],
+  { maxCommands: 10, size: '+1' }
+);
 
 describe('agent links', () => {
   it(
-    'link, keep or remove exactly as the model says, for every operation sequence',
+    'agent folders always equal the model; foreign entries are never changed',
     async () => {
       await fc.assert(
-        fc.asyncProperty(
-          fc.array(
-            fc.tuple(
-              fc.constantFrom('install', 'create', 'remove', 'list'),
-              fc.constantFrom(...POOL)
-            ),
-            { maxLength: 6 }
-          ),
-          fc.boolean(),
-          fc.boolean(),
-          async (commands, linkedRoot, withClaude) => {
-            const { root, home, realSkills, manager } = await makeHome(linkedRoot, withClaude);
-            const locations = LOCATIONS.filter((l) => withClaude || !l.claude);
-            const model = new Map<string, Entry>();
-            for (const name of POOL) {
-              for (const l of locations) {
-                model.set(`${l.rel}/${name}`, await initialEntry(home, l.rel, name, realSkills));
-              }
-            }
-            for (const [op, name] of [['list', ''] as const, ...commands]) {
-              if (op === 'install')
-                await manager.installSkill({ id: name, skillMdContent: skillMd(name) });
-              if (op === 'create') await manager.createSkill({ name, description: 'd' });
-              if (op === 'remove') await manager.removeSkill(name);
-              const listed = await manager.refresh();
-              const stored = new Set(listed.map((s) => s.installId ?? ''));
-              for (const n of POOL) {
-                for (const l of locations) {
-                  const key = `${l.rel}/${n}`;
-                  const expected: Entry =
-                    model.get(key) === 'foreign' ? 'foreign' : stored.has(n) ? 'ours' : 'absent';
-                  expect(await entryOf(home, l.rel, n, realSkills), `${op} ${name}: ${key}`).toBe(
-                    expected
-                  );
-                  model.set(key, expected);
-                }
-              }
-              for (const skill of listed) {
-                const n = skill.installId ?? '';
-                if (!isValidSkillName(n)) continue;
-                for (const l of locations) {
-                  const entry = model.get(`${l.rel}/${n}`);
-                  expect(skill.agentLinks?.linked.includes(l.label), `${n} ${l.label}`).toBe(
-                    entry === 'ours'
-                  );
-                  expect(skill.agentLinks?.skipped.includes(l.label), `${n} ${l.label}`).toBe(
-                    entry === 'foreign'
-                  );
-                }
-              }
-            }
-            if (!withClaude)
-              expect(await lstat(path.join(home, '.claude')).catch(() => null)).toBeNull();
-            await rm(root, { recursive: true, force: true });
+        fc.asyncProperty(commands, fc.boolean(), fc.boolean(), async (cmds, linked, claude) => {
+          const { model, real } = await makeHome(linked, claude);
+          try {
+            // Start from a listed home, so our links exist for the user to interfere with.
+            await fc.asyncModelRun(() => ({ model, real }), [list, ...cmds]);
+          } finally {
+            await rm(real.root, { recursive: true, force: true });
           }
-        ),
+        }),
         interrupt
       );
     },
     timeout
   );
 
-  it('listing again changes nothing once every link is in place', async () => {
-    const { root, home, manager } = await makeHome(false, true);
-    await manager.refresh();
-    const before = await Promise.all(
-      LOCATIONS.flatMap((l) =>
-        POOL.map((n) =>
-          lstat(path.join(home, l.rel, n)).then(
-            (s) => s.mtimeMs,
-            () => -1
-          )
-        )
-      )
-    );
-    await manager.refresh();
-    const after = await Promise.all(
-      LOCATIONS.flatMap((l) =>
-        POOL.map((n) =>
-          lstat(path.join(home, l.rel, n)).then(
-            (s) => s.mtimeMs,
-            () => -1
-          )
-        )
-      )
-    );
-    expect(after).toEqual(before);
-    await rm(root, { recursive: true, force: true });
+  it('checks for ~/.claude once per listing', async () => {
+    const { real } = await makeHome(false, true);
+    try {
+      for (const n of ['alpha', 'beta']) await installOne(real, n);
+      const fs = createLocalPluginFs(real.home);
+      const probed: string[] = [];
+      const deps = {
+        agentHost: { fs: { ...fs, exists: (p: string) => (probed.push(p), fs.exists(p)) } },
+        logger: noopLogger,
+      } as unknown as AgentConfigRuntimeDeps;
+      await new AgentSkillsManager(deps, createAgentConfigSkillsModel()).refresh();
+      expect(probed.filter((p) => p === '.claude')).toEqual(['.claude']);
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
   });
 });

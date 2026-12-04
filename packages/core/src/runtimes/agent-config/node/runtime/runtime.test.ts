@@ -232,7 +232,7 @@ describe('AgentConfigRuntime', () => {
       expect(created.data[0]?.installId).toBe('reviewer');
       expect(created.data[0]?.description).toBe('Review code changes');
     }
-    expect(removed).toEqual(ok([]));
+    expect(removed).toEqual(ok({ skills: [], notice: undefined }));
     await runtime.dispose();
   });
 
