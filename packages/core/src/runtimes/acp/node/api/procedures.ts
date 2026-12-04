@@ -70,8 +70,11 @@ export function createAcpProcedures(runtime: AcpRuntime) {
     }): Result<void, AcpChangeQueuePromptOrderError> {
       return runtime.changeQueuePromptOrder(input.conversationId, input.ids);
     },
-    cancelTurn(input: { conversationId: string }): Promise<Result<void, AcpCancelTurnError>> {
-      return runtime.cancelTurn(input.conversationId);
+    cancelTurn(input: {
+      conversationId: string;
+      expectedTurnId?: string;
+    }): Promise<Result<void, AcpCancelTurnError>> {
+      return runtime.cancelTurn(input.conversationId, input.expectedTurnId);
     },
     async setOption(input: {
       conversationId: string;

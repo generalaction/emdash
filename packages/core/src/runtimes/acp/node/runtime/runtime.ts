@@ -118,8 +118,11 @@ export class AcpRuntime {
     return this.manager.reorderQueue(conversationId, ids);
   }
 
-  cancelTurn(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
-    return this.manager.cancel(conversationId);
+  cancelTurn(
+    conversationId: string,
+    expectedTurnId?: string
+  ): Promise<Result<void, AcpCancelTurnError>> {
+    return this.manager.cancel(conversationId, expectedTurnId);
   }
 
   resolvePermission(

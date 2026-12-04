@@ -5,13 +5,14 @@ import type {
   SessionState,
   SessionUsage,
   PlanState,
+  QueuedPrompt,
   TerminalState,
   TranscriptTurn,
 } from '@emdash/core/runtimes/acp/api/client';
 import '@emdash/chat-ui/style.css';
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
-import type { PromptEditorModel } from '@emdash/ui/react/components';
+import { ChatComposer, type PromptEditorModel } from '@emdash/ui/react/components';
 import '@emdash/ui/style.css';
 import {
   client,
@@ -158,6 +159,174 @@ vi.mock('@core/manifests/browser/modal-api', () => ({ openModal: vi.fn() }));
 vi.mock('@core/features/conversations/browser/acp/transcript-file-commands', () => ({
   createTranscriptFileCommands: () => ({}),
 }));
+
+it('ellipsizes the empty composer on one line at narrow widths', async () => {
+  const parent = document.createElement('div');
+  parent.style.width = '500px';
+  document.body.append(parent);
+  const root = createRoot(parent);
+
+  try {
+    await act(async () => root.render(<ChatComposer onSubmit={vi.fn()} />));
+    const placeholder = page.getByText('Send a message, tag @files or use /commands', {
+      exact: true,
+    });
+    await expect.element(placeholder).toBeVisible();
+    const text = placeholder.element();
+    const fullHeight = text.getBoundingClientRect().height;
+    expect(text.scrollWidth).toBe(text.clientWidth);
+
+    parent.style.width = '160px';
+    expect(text.getBoundingClientRect().height).toBe(fullHeight);
+    expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
+    expect(getComputedStyle(text).textOverflow).toBe('ellipsis');
+  } finally {
+    await act(async () => root.unmount());
+    parent.remove();
+  }
+});
+
+it('edits and sends queued prompts from explicit row actions without disturbing the current draft', async () => {
+  await page.viewport(1100, 800);
+  fixture.restored = false;
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext({ mentionProvider: chatMentionProvider });
+  fixture.context = context;
+  const attachment = { type: 'attachment', id: 'queued-image', mimeType: 'image/png' } as const;
+  const original: QueuedPrompt = {
+    id: 'queued-1',
+    text: 'Original queued text',
+    attachments: [attachment],
+    hiddenContext: 'Keep existing context',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const prompts: QueuedPrompt[] = [
+    original,
+    {
+      id: 'queued-2',
+      text: 'Later prompt',
+      createdAt: 2,
+      updatedAt: 2,
+    },
+  ];
+  const queued = observable.box(prompts);
+  const editQueuedPrompt = vi.fn<AcpLiveSession['editQueuedPrompt']>(async (id, input) => {
+    runInAction(() =>
+      queued.set(
+        queued.get().map((prompt) => (prompt.id === id ? { ...prompt, ...input } : prompt))
+      )
+    );
+    return ok(undefined);
+  });
+  const sendPrompt = vi.fn();
+  const reordered = deferred<ReturnType<typeof ok<undefined>>>();
+  const changeQueuePromptOrder = vi.fn(() => reordered.promise);
+  const cancelTurn = vi.fn(async () => ok(undefined));
+  const store = new AcpChatStore('startup-diagnostic', 'project-1', 'task-1');
+  fixture.store = store;
+  runInAction(() => {
+    store.historyLoading = false;
+    store.setDraftText('Unsent follow-up draft');
+    store.session = {
+      usable: true,
+      sessionState: {
+        current: () => ({
+          canSubmit: true,
+          canCancel: true,
+          activeTurnId: 'active-turn',
+          isGenerating: true,
+          pendingPermissions: [],
+          queuedPrompts: queued.get(),
+        }),
+      },
+      config: { current: () => ({ availableCommands: [] }) },
+      usage: { current: () => null },
+      mcpServers: { current: () => [] },
+      editQueuedPrompt,
+      changeQueuePromptOrder,
+      cancelTurn,
+      sendPrompt,
+      dispose: () => {},
+    } as unknown as AcpLiveSession;
+  });
+
+  const parent = document.createElement('div');
+  parent.style.cssText = 'width:1000px;height:700px;position:relative;font-family:system-ui';
+  parent.className = 'emlight';
+  document.body.append(parent);
+  const root = createRoot(parent);
+  const edit = page.getByRole('button', { name: 'Edit queued prompt 1' });
+  const start = () => act(async () => edit.click());
+  const discard = page.getByRole('button', { name: 'Discard queued prompt changes' });
+  const save = page.getByRole('button', { name: 'Save queued prompt' });
+  const visibleEditor = page.getByRole('textbox');
+  const editText = async (text: string) => {
+    await act(async () => {
+      await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}');
+      await userEvent.keyboard(text);
+    });
+  };
+
+  try {
+    await act(async () => root.render(<AcpChatPanel />));
+    await act(async () => page.getByText(original.text, { exact: true }).click());
+    await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
+    expect(edit.element().querySelector('svg.lucide-pencil')).not.toBeNull();
+    await start();
+    await expect.element(page.getByRole('textbox', { name: 'Edit queued prompt' })).toHaveFocus();
+    await expect.element(page.getByRole('button', { name: 'Stop generation' })).toBeVisible();
+    await expect.element(visibleEditor).toHaveTextContent(original.text);
+    expect(parent.querySelector('textarea')).toBeNull();
+    expect(save.element().querySelector('svg.lucide-check')).not.toBeNull();
+    await editText('Discard this');
+    await act(async () => userEvent.keyboard('{Escape}'));
+    await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
+    expect(editQueuedPrompt).not.toHaveBeenCalled();
+    expect(queued.get()[0]?.text).toBe(original.text);
+
+    await start();
+    await editText('Keep this');
+    await act(async () => save.click());
+    expect(editQueuedPrompt).toHaveBeenCalledWith(original.id, {
+      text: 'Keep this',
+      attachments: original.attachments,
+      hiddenContext: original.hiddenContext,
+    });
+    expect(queued.get().map(({ id }) => id)).toEqual(['queued-1', 'queued-2']);
+    await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
+    expect(sendPrompt).not.toHaveBeenCalled();
+
+    await start();
+    await editText('Keep my edit visible');
+    await act(async () => runInAction(() => queued.set([])));
+    await expect.element(page.getByText('Prompt left the queue')).toBeVisible();
+    await expect.element(save).toBeDisabled();
+    await expect.element(visibleEditor).toHaveTextContent('Keep my edit visible');
+    await act(async () => discard.click());
+    await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
+
+    await act(async () => runInAction(() => queued.set(prompts)));
+    vi.mocked(openModal).mockClear();
+    const sendNow = page.getByRole('button', { name: 'Send queued prompt now' }).nth(1);
+    await act(async () => {
+      await sendNow.click();
+      await sendNow.click();
+    });
+    expect(changeQueuePromptOrder).toHaveBeenCalledExactlyOnceWith(['queued-2', 'queued-1']);
+    await act(async () => reordered.resolve(ok(undefined)));
+    expect(cancelTurn).toHaveBeenCalledExactlyOnceWith('active-turn');
+    expect(openModal).not.toHaveBeenCalled();
+    await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
+  } finally {
+    await act(async () => root.unmount());
+    parent.remove();
+    store.dispose();
+    context.dispose();
+    fixture.store = undefined;
+    fixture.context = undefined;
+  }
+});
 
 it('attaches diff comments only through the mention menu and preserves unsent drafts', async () => {
   await page.viewport(1100, 800);

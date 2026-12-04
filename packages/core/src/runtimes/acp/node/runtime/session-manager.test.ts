@@ -522,6 +522,21 @@ describe('AcpRuntime session manager', () => {
       h.agent.prompt.mock.invocationCallOrder[0]!
     );
   });
+  it('ignores a cancellation addressed to a previous turn', async () => {
+    const { h, rt, conversationId } = await launchHarness();
+    const first = await startTurn(h, rt, conversationId, 'first');
+    const firstId = rt.getSessionState(conversationId).activeTurnId;
+    expect(firstId).not.toBeNull();
+    first.turn.resolve({ stopReason: 'end_turn' });
+    await first.sent;
+
+    const second = await startTurn(h, rt, conversationId, 'second');
+    await expect(rt.cancelTurn(conversationId, firstId!)).resolves.toEqual(ok());
+    expect(h.agent.cancel).not.toHaveBeenCalled();
+    second.turn.resolve({ stopReason: 'end_turn' });
+    await second.sent;
+  });
+
   it('keeps no-wake operations suspended and activation-local', async () => {
     const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 0 } });
     const rt = new AcpRuntime(h.deps);
@@ -530,7 +545,10 @@ describe('AcpRuntime session manager', () => {
     await rt.stopSession(input.conversationId);
     h.agent.loadSession.mockClear();
     h.agent.newSession.mockClear();
-    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toEqual(ok());
+    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
@@ -632,7 +650,10 @@ describe('AcpRuntime session manager', () => {
     const stop = rt.stopSession(input.conversationId);
     await vi.waitFor(() => expect(h.agent.closeSession).toHaveBeenCalledTimes(1));
     h.agent.loadSession.mockClear();
-    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toEqual(ok());
+    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());

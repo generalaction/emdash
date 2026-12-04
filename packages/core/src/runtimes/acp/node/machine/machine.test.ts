@@ -88,6 +88,17 @@ describe('decide QueuePrompt', () => {
   });
 });
 
+it('rejects a queued edit after the prompt has left the queue', () => {
+  expect(
+    decide(makeWorking(), {
+      type: 'EditQueuedPrompt',
+      id: prompt.id,
+      input: { text: 'Would be an edit' },
+      updatedAt: 200,
+    })
+  ).toMatchObject({ success: false, error: { type: 'invalid_state' } });
+});
+
 describe('lifecycle control', () => {
   it('starting -> replaying -> ready', () => {
     const s0 = initialMachineState(CONV_ID);

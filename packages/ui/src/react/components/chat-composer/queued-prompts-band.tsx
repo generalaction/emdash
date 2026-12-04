@@ -1,17 +1,23 @@
 import { Button } from '@react/primitives/button';
 import { cx } from '@styles/utilities/cx';
-import { ArrowUp, Check, GripVertical, Trash2, X } from 'lucide-react';
+import { ArrowUp, GripVertical, Pencil, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import * as styles from './queued-prompts-band.css';
 
 export type ComposerQueuedPrompt = {
   id: string;
   text: string;
+  hasAttachments?: boolean;
 };
 
 export interface QueuedPromptsBandProps {
   prompts: ComposerQueuedPrompt[];
-  onEdit: (id: string, text: string) => void;
+  onEdit: (prompt: ComposerQueuedPrompt) => void;
+  editingPrompt?: ComposerQueuedPrompt | null;
+  onDiscardEdit?: () => void;
+  disabled?: boolean;
+  savingEdit?: boolean;
+  editFailed?: boolean;
   onDelete: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onSendNow: (id: string) => void;
@@ -22,49 +28,22 @@ export interface QueuedPromptsBandProps {
 export function QueuedPromptsBand({
   prompts,
   onEdit,
+  editingPrompt,
+  onDiscardEdit,
+  disabled,
+  savingEdit,
+  editFailed,
   onDelete,
   onReorder,
   onSendNow,
   connectToBandBelow = false,
   className,
 }: QueuedPromptsBandProps) {
-  const [editingId, setEditingId] = React.useState<string | null>(null);
-  const [draft, setDraft] = React.useState('');
   const [draggingId, setDraggingId] = React.useState<string | null>(null);
   const [dragOverId, setDragOverId] = React.useState<string | null>(null);
-  const editInputRef = React.useRef<HTMLTextAreaElement | null>(null);
-
-  React.useEffect(() => {
-    if (!editingId) return;
-    if (prompts.some((prompt) => prompt.id === editingId)) return;
-    setEditingId(null);
-    setDraft('');
-  }, [editingId, prompts]);
-
-  React.useEffect(() => {
-    if (!editingId) return;
-    editInputRef.current?.focus();
-    editInputRef.current?.select();
-  }, [editingId]);
-
   const ids = prompts.map((prompt) => prompt.id);
-
-  const beginEdit = (prompt: ComposerQueuedPrompt) => {
-    setEditingId(prompt.id);
-    setDraft(prompt.text);
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setDraft('');
-  };
-
-  const saveEdit = (id: string) => {
-    const next = draft.trim();
-    if (!next) return;
-    onEdit(id, draft);
-    cancelEdit();
-  };
+  const editLeftQueue = editingPrompt && !ids.includes(editingPrompt.id);
+  const rows = editLeftQueue ? [...prompts, editingPrompt] : prompts;
 
   const reorder = (fromId: string, toId: string) => {
     if (fromId === toId) return;
@@ -104,19 +83,21 @@ export function QueuedPromptsBand({
     setDragOverId(null);
   };
 
-  if (prompts.length === 0) return null;
+  if (rows.length === 0) return null;
 
   return (
     <div className={cx(styles.band, connectToBandBelow && styles.bandConnectedBelow, className)}>
-      <div className={styles.header}>
-        <span>
-          <span className={styles.headerStrong}>Queued prompts</span> ({prompts.length})
-        </span>
-      </div>
+      {prompts.length > 0 && (
+        <div className={styles.header}>
+          <span>
+            <span className={styles.headerStrong}>Queued prompts</span> ({prompts.length})
+          </span>
+        </div>
+      )}
 
       <div className={styles.list}>
-        {prompts.map((prompt, index) => {
-          const isEditing = editingId === prompt.id;
+        {rows.map((prompt, index) => {
+          const isEditing = editingPrompt?.id === prompt.id;
           return (
             <div
               key={prompt.id}
@@ -130,8 +111,10 @@ export function QueuedPromptsBand({
               onDrop={(event) => handleDrop(event, prompt.id)}
             >
               <span className={styles.indexSlot}>
-                <span className={styles.indexNumber}>{index + 1}</span>
-                {!isEditing && (
+                <span className={styles.indexNumber}>
+                  {isEditing && editLeftQueue ? null : index + 1}
+                </span>
+                {!isEditing && !disabled && (
                   <button
                     type="button"
                     className={styles.dragHandle}
@@ -148,59 +131,29 @@ export function QueuedPromptsBand({
               </span>
 
               {isEditing ? (
-                <div className={styles.editArea}>
-                  <textarea
-                    ref={editInputRef}
-                    className={styles.editInput}
-                    value={draft}
-                    rows={2}
-                    aria-label={`Edit queued prompt ${index + 1}`}
-                    onChange={(event) => setDraft(event.currentTarget.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.preventDefault();
-                        cancelEdit();
-                      }
-                      if (event.key === 'Enter' && !event.shiftKey) {
-                        event.preventDefault();
-                        saveEdit(prompt.id);
-                      }
-                    }}
-                  />
+                <div className={styles.editStatus}>
+                  <span role="status">
+                    {editLeftQueue
+                      ? 'Prompt left the queue'
+                      : editFailed
+                        ? 'Could not save changes'
+                        : 'Editing in the composer'}
+                  </span>
                   <Button
                     type="button"
                     variant="ghost"
                     size="xs"
-                    icon
-                    aria-label="Save queued prompt"
-                    title="Save queued prompt"
-                    disabled={!draft.trim()}
-                    onClick={() => saveEdit(prompt.id)}
+                    disabled={savingEdit}
+                    onClick={onDiscardEdit}
+                    aria-label="Discard queued prompt changes"
                   >
-                    <Check />
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    icon
-                    aria-label="Cancel edit"
-                    title="Cancel edit"
-                    onClick={cancelEdit}
-                  >
-                    <X />
+                    Discard
                   </Button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className={cx(styles.promptText, !prompt.text.trim() && styles.emptyText)}
-                  onClick={() => beginEdit(prompt)}
-                  aria-label={`Edit queued prompt ${index + 1}`}
-                  title="Edit queued prompt"
-                >
+                <span className={cx(styles.promptText, !prompt.text.trim() && styles.emptyText)}>
                   {prompt.text.trim() || 'Image-only prompt'}
-                </button>
+                </span>
               )}
 
               {!isEditing && (
@@ -210,8 +163,21 @@ export function QueuedPromptsBand({
                     variant="ghost"
                     size="xs"
                     icon
+                    aria-label={`Edit queued prompt ${index + 1}`}
+                    title="Edit queued prompt"
+                    disabled={disabled || !!editingPrompt}
+                    onClick={() => onEdit(prompt)}
+                  >
+                    <Pencil />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    icon
                     aria-label="Send queued prompt now"
                     title="Send now - cancels the active turn"
+                    disabled={disabled}
                     onClick={(event) => {
                       event.stopPropagation();
                       onSendNow(prompt.id);
@@ -227,6 +193,7 @@ export function QueuedPromptsBand({
                     icon
                     aria-label="Delete queued prompt"
                     title="Delete queued prompt"
+                    disabled={disabled}
                     onClick={(event) => {
                       event.stopPropagation();
                       onDelete(prompt.id);
