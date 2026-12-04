@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { SESSION_PLAN_ID } from '../models/plan';
 import { wrapHiddenContext } from '../models/prompt';
 import type { TranscriptItem } from '../models/turns';
+import { transcriptTurnSchema } from '../models/turns/turn';
 import {
   makeDiffId,
   makeMessageId,
@@ -121,15 +122,20 @@ function planUpdate(
 describe('AcpTranscriptParser', () => {
   it('single user+assistant exchange produces one committed turn after endTurn', () => {
     const p = new AcpTranscriptParser(deps());
-    p.push(userChunk('u1', 'hello'));
-    p.push(assistantChunk('a1', 'hi'));
-    p.endTurn();
+    p.push(userChunk('u1', 'hello'), 100_000);
+    p.push(assistantChunk('a1', 'hi'), 110_000);
+    expect(p.activeTurn?.startedAt).toBe(100_000);
+    p.endTurn(162_000);
 
     expect(p.history).toHaveLength(1);
     expect(p.activeTurn).toBeNull();
 
     const turn = p.history[0];
     expect(turn.id).toBe(makeTurnId(CID, 0));
+    expect(transcriptTurnSchema.parse(turn)).toMatchObject({
+      startedAt: 100_000,
+      durationMs: 62_000,
+    });
     expect(turn.items).toHaveLength(2);
     expect(turn.items[0].kind).toBe('message');
     expect(turn.items[1].kind).toBe('message');
@@ -946,7 +952,7 @@ describe('AcpTranscriptParser', () => {
     expect(replayText).toEqual(liveText);
   });
 
-  it('replay and live produce the same transcript shape', () => {
+  it('replay preserves the transcript without creating new turn timing', () => {
     const updates = [userChunk('u1', 'hi'), assistantChunk('a1', 'hello')];
 
     const p = new AcpTranscriptParser(deps());
@@ -955,7 +961,11 @@ describe('AcpTranscriptParser', () => {
     p.endTurn();
 
     const replayResult = AcpTranscriptParser.replay(updates, deps());
-    expect(replayResult.committed[0]).toEqual(p.history[0]);
+    const replayed = replayResult.committed[0];
+    const live = p.history[0];
+    expect(replayed).not.toHaveProperty('startedAt');
+    expect(replayed).not.toHaveProperty('durationMs');
+    expect(replayed).toEqual({ ...live, startedAt: undefined, durationMs: undefined });
   });
 
   it('beginReplay/endReplay reset and rebuild session-scoped slices idempotently', () => {

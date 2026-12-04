@@ -166,6 +166,7 @@ export type ChatFileOpToolCall = {
 export type ChatExecute = {
   kind: 'execute';
   id: string;
+  compact?: boolean;
   /** The shell command, e.g. "ls -a". Empty string until the command-bearing update arrives. */
   command: string;
   /** Optional provider-supplied purpose shown as the execute card title. */
@@ -318,6 +319,7 @@ export type ChatPlan = {
 export type WorkingItem = {
   kind: 'working';
   id: string;
+  startedAt?: number;
 };
 
 export type TurnOutcomeItem = {
@@ -326,7 +328,16 @@ export type TurnOutcomeItem = {
   outcome: TranscriptTurnOutcome;
 };
 
-export type SyntheticItem = ThinkingGroupItem | WorkingItem | TurnOutcomeItem;
+export type ActivityGroupItem = {
+  kind: 'activity-group';
+  id: string;
+  groupType: 'work' | 'turn' | 'subagents';
+  durationMs?: number;
+  items: readonly (ChatItem | ActivityGroupItem)[];
+  active: boolean;
+};
+
+export type SyntheticItem = ActivityGroupItem | ThinkingGroupItem | WorkingItem | TurnOutcomeItem;
 
 export type ChatItem =
   | TranscriptItem

@@ -19,6 +19,11 @@
 import { useTheme } from '@components/contexts/ThemeContext';
 import { HEADER_ROW_EXTRA_H, ROW_H } from '@components/engine/row-metrics';
 import { CollapseHeader } from '@components/primitives/CollapseHeader';
+import { IconPlanList } from '@components/primitives/icons/IconPlanList';
+import { IconTerminal } from '@components/primitives/icons/IconTerminal';
+import { messageUnitDef } from '@components/rows/message/message.def';
+import { subagentSessionUnitDef } from '@components/rows/subagent-session/subagent-session.def';
+import { thinkingUnitDef } from '@components/rows/thinking/thinking.def';
 import { diffUnitDef } from '@components/rows/tools/diff/diff.def';
 import { executeUnitDef } from '@components/rows/tools/execute/execute.def';
 import { fileOpUnitDef } from '@components/rows/tools/file-op/file-op.def';
@@ -53,6 +58,7 @@ const TOOL_GROUP_VARS: ToolGroupVars = {
 };
 
 const SUBAGENT_GROUP_BOTTOM_SPACER_H = 6;
+const ACTIVITY_DETAIL_MAX_HEIGHT = 320;
 
 // ── Child dispatch table ──────────────────────────────────────────────────────
 //
@@ -62,6 +68,9 @@ const SUBAGENT_GROUP_BOTTOM_SPACER_H = 6;
 // oxlint-disable-next-line typescript/no-explicit-any -- registry boundary
 const CHILD_DEFS: Record<string, UnitDef<any, any>> = {
   tool: toolUnitDef,
+  message: messageUnitDef,
+  thinking: thinkingUnitDef,
+  'subagent-session': subagentSessionUnitDef,
   subagent: subagentUnitDef,
   execute: executeUnitDef,
   diff: diffUnitDef,
@@ -111,7 +120,8 @@ function toolGroupUnitH(node: ItemNode, ctx: MeasureCtx, vars: ToolGroupVars): n
   const hH = nodeHeaderH(node, ctx);
   const isExpanded = ctx.expanded(node.item.id);
   const chH = isExpanded ? childrenHeight(node, ctx, vars) : 0;
-  return hH + chH + subagentGroupBottomSpacerH(node.item);
+  const bodyH = node.activityGroup ? Math.min(ACTIVITY_DETAIL_MAX_HEIGHT, chH) : chH;
+  return hH + bodyH + subagentGroupBottomSpacerH(node.item);
 }
 
 // ── ChildStack ────────────────────────────────────────────────────────────────
@@ -151,6 +161,7 @@ function ChildStack(props: { node: ItemNode; ctx: RenderCtx; vars: ToolGroupVars
     <For each={props.node.children}>
       {(child, i) => (
         <div
+          data-activity-item={child.item.id}
           style={{
             'margin-top': i() > 0 ? `${props.vars.childGap}px` : undefined,
           }}
@@ -189,13 +200,25 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
     return item.kind;
   };
 
+  const activityIcon = () => {
+    if (!props.data.activityGroup || props.data.activityGroup === 'turn') return undefined;
+    const children = props.data.children;
+    let source = children.at(-1);
+    for (const child of children) {
+      if (child.headerState.active) source = child;
+    }
+    return source?.item.kind === 'execute' ? <IconTerminal /> : <IconPlanList />;
+  };
+
+  // The outer row owns the clip. Nested cards measure only their own content.
+  const childContext: RenderCtx = { ...props.ctx, clipHeight: undefined };
   const childStack = () => (
     <Show
       when={isSubagent()}
-      fallback={<ChildStack node={props.data} ctx={props.ctx} vars={props.vars} />}
+      fallback={<ChildStack node={props.data} ctx={childContext} vars={props.vars} />}
     >
       <div class={subagentChildrenOffset}>
-        <ChildStack node={props.data} ctx={props.ctx} vars={props.vars} />
+        <ChildStack node={props.data} ctx={childContext} vars={props.vars} />
       </div>
     </Show>
   );
@@ -203,6 +226,7 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
   return (
     <div
       class={toolGroupRoot}
+      data-activity-group={props.data.activityGroup}
       style={assignInlineVars(toolGroupCardVars, pxTokens({ height: totalH() }))}
     >
       <Show
@@ -212,6 +236,8 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
             id={props.data.item.id}
             expanded={isExpanded()}
             active={props.data.headerState.active}
+            truncate={!!props.data.activityGroup}
+            icon={activityIcon()}
             awaitingPermission={props.data.headerState.awaitingPermission}
             error={props.data.headerState.error}
             errorTitle={props.data.headerState.errorTitle}
@@ -228,7 +254,29 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
           collapsible
         />
       </Show>
-      <Show when={isExpanded()}>{childStack()}</Show>
+      <Show when={isExpanded()}>
+        <Show when={props.data.activityGroup} fallback={childStack()}>
+          <div
+            data-activity-details
+            role="region"
+            aria-label={
+              props.data.activityGroup === 'subagents'
+                ? 'Subagents'
+                : props.data.activityGroup === 'turn'
+                  ? 'Work details'
+                  : 'Tool activity'
+            }
+            tabIndex={0}
+            style={{
+              'max-height': `${ACTIVITY_DETAIL_MAX_HEIGHT}px`,
+              'overflow-y': 'auto',
+              'scrollbar-width': 'thin',
+            }}
+          >
+            {childStack()}
+          </div>
+        </Show>
+      </Show>
       <Show when={isSubagent()}>
         <div style={{ height: `${SUBAGENT_GROUP_BOTTOM_SPACER_H}px` }} />
       </Show>
@@ -243,12 +291,17 @@ export const toolGroupUnitDef = defineUnit<ItemNode, ToolGroupVars>({
   margin: { top: 2, bottom: 2 },
   vars: TOOL_GROUP_VARS,
 
+  collapseIds: function collapseIds(node): string[] {
+    return [node.item.id, ...node.children.flatMap(collapseIds)];
+  },
+
   estimate(node, ctx, _vars): number {
     const hH = nodeHeaderH(node, ctx);
     const isExpanded = ctx.expanded(node.item.id);
     // Approximate: 32px per child.
     const chH = isExpanded ? node.children.length * ROW_H : 0;
-    return hH + chH + subagentGroupBottomSpacerH(node.item);
+    const bodyH = node.activityGroup ? Math.min(ACTIVITY_DETAIL_MAX_HEIGHT, chH) : chH;
+    return hH + bodyH + subagentGroupBottomSpacerH(node.item);
   },
 
   measure(node, ctx, vars): number {

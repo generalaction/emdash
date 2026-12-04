@@ -126,10 +126,17 @@ function nextTurnSeq(t: TranscriptSlice): number {
 function openTurn(
   t: TranscriptSlice,
   deps: ReducerDeps,
-  initiator: TranscriptTurnInitiator
+  initiator: TranscriptTurnInitiator,
+  startedAt: number | undefined
 ): TranscriptSlice {
   const id = makeTurnId(deps.conversationId, nextTurnIndex(t));
-  const turn: TranscriptTurn = { id, seq: nextTurnSeq(t), initiator, items: [] };
+  const turn: TranscriptTurn = {
+    id,
+    seq: nextTurnSeq(t),
+    initiator,
+    items: [],
+    ...(startedAt === undefined ? {} : { startedAt }),
+  };
   return { ...t, active: turn };
 }
 
@@ -603,7 +610,15 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   }
 
   if (input.kind === 'turn_end') {
-    const transcript = closeActive(s.transcript, input.at, input.outcome);
+    const active = s.transcript.active;
+    const timed =
+      active?.startedAt === undefined
+        ? s.transcript
+        : {
+            ...s.transcript,
+            active: { ...active, durationMs: Math.max(0, input.at - active.startedAt) },
+          };
+    const transcript = closeActive(timed, input.at, input.outcome);
     return transcript === s.transcript
       ? { ...s, segment: initialSegment() }
       : { ...s, transcript, segment: initialSegment() };
@@ -737,12 +752,13 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   let t = s.transcript;
   let segment = s.segment;
   const plan = updatePlanSlice(s.plan, event, input.at);
+  const startedAt = s.replaying ? undefined : input.at;
 
   // OPEN boundary: a new user message starts a new turn.
   if (event.kind === 'message' && event.role === 'user') {
     if (isNewUserMessage(t.active, event, segment)) {
       t = closeActive(t, input.at);
-      t = openTurn(t, deps, 'user');
+      t = openTurn(t, deps, 'user', startedAt);
       segment = initialSegment();
     }
   }
@@ -750,7 +766,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   const route = routeEvent(event, s.toolOwners, t.active?.id ?? null, s.planTurnId);
   // Only foreground content or a new root invocation can open an agent turn.
   if (route.turnId === null && route.foreground) {
-    t = openTurn(t, deps, 'agent');
+    t = openTurn(t, deps, 'agent', startedAt);
     segment = initialSegment();
   }
   const turnId = route.turnId ?? (route.foreground ? t.active?.id : null);

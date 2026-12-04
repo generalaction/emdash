@@ -123,6 +123,7 @@ export type UnitRowProps = {
    * createHeightTween (legacy path for isolated stories / tests).
    */
   tweenRegistry?: TweenRegistry;
+  animateDisclosures?: boolean;
   /** True when the unit's source item is in activeTurn (currently streaming). */
   isActiveTurn?: boolean;
   /** Per-instance cache bundle from ChatRoot. */
@@ -195,6 +196,7 @@ export function UnitRow(props: UnitRowProps) {
   let previousExpansionState = untrack(expansionState);
   const heldExpandedIds = new Set<string>();
   const shouldAnimate = (): boolean => {
+    if (props.animateDisclosures === false) return false;
     const current = expansionState();
     const previous = new Map(previousExpansionState.map(({ id, expanded }) => [id, expanded]));
     const changed = current.some(

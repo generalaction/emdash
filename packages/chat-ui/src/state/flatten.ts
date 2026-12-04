@@ -42,6 +42,7 @@ import { resolveSeamGap } from '@core/spacing';
 import type { ItemSegmenter, Margin, RenderUnit, SegmentCtx } from '@core/units';
 import { stampGroupRoles } from '@core/units';
 import type {
+  ActivityGroupItem,
   ChatItem,
   ChatMessage,
   ChatThinking,
@@ -49,6 +50,7 @@ import type {
   ThinkingGroupItem,
   TranscriptTurn,
 } from '@/model';
+import { groupTurnActivity } from './activity-groups';
 import type { ToolHeaderState } from './tool-header-state';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -73,6 +75,7 @@ export type ItemNode = {
   item: ChatItem;
   children: ItemNode[];
   headerState: ToolHeaderState;
+  activityGroup?: ActivityGroupItem['groupType'];
 };
 
 // ── flattenTier ───────────────────────────────────────────────────────────────
@@ -130,8 +133,16 @@ export function flattenTier(
 
   for (const turn of turns) {
     const items = turn.items as readonly ChatItem[];
-    for (let i = 0; i < items.length;) {
-      const item = items[i];
+    const displayItems = ctx.compactActivity ? groupTurnActivity(turn, ctx.active) : items;
+    let working = ctx.active && (ctx.compactActivity || shouldShowWorking(items));
+    const showWorking = () =>
+      processItem({ kind: 'working', id: `${turn.id}:working`, startedAt: turn.startedAt });
+    for (let i = 0; i < displayItems.length;) {
+      const item = displayItems[i];
+      if (working && ctx.compactActivity && !(item.kind === 'message' && item.role === 'user')) {
+        showWorking();
+        working = false;
+      }
       if (item.kind !== 'thinking') {
         processItem(item);
         i += 1;
@@ -139,15 +150,13 @@ export function flattenTier(
       }
 
       let end = i + 1;
-      while (end < items.length && items[end].kind === 'thinking') end += 1;
-      const steps = items.slice(i, end) as ChatThinking[];
+      while (end < displayItems.length && displayItems[end].kind === 'thinking') end += 1;
+      const steps = displayItems.slice(i, end) as ChatThinking[];
       processItem(steps.length === 1 ? item : thinkingGroup(steps));
       i = end;
     }
 
-    if (ctx.active && shouldShowWorking(items)) {
-      processItem({ kind: 'working', id: `${turn.id}:working` });
-    }
+    if (working) showWorking();
 
     if (!ctx.active && turn.outcome && turn.outcome.kind !== 'done') {
       processItem({ kind: 'turn-outcome', id: `${turn.id}:outcome`, outcome: turn.outcome });

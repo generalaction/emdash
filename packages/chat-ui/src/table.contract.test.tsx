@@ -5,7 +5,11 @@
  * cell widths with the horizontal scroll viewport.
  */
 
-import { TABLE_BORDER, TABLE_SCROLLBAR_SIZE } from '@components/rows/markdown/table/geometry';
+import {
+  TABLE_BORDER,
+  TABLE_CELL_PAD_Y,
+  TABLE_SCROLLBAR_SIZE,
+} from '@components/rows/markdown/table/geometry';
 import { DEFAULT_THEME } from '@core/theme';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createChatContext } from '@/chat-context';
@@ -21,7 +25,10 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-function mountTable(markdown: string): {
+function mountTable(
+  markdown: string,
+  width = 800
+): {
   host: HTMLElement;
   context: ReturnType<typeof createChatContext>;
 } {
@@ -45,7 +52,7 @@ function mountTable(markdown: string): {
   ]);
 
   const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:500px;';
+  host.style.cssText = `position:fixed;top:0;left:0;width:${width}px;height:500px;`;
   document.body.appendChild(host);
   const view = createChatView({ context, state, parent: host });
 
@@ -87,7 +94,7 @@ describe('Markdown table overflow', () => {
     expect(scrollViewport!.offsetHeight).toBe(table!.offsetHeight + 2 * TABLE_BORDER);
   });
 
-  it('uses horizontal scrolling instead of truncating wide cell content', async () => {
+  it('wraps prose cells within the chat width and reserves their full height', async () => {
     const { host, context } = mountTable(
       [
         '| Bird | Typical habitat | Diet | Flight ability | Notable attributes |',
@@ -104,9 +111,10 @@ describe('Markdown table overflow', () => {
     const scrollViewport = table?.parentElement;
     expect(table).not.toBeNull();
     expect(scrollViewport).not.toBeNull();
-    expect(scrollViewport!.scrollWidth).toBeGreaterThan(scrollViewport!.clientWidth);
-    expect(scrollViewport!.offsetHeight).toBe(
-      table!.offsetHeight + 2 * TABLE_BORDER + TABLE_SCROLLBAR_SIZE
+    expect(scrollViewport!.scrollWidth).toBe(scrollViewport!.clientWidth);
+    expect(scrollViewport!.offsetHeight).toBe(table!.offsetHeight + 2 * TABLE_BORDER);
+    expect(table!.rows[1].offsetHeight).toBeGreaterThan(
+      DEFAULT_THEME.fonts.body.lineHeight + 2 * TABLE_CELL_PAD_Y + TABLE_BORDER
     );
     expect(table!.style.tableLayout).toBe('fixed');
 
@@ -120,7 +128,86 @@ describe('Markdown table overflow', () => {
       expect(cell.scrollWidth, cell.textContent ?? '').toBeLessThanOrEqual(cell.clientWidth);
     }
 
-    scrollViewport!.scrollLeft = scrollViewport!.scrollWidth;
-    expect(scrollViewport!.scrollLeft).toBeGreaterThan(0);
+    expect(scrollViewport!.scrollLeft).toBe(0);
+  });
+
+  it('wraps long identifiers in a narrow chat and reflows when the pane gets wider', async () => {
+    const identifier = 'workspace/src/' + 'reallyLongIdentifier'.repeat(8) + '.tsx';
+    const { host, context } = mountTable(
+      [
+        '| Component | File |',
+        '| --- | --- |',
+        `| Renderer | ${identifier} |`,
+        '',
+        'The next paragraph stays below the table.',
+      ].join('\n'),
+      360
+    );
+    await waitForFontMeasurement(context);
+
+    const table = host.querySelector('table')!;
+    const viewport = table.parentElement!;
+    expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+    const cell = table.rows[1].cells[1];
+    expect(cell.textContent).toBe(identifier);
+    expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+    expect(viewport.clientHeight).toBe(table.offsetHeight);
+
+    const rowHeight = table.rows[1].offsetHeight;
+    host.style.width = '800px';
+    await expect.poll(() => table.rows[1].offsetHeight).toBeLessThan(rowHeight);
+    expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+    expect(viewport.clientHeight).toBe(table.offsetHeight);
+  });
+
+  it('fits the height reserved for mixed prose and long tokens in narrow cells', async () => {
+    const { host, context } = mountTable(
+      [
+        '| First column | Description of the table | Other column |',
+        '| --- | --- | --- |',
+        `| row | Many words after ${'A'.repeat(60)} long boundary | value |`,
+        '| row | Mixed 日本語 with emoji 🙂 and /some-long/path/to-a-file.ts | value |',
+      ].join('\n'),
+      300
+    );
+    await waitForFontMeasurement(context);
+
+    const table = host.querySelector('table')!;
+    const viewport = table.parentElement!;
+    expect(viewport.clientHeight).toBeGreaterThanOrEqual(table.offsetHeight);
+    expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+    const reservedHeight = viewport.clientHeight;
+    host.style.width = '800px';
+    await expect.poll(() => viewport.clientHeight).toBeLessThan(reservedHeight);
+    expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+  });
+
+  it('scrolls only the table when its minimum column widths exceed the chat lane', async () => {
+    const columns = Array.from({ length: 10 }, (_, i) => `Column ${i + 1}`);
+    const { host, context } = mountTable(
+      [
+        `| ${columns.join(' | ')} |`,
+        `| ${columns.map(() => '---').join(' | ')} |`,
+        `| ${columns.map(() => 'Descriptive value for this column').join(' | ')} |`,
+      ].join('\n'),
+      360
+    );
+    await waitForFontMeasurement(context);
+
+    const table = host.querySelector('table')!;
+    const viewport = table.parentElement!;
+    expect(viewport.scrollWidth).toBeGreaterThan(viewport.clientWidth);
+    expect(viewport.offsetHeight).toBe(
+      table.offsetHeight + 2 * TABLE_BORDER + TABLE_SCROLLBAR_SIZE
+    );
+    expect(viewport.clientHeight).toBeGreaterThanOrEqual(table.offsetHeight);
+    const chat = host.querySelector('[data-chat-scroll]')!;
+    expect(chat.scrollWidth).toBe(chat.clientWidth);
+
+    viewport.scrollLeft = viewport.scrollWidth;
+    expect(viewport.scrollLeft).toBeGreaterThan(0);
+    expect(table.rows[1].cells[9].getBoundingClientRect().right).toBeLessThanOrEqual(
+      viewport.getBoundingClientRect().right
+    );
   });
 });

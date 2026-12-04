@@ -795,7 +795,10 @@ describe('Claude background notifications', () => {
     updates.forEach((update, i) => live.push(update, i));
     live.endTurn(5);
     const replay = AcpTranscriptParser.replay(updates, deps);
-    expect(replay.committed).toEqual(live.history);
+    expect(live.history[0]).toMatchObject({ startedAt: 0, durationMs: 5 });
+    expect(replay.committed).toEqual(
+      live.history.map((turn) => ({ ...turn, startedAt: undefined, durationMs: undefined }))
+    );
     expect(replay.active).toBeNull();
     expect(replay.agents).toEqual([]);
   });

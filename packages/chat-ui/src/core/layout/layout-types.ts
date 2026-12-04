@@ -72,6 +72,11 @@ export type CodeLaidOut = {
 };
 
 /** Table block: formula-measured, single-line cells with horizontal overflow. */
+export type TableCellLayout = {
+  text: string;
+  lines: string[];
+};
+
 export type TableLaidOut = {
   kind: 'table';
   id: string;
@@ -82,8 +87,8 @@ export type TableLaidOut = {
   colWidths: number[];
   /** Sum of colWidths; may exceed the available width and trigger horizontal scroll. */
   tableWidth: number;
-  header: string[];
-  rows: string[][];
+  header: TableCellLayout[];
+  rows: TableCellLayout[][];
 };
 
 export type BlockLaidOut = ProseLaidOut | CodeLaidOut | TableLaidOut;
