@@ -131,7 +131,10 @@ describe('AppService.openIn', () => {
     );
     mocks.spawn.mockImplementation(() => {
       const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-      setTimeout(() => child.emit('spawn'), 0);
+      setTimeout(() => {
+        child.emit('spawn');
+        child.emit('exit', 0);
+      }, 0);
       return child;
     });
   });
@@ -378,15 +381,15 @@ describe('AppService.openIn', () => {
       const target = `C:\\projects\\${name}`;
       await appService.openIn({ app: 'terminal', path: target });
       // The folder reaches cmd through an environment variable and the working directory.
-      expect(mocks.execFile).toHaveBeenCalledWith(
+      expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
         ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
         expect.objectContaining({
           cwd: target,
           env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: target }),
           windowsVerbatimArguments: true,
-        }),
-        expect.any(Function)
+          stdio: 'ignore',
+        })
       );
       expect(mocks.exec).not.toHaveBeenCalled();
     }
@@ -406,6 +409,72 @@ describe('AppService.openIn', () => {
     }
   });
 
+  describe('Windows launch', () => {
+    // A child whose exit code is decided by the test and that never closes any stream, like a
+    // cmd whose `start`ed window keeps inherited handles open.
+    function childExiting(code: number | null, error?: Error) {
+      mocks.spawn.mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+        setTimeout(() => (error ? child.emit('error', error) : child.emit('exit', code)), 0);
+        return child;
+      });
+    }
+
+    it('reports success as soon as cmd exits, without pipes for the app to inherit', async () => {
+      childExiting(0);
+      await expect(
+        appService.openIn({ app: 'terminal', path: 'C:\\projects\\app' })
+      ).resolves.toBeUndefined();
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        'cmd.exe',
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
+        expect.objectContaining({ stdio: 'ignore', cwd: 'C:\\projects\\app' })
+      );
+      expect(mocks.execFile).not.toHaveBeenCalled();
+      expect(mocks.exec).not.toHaveBeenCalled();
+    });
+
+    it('reports a launch that fails, including its fallback', async () => {
+      childExiting(9009);
+      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
+        'Zed could not be started (exit code 9009).'
+      );
+    });
+
+    it('reports a launch that cannot start cmd', async () => {
+      childExiting(null, Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }));
+      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
+        'ENOENT'
+      );
+    });
+
+    it('opens a network folder in a terminal only through a launcher that takes the path', async () => {
+      childExiting(0);
+      await appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' });
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        'cmd.exe',
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%""'],
+        expect.objectContaining({
+          env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: '\\\\server\\share\\dir' }),
+        })
+      );
+    });
+
+    it('says so when that launcher is missing for a network folder', async () => {
+      childExiting(9009);
+      await expect(
+        appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' })
+      ).rejects.toThrow('could not open the network folder');
+    });
+
+    it('refuses a network folder for an app that only opens in its working directory', async () => {
+      await expect(
+        appService.openIn({ app: 'hyper', path: '\\\\server\\share\\dir' })
+      ).rejects.toThrow('cannot open a network folder on Windows');
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    });
+  });
+
   it('falls back to devenv on PATH when vswhere is missing', async () => {
     mocks.execFile.mockImplementation(
       (
@@ -414,20 +483,20 @@ describe('AppService.openIn', () => {
         _options: ExecFileOptions,
         callback: (error: Error | null, stdout: string) => void
       ) => {
-        if (file === 'cmd.exe') return callback(null, '');
         callback(Object.assign(new Error('missing'), { code: 'ENOENT' }), '');
       }
     );
     await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
-    expect(mocks.execFile).toHaveBeenCalledWith(
+    expect(mocks.spawn).toHaveBeenCalledWith(
       'cmd.exe',
       ['/d', '/v:off', '/s', '/c', '"start "" devenv "%EMDASH_OPEN_IN_PATH%""'],
       expect.objectContaining({
         env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: 'C:/workspace' }),
-      }),
-      expect.any(Function)
+        stdio: 'ignore',
+      })
     );
-    expect(mocks.spawn).not.toHaveBeenCalled();
+    // devenv is not started directly: the only process started is cmd.
+    expect(mocks.spawn.mock.calls.map(([file]) => file)).toEqual(['cmd.exe']);
   });
 });
 

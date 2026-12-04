@@ -311,9 +311,20 @@ describe('Windows open-in commands (property)', () => {
     fc.assert(
       fc.property(fc.constantFrom(...windowsTemplates), windowsTarget, ({ commands }, target) => {
         const built = buildWindowsOpenCommand(commands, target);
-        const reference = buildWindowsOpenCommand(commands, 'C:\\reference');
-        // The command does not depend on the folder at all.
+        // The command does not depend on the folder, only on whether it is a network folder.
+        const network = target.startsWith('\\\\');
+        const reference = buildWindowsOpenCommand(
+          commands,
+          network ? '\\\\reference\\share' : 'C:\\reference'
+        );
         expect(built.args).toEqual(reference.args);
+        expect(built.network).toBe(network);
+        if (network) {
+          // cmd cannot start in a network folder, so every command left must carry the folder.
+          const kept = built.args[4]!.slice(1, -1).split(' || ').filter(Boolean);
+          expect(kept.length).toBe(commands.length - built.omitted);
+          for (const part of kept) expect(part).toContain(`%${OPEN_IN_PATH_ENV}%`);
+        }
         expect(built.args.slice(0, 4)).toEqual(['/d', '/v:off', '/s', '/c']);
         expect(built.args[4]).not.toContain('{{');
         // The folder arrives whole, without a trailing backslash (a drive root keeps `\.`).

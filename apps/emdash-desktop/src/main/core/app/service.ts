@@ -1,4 +1,4 @@
-import { exec, execFile } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
@@ -573,7 +573,7 @@ class AppService implements Disposable {
     if (commands.length === 0) throw new Error('Unsupported platform or app');
 
     if (process.platform === 'win32') {
-      await runWindowsOpenCommand(commands, target);
+      await runWindowsOpenCommand(commands, target, label);
       return;
     }
 
@@ -686,14 +686,25 @@ export const OPEN_IN_PATH_ENV = 'EMDASH_OPEN_IN_PATH';
 export function buildWindowsOpenCommand(
   commands: readonly string[],
   target: string
-): { file: string; args: string[]; cwd: string; folder: string } {
+): {
+  file: string;
+  args: string[];
+  cwd: string;
+  folder: string;
+  network: boolean;
+  omitted: number;
+} {
   if (/["\r\n]/.test(target)) throw new Error('Invalid folder path');
   // A trailing backslash would escape the closing quote for most Windows programs.
   const trimmed = target.replace(/\\+$/, '');
   // A drive root keeps `X:\.`; an extended-length drive root needs no `\\?\` prefix.
   const drive = /^(?:\\\\\?\\)?([A-Za-z]:)$/.exec(trimmed);
   const folder = drive ? `${drive[1]}\\.` : trimmed === '' ? '\\.' : trimmed;
-  const command = commands
+  // cmd cannot use a network folder as its working directory (it falls back to the Windows
+  // directory), so a command that relies on the working directory is left out for one.
+  const network = /^\\\\(?!\?\\[A-Za-z]:)/.test(folder);
+  const usable = network ? commands.filter((cmd) => /\{\{path(?:_raw)?\}\}/.test(cmd)) : commands;
+  const command = usable
     .map((cmd) =>
       cmd
         .replace('{{path}}', `"%${OPEN_IN_PATH_ENV}%"`)
@@ -705,24 +716,39 @@ export function buildWindowsOpenCommand(
     args: ['/d', '/v:off', '/s', '/c', `"${command}"`],
     cwd: target,
     folder,
+    network,
+    omitted: commands.length - usable.length,
   };
 }
 
-async function runWindowsOpenCommand(commands: readonly string[], target: string): Promise<void> {
-  const { file, args, cwd, folder } = buildWindowsOpenCommand(commands, target);
+async function runWindowsOpenCommand(
+  commands: readonly string[],
+  target: string,
+  label: string
+): Promise<void> {
+  const built = buildWindowsOpenCommand(commands, target);
+  if (built.omitted === commands.length) {
+    throw new Error(`${label} cannot open a network folder on Windows.`);
+  }
   await new Promise<void>((resolve, reject) => {
-    execFile(
-      file,
-      args,
-      {
-        cwd,
-        env: { ...buildExternalToolEnv(), [OPEN_IN_PATH_ENV]: folder },
-        windowsVerbatimArguments: true,
-      },
-      (err) => {
-        if (err) return reject(err);
-        resolve();
-      }
-    );
+    // No pipes: an app started through `start`, or a window started directly, would inherit them
+    // and keep this call open until it closes. Only cmd's own exit decides the outcome.
+    const child = spawn(built.file, built.args, {
+      cwd: built.cwd,
+      env: { ...buildExternalToolEnv(), [OPEN_IN_PATH_ENV]: built.folder },
+      windowsVerbatimArguments: true,
+      stdio: 'ignore',
+    });
+    child.once('error', reject);
+    child.once('exit', (code) => {
+      if (code === 0) return resolve();
+      reject(
+        new Error(
+          built.omitted > 0
+            ? `${label} could not open the network folder (exit code ${code}).`
+            : `${label} could not be started (exit code ${code}).`
+        )
+      );
+    });
   });
 }
