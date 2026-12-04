@@ -1,15 +1,11 @@
 import os from 'node:os';
-import { dirname } from 'node:path';
 import type { Logger } from '@emdash/shared/logger';
 import type { PluginRegistry } from '@emdash/shared/plugins';
 import { defineWireComponent, requireContract } from '@emdash/wire/worker';
 import { z } from 'zod';
 import { tuiAgentsContract } from '#runtimes/tui-agents/api';
 import { createTuiAgentsController } from '#runtimes/tui-agents/node/api/controller';
-import {
-  cleanupStalePromptSpills,
-  promptFolderRecordPath,
-} from '#runtimes/tui-agents/node/runtime/prompt-spill';
+import { cleanupStalePromptSpills } from '#runtimes/tui-agents/node/runtime/prompt-spill';
 import { TuiAgentsRuntime } from '#runtimes/tui-agents/node/runtime/runtime';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
@@ -75,15 +71,8 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         env,
         homeDir,
       });
-      // Kept with the runtime's other per-user state: the session intents file's directory.
-      const promptFolderRecord = promptFolderRecordPath(
-        process.platform,
-        config.intentsFilePath && dirname(config.intentsFilePath),
-        homeDir
-      );
       const runtime = new TuiAgentsRuntime({
         agentHost,
-        promptFolderRecord,
         env,
         exec,
         intents,
@@ -98,7 +87,6 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         logger: runtimeLogger,
       });
       void cleanupStalePromptSpills({
-        fallbackRecord: promptFolderRecord,
         onError: (error) =>
           runtimeLogger.warn('Failed to clean stale TUI prompt files', { error: String(error) }),
       });

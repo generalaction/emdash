@@ -167,19 +167,14 @@ describe('spillPromptForCmd', () => {
       await mkdir(join(base, 'Windows', 'Temp'), { recursive: true });
       for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = join(base, 'Jörg');
       process.env.SystemRoot = join(base, 'Windows');
-      const record = join(base, 'data', 'tui-prompt-folders.txt');
-      const result = await spillPromptForCmd('say "hi"', { fallbackRecord: record });
-      spills.push(result);
+      const result = await spill('say "hi"');
       expect(pointedFile(result.prompt).startsWith(slashed(join(base, 'Windows', 'Temp')))).toBe(
         true
       );
-      // The folder is recorded, since the stale sweep cannot list that shared folder.
+      // The folder goes when the prompt is cleaned up.
       const folder = pointedFile(result.prompt).replace(/\/task-context\.md$/, '');
-      expect((await readFile(record, 'utf8')).split('\n').map(slashed)).toContain(folder);
-      // Its directory is created for the user only.
-      if (process.platform !== 'win32') {
-        expect((await stat(join(base, 'data'))).mode & 0o777).toBe(0o700);
-      }
+      await result.cleanup();
+      await expect(stat(folder)).rejects.toThrow();
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];

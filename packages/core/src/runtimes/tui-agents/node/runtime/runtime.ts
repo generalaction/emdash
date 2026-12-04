@@ -964,7 +964,6 @@ export class TuiAgentsRuntime {
       this.deps.spillPrompt ??
       ((text) =>
         (throughCmd ? spillPromptForCmd : spillLargePrompt)(text, {
-          fallbackRecord: this.deps.promptFolderRecord,
           onError: (error, promptLength) =>
             this.deps.logger.warn('Failed to write the TUI prompt to a file', {
               conversationId,
