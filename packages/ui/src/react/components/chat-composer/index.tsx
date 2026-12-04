@@ -193,6 +193,11 @@ export interface ComposerAgentOption {
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 
+export type ComposerQueuedPromptEdit = {
+  prompt: ComposerQueuedPrompt;
+  text: string;
+};
+
 export interface ChatComposerProps {
   disabled?: boolean;
   isWorking?: boolean;
@@ -312,6 +317,11 @@ export interface ChatComposerProps {
 
   /** Prompts accepted while the agent is busy and waiting to be sent. */
   queuedPrompts?: ComposerQueuedPrompt[];
+  /** A conversation can own the edit so it can recover the text on agent exit. */
+  queuedPromptEdit?: {
+    value: ComposerQueuedPromptEdit | null;
+    onChange: (edit: ComposerQueuedPromptEdit | null) => void;
+  };
   /** Return false if the queued prompt could not be updated. */
   onEditQueuedPrompt?: (id: string, text: string) => void | boolean | Promise<boolean>;
   onDeleteQueuedPrompt?: (id: string) => void;
@@ -708,6 +718,7 @@ export function ChatComposer({
   permissionQueueCount = 1,
   onResolvePermission,
   queuedPrompts = [],
+  queuedPromptEdit,
   onEditQueuedPrompt,
   onDeleteQueuedPrompt,
   onReorderQueuedPrompts,
@@ -718,28 +729,33 @@ export function ChatComposer({
   const editorRef = useRef<PromptEditorRef | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [editorText, setEditorText] = useState('');
-  const [editingPrompt, setEditingPrompt] = useState<ComposerQueuedPrompt | null>(null);
-  const [queuedEditText, setQueuedEditText] = useState('');
+  const [localQueuedEdit, setLocalQueuedEdit] = useState<ComposerQueuedPromptEdit | null>(null);
+  const queuedEdit = queuedPromptEdit ? queuedPromptEdit.value : localQueuedEdit;
+  const setQueuedEdit = queuedPromptEdit ? queuedPromptEdit.onChange : setLocalQueuedEdit;
+  const editingPrompt = queuedEdit?.prompt ?? null;
+  const editingPromptId = editingPrompt?.id;
+  const queuedEditText = queuedEdit?.text ?? '';
   const [savingQueuedEdit, setSavingQueuedEdit] = useState(false);
   const [queuedEditFailed, setQueuedEditFailed] = useState(false);
   const queuedEditorRef = useRef<PromptEditorRef | null>(null);
   const queuedEditInFlight = useRef(false);
+  const wasEditingQueuedPrompt = useRef(false);
 
   useEffect(() => {
-    if (editingPrompt) queuedEditorRef.current?.focus();
-  }, [editingPrompt]);
+    if (editingPromptId) {
+      queuedEditorRef.current?.focus();
+    } else if (wasEditingQueuedPrompt.current) {
+      editorRef.current?.focus();
+    }
+    wasEditingQueuedPrompt.current = editingPromptId !== undefined;
+  }, [editingPromptId]);
 
-  const finishQueuedEdit = () => {
-    setEditingPrompt(null);
-    setQueuedEditText('');
-    requestAnimationFrame(() => editorRef.current?.focus());
-  };
+  const finishQueuedEdit = () => setQueuedEdit(null);
 
   const startQueuedEdit = (prompt: ComposerQueuedPrompt) => {
-    if (disabled || editingPrompt) return;
-    setQueuedEditText(prompt.text);
+    if (disabled || editingPrompt || queuedEditInFlight.current) return;
     setQueuedEditFailed(false);
-    setEditingPrompt(prompt);
+    setQueuedEdit({ prompt, text: prompt.text });
   };
 
   const canSaveQueuedEdit =
@@ -1066,7 +1082,7 @@ export function ChatComposer({
             ariaLabel="Edit queued prompt"
             onEscape={finishQueuedEdit}
             disabled={disabled || savingQueuedEdit}
-            onChange={setQueuedEditText}
+            onChange={(text) => setQueuedEdit({ prompt: editingPrompt, text })}
             onSubmit={canSaveQueuedEdit ? (text) => void saveQueuedEdit(text) : undefined}
             clearOnSubmit={false}
             allowEmptySubmit={editingPrompt.hasAttachments}

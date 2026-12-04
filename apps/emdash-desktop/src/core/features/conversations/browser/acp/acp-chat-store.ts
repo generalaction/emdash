@@ -15,6 +15,7 @@ import {
   PromptEditorModel,
   type CommandItem,
   type ComposerQueuedPrompt,
+  type ComposerQueuedPromptEdit,
 } from '@emdash/ui/react/components';
 import { toast } from '@emdash/ui/react/primitives';
 import type { BlobSource } from '@emdash/wire/rpc';
@@ -113,6 +114,7 @@ export class AcpChatStore {
   }
   draftAttachments: AcpPromptAttachment[] = [];
   unconfirmedPromptIds: string[] = [];
+  queuedPromptEdit: ComposerQueuedPromptEdit | null = null;
 
   private _view: ChatView | null = null;
   private _bootstrapped = false;
@@ -169,6 +171,7 @@ export class AcpChatStore {
       mcpServers: computed,
       permissionQueue: computed,
       queuedPrompts: computed,
+      queuedPromptEdit: observable.ref,
       usage: computed,
       affordances: computed,
       isEmpty: computed,
@@ -178,6 +181,7 @@ export class AcpChatStore {
       configuredOptions: computed,
       setOption: action,
       resolvePermission: action,
+      setQueuedPromptEdit: action,
       editQueuedPrompt: action,
       deleteQueuedPrompt: action,
       reorderQueuedPrompts: action,
@@ -256,6 +260,13 @@ export class AcpChatStore {
             conversationId: this.conversationId,
             composer: this.composerModel,
             draftText: this._draftText,
+            queuedEdit: {
+              read: () => {
+                const edit = this.queuedPromptEdit;
+                return edit ? { id: edit.prompt.id, text: edit.text } : null;
+              },
+              clear: () => this.setQueuedPromptEdit(null),
+            },
             attachmentIds: () => this.draftAttachments.map(({ ref }) => ref.id),
             addAttachments: (added) => this.addDraftAttachments(added.map((ref) => ({ ref }))),
             draft: this._draftHandle,
@@ -554,6 +565,10 @@ export class AcpChatStore {
     const request = this.permissionQueue[0];
     if (!request) return;
     void this.session?.resolvePermission(request.requestId, optionId);
+  }
+
+  setQueuedPromptEdit(edit: ComposerQueuedPromptEdit | null): void {
+    this.queuedPromptEdit = edit;
   }
 
   async editQueuedPrompt(id: string, text: string): Promise<boolean> {

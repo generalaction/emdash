@@ -105,6 +105,8 @@ vi.mock('@core/primitives/mementos/browser', () => ({
       handle: () => ({
         value: { version: '1', text: '', attachments: [] },
         autoPersist: () => () => {},
+        update: () => {},
+        flush: async () => {},
       }),
     }),
   }),
@@ -211,6 +213,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     },
   ];
   const queued = observable.box(prompts);
+  const returned = observable.box<QueuedPrompt[]>([]);
+  const deleteQueuedPrompt = vi.fn<AcpLiveSession['deleteQueuedPrompt']>(async (id) => {
+    runInAction(() => returned.set(returned.get().filter((prompt) => prompt.id !== id)));
+    return ok(undefined);
+  });
   const currentTurn = observable.box<string | null>('active-turn');
   const editQueuedPrompt = vi.fn<AcpLiveSession['editQueuedPrompt']>(async (id, input) => {
     runInAction(() =>
@@ -240,12 +247,14 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
           isGenerating: true,
           pendingPermissions: [],
           queuedPrompts: queued.get(),
+          returnedPrompts: returned.get(),
         }),
       },
       config: { current: () => ({ availableCommands: [] }) },
       usage: { current: () => null },
       mcpServers: { current: () => [] },
       editQueuedPrompt,
+      deleteQueuedPrompt,
       changeQueuePromptOrder,
       cancelTurn,
       sendPrompt,
@@ -325,6 +334,25 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     expect(cancelTurn).toHaveBeenLastCalledWith(null);
     expect(openModal).not.toHaveBeenCalled();
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
+
+    await act(async () => page.getByRole('button', { name: 'Edit queued prompt 2' }).click());
+    await editText('Recovered edit');
+    await act(async () => {
+      runInAction(() => {
+        returned.set(queued.get());
+        queued.set([]);
+      });
+    });
+    await expect
+      .element(page.getByRole('textbox', { name: 'Edit queued prompt' }))
+      .not.toBeInTheDocument();
+    await expect.element(visibleEditor).toHaveFocus();
+    expect(store.draftText).toBe(
+      'Unsent follow-up draft\n\nOriginal queued text\n\nRecovered edit'
+    );
+    expect(store.draftAttachments.map(({ ref }) => ref.id)).toEqual([attachment.id]);
+    expect(deleteQueuedPrompt.mock.calls).toEqual([['queued-1'], ['queued-2']]);
+    expect(sendPrompt).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     parent.remove();
