@@ -12,7 +12,27 @@ import { PromptEditorModel, ChatComposer } from '@emdash/ui/react/components';
 import { act, cleanup, render } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppMenuEvents } from '@renderer/app/app-menu-events';
 import { editCommandForHostEvent, runEditCommand } from '@renderer/lib/edit-commands';
+
+// The desktop host's event stream, fed by the test; no navigation is needed here.
+const host = vi.hoisted(() => ({ onEvent: null as null | ((event: { type: string }) => void) }));
+vi.mock('@renderer/lib/runtime/desktop-wire-client', () => ({
+  getDesktopWireClient: async () => ({
+    host: {
+      events: {
+        subscribe: async (_: unknown, handlers: { onEvent: (event: { type: string }) => void }) => {
+          host.onEvent = handlers.onEvent;
+          return () => {};
+        },
+      },
+    },
+    browser: { events: { subscribe: async () => () => {} } },
+  }),
+}));
+vi.mock('@core/features/workbench/contributions/browser/notification-open-handlers', () => ({
+  useRegisterNotificationOpenHandlers: () => {},
+}));
 
 afterEach(() => {
   cleanup();
@@ -32,8 +52,10 @@ describe('Edit menu Undo and Redo', () => {
       const field = document.body.appendChild(document.createElement(tag));
       field.focus();
       typeNative('first');
-      typeNative(' second');
-      expect(field.value).toBe('first second');
+      // Typing on at the same place merges into one browser undo step; an edit elsewhere does not.
+      field.setSelectionRange(0, 0);
+      typeNative('zero ');
+      expect(field.value).toBe('zero first');
       expect(runEditCommand('undo')).toBe(true);
       expect(field.value).toBe('first');
       expect(runEditCommand('undo')).toBe(true);
@@ -41,7 +63,7 @@ describe('Edit menu Undo and Redo', () => {
       expect(runEditCommand('redo')).toBe(true);
       expect(field.value).toBe('first');
       expect(runEditCommand('redo')).toBe(true);
-      expect(field.value).toBe('first second');
+      expect(field.value).toBe('zero first');
     });
   }
 
@@ -102,6 +124,18 @@ describe('Edit menu Undo and Redo', () => {
     typeNative('ls');
     expect(runEditCommand('undo')).toBe(false);
     expect(helper.value).toBe('ls');
+  });
+
+  it('runs the Edit menu events from the desktop host on the focused field', async () => {
+    render(createElement(AppMenuEvents));
+    await vi.waitFor(() => expect(host.onEvent).not.toBeNull());
+    const field = document.body.appendChild(document.createElement('input'));
+    field.focus();
+    typeNative('typed');
+    host.onEvent!({ type: 'menu-undo' });
+    expect(field.value).toBe('');
+    host.onEvent!({ type: 'menu-redo' });
+    expect(field.value).toBe('typed');
   });
 
   it('maps the desktop host menu events to the commands', () => {

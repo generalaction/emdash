@@ -228,7 +228,9 @@ export const zenModeCommand = defineCommand({
   title: 'Zen Mode',
   description: 'Hide both sidebars',
   category: 'View',
+  // Control+Z is undo on Windows and Linux: text fields keep it.
   keybinding: keybinding.settings('zenMode', 'Control+Z', {
+    ignoreWhenTextInputFocused: true,
     ignoreWhenEditorFocused: true,
     ignoreWhenBrowserFocused: true,
   }),
