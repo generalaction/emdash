@@ -22,8 +22,9 @@ export function SkillsInfoBox() {
         >
           Anthropic
         </a>{' '}
-        catalogs. Install a skill to make it available across all your coding agents. Skills follow
-        the open{' '}
+        catalogs. An installed skill is linked into ~/.agents/skills, which Codex, Cursor, Gemini
+        CLI and many other agents read, and into ~/.claude/skills for Claude Code. Skills follow the
+        open{' '}
         <a
           href="https://agentskills.io"
           target="_blank"

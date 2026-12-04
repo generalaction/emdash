@@ -1,5 +1,9 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { mergeSkillsInstalledState, type CatalogIndex } from '@emdash/core/primitives/skills/api';
+import {
+  mergeSkillsInstalledState,
+  type CatalogIndex,
+  type CatalogSkill,
+} from '@emdash/core/primitives/skills/api';
 import { useToast } from '@emdash/ui/react/primitives';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
@@ -59,18 +63,19 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
       const skillsClient = await getSkillsClient();
       const result = await skillsClient.install({ host, skill: payload.data });
       if (!result.success) throw new Error(result.error.message);
-      return skillId;
+      const installId = payload.data.installId ?? payload.data.id;
+      return { skillId, installed: result.data.skills.find((s) => s.installId === installId) };
     },
     onError: (error) => {
       toast.error('Install failed', { description: error.message });
     },
-    onSuccess: (skillId) => {
+    onSuccess: ({ skillId, installed }) => {
       const skill = queryClient
         .getQueryData<CatalogIndex>(CATALOG_QUERY_KEY)
         ?.skills.find((s) => s.id === skillId);
 
       captureTelemetry('skill_installed', { source: skill?.source });
-      toast('Skill installed', { description: `${skillId} is now available across your agents` });
+      toast('Skill installed', { description: `${skillId}: ${agentAvailability(installed)}` });
       void queryClient.invalidateQueries({ queryKey: ['skills', 'skillssh-search'] });
       queryClient.removeQueries({ queryKey: ['skills', 'detail'] });
     },
@@ -202,3 +207,18 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
 }
 
 export type UseSkillsResult = ReturnType<typeof useSkills>;
+
+/** Where an installed skill was linked for agents, and where an existing entry was left alone. */
+function agentAvailability(skill: CatalogSkill | undefined): string {
+  const linked = (skill?.agentLinks?.linked ?? []).map((l) =>
+    l === '~/.claude/skills'
+      ? 'Claude Code'
+      : `agents that read ${l} (Codex, Cursor, Gemini CLI and others)`
+  );
+  const skipped = skill?.agentLinks?.skipped ?? [];
+  return `${linked.length ? `available to ${linked.join(' and ')}.` : 'not linked for any agent.'}${
+    skipped.length
+      ? ` Not linked in ${skipped.join(' and ')}: something with this name is already there.`
+      : ''
+  }`;
+}
