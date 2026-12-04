@@ -596,6 +596,10 @@ const ComposerForStore = observer(function ComposerForStore({
           permissionQueueCount={store.permissionQueue.length}
           onResolvePermission={handleResolvePermission}
           queuedPrompts={store.queuedPrompts}
+          queuedPromptEdit={{
+            value: store.queuedPromptEdit,
+            onChange: (edit) => store.setQueuedPromptEdit(edit),
+          }}
           onEditQueuedPrompt={(id, text) => store.editQueuedPrompt(id, text)}
           onDeleteQueuedPrompt={(id) => store.deleteQueuedPrompt(id)}
           onReorderQueuedPrompts={(ids) => store.reorderQueuedPrompts(ids)}
