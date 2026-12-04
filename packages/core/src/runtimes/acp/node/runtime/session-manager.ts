@@ -451,12 +451,14 @@ export class SessionManager {
 
   async cancel(
     conversationId: string,
-    expectedTurnId?: string
+    expectedTurnId?: string | null
   ): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
     if (!record) return ok();
-    if (expectedTurnId !== undefined && record.cell.sessionState.activeTurnId !== expectedTurnId) {
-      return ok();
+    if (expectedTurnId !== undefined) {
+      const current = record.cell.sessionState;
+      if (current.activeTurnId !== expectedTurnId) return ok();
+      if (expectedTurnId === null && current.backgroundAgentCount === 0) return ok();
     }
     // Which children this Stop covers is fixed now, before anything is awaited: the router
     // marks the parent calls reported so far and claims the active children they started.

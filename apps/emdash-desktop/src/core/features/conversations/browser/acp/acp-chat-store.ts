@@ -856,7 +856,7 @@ export class AcpChatStore {
   private async _sendQueuedPromptNow(id: string): Promise<void> {
     const session = this.session;
     if (!session) return;
-    const { activeTurnId, queuedPrompts } = session.sessionState.current();
+    const { activeTurnId, backgroundAgentCount, queuedPrompts } = session.sessionState.current();
     if (!queuedPrompts.some((prompt) => prompt.id === id)) return;
 
     const ids = [
@@ -869,7 +869,8 @@ export class AcpChatStore {
       return;
     }
 
-    if (!activeTurnId || this.session !== session || this._disposed) return;
+    if (this.session !== session || this._disposed) return;
+    if (activeTurnId === null && backgroundAgentCount === 0) return;
     const cancelResult = await session.cancelTurn(activeTurnId);
     if (!cancelResult.success) {
       this._toastError('Failed to send queued prompt', cancelResult.error);

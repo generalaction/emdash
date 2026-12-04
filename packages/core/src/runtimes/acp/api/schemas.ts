@@ -48,7 +48,8 @@ export const changeQueuePromptOrderCommandSchema = z.object({
 });
 export const cancelTurnCommandSchema = z.object({
   conversationId: z.string(),
-  expectedTurnId: z.string().optional(),
+  // Null limits cancellation to background work while no prompted turn is active.
+  expectedTurnId: z.string().nullable().optional(),
 });
 export const setOptionCommandSchema = z.object({
   conversationId: z.string(),

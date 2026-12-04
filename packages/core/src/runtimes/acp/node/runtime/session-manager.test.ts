@@ -532,6 +532,7 @@ describe('AcpRuntime session manager', () => {
 
     const second = await startTurn(h, rt, conversationId, 'second');
     await expect(rt.cancelTurn(conversationId, firstId!)).resolves.toEqual(ok());
+    await expect(rt.cancelTurn(conversationId, null)).resolves.toEqual(ok());
     expect(h.agent.cancel).not.toHaveBeenCalled();
     second.turn.resolve({ stopReason: 'end_turn' });
     await second.sent;
@@ -3069,7 +3070,8 @@ describe('provider-native option persistence', () => {
       const second = deferred<{ stopReason: 'end_turn' }>();
       agent.prompt.mockImplementationOnce(() => second.promise);
 
-      await rt.cancelTurn(conversationId);
+      expect(rt.getSessionState(conversationId).activeTurnId).toBeNull();
+      await expect(rt.cancelTurn(conversationId, null)).resolves.toEqual(ok());
       await client.sessionUpdate(subagent('child-1'));
 
       expect(cancelled()).toContain('child-1');
