@@ -1,7 +1,8 @@
 /**
  * Law: for every interleaving of scheduler ticks, clock jumps (sleep/resume), manual run-now,
  * workspace/session outcomes (ok, error, executor throw), cancels, enable/disable, reschedules
- * and app crash/restart, the real AutomationScheduler + AutomationRunStore + executor keep:
+ * and app crash/restart, with one to three worker slots, the real AutomationScheduler +
+ * AutomationRunStore + executor keep:
  *
  *   1. at most one in-flight run per automation, and at most `maxConcurrentRuns` overall;
  *   2. a run is in flight in the store exactly while the current process has a worker for it
@@ -10,8 +11,8 @@
  *      fails after a worker finishes is caught and logged, never escapes);
  *   3. a run's status only moves forward, terminal states are final, and facts once recorded
  *      (start time, workspace, branch, conversation) are never dropped;
- *   4. every run reported through `onRunChanged` equals what the store holds, and every stored
- *      change is reported;
+ *   4. every run reported through `onRunChanged` equals what the store holds, and every run store
+ *      write is reported once, in write order;
  *   5. after each reconcile (including the one at start after downtime) every enabled automation
  *      has exactly one scheduled run, at the next occurrence after now; no due occurrence is left
  *      behind; each occurrence runs at most once;
@@ -82,8 +83,9 @@ vi.mock('./cron', async (importOriginal) => {
 
 const MINUTE = 60_000;
 const TICK_MS = MINUTE;
-// One slot, so the two automations still compete for it.
-const MAX_CONCURRENT = 1;
+// Each case draws a slot count: with one slot the two automations compete for it; with more,
+// runs of the same automation can reach a free slot together.
+const MAX_SLOTS = 3;
 const START = Date.UTC(2026, 6, 16, 8, 59);
 const AUTOMATIONS = ['auto-a', 'auto-b'] as const;
 const EXPRS: Record<(typeof AUTOMATIONS)[number], readonly [string, string]> = {
@@ -225,8 +227,10 @@ class World {
   private callsStarted = 0;
   readonly violations: string[] = [];
   private readonly seen = new Map<string, AutomationRun>();
-  /** The seq of the last version of each run reported through `onRunChanged`. */
-  private readonly reported = new Map<string, number>();
+  /** Every successful run store write, as `id@seq`, in order. */
+  private readonly written: string[] = [];
+  /** Every run reported through `onRunChanged`, as `id@seq`, in order. */
+  private readonly reported: string[] = [];
   private identity = 0;
   /** When set, the next `listQueuedRuns` throws (a failing queue drain). */
   drainFaultArmed = false;
@@ -236,7 +240,10 @@ class World {
   drainStale = false;
   scheduler!: AutomationScheduler;
 
-  constructor(readonly handle: TempStoreHandle<AutomationsDb>) {
+  constructor(
+    readonly handle: TempStoreHandle<AutomationsDb>,
+    readonly maxConcurrent: number
+  ) {
     // One database per test file; each run starts from empty tables and a fresh journal.
     handle.db.delete(automationRuns).run();
     handle.db.delete(automationDeployments).run();
@@ -251,6 +258,18 @@ class World {
         throw new Error('database is locked');
       }
       return listQueuedRuns(limit);
+    };
+    const insertRun = this.runStore.insertRun.bind(this.runStore);
+    this.runStore.insertRun = (run) => {
+      const stored = insertRun(run);
+      if (stored) this.written.push(`${stored.id}@${stored.seq}`);
+      return stored;
+    };
+    const transitionRun = this.runStore.transitionRun.bind(this.runStore);
+    this.runStore.transitionRun = (id, from, patch) => {
+      const stored = transitionRun(id, from, patch);
+      if (stored) this.written.push(`${stored.id}@${stored.seq}`);
+      return stored;
     };
     for (const id of AUTOMATIONS) {
       this.deploymentStore.upsertDeployment(deploymentFor(id, true, 0, 1), START);
@@ -299,7 +318,7 @@ class World {
       }),
       clock: this.clock,
       tickIntervalMs: TICK_MS,
-      maxConcurrentRuns: MAX_CONCURRENT,
+      maxConcurrentRuns: this.maxConcurrent,
       onRunChanged,
       createRunIdentity: () => {
         this.identity += 1;
@@ -356,11 +375,11 @@ class World {
 
   /** Changes whenever a run is reported or a worker call starts or settles. */
   signature(): string {
-    return `${[...this.reported.values()].join(',')}|${this.pending.length}|${this.callsStarted}`;
+    return `${this.reported.length}|${this.pending.length}|${this.callsStarted}`;
   }
 
   private onRunChanged(run: AutomationRun): void {
-    this.reported.set(run.id, run.seq);
+    this.reported.push(`${run.id}@${run.seq}`);
     const stored = this.runStore.getRun(run.id);
     // JSON equality: an absent optional field and `undefined` mean the same thing.
     if (JSON.stringify(run) !== JSON.stringify(stored)) {
@@ -406,12 +425,9 @@ class World {
     ).toBe(this.drainFaultsFired);
     const now = this.clock.now();
 
-    // 4. Every stored change was reported.
-    for (const run of runs) {
-      if (this.reported.get(run.id) === run.seq) continue;
-      expect(this.reported.get(run.id), `${run.id} stored as ${run.status} but not reported`).toBe(
-        run.seq
-      );
+    // 4. Every stored change was reported, once and in order.
+    if (this.reported.join() !== this.written.join()) {
+      expect(this.reported, 'runs reported vs run store writes').toEqual(this.written);
     }
 
     // 1. Concurrency.
@@ -428,7 +444,7 @@ class World {
     expect(inFlight.map((run) => run.id).sort(), 'in-flight runs vs live worker calls').toEqual(
       [...working].sort()
     );
-    expect(inFlight.length, 'in-flight runs overall').toBeLessThanOrEqual(MAX_CONCURRENT);
+    expect(inFlight.length, 'in-flight runs overall').toBeLessThanOrEqual(this.maxConcurrent);
 
     // 3. Forward-only status and durable facts.
     for (const run of runs) {
@@ -481,7 +497,7 @@ class World {
     const queued = runs.filter((run) => run.status === 'queued');
     if (queued.length > 0 && !this.drainStale) {
       expect(inFlight.length, `queued ${queued.map((run) => run.id)} with a free slot`).toBe(
-        MAX_CONCURRENT
+        this.maxConcurrent
       );
     }
   }
@@ -534,11 +550,12 @@ type ModelAutomation = {
   lastOccurrence: number | null;
 };
 type Model = {
+  maxConcurrent: number;
   automations: Record<AutomationKey, ModelAutomation>;
   runs: Map<string, ModelRun>;
 };
 
-function initialModel(): Model {
+function initialModel(maxConcurrent: number): Model {
   const automation = (): ModelAutomation => ({
     enabled: true,
     exprIndex: 0,
@@ -547,6 +564,7 @@ function initialModel(): Model {
     lastOccurrence: null,
   });
   return {
+    maxConcurrent,
     automations: { 'auto-a': automation(), 'auto-b': automation() },
     runs: new Map(),
   };
@@ -622,7 +640,7 @@ function observe(model: Model, w: World, manualFor: AutomationKey | null = null)
       problems.push(`${runId} started while ${run.automationId} is disabled`);
     } else if (automation.inFlight !== null) {
       problems.push(`${runId} started while ${automation.inFlight} of ${run.automationId} runs`);
-    } else if (inFlightIds(model).length >= MAX_CONCURRENT) {
+    } else if (inFlightIds(model).length >= model.maxConcurrent) {
       problems.push(`${runId} started with every worker slot taken`);
     } else if (
       run.triggerKind === 'cron' &&
@@ -844,20 +862,24 @@ describe('AutomationScheduler (property)', () => {
     'runs every due occurrence at most once, one run per automation, and recovers runs',
     async () => {
       await fc.assert(
-        fc.asyncProperty(fc.commands(commands, { maxCommands: 20 }), async (cmds) => {
-          const world = new World(handle);
-          activeWorld = world;
-          const model = initialModel();
-          try {
-            world.boot();
-            await settle();
-            observe(model, world);
-            await fc.asyncModelRun(() => ({ model, real: world }), cmds);
-          } finally {
-            await world.scheduler.stop();
-            world.clock.crash();
+        fc.asyncProperty(
+          fc.integer({ min: 1, max: MAX_SLOTS }),
+          fc.commands(commands, { maxCommands: 20 }),
+          async (slots, cmds) => {
+            const world = new World(handle, slots);
+            activeWorld = world;
+            const model = initialModel(slots);
+            try {
+              world.boot();
+              await settle();
+              observe(model, world);
+              await fc.asyncModelRun(() => ({ model, real: world }), cmds);
+            } finally {
+              await world.scheduler.stop();
+              world.clock.crash();
+            }
           }
-        }),
+        ),
         {
           interruptAfterTimeLimit: Math.floor(TIMEOUT_MS * 0.8),
           markInterruptAsFailure: true,

@@ -72,12 +72,15 @@ describe('automation telemetry', () => {
     const names = () => mocks.capture.mock.calls.map(([name]) => name);
     expect(names()).toEqual(['automation_run_started', 'automation_run_completed']);
 
-    // Released: a later run event with the same id is tracked afresh rather than retained.
+    // Released: later start and completion events with the same id are tracked afresh rather
+    // than retained.
     stepCompleted(run('provisioning_workspace'));
+    stepCompleted(run('done'));
     expect(names()).toEqual([
       'automation_run_started',
       'automation_run_completed',
       'automation_run_started',
+      'automation_run_completed',
     ]);
   });
 });
