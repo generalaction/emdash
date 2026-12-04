@@ -4,15 +4,15 @@
  * Law: for every skill name n (valid, path-like, traversal, arbitrary text) and every home
  * directory holding other skills and unrelated files,
  * - `installSkill({ id: n })` fails and changes nothing when `isValidSkillName(n)` is false, and
- *   otherwise changes nothing outside `.agentskills/<n>/`;
- * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and nothing else.
+ *   otherwise changes nothing outside `.agentskills/<n>/` and its link in `.agents/skills/<n>`;
+ * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and that link.
  * Runs against the real `createLocalPluginFs` in a temporary home under `os.tmpdir()`.
  *
  * Guards:
  * - ea556067f9 fix: validate skillId in install/uninstall to prevent path traversal (#1527),
  *   install half only (removal is not guarded here).
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
@@ -60,17 +60,22 @@ async function makeHome(others: string[]) {
     agentHost: { fs, homeDir: home },
     logger: noopLogger,
   } as unknown as AgentConfigRuntimeDeps;
-  return { home, manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()) };
+  const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+  // Listing links the existing skills into `.agents/skills`; the laws start from that state.
+  await manager.refresh();
+  return { home, manager };
 }
 
-/** Every file under the home's parent, relative path -> content. */
+/** Every file under the home's parent, relative path -> content (a link -> its target). */
 async function snapshot(home: string): Promise<Map<string, string>> {
   const root = path.dirname(home);
   const files = new Map<string, string>();
   async function walk(dir: string): Promise<void> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(full);
+      if (entry.isSymbolicLink())
+        files.set(path.relative(root, full), `-> ${await readlink(full)}`);
+      else if (entry.isDirectory()) await walk(full);
       else files.set(path.relative(root, full), await readFile(full, 'utf-8'));
     }
   }
@@ -80,7 +85,8 @@ async function snapshot(home: string): Promise<Map<string, string>> {
 
 function outside(files: Map<string, string>, name: string): Map<string, string> {
   const prefix = path.join('home', '.agentskills', name) + path.sep;
-  return new Map([...files].filter(([file]) => !file.startsWith(prefix)));
+  const link = path.join('home', '.agents', 'skills', name);
+  return new Map([...files].filter(([file]) => !file.startsWith(prefix) && file !== link));
 }
 
 describe('AgentSkillsManager names', () => {

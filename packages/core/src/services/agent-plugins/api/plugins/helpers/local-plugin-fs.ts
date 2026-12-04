@@ -64,6 +64,13 @@ export function createLocalPluginFs(root: string): PluginFs {
         return [];
       }
     },
+    async readlink(path: string): Promise<string | null> {
+      return fs.readlink(resolveSafe(path)).catch(() => null);
+    },
+    async symlink(target: string, path: string): Promise<void> {
+      await fs.mkdir(dirname(resolveSafe(path)), { recursive: true });
+      await fs.symlink(target, resolveSafe(path), 'junction'); // a junction needs no rights on Windows
+    },
     async realpath(path: string): Promise<string | null> {
       try {
         return await fs.realpath(resolveSafe(path));

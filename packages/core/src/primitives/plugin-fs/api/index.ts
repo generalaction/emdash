@@ -9,4 +9,8 @@ export interface PluginFs {
    * exist. Optional: in-memory implementations have no links to resolve.
    */
   realpath?(path: string): Promise<string | null>;
+  /** The target of the link at `path`, or null when `path` is missing or not a link. Optional. */
+  readlink?(path: string): Promise<string | null>;
+  /** Creates a link at `path` to the absolute `target` (a junction on Windows) and its parents. */
+  symlink?(target: string, path: string): Promise<void>;
 }

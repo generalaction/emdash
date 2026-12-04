@@ -38,6 +38,8 @@ export const catalogSkillSchema = z.object({
   frontmatter: skillFrontmatterSchema,
   installed: z.boolean(),
   localPath: z.string().optional(),
+  /** Agent skill folders that link to this skill, and those left alone (a different entry). */
+  agentLinks: z.object({ linked: z.array(z.string()), skipped: z.array(z.string()) }).optional(),
 });
 
 export const catalogIndexSchema = z.object({

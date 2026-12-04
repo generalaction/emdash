@@ -1,4 +1,4 @@
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
@@ -16,6 +16,11 @@ import type { AgentConfigRuntimeDeps } from './types';
 const SKILLS_ROOT = '.agentskills';
 const EMDASH_META = `${SKILLS_ROOT}/.emdash`;
 const SKILLSH_INSTALLS_PATH = `${EMDASH_META}/skillssh-installs.json`;
+/** Agents' own skill folders a skill is linked into; Claude Code's only when `~/.claude` exists. */
+const AGENT_SKILL_DIRS = [
+  { label: '~/.agents/skills', dir: '.agents/skills', requires: null },
+  { label: '~/.claude/skills', dir: '.claude/skills', requires: '.claude' },
+] as const;
 
 type SkillInstallPayload = {
   id: string;
@@ -85,6 +90,7 @@ export class AgentSkillsManager {
       // Any listed skill can be removed, whatever its folder name. The name is one path segment, so
       // this deletes the child itself; for a symlink that is the link, never what it points to.
       if (!isSkillFolderName(name)) return err(invalidSkillName(name));
+      await unlinkFromAgents(this.deps.agentHost.fs, name);
       await this.deps.agentHost.fs.delete(`${SKILLS_ROOT}/${name}`);
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
       if (installs[name]) {
@@ -150,6 +156,42 @@ async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Prom
   return realRoot !== null && dirname(realDir) === realRoot && basename(realDir) === name;
 }
 
+/** A link target as an absolute path, without Windows' `\\?\` prefix. */
+const linkPath = (target: string) => resolve(target.replace(/^\\\\\?\\/, ''));
+
+/**
+ * Links the skill `name` into the agents' skill folders. An entry that is not our link stays as it
+ * is (reported as skipped); our stale link (to another entry of the skills directory) is replaced.
+ */
+async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string) {
+  const result = { linked: [] as string[], skipped: [] as string[] };
+  for (const { label, dir, requires } of AGENT_SKILL_DIRS) {
+    if (requires && !(await fs.exists(requires))) continue;
+    const path = `${dir}/${name}`;
+    const current = await fs.readlink!(path);
+    const ours = current !== null && linkPath(current) === join(realRoot, name);
+    const stale = current !== null && !ours && dirname(linkPath(current)) === realRoot;
+    if (!ours && (stale || (current === null && !(await fs.exists(path))))) {
+      if (stale) await fs.delete(path);
+      // A link that cannot be made leaves the skill installed and this location skipped.
+      await fs.symlink!(join(realRoot, name), path).catch(() => result.skipped.push(label));
+    } else if (!ours) result.skipped.push(label);
+    if (!result.skipped.includes(label)) result.linked.push(label);
+  }
+  return result;
+}
+
+/** Deletes the agent-folder links that are ours for `name`, and nothing else. */
+async function unlinkFromAgents(fs: PluginFs, name: string): Promise<void> {
+  const realRoot = fs.realpath && fs.readlink ? await fs.realpath(SKILLS_ROOT) : null;
+  for (const { dir } of realRoot ? AGENT_SKILL_DIRS : []) {
+    const current = await fs.readlink!(`${dir}/${name}`);
+    if (current !== null && linkPath(current) === join(realRoot!, name)) {
+      await fs.delete(`${dir}/${name}`);
+    }
+  }
+}
+
 function invalidSkillName(name: string): AgentConfigSkillsError {
   return { type: 'invalid-state', message: `Invalid skill name: "${name}"` };
 }
@@ -161,6 +203,8 @@ function toIoError(error: unknown): AgentConfigSkillsError {
 async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<CatalogSkill[]> {
   const entries = await fs.list(SKILLS_ROOT);
   const provenance = await readSkillShInstalls(fs);
+  // Listing also adds missing agent links, so skills installed earlier reach the agents too.
+  const realRoot = fs.realpath && fs.readlink && fs.symlink ? await fs.realpath(SKILLS_ROOT) : null;
   const skills: CatalogSkill[] = [];
   for (const entry of entries) {
     if (!isSkillFolderName(entry)) continue;
@@ -185,6 +229,8 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
       frontmatter: parsed.frontmatter,
       installed: true,
       localPath: `${homeDir}/${SKILLS_ROOT}/${entry}`,
+      agentLinks:
+        realRoot && isValidSkillName(entry) ? await linkIntoAgents(fs, realRoot, entry) : undefined,
     });
   }
   return skills;
