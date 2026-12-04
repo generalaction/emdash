@@ -49,6 +49,7 @@ export function appendReturnedPrompts(
 ): { text: string; attachments: PromptAttachment[]; added: QueuedPrompt[] } {
   const split = (text: string) => text.split(/\n\s*\n/).map((part) => part.trim());
   const paragraphs = split(draft.text);
+  const claimed: boolean[] = paragraphs.map(() => false);
   const have = new Set(draft.attachmentIds);
   const texts: string[] = [];
   const attachments: PromptAttachment[] = [];
@@ -58,8 +59,12 @@ export function appendReturnedPrompts(
     attachments.push(...missing);
     if (prompt.text.trim() === '') return missing.length > 0;
     const own = split(prompt.text);
-    const at = paragraphs.findIndex((_, i) => own.every((part, j) => paragraphs[i + j] === part));
-    if (at >= 0) paragraphs.splice(at, own.length);
+    // Paragraphs keep their places and are only marked claimed, so a match is always a run of
+    // paragraphs that really were next to each other in the draft.
+    const at = paragraphs.findIndex((_, i) =>
+      own.every((part, j) => paragraphs[i + j] === part && !claimed[i + j])
+    );
+    if (at >= 0) own.forEach((_, j) => (claimed[at + j] = true));
     else texts.push(prompt.text);
     return at < 0 || missing.length > 0;
   });

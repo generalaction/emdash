@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { appendReturnedPrompts } from './prompt';
 import { sessionStateSchema } from './session';
@@ -125,5 +126,57 @@ describe('appendReturnedPrompts keeps attachments', () => {
     expect(
       appendReturnedPrompts({ text: 'continue', attachmentIds: ['a1'] }, [prompt]).added
     ).toEqual([]);
+  });
+});
+
+describe('appendReturnedPrompts matches only what is really in the draft', () => {
+  it('a match never joins paragraphs that were not next to each other', () => {
+    const list = [returned('p1', 'middle'), returned('p2', 'alpha\n\nomega')];
+    const merged = appendReturnedPrompts(
+      { text: 'alpha\n\nmiddle\n\nomega', attachmentIds: [] },
+      list
+    );
+    expect(merged.added.map((prompt) => prompt.id)).toEqual(['p2']);
+    expect(merged.text).toBe('alpha\n\nmiddle\n\nomega\n\nalpha\n\nomega');
+  });
+
+  it('one paragraph is claimed once: two queued "continue" and one typed give one added', () => {
+    const list = [returned('p1', 'continue'), returned('p2', 'continue')];
+    const merged = appendReturnedPrompts({ text: 'continue', attachmentIds: [] }, list);
+    expect(merged.added.map((prompt) => prompt.id)).toEqual(['p2']);
+    expect(merged.text).toBe('continue\n\ncontinue');
+  });
+
+  it('a skipped message is always whole, in a row, in the draft, on paragraphs no other claimed', () => {
+    const word = fc.constantFrom('a', 'b', 'c', 'd');
+    // Messages are often taken from the draft's own paragraphs, adjacent or not.
+    const scenario = fc.array(word, { minLength: 1, maxLength: 6 }).chain((draftParagraphs) => {
+      const picked = fc
+        .uniqueArray(fc.nat({ max: draftParagraphs.length - 1 }), { minLength: 1, maxLength: 3 })
+        .map((indexes) => indexes.sort((a, b) => a - b).map((at) => draftParagraphs[at]!));
+      const message = fc.oneof(picked, fc.array(word, { minLength: 1, maxLength: 3 }));
+      return fc.tuple(fc.constant(draftParagraphs), fc.array(message, { maxLength: 5 }));
+    });
+    fc.assert(
+      fc.property(scenario, ([draftParagraphs, messages]) => {
+        const list = messages.map((parts, i) => returned(`p${i}`, parts.join('\n\n')));
+        const { added } = appendReturnedPrompts(
+          { text: draftParagraphs.join('\n\n'), attachmentIds: [] },
+          list
+        );
+        const claimed = new Set<number>();
+        for (const [i, parts] of messages.entries()) {
+          if (added.some((prompt) => prompt.id === `p${i}`)) continue;
+          // Skipped: some run of unclaimed draft paragraphs equals it exactly.
+          const at = draftParagraphs.findIndex(
+            (_, start) =>
+              parts.every((part, j) => draftParagraphs[start + j] === part) &&
+              parts.every((_, j) => !claimed.has(start + j))
+          );
+          expect(at, `${JSON.stringify(parts)} in ${JSON.stringify(draftParagraphs)}`).not.toBe(-1);
+          parts.forEach((_, j) => claimed.add(at + j));
+        }
+      })
+    );
   });
 });
