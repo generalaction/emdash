@@ -338,6 +338,59 @@ describe('the prompt editor keeps typed and pasted text', () => {
     model.dispose();
   });
 
+  /** A paste event as the system delivers it, with the clipboard's plain text and HTML. */
+  function pasteEvent(text: string, html: string) {
+    const data = {
+      types: ['text/plain', 'text/html'],
+      files: [],
+      getData: (type: string) => (type === 'text/html' ? html : type === 'text/plain' ? text : ''),
+    };
+    return new ClipboardEvent('paste', {
+      clipboardData: data as unknown as DataTransfer,
+      bubbles: true,
+      cancelable: true,
+    });
+  }
+
+  it('pastes text copied from another app as its plain text, keeping blank lines', () => {
+    const model = new PromptEditorModel();
+    const { editor, unmount } = mount(model);
+    const text = 'First with `npm test`.\n\nSecond.\n\nThird.';
+    act(() => {
+      editor.commands.focus('end');
+      editor.view.dom.dispatchEvent(
+        pasteEvent(
+          text,
+          '<p style="color: red">First with `npm test`.</p><p>Second.</p><p>Third.</p>'
+        )
+      );
+    });
+    expect(model.getText()).toBe(text);
+    unmount();
+    model.dispose();
+  });
+
+  it('pastes a copy from a prompt editor, mention included, as the same text', () => {
+    const source = new PromptEditorModel({ text: 'see ' });
+    const from = mount(source);
+    act(() => {
+      from.editor.commands.focus('end');
+      source.insertMention(MENTIONS[0]!.item);
+    });
+    const { dom, text } = from.editor.view.serializeForClipboard(from.editor.state.doc.slice(0));
+    from.unmount();
+    const model = new PromptEditorModel();
+    const { editor, unmount } = mount(model);
+    act(() => {
+      editor.commands.focus('end');
+      editor.view.dom.dispatchEvent(pasteEvent(text, dom.innerHTML));
+    });
+    expect(model.getText()).toBe(source.getText());
+    unmount();
+    model.dispose();
+    source.dispose();
+  });
+
   it('keeps the text of pasted formatted HTML', () => {
     const model = new PromptEditorModel();
     const { editor, unmount } = mount(model);
