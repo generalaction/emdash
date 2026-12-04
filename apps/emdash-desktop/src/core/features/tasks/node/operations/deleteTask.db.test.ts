@@ -1,3 +1,4 @@
+import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import {
   createWorkspaceRegistry,
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { tasks } from '@core/services/app-db/node/schema';
 import { reconcileSweepTriggers } from '@core/services/reconcile-sweep/node/reconcile-sweep-triggers';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
@@ -29,12 +31,22 @@ describe('deleteTask', () => {
     fixture.close();
   });
 
-  async function seedTask(options: { workspace?: boolean } = {}): Promise<void> {
+  async function seedTask(
+    options: { workspace?: boolean; sshConnectionId?: string } = {}
+  ): Promise<void> {
+    const host = options.sshConnectionId
+      ? { location: 'remote' as const, sshConnectionId: options.sshConnectionId }
+      : { location: 'local' as const };
+    if (options.sshConnectionId) {
+      fixture.sqlite
+        .prepare(`INSERT INTO ssh_connections (id, name, host, username) VALUES (?, ?, ?, ?)`)
+        .run(options.sshConnectionId, options.sshConnectionId, 'example.test', 'user');
+    }
     await fixture.db.insert(workspaces).values({
       id: 'repo-root',
       type: 'local',
       kind: 'repository',
-      location: 'local',
+      ...host,
       path: '/repo',
     });
     fixture.sqlite
@@ -47,7 +59,7 @@ describe('deleteTask', () => {
         id: 'workspace-1',
         type: 'local',
         kind: 'worktree',
-        location: 'local',
+        ...host,
         path: '/repo/.worktrees/example',
         parentId: 'repo-root',
         config: {
@@ -162,6 +174,29 @@ describe('deleteTask', () => {
       task_id: 'task-1',
     });
   });
+
+  // f3ef7588f0: deleting an SSH task's worktree evicted the path from the local
+  // file-search runtime (host defaulted to local) and left the remote root registered.
+  it.each([
+    ['local', undefined, LOCAL_HOST_REF],
+    ['ssh', 'ssh-1', hostRef('remote', 'ssh-1')],
+  ] as const)(
+    'evicts the removed worktree from the file-search runtime of its own host (%s)',
+    async (_label, sshConnectionId, expectedHost) => {
+      await seedTask({ sshConnectionId });
+      const { runtimes } = makeRuntimes();
+      const { dependencies, evictFileSearchRoot } = makeDependencies(runtimes);
+
+      const result = await deleteTask(dependencies, { taskId: 'task-1' });
+
+      expect(result.success).toBe(true);
+      expect(evictFileSearchRoot).toHaveBeenCalledTimes(1);
+      expect(evictFileSearchRoot).toHaveBeenCalledWith(
+        hostFileRefFromNativePath('/repo/.worktrees/example', sshConnectionId).path,
+        expectedHost
+      );
+    }
+  );
 
   it('passes deleteBranch through to the verb', async () => {
     await seedTask();
