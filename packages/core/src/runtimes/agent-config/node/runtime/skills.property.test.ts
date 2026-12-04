@@ -7,6 +7,9 @@
  *   otherwise changes nothing outside `.agentskills/<n>/` except writing the link
  *   `.agents/skills/<n>` whose target is exactly the resolved `.agentskills/<n>`;
  * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and that link.
+ * - Windows device names (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`), in any case,
+ *   with or without an extension and with trailing dots or spaces, are not valid skill names on
+ *   any platform: install and create refuse them with "Invalid skill name" and change nothing.
  * Runs against the real `createLocalPluginFs` in a temporary home under `os.tmpdir()`.
  *
  * Guards:
@@ -38,7 +41,26 @@ import type { AgentConfigRuntimeDeps } from './types';
 const timeoutMs = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 
 const validName = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/).filter(isValidSkillName);
+const DEVICES = [
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((d) => [`com${d}`, `lpt${d}`]),
+];
+const deviceName = fc
+  .tuple(
+    fc.constantFrom(...DEVICES),
+    fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+    fc.constantFrom('', '.txt', '.md', '.tar.gz'),
+    fc.constantFrom('', '.', ' ', '..', ' .')
+  )
+  .map(
+    ([device, upper, extension, trailing]) =>
+      [...device].map((c, i) => (upper[i] ? c.toUpperCase() : c)).join('') + extension + trailing
+  );
 const skillNameInput = fc.oneof(
+  deviceName,
   validName,
   fc.constantFrom('', '.', '..', '../x', '../..', 'a/b', '/etc', 'a\\b', '.emdash', 'A', '-a'),
   fc.tuple(fc.constantFrom('..', '.', 'x'), validName).map(([a, b]) => `${a}/${b}`),
@@ -104,6 +126,31 @@ const ourLink = async (home: string, name: string) =>
   `-> ${path.join(await realpath(path.join(home, '.agentskills')), name)}`;
 
 describe('AgentSkillsManager names', () => {
+  it(
+    'install and create refuse Windows device names and change nothing',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(deviceName, fc.boolean(), async (name, create) => {
+          expect(isValidSkillName(name), name).toBe(false);
+          const { home, manager } = await makeHome([]);
+          try {
+            const before = await snapshot(home);
+            const result = create
+              ? await manager.createSkill({ name, description: 'd' })
+              : await manager.installSkill({ id: name, skillMdContent: '---\nname: x\n---\n' });
+            expect(result.success).toBe(false);
+            if (!result.success) expect(result.error.message).toContain('Invalid skill name');
+            expect(await snapshot(home)).toEqual(before);
+          } finally {
+            await rm(path.dirname(home), { recursive: true, force: true });
+          }
+        }),
+        { interruptAfterTimeLimit: timeoutMs * 0.8, markInterruptAsFailure: true }
+      );
+    },
+    timeoutMs
+  );
+
   it(
     'installSkill rejects invalid names and never writes outside .agentskills/<name>/',
     async () => {

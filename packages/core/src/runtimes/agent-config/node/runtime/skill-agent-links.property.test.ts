@@ -13,7 +13,13 @@
  * - user: place a foreign entry (own folder, link elsewhere, an alias link to another skill in the
  *   store, relative links, trailing-slash, `//` and `/./` spellings of our target), delete a store
  *   folder by hand, make an agent folder fail writes (EACCES, EPERM, EROFS, ENOSPC, ENOTDIR,
- *   ELOOP), or swap an entry for a real folder the moment the app next writes or removes it.
+ *   ELOOP), or swap an entry for a real folder the moment the app next writes or removes it;
+ * - Windows results, simulated in the plugin fs: a store the user may not list (its listing reads
+ *   as empty, a strict listing fails with EPERM, `exists` is false and `readlink` null for its
+ *   entries, deleting them fails, and `realpath` of the store itself still succeeds), and a
+ *   location whose new links do not resolve (a junction to a network path).
+ * An unreadable store lists nothing and changes no link; a link that does not resolve is reported
+ * as failed, and one the app has just made is removed again.
  * After every command the agent folders equal the model, and every listing reports each location
  * as linked (ours), skipped (foreign) or failed (with the error code). Every operation succeeds.
  */
@@ -70,6 +76,8 @@ type Model = {
   agents: Map<string, Slot>; // `${location}/${name}`
   failing: Map<number, string>; // location -> error code of every write there
   armed: Set<number>; // locations whose next write or removal meets a swapped-in folder
+  unreadable: boolean; // the store may not be listed or read
+  broken: Set<number>; // locations whose links do not resolve
 };
 type Real = {
   home: string;
@@ -80,8 +88,12 @@ type Real = {
   failing: Map<number, string>;
   armed: Set<number>;
   swapped: string[];
+  unreadable: boolean;
+  broken: Set<number>;
 };
 
+const STORE = '.agentskills';
+const NO_RESOLVE = 'link does not resolve';
 const keyOf = (loc: number, name: string) => `${loc}/${name}`;
 const locs = (m: Model) => (m.withClaude ? [0, 1] : [0]);
 const skillMd = (name: string) => `---\nname: ${name}\ndescription: d\n---\n`;
@@ -106,11 +118,27 @@ function interferingFs(fs: PluginFs, real: () => Real): PluginFs {
       writeFileSync(path.join(r.home, p, 'SKILL.md'), 'swapped');
     }
   };
+  // What Windows gives for a store the user may not list (see the file comment).
+  const denied = (p: string) => real().unreadable && (p === STORE || p.startsWith(`${STORE}/`));
+  const eperm = () => Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  const unresolvable = (p: string) =>
+    [...real().broken].some((loc) => p.startsWith(`${LOCATIONS[loc]!.rel}/`));
   return {
     ...fs,
+    list: async (p) => (denied(p) ? [] : fs.list(p)),
+    readdir: async (p) => {
+      if (denied(p)) throw eperm();
+      return fs.readdir!(p);
+    },
+    exists: async (p) => !denied(p) && fs.exists(p),
+    readlink: async (p) => (denied(p) ? null : fs.readlink!(p)),
+    realpath: async (p) => (unresolvable(p) || (p !== STORE && denied(p)) ? null : fs.realpath!(p)),
     symlink: async (t, p) => (await before(p), fs.symlink!(t, p)),
     removeLink: async (p) => (await before(p), fs.removeLink!(p)),
-    delete: async (p) => (await before(p), fs.delete(p)),
+    delete: async (p) => {
+      if (denied(p)) throw eperm();
+      return (await before(p), fs.delete(p));
+    },
   };
 }
 
@@ -141,6 +169,8 @@ async function makeHome(linkedRoot: boolean, withClaude: boolean) {
     agents: new Map(),
     failing: new Map(),
     armed: new Set(),
+    unreadable: false,
+    broken: new Set(),
   };
   for (const loc of locs(model)) {
     await mkdir(path.join(home, LOCATIONS[loc]!.rel, 'taken'), { recursive: true });
@@ -161,6 +191,8 @@ async function makeHome(linkedRoot: boolean, withClaude: boolean) {
     failing: new Map(),
     armed: new Set(),
     swapped: [],
+    unreadable: false,
+    broken: new Set(),
   };
   const deps = {
     agentHost: { fs: interferingFs(createLocalPluginFs(home), () => real), homeDir: home },
@@ -170,15 +202,19 @@ async function makeHome(linkedRoot: boolean, withClaude: boolean) {
   return { model, real };
 }
 
-/** What a listing does: swapped entries are foreign, missing links appear, orphans of ours go. */
+/**
+ * What a listing does: swapped entries are foreign, missing links appear where they resolve, and
+ * orphans of ours go, but only after the store was listed: an unreadable store changes nothing.
+ */
 function settle(m: Model, r: Real) {
   for (const key of r.swapped.splice(0)) {
     m.armed.delete(Number(key.split('/')[0]));
     m.agents.set(key, { dir: 'swapped' });
   }
+  if (m.unreadable) return;
   for (const loc of locs(m)) {
     for (const name of m.store) {
-      if (!m.agents.has(keyOf(loc, name)) && !m.failing.has(loc)) {
+      if (!m.agents.has(keyOf(loc, name)) && !m.failing.has(loc) && !m.broken.has(loc)) {
         m.agents.set(keyOf(loc, name), 'ours');
       }
     }
@@ -213,15 +249,20 @@ async function check(m: Model, r: Real, listings: CatalogSkill[][]) {
   }
   if (!m.withClaude) expect(await lstat(path.join(r.home, '.claude')).catch(() => null)).toBeNull();
   for (const listed of listings) {
+    // An unreadable store lists as empty (no error is shown yet).
+    if (m.unreadable) expect(listed).toEqual([]);
     for (const skill of listed) {
       const name = skill.installId ?? '';
       const expected = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
       for (const loc of locs(m)) {
         const slot = m.agents.get(keyOf(loc, name));
         const { label } = LOCATIONS[loc]!;
-        if (slot === 'ours') expected.linked.push(label);
+        const failure = m.failing.has(loc) ? m.failing.get(loc) : NO_RESOLVE;
+        // A link that does not resolve is reported as failed, ours or newly made (then removed).
+        if (slot === 'ours' && !m.broken.has(loc)) expected.linked.push(label);
+        else if (slot === 'ours') expected.failed.push(`${label} (${NO_RESOLVE})`);
         else if (slot) expected.skipped.push(label);
-        else expected.failed.push(`${label} (${m.failing.get(loc)})`);
+        else expected.failed.push(`${label} (${failure})`);
       }
       expect(skill.agentLinks, name).toEqual(expected);
     }
@@ -238,10 +279,11 @@ function succeeded<T>(result: { success: boolean; data?: T }): T {
 function appCommand(
   label: string,
   run: (m: Model, r: Real) => Promise<CatalogSkill[][]>,
-  pre: (m: Model) => void = () => {}
+  pre: (m: Model) => void = () => {},
+  allowed: (m: Model) => boolean = () => true
 ): Cmd {
   return {
-    check: () => true,
+    check: allowed,
     async run(m, r) {
       pre(m);
       const listings = await run(m, r);
@@ -258,18 +300,29 @@ const install = (n: string) =>
   appCommand(
     `install ${n}`,
     async (_m, r) => [await installOne(r, n)],
-    (m) => m.store.add(n)
+    (m) => m.store.add(n),
+    (m) => !m.unreadable
   );
 const create = (n: string) =>
-  appCommand(`create ${n}`, async (m, r) => {
-    const result = await r.manager.createSkill({ name: n, description: 'd' });
-    // Creating a skill that is already in the store is refused; anything else succeeds.
-    expect(result.success, `create ${n}`).toBe(!m.store.has(n));
-    m.store.add(n);
-    return result.success ? [result.data] : [];
-  });
+  appCommand(
+    `create ${n}`,
+    async (m, r) => {
+      const result = await r.manager.createSkill({ name: n, description: 'd' });
+      // Creating a skill that is already in the store is refused; anything else succeeds.
+      expect(result.success, `create ${n}`).toBe(!m.store.has(n));
+      m.store.add(n);
+      return result.success ? [result.data] : [];
+    },
+    undefined,
+    (m) => !m.unreadable
+  );
 const remove = (n: string) =>
   appCommand(`remove ${n}`, async (m, r) => {
+    if (m.unreadable) {
+      // Deleting in a store the user may not read fails; nothing changes.
+      expect((await r.manager.removeSkill(n)).success).toBe(false);
+      return [];
+    }
     m.store.delete(n);
     // Our link stays, and is reported, where the location fails writes or is swapped meanwhile.
     const stuck = locs(m)
@@ -290,7 +343,8 @@ const interleave = (a: string, b: string) =>
       Promise.all([installOne(r, a), installOne(r, b), r.manager.refresh()]).then((l) =>
         a === b ? [l[2]] : l
       ),
-    (m) => (m.store.add(a), m.store.add(b))
+    (m) => (m.store.add(a), m.store.add(b)),
+    (m) => !m.unreadable
   );
 
 /** A user's action: it changes the disk and the model the same way; the app does nothing. */
@@ -357,6 +411,25 @@ const setFailing = (loc: number, code: string | null) =>
       }
     }
   );
+const setUnreadable = (on: boolean) =>
+  userCommand(
+    `store ${on ? 'unreadable' : 'readable'}`,
+    () => true,
+    async (m, r) => {
+      m.unreadable = r.unreadable = on;
+    }
+  );
+const setBroken = (loc: number, on: boolean) =>
+  userCommand(
+    `links in ${loc} ${on ? 'do not resolve' : 'resolve'}`,
+    (m) => locs(m).includes(loc),
+    async (m, r) => {
+      for (const set of [m.broken, r.broken]) {
+        if (on) set.add(loc);
+        else set.delete(loc);
+      }
+    }
+  );
 const armSwap = (loc: number) =>
   userCommand(
     `swap in a folder at the next write in ${loc}`,
@@ -382,6 +455,8 @@ const commands = fc.commands(
     nameArb.map(deleteByHand),
     fc.tuple(locArb, fc.option(fc.constantFrom(...CODES))).map(([l, c]) => setFailing(l, c)),
     locArb.map(armSwap),
+    fc.boolean().map(setUnreadable),
+    fc.tuple(locArb, fc.boolean()).map(([l, on]) => setBroken(l, on)),
   ],
   { maxCommands: 10, size: '+1' }
 );

@@ -161,3 +161,16 @@ describe('removeLink', () => {
     expect(await fs.read('target/SKILL.md')).toBe('kept');
   });
 });
+
+describe('readdir', () => {
+  it('lists a folder and throws, unlike list, for a missing path or a file', async () => {
+    const root = mkdtempSync(join(parent, 'readdir-'));
+    const fs = createLocalPluginFs(root);
+    mkdirSync(join(root, 'store', 'a'), { recursive: true });
+    await promises.writeFile(join(root, 'file'), 'x');
+    expect(await fs.readdir!('store')).toEqual(['a']);
+    await expect(fs.readdir!('missing')).rejects.toThrow();
+    await expect(fs.readdir!('file')).rejects.toThrow();
+    expect(await fs.list('missing')).toEqual([]);
+  });
+});
