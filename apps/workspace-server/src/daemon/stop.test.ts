@@ -13,11 +13,14 @@ const health = {
   protocolVersion: '1.0.0',
 };
 
+// Above Linux's largest possible pid (2^22), so the liveness check never reads a real process.
+const NO_SUCH_PID = 2 ** 30;
+
 describe('stopDaemon', () => {
   it('sends SIGTERM and waits for the daemon to stop', async () => {
     const socketPath = await tempSocketPath();
     const paths = daemonPaths(socketPath);
-    await writePidFile(paths.pidPath, 1234);
+    await writePidFile(paths.pidPath, NO_SUCH_PID);
     let killed = false;
 
     const result = await stopDaemon({
@@ -38,7 +41,7 @@ describe('stopDaemon', () => {
       success: true,
       data: {
         status: 'stopped',
-        pid: 1234,
+        pid: NO_SUCH_PID,
       },
     });
     await expect(readFile(paths.pidPath, 'utf8')).rejects.toThrow();
@@ -47,7 +50,7 @@ describe('stopDaemon', () => {
   it('cleans up a stale pid file', async () => {
     const socketPath = await tempSocketPath();
     const paths = daemonPaths(socketPath);
-    await writePidFile(paths.pidPath, 1234);
+    await writePidFile(paths.pidPath, NO_SUCH_PID);
 
     const result = await stopDaemon({
       socketPath,
@@ -61,7 +64,7 @@ describe('stopDaemon', () => {
       success: true,
       data: {
         status: 'not-running',
-        pid: 1234,
+        pid: NO_SUCH_PID,
       },
     });
     await expect(readFile(paths.pidPath, 'utf8')).rejects.toThrow();
