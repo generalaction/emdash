@@ -187,6 +187,8 @@ function windowsMachine(options: {
   slowFolders?: Record<string, number>;
   /** Folders that answer, but whose files' calls never answer. */
   hangingFiles?: readonly string[];
+  /** Paths whose real path is never answered. */
+  hangingRealpath?: readonly string[];
   /** Text `reg export` writes after the key's own section. */
   regExtra?: string;
   missing?: readonly string[];
@@ -246,7 +248,7 @@ function windowsMachine(options: {
     return { isFile: () => false, isDirectory: () => false, isSymbolicLink: () => true };
   });
   mocks.realpath.mockImplementation(async (file: string) => {
-    if (hangs(file)) return never();
+    if (hangs(file) || options.hangingRealpath?.includes(file)) return never();
     const real = options.links?.[file];
     if (real !== undefined) return real;
     if (aliases.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
@@ -996,6 +998,65 @@ describe('AppService.openIn', () => {
 
       const askedOn = (prefix: string) =>
         mocks.stat.mock.calls.filter(([file]) => String(file).startsWith(prefix)).length;
+
+      async function openOn(app: OpenInAppId, path: string, ms: number) {
+        const outcome = appService.openIn({ app, path }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(ms);
+        return Promise.race([outcome, Promise.resolve('pending')]);
+      }
+
+      it('skips a system drive folder that does not answer in 2 s, for a minute', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['C:\\NetTools'], hanging: ['C:\\NetTools'] });
+        expect((await openWithin('vscode', 1_900)).outcome).toBe('pending');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 50)).outcome).toBe('opened');
+        expect(askedOn('C:\\NetTools')).toBe(1);
+        await vi.advanceTimersByTimeAsync(WINDOWS_DEAD_ENTRY_MS);
+        await openWithin('vscode', 2_100);
+        expect(askedOn('C:\\NetTools')).toBe(2);
+      });
+
+      it('never has more than three calls in flight over ten clicks', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['C:\\NetTools', 'Y:\\bin', 'Z:\\bin'],
+          hanging: ['C:\\NetTools', 'Y:', 'Z:'],
+        });
+        for (let click = 0; click < 10; click++) await openWithin('vscode', 3_000);
+        expect(machine.most).toBeLessThanOrEqual(3);
+      });
+
+      it('looks up the project folder real path with two calls stuck elsewhere', async () => {
+        windowsMachine({
+          onPath: ['code-insiders'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin', 'C:\\Link'],
+          hanging: ['Y:', 'Z:'],
+          files: ['C:\\Link\\code.exe'],
+          links: { 'D:\\repo': 'D:\\real\\repo', 'C:\\Link\\code.exe': 'D:\\real\\repo\\code.exe' },
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(windowsLookupState.stuck).toBe(2);
+        mocks.spawn.mockClear();
+        expect(await openOn('vscode', 'D:\\repo', 500)).toBe('opened');
+        expect(mocks.realpath.mock.calls.some(([file]) => file === 'D:\\repo')).toBe(true);
+        // C:\Link\code.exe leads into the project, so the next launcher is used.
+        expect(launched()).toEqual([
+          expect.objectContaining({ program: 'C:\\Tools\\code-insiders.exe' }),
+        ]);
+      });
+
+      it('starts nothing when the project folder real path does not answer', async () => {
+        windowsMachine({ onPath: ['code'], hangingRealpath: ['D:\\repo'] });
+        expect(await openOn('vscode', 'D:\\repo', 2_100)).toBe(
+          'failed: Could not look for VS Code in time; some PATH folders did not respond.'
+        );
+        expect(mocks.spawn).not.toHaveBeenCalled();
+      });
 
       it('keeps two calls stuck when drives that answered before stop answering', async () => {
         const dirs = ['W:\\bin', 'X:\\bin', 'Y:\\bin', 'Z:\\bin'];

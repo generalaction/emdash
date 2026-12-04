@@ -755,8 +755,12 @@ export const WINDOWS_CALL_PATIENCE_MS = 250;
 export const WINDOWS_DEAD_ENTRY_MS = 60_000;
 /** File system calls the lookup may have running and waited for. */
 export const WINDOWS_LOOKUP_CALLS = 2;
-/** Calls that did not answer and may still be outstanding, app-wide. */
+/** Stuck calls up to which a call on a drive or share other than the system drive starts. */
 export const WINDOWS_STUCK_CALLS = 2;
+/** Stuck plus running calls, app-wide; one file system worker stays free for the app. */
+export const WINDOWS_LOOKUP_WORKERS = 3;
+/** How long a call on the system drive, or for the project folder's real path, may take. */
+export const WINDOWS_RESERVED_PATIENCE_MS = 2_000;
 
 /** Lookup state shared by clicks. */
 export const windowsLookupState = {
@@ -780,48 +784,58 @@ export function windowsRoot(path: string): string {
 }
 
 /**
- * Runs a file system call of the lookup. On the Windows system drive a call may take until
- * `until`. On any other drive or share a call is made only while fewer than two calls are stuck
- * and the drive is not being skipped; one that does not answer within the patience marks its
- * drive as skipped for a minute, and its late answer is ignored. Calls run at most
- * `WINDOWS_LOOKUP_CALLS` minus the stuck ones at a time (at least one), so stuck and running
- * calls together never use more than three file system workers. A call that is not made, or
- * that does not answer, gives NO_ANSWER.
+ * Runs a file system call of the lookup. Stuck plus running calls never exceed three, so one
+ * file system worker always stays free; running calls are at most two, fewer while calls are
+ * stuck. Reserved calls (on the Windows system drive, and the project folder's real path) start
+ * while fewer than three calls are stuck and may take two seconds; a system drive call that does
+ * not answer in time skips its PATH folder, not the drive, for a minute. Other calls start only
+ * while fewer than two calls are stuck and may take 250 ms; one that does not answer skips its
+ * drive or share for a minute. A late answer is ignored. A call that is not made, or that does
+ * not answer, gives NO_ANSWER.
  */
 async function lookupCall<T>(
   root: string,
   call: () => Promise<T>,
   until: number,
-  lookup: WindowsLookup
+  lookup: WindowsLookup,
+  options: { entry?: string; reserved?: boolean } = {}
 ) {
   const state = windowsLookupState;
+  // Every waiting call checks again whether it may start.
+  const wake = () => state.waiting.splice(0).forEach((go) => go());
   const system = root === windowsRoot(lookup.systemRoot);
+  const reserved = system || options.reserved === true;
+  const skipKey = system ? options.entry : root;
   const skipped = () =>
     Date.now() >= until ||
-    (!system && ((state.dead.get(root) ?? 0) > Date.now() || state.stuck >= WINDOWS_STUCK_CALLS));
+    state.stuck >= (reserved ? WINDOWS_LOOKUP_WORKERS : WINDOWS_STUCK_CALLS) ||
+    (skipKey !== undefined && (state.dead.get(skipKey) ?? 0) > Date.now());
+  const full = () =>
+    state.calls >= Math.max(1, WINDOWS_LOOKUP_CALLS - state.stuck) ||
+    state.stuck + state.calls >= WINDOWS_LOOKUP_WORKERS;
   if (skipped()) return NO_ANSWER;
-  while (state.calls >= Math.max(1, WINDOWS_LOOKUP_CALLS - state.stuck)) {
+  while (full()) {
     await new Promise<void>((go) => state.waiting.push(go));
+    if (skipped()) return NO_ANSWER;
   }
   state.calls++;
   let timer: NodeJS.Timeout | undefined;
   try {
-    if (skipped()) return NO_ANSWER;
     const work = call().then(
       (value) => ({ value }),
       (error: NodeJS.ErrnoException) => ({ error })
     );
     const late = new Promise<typeof NO_ANSWER>((done) => {
-      const patience = system ? until - Date.now() : WINDOWS_CALL_PATIENCE_MS;
-      timer = setTimeout(done, patience, NO_ANSWER);
+      const patience = reserved ? WINDOWS_RESERVED_PATIENCE_MS : WINDOWS_CALL_PATIENCE_MS;
+      timer = setTimeout(done, Math.min(patience, until - Date.now()), NO_ANSWER);
     });
     const result = await Promise.race([work, late]);
     if (result === NO_ANSWER) {
-      if (!system) state.dead.set(root, Date.now() + WINDOWS_DEAD_ENTRY_MS);
+      if (skipKey !== undefined) state.dead.set(skipKey, Date.now() + WINDOWS_DEAD_ENTRY_MS);
       state.stuck++;
       void work.then(() => {
         state.stuck--;
-        state.waiting.shift()?.();
+        wake();
       });
       return NO_ANSWER;
     }
@@ -830,7 +844,7 @@ async function lookupCall<T>(
   } finally {
     clearTimeout(timer);
     state.calls--;
-    state.waiting.shift()?.();
+    wake();
   }
 }
 
@@ -898,12 +912,15 @@ async function isWindowsProgram(candidate: string, lookup: WindowsLookup, until 
   const key = windowsPathKey(candidate);
   if (!win32.isAbsolute(candidate) || !lookup.runnable.includes(win32.extname(key))) return false;
   const root = windowsRoot(candidate);
-  const info = await lookupCall(root, () => stat(candidate), until, lookup).catch(
+  const entry = { entry: windowsPathKey(win32.dirname(candidate)) };
+  const info = await lookupCall(root, () => stat(candidate), until, lookup, entry).catch(
     (error: NodeJS.ErrnoException) => error
   );
   let link: Awaited<ReturnType<typeof lstat>> | typeof NO_ANSWER | undefined;
   if (info instanceof Error && ['EACCES', 'EPERM'].includes(info.code ?? '')) {
-    link = await lookupCall(root, () => lstat(candidate), until, lookup).catch(() => undefined);
+    link = await lookupCall(root, () => lstat(candidate), until, lookup, entry).catch(
+      () => undefined
+    );
   }
   if (info === NO_ANSWER || link === NO_ANSWER) {
     lookup.incomplete = true;
@@ -911,7 +928,7 @@ async function isWindowsProgram(candidate: string, lookup: WindowsLookup, until 
   }
   const exists = info instanceof Error ? !!link && !link.isDirectory() : info.isFile();
   if (!exists) return false;
-  const real = await lookupCall(root, () => realpath(candidate), until, lookup).catch(
+  const real = await lookupCall(root, () => realpath(candidate), until, lookup, entry).catch(
     () => candidate
   );
   if (real === NO_ANSWER) {
@@ -932,17 +949,21 @@ function probeEntry(dir: string, lookup: WindowsLookup): Promise<boolean> {
   let probe = lookup.probes.get(key);
   if (probe) return probe;
   const root = windowsRoot(dir);
-  const first = lookup.roots.get(root);
+  // On the system drive each folder answers for itself; elsewhere a drive's first check counts.
+  const shared = root !== windowsRoot(lookup.systemRoot);
+  const first = shared ? lookup.roots.get(root) : undefined;
   let answered = true;
   probe = (first ?? Promise.resolve(true)).then(async (rootAnswered) => {
     const info = rootAnswered
-      ? await lookupCall(root, () => stat(dir), lookup.endsAt, lookup).catch(() => undefined)
+      ? await lookupCall(root, () => stat(dir), lookup.endsAt, lookup, { entry: key }).catch(
+          () => undefined
+        )
       : NO_ANSWER;
     answered = info !== NO_ANSWER;
     if (!answered) lookup.incomplete = true;
     return info !== NO_ANSWER && !!info && info.isDirectory();
   });
-  if (!first)
+  if (shared && !first)
     lookup.roots.set(
       root,
       probe.then(() => answered)
@@ -1080,16 +1101,15 @@ async function runWindowsOpenCommand(
   };
   let chosen: { command: string; program: string } | undefined;
   try {
-    const real = lookupCall(
-      windowsRoot(folder),
-      () => realpath(folder),
-      lookup.endsAt,
-      lookup
-    ).catch(() => folder);
+    const real = lookupCall(windowsRoot(folder), () => realpath(folder), lookup.endsAt, lookup, {
+      reserved: true,
+    }).catch(() => folder);
     const realFolder = await beforeDeadline(answer(real), lookup);
-    lookup.folderKeys = [folder, typeof realFolder === 'string' ? realFolder : folder].map(
-      windowsPathKey
-    );
+    // Without the folder's real path, programs cannot be checked against it: start nothing.
+    if (typeof realFolder !== 'string') {
+      throw new Error(`Could not look for ${label} in time; some PATH folders did not respond.`);
+    }
+    lookup.folderKeys = [folder, realFolder].map(windowsPathKey);
     // The first command in order whose program is found wins: an earlier command is waited for
     // until it answers or the time is up, and each lookup ends by the deadline on its own.
     const lookups = findWindowsPrograms(usable, lookup).map((found) =>
