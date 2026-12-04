@@ -120,7 +120,7 @@ export class AcpRuntime {
 
   cancelTurn(
     conversationId: string,
-    expectedTurnId?: string
+    expectedTurnId?: string | null
   ): Promise<Result<void, AcpCancelTurnError>> {
     return this.manager.cancel(conversationId, expectedTurnId);
   }

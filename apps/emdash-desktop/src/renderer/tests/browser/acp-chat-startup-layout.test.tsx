@@ -211,6 +211,7 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     },
   ];
   const queued = observable.box(prompts);
+  const currentTurn = observable.box<string | null>('active-turn');
   const editQueuedPrompt = vi.fn<AcpLiveSession['editQueuedPrompt']>(async (id, input) => {
     runInAction(() =>
       queued.set(
@@ -234,7 +235,8 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
         current: () => ({
           canSubmit: true,
           canCancel: true,
-          activeTurnId: 'active-turn',
+          activeTurnId: currentTurn.get(),
+          backgroundAgentCount: currentTurn.get() === null ? 1 : 0,
           isGenerating: true,
           pendingPermissions: [],
           queuedPrompts: queued.get(),
@@ -316,6 +318,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     expect(changeQueuePromptOrder).toHaveBeenCalledExactlyOnceWith(['queued-2', 'queued-1']);
     await act(async () => reordered.resolve(ok(undefined)));
     expect(cancelTurn).toHaveBeenCalledExactlyOnceWith('active-turn');
+
+    await act(async () => runInAction(() => currentTurn.set(null)));
+    await act(async () => sendNow.click());
+    expect(cancelTurn).toHaveBeenCalledTimes(2);
+    expect(cancelTurn).toHaveBeenLastCalledWith(null);
     expect(openModal).not.toHaveBeenCalled();
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
   } finally {

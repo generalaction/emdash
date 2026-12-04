@@ -72,7 +72,7 @@ export function createAcpProcedures(runtime: AcpRuntime) {
     },
     cancelTurn(input: {
       conversationId: string;
-      expectedTurnId?: string;
+      expectedTurnId?: string | null;
     }): Promise<Result<void, AcpCancelTurnError>> {
       return runtime.cancelTurn(input.conversationId, input.expectedTurnId);
     },
