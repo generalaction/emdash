@@ -3,6 +3,7 @@ import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
   isSkillFolderName,
+  skillNameProblem,
   isValidSkillName,
   parseFrontmatter,
   type CatalogSkill,
@@ -176,6 +177,15 @@ function isOurLink(target: string | null, realRoot: string, name: string): boole
   return target !== null && samePath(target, join(realRoot, name));
 }
 
+const NETWORK = 'the skills folder is on a network path';
+
+/** A Windows network path: `\\server\share`, `//server/share`, `\\?\UNC\…`, `\\.\UNC\…`, `\??\UNC\…`. */
+function isNetworkPath(p: string): boolean {
+  return (
+    /^(?:[\\/]{2}[?.][\\/]|\\\?\?\\)UNC[\\/]/i.test(p) || /^[\\/]{2}(?![?.][\\/])[^\\/]/.test(p)
+  );
+}
+
 function samePath(a: string, b: string): boolean {
   if (process.platform !== 'win32') return a === b;
   const plain = (p: string) =>
@@ -213,6 +223,13 @@ async function linkOne(
   const current = await fs.readlink!(path);
   let made = false;
   if (current === null && !(await fs.exists(path))) {
+    // Windows cannot follow a junction to a network path, so none is made there.
+    if (
+      isNetworkPath(realRoot) ||
+      isNetworkPath((await fs.realpath!(`${SKILLS_ROOT}/${name}`)) ?? '')
+    ) {
+      throw Object.assign(new Error(NETWORK), { code: NETWORK });
+    }
     const result = await fs.symlink!(join(realRoot, name), path).then(
       () => true,
       async (error: unknown) => {
@@ -232,8 +249,12 @@ async function linkOne(
     }
   }
   if (!(await leadsToSkill(fs, path, name))) {
-    if (made) await fs.removeLink!(path);
-    throw Object.assign(new Error('link does not resolve'), { code: 'link does not resolve' });
+    let code = 'link does not resolve';
+    if (made)
+      await fs.removeLink!(path).catch(
+        (e: unknown) => (code += `; removing it failed: ${errorCode(e)}`)
+      );
+    throw Object.assign(new Error(code), { code });
   }
   return true;
 }
@@ -291,7 +312,9 @@ async function linkRoot(fs: PluginFs): Promise<string | null> {
 }
 
 function invalidSkillName(name: string): AgentConfigSkillsError {
-  return { type: 'invalid-state', message: `Invalid skill name: "${name}"` };
+  const reserved = skillNameProblem(name) === 'This name is reserved by Windows.';
+  const reason = reserved ? ' (reserved by Windows)' : '';
+  return { type: 'invalid-state', message: `Invalid skill name: "${name}"${reason}` };
 }
 
 function toIoError(error: unknown): AgentConfigSkillsError {

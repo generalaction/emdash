@@ -1,5 +1,9 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { isSkillFolderName, isValidSkillName } from '@emdash/core/primitives/skills/api';
+import {
+  isSkillFolderName,
+  isValidSkillName,
+  skillNameProblem,
+} from '@emdash/core/primitives/skills/api';
 import { err, type Result } from '@emdash/shared';
 import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
@@ -81,7 +85,9 @@ function withoutHost<T extends { host: HostRef }>(input: T): Omit<T, 'host'> {
  * any existing folder name for remove.
  */
 function invalidSkillName(name: string) {
-  return err({ type: 'invalid-state' as const, message: `Invalid skill name: "${name}"` });
+  const reserved = skillNameProblem(name) === 'This name is reserved by Windows.';
+  const message = `Invalid skill name: "${name}"${reserved ? ' (reserved by Windows)' : ''}`;
+  return err({ type: 'invalid-state' as const, message });
 }
 
 function callOptions(meta: CallMeta): { signal?: AbortSignal } {

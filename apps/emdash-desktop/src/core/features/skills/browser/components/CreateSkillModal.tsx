@@ -1,5 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { isValidSkillName } from '@emdash/core/primitives/skills/api';
+import { skillNameProblem } from '@emdash/core/primitives/skills/api';
 import { Button, Dialog, Input, Label, Textarea, useToast } from '@emdash/ui/react/primitives';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { useState } from 'react';
@@ -27,8 +27,9 @@ export function CreateSkillModal({ host }: { host: HostRef }) {
     setCreateError(null);
 
     const trimmedName = name.trim();
-    if (!isValidSkillName(trimmedName)) {
-      setCreateError('Name must be lowercase letters, numbers, and hyphens (2-64 chars).');
+    const nameProblem = skillNameProblem(trimmedName);
+    if (nameProblem) {
+      setCreateError(nameProblem);
       return;
     }
     if (!description.trim()) {

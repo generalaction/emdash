@@ -76,7 +76,16 @@ export function createLocalPluginFs(root: string): PluginFs {
     },
     async removeLink(path: string): Promise<void> {
       // unlink removes a link or junction itself and refuses a directory, on Windows too.
-      await fs.unlink(resolveSafe(path));
+      const abs = resolveSafe(path);
+      try {
+        await fs.unlink(abs);
+      } catch (error) {
+        // Windows cannot unlink a junction to a network path, and lstat cannot see it; rmdir
+        // removes it. Never for a real directory, and never recursively.
+        const stat = await fs.lstat(abs).catch(() => null);
+        if (stat && !stat.isSymbolicLink()) throw error;
+        await fs.rmdir(abs).catch(() => Promise.reject(error));
+      }
     },
     async realpath(path: string): Promise<string | null> {
       try {
