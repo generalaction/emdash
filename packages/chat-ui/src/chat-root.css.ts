@@ -38,10 +38,7 @@ export const scrollContainer = style({
   width: '100%',
   overflowX: 'hidden',
   overflowY: 'auto',
-  // Reserve a stable gutter so the scrollbar appearing/disappearing does not
-  // change contentRect.width, which would trigger prose re-wrap ("flash") and
-  // transient height desync ("overlap") on every thinking expand/collapse.
-  scrollbarGutter: 'stable',
+  scrollbarWidth: 'none',
   // Horizontal breathing room so the centered content column never touches the
   // viewport edge when the viewport is narrower than CONTAINER_WIDTH. Applied on
   // this flow ancestor (not the content column) so the width probe and the
@@ -92,8 +89,7 @@ export const pinnedOverlay = style({
 
 /**
  * Pinned overlay column. ChatRoot positions this from the width probe's actual
- * rect so it shares the scroll container's content geometry, including any
- * scrollbar gutter reserved by the browser.
+ * rect so it shares the scroll container's content geometry.
  */
 export const pinnedOverlayColumn = style({
   position: 'relative',
@@ -125,8 +121,7 @@ export const contentOverlaySlotClass = style({
 });
 
 /**
- * Composer slot — sticky positioning layer only. Transparent so the scrollbar
- * at the viewport edge remains fully visible.
+ * Composer slot — sticky positioning layer only.
  */
 export const composerSlotClass = style({
   position: 'sticky',
@@ -188,8 +183,7 @@ export const heroSlotHiddenClass = style({
 /**
  * Inner centering wrapper inside the composer slot — constrains the composer
  * to the same max-width as the content column so it aligns with user message
- * cards. Carries the blurred backdrop and 8px bottom gap so the blur only
- * covers the content area, leaving the scrollbar track unobscured.
+ * cards. Carries the blurred backdrop and 8px bottom gap.
  * This is the element exposed as `view.composerSlot` (portal target).
  */
 export const composerSlotInnerClass = style({
