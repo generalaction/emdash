@@ -13,24 +13,30 @@ import {
   buildWorkspaceServerInstallCommand,
   WorkspaceServerInstaller,
 } from './installer';
+import { createNoisyShellRemote } from './testing/noisy-shell-remote';
 
 const installBaseUrl = 'http://minio:9000/emdash-releases/workspace-server';
 
 describe('workspace-server installer command', () => {
-  it('downloads the immutable hosted script and pins the selected version', () => {
-    const command = buildWorkspaceServerInstallCommand(
-      "http://minio:9000/emdash artifact's/$(printf injected)",
-      '1.2.3-canary.4'
-    );
+  it('passes the install script URL, base URL and version as arguments, never in the script', () => {
+    const baseUrl = "http://minio:9000/emdash artifact's/$(printf injected)`x`;y";
+    const command = buildWorkspaceServerInstallCommand(baseUrl, '1.2.3-canary.4');
+    const normalized = "http://minio:9000/emdash%20artifact's/$(printf%20injected)%60x%60;y";
 
-    expect(command).toContain(
-      "curl -fsSL --output \"$install_script\" -- 'http://minio:9000/emdash%20artifact'\\''s/$(printf%20injected)/1.2.3-canary.4/install.sh'"
-    );
-    expect(command).toContain(
-      "sh \"$install_script\" --base-url 'http://minio:9000/emdash%20artifact'\\''s/$(printf%20injected)' --version 1.2.3-canary.4"
-    );
-    expect(command).toContain('if ! curl');
-    expect(command).toContain('exit 41');
+    expect(command).toEqual({
+      command: 'sh',
+      args: [
+        '-c',
+        expect.stringContaining('sh "$f" --base-url "$2" --version "$3"'),
+        'sh',
+        `${normalized}/1.2.3-canary.4/install.sh`,
+        normalized,
+        '1.2.3-canary.4',
+      ],
+    });
+    expect(command.args[1]).not.toContain('minio');
+    // One line, no `!`: csh and tcsh login shells run it, and it runs install.sh under `sh`.
+    expect(formatCommandLine(command, 'posix')).not.toMatch(/[\n\r!]/);
   });
 
   it('rejects unsupported install base URL protocols', () => {
@@ -42,38 +48,37 @@ describe('workspace-server installer command', () => {
     ).toThrow(expect.objectContaining({ code: 'artifact-download-failed' }));
   });
 
-  it('builds the stable channel pointer command for the desktop protocol major', () => {
-    const command = buildWorkspaceServerChannelPointerCommand(
-      'https://releases.example.test/workspace-server',
-      'stable',
-      protocolMajor()
-    );
-
-    expect(command).toContain(
-      `curl -fsSL -- https://releases.example.test/workspace-server/channels/stable/protocol-${protocolMajor()}.json`
-    );
-    expect(command).not.toContain('/channels/canary/');
-  });
-
-  it('falls back from the canary pointer to the stable pointer in the remote script', () => {
-    const command = buildWorkspaceServerChannelPointerCommand(
-      'https://releases.example.test/workspace-server',
+  it.each([
+    ['stable', ''],
+    [
       'canary',
-      protocolMajor()
-    );
+      `https://releases.example.test/workspace-server/channels/stable/protocol-${protocolMajor()}.json`,
+    ],
+  ] as const)(
+    'passes the %s channel pointer URL and its fallback as arguments',
+    (channel, fallback) => {
+      const read = buildWorkspaceServerChannelPointerCommand(
+        'https://releases.example.test/workspace-server',
+        channel,
+        protocolMajor()
+      );
 
-    expect(command).toContain(
-      `curl -fsSL -- https://releases.example.test/workspace-server/channels/canary/protocol-${protocolMajor()}.json 2>/dev/null || curl -fsSL -- https://releases.example.test/workspace-server/channels/stable/protocol-${protocolMajor()}.json`
-    );
-    expect(command).toContain(
-      `wget -qO- -- https://releases.example.test/workspace-server/channels/canary/protocol-${protocolMajor()}.json 2>/dev/null || wget -qO- -- https://releases.example.test/workspace-server/channels/stable/protocol-${protocolMajor()}.json`
-    );
-  });
+      expect(read.args).toEqual([
+        `https://releases.example.test/workspace-server/channels/${channel}/protocol-${protocolMajor()}.json`,
+        fallback,
+      ]);
+      expect(read.script).not.toContain('releases.example.test');
+      expect(read.script).not.toMatch(/[\n\r!']/);
+    }
+  );
 
   it('executes a pinned hosted installer through the SSH proxy', async () => {
-    const execScript = vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
-    const exec = vi.fn().mockResolvedValue(framed('versions/0.1.0-dev.abc123\n'));
-    const ensureProxy = vi.fn(async () => ({ exec, execScript }) as never);
+    const exec = vi.fn(async (command: { args: string[] }) =>
+      command.args[1]?.includes('trap cleanup')
+        ? { stdout: '', stderr: '', exitCode: 0 }
+        : framed('versions/0.1.0-dev.abc123\n')
+    );
+    const ensureProxy = vi.fn(async () => ({ exec }) as never);
     const installer = new WorkspaceServerInstaller({
       ssh: { ensureProxy },
       baseUrl: installBaseUrl,
@@ -87,11 +92,10 @@ describe('workspace-server installer command', () => {
     });
 
     expect(ensureProxy).toHaveBeenCalledWith('ssh-1');
-    expect(execScript).toHaveBeenCalledWith(
-      expect.stringContaining(`${installBaseUrl}/0.1.0-dev.abc123/install.sh`),
+    expect(exec).toHaveBeenCalledWith(
+      buildWorkspaceServerInstallCommand(installBaseUrl, '0.1.0-dev.abc123'),
       expect.objectContaining({ timeoutMs: 300_000 })
     );
-    expect(execScript.mock.calls[0]?.[0]).toContain('--version 0.1.0-dev.abc123');
     expect(exec).toHaveBeenCalledWith(
       {
         command: 'sh',
@@ -102,14 +106,13 @@ describe('workspace-server installer command', () => {
   });
 
   it('resolves the channel pointer before installing when no version is provided', async () => {
-    const execScript = vi
-      .fn()
-      .mockResolvedValueOnce({ stdout: pointerBody('0.1.0'), stderr: '', exitCode: 0 })
-      .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 });
-    const exec = vi.fn().mockResolvedValue(framed('versions/0.1.0\n'));
-    const ensureProxy = vi.fn(async () => ({ exec, execScript }) as never);
+    const exec = vi.fn(async (command: { args: string[] }) => {
+      if (command.args[1]?.includes('command -v curl')) return framed(pointerBody('0.1.0'));
+      if (command.args[1]?.includes('trap cleanup')) return { stdout: '', stderr: '', exitCode: 0 };
+      return framed('versions/0.1.0\n');
+    });
     const installer = new WorkspaceServerInstaller({
-      ssh: { ensureProxy },
+      ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
       baseUrl: installBaseUrl,
     });
 
@@ -118,21 +121,17 @@ describe('workspace-server installer command', () => {
       layout: workspaceServerLayout('/home/devuser'),
     });
 
-    expect(execScript).toHaveBeenCalledTimes(2);
-    expect(execScript.mock.calls[0]?.[0]).toContain(
+    expect(exec.mock.calls[0]?.[0].args).toContain(
       `${installBaseUrl}/channels/stable/protocol-${protocolMajor()}.json`
     );
-    expect(execScript.mock.calls[1]?.[0]).toContain(`${installBaseUrl}/0.1.0/install.sh`);
-    expect(execScript.mock.calls[1]?.[0]).toContain('--version 0.1.0');
+    expect(exec.mock.calls[1]?.[0]).toEqual(
+      buildWorkspaceServerInstallCommand(installBaseUrl, '0.1.0')
+    );
   });
 
-  it('parses the available version from the channel pointer', async () => {
-    const execScript = vi.fn().mockResolvedValue({
-      stdout: pointerBody('0.1.0-dev.abc123'),
-      stderr: '',
-      exitCode: 0,
-    });
-    const ensureProxy = vi.fn(async () => ({ execScript }) as never);
+  it('parses the available version from the channel pointer, ignoring shell output around it', async () => {
+    const exec = vi.fn(async () => framed(pointerBody('0.1.0-dev.abc123')));
+    const ensureProxy = vi.fn(async () => ({ exec }) as never);
     const installer = new WorkspaceServerInstaller({
       ssh: { ensureProxy },
       baseUrl: installBaseUrl,
@@ -141,22 +140,44 @@ describe('workspace-server installer command', () => {
     await expect(installer.availableVersion('ssh-1')).resolves.toBe('0.1.0-dev.abc123');
 
     expect(ensureProxy).toHaveBeenCalledWith('ssh-1');
-    expect(execScript).toHaveBeenCalledWith(
-      expect.stringContaining(
-        `curl -fsSL -- ${installBaseUrl}/channels/stable/protocol-${protocolMajor()}.json`
-      ),
+    expect(exec).toHaveBeenCalledWith(
+      {
+        command: 'sh',
+        args: [
+          '-c',
+          expect.stringContaining('command -v curl'),
+          'sh',
+          `${installBaseUrl}/channels/stable/protocol-${protocolMajor()}.json`,
+          '',
+        ],
+      },
       expect.objectContaining({ timeoutMs: 10_000 })
     );
   });
 
-  it('rejects an invalid channel pointer body', async () => {
-    const execScript = vi.fn().mockResolvedValue({
-      stdout: 'not JSON\n',
-      stderr: '',
-      exitCode: 0,
-    });
+  it.each([
+    ['a failed download', () => framed('', '22'), 'Could not resolve'],
+    ['no curl or wget', () => framed('', '41'), 'Could not resolve'],
+    [
+      'no complete frame',
+      () => ({ stdout: 'banner\n', stderr: '', exitCode: 1 }),
+      'Could not read',
+    ],
+  ])('rejects the channel pointer read on %s', async (_name, reply, message) => {
     const installer = new WorkspaceServerInstaller({
-      ssh: { ensureProxy: vi.fn(async () => ({ execScript }) as never) },
+      ssh: { ensureProxy: vi.fn(async () => ({ exec: vi.fn(async () => reply()) }) as never) },
+    });
+
+    await expect(installer.availableVersion('ssh-1')).rejects.toThrow(message);
+  });
+
+  it('rejects an invalid channel pointer body', async () => {
+    const installer = new WorkspaceServerInstaller({
+      ssh: {
+        ensureProxy: vi.fn(
+          async () => ({ exec: vi.fn(async () => framed('not JSON\n')) }) as never
+        ),
+      },
     });
 
     await expect(installer.availableVersion('ssh-1')).rejects.toMatchObject({
@@ -167,13 +188,9 @@ describe('workspace-server installer command', () => {
 
   it('rejects a channel pointer for a different protocol major', async () => {
     const wrongMajor = protocolMajor() + 1;
-    const execScript = vi.fn().mockResolvedValue({
-      stdout: pointerBody('0.2.0', `${wrongMajor}.0.0`),
-      stderr: '',
-      exitCode: 0,
-    });
+    const exec = vi.fn(async () => framed(pointerBody('0.2.0', `${wrongMajor}.0.0`)));
     const installer = new WorkspaceServerInstaller({
-      ssh: { ensureProxy: vi.fn(async () => ({ execScript }) as never) },
+      ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
     });
 
     await expect(installer.availableVersion('ssh-1')).rejects.toMatchObject({
@@ -185,10 +202,13 @@ describe('workspace-server installer command', () => {
   });
 
   it('rejects an install that does not select the requested version', async () => {
-    const execScript = vi.fn().mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
-    const exec = vi.fn().mockResolvedValue(framed('versions/1.2.2\n'));
+    const exec = vi.fn(async (command: { args: string[] }) =>
+      command.args[1]?.includes('trap cleanup')
+        ? { stdout: '', stderr: '', exitCode: 0 }
+        : framed('versions/1.2.2\n')
+    );
     const installer = new WorkspaceServerInstaller({
-      ssh: { ensureProxy: vi.fn(async () => ({ exec, execScript }) as never) },
+      ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
       baseUrl: installBaseUrl,
     });
 
@@ -209,9 +229,9 @@ describe('workspace-server installer command', () => {
     [41, 'artifact-download-failed'],
     [42, 'install-failed'],
   ] as const)('maps installer exit %i to %s', async (exitCode, code) => {
-    const execScript = vi.fn().mockResolvedValue({ stdout: '', stderr: 'failed', exitCode });
+    const exec = vi.fn().mockResolvedValue({ stdout: 'banner\n', stderr: 'failed', exitCode });
     const installer = new WorkspaceServerInstaller({
-      ssh: { ensureProxy: vi.fn(async () => ({ execScript }) as never) },
+      ssh: { ensureProxy: vi.fn(async () => ({ exec }) as never) },
       baseUrl: 'https://releases.example.test/workspace-server',
     });
 
@@ -369,6 +389,49 @@ describe('workspace-server installer command', () => {
   );
 
   describe.skipIf(process.platform === 'win32')('through a real POSIX shell', () => {
+    // A base URL that needs quoting; `new URL` encodes the space and backticks, the rest survive.
+    const hostileBaseUrl = `https://releases.test/a b'c"d$(touch pwned)\`touch pwned2\`;e`;
+    const normalizedBase = new URL(hostileBaseUrl).href.replace(/\/$/, '');
+
+    it.each([
+      ['no output around it', '', ''],
+      ['a banner before and output after it', 'welcome-banner', '\nbye\n'],
+    ])(
+      'reads the channel pointer and installs with %s, passing every value as an argument',
+      async (_name, before, after) => {
+        const home = path.join(root, 'home');
+        await mkdir(home, { recursive: true });
+        const remote = await createNoisyShellRemote({
+          dir: root,
+          home,
+          before,
+          after,
+          pointerVersion: '1.2.3',
+          protocolVersion: PROTOCOL_VERSION,
+        });
+        const installer = new WorkspaceServerInstaller({
+          ssh: { ensureProxy: vi.fn(async () => remote.proxy as never) },
+          baseUrl: hostileBaseUrl,
+        });
+
+        await installer.install({ connectionId: 'ssh-1', layout: workspaceServerLayout(home) });
+
+        expect(await remote.requests()).toEqual([
+          `${normalizedBase}/channels/stable/protocol-${protocolMajor()}.json`,
+          `${normalizedBase}/1.2.3/install.sh`,
+        ]);
+        expect(await remote.installArgs()).toEqual([
+          '--base-url',
+          normalizedBase,
+          '--version',
+          '1.2.3',
+        ]);
+        for (const line of remote.lines) expect(line).not.toMatch(/[\n\r!]/);
+        expect(existsSync(path.join(process.cwd(), 'pwned'))).toBe(false);
+        expect(existsSync(path.join(root, 'pwned'))).toBe(false);
+      }
+    );
+
     // The remote runs the formatted command line in its login shell; this runs it in `sh`.
     let root: string;
     const localProxy = {

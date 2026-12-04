@@ -53,6 +53,7 @@ import {
   asValueSource,
 } from './acp-live-session';
 import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
+import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
   isWorking: boolean;
@@ -227,18 +228,16 @@ export class AcpChatStore {
         }
       }
     );
-    this._draftHandle.autoPersist(
-      () => ({
-        version: '1' as const,
-        text: this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH),
-        attachments: this.draftAttachments.map(({ ref }) => ({
-          id: ref.id,
-          mimeType: ref.mimeType,
-          name: ref.name,
-        })),
-      }),
-      this._scope
-    );
+    const draftValue = () => ({
+      version: '1' as const,
+      text: this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH),
+      attachments: this.draftAttachments.map(({ ref }) => ({
+        id: ref.id,
+        mimeType: ref.mimeType,
+        name: ref.name,
+      })),
+    });
+    this._draftHandle.autoPersist(draftValue, this._scope);
     void this._draftSpace.ready.then(
       () => {
         runInAction(() => {
@@ -250,6 +249,20 @@ export class AcpChatStore {
           }));
         });
         void this._rehydrateDraftAttachmentPreviews();
+        if (this._disposed) return;
+        this._scope.add(
+          watchReturnedPrompts(() => this.session?.sessionState.current().returnedPrompts, {
+            conversationId: this.conversationId,
+            composer: this.composerModel,
+            draftText: this._draftText,
+            attachmentIds: () => this.draftAttachments.map(({ ref }) => ref.id),
+            addAttachments: (added) => this.addDraftAttachments(added.map((ref) => ({ ref }))),
+            draft: this._draftHandle,
+            draftValue,
+            session: () => (this._disposed ? null : this.session),
+            toast: { info: toast.info, error: (title, error) => this._toastError(title, error) },
+          })
+        );
       },
       (error: unknown) => getMementoClient().reportError(error)
     );
@@ -1060,6 +1073,11 @@ export class AcpChatStore {
     this.messageCount = committedCount + activeCount + pendingPromptCount;
   }
 
+  /**
+   * Queued prompts the agent exited without getting come back into the composer, after what is
+   * there. Once the draft is saved they are removed from the runtime, which holds them only in
+   * memory. A text already in the draft is not added again (a reload between the two steps).
+   */
   private _toastError(title: string, error: unknown): void {
     // Wire errors (e.g. a failed restore when sending) are plain objects with a message.
     const message =

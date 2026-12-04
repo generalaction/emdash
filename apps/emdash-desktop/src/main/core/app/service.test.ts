@@ -1,7 +1,7 @@
 import type * as ChildProcess from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { LOCAL_HOST_REF, hostRef } from '@emdash/core/primitives/host/api';
@@ -112,6 +112,8 @@ describe('AppService.openIn', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setPlatform('win32');
+    // Windows launches start ComSpec when set; fix it so the expected executable is known.
+    vi.stubEnv('ComSpec', 'cmd.exe');
     mocks.launchEnv = {};
     mocks.openPath.mockResolvedValue('');
     mocks.exec.mockImplementation(
@@ -119,15 +121,29 @@ describe('AppService.openIn', () => {
         callback(null);
       }
     );
+    mocks.execFile.mockImplementation(
+      (
+        _file: string,
+        _args: string[],
+        _options: ExecFileOptions,
+        callback?: (error: Error | null, stdout: string) => void
+      ) => {
+        callback?.(null, '');
+      }
+    );
     mocks.spawn.mockImplementation(() => {
       const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-      setTimeout(() => child.emit('spawn'), 0);
+      setTimeout(() => {
+        child.emit('spawn');
+        child.emit('exit', 0);
+      }, 0);
       return child;
     });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
   });
 
@@ -292,10 +308,181 @@ describe('AppService.openIn', () => {
     }
   );
 
+  describe.skipIf(process.platform === 'win32')('macOS launch chains (stub CLIs)', () => {
+    let bin: string;
+    let launched: string;
+
+    beforeEach(async () => {
+      setPlatform('darwin');
+      const { exec } = await vi.importActual<typeof ChildProcess>('node:child_process');
+      mocks.exec.mockImplementation(exec);
+      bin = await realpath(await mkdtemp(path.join(os.tmpdir(), 'emdash-open-in-mac-')));
+      launched = path.join(bin, 'launched.log');
+      // Only the stubs are on PATH, so an installed app is never started.
+      mocks.launchEnv = { PATH: bin };
+    });
+
+    afterEach(async () => {
+      await rm(bin, { recursive: true, force: true });
+    });
+
+    async function stub(name: string): Promise<void> {
+      await writeFile(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${launched}"\n`, {
+        mode: 0o755,
+      });
+    }
+
+    // de8f7df2c2 (#522): `open -b` alone does not open the folder in an already running VS Code.
+    it('opens VS Code through the code CLI, else a new app instance with the folder', async () => {
+      const target = path.join(bin, 'my project');
+      await mkdir(target);
+      await stub('open');
+      await appService.openIn({ app: 'vscode', path: target });
+      expect(await readFile(launched, 'utf8')).toBe(
+        `open -n -b com.microsoft.VSCode --args ${target}\n`
+      );
+
+      await rm(launched);
+      await stub('code');
+      await appService.openIn({ app: 'vscode', path: target });
+      expect(await readFile(launched, 'utf8')).toBe(`code ${target}\n`);
+    });
+
+    // aaf16c690c, 6abf359dc1 (#476): the Ghostty CLI does not launch the macOS UI, and a
+    // --working-directory flag is overridden by existing windows; open the folder itself.
+    // 6abf359dc1 is guarded for its macOS CLI half only; its Linux `--working-directory=` half is
+    // not tested (this example runs the macOS chain).
+    it('opens the folder in Ghostty through LaunchServices, without a working-directory flag', async () => {
+      const target = path.join(bin, 'my project');
+      await mkdir(target);
+      await stub('open');
+      await stub('ghostty');
+      await appService.openIn({ app: 'ghostty', path: target });
+      expect(await readFile(launched, 'utf8')).toBe(`open -b com.mitchellh.ghostty ${target}\n`);
+    });
+  });
+
+  // Every `$` sequence that has a meaning in a String.replace replacement string.
+  const dollarNames = ["x$'", 'x$`', 'x$&', 'x$$', 'x$1', 'x$<n>', 'x$'];
+
+  it.each(dollarNames)('passes a folder named %s to the POSIX command unchanged', async (name) => {
+    setPlatform('linux');
+    const target = `/tmp/projects/${name}`;
+    // Single-quoted for sh; a quote inside the name is written as '\''.
+    const quoted = name.includes("'") ? `'/tmp/projects/x$'\\'''` : `'${target}'`;
+    await appService.openIn({ app: 'zed', path: target });
+    expect(mocks.exec).toHaveBeenCalledWith(
+      `zed ${quoted} || xdg-open ${quoted}`,
+      expect.objectContaining({ cwd: target }),
+      expect.any(Function)
+    );
+  });
+
+  it.each(dollarNames)(
+    'passes a folder named %s to the Windows command unchanged',
+    async (name) => {
+      setPlatform('win32');
+      const target = `C:\\projects\\${name}`;
+      await appService.openIn({ app: 'terminal', path: target });
+      // The folder reaches cmd through an environment variable and the working directory.
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        'cmd.exe',
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
+        expect.objectContaining({
+          cwd: target,
+          env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: target }),
+          windowsVerbatimArguments: true,
+          stdio: 'ignore',
+        })
+      );
+      expect(mocks.exec).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(dollarNames)('puts a folder named %s into an app URL unchanged', async (name) => {
+    setPlatform('darwin');
+    const config = OPEN_IN_APPS.warp.platforms.darwin!;
+    const original = config.openUrls;
+    config.openUrls = ['x-test://open?path={{path}}'];
+    mocks.openExternal.mockResolvedValue(undefined);
+    try {
+      await appService.openIn({ app: 'warp', path: `/tmp/projects/${name}` });
+      expect(mocks.openExternal).toHaveBeenCalledWith(`x-test://open?path=/tmp/projects/${name}`);
+    } finally {
+      config.openUrls = original;
+    }
+  });
+
+  describe('Windows launch', () => {
+    // A child whose exit code is decided by the test and that never closes any stream, like a
+    // cmd whose `start`ed window keeps inherited handles open.
+    function childExiting(code: number | null, error?: Error) {
+      mocks.spawn.mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+        setTimeout(() => (error ? child.emit('error', error) : child.emit('exit', code)), 0);
+        return child;
+      });
+    }
+
+    it('reports success as soon as cmd exits, without pipes for the app to inherit', async () => {
+      childExiting(0);
+      await expect(
+        appService.openIn({ app: 'terminal', path: 'C:\\projects\\app' })
+      ).resolves.toBeUndefined();
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        'cmd.exe',
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
+        expect.objectContaining({ stdio: 'ignore', cwd: 'C:\\projects\\app' })
+      );
+      expect(mocks.execFile).not.toHaveBeenCalled();
+      expect(mocks.exec).not.toHaveBeenCalled();
+    });
+
+    it('reports a launch that fails, including its fallback', async () => {
+      childExiting(9009);
+      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
+        'Zed could not be started (exit code 9009).'
+      );
+    });
+
+    it('reports a launch that cannot start cmd', async () => {
+      childExiting(null, Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }));
+      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
+        'ENOENT'
+      );
+    });
+
+    it('opens a network folder in a terminal only through a launcher that takes the path', async () => {
+      childExiting(0);
+      await appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' });
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        'cmd.exe',
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%""'],
+        expect.objectContaining({
+          env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: '\\\\server\\share\\dir' }),
+        })
+      );
+    });
+
+    it('says so when that launcher is missing for a network folder', async () => {
+      childExiting(9009);
+      await expect(
+        appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' })
+      ).rejects.toThrow('could not open the network folder');
+    });
+
+    it('refuses a network folder for an app that only opens in its working directory', async () => {
+      await expect(
+        appService.openIn({ app: 'hyper', path: '\\\\server\\share\\dir' })
+      ).rejects.toThrow('cannot open a network folder on Windows');
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    });
+  });
+
   it('falls back to devenv on PATH when vswhere is missing', async () => {
     mocks.execFile.mockImplementation(
       (
-        _file: string,
+        file: string,
         _args: string[],
         _options: ExecFileOptions,
         callback: (error: Error | null, stdout: string) => void
@@ -304,12 +491,16 @@ describe('AppService.openIn', () => {
       }
     );
     await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
-    expect(mocks.exec).toHaveBeenCalledWith(
-      'start "" devenv "C:/workspace"',
-      expect.any(Object),
-      expect.any(Function)
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      'cmd.exe',
+      ['/d', '/v:off', '/s', '/c', '"start "" devenv "%EMDASH_OPEN_IN_PATH%""'],
+      expect.objectContaining({
+        env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: 'C:/workspace' }),
+        stdio: 'ignore',
+      })
     );
-    expect(mocks.spawn).not.toHaveBeenCalled();
+    // devenv is not started directly: the only process started is cmd.
+    expect(mocks.spawn.mock.calls.map(([file]) => file)).toEqual(['cmd.exe']);
   });
 });
 

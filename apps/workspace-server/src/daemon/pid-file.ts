@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
@@ -44,7 +45,24 @@ export async function removePidFile(pidPath: string): Promise<void> {
 export function isProcessAlive(pid: number, signaler: ProcessSignaler = process.kill): boolean {
   try {
     signaler(pid, 0);
-    return true;
+  } catch {
+    return false;
+  }
+  return !isZombie(pid);
+}
+
+/**
+ * An exited process that its parent has not collected yet still answers signal 0. Where the
+ * daemon's adoptive parent collects late or never (a container whose first process is not an
+ * init), it would count as running for that long. Linux shows it in /proc; elsewhere, or if /proc
+ * can't be read, keep the signal answer. macOS needs nothing: launchd collects at once.
+ */
+function isZombie(pid: number): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The command name is in parentheses and may contain spaces and ')': read after the last one.
+    return stat.charAt(stat.lastIndexOf(')') + 2) === 'Z';
   } catch {
     return false;
   }

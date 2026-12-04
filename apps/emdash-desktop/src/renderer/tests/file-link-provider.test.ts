@@ -128,6 +128,17 @@ describe('file link provider', () => {
     expect(findFileLinks(buffer, 1)).toEqual([]);
   });
 
+  // 01a19136f8, link-detection half: a path inside a URL's query or fragment (after `=`, `#`,
+  // `,`) escaped the lookbehind and was linkified as a workspace file. Its openPath home-jail
+  // and external-preview-tab halves are not tested here.
+  it.each([
+    'see https://example.com/view?path=src/file.ts',
+    'open http://localhost:3000/#/src/routes/index.tsx now',
+    'compare https://example.com/a,lib/util/helpers.js',
+  ])('does not linkify a path embedded in a URL: %s', (line) => {
+    expect(findFileLinks(makeBuffer([new MockBufferLine(line)]), 1)).toEqual([]);
+  });
+
   it('requires Command on macOS and Control elsewhere', () => {
     expect(isActivationModifierPressed({ metaKey: true, ctrlKey: false }, true)).toBe(true);
     expect(isActivationModifierPressed({ metaKey: false, ctrlKey: true }, true)).toBe(false);

@@ -1,4 +1,5 @@
 import type { WorkspaceServerSshPort } from '../ports';
+import { readFramed } from './installer';
 
 export const WINDOWS_SSH_UNSUPPORTED_MESSAGE = 'Windows SSH hosts are not supported';
 
@@ -35,35 +36,37 @@ export class RemoteHostProbe {
 
   private async probeUncached(signal?: AbortSignal): Promise<RemoteHostInfo> {
     const proxy = await this.ssh.ensureProxy(this.connectionId);
-    const platform = await proxy.exec(
-      { command: 'uname', args: ['-s'] },
+    // Framed, so output the login shell prints around a command cannot become the answer.
+    const platform = await readFramed(
+      proxy,
+      { script: 'uname -s; s=$?', args: [], command: 'uname', what: 'the remote platform' },
       { ...probeOptions, signal }
-    );
-    if (platform.exitCode === 0) {
-      const platformName = platform.stdout.trim();
-      if (!platformName) {
-        throw new Error('Remote platform probe returned an incomplete response');
-      }
-      if (/^(?:cygwin|mingw|msys)/i.test(platformName)) return { platform: 'win32' };
-    } else {
+    ).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    if (platform instanceof Error || platform.status !== '0') {
       const windows = await proxy.exec(
         { command: 'cmd.exe', args: ['/d', '/s', '/c', 'ver'] },
         { ...probeOptions, signal }
       );
       if (windows.exitCode === 0) return { platform: 'win32' };
-      throw new Error(
-        `Remote platform probe failed: ${platform.stderr.trim() || windows.stderr.trim() || platform.exitCode}`
-      );
+      throw platform instanceof Error
+        ? platform
+        : new Error(`Remote platform probe failed: ${platform.stderr.trim() || platform.status}`);
     }
+    const platformName = platform.output.trim();
+    if (!platformName) {
+      throw new Error('Remote platform probe returned an incomplete response');
+    }
+    if (/^(?:cygwin|mingw|msys)/i.test(platformName)) return { platform: 'win32' };
 
-    const result = await proxy.execScript(`printf '%s\\n' "$HOME"`, {
-      ...probeOptions,
-      signal,
-    });
-    if (result.exitCode !== 0) {
-      throw new Error(`Remote host probe failed: ${result.stderr.trim() || result.exitCode}`);
+    const result = await readFramed(
+      proxy,
+      { script: 'printf "%s" "$HOME"; s=$?', args: [], command: 'printf', what: 'the remote home' },
+      { ...probeOptions, signal }
+    );
+    if (result.status !== '0') {
+      throw new Error(`Remote host probe failed: ${result.stderr.trim() || result.status}`);
     }
-    const home = result.stdout.trim();
+    const home = result.output.trim();
     if (!home) {
       throw new Error('Remote host probe returned an incomplete response');
     }

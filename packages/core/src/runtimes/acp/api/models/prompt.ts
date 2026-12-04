@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { promptAttachmentSchema } from './attachments';
+import type { PromptAttachment } from './attachments';
 export type { PromptAttachment } from './attachments';
 
 export const promptInputSchema = z.object({
@@ -32,4 +33,42 @@ export function wrapHiddenContext(text: string): string {
 
 export function isHiddenContextBlock(text: string): boolean {
   return text.startsWith(HIDDEN_CONTEXT_OPEN) && text.endsWith(HIDDEN_CONTEXT_CLOSE);
+}
+
+/**
+ * Appends returned prompts (`SessionState.returnedPrompts`) after a composer draft, blank-line
+ * separated, and lists their attachments the draft lacks (by id, whatever the text). After a
+ * reload between saving the draft and removing them from the runtime, the same list arrives
+ * again: a prompt's text is skipped only if the draft holds its paragraphs, whole and in a row,
+ * not already claimed by another prompt of this list. When in doubt the text is added: a visible
+ * duplicate, never a silent drop. `added` lists the prompts that brought anything.
+ */
+export function appendReturnedPrompts(
+  draft: { text: string; attachmentIds: readonly string[] },
+  returned: readonly QueuedPrompt[]
+): { text: string; attachments: PromptAttachment[]; added: QueuedPrompt[] } {
+  const split = (text: string) => text.split(/\n\s*\n/).map((part) => part.trim());
+  const paragraphs = split(draft.text);
+  const claimed: boolean[] = paragraphs.map(() => false);
+  const have = new Set(draft.attachmentIds);
+  const texts: string[] = [];
+  const attachments: PromptAttachment[] = [];
+  const added = returned.filter((prompt) => {
+    const missing = (prompt.attachments ?? []).filter((attachment) => !have.has(attachment.id));
+    for (const attachment of missing) have.add(attachment.id);
+    attachments.push(...missing);
+    if (prompt.text.trim() === '') return missing.length > 0;
+    const own = split(prompt.text);
+    // Paragraphs keep their places and are only marked claimed, so a match is always a run of
+    // paragraphs that really were next to each other in the draft.
+    const at = paragraphs.findIndex((_, i) =>
+      own.every((part, j) => paragraphs[i + j] === part && !claimed[i + j])
+    );
+    if (at >= 0) own.forEach((_, j) => (claimed[at + j] = true));
+    else texts.push(prompt.text);
+    return at < 0 || missing.length > 0;
+  });
+  if (texts.length === 0) return { text: draft.text, attachments, added };
+  const parts = [draft.text.trimEnd(), ...texts];
+  return { text: parts.filter((part) => part.trim() !== '').join('\n\n'), attachments, added };
 }

@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAutomationFormState } from '@core/features/automations/browser/useAutomationFormState';
 import { useAutomationSettingsAutoSave } from '@core/features/automations/browser/useAutomationSettingsAutoSave';
 import { patchProviderSettings } from '@core/features/conversations/api/browser/provider-preferences';
@@ -27,6 +28,7 @@ import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 
 const mocks = vi.hoisted(() => ({
   getProjectSshConnectionId: vi.fn(),
+  agentHosts: [] as unknown[],
   setProviderOverride: vi.fn(),
   editorText: '',
   editorApi: {
@@ -227,17 +229,19 @@ vi.mock('@core/features/tasks/browser/context-bar/add-context-popover', () => ({
 }));
 
 vi.mock('@core/features/agents/api/browser/use-agents', () => ({
-  useAgents: () => ({
-    data: [
-      {
-        id: mocks.providerId,
-        capabilities: {
-          acp: { kind: mocks.acpKind },
-          autoApprove: { kind: mocks.autoApproveKind },
-          models: { kind: 'none' },
+  useAgents: (host: unknown) => ({
+    data:
+      (mocks.agentHosts.push(host),
+      [
+        {
+          id: mocks.providerId,
+          capabilities: {
+            acp: { kind: mocks.acpKind },
+            autoApprove: { kind: mocks.autoApproveKind },
+            models: { kind: 'none' },
+          },
         },
-      },
-    ],
+      ]),
   }),
 }));
 
@@ -325,6 +329,7 @@ describe('useInitialConversationState', () => {
     mocks.editorText = '';
     mocks.lastChatComposerProps = null;
     mocks.getProjectSshConnectionId.mockReturnValue(undefined);
+    mocks.agentHosts = [];
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: 'http://localhost',
@@ -456,6 +461,26 @@ describe('useInitialConversationState', () => {
     expect(latestState?.autoApprove).toBe(false);
     await act(async () => latestState?.setUseChatUi(false));
     expect(latestState?.autoApprove).toBe(true);
+  });
+
+  // 842e0b48ca: creation-flow agent pickers read the local agent list for an SSH project.
+  it("queries the agent list on the project's host", async () => {
+    mocks.getProjectSshConnectionId.mockReturnValue('remote-1');
+    await renderProbe('project-2');
+    expect(mocks.agentHosts.length).toBeGreaterThan(0);
+    for (const host of mocks.agentHosts) {
+      expect(host).toEqual(hostRefFromConnectionId('remote-1'));
+    }
+  });
+
+  // 842e0b48ca: the automation form validated its seeded provider against the local agent list.
+  it("validates the automation form's provider against the project's host", async () => {
+    mocks.getProjectSshConnectionId.mockReturnValue('remote-1');
+    await act(async () => root.render(React.createElement(AutomationCreateProbe)));
+    expect(mocks.agentHosts.length).toBeGreaterThan(0);
+    for (const host of mocks.agentHosts) {
+      expect(host).toEqual(hostRefFromConnectionId('remote-1'));
+    }
   });
 
   it('ignores the retired global localStorage auto-approve preference', async () => {
@@ -871,6 +896,7 @@ describe('InitialConversationField', () => {
     mocks.editorText = '';
     mocks.lastChatComposerProps = null;
     mocks.getProjectSshConnectionId.mockReturnValue(undefined);
+    mocks.agentHosts = [];
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
       url: 'http://localhost',
@@ -902,6 +928,16 @@ describe('InitialConversationField', () => {
     });
     await act(async () => {});
   }
+
+  // 842e0b48ca: the field's agent picker and model options listed the local machine's agents.
+  it("lists agents and models from the project's host", async () => {
+    mocks.getProjectSshConnectionId.mockReturnValue('remote-1');
+    await renderField();
+    expect(mocks.agentHosts.length).toBeGreaterThan(0);
+    for (const host of mocks.agentHosts) {
+      expect(host).toEqual(hostRefFromConnectionId('remote-1'));
+    }
+  });
 
   it('disables @ mention search while preserving slash commands and placeholder override', async () => {
     await renderField();

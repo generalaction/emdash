@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { emptyProviderSettings, type ProviderSettingsSnapshot } from '../api/provider-settings';
 import { CreateConversationModal } from './create-conversation-modal';
 
@@ -18,18 +19,22 @@ const mocks = vi.hoisted(() => ({
   complete: vi.fn(),
   select: vi.fn(({ children }: { children?: ReactNode; value: string }) => children),
   confirm: vi.fn((_props: { onClick(): void }) => null),
+  connectionId: null as string | null,
+  agentHosts: [] as unknown[],
 }));
 
 vi.mock('@core/features/agents/api/browser/use-agents', () => ({
-  useAgents: () => ({
-    data: Object.entries(modelOptions).map(([id, options]) => ({
-      id,
-      capabilities: {
-        models: { kind: 'selectable', modelOptions: options },
-        acp: { kind: 'supported' },
-        autoApprove: { kind: 'supported' },
-      },
-    })),
+  useAgents: (host: unknown) => ({
+    data:
+      (mocks.agentHosts.push(host),
+      Object.entries(modelOptions).map(([id, options]) => ({
+        id,
+        capabilities: {
+          models: { kind: 'selectable', modelOptions: options },
+          acp: { kind: 'supported' },
+          autoApprove: { kind: 'supported' },
+        },
+      }))),
   }),
 }));
 vi.mock('@core/features/agents/contributions/browser/agent-selector', () => ({
@@ -47,7 +52,7 @@ vi.mock('@core/features/conversations/api/browser/use-effective-provider', () =>
   useEffectiveProvider: () => ({ providerId: mocks.providerId, createDisabled: false }),
 }));
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
-  getProjectSshConnectionId: () => null,
+  getProjectSshConnectionId: () => mocks.connectionId,
 }));
 vi.mock('@core/manifests/browser/project-availability-ui', () => ({
   projectAvailabilityUi: { getLiveActionDisabledReason: () => null },
@@ -93,6 +98,8 @@ beforeEach(() => {
   mocks.providerId = 'claude';
   mocks.useChatUi = true;
   mocks.preferences = structuredClone(emptyProviderSettings);
+  mocks.connectionId = null;
+  mocks.agentHosts = [];
   vi.clearAllMocks();
 });
 async function createConversation() {
@@ -132,5 +139,13 @@ describe('conversation creation settings', () => {
     expect(input).toMatchObject({ type: 'pty' });
     expect(input).not.toHaveProperty('model');
     expect(input.options).toBeUndefined();
+  });
+  // 842e0b48ca: the create-conversation modal read the local agent list for an SSH project.
+  it("reads the agent list from the project's host", () => {
+    mocks.connectionId = 'remote-1';
+    renderToStaticMarkup(
+      createElement(CreateConversationModal, { projectId: 'project', taskId: 'task' })
+    );
+    expect(mocks.agentHosts).toEqual([hostRefFromConnectionId('remote-1')]);
   });
 });

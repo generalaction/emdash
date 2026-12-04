@@ -34,6 +34,7 @@ describe('getDeletePreflight', () => {
   async function seedTask(input?: {
     observedGit?: NonNullable<typeof workspaces.$inferInsert.observedGit>;
     observedAt?: number;
+    config?: WorkspaceConfig;
   }): Promise<void> {
     fixture.sqlite.prepare(`INSERT INTO projects (id, name) VALUES ('project-1', 'Project')`).run();
     await fixture.db.insert(workspaces).values({
@@ -42,7 +43,7 @@ describe('getDeletePreflight', () => {
       kind: 'worktree',
       location: 'local',
       path: '/repo/.worktrees/example',
-      config: worktreeConfig,
+      config: input?.config ?? worktreeConfig,
       observedGit: input?.observedGit ?? null,
       observedAt: input?.observedAt ?? null,
     });
@@ -119,6 +120,34 @@ describe('getDeletePreflight', () => {
       observedAt: null,
       hostReachable: false,
     });
+  });
+
+  // Deleting a task must never offer to delete a branch the task did not create: a checked-out
+  // existing branch, or a "new" branch that is the source branch itself. e26cf9f7f4, delete
+  // half: guarded by the second case; its branch-rename half has no counterpart today.
+  it.each<{ name: string; git: WorkspaceConfig['git'] }>([
+    {
+      name: 'an existing branch checked out in the worktree',
+      git: { kind: 'use-branch', branchName: 'main' },
+    },
+    {
+      name: 'a create-branch config whose branch is its own source branch',
+      git: {
+        kind: 'create-branch',
+        branchName: 'main',
+        fromBranch: { type: 'local', branch: 'main' },
+      },
+    },
+  ])('does not offer to delete $name', async ({ git }) => {
+    await seedTask({ config: { ...worktreeConfig, git } });
+
+    const result = await getDeletePreflight(
+      fixture.db,
+      { requireAttached: () => ({ success: true, data: {} as never }) },
+      ['task-1']
+    );
+
+    expect(result.tasks[0]).toMatchObject({ hasWorktree: true, hasDeletableBranch: false });
   });
 
   it('returns the no-worktree shape for unknown tasks', async () => {
