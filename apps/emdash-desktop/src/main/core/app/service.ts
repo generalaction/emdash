@@ -762,13 +762,8 @@ export const WINDOWS_STUCK_CALLS = 2;
 export const windowsLookupState = {
   /** Drives and shares skipped until a time. */
   dead: new Map<string, number>(),
-  /** Drives and shares that have answered a call in this app run. */
-  answered: new Set<string>(),
   /** Calls that did not answer in time and have not settled yet. */
   stuck: 0,
-  /** Calls running on drives or shares that have never answered, and calls waiting for that. */
-  untried: 0,
-  untriedWaiting: [] as Array<() => void>,
   calls: 0,
   waiting: [] as Array<() => void>,
 };
@@ -785,57 +780,57 @@ export function windowsRoot(path: string): string {
 }
 
 /**
- * Runs a file system call of the lookup once a slot is free. A call that does not answer within
- * the patience gives its slot back, marks its drive or share as not answering for a minute, and
- * its late answer is ignored. A drive or share that has never answered is asked only while fewer
- * than two calls are stuck or running on such drives; once two are stuck it is left alone. A call
- * that is skipped, or still waiting when its search is over, is not made. The result is then
- * NO_ANSWER.
+ * Runs a file system call of the lookup. On the Windows system drive a call may take until
+ * `until`. On any other drive or share a call is made only while fewer than two calls are stuck
+ * and the drive is not being skipped; one that does not answer within the patience marks its
+ * drive as skipped for a minute, and its late answer is ignored. Calls run at most
+ * `WINDOWS_LOOKUP_CALLS` minus the stuck ones at a time (at least one), so stuck and running
+ * calls together never use more than three file system workers. A call that is not made, or
+ * that does not answer, gives NO_ANSWER.
  */
-async function lookupCall<T>(root: string, call: () => Promise<T>, until: number) {
+async function lookupCall<T>(
+  root: string,
+  call: () => Promise<T>,
+  until: number,
+  lookup: WindowsLookup
+) {
   const state = windowsLookupState;
-  const wake = () => state.untriedWaiting.splice(0).forEach((go) => go());
-  let untried = false;
-  while (!state.answered.has(root) && !untried) {
-    if (state.stuck >= WINDOWS_STUCK_CALLS) return NO_ANSWER;
-    if (state.stuck + state.untried < WINDOWS_STUCK_CALLS) untried = true;
-    else await new Promise<void>((go) => state.untriedWaiting.push(go));
+  const system = root === windowsRoot(lookup.systemRoot);
+  const skipped = () =>
+    Date.now() >= until ||
+    (!system && ((state.dead.get(root) ?? 0) > Date.now() || state.stuck >= WINDOWS_STUCK_CALLS));
+  if (skipped()) return NO_ANSWER;
+  while (state.calls >= Math.max(1, WINDOWS_LOOKUP_CALLS - state.stuck)) {
+    await new Promise<void>((go) => state.waiting.push(go));
   }
-  if (untried) state.untried++;
-  if (state.calls < WINDOWS_LOOKUP_CALLS) state.calls++;
-  else await new Promise<void>((go) => state.waiting.push(go));
+  state.calls++;
   let timer: NodeJS.Timeout | undefined;
   try {
-    if (Date.now() >= until || (state.dead.get(root) ?? 0) > Date.now()) return NO_ANSWER;
+    if (skipped()) return NO_ANSWER;
     const work = call().then(
       (value) => ({ value }),
       (error: NodeJS.ErrnoException) => ({ error })
     );
     const late = new Promise<typeof NO_ANSWER>((done) => {
-      timer = setTimeout(done, WINDOWS_CALL_PATIENCE_MS, NO_ANSWER);
+      const patience = system ? until - Date.now() : WINDOWS_CALL_PATIENCE_MS;
+      timer = setTimeout(done, patience, NO_ANSWER);
     });
     const result = await Promise.race([work, late]);
     if (result === NO_ANSWER) {
-      state.dead.set(root, Date.now() + WINDOWS_DEAD_ENTRY_MS);
+      if (!system) state.dead.set(root, Date.now() + WINDOWS_DEAD_ENTRY_MS);
       state.stuck++;
       void work.then(() => {
         state.stuck--;
-        wake();
+        state.waiting.shift()?.();
       });
       return NO_ANSWER;
     }
-    state.answered.add(root);
     if ('error' in result) throw result.error;
     return result.value;
   } finally {
     clearTimeout(timer);
-    if (untried) {
-      state.untried--;
-      wake();
-    }
-    const next = state.waiting.shift();
-    if (next) next();
-    else state.calls--;
+    state.calls--;
+    state.waiting.shift()?.();
   }
 }
 
@@ -903,12 +898,12 @@ async function isWindowsProgram(candidate: string, lookup: WindowsLookup, until 
   const key = windowsPathKey(candidate);
   if (!win32.isAbsolute(candidate) || !lookup.runnable.includes(win32.extname(key))) return false;
   const root = windowsRoot(candidate);
-  const info = await lookupCall(root, () => stat(candidate), until).catch(
+  const info = await lookupCall(root, () => stat(candidate), until, lookup).catch(
     (error: NodeJS.ErrnoException) => error
   );
   let link: Awaited<ReturnType<typeof lstat>> | typeof NO_ANSWER | undefined;
   if (info instanceof Error && ['EACCES', 'EPERM'].includes(info.code ?? '')) {
-    link = await lookupCall(root, () => lstat(candidate), until).catch(() => undefined);
+    link = await lookupCall(root, () => lstat(candidate), until, lookup).catch(() => undefined);
   }
   if (info === NO_ANSWER || link === NO_ANSWER) {
     lookup.incomplete = true;
@@ -916,7 +911,9 @@ async function isWindowsProgram(candidate: string, lookup: WindowsLookup, until 
   }
   const exists = info instanceof Error ? !!link && !link.isDirectory() : info.isFile();
   if (!exists) return false;
-  const real = await lookupCall(root, () => realpath(candidate), until).catch(() => candidate);
+  const real = await lookupCall(root, () => realpath(candidate), until, lookup).catch(
+    () => candidate
+  );
   if (real === NO_ANSWER) {
     lookup.incomplete = true;
     return false;
@@ -939,7 +936,7 @@ function probeEntry(dir: string, lookup: WindowsLookup): Promise<boolean> {
   let answered = true;
   probe = (first ?? Promise.resolve(true)).then(async (rootAnswered) => {
     const info = rootAnswered
-      ? await lookupCall(root, () => stat(dir), lookup.endsAt).catch(() => undefined)
+      ? await lookupCall(root, () => stat(dir), lookup.endsAt, lookup).catch(() => undefined)
       : NO_ANSWER;
     answered = info !== NO_ANSWER;
     if (!answered) lookup.incomplete = true;
@@ -1083,9 +1080,12 @@ async function runWindowsOpenCommand(
   };
   let chosen: { command: string; program: string } | undefined;
   try {
-    const real = lookupCall(windowsRoot(folder), () => realpath(folder), lookup.endsAt).catch(
-      () => folder
-    );
+    const real = lookupCall(
+      windowsRoot(folder),
+      () => realpath(folder),
+      lookup.endsAt,
+      lookup
+    ).catch(() => folder);
     const realFolder = await beforeDeadline(answer(real), lookup);
     lookup.folderKeys = [folder, typeof realFolder === 'string' ? realFolder : folder].map(
       windowsPathKey

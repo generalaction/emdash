@@ -316,10 +316,7 @@ describe('AppService.openIn', () => {
     });
     // Calls that never answer in a test keep their slots; each test starts with none.
     windowsLookupState.dead.clear();
-    windowsLookupState.answered.clear();
     windowsLookupState.stuck = 0;
-    windowsLookupState.untried = 0;
-    windowsLookupState.untriedWaiting.length = 0;
     windowsLookupState.calls = 0;
     windowsLookupState.waiting.length = 0;
     windowsMachine({ onPath: '*' });
@@ -999,6 +996,52 @@ describe('AppService.openIn', () => {
 
       const askedOn = (prefix: string) =>
         mocks.stat.mock.calls.filter(([file]) => String(file).startsWith(prefix)).length;
+
+      it('keeps two calls stuck when drives that answered before stop answering', async () => {
+        const dirs = ['W:\\bin', 'X:\\bin', 'Y:\\bin', 'Z:\\bin'];
+        windowsMachine({ onPath: ['code'], pathDirs: dirs });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        windowsMachine({ onPath: ['code'], pathDirs: dirs, hanging: ['W:', 'X:', 'Y:', 'Z:'] });
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 1_000)).outcome).toBe('opened');
+        expect(windowsLookupState.stuck).toBeLessThanOrEqual(2);
+        expect(machine.most).toBeLessThanOrEqual(3);
+      });
+
+      it('finds a program on the system drive behind two dead drives with the project on D:', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin'],
+          hanging: ['Y:', 'Z:'],
+        });
+        const outcome = appService.openIn({ app: 'vscode', path: 'D:\\repo' }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(500);
+        expect(await Promise.race([outcome, Promise.resolve('pending')])).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('never has more than three calls in flight behind two dead drives', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin', 'C:\\Dir0', 'C:\\Dir1'],
+          hanging: ['Y:', 'Z:'],
+          // Slow enough that their calls overlap the stuck ones.
+          slowFolders: { 'C:\\Dir0': 100, 'C:\\Dir1': 100 },
+        });
+        expect((await openWithin('vscode', 1_000)).outcome).toBe('opened');
+        expect(machine.most).toBeLessThanOrEqual(3);
+      });
+
+      it('waits for a slow system drive and keeps using it', async () => {
+        windowsMachine({ onPath: ['code'], slowFolders: { 'C:\\Tools': 400 } });
+        expect((await openWithin('vscode', 300)).outcome).toBe('pending');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        expect(windowsLookupState.dead.has('C:')).toBe(false);
+      });
 
       it('opens a local install on the first click behind two drives that do not answer', async () => {
         windowsMachine({
