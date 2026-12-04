@@ -6,6 +6,7 @@ import { type LiveSource } from '@emdash/wire/rpc';
 import { peek } from '@emdash/wire/state';
 import { currentAgentEnvPlatform, mergeAgentEnvLayers } from '#primitives/agent-env/api';
 import { passesThroughCmd } from '#primitives/exec/api';
+import { planExecutableLaunch } from '#primitives/exec/node';
 import { applyGitCredentialsToEnv } from '#primitives/git-credentials/api';
 import type {
   PersistedTuiAgentStartInput,
@@ -67,7 +68,12 @@ import {
 import type { EvictOptions } from '#services/session-lifecycle/api';
 import { createSessionLifecycle } from '#services/session-lifecycle/node';
 import { TuiAgentStates } from './agent-state';
-import { spillLargePrompt, spillPromptForCmd, type PromptSpillResult } from './prompt-spill';
+import {
+  fitsCmdLine,
+  spillLargePrompt,
+  spillPromptForCmd,
+  type PromptSpillResult,
+} from './prompt-spill';
 import type { TuiAgentsRuntimeDeps, TuiSessionConfig } from './types';
 
 const RESUME_FALLBACK_WINDOW_MS = 3_000;
@@ -138,7 +144,11 @@ export class TuiAgentsRuntime {
   private readonly lifecycle: ConversationSessionLifecycle;
   private tmuxActivity = new Map<string, number>();
   private readonly unexpectedRespawns = new Map<string, number>();
-  private readonly promptSpills = new Map<string, PromptSpillResult>();
+  /** Each start's prompt file, with the prompt and line kind it was written for. */
+  private readonly promptSpills = new Map<
+    string,
+    PromptSpillResult & { source: string; throughCmd: boolean }
+  >();
   /**
    * The session's tmux side can outlive the pty client; output inside tmux is
    * invisible to the activity tracker, so `busy` keeps such sessions alive for
@@ -358,12 +368,7 @@ export class TuiAgentsRuntime {
       // record the input now so an idle sweep never judges a start the user just asked for.
       const generation = this.claimGeneration(input.conversationId);
       this.lifecycle.recordInput(input.conversationId);
-      const preparedInput = await this.preparePromptInput(input, generation);
-      if (!preparedInput) return this.promptNotDeliverable(input.conversationId);
-      if (!this.isCurrentGeneration(input.conversationId, generation)) {
-        return this.cancelledSpawn(input.conversationId);
-      }
-      const config: TuiSessionConfig = { input: preparedInput, intent: 'fresh' };
+      const config: TuiSessionConfig = { input, intent: 'fresh' };
       this.configs.set(input.conversationId, config);
       await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
@@ -414,14 +419,8 @@ export class TuiAgentsRuntime {
       const generation = this.claimGeneration(input.conversationId);
       this.lifecycle.recordInput(input.conversationId);
       const intent = input.sessionId ? 'resume' : 'fresh';
-      const preparedInput =
-        intent === 'fresh' ? await this.preparePromptInput(input, generation) : input;
-      if (!preparedInput) return this.promptNotDeliverable(input.conversationId);
-      if (!this.isCurrentGeneration(input.conversationId, generation)) {
-        return this.cancelledSpawn(input.conversationId);
-      }
       const config: TuiSessionConfig = {
-        input: preparedInput,
+        input,
         intent,
         ...(input.sessionId ? {} : { resumeFallback: true }),
       };
@@ -671,7 +670,7 @@ export class TuiAgentsRuntime {
       this.markSpawnFailed(config, resumeState, startedAt, message);
       return err({ type: 'spawn-failed', conversationId: config.input.conversationId, message });
     }
-    const command = commandResult.data;
+    let command = commandResult.data;
     if (config.input.trustWorkspace === true) {
       await this.workspaceTrust.ensureTrusted({
         providerId: config.input.providerId,
@@ -687,23 +686,76 @@ export class TuiAgentsRuntime {
     // Git-credential behavior is applied last through the blessed construction (spec:
     // github-git-settings §4) so a "none" scrub wins over provider and hook env.
     const platform = currentAgentEnvPlatform(this.deps.platform);
-    const env = applyGitCredentialsToEnv(
-      mergeAgentEnvLayers(
-        platform,
-        {
-          TERM: 'xterm-256color',
-          COLORTERM: 'truecolor',
-          TERM_PROGRAM: 'emdash',
-          ...XTERM_PTY_DEFAULT_ENV,
-        },
-        command.env,
-        config.input.providerVars ?? {},
-        hookEnv
-      ),
-      config.input.gitCredentials,
-      platform
-    );
-    const spawnSpec = await this.spawnSpec(command, config.input, env);
+    const envFor = (built: AgentCommand) =>
+      applyGitCredentialsToEnv(
+        mergeAgentEnvLayers(
+          platform,
+          {
+            TERM: 'xterm-256color',
+            COLORTERM: 'truecolor',
+            TERM_PROGRAM: 'emdash',
+            ...XTERM_PTY_DEFAULT_ENV,
+          },
+          built.env,
+          config.input.providerVars ?? {},
+          hookEnv
+        ),
+        config.input.gitCredentials,
+        platform
+      );
+    let spawnSpec = await this.spawnSpec(command, config.input, envFor(command));
+    // cmd.exe reads the agent's arguments when the line runs in cmd.exe, and also when the agent
+    // is a batch file, whichever shell starts it.
+    const throughCmd = () =>
+      passesThroughCmd(spawnSpec.invocation) ||
+      ((this.deps.platform ?? process.platform) === 'win32' &&
+        passesThroughCmd(
+          planExecutableLaunch({
+            platform: 'win32',
+            command: command.command,
+            args: [],
+            cwd: config.input.cwd,
+            env: spawnSpec.env,
+            fileExists: this.deps.fileExists,
+          }).invocation
+        ));
+    // The prompt step works on the plan that is spawned: whether cmd.exe reads its line decides
+    // what may go on it, and the command is rebuilt with what was decided.
+    const prompt = isResuming ? undefined : config.input.initialPrompt;
+    if (prompt) {
+      const delivered = await this.promptForLine(
+        config.input.conversationId,
+        generation,
+        prompt,
+        throughCmd()
+      );
+      if (delivered === undefined) return this.cancelledSpawn(config.input.conversationId);
+      if (delivered !== null && delivered !== prompt) {
+        const rebuilt = await this.deps.agentHost.buildPromptCommand(config.input.providerId, {
+          ...promptCommandContext(config.input, isResuming),
+          initialPrompt: delivered,
+        });
+        if (!rebuilt.success) {
+          const message = JSON.stringify(rebuilt.error);
+          this.markSpawnFailed(config, resumeState, startedAt, message);
+          return err({
+            type: 'spawn-failed',
+            conversationId: config.input.conversationId,
+            message,
+          });
+        }
+        command = rebuilt.data;
+        spawnSpec = await this.spawnSpec(command, config.input, envFor(command));
+      }
+      // The plan that is spawned never puts a prompt that is not plain on a line cmd.exe reads.
+      if (delivered === null || (throughCmd() && !fitsCmdLine(delivered))) {
+        const message =
+          'The first prompt could not be delivered exactly: it needs a file in a temp folder ' +
+          'whose path has only letters, digits and simple punctuation, and none was available.';
+        this.markSpawnFailed(config, resumeState, startedAt, message);
+        return err({ type: 'spawn-failed', conversationId: config.input.conversationId, message });
+      }
+    }
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       return this.cancelledSpawn(config.input.conversationId);
     }
@@ -871,58 +923,43 @@ export class TuiAgentsRuntime {
     };
   }
 
-  private async preparePromptInput(
-    input: TuiAgentStartInput,
-    generation: number
-  ): Promise<TuiAgentStartInput | null> {
-    if (!input.initialPrompt) return input;
-    await this.cleanupPromptSpill(input.conversationId);
-    // cmd.exe changes some characters on a command line it reads: only a plain prompt goes there.
-    const throughCmd = await this.promptPassesThroughCmd(input);
+  /**
+   * The prompt for the agent's command line: as given, or a pointer to a file holding it when it is
+   * longer than a command line takes or, on a line cmd.exe reads, not plain. `null` when no such
+   * file could be written, `undefined` when the launch was cancelled meanwhile.
+   */
+  private async promptForLine(
+    conversationId: string,
+    generation: number,
+    prompt: string,
+    throughCmd: boolean
+  ): Promise<string | null | undefined> {
+    // A relaunch of the same start (a respawn, or a fresh launch after a resume) reuses its file.
+    const existing = this.promptSpills.get(conversationId);
+    if (existing?.source === prompt && existing.throughCmd === throughCmd) return existing.prompt;
+    await this.cleanupPromptSpill(conversationId);
     const spill = await (
       this.deps.spillPrompt ??
-      ((prompt) =>
-        (throughCmd ? spillPromptForCmd : spillLargePrompt)(prompt, {
+      ((text) =>
+        (throughCmd ? spillPromptForCmd : spillLargePrompt)(text, {
           onError: (error, promptLength) =>
-            this.deps.logger.warn('Failed to spill large TUI prompt; passing it inline', {
-              conversationId: input.conversationId,
+            this.deps.logger.warn('Failed to write the TUI prompt to a file', {
+              conversationId,
               promptLength,
               error: String(error),
             }),
         }))
-    )(input.initialPrompt);
+    )(prompt);
     if (spill.refused) return null;
     if (spill.spilled) {
-      if (!this.isCurrentGeneration(input.conversationId, generation)) {
+      if (!this.isCurrentGeneration(conversationId, generation)) {
         // Evicted while spilling: the eviction could not see this file, so remove it here.
-        await this.removePromptSpill(input.conversationId, spill);
-        return input;
+        await this.removePromptSpill(conversationId, spill);
+        return undefined;
       }
-      this.promptSpills.set(input.conversationId, spill);
+      this.promptSpills.set(conversationId, { ...spill, source: prompt, throughCmd });
     }
-    return spill.prompt === input.initialPrompt ? input : { ...input, initialPrompt: spill.prompt };
-  }
-
-  /** Whether the launch plan for this agent puts its command line through cmd.exe. */
-  private async promptPassesThroughCmd(input: TuiAgentStartInput): Promise<boolean> {
-    if ((this.deps.platform ?? process.platform) !== 'win32') return false;
-    const probe = await this.deps.agentHost.buildPromptCommand(
-      input.providerId,
-      promptCommandContext(input, false)
-    );
-    if (!probe.success) return false;
-    const env = { ...(await this.deps.env()), ...probe.data.env } as Record<string, string>;
-    return passesThroughCmd((await this.spawnSpec(probe.data, input, env)).invocation);
-  }
-
-  private promptNotDeliverable(conversationId: string) {
-    return err({
-      type: 'spawn-failed' as const,
-      conversationId,
-      message:
-        'The first prompt could not be delivered exactly: it needs a file in a temp folder ' +
-        'whose path has only letters, digits and simple punctuation, and none was available.',
-    });
+    return spill.prompt;
   }
 
   private async cleanupPromptSpill(conversationId: string): Promise<void> {
@@ -1349,6 +1386,7 @@ export class TuiAgentsRuntime {
       },
       platform,
       env,
+      fileExists: this.deps.fileExists,
     });
     logLocalPtySpawnWarnings(
       'TuiAgentsRuntime',

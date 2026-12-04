@@ -1213,7 +1213,10 @@ describe('TuiAgentsRuntime', () => {
       }
     });
 
-    it('keeps nothing once a stop cancels a launch and the view detaches', async () => {
+    // The prompt step works on the launch plan, so a launch has its session while the prompt is
+    // prepared: a stop then keeps a stopped session, as at any later point, and its size goes
+    // with that session.
+    it('keeps nothing once a stop cancels a launch, the view detaches and the session is deleted', async () => {
       const spill = gatedSpill();
       const { runtime } = createRuntime({ spillPrompt: spill.spillPrompt });
       try {
@@ -1225,6 +1228,7 @@ describe('TuiAgentsRuntime', () => {
         spill.finish();
         await starting;
         detach();
+        await runtime.deleteSession('conversation-1');
 
         expect(viewSizes(runtime).has('conversation-1')).toBe(false);
       } finally {
@@ -1367,7 +1371,7 @@ describe('TuiAgentsRuntime', () => {
       }
     });
 
-    it('forgets the size when the view leaves while a stopped launch settles', async () => {
+    it('forgets the size once the view has left a stopped launch and the session is deleted', async () => {
       const spill = gatedSpill();
       const { runtime } = createRuntime({ spillPrompt: spill.spillPrompt });
       try {
@@ -1379,6 +1383,7 @@ describe('TuiAgentsRuntime', () => {
         detach();
         spill.finish();
         await starting;
+        await runtime.deleteSession('conversation-1');
 
         expect(viewSizes(runtime).has('conversation-1')).toBe(false);
       } finally {
@@ -1823,7 +1828,7 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
   });
 
   it.each(['buildPromptCommand', 'spawnSpec'] as const)(
-    'releases the prompt spill and channel once when %s throws',
+    'releases the channel once, with no prompt file written, when %s throws',
     async (failing) => {
       const cleanups: string[] = [];
       const released: string[] = [];
@@ -1847,14 +1852,16 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
 
       const result = await runtime.startSession(startInput({ gitCredentials: channel('cred-A') }));
 
+      // The prompt is written after the command and its launch plan are built: a failure there
+      // leaves no file to release.
       expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
-      expect(cleanups).toEqual(['spill']);
+      expect(cleanups).toEqual([]);
       expect(released).toEqual(['cred-A']);
       expect(
         peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
       ).toMatchObject({ status: 'exited' });
       await runtime.dispose();
-      expect(cleanups).toEqual(['spill']);
+      expect(cleanups).toEqual([]);
       expect(released).toEqual(['cred-A']);
     }
   );

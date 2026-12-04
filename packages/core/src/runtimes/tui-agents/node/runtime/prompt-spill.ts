@@ -61,7 +61,8 @@ export async function spillLargePrompt(
   const createTempDir = deps.createTempDir ?? (() => mkdtemp(join(tmpdir(), TEMP_DIR_PREFIX)));
   const writeContextFile =
     deps.writeContextFile ??
-    ((filePath: string, contents: string) => writeFile(filePath, contents, { mode: 0o600 }));
+    ((filePath: string, contents: string) =>
+      writeFile(filePath, contents, { mode: 0o600, flag: 'wx' }));
   const removeTempDir =
     deps.removeTempDir ?? ((directory: string) => rm(directory, { recursive: true, force: true }));
 
@@ -117,14 +118,23 @@ export async function cleanupStalePromptSpills(deps: StalePromptCleanupDeps = {}
 }
 
 /**
- * Characters that cmd.exe hands on unchanged inside a quoted argument and that the program's
- * argument parser reads back unchanged: ASCII letters and digits, space, and punctuation that is
- * not special to either (`.,:;?'` and backtick, `$*+=@#~-_/[]{}`).
+ * Characters that every layer between the app and an agent started through cmd.exe hands on
+ * unchanged: cmd.exe's own parse, the second parse a `.cmd` wrapper gives `%*`, batch argument
+ * splitting (`%1`..`%9`, `shift`, `for`: delimiters space, `,`, `;`, `=`, and wildcards in `for`),
+ * and the usual Windows argument parsers (MSVC and `CommandLineToArgvW`, MinGW and `setargv`
+ * wildcards, Cygwin quotes, globs and `@file`). ASCII letters and digits, space (the argument is
+ * then quoted as a whole), and `.`, `:`, `_`, `/`, `#`, `$`, `+`, `-`, which none of them treats
+ * specially.
  */
-const CMD_PLAIN = /^[A-Za-z0-9 .,:;?'`$*+=@#~_/[\]{}-]*$/;
+const CMD_PLAIN = /^[A-Za-z0-9 .:_/#$+-]*$/;
 
 export function isCmdPlain(text: string): boolean {
   return CMD_PLAIN.test(text);
+}
+
+/** Whether a prompt may go on a command line cmd.exe reads as it is. */
+export function fitsCmdLine(prompt: string, maxChars = MAX_INLINE_PROMPT_CHARS): boolean {
+  return isCmdPlain(prompt) && prompt.length <= maxChars;
 }
 
 /**
@@ -139,9 +149,7 @@ export async function spillPromptForCmd(
     makeTempDir?: (root: string) => Promise<string>;
   } = {}
 ): Promise<PromptSpillResult> {
-  if (isCmdPlain(prompt) && prompt.length <= (deps.maxChars ?? MAX_INLINE_PROMPT_CHARS)) {
-    return { prompt, spilled: false, cleanup: noopCleanup };
-  }
+  if (fitsCmdLine(prompt, deps.maxChars)) return { prompt, spilled: false, cleanup: noopCleanup };
   const systemTemp = process.env.SystemRoot && join(process.env.SystemRoot, 'Temp');
   for (const root of deps.tempRoots ?? [tmpdir(), ...(systemTemp ? [systemTemp] : [])]) {
     const slashed = (path: string) => path.replaceAll('\\', '/');

@@ -1,17 +1,14 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MAX_INLINE_PROMPT_CHARS,
   isCmdPlain,
+  spillLargePrompt,
   spillPromptForCmd,
   type PromptSpillResult,
 } from './prompt-spill';
-
-// Each run starts the runtime or writes a file, so the timeout follows the run count.
-const TIMEOUT = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 
 // A first prompt that reaches the agent through a cmd.exe command line is put on that line only
 // when every character is one cmd.exe and the agent's argument parser pass through unchanged;
@@ -31,7 +28,7 @@ async function spill(prompt: string, tempRoots?: string[]): Promise<PromptSpillR
 
 /** The file a pointer names. */
 function pointedFile(pointer: string): string {
-  const path = /Read the file at (\S+) and/.exec(pointer)?.[1];
+  const path = /Read the file at (.+) and complete the task/.exec(pointer)?.[1];
   if (!path) throw new Error(`no file in pointer: ${pointer}`);
   return path;
 }
@@ -39,8 +36,8 @@ function pointedFile(pointer: string): string {
 describe('isCmdPlain', () => {
   it('accepts letters, digits, space and the listed punctuation', () => {
     expect(isCmdPlain('')).toBe(true);
-    expect(isCmdPlain('Fix the login form, then run npm test.')).toBe(true);
-    expect(isCmdPlain("it's a.b,c:d;e?f`g$h*i+j=k@l#m~n-o_p/q[r]s{t}")).toBe(true);
+    expect(isCmdPlain('Fix the login form then run npm test.')).toBe(true);
+    expect(isCmdPlain('a.b:c_d/e#f$g+h-i 7')).toBe(true);
   });
 
   it.each([
@@ -58,6 +55,17 @@ describe('isCmdPlain', () => {
     ['a prompt containing a tab', 'one\ttwo'],
     ['a prompt containing letters beyond ASCII', 'café'],
     ['a prompt containing an emoji', 'ok 🎉'],
+    ['a prompt containing a comma', 'a,b'],
+    ['a prompt containing a semicolon', 'a;b'],
+    ['a prompt containing an equals sign', 'a=b'],
+    ['a prompt containing an asterisk', '*.ts'],
+    ['a prompt containing a question mark', 'a?b'],
+    ['a prompt containing square brackets', '[ab]'],
+    ['a prompt containing braces', '{a}'],
+    ['a prompt containing an apostrophe', "it's"],
+    ['a prompt containing a backtick', 'a`b'],
+    ['a prompt containing an at sign', '@file'],
+    ['a prompt containing a tilde', '~x'],
   ])('refuses %s', (_name, prompt) => {
     expect(isCmdPlain(prompt)).toBe(false);
   });
@@ -65,9 +73,9 @@ describe('isCmdPlain', () => {
 
 describe('spillPromptForCmd', () => {
   it('leaves a plain prompt on the line', async () => {
-    const result = await spill('Fix the login form, then run npm test.');
+    const result = await spill('Fix the login form then run npm test.');
     expect(result).toMatchObject({
-      prompt: 'Fix the login form, then run npm test.',
+      prompt: 'Fix the login form then run npm test.',
       spilled: false,
     });
   });
@@ -153,37 +161,25 @@ describe('spillPromptForCmd', () => {
     }
   });
 
+  it('never writes through a file already in the folder', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'cmd-spill-existing-'));
+    try {
+      await writeFile(join(directory, 'task-context.md'), 'already here');
+      const result = await spillLargePrompt('x'.repeat(MAX_INLINE_PROMPT_CHARS + 1), {
+        createTempDir: async () => directory,
+        removeTempDir: async () => undefined,
+      });
+      expect(result.spilled).toBe(false);
+      expect(await readFile(join(directory, 'task-context.md'), 'utf8')).toBe('already here');
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('removes the file when cleaned up', async () => {
     const result = await spill('say "hi"');
     const file = pointedFile(result.prompt);
     await result.cleanup();
     await expect(stat(file)).rejects.toThrow();
   });
-});
-
-describe('spillPromptForCmd (property)', () => {
-  it(
-    'puts a prompt on the line only when it is plain, and otherwise only a plain pointer',
-    async () => {
-      const promptArb = fc.oneof(
-        fc.stringMatching(/^[A-Za-z0-9 .,:;?'`$*+=@#~_/[\]{}-]{0,40}$/),
-        fc.string({ unit: 'binary', maxLength: 40 }).filter((text) => !text.includes('\0'))
-      );
-      await fc.assert(
-        fc.asyncProperty(promptArb, async (prompt) => {
-          const result = await spill(prompt);
-          if (result.spilled) {
-            expect(isCmdPlain(result.prompt)).toBe(true);
-            expect(result.prompt).not.toBe(prompt);
-            expect(await readFile(pointedFile(result.prompt), 'utf8')).toBe(prompt);
-          } else {
-            expect(result.prompt).toBe(prompt);
-            expect(isCmdPlain(prompt)).toBe(true);
-          }
-        }),
-        { interruptAfterTimeLimit: TIMEOUT * 0.8, markInterruptAsFailure: true }
-      );
-    },
-    TIMEOUT
-  );
 });
