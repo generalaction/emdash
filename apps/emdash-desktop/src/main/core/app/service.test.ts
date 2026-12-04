@@ -124,6 +124,7 @@ const {
   WINDOWS_LOOKUP_CALLS,
   WINDOWS_LOOKUP_MS,
   windowsLookupState,
+  windowsRoot,
 } = await import('./service');
 appService.initialize({
   acquireWorkspaceRuntime: mocks.workspaceGet,
@@ -182,6 +183,10 @@ function windowsMachine(options: {
   hanging?: readonly string[];
   /** Files that exist but whose `stat` answers only after the given milliseconds. */
   slowFiles?: Record<string, number>;
+  /** Folders whose `stat` answers only after the given milliseconds. */
+  slowFolders?: Record<string, number>;
+  /** Folders that answer, but whose files' calls never answer. */
+  hangingFiles?: readonly string[];
   /** Text `reg export` writes after the key's own section. */
   regExtra?: string;
   missing?: readonly string[];
@@ -202,7 +207,10 @@ function windowsMachine(options: {
     (options.hanging ?? []).some((dir) => {
       const [f, d] = [file.toLowerCase(), dir.toLowerCase()];
       return f === d || f.startsWith(`${d}\\`);
-    });
+    }) ||
+    (options.hangingFiles ?? []).some((dir) =>
+      file.toLowerCase().startsWith(`${dir.toLowerCase()}\\`)
+    );
   const never = () => new Promise<never>(() => {});
   const missing = new Set(options.missing ?? []);
   const isFile = (file: string) => {
@@ -215,6 +223,11 @@ function windowsMachine(options: {
     if (delay !== undefined) {
       await new Promise((done) => setTimeout(done, delay));
       return { isFile: () => true, isDirectory: () => false };
+    }
+    const folderDelay = options.slowFolders?.[file];
+    if (folderDelay !== undefined) {
+      await new Promise((done) => setTimeout(done, folderDelay));
+      return { isFile: () => false, isDirectory: () => true };
     }
     if (lockedFolders.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     if (missing.has(file) || brokenLinks.has(file)) {
@@ -303,6 +316,10 @@ describe('AppService.openIn', () => {
     });
     // Calls that never answer in a test keep their slots; each test starts with none.
     windowsLookupState.dead.clear();
+    windowsLookupState.answered.clear();
+    windowsLookupState.stuck = 0;
+    windowsLookupState.untried = 0;
+    windowsLookupState.untriedWaiting.length = 0;
     windowsLookupState.calls = 0;
     windowsLookupState.waiting.length = 0;
     windowsMachine({ onPath: '*' });
@@ -980,10 +997,112 @@ describe('AppService.openIn', () => {
         expect(asked.some((file) => file.startsWith('\\\\gone'))).toBe(false);
       });
 
-      it('finds a later local install once the lookup time is up', async () => {
+      const askedOn = (prefix: string) =>
+        mocks.stat.mock.calls.filter(([file]) => String(file).startsWith(prefix)).length;
+
+      it('opens a local install on the first click behind two drives that do not answer', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin'],
+          hanging: ['Y:', 'Z:'],
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('opens it on five clicks in a row and after 70 seconds, asking each drive once', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin'],
+          hanging: ['Y:', 'Z:'],
+        });
+        for (let click = 0; click < 5; click++) {
+          mocks.spawn.mockClear();
+          expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        }
+        expect([askedOn('Y:'), askedOn('Z:')]).toEqual([1, 1]);
+        await vi.advanceTimersByTimeAsync(70_000);
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('opens it behind three drives that do not answer, leaving the third alone', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['X:\\bin', 'Y:\\bin', 'Z:\\bin'],
+          hanging: ['X:', 'Y:', 'Z:'],
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        // Two calls are stuck, so a drive that never answered is not asked.
+        expect(windowsLookupState.stuck).toBe(2);
+        expect([askedOn('X:'), askedOn('Y:'), askedOn('Z:')]).toEqual([1, 1, 0]);
+      });
+
+      it('says it could not look when the program is only on a drive left alone', async () => {
+        windowsMachine({
+          onPath: [],
+          pathDirs: ['X:\\bin', 'Y:\\bin', 'Z:\\bin'],
+          hanging: ['X:', 'Y:'],
+          files: ['Z:\\bin\\zed.exe'],
+        });
+        expect((await openWithin('zed', 500)).outcome).toBe(
+          'failed: Could not look for Zed in time; some PATH folders did not respond.'
+        );
+      });
+
+      it('uses a drive again once it answers after its minute', async () => {
+        windowsMachine({ onPath: ['code-insiders'], pathDirs: ['Y:\\bin'], hanging: ['Y:'] });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([
+          expect.objectContaining({ program: 'C:\\Tools\\code-insiders.exe' }),
+        ]);
+        windowsMachine({
+          onPath: ['code-insiders'],
+          pathDirs: ['Y:\\bin'],
+          files: ['Y:\\bin\\code.exe'],
+        });
+        await vi.advanceTimersByTimeAsync(WINDOWS_DEAD_ENTRY_MS + 1_000);
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'Y:\\bin\\code.exe' })]);
+      });
+
+      it('asks a drive that does not answer once for all its PATH entries', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\a', 'Y:\\b', 'Y:\\c'],
+          hanging: ['Y:'],
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(askedOn('Y:')).toBe(1);
+      });
+
+      it('moves on when a file check does not answer after its folder did', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['Y:\\bin'], hangingFiles: ['Y:\\bin'] });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        // The drive is skipped on the next click.
+        const before = askedOn('Y:');
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(askedOn('Y:')).toBe(before);
+      });
+
+      it('treats an extended-length share path as a network entry', async () => {
+        const entry = '\\\\?\\UNC\\gone\\share\\bin';
+        windowsMachine({ onPath: ['code'], pathDirs: [entry], hanging: [entry] });
+        expect((await openWithin('vscode', 100)).outcome).toBe('opened');
+        expect(askedOn('\\\\?\\UNC')).toBe(0);
+        expect(windowsRoot(entry)).toBe('\\\\gone\\share');
+        expect(windowsRoot('\\\\?\\C:\\Tools')).toBe('C:');
+        expect(windowsRoot('\\\\Srv\\Share\\x')).toBe('\\\\srv\\share');
+      });
+
+      it('opens a later local install within a moment of an entry that does not answer', async () => {
         windowsMachine({ onPath: ['code'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
-        expect((await openWithin('vscode', WINDOWS_LOOKUP_MS - 100)).outcome).toBe('pending');
-        await vi.advanceTimersByTimeAsync(200);
+        expect((await openWithin('vscode', 400)).outcome).toBe('opened');
         expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
       });
 
@@ -1026,11 +1145,13 @@ describe('AppService.openIn', () => {
         expect(mocks.execFile).not.toHaveBeenCalled();
       });
 
-      it('gives App Paths at least a second after an entry used up the lookup time', async () => {
+      it('gives App Paths at least a second after the local search used up the lookup time', async () => {
+        // Sixty folders that each answer in 200 ms, two at a time, take longer than the limit.
+        const slow = Array.from({ length: 60 }, (_, i) => `C:\\Slow${i}`);
         windowsMachine({
           onPath: [],
-          pathDirs: ['Z:\\bin'],
-          hanging: ['Z:\\bin'],
+          pathDirs: slow,
+          slowFolders: Object.fromEntries(slow.map((dir) => [dir, 200])),
           appPaths: { HKLM: { termy: 'C:\\Termy\\termy.exe' } },
           files: ['C:\\Termy\\termy.exe'],
         });
@@ -1039,6 +1160,7 @@ describe('AppService.openIn', () => {
           (error: Error) => `failed: ${error.message}`
         );
         await vi.advanceTimersByTimeAsync(WINDOWS_LOOKUP_MS + 10);
+        expect(mocks.spawn).not.toHaveBeenCalled();
         const termy = 'C:\\Termy\\termy.exe';
         await finishRealIo(() => mocks.stat.mock.calls.some(([file]) => file === termy));
         await vi.advanceTimersByTimeAsync(100);
@@ -1062,11 +1184,12 @@ describe('AppService.openIn', () => {
         windowsMachine({
           onPath: ['code-insiders'],
           pathDirs: ['Y:\\slow'],
-          slowFiles: { 'Y:\\slow\\code.exe': 3_000 },
+          // Slow, but within the patience of one call.
+          slowFiles: { 'Y:\\slow\\code.exe': 200 },
         });
-        expect((await openWithin('vscode', 2_900)).outcome).toBe('pending');
+        expect((await openWithin('vscode', 150)).outcome).toBe('pending');
         expect(mocks.spawn).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(100);
         expect(launched()).toEqual([expect.objectContaining({ program: 'Y:\\slow\\code.exe' })]);
       });
 
@@ -1082,8 +1205,8 @@ describe('AppService.openIn', () => {
           () => 'opened',
           (error: Error) => `failed: ${error.message}`
         );
-        // App Paths is read once the local search for cmd has missed, at the deadline.
-        await vi.advanceTimersByTimeAsync(WINDOWS_LOOKUP_MS + 10);
+        // App Paths is read once the local search for cmd has missed.
+        await vi.advanceTimersByTimeAsync(300);
         const cmd = 'C:\\Windows\\System32\\cmd.exe';
         await finishRealIo(() => mocks.stat.mock.calls.some(([file]) => file === cmd));
         await vi.advanceTimersByTimeAsync(100);
@@ -1096,7 +1219,9 @@ describe('AppService.openIn', () => {
       it('says the search timed out when nothing was found in time', async () => {
         windowsMachine({ onPath: [], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
         const { outcome } = await openWithin('zed', WINDOWS_LOOKUP_MS + 100);
-        expect(outcome).toBe('failed: Zed is not installed (the search timed out).');
+        expect(outcome).toBe(
+          'failed: Could not look for Zed in time; some PATH folders did not respond.'
+        );
         expect(mocks.spawn).not.toHaveBeenCalled();
       });
     });
