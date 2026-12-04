@@ -1,7 +1,7 @@
 import { exec, execFile, spawn } from 'node:child_process';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { extname, resolve, sep } from 'node:path';
+import { extname, resolve, sep, win32 } from 'node:path';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { parsePortableRelativePath, type HostFileRef } from '@emdash/core/primitives/path/api';
 import type { FsError } from '@emdash/core/runtimes/files/api';
@@ -28,7 +28,7 @@ import {
 import { getMainWindow } from '@main/host/window';
 import { buildExternalToolEnv } from '@main/lib/childProcessEnv';
 import { log } from '@main/lib/logger';
-import { lookupAppPath } from './app-path-lookup';
+import { envValue, lookupAppPath } from './app-path-lookup';
 import { createInstalledAppDetector } from './installed-apps';
 import {
   escapeAppleScriptString,
@@ -675,131 +675,178 @@ export const appService = new AppService();
 
 /** Environment variable through which a Windows open command receives the folder. */
 export const OPEN_IN_PATH_ENV = 'EMDASH_OPEN_IN_PATH';
+/** Environment variable through which a Windows open command receives the program to start. */
+export const OPEN_IN_PROGRAM_ENV = 'EMDASH_OPEN_IN_PROGRAM';
 const FOLDER_REFERENCE = /\{\{path(?:_raw)?\}\}/;
+/** How long a launch may still fail at once before it counts as started. */
+export const WINDOWS_EARLY_EXIT_MS = 400;
 
-/**
- * Windows: the folder never appears in the command text. `cmd` reads it from an environment
- * variable, referenced inside double quotes, and expands it once before parsing the line, so
- * characters such as `&`, `|`, `<`, `>`, `^` and `%` in the folder name are passed on as they are.
- * Delayed expansion is turned off so `!` is literal too, and the command runs with the folder as
- * its working directory.
- */
-export function buildWindowsOpenCommand(
-  commands: readonly string[],
-  target: string
-): {
-  file: string;
-  args: string[];
-  cwd: string;
-  folder: string;
-  network: boolean;
-  omitted: number;
-} {
+/** The program a Windows open command starts, whether it starts it with `start`, and the rest. */
+export function parseWindowsCommand(command: string) {
+  const match = /^(start\s+(?:""\s+)?)?(\S+)(.*)$/is.exec(command.trim());
+  return { start: Boolean(match?.[1]), program: match?.[2] ?? '', rest: match?.[3] ?? '' };
+}
+
+/** The folder as passed to the program: no trailing backslash, a drive root as `X:\.`. */
+export function windowsFolder(target: string): { folder: string; network: boolean } {
   if (/["\r\n]/.test(target)) throw new Error('Invalid folder path');
   // A trailing backslash would escape the closing quote for most Windows programs.
   const trimmed = target.replace(/\\+$/, '');
   // A drive root keeps `X:\.`; an extended-length drive root needs no `\\?\` prefix.
   const drive = /^(?:\\\\\?\\)?([A-Za-z]:)$/.exec(trimmed);
   const folder = drive ? `${drive[1]}\\.` : trimmed === '' ? '\\.' : trimmed;
-  // cmd cannot use a network folder as its working directory (it falls back to the Windows
-  // directory), so a command that relies on the working directory is left out for one.
-  const network = /^\\\\(?!\?\\[A-Za-z]:)/.test(folder);
-  const usable = network ? commands.filter((cmd) => FOLDER_REFERENCE.test(cmd)) : commands;
-  const command = usable
-    .map((cmd) =>
-      cmd
-        .replace('{{path}}', `"%${OPEN_IN_PATH_ENV}%"`)
-        .replace('{{path_raw}}', `%${OPEN_IN_PATH_ENV}%`)
-    )
-    .join(' || ');
+  return { folder, network: /^\\\\(?!\?\\[A-Za-z]:)/.test(folder) };
+}
+
+/**
+ * Windows: neither the folder nor the program's path appears in the command text. `cmd` reads
+ * both from environment variables, referenced inside double quotes, and expands them once
+ * before parsing the line, so characters such as `&`, `|`, `<`, `>`, `^` and `%` in them are
+ * passed on as they are. Delayed expansion is turned off so `!` is literal too. The program is
+ * always started by its full path. A command that does not take the folder as an argument
+ * gets it as the started program's directory through `start /D`.
+ */
+export function buildWindowsOpenCommand(command: string): { file: string; args: string[] } {
+  const { start, program, rest } = parseWindowsCommand(command);
+  const usesFolder = FOLDER_REFERENCE.test(command);
+  const line = (
+    start || !usesFolder
+      ? `start ""${usesFolder ? '' : ` /D "%${OPEN_IN_PATH_ENV}%"`} "%${OPEN_IN_PROGRAM_ENV}%"${rest}`
+      : `"%${OPEN_IN_PROGRAM_ENV}%"${rest}`
+  )
+    .replace('{{path}}', `"%${OPEN_IN_PATH_ENV}%"`)
+    .replace('{{path_raw}}', `%${OPEN_IN_PATH_ENV}%`);
+  if (!program) throw new Error('Unsupported platform or app');
   return {
     file: process.env.ComSpec || 'cmd.exe',
-    args: ['/d', '/v:off', '/s', '/c', `"${command}"`],
-    cwd: target,
-    folder,
-    network,
-    omitted: commands.length - usable.length,
+    args: ['/d', '/v:off', '/s', '/c', `"${line}"`],
   };
 }
 
-/** The program a Windows open command starts: its first word, after `start ""` if present. */
-function windowsProgram(command: string): string {
-  return /^(?:start\s+(?:""\s+)?)?(\S+)/i.exec(command)?.[1] ?? command;
+/** A path compared case-insensitively, without `\\?\` prefix or trailing backslash. */
+function windowsPathKey(value: string): string {
+  return win32
+    .resolve(value.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[A-Za-z]:)/, ''))
+    .replace(/\\+$/, '')
+    .toLowerCase();
 }
 
-function succeeds(file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) {
-  return new Promise<boolean>((resolve) => {
-    execFile(file, args, { ...options, timeout: 10_000, windowsHide: true }, (error) =>
-      resolve(!error)
+type WindowsLookup = { env: NodeJS.ProcessEnv; systemRoot: string; folder: string };
+
+function runSystemTool(file: string, args: string[], lookup: WindowsLookup) {
+  return new Promise<string | undefined>((resolveRun) => {
+    execFile(
+      win32.join(lookup.systemRoot, 'System32', file),
+      args,
+      { cwd: lookup.systemRoot, env: lookup.env, timeout: 10_000, windowsHide: true },
+      (error, stdout) => resolveRun(error ? undefined : String(stdout))
     );
   });
 }
 
-/** Whether Windows finds the command's program the way cmd, or `start`, would look for it. */
-async function windowsFinds(
-  command: string,
-  options: { cwd: string; env: NodeJS.ProcessEnv }
-): Promise<boolean> {
-  const program = windowsProgram(command);
-  if (await succeeds('where.exe', ['/q', program], options)) return true;
-  if (!/^start\s/i.test(command)) return false;
-  // `start` also finds programs registered under App Paths, such as Visual Studio's devenv.
-  const key = `Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
-  const found = await Promise.all(
-    ['HKCU', 'HKLM'].map((root) =>
-      succeeds('reg.exe', ['query', `${root}\\${key}`, '/ve'], options)
-    )
-  );
-  return found.includes(true);
+/**
+ * The full path of the program a command starts, as Windows finds it: on PATH (`where`), and
+ * for `start` also under App Paths. Only an existing file with a runnable extension outside
+ * the project folder is accepted.
+ */
+async function findWindowsProgram(command: string, lookup: WindowsLookup) {
+  const { start, program } = parseWindowsCommand(command);
+  const runnable = (envValue(lookup.env, 'PATHEXT', 'win32') || '.COM;.EXE;.BAT;.CMD')
+    .toLowerCase()
+    .split(';');
+  const folderKey = windowsPathKey(lookup.folder);
+  const accept = async (candidate: string) => {
+    const key = windowsPathKey(candidate);
+    if (!win32.isAbsolute(candidate) || !runnable.includes(win32.extname(key))) return false;
+    if (key === folderKey || key.startsWith(`${folderKey}\\`)) return false;
+    return stat(candidate).then(
+      (info) => info.isFile(),
+      () => false
+    );
+  };
+  const found = (await runSystemTool('where.exe', [program], lookup)) ?? '';
+  for (const line of found.split(/\r?\n/)) {
+    if (line.trim() && (await accept(line.trim()))) return line.trim();
+  }
+  if (!start) return undefined;
+  for (const root of ['HKCU', 'HKLM']) {
+    const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
+    const output = await runSystemTool('reg.exe', ['query', key, '/ve'], lookup);
+    const value = /REG_(EXPAND_)?SZ[ \t]+(.+)/.exec(output ?? '');
+    if (!value) continue;
+    let registered = value[2]!.trim().replace(/^"(.*)"$/, '$1');
+    if (value[1]) {
+      registered = registered.replace(/%([^%]+)%/g, (all, name: string) => {
+        return envValue(lookup.env, name, 'win32') ?? all;
+      });
+    }
+    if (await accept(registered)) return registered;
+  }
+  return undefined;
 }
 
 /**
- * Starts the first of the app's commands whose program Windows finds, and settles once cmd has
- * started: an app started directly keeps cmd running until it closes, and a program `start`
- * cannot find makes Windows show a dialog, so neither cmd's exit nor a missing program is waited
- * for.
+ * Starts the first of the app's commands whose program Windows finds outside the project
+ * folder, by its full path, from the Windows directory. The call settles when cmd exits within
+ * a moment, or else once it is still running: an app started directly keeps cmd running until
+ * it closes.
  */
 async function runWindowsOpenCommand(
   commands: readonly string[],
   target: string,
   label: string
 ): Promise<void> {
-  const built = buildWindowsOpenCommand(commands, target);
-  if (built.omitted === commands.length) {
-    throw new Error(`${label} cannot open a network folder on Windows.`);
-  }
-  const usable = built.network ? commands.filter((cmd) => FOLDER_REFERENCE.test(cmd)) : commands;
-  const env = { ...buildExternalToolEnv(), [OPEN_IN_PATH_ENV]: built.folder };
-  let chosen: string | undefined;
+  const { folder, network } = windowsFolder(target);
+  // cmd cannot use a network folder as a program's directory, so a command that does not take
+  // the folder as an argument is left out for one.
+  const usable = network ? commands.filter((cmd) => FOLDER_REFERENCE.test(cmd)) : commands;
+  if (usable.length === 0) throw new Error(`${label} cannot open a network folder on Windows.`);
+  const isFolder = await stat(target).then(
+    (info) => info.isDirectory(),
+    () => false
+  );
+  if (!isFolder) throw new Error(`${label} cannot open the folder: folder not found.`);
+
+  const toolEnv = buildExternalToolEnv();
+  const systemRoot = envValue(toolEnv, 'SystemRoot', 'win32') || 'C:\\Windows';
+  const lookup = { env: toolEnv, systemRoot, folder };
+  let chosen: { command: string; program: string } | undefined;
   for (const command of usable) {
-    if (await windowsFinds(command, { cwd: target, env })) {
-      chosen = command;
+    const program = await findWindowsProgram(command, lookup);
+    if (program) {
+      chosen = { command, program };
       break;
     }
   }
-  if (chosen === undefined) {
-    const missing = [...new Set(usable.map(windowsProgram))].join(', ');
+  if (!chosen) {
+    const missing = [...new Set(usable.map((cmd) => parseWindowsCommand(cmd).program))];
     throw new Error(
-      built.omitted > 0
-        ? `${label} could not open the network folder (${missing} not found).`
-        : `${label} is not installed (${missing} not found).`
+      usable.length < commands.length
+        ? `${label} could not open the network folder (${missing.join(', ')} not found).`
+        : `${label} is not installed (${missing.join(', ')} not found).`
     );
   }
-  const launch = buildWindowsOpenCommand([chosen], target);
-  await new Promise<void>((resolve, reject) => {
+  const launch = buildWindowsOpenCommand(chosen.command);
+  await new Promise<void>((resolveLaunch, reject) => {
     // No pipes and no console window: the app would inherit the pipes and keep them open.
     const child = spawn(launch.file, launch.args, {
-      cwd: launch.cwd,
-      env,
+      cwd: systemRoot,
+      env: { ...toolEnv, [OPEN_IN_PATH_ENV]: folder, [OPEN_IN_PROGRAM_ENV]: chosen.program },
       windowsVerbatimArguments: true,
       windowsHide: true,
       stdio: 'ignore',
     });
     child.once('error', reject);
     child.once('spawn', () => {
-      child.removeListener('error', reject);
-      child.unref();
-      resolve();
+      const started = setTimeout(() => {
+        child.unref();
+        resolveLaunch();
+      }, WINDOWS_EARLY_EXIT_MS);
+      child.once('exit', (code) => {
+        clearTimeout(started);
+        if (code === 0) resolveLaunch();
+        else reject(new Error(`${label} could not be started (exit code ${code}).`));
+      });
     });
   });
 }

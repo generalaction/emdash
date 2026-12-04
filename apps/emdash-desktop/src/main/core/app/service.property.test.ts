@@ -61,7 +61,14 @@ vi.mock('@core/services/app-db/node/schema', () => ({ sshConnections: {} }));
 vi.mock('@main/lib/logger', () => ({ log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
 vi.mock('@main/lib/childProcessEnv', () => ({ buildExternalToolEnv: () => mocks.launchEnv }));
 
-const { appService, buildWindowsOpenCommand, OPEN_IN_PATH_ENV } = await import('./service');
+const {
+  appService,
+  buildWindowsOpenCommand,
+  OPEN_IN_PATH_ENV,
+  OPEN_IN_PROGRAM_ENV,
+  parseWindowsCommand,
+  windowsFolder,
+} = await import('./service');
 const { OPEN_IN_APPS } = await import('@core/primitives/open-in-apps/api/open-in-apps');
 
 const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'app-service-property-')));
@@ -313,52 +320,41 @@ describe('Windows open-in commands (property)', () => {
     )
     .map(([root, name, tail]) => `${root}${name}${tail}`);
 
-  it('keeps the folder out of the command text and passes it by variable and working directory', () => {
+  const windowsCommands = windowsTemplates.flatMap(({ id, commands }) =>
+    commands.map((command) => ({ id, command }))
+  );
+
+  it('passes the folder whole, without a trailing backslash', () => {
     fc.assert(
-      fc.property(fc.constantFrom(...windowsTemplates), windowsTarget, ({ commands }, target) => {
-        const built = buildWindowsOpenCommand(commands, target);
-        // The command does not depend on the folder, only on whether it is a network folder.
-        const network = target.startsWith('\\\\');
-        const reference = buildWindowsOpenCommand(
-          commands,
-          network ? '\\\\reference\\share' : 'C:\\reference'
-        );
-        expect(built.args).toEqual(reference.args);
-        expect(built.network).toBe(network);
-        if (network) {
-          // cmd cannot start in a network folder, so every command left must carry the folder.
-          const kept = built.args[4]!.slice(1, -1).split(' || ').filter(Boolean);
-          expect(kept.length).toBe(commands.length - built.omitted);
-          for (const part of kept) expect(part).toContain(`%${OPEN_IN_PATH_ENV}%`);
-        }
-        expect(built.args.slice(0, 4)).toEqual(['/d', '/v:off', '/s', '/c']);
-        expect(built.args[4]).not.toContain('{{');
-        // The folder arrives whole, without a trailing backslash (a drive root keeps `\.`).
-        expect(built.cwd).toBe(target);
+      fc.property(windowsTarget, (target) => {
+        const { folder, network } = windowsFolder(target);
+        expect(network).toBe(target.startsWith('\\\\'));
+        // A drive root keeps `\.`.
         const bare = target.replace(/\\+$/, '');
-        expect(built.folder).toBe(/^[A-Za-z]:$/.test(bare) ? `${bare}\\.` : bare);
-        expect(built.folder.endsWith('\\')).toBe(false);
+        expect(folder).toBe(/^[A-Za-z]:$/.test(bare) ? `${bare}\\.` : bare);
+        expect(folder.endsWith('\\')).toBe(false);
       })
     );
   });
 
   /**
-   * The quote state cmd is in at each reference to the folder variable. It models what
-   * `cmd /d /s /c "<line>"` does with its line: `/s` removes the first and the last double quote
-   * of the argument, then cmd reads the line left to right, every `"` switching quoting on or
-   * off, and `& | < > ^ ( )` acting as operators only while quoting is off. A variable reference
-   * is expanded before that reading, so it is safe exactly when the reading is inside quotes
-   * where it starts (the reference itself contains no quote). Nested `cmd /c` or `cmd /k`
-   * commands, which would read the expanded text a second time, are refused separately.
+   * The quote state cmd is in at each reference to the folder or program variable. It models
+   * what `cmd /d /s /c "<line>"` does with its line: `/s` removes the first and the last double
+   * quote of the argument, then cmd reads the line left to right, every `"` switching quoting on
+   * or off, and `& | < > ^ ( )` acting as operators only while quoting is off. A variable
+   * reference is expanded before that reading, so it is safe exactly when the reading is inside
+   * quotes where it starts (the reference itself contains no quote). Nested `cmd /c` or
+   * `cmd /k` commands, which would read the expanded text a second time, are refused separately.
    */
   function quoteStateAtReferences(arg: string): boolean[] {
     expect([arg[0], arg.at(-1)]).toEqual(['"', '"']);
     const line = arg.slice(1, -1);
-    const reference = `%${OPEN_IN_PATH_ENV}%`;
+    const references = [`%${OPEN_IN_PATH_ENV}%`, `%${OPEN_IN_PROGRAM_ENV}%`];
     const states: boolean[] = [];
     let quoted = false;
     for (let i = 0; i < line.length;) {
-      if (line.startsWith(reference, i)) {
+      const reference = references.find((name) => line.startsWith(name, i));
+      if (reference) {
         states.push(quoted);
         i += reference.length;
       } else {
@@ -370,13 +366,28 @@ describe('Windows open-in commands (property)', () => {
     return states;
   }
 
-  it.each(windowsTemplates)('$id: every folder reference is read inside quotes', ({ commands }) => {
-    const line = buildWindowsOpenCommand(commands, 'C:\\reference').args[4]!;
+  it.each(windowsCommands)('$id: $command', ({ command }) => {
+    const { file, args } = buildWindowsOpenCommand(command);
+    expect(file).toBe(process.env.ComSpec || 'cmd.exe');
+    expect(args.slice(0, 4)).toEqual(['/d', '/v:off', '/s', '/c']);
+    const line = args[4]!;
+    expect(line).not.toContain('{{');
+    // Every reference is read inside quotes.
     expect(quoteStateAtReferences(line).every((quoted) => quoted)).toBe(true);
-    // A nested cmd would read the expanded folder again.
-    expect(line).not.toMatch(
-      new RegExp(`\\bcmd(?:\\.exe)?\\s+/[ck]\\b.*%${OPEN_IN_PATH_ENV}%`, 'i')
+    // The program is started by the path in its variable, directly or through `start`, and a
+    // command that does not take the folder gets it as the started program's directory.
+    const takesFolder = command.includes('{{path');
+    const program = `"%${OPEN_IN_PROGRAM_ENV}%"`;
+    const folder = `"%${OPEN_IN_PATH_ENV}%"`;
+    const head = line.slice(1, line.indexOf(program) + program.length);
+    expect([`${program}`, `start "" ${program}`, `start "" /D ${folder} ${program}`]).toContain(
+      head
     );
+    expect(head.includes('/D')).toBe(!takesFolder);
+    expect(line.split(program)).toHaveLength(2);
+    // A nested cmd would read the expanded folder again.
+    const { program: name, rest } = parseWindowsCommand(command);
+    if (/^cmd(?:\.exe)?$/i.test(name)) expect(rest).not.toMatch(/\{\{path/);
   });
 
   it.each([
@@ -388,12 +399,10 @@ describe('Windows open-in commands (property)', () => {
     ['\\\\?\\C:\\', 'C:\\.'],
     ['C:\\work\\\\\\', 'C:\\work'],
   ])('passes %s as the folder %s', (target, folder) => {
-    const built = buildWindowsOpenCommand(['code {{path}}'], target);
-    expect(built.folder).toBe(folder);
-    expect(built.cwd).toBe(target);
+    expect(windowsFolder(target).folder).toBe(folder);
   });
 
   it.each(['C:\\a"b', 'C:\\a\rb', 'C:\\a\nb'])('refuses the folder path %j', (target) => {
-    expect(() => buildWindowsOpenCommand(['code {{path}}'], target)).toThrow('Invalid folder path');
+    expect(() => windowsFolder(target)).toThrow('Invalid folder path');
   });
 });
