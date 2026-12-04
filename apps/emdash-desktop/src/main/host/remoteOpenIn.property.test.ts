@@ -20,8 +20,8 @@ import {
 //
 // Guards:
 // - 2858f94533 (#1028), Terminal/iTerm2/Warp half: username, host, port and path were
-//   interpolated unquoted into the ssh command line, so a crafted value injected shell commands;
-//   its VS Code/Cursor remote URL half is not tested here.
+//   placed in the ssh command line without quoting; its VS Code/Cursor remote URL half is not
+//   tested here.
 // - d22d1cab79 (#1217), remoteOpenIn.ts half: a host that already carried `user@` got the
 //   username prepended again, and the remote command was wrapped in double quotes, so the local
 //   shell still expanded the `cd` path; its VS Code/Cursor URL authority and osascript halves are
