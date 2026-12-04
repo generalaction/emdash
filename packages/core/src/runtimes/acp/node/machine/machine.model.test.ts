@@ -4,8 +4,8 @@
  *
  * The invariants this file asserts HOLD within the bounds. Issue #3614 added the queue laws:
  * QO (queued prompts leave the queue in queue order) and T6 (no queued prompt waits while the
- * session is idle and able to send it). T7 (a permission request outliving its turn, CE-P1) is
- * still open and asserted as a known failure.
+ * session is idle and able to send it). Issue #3623 added T7 (no permission request outlives
+ * the activity that made it).
  */
 import { noopLogger } from '@emdash/shared/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,7 @@ const HOLDING = [
   'QO-queue-order',
   'T6-no-stuck-queue',
   'T6-agent-turn-ends',
+  'T7-permission-within-activity',
   'T8-permission-answered-once',
   'T9-closed-no-pending-permission',
   'T10-agent-turn-only-when-ready',
@@ -43,19 +44,12 @@ describe('session machine: exhaustive within bounds', () => {
     DEFAULT_BOUNDS,
     { maxPrompts: 3, maxPerms: 2, maxBg: 2 },
     { maxPrompts: 4, maxPerms: 1, maxBg: 1 },
-  ])('holds T1–T6, QO and T8–T10 in every reachable state for %o', (bounds) => {
+  ])('holds T1–T10 and QO in every reachable state for %o', (bounds) => {
     const result = explore(bounds);
     expect(result.states).toBeGreaterThan(1000);
     for (const invariant of HOLDING) {
       expect(result.counterexamples.get(invariant)?.join(' → '), invariant).toBeUndefined();
     }
-  });
-
-  // CE-P1: TurnEnded does not answer a permission request that crossed Stop. Not fixed yet.
-  it.fails('T7: no pending permission outlives agent activity', () => {
-    expect(explore(DEFAULT_BOUNDS).counterexamples.get('T7-permission-within-activity')).toBe(
-      undefined
-    );
   });
 });
 
@@ -171,12 +165,15 @@ class Harness {
         });
         break;
       case 'permissionRequest': {
+        const before = cell.machine.pendingPermissions.length;
         void cell.requestPermission({
           sessionId: 'session-1',
           toolCall: { toolCallId: `tc-${arg}`, title: 'perm' },
           options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
         });
-        this.permissionIds.push(cell.machine.pendingPermissions.at(-1)!.requestId);
+        // A request nobody waits for is cancelled at once and never becomes pending.
+        const pending = cell.machine.pendingPermissions;
+        this.permissionIds.push(pending.length > before ? pending.at(-1)!.requestId : '');
         break;
       }
       case 'processClosed':

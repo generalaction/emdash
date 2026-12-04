@@ -40,6 +40,7 @@ import {
   type Command,
   type DomainEvent,
   type Effect,
+  type PermissionOwner,
   SessionMachine,
   type SessionMachineContext,
 } from '#runtimes/acp/node/machine/machine';
@@ -277,6 +278,7 @@ export class SessionCell {
     }
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
+    this.endChildSessionIfReported(event);
     if (idleTranscriptEvent) this.scheduleQuiesce();
     this.emitTranscriptChanged();
   }
@@ -287,6 +289,7 @@ export class SessionCell {
     this.subagents.push(sessionId, event);
     // A subagent the child started keeps this conversation working too.
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
+    this.endChildSessionIfReported(event);
   }
 
   async prompt(
@@ -418,6 +421,8 @@ export class SessionCell {
       optionId,
     });
     this.permissions.settle(requestId, optionId);
+    // The quiet period of the agent's own turn starts over once it has its answer.
+    if (this.machine.agentTurnActive) this.scheduleQuiesce();
     return ok();
   }
 
@@ -437,8 +442,14 @@ export class SessionCell {
       sessionId: params.sessionId,
       request: params,
     });
-    this.applyEvent({ type: 'PermissionRequested', request });
-    return this.permissions.request(request);
+    // Registered first: the machine may cancel the request at once.
+    const response = this.permissions.request(request);
+    this.applyEvent({
+      type: 'PermissionRequested',
+      request,
+      owner: this.permissionOwner(params.sessionId),
+    });
+    return response;
   }
 
   async setOption(
@@ -732,6 +743,30 @@ export class SessionCell {
     }
   }
 
+  private permissionOwner(sessionId: string): PermissionOwner {
+    if (sessionId !== this.acpSessionId) return { kind: 'child', sessionId };
+    const sessionlessAgentRuns = this.transcript.agents.some(
+      (agent) =>
+        agent.background === true &&
+        agent.status === 'running' &&
+        !this.transcript.subagentRow(agent.agentId)
+    );
+    return { kind: sessionlessAgentRuns ? 'unattributed' : 'turn' };
+  }
+
+  private endChildSessionIfReported(event: NormalizedEvent): void {
+    let childSessionId: string | undefined;
+    if (event.kind === 'subagent_session' && event.state === 'idle') {
+      childSessionId = event.sessionId;
+    } else if (
+      event.kind === 'subagent_update' &&
+      (event.status === 'completed' || event.status === 'failed')
+    ) {
+      childSessionId = event.agentId;
+    }
+    if (childSessionId) this.applyEvent({ type: 'ChildSessionEnded', childSessionId });
+  }
+
   private dispatchAgentsChangedIfNeeded(previousRunningAgentCount: number): void {
     const nextRunningAgentCount =
       this.transcript.agents.filter(
@@ -813,7 +848,7 @@ export class SessionCell {
     if (this.quiesceTimer) clearTimeout(this.quiesceTimer);
     this.quiesceTimer = setTimeout(() => {
       this.quiesceTimer = null;
-      if (!this.machine.agentTurnActive) return;
+      if (!this.machine.agentTurnActive || this.machine.holdsAgentTurn) return;
       this.transcript.settleTurn({ kind: 'done', reason: 'quiesced' });
       this.emitTranscriptChanged();
       this.applyEvent({ type: 'AgentActivity', active: false });

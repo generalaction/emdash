@@ -172,6 +172,79 @@ describe('lifecycle control', () => {
     });
   });
 
+  it('keeps a child session request pending when a turn ends, until that child ends', () => {
+    const pending = evolve(makeWorking(), {
+      type: 'PermissionRequested',
+      request: permRequest,
+      owner: { kind: 'child', sessionId: 'child-1' },
+    }).state;
+    const ended = evolve(pending, {
+      type: 'TurnEnded',
+      outcome: { kind: 'stopped', stopReason: 'end_turn' },
+    });
+    expect(ended.state.pendingPermissions).toHaveLength(1);
+    expect(ended.effects).not.toContainEqual(
+      expect.objectContaining({ type: 'permissionResolved' })
+    );
+
+    const other = evolve(ended.state, { type: 'ChildSessionEnded', childSessionId: 'child-2' });
+    expect(other.state.pendingPermissions).toHaveLength(1);
+    const own = evolve(other.state, { type: 'ChildSessionEnded', childSessionId: 'child-1' });
+    expect(own.state.pendingPermissions).toEqual([]);
+    expect(own.effects).toEqual([
+      { type: 'permissionResolved', requestId: 'req-1', cancelled: true },
+    ]);
+  });
+
+  it('cancels a request that arrives while the session is idle', () => {
+    const { state, effects } = evolve(makeReady(), {
+      type: 'PermissionRequested',
+      request: permRequest,
+    });
+
+    expect(state.pendingPermissions).toEqual([]);
+    expect(effects).toEqual([{ type: 'permissionResolved', requestId: 'req-1', cancelled: true }]);
+  });
+
+  it('keeps the agent turn open while its permission request is unanswered', () => {
+    const active = evolve(makeReady(), { type: 'AgentActivity', active: true }).state;
+    const pending = evolve(active, { type: 'PermissionRequested', request: permRequest }).state;
+    const quiet = evolve(pending, { type: 'AgentActivity', active: false }).state;
+
+    expect(quiet.agentTurnActive).toBe(true);
+    expect(quiet.pendingPermissions).toHaveLength(1);
+  });
+
+  it('clears an unattributed request once the background agents are gone', () => {
+    const running = evolve(makeReady(), { type: 'AgentsChanged', runningCount: 1 }).state;
+    const pending = evolve(running, {
+      type: 'PermissionRequested',
+      request: permRequest,
+      owner: { kind: 'unattributed' },
+    }).state;
+    const { state, effects } = evolve(pending, { type: 'AgentsChanged', runningCount: 0 });
+
+    expect(state.pendingPermissions).toEqual([]);
+    expect(effects).toContainEqual({
+      type: 'permissionResolved',
+      requestId: 'req-1',
+      cancelled: true,
+    });
+  });
+
+  it('clears pending permission requests when a replay ends', () => {
+    const replaying = evolve(initialMachineState(CONV_ID), { type: 'ReplayStarted' }).state;
+    const pending = evolve(replaying, { type: 'PermissionRequested', request: permRequest }).state;
+    const { state, effects } = evolve(pending, { type: 'ReplayEnded', status: 'complete' });
+
+    expect(state.pendingPermissions).toEqual([]);
+    expect(effects).toContainEqual({
+      type: 'permissionResolved',
+      requestId: 'req-1',
+      cancelled: true,
+    });
+  });
+
   it('drains one queued prompt when a turn ends', () => {
     const queued = { id: 'prompt-2', text: 'queued', createdAt: 200, updatedAt: 200 };
     const s0 = evolve(makeWorking(), { type: 'PromptQueued', prompt: queued }).state;

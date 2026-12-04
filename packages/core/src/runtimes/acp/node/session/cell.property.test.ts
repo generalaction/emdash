@@ -17,7 +17,8 @@
  * acceptance callbacks against the model. It also checks the model invariants T1 (closed is
  * final), T2 (fresh turn ids), T3 (one turn in flight, in flight iff working), T4 (no prompt
  * lost or duplicated), T5 and QO (queued prompts start in queue order), T6 (an idle session has
- * no stuck queue), T8 (a permission is answered once), T9 and T10. The model reuses the real
+ * no stuck queue), T7 (no permission request outlives the activity that made it), T8 (a
+ * permission is answered once), T9 and T10. The model reuses the real
  * `decide`/`evolve`, so these invariants, the provider call count and the law that a prompt to
  * an idle session starts at once are the independent oracles: a machine that queued every
  * prompt, or never dequeued, fails them.
@@ -55,6 +56,7 @@ const HOLDING = new Set([
   'T3-in-flight-iff-working',
   'T4-queue-ids-unique',
   'T4-prompt-conservation',
+  'T7-permission-within-activity',
   'T8-permission-answered-once',
   'T9-closed-no-pending-permission',
   'T10-agent-turn-only-when-ready',
@@ -242,14 +244,18 @@ class Real {
         }
         break;
       }
-      case 'permissionRequest':
+      case 'permissionRequest': {
+        const before = cell.machine.pendingPermissions.length;
         void cell.requestPermission({
           sessionId: 'session-1',
           toolCall: { toolCallId: `tc-${arg}`, title: 'perm' },
           options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
         });
-        this.permissionIds.push(cell.machine.pendingPermissions.at(-1)!.requestId);
+        // A request nobody waits for is cancelled at once and never becomes pending.
+        const pending = cell.machine.pendingPermissions;
+        this.permissionIds.push(pending.length > before ? pending.at(-1)!.requestId : '');
         break;
+      }
       case 'processClosed':
         cell.processClosed(1);
         break;
@@ -395,7 +401,7 @@ describe('SessionCell against the session-machine model', () => {
     ['background subagent calls', 'call'],
     ['running ACP child sessions', 'child'],
     ['nested ACP child sessions', 'nested'],
-  ] as const)('conforms and keeps T1–T4, T8–T10 with %s', async (_name, mode) => {
+  ] as const)('conforms and keeps T1–T4, T7–T10 with %s', async (_name, mode) => {
     await fc.assert(
       fc.asyncProperty(actions, async (cmds) => {
         vi.useFakeTimers();

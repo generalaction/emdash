@@ -23,6 +23,7 @@ import {
   type DomainEvent,
   type Effect,
   evolve,
+  holdsAgentTurn,
   initialMachineState,
   type SessionMachineState,
 } from './machine';
@@ -33,7 +34,10 @@ export type ModelBounds = {
   maxPrompts: number;
   maxPerms: number;
   maxBg: number;
-  /** A new direct subagent call opens agent activity; an ACP child session does not. */
+  /**
+   * Background agents are direct subagent calls (the default): a new one opens agent activity,
+   * and it has no session of its own. False models ACP child sessions.
+   */
   backgroundStartIsForeground?: boolean;
   /** Offer a teardown (`dispose`) action, after which only late prompt answers arrive. */
   teardown?: boolean;
@@ -202,6 +206,25 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
   }
   if (phase === 'closed') return out; // router is invalidated before ProcessClosed; nothing follows.
 
+  // On the conversation's own session. While agents without a child session run, the cell
+  // cannot tell whether the turn or one of them asks.
+  function addPermissionRequest() {
+    if (s.perms >= bounds.maxPerms) return;
+    add(`permissionRequest(r${s.perms})`, (st) => {
+      st.apply({
+        type: 'PermissionRequested',
+        request: permission(`r${s.perms}`),
+        owner: {
+          kind:
+            s.m.backgroundAgentCount > 0 && bounds.backgroundStartIsForeground !== false
+              ? 'unattributed'
+              : 'turn',
+        },
+      });
+      st.s.perms += 1;
+    });
+  }
+
   // ---- activation (SessionCell.prepareActivation / beginReplay / endReplay) ----
   if (!s.activated) {
     if (phase === 'starting' && canSubmit) {
@@ -218,6 +241,7 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
       });
     }
     if (phase === 'replaying') {
+      addPermissionRequest();
       add('endReplay', (st) => {
         st.apply({ type: 'ReplayEnded', status: 'complete' });
         st.s.activated = true;
@@ -286,6 +310,8 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
           .ok
       ) {
         st.s.resolved.push(pending.requestId);
+        // SessionCell.resolvePermission restarts the quiet period of the agent's own turn.
+        if (st.s.m.agentTurnActive) st.s.quiesceTimer = true;
       }
     });
   }
@@ -327,19 +353,8 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
       st.apply({ type: 'AgentsChanged', runningCount: s.m.backgroundAgentCount - 1 })
     );
   }
-  // The agent asks for permission while it is doing something: a prompted turn, an idle
-  // agent turn, or a background agent.
-  const agentBusy =
-    phase === 'working' ||
-    phase === 'cancelling' ||
-    s.m.agentTurnActive ||
-    s.m.backgroundAgentCount > 0;
-  if (s.perms < bounds.maxPerms && agentBusy) {
-    add(`permissionRequest(r${s.perms})`, (st) => {
-      st.apply({ type: 'PermissionRequested', request: permission(`r${s.perms}`) });
-      st.s.perms += 1;
-    });
-  }
+  // A request can arrive at any time, also after the turn that made it has ended.
+  addPermissionRequest();
   add('processClosed', (st) => {
     st.s.quiesceTimer = false; // SessionCell.processClosed clears the timer
     st.apply({ type: 'ProcessClosed', exitCode: 1 });
@@ -424,12 +439,19 @@ export function checkState(s: ModelState): Violation[] {
     v.push({ invariant: 'T6-no-stuck-queue', detail: ids.join(',') });
   }
   // ...and an agent turn that holds the queue always has something that ends it.
-  if (phase === 'ready' && m.agentTurnActive && m.queuedPrompts.length > 0 && !s.quiesceTimer) {
+  if (
+    phase === 'ready' &&
+    m.agentTurnActive &&
+    m.queuedPrompts.length > 0 &&
+    !s.quiesceTimer &&
+    !holdsAgentTurn(m)
+  ) {
     v.push({ invariant: 'T6-agent-turn-ends', detail: ids.join(',') });
   }
   if (
     m.pendingPermissions.length > 0 &&
     !(
+      phase === 'replaying' ||
       phase === 'working' ||
       phase === 'cancelling' ||
       m.agentTurnActive ||
