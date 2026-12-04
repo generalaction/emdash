@@ -24,6 +24,7 @@ const isFolderName = (name: string) =>
   !name.endsWith(' ');
 
 const skillName = fc.oneof(
+  fc.constantFrom('con', 'nul', 'aux', 'prn', 'com1', 'lpt9', 'CON', 'con.txt', 'nul.', 'aux '),
   fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/),
   fc.constantFrom('', '.', '..', '../x', '/etc', 'a/b', 'a\\b', 'a\u0000b', 'A', 'x'.repeat(65)),
   fc.constantFrom('Bad.Name', 'UPPER', 'has space', '.emdash', 'C:', '...', '.. ', 'abc.', 'abc '),
@@ -75,5 +76,23 @@ describe('skills Wire procedures', () => {
         }
       )
     );
+  });
+
+  it('says a Windows device name is reserved, for install, install by id and create', async () => {
+    for (const name of ['con', 'NUL', 'aux.txt', 'com1', 'lpt9.']) {
+      const { controller } = setup();
+      for (const call of [
+        controller.call('install', { host, skill: { id: name, skillMdContent: 'x' } }),
+        controller.call('install', {
+          host,
+          skill: { id: 'catalog:x', installId: name, skillMdContent: 'x' },
+        }),
+        controller.call('create', { host, name, description: 'd' }),
+      ]) {
+        const result = (await call) as { success: boolean; error?: { message: string } };
+        expect(result.success).toBe(false);
+        expect(result.error?.message).toBe(`Invalid skill name: "${name}" (reserved by Windows)`);
+      }
+    }
   });
 });
