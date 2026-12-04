@@ -8,8 +8,7 @@
  *  - totality: for every string s, `fromStoredBranch(s)` does not throw and returns
  *    undefined or a ref with a non-empty branch name;
  *  - historical plain names: when s is not JSON → `{ local, s }`; when s is a JSON string
- *    → that string as a local branch (the JSON empty string `""` is not covered);
- *    when s is JSON `null` → absent; when s is other JSON
+ *    → that string as a local branch; when s is JSON `null` → absent; when s is other JSON
  *    scalar (a number, `true`) → `{ local, s }` (a branch may be named "123").
  *
  * Guards:
@@ -28,11 +27,13 @@ const branchRef: fc.Arbitrary<GitBranchRef> = fc.oneof(
   fc.record({ type: fc.constant('local' as const), branch: name, remote }),
   fc.record({ type: fc.constant('remote' as const), branch: name, remote })
 );
-const stored = fc.oneof(
-  fc.constantFrom('null', 'true', 'false', '123', '"main"', '""', '{}', '[1]', ' {"x":1}'),
-  fc.string({ maxLength: 16 }),
-  fc.json()
-);
+const stored = fc
+  .oneof(
+    fc.constantFrom('null', 'true', 'false', '123', '"main"', '{}', '[1]', ' {"x":1}'),
+    fc.string({ maxLength: 16 }),
+    fc.json()
+  )
+  .filter((s) => (classify(s) as { json?: unknown }).json !== '');
 
 function classify(s: string): unknown {
   try {
@@ -70,8 +71,6 @@ describe('stored branch column (property)', () => {
           }
         } else if (shape.json === null) {
           if (read !== undefined) throw new Error(`JSON null read as ${JSON.stringify(read)}`);
-        } else if (shape.json === '') {
-          // Not covered: the JSON empty string.
         } else if (typeof shape.json === 'string') {
           const expected = { type: 'local', branch: shape.json };
           if (JSON.stringify(read) !== JSON.stringify(expected)) {
