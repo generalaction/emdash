@@ -422,7 +422,9 @@ export class SessionManager {
       return acpErr.conversationNotFound(conversationId);
     }
     const record = this.readyRecord(conversationId);
-    return record ? record.cell.editQueuedPrompt(id, input) : ok();
+    return record
+      ? record.cell.editQueuedPrompt(id, input)
+      : acpErr.invalidState('Prompt is no longer queued');
   }
 
   removeQueuedPrompt(conversationId: string, id: string): Result<void, AcpDeleteQueuedPromptError> {
@@ -447,9 +449,15 @@ export class SessionManager {
     return record ? record.cell.reorderQueue(ids) : ok();
   }
 
-  async cancel(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
+  async cancel(
+    conversationId: string,
+    expectedTurnId?: string
+  ): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
     if (!record) return ok();
+    if (expectedTurnId !== undefined && record.cell.sessionState.activeTurnId !== expectedTurnId) {
+      return ok();
+    }
     // Which children this Stop covers is fixed now, before anything is awaited: the router
     // marks the parent calls reported so far and claims the active children they started.
     // Children whose run becomes known later are checked against that mark by the router.

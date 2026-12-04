@@ -1,14 +1,17 @@
 import { cx } from '@styles/utilities/cx';
 import { Editor, type JSONContent } from '@tiptap/core';
 import { Fragment, type Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
+import { PluginKey } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
-import type { SuggestionOptions } from '@tiptap/suggestion';
+import { exitSuggestion, type SuggestionOptions } from '@tiptap/suggestion';
 import { buildMentionExtension } from './extensions/mention';
-import { buildSlashCommandExtension } from './extensions/slash-command';
+import { buildSlashCommandExtension, slashCommandPluginKey } from './extensions/slash-command';
 import { buildSubmitKeymap } from './extensions/submit-keymap';
 import { serializeDoc, serializeNode } from './serialize';
 import type { MentionItem, PromptEditorProps, PromptEditorRef } from './types';
 import * as styles from './prompt-editor.css';
+
+const mentionPluginKey = new PluginKey('promptMention');
 
 type SuggestionRenderer = NonNullable<SuggestionOptions['render']>;
 
@@ -125,7 +128,13 @@ export class PromptEditorModel implements PromptEditorRef {
     view.mentions = suggestions.mentions;
     view.commands = suggestions.commands;
     const editor = view.editor;
-    if (editor.isEditable === !!options.disabled) editor.setEditable(!options.disabled, false);
+    if (editor.isEditable === !!options.disabled) {
+      editor.setEditable(!options.disabled, false);
+      if (options.disabled && view.ready) {
+        exitSuggestion(editor.view, mentionPluginKey);
+        exitSuggestion(editor.view, slashCommandPluginKey);
+      }
+    }
     if (!options.model && options.value !== undefined) {
       const signature = mentionSignature(options.mentions);
       if (this.getText() !== options.value || signature !== this.mentionSignature) {
@@ -141,6 +150,10 @@ export class PromptEditorModel implements PromptEditorRef {
         if (focused) editor.view.focus();
         this.publish();
       }
+    }
+    if (view.viewport.contains(editor.view.dom)) {
+      if (options.ariaLabel) editor.view.dom.setAttribute('aria-label', options.ariaLabel);
+      else editor.view.dom.removeAttribute('aria-label');
     }
     if (!view.ready && view.viewport.contains(editor.view.dom)) {
       view.ready = true;
@@ -395,6 +408,7 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
               : binding?.options.queryMentions?.(query));
             return model.view === binding ? (items ?? []) : [];
           },
+          pluginKey: mentionPluginKey,
           render: () => model.suggestionRenderer('mentions'),
           command({ editor, range, props: suggestion }) {
             const item = suggestion as unknown as MentionItem;
@@ -446,6 +460,19 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
       attributes: {
         class: cx('prompt-editor-content', styles.promptEditorContentClass),
         'data-testid': 'prompt-editor',
+      },
+      handleKeyDown: (view, event) => {
+        const options = model.view?.options;
+        if (event.key !== 'Escape' || !options?.onEscape || options.disabled) return false;
+        // Let the suggestion plugins dismiss their menus first.
+        if (
+          mentionPluginKey.getState(view.state)?.active ||
+          slashCommandPluginKey.getState(view.state)?.active
+        ) {
+          return false;
+        }
+        options.onEscape();
+        return true;
       },
       // The prompt is plain text, so a paste is its plain text whenever the clipboard has some:
       // the HTML a browser adds turns paragraphs into adjacent lines, and loses mentions.

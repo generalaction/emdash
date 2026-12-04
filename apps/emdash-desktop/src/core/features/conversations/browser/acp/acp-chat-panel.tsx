@@ -285,26 +285,6 @@ const ComposerForStore = observer(function ComposerForStore({
     [store]
   );
 
-  const handleSendQueuedPromptNow = useCallback(
-    (id: string) => {
-      if (!store.affordances.isWorking) {
-        store.sendQueuedPromptNow(id);
-        return;
-      }
-      void openModal('confirmActionModal', {
-        title: 'Turn in progress',
-        description: 'Send this queued prompt now and cancel the active turn?',
-        confirmLabel: 'Cancel & Send',
-        variant: 'destructive',
-      }).then((outcome) => {
-        if (outcome.success) {
-          store.sendQueuedPromptNow(id);
-        }
-      });
-    },
-    [store]
-  );
-
   const handleAttach = useCallback(() => {
     fileInputRef.current?.click();
   }, []);
@@ -619,7 +599,7 @@ const ComposerForStore = observer(function ComposerForStore({
           onEditQueuedPrompt={(id, text) => store.editQueuedPrompt(id, text)}
           onDeleteQueuedPrompt={(id) => store.deleteQueuedPrompt(id)}
           onReorderQueuedPrompts={(ids) => store.reorderQueuedPrompts(ids)}
-          onSendQueuedPromptNow={handleSendQueuedPromptNow}
+          onSendQueuedPromptNow={(id) => store.sendQueuedPromptNow(id)}
           editorApiRef={editorApiRef}
           configurationControls={
             (providerId || composerOptions.length > 0) && (

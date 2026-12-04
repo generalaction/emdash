@@ -2,6 +2,7 @@ import { Button } from '@react/primitives/button';
 import { cx } from '@styles/utilities/cx';
 import {
   ArrowUp,
+  Check,
   ChevronRight,
   CircleAlert,
   Info,
@@ -311,7 +312,8 @@ export interface ChatComposerProps {
 
   /** Prompts accepted while the agent is busy and waiting to be sent. */
   queuedPrompts?: ComposerQueuedPrompt[];
-  onEditQueuedPrompt?: (id: string, text: string) => void;
+  /** Return false if the queued prompt could not be updated. */
+  onEditQueuedPrompt?: (id: string, text: string) => void | boolean | Promise<boolean>;
   onDeleteQueuedPrompt?: (id: string) => void;
   onReorderQueuedPrompts?: (ids: string[]) => void;
   onSendQueuedPromptNow?: (id: string) => void;
@@ -716,6 +718,56 @@ export function ChatComposer({
   const editorRef = useRef<PromptEditorRef | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [editorText, setEditorText] = useState('');
+  const [editingPrompt, setEditingPrompt] = useState<ComposerQueuedPrompt | null>(null);
+  const [queuedEditText, setQueuedEditText] = useState('');
+  const [savingQueuedEdit, setSavingQueuedEdit] = useState(false);
+  const [queuedEditFailed, setQueuedEditFailed] = useState(false);
+  const queuedEditorRef = useRef<PromptEditorRef | null>(null);
+  const queuedEditInFlight = useRef(false);
+
+  useEffect(() => {
+    if (editingPrompt) queuedEditorRef.current?.focus();
+  }, [editingPrompt]);
+
+  const finishQueuedEdit = () => {
+    setEditingPrompt(null);
+    setQueuedEditText('');
+    requestAnimationFrame(() => editorRef.current?.focus());
+  };
+
+  const startQueuedEdit = (prompt: ComposerQueuedPrompt) => {
+    if (disabled || editingPrompt) return;
+    setQueuedEditText(prompt.text);
+    setQueuedEditFailed(false);
+    setEditingPrompt(prompt);
+  };
+
+  const canSaveQueuedEdit =
+    !disabled &&
+    !savingQueuedEdit &&
+    !!editingPrompt &&
+    queuedPrompts.some((prompt) => prompt.id === editingPrompt.id) &&
+    (!!queuedEditText.trim() || !!editingPrompt.hasAttachments);
+
+  const saveQueuedEdit = async (text: string) => {
+    if (!editingPrompt || !canSaveQueuedEdit || !onEditQueuedPrompt || queuedEditInFlight.current) {
+      return;
+    }
+    queuedEditInFlight.current = true;
+    setSavingQueuedEdit(true);
+    try {
+      if ((await onEditQueuedPrompt(editingPrompt.id, text)) === false) {
+        setQueuedEditFailed(true);
+      } else {
+        finishQueuedEdit();
+      }
+    } catch {
+      setQueuedEditFailed(true);
+    } finally {
+      queuedEditInFlight.current = false;
+      setSavingQueuedEdit(false);
+    }
+  };
 
   // Retain the last notice so its content stays rendered while the band
   // collapses out, letting the exit transition play before unmount.
@@ -754,7 +806,7 @@ export function ChatComposer({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (disabled || editingPrompt) return;
     const imageFiles = Array.from(e.clipboardData.items).flatMap((item) => {
       if (item.kind !== 'file') return [];
       const file = item.getAsFile();
@@ -779,7 +831,7 @@ export function ChatComposer({
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (!dragActive) setDragActive(true);
+    if (!disabled && !editingPrompt && !dragActive) setDragActive(true);
   };
 
   const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
@@ -792,7 +844,7 @@ export function ChatComposer({
     e.preventDefault();
     setDragActive(false);
     const files = Array.from(e.dataTransfer.files);
-    if (files.length === 0) return;
+    if (disabled || editingPrompt || files.length === 0) return;
 
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     if (imageFiles.length > 0 && onImageFilesDropped) {
@@ -868,7 +920,7 @@ export function ChatComposer({
     collaborationModeItems.length === 0 && modelItems.length === 0 && !agentOptions?.length;
 
   const canShowQueuedPrompts =
-    queuedPrompts.length > 0 &&
+    (queuedPrompts.length > 0 || !!editingPrompt) &&
     !!onEditQueuedPrompt &&
     !!onDeleteQueuedPrompt &&
     !!onReorderQueuedPrompts &&
@@ -876,6 +928,19 @@ export function ChatComposer({
   // The permission band takes priority over the notice band.
   const hasBand = canShowQueuedPrompts || !!(permissionRequest ?? notice);
   const shouldHandleSubmitAttempt = !disabled && (isWorking ? !!onSubmitWhileWorking : canSubmit);
+  const stopButton = (
+    <Button
+      variant="primary"
+      tone="destructive"
+      size="xs"
+      icon
+      className={styles.sendButtonRound}
+      onClick={onStop}
+      aria-label="Stop generation"
+    >
+      <span className={styles.stopIcon} aria-hidden="true" />
+    </Button>
+  );
   const resolvedPlaceholder = disabled
     ? 'Session closed'
     : isWorking
@@ -887,7 +952,12 @@ export function ChatComposer({
       {canShowQueuedPrompts && (
         <QueuedPromptsBand
           prompts={queuedPrompts}
-          onEdit={onEditQueuedPrompt}
+          onEdit={startQueuedEdit}
+          editingPrompt={editingPrompt}
+          onDiscardEdit={finishQueuedEdit}
+          disabled={disabled}
+          savingEdit={savingQueuedEdit}
+          editFailed={queuedEditFailed}
           onDelete={onDeleteQueuedPrompt}
           onReorder={onReorderQueuedPrompts}
           onSendNow={onSendQueuedPromptNow}
@@ -929,7 +999,7 @@ export function ChatComposer({
         onDrop={handleDrop}
       >
         {/* Image attachment previews */}
-        {imageAttachments.length > 0 && (
+        {!editingPrompt && imageAttachments.length > 0 && (
           <div className={styles.attachmentStrip}>
             {imageAttachments.map((att) => (
               <div key={att.id} className={styles.attachmentThumb} data-attachment-thumb>
@@ -954,38 +1024,62 @@ export function ChatComposer({
           </div>
         )}
 
-        {/* Editor area */}
-        <PromptEditor
-          model={model}
-          viewportClassName={styles.editorArea}
-          ref={(handle) => {
-            editorRef.current = handle;
-            if (handle) setEditorText(handle.getText());
-            if (editorApiRef) {
-              if (typeof editorApiRef === 'function') {
-                editorApiRef(handle);
-              } else {
-                (editorApiRef as React.MutableRefObject<PromptEditorRef | null>).current = handle;
+        <div hidden={!!editingPrompt}>
+          <PromptEditor
+            model={model}
+            viewportClassName={styles.editorArea}
+            ref={(handle) => {
+              editorRef.current = handle;
+              if (handle) setEditorText(handle.getText());
+              if (editorApiRef) {
+                if (typeof editorApiRef === 'function') {
+                  editorApiRef(handle);
+                } else {
+                  (editorApiRef as React.MutableRefObject<PromptEditorRef | null>).current = handle;
+                }
               }
-            }
-          }}
-          value={value}
-          placeholder={resolvedPlaceholder}
-          disabled={disabled}
-          onChange={(text) => {
-            setEditorText(text);
-            onInputChange?.(text);
-          }}
-          onSubmit={shouldHandleSubmitAttempt ? handleSubmit : undefined}
-          clearOnSubmit={model ? false : undefined}
-          onMentionInsert={onMentionInsert}
-          mentionProvider={mentionProvider}
-          renderMentionIcon={renderMentionIcon}
-          queryMentions={queryMentions}
-          queryCommands={queryCommands}
-          onCommand={onCommand}
-          popupClassName={composerThemeScope}
-        />
+            }}
+            value={value}
+            placeholder={resolvedPlaceholder}
+            disabled={disabled || !!editingPrompt}
+            onChange={(text) => {
+              setEditorText(text);
+              onInputChange?.(text);
+            }}
+            onSubmit={shouldHandleSubmitAttempt ? handleSubmit : undefined}
+            clearOnSubmit={model ? false : undefined}
+            onMentionInsert={onMentionInsert}
+            mentionProvider={mentionProvider}
+            renderMentionIcon={renderMentionIcon}
+            queryMentions={queryMentions}
+            queryCommands={queryCommands}
+            onCommand={onCommand}
+            popupClassName={composerThemeScope}
+          />
+        </div>
+        {editingPrompt && (
+          <PromptEditor
+            ref={queuedEditorRef}
+            value={queuedEditText}
+            viewportClassName={styles.editorArea}
+            placeholder="Edit queued prompt"
+            ariaLabel="Edit queued prompt"
+            onEscape={finishQueuedEdit}
+            disabled={disabled || savingQueuedEdit}
+            onChange={setQueuedEditText}
+            onSubmit={canSaveQueuedEdit ? (text) => void saveQueuedEdit(text) : undefined}
+            clearOnSubmit={false}
+            allowEmptySubmit={editingPrompt.hasAttachments}
+            renderMentionIcon={renderMentionIcon}
+            queryMentions={async (query) => {
+              const items = await (mentionProvider
+                ? mentionProvider.search(query)
+                : queryMentions?.(query));
+              return items?.filter((item) => item.kind === 'file') ?? [];
+            }}
+            popupClassName={composerThemeScope}
+          />
+        )}
         {/* Toolbar */}
         <div className={styles.toolbar}>
           {/* Left: agent + model selector */}
@@ -1192,7 +1286,7 @@ export function ChatComposer({
             {contextUsage && contextUsage.size > 0 && (
               <ContextUsageIndicator usage={contextUsage} disabled={disabled} />
             )}
-            {onAttach && (
+            {onAttach && !editingPrompt && (
               <Button
                 variant="ghost"
                 size="xs"
@@ -1205,19 +1299,23 @@ export function ChatComposer({
               </Button>
             )}
 
+            {showSubmitButton && editingPrompt && isWorking && onStop && stopButton}
             {showSubmitButton ? (
-              isWorking && !canQueuePrompt ? (
+              editingPrompt ? (
                 <Button
                   variant="primary"
-                  tone="destructive"
                   size="xs"
                   icon
                   className={styles.sendButtonRound}
-                  onClick={onStop}
-                  aria-label="Stop generation"
+                  disabled={!canSaveQueuedEdit}
+                  onClick={() => void saveQueuedEdit(queuedEditorRef.current?.getText() ?? '')}
+                  aria-label="Save queued prompt"
+                  title="Save queued prompt"
                 >
-                  <span className={styles.stopIcon} aria-hidden="true" />
+                  <Check />
                 </Button>
+              ) : isWorking && !canQueuePrompt ? (
+                stopButton
               ) : (
                 <Button
                   variant="primary"

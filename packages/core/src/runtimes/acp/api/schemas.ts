@@ -46,7 +46,10 @@ export const changeQueuePromptOrderCommandSchema = z.object({
   conversationId: z.string(),
   ids: z.array(z.string()),
 });
-export const cancelTurnCommandSchema = z.object({ conversationId: z.string() });
+export const cancelTurnCommandSchema = z.object({
+  conversationId: z.string(),
+  expectedTurnId: z.string().optional(),
+});
 export const setOptionCommandSchema = z.object({
   conversationId: z.string(),
   configId: z.string(),

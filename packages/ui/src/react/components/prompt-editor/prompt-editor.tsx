@@ -221,7 +221,7 @@ export const PromptEditor = forwardRef<PromptEditorRef, EditorViewProps>(
             )}
           </div>
         </div>
-        {mentionSuggestion.items.length > 0 && (
+        {!disabled && mentionSuggestion.items.length > 0 && (
           <ComboboxPopup
             ref={mentionPopupRef}
             items={mentionPopupItems}
@@ -234,7 +234,7 @@ export const PromptEditor = forwardRef<PromptEditorRef, EditorViewProps>(
             }}
           />
         )}
-        {commandSuggestion.items.length > 0 && commandPopupOpen !== false && (
+        {!disabled && commandSuggestion.items.length > 0 && commandPopupOpen !== false && (
           <ComboboxPopup
             ref={commandPopupRef}
             items={commandPopupItems}
