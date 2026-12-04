@@ -825,6 +825,19 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
     const keys = [candidate, await realpath(candidate).catch(() => candidate)].map(windowsPathKey);
     return !keys.some((k) => folderKeys.some((f) => k === f || k.startsWith(`${f}\\`)));
   };
+  // App Paths answers are started now, with the PATH search, so a slow PATH entry cannot use up
+  // their time; they are used only if PATH has no match.
+  const registered = (start ? ['HKCU', 'HKLM'] : []).map((root) => {
+    const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
+    return answer(
+      readAppPath(key, lookup)
+        .catch(() => undefined)
+        .then(async (value) => {
+          const path = value?.trim().replace(/^"(.*)"$/, '$1');
+          return path && (await accept(path)) ? path : undefined;
+        })
+    );
+  });
   const dirs = (envValue(lookup.env, 'PATH', 'win32') ?? '')
     .split(';')
     .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
@@ -846,12 +859,9 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
       if (found) return found;
     }
   }
-  if (!start) return undefined;
-  for (const root of ['HKCU', 'HKLM']) {
-    const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
-    const value = await beforeDeadline(answer(readAppPath(key, lookup)), lookup);
-    const registered = value?.trim().replace(/^"(.*)"$/, '$1');
-    if (registered && (await beforeDeadline(answer(accept(registered)), lookup))) return registered;
+  for (const check of registered) {
+    const found = await beforeDeadline(check, lookup);
+    if (found) return found;
   }
   return undefined;
 }
@@ -887,10 +897,16 @@ async function runWindowsOpenCommand(
   const lookup: WindowsLookup = { env: toolEnv, systemRoot, folder, deadline, timedOut: false };
   let chosen: { command: string; program: string } | undefined;
   try {
-    for (const command of usable) {
-      const program = await findWindowsProgram(command, lookup);
+    // Every command is looked up at once. The first command in order whose program is found
+    // wins: an earlier command is waited for until it answers or the time is up, and each
+    // lookup ends by the deadline on its own.
+    const lookups = usable.map((command) =>
+      findWindowsProgram(command, lookup).catch(() => undefined)
+    );
+    for (const [i, found] of lookups.entries()) {
+      const program = await found;
       if (program) {
-        chosen = { command, program };
+        chosen = { command: usable[i]!, program };
         break;
       }
     }

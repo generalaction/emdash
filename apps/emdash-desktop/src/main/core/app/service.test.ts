@@ -170,6 +170,8 @@ function windowsMachine(options: {
   lockedFolders?: readonly string[];
   /** Folders whose file system calls never answer, like an unreachable network share. */
   hanging?: readonly string[];
+  /** Files that exist but whose `stat` answers only after the given milliseconds. */
+  slowFiles?: Record<string, number>;
   /** Text `reg export` writes after the key's own section. */
   regExtra?: string;
   missing?: readonly string[];
@@ -194,6 +196,11 @@ function windowsMachine(options: {
   };
   mocks.stat.mockImplementation(async (file: string) => {
     if (hangs(file)) return never();
+    const delay = options.slowFiles?.[file];
+    if (delay !== undefined) {
+      await new Promise((done) => setTimeout(done, delay));
+      return { isFile: () => true, isDirectory: () => false };
+    }
     if (lockedFolders.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     if (missing.has(file) || brokenLinks.has(file)) {
       throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
@@ -895,7 +902,17 @@ describe('AppService.openIn', () => {
     });
 
     describe('with entries that do not answer', () => {
-      beforeEach(() => vi.useFakeTimers());
+      // Real I/O (the App Paths export file) still completes; only the clock is fake.
+      beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }));
+
+      // Lets real I/O run until `ready` holds, then the promise chains after it.
+      async function finishRealIo(ready: () => boolean) {
+        for (let i = 0; i < 100_000 && !ready(); i++) {
+          await new Promise((done) => setImmediate(done));
+        }
+        expect(ready()).toBe(true);
+        for (let i = 0; i < 10; i++) await new Promise((done) => setImmediate(done));
+      }
 
       async function openWithin(app: OpenInAppId, ms: number) {
         const started = Date.now();
@@ -916,9 +933,9 @@ describe('AppService.openIn', () => {
         const { outcome } = await openWithin('vscode', 50);
         expect(outcome).toBe('opened');
         expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
-        expect(mocks.stat.mock.calls.some(([file]) => String(file).startsWith('\\\\gone'))).toBe(
-          false
-        );
+        // The lookup for code, which wins, never asks the network entry.
+        const asked = mocks.stat.mock.calls.map(([file]) => String(file));
+        expect(asked.some((file) => /^\\\\gone\\.*\\code\./.test(file))).toBe(false);
       });
 
       it('finds a later local install once the lookup time is up', async () => {
@@ -935,6 +952,53 @@ describe('AppService.openIn', () => {
         expect(asked.filter((file) => file.startsWith('Z:\\bin\\')).sort()).toEqual(
           ['.com', '.exe', '.bat', '.cmd'].map((ext) => `Z:\\bin\\zed${ext}`).sort()
         );
+      });
+
+      it('opens the installed fallback at the deadline when the first program is not answered', async () => {
+        windowsMachine({ onPath: ['cmd'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        const { outcome } = await openWithin('terminal', WINDOWS_LOOKUP_MS + 100);
+        expect(outcome).toBe('opened');
+        expect(launched()).toEqual([
+          expect.objectContaining({
+            line: '"start "" /D "%EMDASH_OPEN_IN_PATH%" "%EMDASH_OPEN_IN_PROGRAM%" /K"',
+            program: 'C:\\Tools\\cmd.exe',
+          }),
+        ]);
+      });
+
+      it('prefers a first program found slowly over a second one found at once', async () => {
+        windowsMachine({
+          onPath: ['code-insiders'],
+          pathDirs: ['Y:\\slow'],
+          slowFiles: { 'Y:\\slow\\code.exe': 3_000 },
+        });
+        expect((await openWithin('vscode', 2_900)).outcome).toBe('pending');
+        expect(mocks.spawn).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'Y:\\slow\\code.exe' })]);
+      });
+
+      it('finds an App Paths fallback after a program whose search is not answered', async () => {
+        windowsMachine({
+          onPath: [],
+          pathDirs: ['Z:\\bin'],
+          hanging: ['Z:\\bin'],
+          appPaths: { HKLM: { cmd: 'C:\\Windows\\System32\\cmd.exe' } },
+          files: ['C:\\Windows\\System32\\cmd.exe'],
+        });
+        const outcome = appService.openIn({ app: 'terminal', path: folder }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        // The App Paths value has been read once its file is checked.
+        const cmd = 'C:\\Windows\\System32\\cmd.exe';
+        await finishRealIo(() => mocks.stat.mock.calls.some(([file]) => file === cmd));
+        await vi.advanceTimersByTimeAsync(WINDOWS_LOOKUP_MS + 100);
+        expect(await outcome).toBe('opened');
+        expect(launched()).toEqual([
+          expect.objectContaining({ program: 'C:\\Windows\\System32\\cmd.exe' }),
+        ]);
       });
 
       it('says the search timed out when nothing was found in time', async () => {
