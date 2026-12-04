@@ -731,7 +731,29 @@ function windowsPathKey(value: string): string {
     .toLowerCase();
 }
 
-type WindowsLookup = { env: NodeJS.ProcessEnv; systemRoot: string; folder: string };
+type WindowsLookup = {
+  env: NodeJS.ProcessEnv;
+  systemRoot: string;
+  folder: string;
+  /** Settles when the time for one click's lookup is up; `timedOut` then records a skip. */
+  deadline: Promise<undefined>;
+  timedOut: boolean;
+};
+
+/** How long one click may spend looking programs up. */
+export const WINDOWS_LOOKUP_MS = 5_000;
+
+const answer = <T>(work: Promise<T>) => work.then((value) => ({ value }));
+
+/**
+ * The answer, or undefined if the click's lookup time runs out first. An answer that arrived
+ * before the deadline still counts after it, because it was wrapped when its work started.
+ */
+async function beforeDeadline<T>(answered: Promise<{ value: T }>, lookup: WindowsLookup) {
+  const result = await Promise.race([answered, lookup.deadline]);
+  if (!result) lookup.timedOut = true;
+  return result?.value;
+}
 
 function runSystemTool(file: string, args: string[], lookup: WindowsLookup) {
   return new Promise<boolean>((resolveRun) => {
@@ -753,7 +775,10 @@ async function readAppPath(key: string, lookup: WindowsLookup): Promise<string |
   try {
     const file = join(dir, 'key.reg');
     if (!(await runSystemTool('reg.exe', ['export', key, file, '/y'], lookup))) return undefined;
-    const text = (await readFile(file)).toString('utf16le');
+    const data = await readFile(file);
+    if (data.length > 64 * 1024) return undefined;
+    // Only the key's own section: subkeys follow under their own `[...]` headers.
+    const text = data.toString('utf16le').split(/\r?\n\[/)[1] ?? '';
     const plain = /^@="((?:[^"\\]|\\.)*)"/m.exec(text);
     if (plain) return plain[1]!.replace(/\\(.)/g, '$1');
     // REG_EXPAND_SZ is written as UTF-16LE bytes, possibly over several lines.
@@ -781,7 +806,8 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
     .toLowerCase()
     .split(';')
     .filter(Boolean);
-  const folder = [lookup.folder, await realpath(lookup.folder).catch(() => lookup.folder)];
+  const real = realpath(lookup.folder).catch(() => lookup.folder);
+  const folder = [lookup.folder, (await beforeDeadline(answer(real), lookup)) ?? lookup.folder];
   const folderKeys = folder.map(windowsPathKey);
   const accept = async (candidate: string) => {
     const key = windowsPathKey(candidate);
@@ -791,7 +817,7 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
       (error: NodeJS.ErrnoException) =>
         ['EACCES', 'EPERM'].includes(error.code ?? '') &&
         lstat(candidate).then(
-          () => true,
+          (info) => !info.isDirectory(),
           () => false
         )
     );
@@ -803,17 +829,29 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
     .split(';')
     .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
     .filter(Boolean);
-  for (const dir of dirs) {
-    for (const extension of runnable) {
-      const candidate = win32.resolve(lookup.systemRoot, dir, `${program}${extension}`);
-      if (await accept(candidate)) return candidate;
+  // Local entries first, then network ones, so an unreachable share is not asked until the
+  // local entries have answered. Within each group, every entry is checked at once (all its
+  // extensions in parallel) and the answers are taken in PATH order until the deadline.
+  const network = (dir: string) => /^[\\/]{2}/.test(dir);
+  for (const group of [dirs.filter((dir) => !network(dir)), dirs.filter(network)]) {
+    const checks = group.map((dir) => {
+      const candidates = runnable.map((ext) =>
+        win32.resolve(lookup.systemRoot, dir, program + ext)
+      );
+      const ok = Promise.all(candidates.map(accept));
+      return answer(ok.then((found) => candidates.find((_, i) => found[i])));
+    });
+    for (const check of checks) {
+      const found = await beforeDeadline(check, lookup);
+      if (found) return found;
     }
   }
   if (!start) return undefined;
   for (const root of ['HKCU', 'HKLM']) {
     const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
-    const registered = (await readAppPath(key, lookup))?.trim().replace(/^"(.*)"$/, '$1');
-    if (registered && (await accept(registered))) return registered;
+    const value = await beforeDeadline(answer(readAppPath(key, lookup)), lookup);
+    const registered = value?.trim().replace(/^"(.*)"$/, '$1');
+    if (registered && (await beforeDeadline(answer(accept(registered)), lookup))) return registered;
   }
   return undefined;
 }
@@ -842,21 +880,30 @@ async function runWindowsOpenCommand(
 
   const toolEnv = buildExternalToolEnv();
   const systemRoot = envValue(toolEnv, 'SystemRoot', 'win32') || 'C:\\Windows';
-  const lookup = { env: toolEnv, systemRoot, folder };
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<undefined>((done) => {
+    timer = setTimeout(done, WINDOWS_LOOKUP_MS, undefined);
+  });
+  const lookup: WindowsLookup = { env: toolEnv, systemRoot, folder, deadline, timedOut: false };
   let chosen: { command: string; program: string } | undefined;
-  for (const command of usable) {
-    const program = await findWindowsProgram(command, lookup);
-    if (program) {
-      chosen = { command, program };
-      break;
+  try {
+    for (const command of usable) {
+      const program = await findWindowsProgram(command, lookup);
+      if (program) {
+        chosen = { command, program };
+        break;
+      }
     }
+  } finally {
+    clearTimeout(timer);
   }
   if (!chosen) {
     const missing = [...new Set(usable.map((cmd) => parseWindowsCommand(cmd).program))];
+    const why = lookup.timedOut ? 'the search timed out' : `${missing.join(', ')} not found`;
     throw new Error(
       usable.length < commands.length
-        ? `${label} could not open the network folder (${missing.join(', ')} not found).`
-        : `${label} is not installed (${missing.join(', ')} not found).`
+        ? `${label} could not open the network folder (${why}).`
+        : `${label} is not installed (${why}).`
     );
   }
   const launch = buildWindowsOpenCommand(chosen.command);

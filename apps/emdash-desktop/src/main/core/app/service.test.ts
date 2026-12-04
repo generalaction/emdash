@@ -12,7 +12,7 @@ import {
   hostFileRefFromNativePath,
   hostPathFromNative,
 } from '@core/primitives/desktop-runtime/api';
-import { OPEN_IN_APPS } from '@core/primitives/open-in-apps/api/open-in-apps';
+import { OPEN_IN_APPS, type OpenInAppId } from '@core/primitives/open-in-apps/api/open-in-apps';
 import { log } from '@main/lib/logger';
 import { createInstalledAppDetector } from './installed-apps';
 
@@ -117,7 +117,7 @@ vi.mock('@main/lib/childProcessEnv', () => ({
   buildExternalToolEnv: () => mocks.launchEnv,
 }));
 
-const { appService, WINDOWS_EARLY_EXIT_MS } = await import('./service');
+const { appService, WINDOWS_EARLY_EXIT_MS, WINDOWS_LOOKUP_MS } = await import('./service');
 appService.initialize({
   acquireWorkspaceRuntime: mocks.workspaceGet,
   emitHostEvent: mocks.eventEmit,
@@ -132,10 +132,15 @@ function setPlatform(platform: NodeJS.Platform): void {
   });
 }
 
-type AppPaths = Partial<Record<'HKCU' | 'HKLM', Record<string, string>>>;
+type AppPaths = Partial<Record<'HKCU' | 'HKLM', Record<string, string | null>>>;
 
 /** What `reg export` writes for an App Paths key: UTF-16LE text, REG_EXPAND_SZ as hex bytes. */
-function regExport(key: string, value: string): Buffer {
+function regExport(key: string, value: string | null, extra = ''): Buffer {
+  if (value === null) {
+    const root = key.startsWith('HKCU') ? 'HKEY_CURRENT_USER' : 'HKEY_LOCAL_MACHINE';
+    const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${root}${key.slice(4)}]\r\n\r\n${extra}`;
+    return Buffer.from(text, 'utf16le');
+  }
   const data = value.includes('%')
     ? `hex(2):${[...Buffer.from(`${value}\0`, 'utf16le')]
         .map((byte) => byte.toString(16).padStart(2, '0'))
@@ -143,7 +148,7 @@ function regExport(key: string, value: string): Buffer {
         .replace(/((?:[0-9a-f]{2},){24})/g, '$1\\\r\n  ')}`
     : `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   const root = key.startsWith('HKCU') ? 'HKEY_CURRENT_USER' : 'HKEY_LOCAL_MACHINE';
-  const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${root}${key.slice(4)}]\r\n@=${data}\r\n\r\n`;
+  const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${root}${key.slice(4)}]\r\n@=${data}\r\n\r\n${extra}`;
   return Buffer.from(text, 'utf16le');
 }
 
@@ -161,6 +166,12 @@ function windowsMachine(options: {
   aliases?: readonly string[];
   /** Links whose target is gone: `stat` fails with ENOENT, `lstat` succeeds. */
   brokenLinks?: readonly string[];
+  /** Folders that `stat` refuses with EACCES and `lstat` reports as a folder. */
+  lockedFolders?: readonly string[];
+  /** Folders whose file system calls never answer, like an unreachable network share. */
+  hanging?: readonly string[];
+  /** Text `reg export` writes after the key's own section. */
+  regExtra?: string;
   missing?: readonly string[];
   /** Paths whose real path differs, such as a junction, a symbolic link or a short name. */
   links?: Record<string, string>;
@@ -172,12 +183,18 @@ function windowsMachine(options: {
   const files = new Set(options.files ?? []);
   const aliases = new Set(options.aliases ?? []);
   const brokenLinks = new Set(options.brokenLinks ?? []);
+  const lockedFolders = new Set(options.lockedFolders ?? []);
+  const hangs = (file: string) =>
+    (options.hanging ?? []).some((dir) => file.toLowerCase().startsWith(`${dir.toLowerCase()}\\`));
+  const never = () => new Promise<never>(() => {});
   const missing = new Set(options.missing ?? []);
   const isFile = (file: string) => {
     const tool = /^C:\\Tools\\([^\\]+)\.exe$/.exec(file)?.[1];
     return files.has(file) || (!!tool && (options.onPath === '*' || options.onPath.includes(tool)));
   };
   mocks.stat.mockImplementation(async (file: string) => {
+    if (hangs(file)) return never();
+    if (lockedFolders.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     if (missing.has(file) || brokenLinks.has(file)) {
       throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     }
@@ -186,12 +203,15 @@ function windowsMachine(options: {
     return { isFile: () => isFile(file), isDirectory: () => !isFile(file) };
   });
   mocks.lstat.mockImplementation(async (file: string) => {
+    if (hangs(file)) return never();
+    if (lockedFolders.has(file)) return { isDirectory: () => true, isSymbolicLink: () => false };
     if (!aliases.has(file) && !brokenLinks.has(file)) {
       throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     }
-    return { isFile: () => false, isSymbolicLink: () => true };
+    return { isFile: () => false, isDirectory: () => false, isSymbolicLink: () => true };
   });
   mocks.realpath.mockImplementation(async (file: string) => {
+    if (hangs(file)) return never();
     const real = options.links?.[file];
     if (real !== undefined) return real;
     if (aliases.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
@@ -211,7 +231,7 @@ function windowsMachine(options: {
         const [root, , program] = /^(HKCU|HKLM)\\(.*)\\(.+)\.exe$/.exec(args[1]!)!.slice(1);
         const value = options.appPaths?.[root as 'HKCU' | 'HKLM']?.[program!];
         if (value === undefined) return notFound();
-        writeFileSync(args[2]!, regExport(args[1]!, value));
+        writeFileSync(args[2]!, regExport(args[1]!, value, options.regExtra));
         return callback(null, '');
       }
       notFound();
@@ -816,6 +836,113 @@ describe('AppService.openIn', () => {
       windowsMachine({ onPath: ['cmd'], brokenLinks: ['C:\\Tools\\wt.exe'] });
       await appService.openIn({ app: 'terminal', path: folder });
       expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\cmd.exe' })]);
+    });
+
+    it('does not let a link whose target is gone hide a later installation', async () => {
+      windowsMachine({
+        onPath: ['code'],
+        pathDirs: ['C:\\Early'],
+        brokenLinks: ['C:\\Early\\code.exe'],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+    });
+
+    it('does not count a folder that stat refuses as a program', async () => {
+      windowsMachine({
+        onPath: ['code'],
+        pathDirs: ['C:\\Early'],
+        lockedFolders: ['C:\\Early\\code.exe'],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+    });
+
+    it('uses only the default value of the App Paths key itself', async () => {
+      const sub =
+        '[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\termy.exe\\sub]\r\n@="C:\\\\Sub\\\\termy.exe"\r\n';
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKCU: { termy: null } },
+        regExtra: sub,
+        files: ['C:\\Sub\\termy.exe'],
+      });
+      await expect(appService.openIn({ app: 'termy', path: folder })).rejects.toThrow(
+        'Termy is not installed (termy not found).'
+      );
+    });
+
+    it('ignores an App Paths export larger than 64 KiB', async () => {
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKCU: { termy: 'C:\\Termy\\termy.exe' } },
+        regExtra: `"Big"="${'x'.repeat(40_000)}"\r\n`,
+        files: ['C:\\Termy\\termy.exe'],
+      });
+      await expect(appService.openIn({ app: 'termy', path: folder })).rejects.toThrow(
+        'Termy is not installed (termy not found).'
+      );
+    });
+
+    it('finds an app installed after an earlier click found nothing', async () => {
+      windowsMachine({ onPath: [] });
+      await expect(appService.openIn({ app: 'zed', path: folder })).rejects.toThrow(
+        'Zed is not installed'
+      );
+      windowsMachine({ onPath: ['zed'] });
+      await appService.openIn({ app: 'zed', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\zed.exe' })]);
+    });
+
+    describe('with entries that do not answer', () => {
+      beforeEach(() => vi.useFakeTimers());
+
+      async function openWithin(app: OpenInAppId, ms: number) {
+        const started = Date.now();
+        const outcome = appService.openIn({ app, path: folder }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(ms);
+        return { outcome: await Promise.race([outcome, Promise.resolve('pending')]), started };
+      }
+
+      it('asks network entries only after the local ones, and finds a local install at once', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['\\\\gone\\share\\bin'],
+          hanging: ['\\\\gone\\share\\bin'],
+        });
+        const { outcome } = await openWithin('vscode', 50);
+        expect(outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        expect(mocks.stat.mock.calls.some(([file]) => String(file).startsWith('\\\\gone'))).toBe(
+          false
+        );
+      });
+
+      it('finds a later local install once the lookup time is up', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        expect((await openWithin('vscode', WINDOWS_LOOKUP_MS - 100)).outcome).toBe('pending');
+        await vi.advanceTimersByTimeAsync(200);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('checks the extensions of an entry together, so it costs one wait', async () => {
+        windowsMachine({ onPath: [], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        await openWithin('zed', 0);
+        const asked = mocks.stat.mock.calls.map(([file]) => String(file));
+        expect(asked.filter((file) => file.startsWith('Z:\\bin\\')).sort()).toEqual(
+          ['.com', '.exe', '.bat', '.cmd'].map((ext) => `Z:\\bin\\zed${ext}`).sort()
+        );
+      });
+
+      it('says the search timed out when nothing was found in time', async () => {
+        windowsMachine({ onPath: [], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        const { outcome } = await openWithin('zed', WINDOWS_LOOKUP_MS + 100);
+        expect(outcome).toBe('failed: Zed is not installed (the search timed out).');
+        expect(mocks.spawn).not.toHaveBeenCalled();
+      });
     });
 
     it('starts cmd with the current directory left out of program search', async () => {
