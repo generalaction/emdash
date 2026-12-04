@@ -317,12 +317,13 @@ export interface ChatComposerProps {
 
   /** Prompts accepted while the agent is busy and waiting to be sent. */
   queuedPrompts?: ComposerQueuedPrompt[];
-  /** A conversation can own the edit so it can recover the text on agent exit. */
+  /** A conversation can own the edit so it can recover it on agent exit. */
   queuedPromptEdit?: {
     value: ComposerQueuedPromptEdit | null;
+    saving: boolean;
     onChange: (edit: ComposerQueuedPromptEdit | null) => void;
   };
-  /** Return false if the queued prompt could not be updated. */
+  /** Return false on failure. A controlled editor's owner clears the edit after a successful save. */
   onEditQueuedPrompt?: (id: string, text: string) => void | boolean | Promise<boolean>;
   onDeleteQueuedPrompt?: (id: string) => void;
   onReorderQueuedPrompts?: (ids: string[]) => void;
@@ -735,7 +736,8 @@ export function ChatComposer({
   const editingPrompt = queuedEdit?.prompt ?? null;
   const editingPromptId = editingPrompt?.id;
   const queuedEditText = queuedEdit?.text ?? '';
-  const [savingQueuedEdit, setSavingQueuedEdit] = useState(false);
+  const [savingLocalQueuedEdit, setSavingLocalQueuedEdit] = useState(false);
+  const savingQueuedEdit = queuedPromptEdit?.saving ?? savingLocalQueuedEdit;
   const [queuedEditFailed, setQueuedEditFailed] = useState(false);
   const queuedEditorRef = useRef<PromptEditorRef | null>(null);
   const queuedEditInFlight = useRef(false);
@@ -753,7 +755,7 @@ export function ChatComposer({
   const finishQueuedEdit = () => setQueuedEdit(null);
 
   const startQueuedEdit = (prompt: ComposerQueuedPrompt) => {
-    if (disabled || editingPrompt || queuedEditInFlight.current) return;
+    if (disabled || editingPrompt || savingQueuedEdit || queuedEditInFlight.current) return;
     setQueuedEditFailed(false);
     setQueuedEdit({ prompt, text: prompt.text });
   };
@@ -770,18 +772,18 @@ export function ChatComposer({
       return;
     }
     queuedEditInFlight.current = true;
-    setSavingQueuedEdit(true);
+    if (!queuedPromptEdit) setSavingLocalQueuedEdit(true);
     try {
       if ((await onEditQueuedPrompt(editingPrompt.id, text)) === false) {
         setQueuedEditFailed(true);
-      } else {
+      } else if (!queuedPromptEdit) {
         finishQueuedEdit();
       }
     } catch {
       setQueuedEditFailed(true);
     } finally {
       queuedEditInFlight.current = false;
-      setSavingQueuedEdit(false);
+      if (!queuedPromptEdit) setSavingLocalQueuedEdit(false);
     }
   };
 

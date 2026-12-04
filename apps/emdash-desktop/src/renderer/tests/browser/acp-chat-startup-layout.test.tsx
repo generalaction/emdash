@@ -219,7 +219,9 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     return ok(undefined);
   });
   const currentTurn = observable.box<string | null>('active-turn');
+  const editSaved = deferred<void>();
   const editQueuedPrompt = vi.fn<AcpLiveSession['editQueuedPrompt']>(async (id, input) => {
+    await editSaved.promise;
     runInAction(() =>
       queued.set(
         queued.get().map((prompt) => (prompt.id === id ? { ...prompt, ...input } : prompt))
@@ -304,6 +306,16 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
       attachments: original.attachments,
       hiddenContext: original.hiddenContext,
     });
+
+    // The conversation store survives while its composer remounts on tab changes.
+    await act(async () => root.render(<AcpChatPanel key="reopened" />));
+    const queuedEditor = page.getByRole('textbox', { name: 'Edit queued prompt' });
+    await expect.element(queuedEditor).toHaveTextContent('Keep this');
+    await expect.element(queuedEditor).toHaveAttribute('contenteditable', 'false');
+    await expect.element(save).toBeDisabled();
+    await expect.element(discard).toBeDisabled();
+    await act(async () => editSaved.resolve());
+    expect(queued.get()[0]?.text).toBe('Keep this');
     expect(queued.get().map(({ id }) => id)).toEqual(['queued-1', 'queued-2']);
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
     expect(sendPrompt).not.toHaveBeenCalled();
