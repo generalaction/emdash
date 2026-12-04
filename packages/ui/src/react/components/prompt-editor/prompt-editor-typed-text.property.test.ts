@@ -349,6 +349,8 @@ describe('the prompt editor keeps typed and pasted text', () => {
       );
     });
     expect(model.getText()).toBe('run npm test now please u\ndocs');
+    // Nothing in the box looks formatted, since no formatting is sent.
+    expect(editor.view.dom.querySelector('code, strong, em, s, u, a')).toBeNull();
     unmount();
     model.dispose();
   });
