@@ -81,7 +81,7 @@ const target = fc
   .map(([root, name, slash]) => `${root}${name.replace(/[\\ ]+$/, '')}${slash ? '\\' : ''}`);
 // Files in the project folder named like a program: how the folder's path is spelled, the
 // letter case, and the extension.
-const decoy = fc.record({
+const sameNameFile = fc.record({
   spelling: fc.constantFrom('plain', 'extended', 'parent'),
   upper: fc.boolean(),
   extension: fc.constantFrom('.exe', '.cmd', '.bat', '.com', ''),
@@ -93,8 +93,8 @@ const scenario = fc.record({
     fc.constantFrom<Install>('none', 'path', 'app-paths'),
     fc.constantFrom<Install>('none', 'path', 'app-paths')
   ),
-  decoys: fc.array(decoy, { maxLength: 3 }),
-  appPathsDecoy: fc.boolean(),
+  sameNameFiles: fc.array(sameNameFile, { maxLength: 3 }),
+  appPathsIntoFolder: fc.boolean(),
 });
 
 const installedAt = (program: string, install: Install) =>
@@ -105,102 +105,108 @@ const installedAt = (program: string, install: Install) =>
 describe('Windows open-in launch (property)', () => {
   it('starts the program installed outside the project folder that a fixed model picks', async () => {
     await fc.assert(
-      fc.asyncProperty(scenario, async ({ app, target, installs, decoys, appPathsDecoy }) => {
-        mocks.execFile.mockReset();
-        mocks.spawn.mockReset();
-        const folder = target.replace(/\\+$/, '');
-        const install = new Map(app.programs.map((program, i) => [program, installs[i]!]));
-        const inFolder = (program: string) =>
-          decoys.map(({ spelling, upper, extension }) => {
-            const base =
-              spelling === 'extended' && !folder.startsWith('\\\\')
-                ? `\\\\?\\${folder}`
-                : spelling === 'parent'
-                  ? `${folder}\\sub\\..`
-                  : folder;
-            return `${upper ? base.toUpperCase() : base}\\${program}${extension}`;
-          });
-        const files = new Set<string>();
-        for (const program of app.programs) {
-          for (const file of inFolder(program)) files.add(file);
-          files.add(`${folder}\\${program}.exe`);
-          if (install.get(program) !== 'none')
-            files.add(installedAt(program, install.get(program)!));
-        }
-        mocks.stat.mockImplementation(async (file: string) => ({
-          isFile: () => files.has(file),
-          isDirectory: () => !files.has(file),
-        }));
-        mocks.execFile.mockImplementation(
-          (
-            file: string,
-            args: string[],
-            _options: ExecFileOptions,
-            callback: (error: Error | null, stdout: string) => void
-          ) => {
-            const missing = () => callback(Object.assign(new Error('not found'), { code: 1 }), '');
-            if (file === 'C:\\Windows\\System32\\where.exe') {
-              const program = args[0]!;
-              // Matches in the project folder come first, as when it is the current directory.
-              const lines = inFolder(program);
-              if (install.get(program) === 'path') lines.push(installedAt(program, 'path'));
-              return lines.length ? callback(null, `${lines.join('\r\n')}\r\n`) : missing();
-            }
-            if (file === 'C:\\Windows\\System32\\reg.exe') {
-              const [, root, program] = /^(HKCU|HKLM)\\.*\\(.+)\.exe$/.exec(args[1]!)!;
-              const value =
-                root === 'HKCU'
-                  ? appPathsDecoy && `${folder}\\${program}.exe`
-                  : install.get(program!) === 'app-paths' && installedAt(program!, 'app-paths');
-              return value
-                ? callback(null, `\r\n    (Default)    REG_SZ    ${value}\r\n`)
-                : missing();
-            }
-            missing();
+      fc.asyncProperty(
+        scenario,
+        async ({ app, target, installs, sameNameFiles, appPathsIntoFolder }) => {
+          mocks.execFile.mockReset();
+          mocks.spawn.mockReset();
+          const folder = target.replace(/\\+$/, '');
+          const install = new Map(app.programs.map((program, i) => [program, installs[i]!]));
+          const inFolder = (program: string) =>
+            sameNameFiles.map(({ spelling, upper, extension }) => {
+              const base =
+                spelling === 'extended'
+                  ? folder.startsWith('\\\\')
+                    ? `\\\\?\\UNC\\${folder.slice(2)}`
+                    : `\\\\?\\${folder}`
+                  : spelling === 'parent'
+                    ? `${folder}\\sub\\..`
+                    : folder;
+              return `${upper ? base.toUpperCase() : base}\\${program}${extension}`;
+            });
+          const files = new Set<string>();
+          for (const program of app.programs) {
+            for (const file of inFolder(program)) files.add(file);
+            files.add(`${folder}\\${program}.exe`);
+            if (install.get(program) !== 'none')
+              files.add(installedAt(program, install.get(program)!));
           }
-        );
-        mocks.spawn.mockImplementation(() => {
-          const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-          setTimeout(() => {
-            child.emit('spawn');
-            child.emit('exit', 0);
-          }, 0);
-          return child;
-        });
+          mocks.stat.mockImplementation(async (file: string) => ({
+            isFile: () => files.has(file),
+            isDirectory: () => !files.has(file),
+          }));
+          mocks.execFile.mockImplementation(
+            (
+              file: string,
+              args: string[],
+              _options: ExecFileOptions,
+              callback: (error: Error | null, stdout: string) => void
+            ) => {
+              const missing = () =>
+                callback(Object.assign(new Error('not found'), { code: 1 }), '');
+              if (file === 'C:\\Windows\\System32\\where.exe') {
+                const program = args[0]!;
+                // Matches in the project folder come first, as when it is the current directory.
+                const lines = inFolder(program);
+                if (install.get(program) === 'path') lines.push(installedAt(program, 'path'));
+                return lines.length ? callback(null, `${lines.join('\r\n')}\r\n`) : missing();
+              }
+              if (file === 'C:\\Windows\\System32\\reg.exe') {
+                const [, root, program] = /^(HKCU|HKLM)\\.*\\(.+)\.exe$/.exec(args[1]!)!;
+                const value =
+                  root === 'HKCU'
+                    ? appPathsIntoFolder && `${folder}\\${program}.exe`
+                    : install.get(program!) === 'app-paths' && installedAt(program!, 'app-paths');
+                return value
+                  ? callback(null, `\r\n    (Default)    REG_SZ    ${value}\r\n`)
+                  : missing();
+              }
+              missing();
+            }
+          );
+          mocks.spawn.mockImplementation(() => {
+            const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+            setTimeout(() => {
+              child.emit('spawn');
+              child.emit('exit', 0);
+            }, 0);
+            return child;
+          });
 
-        // The model: a network folder keeps only commands that take the folder; the first
-        // command whose program is installed in a way that command can find is started.
-        const network = target.startsWith('\\\\');
-        const usable = app.parsed.filter(({ command }) => !network || command.includes('{{path'));
-        const chosen = usable.find(
-          ({ start, program }) =>
-            install.get(program) === 'path' || (start && install.get(program) === 'app-paths')
-        );
+          // The model: a network folder keeps only commands that take the folder; the first
+          // command whose program is installed in a way that command can find is started.
+          const network = target.startsWith('\\\\');
+          const usable = app.parsed.filter(({ command }) => !network || command.includes('{{path'));
+          const chosen = usable.find(
+            ({ start, program }) =>
+              install.get(program) === 'path' || (start && install.get(program) === 'app-paths')
+          );
 
-        const outcome = await appService.openIn({ app: app.id, path: target }).then(
-          () => 'opened',
-          (error: Error) => error.message
-        );
+          const outcome = await appService.openIn({ app: app.id, path: target }).then(
+            () => 'opened',
+            (error: Error) => error.message
+          );
 
-        for (const [file, , options] of mocks.execFile.mock.calls) {
-          expect(file).toMatch(/^C:\\Windows\\System32\\(where|reg)\.exe$/);
-          expect((options as ExecFileOptions).cwd).toBe('C:\\Windows');
+          for (const [file, , options] of mocks.execFile.mock.calls) {
+            expect(file).toMatch(/^C:\\Windows\\System32\\(where|reg)\.exe$/);
+            expect((options as ExecFileOptions).cwd).toBe('C:\\Windows');
+          }
+          if (!chosen) {
+            expect(outcome).not.toBe('opened');
+            expect(mocks.spawn).not.toHaveBeenCalled();
+            return;
+          }
+          expect(outcome).toBe('opened');
+          expect(mocks.spawn).toHaveBeenCalledTimes(1);
+          const [file, , options] = mocks.spawn.mock.calls[0]!;
+          expect(file).toBe('C:\\Windows\\System32\\cmd.exe');
+          expect(options.cwd).toBe('C:\\Windows');
+          expect(options.env.EMDASH_OPEN_IN_PROGRAM).toBe(
+            installedAt(chosen.program, install.get(chosen.program)!)
+          );
+          expect(options.env.EMDASH_OPEN_IN_PATH).toBe(folder);
         }
-        if (!chosen) {
-          expect(outcome).not.toBe('opened');
-          expect(mocks.spawn).not.toHaveBeenCalled();
-          return;
-        }
-        expect(outcome).toBe('opened');
-        expect(mocks.spawn).toHaveBeenCalledTimes(1);
-        const [file, , options] = mocks.spawn.mock.calls[0]!;
-        expect(file).toBe('C:\\Windows\\System32\\cmd.exe');
-        expect(options.cwd).toBe('C:\\Windows');
-        expect(options.env.EMDASH_OPEN_IN_PROGRAM).toBe(
-          installedAt(chosen.program, install.get(chosen.program)!)
-        );
-        expect(options.env.EMDASH_OPEN_IN_PATH).toBe(folder);
-      })
+      )
     );
   });
 });

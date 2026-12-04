@@ -753,12 +753,15 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
   const { start, program } = parseWindowsCommand(command);
   const runnable = (envValue(lookup.env, 'PATHEXT', 'win32') || '.COM;.EXE;.BAT;.CMD')
     .toLowerCase()
-    .split(';');
-  const folderKey = windowsPathKey(lookup.folder);
+    .split(';')
+    .filter(Boolean);
+  const folder = [lookup.folder, await realpath(lookup.folder).catch(() => lookup.folder)];
+  const folderKeys = folder.map(windowsPathKey);
   const accept = async (candidate: string) => {
     const key = windowsPathKey(candidate);
     if (!win32.isAbsolute(candidate) || !runnable.includes(win32.extname(key))) return false;
-    if (key === folderKey || key.startsWith(`${folderKey}\\`)) return false;
+    const keys = [candidate, await realpath(candidate).catch(() => candidate)].map(windowsPathKey);
+    if (keys.some((k) => folderKeys.some((f) => k === f || k.startsWith(`${f}\\`)))) return false;
     return stat(candidate).then(
       (info) => info.isFile(),
       () => false
