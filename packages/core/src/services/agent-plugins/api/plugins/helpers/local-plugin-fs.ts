@@ -71,6 +71,10 @@ export function createLocalPluginFs(root: string): PluginFs {
       await fs.mkdir(dirname(resolveSafe(path)), { recursive: true });
       await fs.symlink(target, resolveSafe(path), 'junction'); // a junction needs no rights on Windows
     },
+    async removeLink(path: string): Promise<void> {
+      // unlink removes a link or junction itself and refuses a directory, on Windows too.
+      await fs.unlink(resolveSafe(path));
+    },
     async realpath(path: string): Promise<string | null> {
       try {
         return await fs.realpath(resolveSafe(path));

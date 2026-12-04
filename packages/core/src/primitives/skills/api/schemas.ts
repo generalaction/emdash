@@ -20,6 +20,8 @@ export const skillFrontmatterSchema = z.object({
   'allowed-tools': z.string().optional(),
 });
 
+const names = z.array(z.string());
+
 export const catalogSkillSchema = z.object({
   id: z.string(),
   installId: z.string().optional(),
@@ -39,7 +41,7 @@ export const catalogSkillSchema = z.object({
   installed: z.boolean(),
   localPath: z.string().optional(),
   /** Agent skill folders that link to this skill, and those left alone (a different entry). */
-  agentLinks: z.object({ linked: z.array(z.string()), skipped: z.array(z.string()) }).optional(),
+  agentLinks: z.object({ linked: names, skipped: names, failed: names }).optional(),
 });
 
 export const catalogIndexSchema = z.object({

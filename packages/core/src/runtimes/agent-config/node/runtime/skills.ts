@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   generateSkillMd,
@@ -21,6 +21,7 @@ const AGENT_SKILL_DIRS = [
   { label: '~/.agents/skills', dir: '.agents/skills', requires: null },
   { label: '~/.claude/skills', dir: '.claude/skills', requires: '.claude' },
 ] as const;
+type AgentDir = (typeof AGENT_SKILL_DIRS)[number];
 
 type SkillInstallPayload = {
   id: string;
@@ -85,19 +86,27 @@ export class AgentSkillsManager {
     }
   }
 
-  async removeSkill(name: string): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  async removeSkill(
+    name: string
+  ): Promise<Result<{ skills: CatalogSkill[]; notice?: string }, AgentConfigSkillsError>> {
     try {
       // Any listed skill can be removed, whatever its folder name. The name is one path segment, so
       // this deletes the child itself; for a symlink that is the link, never what it points to.
       if (!isSkillFolderName(name)) return err(invalidSkillName(name));
-      await unlinkFromAgents(this.deps.agentHost.fs, name);
+      const realRoot = await linkRoot(this.deps.agentHost.fs);
       await this.deps.agentHost.fs.delete(`${SKILLS_ROOT}/${name}`);
+      const unlinkFailed = realRoot
+        ? await removeOrphanLinks(this.deps.agentHost.fs, realRoot, [name])
+        : [];
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
       if (installs[name]) {
         delete installs[name];
         await writeSkillShInstalls(this.deps.agentHost.fs, installs);
       }
-      return ok(await this.refresh());
+      const notice = unlinkFailed.length
+        ? `Could not remove its link in ${unlinkFailed.join(' and ')}.`
+        : undefined;
+      return ok({ skills: await this.refresh(), notice });
     } catch (error) {
       return err(toIoError(error));
     }
@@ -156,40 +165,76 @@ async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Prom
   return realRoot !== null && dirname(realDir) === realRoot && basename(realDir) === name;
 }
 
-/** A link target as an absolute path, without Windows' `\\?\` prefix. */
-const linkPath = (target: string) => resolve(target.replace(/^\\\\\?\\/, ''));
-
 /**
- * Links the skill `name` into the agents' skill folders. An entry that is not our link stays as it
- * is (reported as skipped); our stale link (to another entry of the skills directory) is replaced.
+ * A link in an agent folder is ours only when its target, read without following it, is the exact
+ * string we write: the resolved skills directory joined with the same name. On Windows the
+ * comparison ignores a `\\?\` prefix, `/` versus `\` and letter case, because `readlink` and
+ * `realpath` can spell the same absolute path differently there. A relative target, a trailing
+ * separator, `//` or `/./` is never ours, nor is a link written before the store moved.
  */
-async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string) {
-  const result = { linked: [] as string[], skipped: [] as string[] };
-  for (const { label, dir, requires } of AGENT_SKILL_DIRS) {
-    if (requires && !(await fs.exists(requires))) continue;
+function isOurLink(target: string | null, realRoot: string, name: string): boolean {
+  if (target === null || process.platform !== 'win32') return target === join(realRoot, name);
+  const plain = (p: string) =>
+    p
+      .replace(/^\\\\\?\\/, '')
+      .replaceAll('/', '\\')
+      .toLowerCase();
+  return plain(target) === plain(join(realRoot, name));
+}
+
+const errorCode = (error: unknown) => String((error as { code?: unknown })?.code ?? 'error');
+
+/** Links `name` into `dirs`; anything else at the path is kept (skipped), failures are reported. */
+async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs: AgentDir[]) {
+  const result = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
+  for (const { label, dir } of dirs) {
     const path = `${dir}/${name}`;
-    const current = await fs.readlink!(path);
-    const ours = current !== null && linkPath(current) === join(realRoot, name);
-    const stale = current !== null && !ours && dirname(linkPath(current)) === realRoot;
-    if (!ours && (stale || (current === null && !(await fs.exists(path))))) {
-      if (stale) await fs.delete(path);
-      // A link that cannot be made leaves the skill installed and this location skipped.
-      await fs.symlink!(join(realRoot, name), path).catch(() => result.skipped.push(label));
-    } else if (!ours) result.skipped.push(label);
-    if (!result.skipped.includes(label)) result.linked.push(label);
+    try {
+      const current = await fs.readlink!(path);
+      if (current === null && !(await fs.exists(path))) {
+        await fs.symlink!(join(realRoot, name), path).catch(async (error: unknown) => {
+          // Another listing may have made the same link just now.
+          if (!isOurLink(await fs.readlink!(path), realRoot, name)) throw error;
+        });
+      } else if (!isOurLink(current ?? (await fs.readlink!(path)), realRoot, name)) {
+        result.skipped.push(label);
+        continue;
+      }
+      result.linked.push(label);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'EEXIST') result.skipped.push(label);
+      else result.failed.push(`${label} (${code})`);
+    }
   }
   return result;
 }
 
-/** Deletes the agent-folder links that are ours for `name`, and nothing else. */
-async function unlinkFromAgents(fs: PluginFs, name: string): Promise<void> {
-  const realRoot = fs.realpath && fs.readlink ? await fs.realpath(SKILLS_ROOT) : null;
-  for (const { dir } of realRoot ? AGENT_SKILL_DIRS : []) {
-    const current = await fs.readlink!(`${dir}/${name}`);
-    if (current !== null && linkPath(current) === join(realRoot!, name)) {
-      await fs.delete(`${dir}/${name}`);
+/**
+ * Removes our links (only those) whose skill is no longer in the skills directory, by name or for
+ * every entry of the agent folders. Returns the places where removing failed.
+ */
+async function removeOrphanLinks(fs: PluginFs, realRoot: string, names?: string[]) {
+  const failed: string[] = [];
+  for (const { label, dir } of AGENT_SKILL_DIRS) {
+    for (const name of names ?? (await fs.list(dir))) {
+      const store = `${SKILLS_ROOT}/${name}`;
+      try {
+        if (!isOurLink(await fs.readlink!(`${dir}/${name}`), realRoot, name)) continue;
+        if ((await fs.readlink!(store)) !== null || (await fs.exists(store))) continue;
+        await fs.removeLink!(`${dir}/${name}`);
+      } catch (error) {
+        failed.push(`${label} (${errorCode(error)})`);
+      }
     }
   }
+  return failed;
+}
+
+/** The resolved skills directory when this file system can make and remove links, else null. */
+async function linkRoot(fs: PluginFs): Promise<string | null> {
+  if (!fs.realpath || !fs.readlink || !fs.symlink || !fs.removeLink) return null;
+  return fs.realpath(SKILLS_ROOT).catch(() => null);
 }
 
 function invalidSkillName(name: string): AgentConfigSkillsError {
@@ -204,7 +249,9 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const entries = await fs.list(SKILLS_ROOT);
   const provenance = await readSkillShInstalls(fs);
   // Listing also adds missing agent links, so skills installed earlier reach the agents too.
-  const realRoot = fs.realpath && fs.readlink && fs.symlink ? await fs.realpath(SKILLS_ROOT) : null;
+  const realRoot = await linkRoot(fs);
+  const hasClaude = realRoot !== null && (await fs.exists('.claude').catch(() => false));
+  const dirs = AGENT_SKILL_DIRS.filter((d) => !d.requires || hasClaude);
   const skills: CatalogSkill[] = [];
   for (const entry of entries) {
     if (!isSkillFolderName(entry)) continue;
@@ -230,9 +277,12 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
       installed: true,
       localPath: `${homeDir}/${SKILLS_ROOT}/${entry}`,
       agentLinks:
-        realRoot && isValidSkillName(entry) ? await linkIntoAgents(fs, realRoot, entry) : undefined,
+        realRoot && isValidSkillName(entry)
+          ? await linkIntoAgents(fs, realRoot, entry, dirs)
+          : undefined,
     });
   }
+  if (realRoot) await removeOrphanLinks(fs, realRoot).catch(() => {});
   return skills;
 }
 

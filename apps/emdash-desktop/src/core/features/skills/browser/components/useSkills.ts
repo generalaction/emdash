@@ -1,9 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import {
-  mergeSkillsInstalledState,
-  type CatalogIndex,
-  type CatalogSkill,
-} from '@emdash/core/primitives/skills/api';
+import { mergeSkillsInstalledState, type CatalogIndex } from '@emdash/core/primitives/skills/api';
 import { useToast } from '@emdash/ui/react/primitives';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
@@ -11,6 +7,7 @@ import { getCatalogClient } from '@core/features/catalog/api/browser/client';
 import { log } from '@core/primitives/logging/browser/logger';
 import { useDebounce } from '@core/primitives/react-hooks/browser/useDebounce';
 import { captureTelemetry } from '@core/primitives/telemetry/browser/telemetry-client';
+import { agentAvailability } from '../agent-availability';
 import { getSkillsClient } from '../client';
 import { useInstalledSkillsLiveModel } from '../live-model-hooks';
 
@@ -75,7 +72,7 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
         ?.skills.find((s) => s.id === skillId);
 
       captureTelemetry('skill_installed', { source: skill?.source });
-      toast('Skill installed', { description: `${skillId}: ${agentAvailability(installed)}` });
+      toast('Skill installed', { description: `${skillId}. ${agentAvailability(installed)}` });
       void queryClient.invalidateQueries({ queryKey: ['skills', 'skillssh-search'] });
       queryClient.removeQueries({ queryKey: ['skills', 'detail'] });
     },
@@ -104,15 +101,15 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
       const skillsClient = await getSkillsClient();
       const result = await skillsClient.remove({ host, name });
       if (!result.success) throw new Error(result.error.message);
-      return skillId;
+      return result.data.notice;
     },
     onError: (error) => {
       toast.error('Uninstall failed', { description: error.message });
     },
-    onSuccess: () => {
+    onSuccess: (notice) => {
       captureTelemetry('skill_uninstalled');
 
-      toast('Skill removed', { description: 'Skill has been uninstalled' });
+      toast('Skill removed', { description: notice ?? 'Skill has been uninstalled' });
       void queryClient.invalidateQueries({ queryKey: ['skills', 'skillssh-search'] });
       queryClient.removeQueries({ queryKey: ['skills', 'detail'] });
     },
@@ -207,18 +204,3 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
 }
 
 export type UseSkillsResult = ReturnType<typeof useSkills>;
-
-/** Where an installed skill was linked for agents, and where an existing entry was left alone. */
-function agentAvailability(skill: CatalogSkill | undefined): string {
-  const linked = (skill?.agentLinks?.linked ?? []).map((l) =>
-    l === '~/.claude/skills'
-      ? 'Claude Code'
-      : `agents that read ${l} (Codex, Cursor, Gemini CLI and others)`
-  );
-  const skipped = skill?.agentLinks?.skipped ?? [];
-  return `${linked.length ? `available to ${linked.join(' and ')}.` : 'not linked for any agent.'}${
-    skipped.length
-      ? ` Not linked in ${skipped.join(' and ')}: something with this name is already there.`
-      : ''
-  }`;
-}
