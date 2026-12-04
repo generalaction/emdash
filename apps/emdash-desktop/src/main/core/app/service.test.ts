@@ -345,6 +345,50 @@ describe('AppService.openIn', () => {
     });
   });
 
+  // Every `$` sequence that has a meaning in a String.replace replacement string.
+  const dollarNames = ["x$'", 'x$`', 'x$&', 'x$$', 'x$1', 'x$<n>', 'x$'];
+
+  it.each(dollarNames)('passes a folder named %s to the POSIX command unchanged', async (name) => {
+    setPlatform('linux');
+    const target = `/tmp/projects/${name}`;
+    // Single-quoted for sh; a quote inside the name is written as '\''.
+    const quoted = name.includes("'") ? `'/tmp/projects/x$'\\'''` : `'${target}'`;
+    await appService.openIn({ app: 'zed', path: target });
+    expect(mocks.exec).toHaveBeenCalledWith(
+      `zed ${quoted} || xdg-open ${quoted}`,
+      expect.objectContaining({ cwd: target }),
+      expect.any(Function)
+    );
+  });
+
+  it.each(dollarNames)(
+    'passes a folder named %s to the Windows command unchanged',
+    async (name) => {
+      setPlatform('win32');
+      const target = `C:\\projects\\${name}`;
+      await appService.openIn({ app: 'terminal', path: target });
+      expect(mocks.exec).toHaveBeenCalledWith(
+        `wt -d "${target}" || start cmd /K "cd /d ${target}"`,
+        expect.objectContaining({ cwd: target }),
+        expect.any(Function)
+      );
+    }
+  );
+
+  it.each(dollarNames)('puts a folder named %s into an app URL unchanged', async (name) => {
+    setPlatform('darwin');
+    const config = OPEN_IN_APPS.warp.platforms.darwin!;
+    const original = config.openUrls;
+    config.openUrls = ['x-test://open?path={{path}}'];
+    mocks.openExternal.mockResolvedValue(undefined);
+    try {
+      await appService.openIn({ app: 'warp', path: `/tmp/projects/${name}` });
+      expect(mocks.openExternal).toHaveBeenCalledWith(`x-test://open?path=/tmp/projects/${name}`);
+    } finally {
+      config.openUrls = original;
+    }
+  });
+
   it('falls back to devenv on PATH when vswhere is missing', async () => {
     mocks.execFile.mockImplementation(
       (

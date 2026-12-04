@@ -104,9 +104,11 @@ const shellChar = fc.oneof(
 const fileName = fc
   .string({ unit: shellChar, minLength: 1, maxLength: 12 })
   .filter((name) => !/[/\0]/u.test(name) && name !== '.' && name !== '..');
-// This property does not cover launch targets containing `$`: the command template is filled in
-// with String.replace, which gives `$'`, `$&` and `$$` in the replacement a special meaning.
-const launchDirectoryName = fileName.filter((name) => !name.includes('$'));
+// Folder names, plus every `$` sequence that has a meaning in a String.replace replacement.
+const launchDirectoryName = fc.oneof(
+  { weight: 4, arbitrary: fileName },
+  { weight: 1, arbitrary: fc.constantFrom("x$'", 'x$`', 'x$&', 'x$$', 'x$1', 'x$<n>', 'x$') }
+);
 
 // Each openIn run spawns a real shell; FC_NUM_RUNS=2000 needs more than the default 5 s.
 const TIMEOUT_MS = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
