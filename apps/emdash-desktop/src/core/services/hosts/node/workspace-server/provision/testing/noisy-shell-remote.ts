@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { formatCommandLine } from '@emdash/core/primitives/exec/api';
 
@@ -27,16 +26,18 @@ fi
 /**
  * A remote whose login shell prints `before` and `after` around every command: each command line is
  * formatted exactly as the SSH proxy sends it and run by a real `/bin/sh` with `HOME` set to `home`.
+ * Its fake `curl` and request logs live in `dir`, which the caller owns and removes in teardown.
  */
 export async function createNoisyShellRemote(options: {
+  dir: string;
   home: string;
   before?: string;
   after?: string;
   pointerVersion?: string;
   protocolVersion: string;
 }) {
-  const bin = await mkdtemp(path.join(tmpdir(), 'emdash-fake-bin-'));
-  await mkdir(bin, { recursive: true });
+  await mkdir(options.dir, { recursive: true });
+  const bin = await mkdtemp(path.join(options.dir, 'fake-bin-'));
   await writeFile(path.join(bin, 'curl'), FAKE_CURL);
   await chmod(path.join(bin, 'curl'), 0o755);
   const log = path.join(bin, 'requests.log');

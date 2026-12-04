@@ -80,6 +80,7 @@ describe.skipIf(process.platform === 'win32')(
         const [before, after] = noises[noise];
         const remote = { starts: 0 };
         const shell = await createNoisyShellRemote({
+          dir: root,
           home,
           before,
           after,

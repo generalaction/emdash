@@ -110,6 +110,7 @@ describe('RemoteHostProbe', () => {
       const home = path.join(root, `h o'm"e$(touch pwned)\`touch pwned2\`;x`);
       try {
         const remote = await createNoisyShellRemote({
+          dir: root,
           home,
           before,
           after,

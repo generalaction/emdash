@@ -402,6 +402,7 @@ describe('workspace-server installer command', () => {
         const home = path.join(root, 'home');
         await mkdir(home, { recursive: true });
         const remote = await createNoisyShellRemote({
+          dir: root,
           home,
           before,
           after,
