@@ -107,8 +107,8 @@ describe('Edit menu Undo and Redo', () => {
     const monaco = { editor: { getEditors: () => [other, focused] } };
     const host = document.body.appendChild(document.createElement('textarea'));
     host.focus();
-    expect(runEditCommand('undo', document, monaco)).toBe(true);
-    expect(runEditCommand('redo', document, monaco)).toBe(true);
+    expect(runEditCommand('undo', document, monaco as never)).toBe(true);
+    expect(runEditCommand('redo', document, monaco as never)).toBe(true);
     expect(focused.trigger.mock.calls).toEqual([
       ['menu', 'undo', null],
       ['menu', 'redo', null],

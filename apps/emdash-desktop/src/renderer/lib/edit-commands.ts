@@ -1,15 +1,9 @@
+import type * as Monaco from 'monaco-editor';
 import { monacoBootstrap } from '@core/features/editor/browser/monaco/monaco-bootstrap';
 
 export type EditCommand = 'undo' | 'redo';
 
-type MonacoEditors = {
-  editor: {
-    getEditors(): Array<{
-      hasTextFocus(): boolean;
-      trigger(source: string, handlerId: string, payload: unknown): void;
-    }>;
-  };
-};
+type MonacoEditors = { editor: Pick<typeof Monaco.editor, 'getEditors'> };
 type HistoryEditor = { commands: Record<EditCommand, () => boolean> };
 
 /** The Edit menu's Undo or Redo, for the desktop host's menu events; null for any other event. */
