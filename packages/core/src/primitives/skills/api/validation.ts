@@ -7,11 +7,16 @@ const DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?[. ]*$/i;
 
 /** A new skill's name. Device names are refused everywhere, so the skill also works on Windows. */
 export function isValidSkillName(name: string): boolean {
-  return (
-    /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) &&
-    !name.includes('--') &&
-    !DEVICE_NAME.test(name)
-  );
+  return skillNameProblem(name) === null;
+}
+
+/** Why `name` is not a valid name for a new skill, or null when it is. */
+export function skillNameProblem(name: string): string | null {
+  if (DEVICE_NAME.test(name)) return 'This name is reserved by Windows.';
+  if (!/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) || name.includes('--')) {
+    return 'Name must be lowercase letters, numbers, and hyphens (2-64 chars).';
+  }
+  return null;
 }
 
 /**
