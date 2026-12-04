@@ -118,7 +118,8 @@ function expectedAuthority(hostValue: string, user: string): string {
 const TIMEOUT_MS = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 
 describe('remote open-in command properties', () => {
-  it(
+  // POSIX only: the command lines are run through /bin/sh.
+  it.skipIf(process.platform === 'win32')(
     'hands ssh exactly the intended argv and cds into exactly the requested path',
     () => {
       fc.assert(

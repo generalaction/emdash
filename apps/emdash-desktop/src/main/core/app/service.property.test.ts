@@ -127,7 +127,8 @@ describe('AppService.openIn (local, POSIX)', () => {
       `#!/bin/sh\nprintf '%s\\000%s\\000%s' "$PWD" "$#" "$1" > "${launched}"\n`,
       { mode: 0o755 }
     );
-    mocks.launchEnv = { PATH: `${bin}:/usr/bin:/bin` };
+    // Only the stub is on PATH, so an installed app is never started.
+    mocks.launchEnv = { PATH: bin };
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -223,45 +224,50 @@ describe('AppService.readAudioFileDataUrl', () => {
     .map(([prefix, name]) => `${prefix}${name}.mp3`)
     .filter((name) => Buffer.byteLength(name) < 200);
 
-  it('reads a sound file exactly when its real path is inside the home directory', async () => {
-    await fc.assert(
-      fc.asyncProperty(placement, access, audioName, async (where, how, name) => {
-        // A fresh home per run; the sibling shares the home path as a string prefix.
-        const runHome = path.join(home, String(run++));
-        const dirs = {
-          home: runHome,
-          'home-subdir': path.join(runHome, 'sounds'),
-          sibling: `${runHome}-sibling`,
-          outside: path.join(outside, path.basename(runHome)),
-        };
-        mocks.home = runHome;
-        const insideHome = where === 'home' || where === 'home-subdir';
-        try {
-          const directory = dirs[where];
-          mkdirSync(directory, { recursive: true });
-          mkdirSync(dirs.home, { recursive: true });
-          const realFile = path.join(directory, name);
-          writeFileSync(realFile, 'sound');
-          let requested = realFile;
-          if (how === 'symlink-in-home') {
-            requested = path.join(dirs.home, `link-${name}`);
-            symlinkSync(realFile, requested);
+  // POSIX only: the generated names use characters Windows does not allow in file names, and
+  // creating a symlink on Windows needs extra rights.
+  it.skipIf(process.platform === 'win32')(
+    'reads a sound file exactly when its real path is inside the home directory',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(placement, access, audioName, async (where, how, name) => {
+          // A fresh home per run; the sibling shares the home path as a string prefix.
+          const runHome = path.join(home, String(run++));
+          const dirs = {
+            home: runHome,
+            'home-subdir': path.join(runHome, 'sounds'),
+            sibling: `${runHome}-sibling`,
+            outside: path.join(outside, path.basename(runHome)),
+          };
+          mocks.home = runHome;
+          const insideHome = where === 'home' || where === 'home-subdir';
+          try {
+            const directory = dirs[where];
+            mkdirSync(directory, { recursive: true });
+            mkdirSync(dirs.home, { recursive: true });
+            const realFile = path.join(directory, name);
+            writeFileSync(realFile, 'sound');
+            let requested = realFile;
+            if (how === 'symlink-in-home') {
+              requested = path.join(dirs.home, `link-${name}`);
+              symlinkSync(realFile, requested);
+            }
+            const outcome = await appService.readAudioFileDataUrl(requested).then(
+              (dataUrl) => dataUrl,
+              (error: Error) => `refused: ${error.message}`
+            );
+            expect(outcome).toBe(
+              insideHome
+                ? `data:audio/mpeg;base64,${Buffer.from('sound').toString('base64')}`
+                : 'refused: Audio file must be located within the user home directory'
+            );
+          } finally {
+            for (const dir of Object.values(dirs)) rmSync(dir, { recursive: true, force: true });
           }
-          const outcome = await appService.readAudioFileDataUrl(requested).then(
-            (dataUrl) => dataUrl,
-            (error: Error) => `refused: ${error.message}`
-          );
-          expect(outcome).toBe(
-            insideHome
-              ? `data:audio/mpeg;base64,${Buffer.from('sound').toString('base64')}`
-              : 'refused: Audio file must be located within the user home directory'
-          );
-        } finally {
-          for (const dir of Object.values(dirs)) rmSync(dir, { recursive: true, force: true });
-        }
-      })
-    );
-  });
+        })
+      );
+    }
+  );
 });
 
 describe('Windows open-in commands (property)', () => {

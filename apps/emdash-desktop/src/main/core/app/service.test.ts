@@ -112,6 +112,8 @@ describe('AppService.openIn', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setPlatform('win32');
+    // Windows launches start ComSpec when set; fix it so the expected executable is known.
+    vi.stubEnv('ComSpec', 'cmd.exe');
     mocks.launchEnv = {};
     mocks.openPath.mockResolvedValue('');
     mocks.exec.mockImplementation(
@@ -141,6 +143,7 @@ describe('AppService.openIn', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
   });
 
@@ -315,7 +318,8 @@ describe('AppService.openIn', () => {
       mocks.exec.mockImplementation(exec);
       bin = await realpath(await mkdtemp(path.join(os.tmpdir(), 'emdash-open-in-mac-')));
       launched = path.join(bin, 'launched.log');
-      mocks.launchEnv = { PATH: `${bin}:/usr/bin:/bin` };
+      // Only the stubs are on PATH, so an installed app is never started.
+      mocks.launchEnv = { PATH: bin };
     });
 
     afterEach(async () => {
