@@ -12,8 +12,7 @@
  *
  * Commands: user edits through the wrapped setters (provider, auto-approve, branch), typing
  * in the prompt, leaving the prompt (blur), picking a schedule, loading events, and answers
- * to pending saves. Only valid schedules are generated: this property does not cover cron
- * expressions for dates that never occur (such as 30 February).
+ * to pending saves. Schedules are valid cron expressions.
  *
  * Laws:
  *  L1 every write is caused by a user action: after every command, #update calls ≤ #user
@@ -25,17 +24,15 @@
  *  L2 after the user leaves the form in a saveable state (canSave, all saves answered,
  *     prompt left once more), the stored automation equals the form's provider,
  *     auto-approve, branch, prompt and schedule — unless the latest save failed and its
- *     error is shown.
+ *     error is shown. The provider may differ only while the shown one is the one the
+ *     latest load set.
  *
  * Guards:
  *  - ac576a09ec (#3579) opening an automation rewrote it without any edit once loaded
- *    data changed the resolved form (provider, repository workspace, push choice). Hook
- *    half only (`useAutomationSettingsAutoSave.ts`); its `useAutomationFormState.ts` half is
- *    mocked here;
+ *    data changed the resolved form (provider, repository workspace, push choice). Its hook
+ *    half, in `useAutomationSettingsAutoSave.ts`;
  *  - e815420e22 (#3579) after a failed save, leaving the prompt no longer retried, so the
- *    edit was lost when the sheet closed. Retry half only; its half that waits for a switched
- *    project's branch (`useAutomationFormState.ts`, `use-project-git-context.ts`) is not
- *    tested here;
+ *    edit was lost when the sheet closed. Its retry half;
  *  - 9f3dda359a (#3359) a schedule change made while the form was invalid for another
  *    reason (a branch conflict) was never saved.
  */
@@ -167,7 +164,12 @@ const INITIAL: Fields = {
   cron: '0 3 * * *',
 };
 
-type Model = { userActions: number; stored: Fields; providerLoaded: boolean };
+type Model = {
+  userActions: number;
+  stored: Fields;
+  /** The provider the latest load set, or null before any load. */
+  loadedProvider: string | null;
+};
 type Real = {
   root: Root;
   latest: () => ReturnType<typeof useAutomationSettingsAutoSave>;
@@ -327,7 +329,7 @@ class LoadProvider extends Cmd {
   async act(m: Model) {
     // The agents load and the form resolves a different provider than the stored one.
     form.f.provider = this.value;
-    m.providerLoaded = true;
+    m.loadedProvider = this.value;
   }
   toString = () => `load:provider(${this.value})`;
 }
@@ -353,6 +355,7 @@ class Answer extends Cmd {
 
 const commands = [
   fc.constantFrom('claude', 'codex', 'gemini').map((v) => new EditProvider(v)),
+  fc.constantFrom('claude', 'codex', 'gemini').map((v) => new EditProvider(v)),
   fc.boolean().map((v) => new EditAutoApprove(v)),
   fc.constantFrom('main', 'develop', 'release').map((v) => new EditBranch(v)),
   fc.constantFrom('Run the nightly checks', 'Check deps', '  ', '').map((v) => new TypePrompt(v)),
@@ -360,6 +363,7 @@ const commands = [
   fc.constantFrom('0 3 * * *', '30 9 * * 1', '0 0 1 * *').map((v) => new PickSchedule(v)),
   fc.constantFrom('app/nightly', 'proj/nightly', 'nightly').map((v) => new LoadBranchName(v)),
   fc.boolean().map((v) => new LoadCanSave(v)),
+  fc.constantFrom('claude', 'codex').map((v) => new LoadProvider(v)),
   fc.constantFrom('claude', 'codex').map((v) => new LoadProvider(v)),
   fc.boolean().map((v) => new Answer(v)),
   fc.boolean().map((v) => new Answer(v)),
@@ -402,7 +406,7 @@ describe('useAutomationSettingsAutoSave (property)', () => {
                 root.render(React.createElement(Probe));
               }),
           };
-          const model: Model = { userActions: 0, stored: { ...INITIAL }, providerLoaded: false };
+          const model: Model = { userActions: 0, stored: { ...INITIAL }, loadedProvider: null };
           try {
             await real.render();
             await fc.asyncModelRun(() => ({ model, real }), cmds);
@@ -425,11 +429,13 @@ describe('useAutomationSettingsAutoSave (property)', () => {
               cron: form.f.cron,
             };
             if (!real.latest().saveError) {
-              // A value that only loading changed is shown and saved with the next edit, never
-              // on its own (ac576a09ec), so it may legitimately differ from the stored one.
-              const stored = model.providerLoaded
-                ? { ...model.stored, provider: shown.provider }
-                : model.stored;
+              // A provider that loading set is shown and saved with the next edit, never on
+              // its own (ac576a09ec), so it may differ from the stored one while it is shown;
+              // a provider the user picked must be stored.
+              const stored =
+                model.loadedProvider === shown.provider
+                  ? { ...model.stored, provider: shown.provider }
+                  : model.stored;
               if (JSON.stringify(stored) !== JSON.stringify(shown)) {
                 throw new Error(
                   `L2: stored ${JSON.stringify(stored)} but the form shows ${JSON.stringify(shown)}`

@@ -18,9 +18,6 @@
  *  - legacy auto-run keys present in the starting row survive every patch (they are the
  *    lifecycle migration's source until its finalizer runs);
  *  - `read()` of a row whose raw prefix is not normalized already returns it normalized.
- * (This property does not cover whether read equals stored, i.e. whether
- * `normalizeBranchPrefix` is idempotent: generated prefixes are not limited to idempotent ones,
- * so that law is not asserted.)
  *
  * Guards:
  *  - 4e5a7ca30d (#3375) the project branch prefix override was stored as typed (" /team/ ")

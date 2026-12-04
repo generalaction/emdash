@@ -5,9 +5,9 @@
  *
  * Model-based (`fc.commands`) over the real `TaskManagerStore`. The server is a set of
  * task ids; commands create (server answers ok / error result / throws), retry and dismiss
- * failed creations, delete (server ok / fails; each delete is answered before the next
- * command: this property does not cover a task-list snapshot arriving while a delete is
- * pending), and deliver task-list snapshots of the server.
+ * failed creations, delete (server ok / fails), remove a task on the server only (deleted
+ * elsewhere, followed by the snapshot that no longer lists it), and deliver task-list
+ * snapshots of the server. Each delete is answered before the next command.
  *
  * Laws, after every command:
  *  - ownership: every TaskStore instance ever put in `tasks` is either in `tasks` and not
@@ -15,13 +15,13 @@
  *  - the map holds exactly the server's tasks plus local failed/pending creations;
  *  - a failed creation shows `create-error`, can be retried, and a retry sends the same
  *    parameters as the first attempt; a dismissed one is gone without a server call;
- *  - a failed delete puts the same store back (same instance, not disposed).
+ *  - a failed delete puts the same store back (same instance, not disposed);
+ *  - a task that leaves the server's snapshot has its store disposed exactly once.
  *
  * Guards:
  *  - 1669115897 (#3548) a failed task creation left a dead row with no way to retry or
  *    dismiss it; a retry must reuse the original inputs, send once per click burst, and a
- *    dismissed row must be released. Renderer half only (`task-manager.ts`): the fix's
- *    server-side half (`task-service.ts`) and its UI (`main-panel.tsx`) are not tested here.
+ *    dismissed row must be released. Its renderer half, in `task-manager.ts`.
  */
 import { err, ok } from '@emdash/shared';
 import fc from 'fast-check';
@@ -241,6 +241,21 @@ class Snapshot implements fc.AsyncCommand<Model, Real> {
   toString = () => 'taskListSnapshot';
 }
 
+class RemovedElsewhere implements fc.AsyncCommand<Model, Real> {
+  constructor(readonly id: string) {}
+  check = (m: Readonly<Model>) => m.server.has(this.id);
+  async run(m: Model, r: Real) {
+    const store = r.manager.tasks.get(this.id);
+    if (!store) fail(`${this.id}: server task has no store`);
+    m.server.delete(this.id);
+    await new Snapshot().run(m, r);
+    if (r.manager.tasks.has(this.id)) fail(`${this.id}: removed on the server but still listed`);
+    const disposed = r.disposals.get(store) ?? 0;
+    if (disposed !== 1) fail(`${this.id}: removed on the server, store disposed ${disposed}×`);
+  }
+  toString = () => `removedElsewhere(${this.id})`;
+}
+
 const id = fc.constantFrom(...IDS);
 const answer = fc.constantFrom<'ok' | 'error' | 'throws'>('ok', 'error', 'throws');
 const commands = [
@@ -249,6 +264,7 @@ const commands = [
   fc.tuple(id, answer, fc.constantFrom<1 | 2>(1, 2)).map(([i, a, c]) => new Retry(i, a, c)),
   id.map((i) => new Dismiss(i)),
   fc.tuple(id, fc.boolean()).map(([i, s]) => new Delete(i, s)),
+  id.map((i) => new RemovedElsewhere(i)),
   fc.constant(new Snapshot()),
 ];
 

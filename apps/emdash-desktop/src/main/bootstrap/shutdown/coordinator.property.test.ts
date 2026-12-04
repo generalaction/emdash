@@ -14,8 +14,7 @@
  *    navigation, failed main-frame load, crash or window close happened since;
  *  - otherwise it shuts down; `exit` is called at most once and nothing is emitted after it;
  *  - a cancelled prompt returns to `idle`, a confirmed one shuts down.
- * The session summary is answered before the next command: this property does not cover
- * the renderer becoming unavailable while the summary is being read.
+ * The session summary is answered before the next command.
  *
  * Guards:
  *  - 9f3b1156b7 (#3586) quit skipped the save/quit prompts after an HTML preview or a
