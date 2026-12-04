@@ -145,3 +145,19 @@ describe('local plugin fs', () => {
     }
   );
 });
+
+describe('removeLink', () => {
+  it('removes a link itself and refuses a real directory', async () => {
+    const root = mkdtempSync(join(parent, 'links-'));
+    const fs = createLocalPluginFs(root);
+    mkdirSync(join(root, 'target'));
+    await promises.writeFile(join(root, 'target', 'SKILL.md'), 'kept');
+    await fs.symlink!(join(root, 'target'), 'skills/link');
+    await fs.removeLink!('skills/link');
+    expect(await fs.readlink!('skills/link')).toBeNull();
+    expect(await fs.exists('skills/link')).toBe(false);
+    expect(await fs.read('target/SKILL.md')).toBe('kept');
+    await expect(fs.removeLink!('target')).rejects.toThrow();
+    expect(await fs.read('target/SKILL.md')).toBe('kept');
+  });
+});

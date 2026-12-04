@@ -12,7 +12,8 @@
  * - nothing but the skill's own folder `<skills directory>/<name>` changes (a link there counts
  *   as the link itself);
  * - nothing beyond the skills directory is read, except a direct child's own SKILL.md, which is
- *   read even through a link, whether the folder or the file is the link;
+ *   read even through a link, whether the folder or the file is the link, and the entry names of
+ *   the agents' skill folders;
  * - install and create accept only a valid new name (`isValidSkillName`) whose folder is not a
  *   link; remove accepts any one-segment folder name (not empty, `.emdash`, no separator or NUL,
  *   not ending in a dot or a space); a rejected name changes nothing.
@@ -170,7 +171,8 @@ async function makeHome(linkedRoot = false, withClaude = true) {
   );
   await writeFile(path.join(skills, '.emdash', 'skillssh-installs.json'), '{}');
   await addFixedSkills(skills);
-  // Agent folders: users' own skills, a same-named user skill, a foreign link and our stale link.
+  // Agent folders: users' own skills, a same-named user skill, a link elsewhere and a user's link
+  // into the skills directory under another name (both foreign: never changed).
   const realSkills = await realpath(skills);
   const claude = path.join(home, '.claude', 'skills');
   const agents = path.join(home, '.agents', 'skills');
@@ -198,11 +200,11 @@ async function makeHome(linkedRoot = false, withClaude = true) {
 
 const AGENT_DIRS = [path.join('home', '.agents', 'skills'), path.join('home', '.claude', 'skills')];
 
-/** True for an agent-folder entry of `name` that is one of our links into the skills directory. */
+/** True for an agent-folder link whose target is exactly the resolved skills directory + its name. */
 function isOurAgentLink(rel: string, value: string | undefined, realSkills: string): boolean {
   return (
     AGENT_DIRS.includes(path.dirname(rel)) &&
-    value?.startsWith(`-> ${realSkills}${path.sep}`) === true
+    value === `-> ${path.join(realSkills, path.basename(rel))}`
   );
 }
 
@@ -235,6 +237,7 @@ async function readsOutside(home: string, reads: string[]): Promise<string[]> {
   for (const p of reads) {
     // Listing may read a direct child's own SKILL.md through a link the user placed there.
     const [root, child, file, ...rest] = p.split('/');
+    if (p === '.agents/skills' || p === '.claude/skills') continue;
     if (
       root === '.agentskills' &&
       isFolderName(child ?? '') &&

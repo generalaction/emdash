@@ -4,7 +4,8 @@
  * Law: for every skill name n (valid, path-like, traversal, arbitrary text) and every home
  * directory holding other skills and unrelated files,
  * - `installSkill({ id: n })` fails and changes nothing when `isValidSkillName(n)` is false, and
- *   otherwise changes nothing outside `.agentskills/<n>/` and its link in `.agents/skills/<n>`;
+ *   otherwise changes nothing outside `.agentskills/<n>/` except writing the link
+ *   `.agents/skills/<n>` whose target is exactly the resolved `.agentskills/<n>`;
  * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and that link.
  * Runs against the real `createLocalPluginFs` in a temporary home under `os.tmpdir()`.
  *
@@ -12,7 +13,16 @@
  * - ea556067f9 fix: validate skillId in install/uninstall to prevent path traversal (#1527),
  *   install half only (removal is not guarded here).
  */
-import { mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
@@ -85,9 +95,13 @@ async function snapshot(home: string): Promise<Map<string, string>> {
 
 function outside(files: Map<string, string>, name: string): Map<string, string> {
   const prefix = path.join('home', '.agentskills', name) + path.sep;
-  const link = path.join('home', '.agents', 'skills', name);
-  return new Map([...files].filter(([file]) => !file.startsWith(prefix) && file !== link));
+  return new Map([...files].filter(([file]) => !file.startsWith(prefix)));
 }
+
+const linkKey = (name: string) => path.join('home', '.agents', 'skills', name);
+/** What the app writes at `.agents/skills/<name>`: the resolved store path, exactly. */
+const ourLink = async (home: string, name: string) =>
+  `-> ${path.join(await realpath(path.join(home, '.agentskills')), name)}`;
 
 describe('AgentSkillsManager names', () => {
   it(
@@ -112,7 +126,9 @@ describe('AgentSkillsManager names', () => {
                 expect(after.get(path.join('home', '.agentskills', name, 'SKILL.md'))).toBe(
                   content
                 );
-                expect(outside(after, name)).toEqual(outside(before, name));
+                const expected = outside(before, name);
+                expected.set(linkKey(name), await ourLink(home, name));
+                expect(outside(after, name)).toEqual(expected);
               }
             } finally {
               await rm(path.dirname(home), { recursive: true, force: true });
@@ -139,9 +155,12 @@ describe('AgentSkillsManager names', () => {
             );
             try {
               const before = await snapshot(home);
+              if (installed) expect(before.get(linkKey(name))).toBe(await ourLink(home, name));
               await manager.removeSkill(name);
               const after = await snapshot(home);
-              expect(after).toEqual(outside(before, name));
+              const expected = outside(before, name);
+              expected.delete(linkKey(name));
+              expect(after).toEqual(expected);
             } finally {
               await rm(path.dirname(home), { recursive: true, force: true });
             }
