@@ -556,7 +556,7 @@ class AppService implements Disposable {
       for (const urlTemplate of platformConfig.openUrls) {
         const url = urlTemplate
           .replace('{{path_url}}', encodeURIComponent(target))
-          .replace('{{path}}', target);
+          .replace('{{path}}', () => target);
         try {
           await shell.openExternal(url);
           return;
@@ -573,7 +573,11 @@ class AppService implements Disposable {
       process.platform !== 'win32' ? `'${p.replace(/'/g, "'\\''")}'` : `"${p.replace(/"/g, '""')}"`;
     const commands: string[] = platformConfig?.openCommands ?? [];
     const command = commands
-      .map((cmd) => cmd.replace('{{path}}', quoted(target)).replace('{{path_raw}}', target))
+      // Replacer functions insert the folder name as is; a replacement string would give `$`
+      // sequences in it a special meaning.
+      .map((cmd) =>
+        cmd.replace('{{path}}', () => quoted(target)).replace('{{path_raw}}', () => target)
+      )
       .join(' || ');
 
     if (!command) throw new Error('Unsupported platform or app');
