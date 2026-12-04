@@ -658,10 +658,37 @@ export class TuiAgentsRuntime {
       startedAt: number;
     }
   ): Promise<Result<void, TuiStartError>> {
-    const commandResult = await this.deps.agentHost.buildPromptCommand(
-      config.input.providerId,
-      promptCommandContext(config.input, isResuming)
-    );
+    const refuse = () => {
+      const message =
+        'The first prompt could not be delivered exactly: it needs a file in a temp folder ' +
+        'whose path has only letters, digits and simple punctuation, and none was available.';
+      this.markSpawnFailed(config, resumeState, startedAt, message);
+      return err({
+        type: 'spawn-failed' as const,
+        conversationId: config.input.conversationId,
+        message,
+      });
+    };
+    const onWindows = (this.deps.platform ?? process.platform) === 'win32';
+    const prompt = isResuming ? undefined : config.input.initialPrompt;
+    // Off Windows only its length decides the prompt's form, so a long prompt goes to a file before
+    // the launch is planned: planned with it inline, the launch may exceed the argument limit.
+    let delivered = prompt;
+    if (prompt && !onWindows) {
+      const early = await this.promptForLine(
+        config.input.conversationId,
+        generation,
+        prompt,
+        false
+      );
+      if (early === undefined) return this.cancelledSpawn(config.input.conversationId);
+      if (early === null) return refuse();
+      delivered = early;
+    }
+    const commandResult = await this.deps.agentHost.buildPromptCommand(config.input.providerId, {
+      ...promptCommandContext(config.input, isResuming),
+      initialPrompt: delivered,
+    });
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       return this.cancelledSpawn(config.input.conversationId);
     }
@@ -708,7 +735,7 @@ export class TuiAgentsRuntime {
     // is a batch file, whichever shell starts it.
     const throughCmd = () =>
       passesThroughCmd(spawnSpec.invocation) ||
-      ((this.deps.platform ?? process.platform) === 'win32' &&
+      (onWindows &&
         passesThroughCmd(
           planExecutableLaunch({
             platform: 'win32',
@@ -719,21 +746,21 @@ export class TuiAgentsRuntime {
             fileExists: this.deps.fileExists,
           }).invocation
         ));
-    // The prompt step works on the plan that is spawned: whether cmd.exe reads its line decides
-    // what may go on it, and the command is rebuilt with what was decided.
-    const prompt = isResuming ? undefined : config.input.initialPrompt;
-    if (prompt) {
-      const delivered = await this.promptForLine(
+    // On Windows the prompt step works on the plan that is spawned: whether cmd.exe reads its line
+    // decides what may go on it, and the command is rebuilt with what was decided.
+    if (prompt && onWindows) {
+      const decided = await this.promptForLine(
         config.input.conversationId,
         generation,
         prompt,
         throughCmd()
       );
-      if (delivered === undefined) return this.cancelledSpawn(config.input.conversationId);
-      if (delivered !== null && delivered !== prompt) {
+      if (decided === undefined) return this.cancelledSpawn(config.input.conversationId);
+      if (decided === null) return refuse();
+      if (decided !== prompt) {
         const rebuilt = await this.deps.agentHost.buildPromptCommand(config.input.providerId, {
           ...promptCommandContext(config.input, isResuming),
-          initialPrompt: delivered,
+          initialPrompt: decided,
         });
         if (!rebuilt.success) {
           const message = JSON.stringify(rebuilt.error);
@@ -747,15 +774,10 @@ export class TuiAgentsRuntime {
         command = rebuilt.data;
         spawnSpec = await this.spawnSpec(command, config.input, envFor(command));
       }
-      // The plan that is spawned never puts a prompt that is not plain on a line cmd.exe reads.
-      if (delivered === null || (throughCmd() && !fitsCmdLine(delivered))) {
-        const message =
-          'The first prompt could not be delivered exactly: it needs a file in a temp folder ' +
-          'whose path has only letters, digits and simple punctuation, and none was available.';
-        this.markSpawnFailed(config, resumeState, startedAt, message);
-        return err({ type: 'spawn-failed', conversationId: config.input.conversationId, message });
-      }
+      delivered = decided;
     }
+    // The plan that is spawned never puts a prompt that is not plain on a line cmd.exe reads.
+    if (delivered !== undefined && throughCmd() && !fitsCmdLine(delivered)) return refuse();
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       return this.cancelledSpawn(config.input.conversationId);
     }

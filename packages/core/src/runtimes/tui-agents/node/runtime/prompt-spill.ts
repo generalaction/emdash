@@ -4,6 +4,11 @@ import { join } from 'node:path';
 
 /** Keep provider argv comfortably below the lowest practical OS command-line limit. */
 export const MAX_INLINE_PROMPT_CHARS = 16_384;
+/**
+ * The longest prompt left on a line cmd.exe reads. cmd.exe takes at most 8,191 characters per line,
+ * after a `.cmd` wrapper expands `%*` with its own paths, so this leaves room for the rest.
+ */
+export const MAX_CMD_PROMPT_CHARS = 4_096;
 
 const TEMP_DIR_PREFIX = 'emdash-tui-prompt-';
 const CONTEXT_FILE_NAME = 'task-context.md';
@@ -133,12 +138,12 @@ export function isCmdPlain(text: string): boolean {
 }
 
 /** Whether a prompt may go on a command line cmd.exe reads as it is. */
-export function fitsCmdLine(prompt: string, maxChars = MAX_INLINE_PROMPT_CHARS): boolean {
+export function fitsCmdLine(prompt: string, maxChars = MAX_CMD_PROMPT_CHARS): boolean {
   return isCmdPlain(prompt) && prompt.length <= maxChars;
 }
 
 /**
- * For a command line that cmd.exe reads: a plain prompt within the inline limit stays on the line;
+ * For a command line that cmd.exe reads: a plain prompt within MAX_CMD_PROMPT_CHARS stays on the line;
  * any other prompt goes to a file under the first temp root whose path is plain, and the line gets
  * a plain pointer to it (with `/` separators). With no such root the result is `refused`.
  */

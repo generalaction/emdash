@@ -1828,7 +1828,7 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
   });
 
   it.each(['buildPromptCommand', 'spawnSpec'] as const)(
-    'releases the channel once, with no prompt file written, when %s throws',
+    'releases the prompt spill and channel once when %s throws',
     async (failing) => {
       const cleanups: string[] = [];
       const released: string[] = [];
@@ -1852,16 +1852,14 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
 
       const result = await runtime.startSession(startInput({ gitCredentials: channel('cred-A') }));
 
-      // The prompt is written after the command and its launch plan are built: a failure there
-      // leaves no file to release.
       expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
-      expect(cleanups).toEqual([]);
+      expect(cleanups).toEqual(['spill']);
       expect(released).toEqual(['cred-A']);
       expect(
         peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
       ).toMatchObject({ status: 'exited' });
       await runtime.dispose();
-      expect(cleanups).toEqual([]);
+      expect(cleanups).toEqual(['spill']);
       expect(released).toEqual(['cred-A']);
     }
   );

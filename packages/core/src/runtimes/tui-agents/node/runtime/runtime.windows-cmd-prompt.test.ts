@@ -122,7 +122,10 @@ describe('TuiAgentsRuntime on Windows with a shell setup', () => {
       delete process.env.SystemRoot;
       const { runtime, spawner } = createRuntime('win32', CMD_ENV);
       const result = await runtime.startSession(input('say "hi"', 'set READY=1'));
-      expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
+      expect(result).toMatchObject({
+        success: false,
+        error: { type: 'spawn-failed', message: expect.stringContaining('could not be delivered') },
+      });
       expect(spawner.specs).toEqual([]);
       await runtime.dispose();
     } finally {
