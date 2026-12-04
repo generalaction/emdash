@@ -14,6 +14,7 @@ import {
   initialSessionConfigState,
   type AgentState,
   type PlanState,
+  type QueuedPrompt,
   type SessionConfigState,
   type SessionMcpServer,
   type SessionState,
@@ -75,7 +76,11 @@ export type RetainedPresentation = {
 
 export type SessionProjectionSource =
   | { kind: 'closed' }
-  | { kind: 'suspended'; retained?: RetainedPresentation }
+  | {
+      kind: 'suspended';
+      retained?: RetainedPresentation;
+      returnedPrompts?: readonly QueuedPrompt[];
+    }
   | { kind: 'active'; snapshot: ActivationSnapshot };
 
 export type SessionLiveModels = {
@@ -243,7 +248,10 @@ function createProjection(): SessionLiveModels {
         () => {
           const current = snapshot(source).value;
           if (current.kind === 'active') return current.snapshot.state;
-          return current.kind === 'suspended' ? suspendedSessionState : closedSessionState;
+          if (current.kind !== 'suspended') return closedSessionState;
+          return current.returnedPrompts?.length
+            ? { ...suspendedSessionState, returnedPrompts: [...current.returnedPrompts] }
+            : suspendedSessionState;
         },
         { name: 'acp-session-state' }
       ),
