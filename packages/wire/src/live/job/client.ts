@@ -46,6 +46,8 @@ export class LiveJobClient<P, R, E> {
   private lastProgressCount = 0;
   private hasSeeded = false;
   private settled = false;
+  /** Set by `fail()`: the job's state cannot be transferred, so nothing will settle it. */
+  private failure: Error | undefined;
   private disposed = false;
   private readonly clock: Clock;
   private resolveResult!: (result: R) => void;
@@ -66,6 +68,7 @@ export class LiveJobClient<P, R, E> {
       (state, meta) => this.handleState(state, meta),
       {
         onResyncFailed: deps.onResyncFailed,
+        onTooLarge: (error) => this.fail(error),
         instrumentation: deps.instrumentation,
         logger: deps.logger,
         topic: deps.topic,
@@ -104,6 +107,19 @@ export class LiveJobClient<P, R, E> {
     this.model.seedFailed();
   }
 
+  /**
+   * The job's state cannot be transferred (`TOO_LARGE`): its result will never arrive, so it
+   * rejects with that error now. No-op once the job settled.
+   */
+  fail(error: Error): void {
+    if (this.settled) return;
+    this.settled = true;
+    this.failure = error;
+    this.rejectResult(error);
+    // Waiters for a state change: none will come.
+    for (const reject of [...this.waiterRejecters]) reject(error);
+  }
+
   /** Triggers a resync without exposing a promise; failures follow the policy. */
   invalidate(): void {
     this.model.invalidate();
@@ -115,6 +131,7 @@ export class LiveJobClient<P, R, E> {
 
   waitForTerminal(timeoutMs = 15_000): Promise<void> {
     if (this.disposed) return Promise.reject(this.disposedError());
+    if (this.failure) return Promise.reject(this.failure);
     if (this.settled) return Promise.resolve();
     return this.waitForState(
       (state) => state.status !== 'running',
@@ -125,6 +142,7 @@ export class LiveJobClient<P, R, E> {
 
   waitForProgressCount(count: number, timeoutMs = 15_000): Promise<void> {
     if (this.disposed) return Promise.reject(this.disposedError());
+    if (this.failure) return Promise.reject(this.failure);
     if (this.progressCountSatisfies(count)) return Promise.resolve();
     return this.waitForState(
       () => this.progressCountSatisfies(count),

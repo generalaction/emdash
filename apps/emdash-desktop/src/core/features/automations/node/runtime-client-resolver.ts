@@ -1,4 +1,4 @@
-import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import {
   runtimeResolveErrorAsError,
   type HostRuntimesClient,
@@ -22,7 +22,13 @@ export async function resolveAutomationRuntimeClient(
     if (!project) throw new Error(`Runtime project '${projectId}' was not found`);
     host = projectHostRef(project);
   }
+  return resolveHostRuntimeClient(dependencies, host);
+}
 
+export async function resolveHostRuntimeClient(
+  dependencies: Pick<AutomationRuntimeDependencies, 'runtimes'>,
+  host: HostRef
+): Promise<HostRuntimesClient> {
   const result = await dependencies.runtimes.client(host);
   if (!result.success) throw runtimeResolveErrorAsError(result.error);
   return result.data;

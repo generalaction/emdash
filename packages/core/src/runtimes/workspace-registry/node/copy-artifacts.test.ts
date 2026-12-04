@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { systemClock } from '@emdash/shared/scheduling';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { executeCopyArtifacts } from './copy-artifacts';
-import { createRegistryGitContext } from './git-context';
+import { executeCopyArtifacts, nodeCopyWriteOps, type CopyWriteOps } from './copy-artifacts';
+import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 
 const gitContext = createRegistryGitContext();
 
@@ -27,6 +28,27 @@ function git(cwd: string, ...args: string[]): string {
     },
   }).trim();
 }
+
+/**
+ * A real git context whose n-th budgeted task (0 is the check-ignore filter, then one per
+ * entry) runs `before(n)` first: a cancellation or removal lands exactly between entries.
+ */
+function contextWithHook(before: (slot: number) => Promise<void> | void): RegistryGitContext {
+  const context = createRegistryGitContext();
+  const run = context.schedule.run.bind(context.schedule);
+  let next = 0;
+  context.schedule.run = ((work, task) => {
+    const slot = next++;
+    return run(work, async () => {
+      await before(slot);
+      return await task();
+    });
+  }) as typeof context.schedule.run;
+  return context;
+}
+
+/** Where staging is removed through an open directory handle, see `pinnedDirectory`. */
+const SWAP_AFTER_CHECK_IS_SAFE = process.platform === 'linux';
 
 describe('executeCopyArtifacts', () => {
   let root: string;
@@ -213,4 +235,95 @@ describe('executeCopyArtifacts', () => {
     expect(await fs.readlink(copied)).toBe(target);
     await expect(fs.stat(copied)).rejects.toMatchObject({ code: 'ENOENT' });
   });
+
+  it('starts no write once cancelled and leaves no partial entry behind', async () => {
+    const controller = new AbortController();
+    const outcome = await executeCopyArtifacts({
+      git: contextWithHook((slot) => {
+        if (slot === 2) controller.abort();
+      }),
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['.env*', 'dist'],
+      signal: controller.signal,
+    });
+
+    expect(outcome).toEqual({ status: 'failed', message: 'Cancelled' });
+    expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
+    await expect(fs.access(path.join(worktreePath, '.env.local'))).rejects.toThrow();
+    await expect(fs.access(path.join(worktreePath, 'dist'))).rejects.toThrow();
+    expect((await fs.readdir(worktreePath)).filter((name) => name.endsWith('-tmp'))).toEqual([]);
+  });
+
+  it('never recreates a worktree that was removed while the copy ran', async () => {
+    await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
+    await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
+    const outcome = await executeCopyArtifacts({
+      git: contextWithHook(async (slot) => {
+        if (slot === 1) await fs.rm(worktreePath, { recursive: true, force: true });
+      }),
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['.env', 'packages/a/node_modules'],
+    });
+
+    expect(outcome.status).toBe('failed');
+    await expect(fs.lstat(worktreePath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([
+    // [removal path, entry, failing write operations, which rm call swaps the directory]
+    ['stale staging at the start', 'packages/a/node_modules', [], 1],
+    ['before the plain-copy fallback', 'packages/a/node_modules', ['cloneTree'], 2],
+    ['after a failed plain copy', 'packages/a/node_modules', ['cloneTree', 'copyTree'], 3],
+    ['after a failed rename', 'packages/a/node_modules', ['rename'], 2],
+    ['after a failed link copy', 'packages/a/debug.log', ['symlink'], 2],
+  ] as const)(
+    'removes staging %s only in the directory it resolved',
+    async (_, entry, failing, swapAt) => {
+      await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
+      await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
+      await fs.symlink('/etc/hostname', path.join(repoPath, 'packages', 'a', 'debug.log'));
+      const name = `${path.basename(entry)}.emdash-clone-tmp`;
+      const elsewhere = path.join(root, 'elsewhere');
+      await fs.mkdir(path.join(elsewhere, name), { recursive: true });
+      await fs.writeFile(path.join(elsewhere, name, 'keep'), 'keep\n');
+      const real = nodeCopyWriteOps(systemClock);
+      const fail = async () => {
+        throw new Error('write failed');
+      };
+      let removals = 0;
+      const ops: CopyWriteOps = {
+        ...real,
+        ...Object.fromEntries(failing.map((op) => [op, fail])),
+        rm: async (target) => {
+          // Only Linux removes through the open directory, so only there may the directory be
+          // swapped after the check; elsewhere the removal must happen in the resolved one.
+          if (++removals === swapAt && SWAP_AFTER_CHECK_IS_SAFE) {
+            // The entry's directory is replaced by a link after it was checked.
+            const parent = path.join(worktreePath, 'packages', 'a');
+            await fs.rename(parent, path.join(worktreePath, 'moved'));
+            await fs.symlink(elsewhere, parent);
+          }
+          await real.rm(target);
+        },
+      };
+
+      await executeCopyArtifacts({
+        git: gitContext,
+        repositoryPath: repoPath,
+        worktreePath,
+        preservePatterns: [entry],
+        ops,
+      });
+
+      expect(removals).toBeGreaterThanOrEqual(swapAt);
+      expect(await fs.readFile(path.join(elsewhere, name, 'keep'), 'utf8')).toBe('keep\n');
+      if (!SWAP_AFTER_CHECK_IS_SAFE) {
+        await expect(
+          fs.lstat(path.join(worktreePath, 'packages', 'a', name))
+        ).rejects.toMatchObject({ code: 'ENOENT' });
+      }
+    }
+  );
 });

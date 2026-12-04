@@ -13,6 +13,7 @@ import {
   type CommitFile,
   type CommitOptions,
   type DiffTarget,
+  type MergeBaseRange,
   type DownloadError,
   type DownloadMeta,
   type GitChange,
@@ -25,10 +26,14 @@ import {
   type PushError,
   type PushOptions,
 } from '#runtimes/git/api';
+import { isPlainRemoteName } from '#runtimes/git/api/checkout/schemas';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 import { blame as readBlame } from '#runtimes/git/node/checkout/ops/blame';
 import { readGitFileContent } from '#runtimes/git/node/checkout/ops/content';
-import { getChangedFiles as readChangedFiles } from '#runtimes/git/node/checkout/ops/diff';
+import {
+  getMergeBase as readMergeBase,
+  getChangedFiles as readChangedFiles,
+} from '#runtimes/git/node/checkout/ops/diff';
 import { readGitBlobDownload } from '#runtimes/git/node/checkout/ops/download';
 import { computeHeadState } from '#runtimes/git/node/checkout/ops/head';
 import {
@@ -180,6 +185,9 @@ export class GitCheckout {
   ): Promise<Result<{ output: string }, PushError>> {
     if (options.remote) assertSafeRevision(options.remote);
     try {
+      if (options.remote !== undefined && !(await this.isConfiguredRemote(options.remote))) {
+        return err(unknownRemote(options.remote));
+      }
       const args = ['push', '--progress'];
       if (options.force) args.push('--force-with-lease');
       if (options.remote) args.push(options.remote);
@@ -197,6 +205,7 @@ export class GitCheckout {
   ): Promise<Result<{ output: string }, PushError>> {
     assertSafeRevision(remote);
     try {
+      if (!(await this.isConfiguredRemote(remote))) return err(unknownRemote(remote));
       const { stdout } = await this.exec.exec(['symbolic-ref', 'HEAD']);
       const branchRef = localBranchRefSchema.parse(stdout.trim());
       const { stdout: pushStdout, stderr } = await execGitWithProgress(
@@ -209,6 +218,13 @@ export class GitCheckout {
       if (context.signal?.aborted) throw error;
       return pushFailed(error);
     }
+  }
+
+  /** Push and publish name a remote of this repository, never a URL or a path. */
+  private async isConfiguredRemote(remote: string): Promise<boolean> {
+    if (!isPlainRemoteName(remote)) return false;
+    const { stdout } = await this.exec.exec(['remote']);
+    return stdout.split('\n').some((name) => name.trim() === remote);
   }
 
   async pull(context: GitOperationContext = {}): Promise<Result<{ output: string }, PullError>> {
@@ -229,6 +245,10 @@ export class GitCheckout {
 
   async getChangedFiles(base: DiffTarget): Promise<GitChange[]> {
     return readChangedFiles(this.exec, base, (filePath) => this.toRelativePath(filePath));
+  }
+
+  getMergeBase(range: MergeBaseRange): Promise<string> {
+    return readMergeBase(this.exec, range);
   }
 
   // -- Content / history reads ----------------------------------------------------
@@ -349,4 +369,8 @@ export class GitCheckout {
   private toRelativePaths(paths: string[]): PortableRelativePath[] {
     return paths.map((filePath) => this.toRelativePath(filePath));
   }
+}
+
+function unknownRemote(remote: string): PushError {
+  return { type: 'no_remote', message: `"${remote}" is not a remote of this repository.` };
 }

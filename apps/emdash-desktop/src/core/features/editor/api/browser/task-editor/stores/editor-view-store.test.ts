@@ -1,4 +1,4 @@
-import { ok, type Result } from '@emdash/shared';
+import { err, ok, type Result } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { TreeMutationError } from '@core/features/editor/browser/task-editor/stores/files-store';
@@ -6,6 +6,13 @@ import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mem
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { EditorViewStore } from './editor-view-store';
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError } }));
+const save = vi.hoisted(() => vi.fn());
+vi.mock('@core/features/editor/api/browser/open-file-store/open-file-store', () => ({
+  openFileStore: { save },
+}));
 
 const isTreeExcluded = (path: string) => path.split('/').includes('dist');
 
@@ -155,5 +162,37 @@ describe('EditorViewStore file reveal', () => {
       path: '/repo/new/file.ts',
       status: 'ready',
     });
+  });
+});
+
+describe('EditorViewStore save failures', () => {
+  function storeWithDirtyFile() {
+    const store = new EditorViewStore(
+      { groups: [] } as unknown as PaneLayoutStore,
+      'project-1',
+      'workspace-1',
+      mementoHandle({ version: '1', expandedPaths: [] })
+    );
+    const entry = { dirty: true, conflicted: false };
+    (store as unknown as { openEntryForPath: () => unknown }).openEntryForPath = () => entry;
+    return store;
+  }
+
+  it('tells the user when a file is too large to transfer in one piece', async () => {
+    toastError.mockClear();
+    save.mockResolvedValueOnce(
+      err({ type: 'too-large', message: 'This file is too large to transfer in one piece.' })
+    );
+    await storeWithDirtyFile().saveFile('/repo/big.txt');
+    expect(toastError).toHaveBeenCalledWith('Save failed', {
+      description: 'This file is too large to transfer in one piece.',
+    });
+  });
+
+  it('only logs other save failures, as before', async () => {
+    toastError.mockClear();
+    save.mockResolvedValueOnce(err({ type: 'write-failed', message: '{"type":"not-found"}' }));
+    await storeWithDirtyFile().saveFile('/repo/gone.txt');
+    expect(toastError).not.toHaveBeenCalled();
   });
 });

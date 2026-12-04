@@ -136,7 +136,7 @@ export class StackedDiffPanelStore {
         (p) => activeFile.prNumber != null && getPrNumber(p) === activeFile.prNumber
       );
       return {
-        files: activePr ? (this.pr.getFiles(activePr).data ?? []) : [],
+        files: activePr ? (this.pr.getFiles(activePr).data?.files ?? []) : [],
         diffType: 'pr',
         originalRef: activeFile.originalRef,
         modifiedRef: activeFile.modifiedRef,

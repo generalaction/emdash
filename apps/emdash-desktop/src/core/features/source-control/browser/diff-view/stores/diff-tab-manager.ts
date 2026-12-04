@@ -80,7 +80,7 @@ export class DiffTabManager {
       if (r.diffGroup !== 'pr' || r.prNumber == null) continue;
       const matchedPr = session.pr.pullRequests.find((p) => getPrNumber(p) === r.prNumber);
       if (matchedPr) {
-        for (const f of session.pr.getFiles(matchedPr).data ?? []) valid.add(`pr:${f.path}`);
+        for (const f of session.pr.getFiles(matchedPr).data?.files ?? []) valid.add(`pr:${f.path}`);
       }
     }
     return valid;

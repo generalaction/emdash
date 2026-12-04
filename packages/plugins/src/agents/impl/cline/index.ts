@@ -45,6 +45,9 @@ export const provider = registerPluginBehavior(plugin, {
       buildStandardCommand(ctx, {
         autoApproveFlag: '--yolo',
         initialPromptFlag: '',
+        // Checked against cline: `--` does not cover every prompt there; one leading space does. Cline
+        // trims it, so the agent receives the prompt unchanged.
+        promptForm: 'leading-space',
       }),
   },
 });

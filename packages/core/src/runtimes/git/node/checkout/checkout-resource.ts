@@ -13,6 +13,7 @@ import {
   type Commit,
   type CommitFile,
   type DiffTarget,
+  type MergeBaseRange,
   type DownloadError,
   type DownloadMeta,
   type GitChange,
@@ -23,8 +24,15 @@ import {
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
 import type { RepositoryResource } from '#runtimes/git/node/repository/repository-resource';
-import type { WorktreeWatchEffects } from '#runtimes/git/node/repository/watch-classifier';
-import type { IWatchService, WatchHandle } from '#services/fs-watch/api';
+import {
+  classifyGitWatchEvents,
+  type WorktreeWatchEffects,
+} from '#runtimes/git/node/repository/watch-classifier';
+import {
+  gitMetadataWatchProfile,
+  type IWatchService,
+  type WatchHandle,
+} from '#services/fs-watch/api';
 import { GitFileContentRegistry } from './file-content-registry';
 import type { GitCheckout } from './git-checkout';
 
@@ -65,6 +73,7 @@ export class CheckoutResource {
   };
   private readonly fileContents: GitFileContentRegistry;
   private readonly worktreeWatch: WatchHandle;
+  private readonly gitDirWatch: WatchHandle | undefined;
   private readonly unregister: Unsubscribe;
   private readonly clock?: Clock;
   private readonly onError: (context: string, error: unknown) => void;
@@ -91,6 +100,7 @@ export class CheckoutResource {
       onError: this.onError,
     });
     this.worktreeWatch = this.attachWorktreeWatch(options.watcher, options.watchIgnore);
+    this.gitDirWatch = this.attachGitDirWatch(options.watcher);
     this.unregister = this.repository.registerCheckout(this);
   }
 
@@ -116,6 +126,11 @@ export class CheckoutResource {
   getChangedFiles(target: DiffTarget): Promise<GitChange[]> {
     this.assertActive();
     return this.commands.getChangedFiles(target);
+  }
+
+  getMergeBase(range: MergeBaseRange): Promise<string> {
+    this.assertActive();
+    return this.commands.getMergeBase(range);
   }
 
   getFile(
@@ -242,7 +257,7 @@ export class CheckoutResource {
     if (this.disposed) return;
     this.disposed = true;
     this.unregister();
-    await this.worktreeWatch.release();
+    await Promise.all([this.worktreeWatch.release(), this.gitDirWatch?.release()]);
     await this.statesScope.dispose();
     this.fileContents.dispose();
   }
@@ -332,6 +347,38 @@ export class CheckoutResource {
       },
       (error: unknown) => {
         if (!this.disposed) this.onError(context, error);
+      }
+    );
+    return handle;
+  }
+
+  /**
+   * A linked worktree's own Git folder (`<common>/worktrees/<name>`) holds its `index` and `HEAD`.
+   * The repository's recursive watch misses changes there when `worktrees/` was created after that
+   * watch started (Linux inotify), so the checkout watches the folder itself, which exists by now.
+   */
+  private attachGitDirWatch(watcher: IWatchService): WatchHandle | undefined {
+    const { gitDir, gitCommonDir, checkoutId, checkoutRoot } = this.identity;
+    if (gitDir === gitCommonDir) return undefined; // Identity paths are canonical.
+    const layout = {
+      gitCommonDir,
+      worktrees: [{ id: checkoutId, gitDir, worktree: checkoutRoot }],
+    };
+    const apply = (effects: WorktreeWatchEffects | undefined) => {
+      if (effects && !this.disposed) this.applyRepositoryWatchEffects(effects);
+    };
+    const handle = watcher.watch(
+      gitDir,
+      (events) => apply(classifyGitWatchEvents(events, layout).worktrees.get(checkoutId)),
+      { ...gitMetadataWatchProfile(), onResync: () => apply({ status: true, head: true }) }
+    );
+    void handle.ready().then(
+      (attached) => {
+        if (attached.success) apply({ status: true, head: true });
+        else if (!this.disposed) this.onError(`watch ${gitDir}`, attached.error);
+      },
+      (error: unknown) => {
+        if (!this.disposed) this.onError(`watch ${gitDir}`, error);
       }
     );
     return handle;

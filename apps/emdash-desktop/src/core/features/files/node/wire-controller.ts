@@ -28,8 +28,16 @@ import {
 import { err, ok, toPendingLease, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { LeasedLiveModelProvider, LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
-import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
-import { cell, derived, expose, remote, snapshot, type Readable } from '@emdash/wire/state';
+import { createController, WireError, type CallMeta, type Controller } from '@emdash/wire/rpc';
+import {
+  cell,
+  expose,
+  observe,
+  remote,
+  snapshot,
+  type Readable,
+  type Snapshot,
+} from '@emdash/wire/state';
 import { forwardModelMutation } from '@core/services/runtime-clients/node/forward-live-model';
 import { filesWireContract, type FilesContentKey } from '../api';
 
@@ -239,10 +247,44 @@ async function resolveGitContentState(
     path: checkoutRelativePath,
     source: source.data,
   }).states.content;
-  return derived(() => {
-    const state = snapshot(upstream).value;
-    return state && toFileContentModel(state, checkoutRelativePath);
-  });
+  return mirrorGitContent(upstream, checkoutRelativePath, scope);
+}
+
+/**
+ * Mirrors a remote git content cell for the renderer. Content the host cannot send in one piece
+ * (a TOO_LARGE error) becomes a live `too-large` value, which the views already show; a derived
+ * would pass the error on instead (it takes the weakest status of its inputs).
+ */
+export function mirrorGitContent(
+  upstream: Readable<GitFileContentState | undefined>,
+  path: PortableRelativePath,
+  scope: Scope
+): Readable<FileContentModel | undefined> {
+  const view = cell<FileContentModel | undefined>(undefined, { name: 'files.gitContent' });
+  const mirror = (current: Snapshot<GitFileContentState | undefined>) => {
+    const tooLarge = current.status === 'error' && isWireError(current.error, 'TOO_LARGE');
+    view.set(gitContentModel(current, path), {
+      status: tooLarge ? 'live' : current.status,
+      error: tooLarge ? undefined : current.error,
+    });
+  };
+  mirror(snapshot(upstream));
+  observe(upstream, mirror, { scope, immediate: false });
+  return view;
+}
+
+/**
+ * The renderer's view of a git-ref content state. When the host cannot send the content in one
+ * piece (TOO_LARGE) it shows as too large, not as the last value that fitted; its size is unknown.
+ */
+export function gitContentModel(
+  current: { status: string; value: GitFileContentState | undefined; error?: unknown },
+  path: PortableRelativePath
+): FileContentModel | undefined {
+  if (current.status === 'error' && isWireError(current.error, 'TOO_LARGE')) {
+    return { kind: 'too-large', path, byteSize: 0, limit: 0 };
+  }
+  return current.value && toFileContentModel(current.value, path);
 }
 
 function toGitFileSource(ref: WireGitRef): Result<GitFileSource, string> {
@@ -373,4 +415,8 @@ function decodeUri(uri: ResourceUri): HostFileRef {
 
 function callOptions(meta: CallMeta): { signal?: AbortSignal } {
   return meta.signal ? { signal: meta.signal } : {};
+}
+
+function isWireError(error: unknown, code: string): boolean {
+  return error instanceof WireError && error.code === code;
 }

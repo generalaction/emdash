@@ -83,7 +83,8 @@ export const gitCheckoutContract = defineContract({
 
   getChangedFiles: fallible({
     input: checkoutSelectorSchema.extend({ target: normalizedDiffTargetSchema }),
-    data: z.object({ files: z.array(gitChangeSchema) }),
+    /** `mergeBase`: for a merge-base target, the commit the diff starts from. */
+    data: z.object({ files: z.array(gitChangeSchema), mergeBase: z.string().optional() }),
     error: gitCommandErrorSchema,
   }),
   getFile: fallible({

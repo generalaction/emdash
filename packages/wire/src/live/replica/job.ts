@@ -11,6 +11,7 @@ import type {
   JobResult,
 } from '../../api/define';
 import type { WireInstrumentation } from '../../api/instrumentation';
+import { WireError } from '../../api/protocol';
 import { resyncRetry } from '../follower';
 import { LiveJobCancelledError, LiveJobClient, LiveJobFailedError } from '../job';
 import { liveJobStateSchema } from '../protocol';
@@ -81,8 +82,11 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     this.result = this.client.result;
     const firstSnapshot = handle.snapshot();
     // A failed first snapshot leaves the follower to resync on the next update, as before.
-    void firstSnapshot.catch(() => {
-      if (!this.disposed) this.client.seedFailed();
+    void firstSnapshot.catch((error: unknown) => {
+      if (this.disposed) return;
+      // Too large to transfer: its result never will be either.
+      if (error instanceof WireError && error.code === 'TOO_LARGE') this.client.fail(error);
+      else this.client.seedFailed();
     });
     this.ready = firstSnapshot.then((snapshot) => {
       const data = clonePlainData(snapshot.data) as ReplicaJobState<Def>;
@@ -98,8 +102,17 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     });
     this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
+      // The peer cannot send the job's state (too large): its result will never arrive.
+      onReattachError: (error) => {
+        if (error.code !== 'TOO_LARGE') return;
+        this.client.fail(error);
+        void this.detachUpstream();
+      },
     });
-    void this.result.catch(() => undefined);
+    // A result that can never arrive (too large to transfer) ends the subscription too.
+    void this.result.catch((error: unknown) => {
+      if (error instanceof WireError && error.code === 'TOO_LARGE') void this.detachUpstream();
+    });
   }
 
   getState(): LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>> | undefined {

@@ -58,6 +58,14 @@ type RecentConversationRow = {
   task_id: string;
 };
 
+/**
+ * Index rows whose project is tombstoned or gone are not results: a project deletion only
+ * clears its rows when it completes, and an interrupted one may leave them behind.
+ * Project rows carry their own id in `item_id`; task and conversation rows in `project_id`.
+ */
+const LIVE_PROJECT_FILTER = `COALESCE(project_id, item_id) IN
+  (SELECT id FROM projects WHERE deleted_at IS NULL)`;
+
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
 }
@@ -204,6 +212,7 @@ export class SearchService {
                  FROM search_index
                  WHERE item_type = ? AND task_id = ?
                    AND (title LIKE ? ESCAPE '\\' OR keywords LIKE ? ESCAPE '\\')
+                   AND ${LIVE_PROJECT_FILTER}
                  ORDER BY CASE
                    WHEN lower(title) = lower(?) THEN 0
                    WHEN title LIKE ? ESCAPE '\\' THEN 1
@@ -228,6 +237,7 @@ export class SearchService {
                  FROM search_index
                  WHERE item_type = ?
                    AND (title LIKE ? ESCAPE '\\' OR keywords LIKE ? ESCAPE '\\')
+                   AND ${LIVE_PROJECT_FILTER}
                  ORDER BY CASE
                    WHEN lower(title) = lower(?) THEN 0
                    WHEN title LIKE ? ESCAPE '\\' THEN 1
@@ -271,7 +281,8 @@ export class SearchService {
       ? this.deps.sqlite.prepare(
           `SELECT t.id, t.name, t.project_id
            FROM tasks t
-           WHERE t.archived_at IS NULL AND t.deleted_at IS NULL AND t.project_id = ?
+           WHERE t.archived_at IS NULL AND t.deleted_at IS NULL
+             AND t.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL) AND t.project_id = ?
            ORDER BY t.last_interacted_at DESC
            LIMIT 10`
         )
@@ -279,6 +290,7 @@ export class SearchService {
           `SELECT t.id, t.name, t.project_id
            FROM tasks t
            WHERE t.archived_at IS NULL AND t.deleted_at IS NULL
+             AND t.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)
            ORDER BY t.last_interacted_at DESC
            LIMIT 10`
         );

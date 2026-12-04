@@ -1,58 +1,62 @@
 import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { LiveFollower } from '../live/follower';
 import { LiveLogSource } from '../live/log/source';
+import { ReplicaJob } from '../live/replica/job';
 import { ReplicaLog } from '../live/replica/log';
 import { ReplicaState } from '../live/replica/state';
 import { LiveStateSource } from '../live/state/source';
 import type { LiveSnapshot } from './channel';
-import { handleFor, link, liveController, MiB, settle } from './oversized-test-link';
+import {
+  handleFor,
+  link,
+  liveController,
+  MAX_FRAME_BYTES,
+  MiB,
+  settle,
+} from './oversized-test-link';
 import { WireError } from './protocol';
 
 describe('a live model whose value cannot be sent', () => {
-  it('goes stale with TOO_LARGE, never retries on a timer, and recovers when it shrinks', async () => {
+  it('reports TOO_LARGE once, never retries on a timer, and recovers when it shrinks', async () => {
     const clock = createManualClock();
     const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
-    const h = link(liveController(new Map([['model', { source: state, kind: 'liveModel' }]])));
+    const h = link(
+      liveController(new Map([['model', { source: state, kind: 'liveModel' }]])),
+      undefined,
+      { clock }
+    );
     const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), { clock });
+    const errors: WireError[] = [];
+    replica.onError((error) => errors.push(error as WireError));
     await replica.ready;
     const snapshotsAfterReady = h.snapshots;
 
-    // 9 MiB of quotes: an 18 MiB update frame. The server sends a gap instead; the client's
-    // resync snapshot is refused as TOO_LARGE once, and the follower gives up: stale, no timer.
+    // 9 MiB of quotes: an 18 MiB update frame.
     state.replace({ text: '"'.repeat(9 * MiB) });
     await settle();
+    expect(errors.map((error) => error.code)).toEqual(['TOO_LARGE']);
     expect(replica.stale).toBe(true);
-    expect(h.snapshots).toBe(snapshotsAfterReady + 1);
+
+    // A burst of further oversized changes: no frames for them, no snapshot requests.
+    for (let i = 0; i < 5; i += 1) state.replace({ text: '"'.repeat(9 * MiB + i + 1) });
+    await settle();
     await clock.advanceBy(120_000);
     await settle();
-    expect(h.snapshots).toBe(snapshotsAfterReady + 1);
+    expect(h.snapshots).toBe(snapshotsAfterReady);
+    expect(errors).toHaveLength(1);
 
     // A refresh while still too large: one snapshot, one TOO_LARGE rejection, no retry.
     await expect(replica.refresh()).rejects.toMatchObject({ code: 'TOO_LARGE' });
     await clock.advanceBy(120_000);
     await settle();
-    expect(h.snapshots).toBe(snapshotsAfterReady + 2);
-
-    // A burst of further changes: the first resyncs (the last was long ago), the rest of the burst
-    // waits for one trailing resync at the end of the interval; then nothing more (no timer loop).
-    for (let i = 0; i < 10; i += 1) {
-      state.replace({ text: '"'.repeat(9 * MiB + i + 1) });
-      await settle(4);
-    }
-    await settle();
-    expect(h.snapshots).toBe(snapshotsAfterReady + 3);
-    await clock.advanceBy(1_000);
-    await settle();
-    expect(h.snapshots).toBe(snapshotsAfterReady + 4);
-    await clock.advanceBy(120_000);
-    await settle();
-    expect(h.snapshots).toBe(snapshotsAfterReady + 4);
+    expect(h.snapshots).toBe(snapshotsAfterReady + 1);
 
     // Everything else on the link is fine.
     await expect(h.connection.call('ping', {})).resolves.toBe('pong');
 
-    // The next change after the value fits recovers the subscription (by the trailing resync).
+    // A smaller value recovers the subscription.
     state.replace({ text: 'small again' });
     await settle(40);
     await clock.advanceBy(1_000);
@@ -62,6 +66,36 @@ describe('a live model whose value cannot be sent', () => {
     state.replace({ text: 'and updates flow' });
     await settle();
     expect(replica.current()).toEqual({ text: 'and updates flow' });
+    expect(h.disconnects).toEqual([]);
+    await replica.dispose();
+    h.close();
+  });
+
+  it('settles a job whose result is too large instead of leaving it pending', async () => {
+    const running = { status: 'running', startedAt: 1, progress: [], progressCount: 0 };
+    const job = new LiveStateSource<Record<string, unknown>>(running, 1);
+    const h = link(liveController(new Map([['job:1', { source: job, kind: 'liveJob' }]])));
+    const def = { progress: z.unknown(), result: z.unknown(), error: z.unknown() };
+    const replica = new ReplicaJob(
+      {
+        def,
+        handle: (id: string) => handleFor(h.connection, `job:${id}`),
+        cancel: async () => {},
+      } as never,
+      '1'
+    );
+    await replica.ready;
+    const snapshotsAfterReady = h.snapshots;
+    job.replace({
+      status: 'succeeded',
+      startedAt: 1,
+      finishedAt: 2,
+      progress: [],
+      result: 'x'.repeat(MAX_FRAME_BYTES),
+    });
+    await expect(replica.result).rejects.toMatchObject({ code: 'TOO_LARGE' });
+    await settle();
+    expect(h.snapshots).toBe(snapshotsAfterReady);
     expect(h.disconnects).toEqual([]);
     await replica.dispose();
     h.close();
@@ -89,6 +123,7 @@ describe('a live model whose value cannot be sent', () => {
   it('gives up a resync whose snapshot is too large instead of retrying on a timer', async () => {
     const clock = createManualClock();
     let refetches = 0;
+    const tooLarge: WireError[] = [];
     const follower = new LiveFollower<unknown>(
       async () => {
         refetches += 1;
@@ -99,6 +134,7 @@ describe('a live model whose value cannot be sent', () => {
         label: 'test',
         clock,
         onResyncFailed: () => ({ kind: 'retry', delayMs: 250 }),
+        onTooLarge: (error) => tooLarge.push(error),
       }
     );
     follower.seed({
@@ -110,7 +146,11 @@ describe('a live model whose value cannot be sent', () => {
     await expect(follower.refresh()).rejects.toMatchObject({ code: 'TOO_LARGE' });
     await clock.advanceBy(60_000);
     await settle();
-    expect({ refetches, stale: follower.stale }).toEqual({ refetches: 1, stale: true });
+    expect({ refetches, tooLarge: tooLarge.length, stale: follower.stale }).toEqual({
+      refetches: 1,
+      tooLarge: 1,
+      stale: true,
+    });
     follower.dispose();
   });
 

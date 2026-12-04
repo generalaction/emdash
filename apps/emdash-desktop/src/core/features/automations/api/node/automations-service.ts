@@ -30,6 +30,7 @@ import {
 import {
   getAutomationRuntimeAvailability,
   resolveAutomationRuntimeClient,
+  resolveHostRuntimeClient,
   type AutomationRuntimeDependencies,
 } from '../../node/runtime-client-resolver';
 
@@ -170,10 +171,14 @@ export class AutomationsService implements Hookable<AutomationsServiceHooks> {
     }
   }
 
-  async removeProjectDeployments(projectId: string): Promise<void> {
+  /**
+   * Removes the project's automations from `host`'s runtime. The caller passes the host
+   * because a project being deleted is already tombstoned and no longer resolves by id.
+   */
+  async removeProjectDeployments(projectId: string, host: HostRef): Promise<void> {
     const definitions = await listAutomationDefinitions(this.dependencies.db, projectId);
     if (definitions.length === 0) return;
-    const client = await resolveAutomationRuntimeClient(this.dependencies.runtime, projectId);
+    const client = await resolveHostRuntimeClient(this.dependencies.runtime, host);
     await Promise.all(
       definitions.map((automation) =>
         this.definitionMutationMutex.runExclusive(automation.id, async () => {

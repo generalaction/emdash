@@ -1,3 +1,4 @@
+import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { Logger } from '@emdash/shared/logger';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
@@ -199,7 +200,7 @@ describe('deleteProject', () => {
     expect(projectsManager.invalidate.mock.invocationCallOrder[0]!).toBeLessThan(
       registry.deleteWorktree.mock.invocationCallOrder[0]!
     );
-    expect(automations.removeProjectDeployments).toHaveBeenCalledWith('project-1');
+    expect(automations.removeProjectDeployments).toHaveBeenCalledWith('project-1', LOCAL_HOST_REF);
     expect(telemetry.capture).toHaveBeenCalledWith('project_deleted', {
       project_id: 'project-1',
     });

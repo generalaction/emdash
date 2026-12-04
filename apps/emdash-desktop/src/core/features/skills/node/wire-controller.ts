@@ -1,4 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
+import { isSkillFolderName, isValidSkillName } from '@emdash/core/primitives/skills/api';
 import { err, type Result } from '@emdash/shared';
 import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
@@ -18,18 +19,25 @@ export type CreateSkillsWireControllerOptions = Readonly<{
 export function createSkillsWireController(options: CreateSkillsWireControllerOptions): Controller {
   return createController(skillsContract, {
     installed: createInstalledModelProvider(options.runtimes),
-    install: (input, meta) =>
-      withAgentConfigResult(options.runtimes, input.host, (client) =>
+    install: async (input, meta) => {
+      const name = input.skill.installId ?? input.skill.id;
+      if (!isValidSkillName(name)) return invalidSkillName(name);
+      return await withAgentConfigResult(options.runtimes, input.host, (client) =>
         client.installSkill(withoutHost(input), callOptions(meta))
-      ),
-    remove: (input, meta) =>
-      withAgentConfigResult(options.runtimes, input.host, (client) =>
+      );
+    },
+    remove: async (input, meta) => {
+      if (!isSkillFolderName(input.name)) return invalidSkillName(input.name);
+      return await withAgentConfigResult(options.runtimes, input.host, (client) =>
         client.removeSkill(withoutHost(input), callOptions(meta))
-      ),
-    create: (input, meta) =>
-      withAgentConfigResult(options.runtimes, input.host, (client) =>
+      );
+    },
+    create: async (input, meta) => {
+      if (!isValidSkillName(input.name)) return invalidSkillName(input.name);
+      return await withAgentConfigResult(options.runtimes, input.host, (client) =>
         client.createSkill(withoutHost(input), callOptions(meta))
-      ),
+      );
+    },
   });
 }
 
@@ -66,6 +74,14 @@ async function resolveRuntimeSource(
 function withoutHost<T extends { host: HostRef }>(input: T): Omit<T, 'host'> {
   const { host: _, ...rest } = input;
   return rest;
+}
+
+/**
+ * Skill names reach the host only as one path segment: a valid new name for install and create,
+ * any existing folder name for remove.
+ */
+function invalidSkillName(name: string) {
+  return err({ type: 'invalid-state' as const, message: `Invalid skill name: "${name}"` });
 }
 
 function callOptions(meta: CallMeta): { signal?: AbortSignal } {

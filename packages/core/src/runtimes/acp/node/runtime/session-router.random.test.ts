@@ -3,7 +3,12 @@ import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
 import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source';
-import { SessionRouter, type ChildStopClaim, type SessionRouteTarget } from './session-router';
+import {
+  SessionRouter,
+  type ChildStopClaim,
+  type PendingNewSession,
+  type SessionRouteTarget,
+} from './session-router';
 
 /** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
 function rng(seed: number) {
@@ -79,15 +84,23 @@ interface ModelConversation {
  * - each run of a child receives at most one cancel, however its `running` update and its
  *   link are ordered around Stops (cancels are attributed to the run current when sent);
  * - a run whose call existed at a Stop is cancelled once its `running` update and link have
- *   both arrived.
+ *   both arrived;
+ * - (#3602) a root update reaches a conversation only on a session id that conversation was
+ *   given by its own registration, load or claimed `session/new`: an unknown id is never
+ *   adopted, not even by a loading conversation. Updates on a pending new session are held and
+ *   reach the claiming conversation in order; the other held ones are dropped.
  */
 function runSeed(seed: number): void {
   const r = rng(seed);
-  const deliveries: { conversationId: string; event: NormalizedEvent | null }[] = [];
+  const deliveries: {
+    conversationId: string;
+    event: NormalizedEvent | null;
+    rootSessionId?: string;
+  }[] = [];
   const due: ChildStopClaim[] = [];
   const target: SessionRouteTarget = {
-    onSessionUpdate: (conversationId, _c, _p, event) => {
-      deliveries.push({ conversationId, event });
+    onSessionUpdate: (conversationId, _c, params, event) => {
+      deliveries.push({ conversationId, event, rootSessionId: params.sessionId });
     },
     onPermissionRequest: async (conversationId) => {
       deliveries.push({ conversationId, event: null });
@@ -117,10 +130,20 @@ function runSeed(seed: number): void {
     retired: [],
   }));
   for (const conv of conversations) router.register(OWNERS[0], conv.root, conv.id);
+  /** Every root session id each conversation was given; a root delivery must name one. */
+  const ownIds = new Map<string, Set<string>>();
+  const own = (conversationId: string, sessionId: string) => {
+    if (!ownIds.has(conversationId)) ownIds.set(conversationId, new Set());
+    ownIds.get(conversationId)!.add(sessionId);
+  };
+  for (const conv of conversations) own(conv.id, conv.root);
+  /** Unanswered `session/new`s (up to two at once) and the unknown ids sent while any is. */
+  const pendings: { handle: PendingNewSession; id: string }[] = [];
+  let held: string[] = [];
   const children: ModelChild[] = [];
   let ids = 0;
   let runIds = 0;
-  let loading: { end: () => void; conversation: string } | null = null;
+  let loading: { end: () => void; conversation: string; name: string } | null = null;
 
   const fail = (message: string): never => {
     throw new Error(`seed ${seed}: ${message}`);
@@ -208,7 +231,7 @@ function runSeed(seed: number): void {
     const dueBefore = due.length;
     const conv = r.pick(conversations);
     const bound = children.filter((c) => c.bound && convOf(c).registered);
-    const action = r.int(12);
+    const action = r.int(15);
     let want: { conversation: string | null } | null = null;
 
     if (action === 0 && conv.registered) {
@@ -321,7 +344,9 @@ function runSeed(seed: number): void {
       loading = refusedIfChild(() => ({
         end: router.beginLoad(OWNERS[0], name, 'conv-loading'),
         conversation: 'conv-loading',
+        name,
       }));
+      if (loading) own('conv-loading', name);
     } else if (action === 9 && loading) {
       loading.end();
       router.unregister(OWNERS[0], 'conv-loading');
@@ -344,7 +369,63 @@ function runSeed(seed: number): void {
       conv.nextCall = 0;
       conv.stops = [];
       router.register(OWNERS[conv.ownerIndex], conv.root, conv.id);
+      own(conv.id, conv.root);
       conv.registered = true;
+    } else if (action === 12 && loading && r.chance(0.5)) {
+      // A load replays on the requested id: it reaches the loading conversation.
+      router.onSessionUpdate(conns[0]!, notification(loading.name, 'replay'), { kind: 'ignored' });
+      want = { conversation: loading.conversation };
+    } else if (action === 12 || action === 13) {
+      // An update on a session nobody owns (a new session before its answer, a stray id, late
+      // traffic of an aborted request): never delivered now; held while a new is pending.
+      const id = pendings.length > 0 && r.chance(0.6) ? r.pick(pendings).id : `unknown-${ids++}`;
+      router.onSessionUpdate(conns[0]!, notification(id, 'early'), { kind: 'ignored' });
+      if (pendings.length > 0) held.push(id);
+      want = { conversation: null };
+    } else if (action === 14 && (pendings.length === 0 || (pendings.length < 2 && r.chance(0.4)))) {
+      pendings.push({ handle: router.beginNew(OWNERS[0]), id: `new-${ids++}` });
+    } else if (action === 14) {
+      // One answer is processed, in any order: its id is claimed for a new conversation
+      // (sometimes the agent names a child's id, which is refused), or the request failed.
+      const [pending] = pendings.splice(r.int(pendings.length), 1);
+      const outcome = r.int(3);
+      if (outcome === 0) {
+        pending!.handle.end();
+        want = { conversation: null };
+      } else {
+        const named =
+          outcome === 2 && children.some((c) => c.bound)
+            ? r.pick(children.filter((c) => c.bound)).id
+            : pending!.id;
+        const convId = `conv-${pending!.id}`;
+        const claimed = pending!.handle.claim(named, convId);
+        const isChild = named !== pending!.id;
+        if (claimed === isChild) fail(`step ${step}: claim of ${named} returned ${claimed}`);
+        const added = deliveries.slice(deliveredBefore);
+        const expected = claimed ? held.filter((id) => id === named) : [];
+        held = held.filter((id) => id !== named);
+        if (
+          added.some((d) => d.conversationId !== convId) ||
+          JSON.stringify(added.map((d) => d.rootSessionId)) !== JSON.stringify(expected)
+        ) {
+          fail(`step ${step}: claim of ${named} delivered ${JSON.stringify(added)}`);
+        }
+        if (claimed) {
+          own(convId, named);
+          conversations.push({
+            id: convId,
+            ownerIndex: 0,
+            root: named,
+            registered: true,
+            callNumbers: new Map(),
+            nextCall: 0,
+            stops: [],
+            retired: [],
+          });
+        }
+      }
+      // With no new session pending, whatever was held is dropped.
+      if (pendings.length === 0) held = [];
     }
 
     // Deliveries reach registered conversations, and the expected one.
@@ -361,6 +442,15 @@ function runSeed(seed: number): void {
       if (JSON.stringify(got) !== JSON.stringify(expected)) {
         fail(
           `step ${step} action ${action}: delivered to ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`
+        );
+      }
+    }
+    // A root update reaches a conversation only on one of its own session ids.
+    for (const delivery of added) {
+      if (delivery.rootSessionId === undefined) continue;
+      if (!ownIds.get(delivery.conversationId)?.has(delivery.rootSessionId)) {
+        fail(
+          `step ${step}: ${delivery.conversationId} got an update on ${delivery.rootSessionId}, not one of its sessions`
         );
       }
     }

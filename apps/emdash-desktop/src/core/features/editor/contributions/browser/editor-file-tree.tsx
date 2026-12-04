@@ -51,7 +51,7 @@ import type { FilesStore } from '@core/features/editor/browser/task-editor/store
 import { FileIcon } from '@core/features/editor/contributions/browser/file-icon';
 import { fileTreeScope } from '@core/features/editor/contributions/scopes';
 import { getFilesClient } from '@core/features/files/api/browser/client';
-import { isTooLargeToTransfer } from '@core/features/files/api/browser/too-large';
+import { copyFailureDescription } from '@core/features/files/api/browser/too-large';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { gitCheckoutStoreToken } from '@core/features/source-control/contributions/browser/workspace-store-tokens';
 import { openFile as openWorkbenchFile } from '@core/features/workbench/api/browser/open-file';
@@ -538,13 +538,7 @@ export const EditorFileTree = observer(function EditorFileTree() {
       await copyTextToClipboard(result.data.content);
       toast('File copied');
     } catch (error) {
-      toast.error('Copy failed', {
-        description: isTooLargeToTransfer(error)
-          ? 'File is too large to copy.'
-          : error instanceof Error
-            ? error.message
-            : 'The file could not be copied.',
-      });
+      toast.error('Copy failed', { description: copyFailureDescription(error) });
     }
   };
 

@@ -105,6 +105,9 @@ export const provider = registerPluginBehavior(plugin, {
       buildStandardCommand(ctx, {
         autoApproveFlag: '--dangerously-skip-permissions',
         initialPromptFlag: '-i',
+        // Checked against agy: a joined value does not cover every prompt there; one leading space
+        // does. The agent receives the prompt after that space.
+        promptForm: 'leading-space',
         // --conversation resumes an existing native agy session by id; passing an
         // unknown id makes agy warn and mint a fresh session, so only pass the
         // hook-captured native id on resume and fall back to -c (most recent).

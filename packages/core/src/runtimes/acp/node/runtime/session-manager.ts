@@ -170,6 +170,7 @@ export class SessionManager {
         this.router.register(processOwner, acpSessionId, conversationId),
       beginLoad: (processOwner, acpSessionId, conversationId) =>
         this.router.beginLoad(processOwner, acpSessionId, conversationId),
+      beginNew: (processOwner) => this.router.beginNew(processOwner),
       childTranscriptRoute: (processOwner, conversationId, sessionId) =>
         this.router.childTranscriptRoute(processOwner, conversationId, sessionId),
     });
@@ -691,20 +692,15 @@ export class SessionManager {
     const record = this.recordForCallbacks(conversationId);
     if (!record) return;
     this.lifecycle.recordOutput(conversationId);
+    // A conversation's session id is only what its own new or load gave it: an update on
+    // another id never re-points it (#3602).
     if (record.cell.acpSessionId !== params.sessionId) {
-      record.cell.setAcpSessionId(params.sessionId);
-      this.router.register(
-        routeOwnerId(connection.key, connection.generation),
-        params.sessionId,
-        conversationId
-      );
-      if (record.conversation.state === 'active') {
-        record.conversation.updateProviderSessionId(params.sessionId);
-        this.lifecycle.providerSessionId(conversationId, {
-          conversationId,
-          providerSessionId: params.sessionId,
-        });
-      }
+      this.deps.logger.warn('SessionManager: dropped update for another session', {
+        conversationId,
+        sessionId: params.sessionId,
+        processOwner: routeOwnerId(connection.key, connection.generation),
+      });
+      return;
     }
     record.cell.recordRaw({
       kind: 'session_update',

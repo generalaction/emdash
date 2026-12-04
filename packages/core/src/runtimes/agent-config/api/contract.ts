@@ -26,6 +26,7 @@ import {
   resizeLoginCommandSchema,
   sendLoginInputCommandSchema,
   skillInstallPayloadSchema,
+  skillFolderNameSchema,
   startLoginCommandSchema,
 } from './schemas';
 
@@ -127,7 +128,7 @@ export const agentConfigContract = defineContract({
     error: agentConfigSkillsErrorSchema,
   }),
   removeSkill: fallible({
-    input: z.object({ name: z.string() }),
+    input: z.object({ name: skillFolderNameSchema }),
     data: z.object({ skills: installedSkillsSchema }),
     error: agentConfigSkillsErrorSchema,
   }),

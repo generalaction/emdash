@@ -1,5 +1,11 @@
 import type { PortableRelativePath } from '#primitives/path/api';
-import { toRangeString, toRefString, type DiffTarget, type GitChange } from '#runtimes/git/api';
+import {
+  toRangeString,
+  toRefString,
+  type DiffTarget,
+  type GitChange,
+  type MergeBaseRange,
+} from '#runtimes/git/api';
 import { assertSafeRevision, checkoutFailures } from '#runtimes/git/node/checkout/errors';
 import { type BoundExec } from '#services/exec/api';
 import { parseNameStatus, parseNumstat } from './diff-parser';
@@ -54,4 +60,14 @@ export async function getChangedFiles(
   }
 
   return changes;
+}
+
+/** The commit a merge-base range's diff starts from: `git merge-base <base> <head>`. */
+export async function getMergeBase(exec: BoundExec, range: MergeBaseRange): Promise<string> {
+  const base = toRefString(range.base);
+  const head = toRefString(range.head);
+  assertSafeRevision(base);
+  assertSafeRevision(head);
+  const { stdout } = await exec.exec(['merge-base', base, head]);
+  return stdout.trim();
 }

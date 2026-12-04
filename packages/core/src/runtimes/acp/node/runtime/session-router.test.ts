@@ -6,6 +6,39 @@ import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source'
 import { SessionRouter, type SessionRouteTarget } from './session-router';
 
 describe('SessionRouter', () => {
+  it('forgets a pending session/new when its process generation is invalidated', () => {
+    // The process can exit (or be invalidated) before its in-flight session/new rejects: the
+    // dead generation must not keep holding updates, and the next generation works normally.
+    const target = targetSpy();
+    const warn = vi.fn();
+    const router = new SessionRouter(target, { ...noopLogger, warn });
+    const dead = 'claude:/repo:1';
+    const pendingOnDead = router.beginNew(dead);
+    router.invalidate(dead);
+    const pendingNew = (router as unknown as { pendingNew: Map<string, unknown> }).pendingNew;
+    expect(pendingNew.has(dead)).toBe(false);
+
+    // A new chat on the replacement generation gets its own early update.
+    const live = 'claude:/repo:2';
+    const pending = router.beginNew(live);
+    router.onSessionUpdate(context(2), notification('new-2', 'early'), event('early'));
+    expect(pending.claim('new-2', 'conversation-n')).toBe(true);
+    expect(
+      target.onSessionUpdate.mock.calls.map(([id, , params]) => [id, params.sessionId])
+    ).toEqual([['conversation-n', 'new-2']]);
+
+    // Late traffic of the dead generation is dropped (logged), not held.
+    warn.mockClear();
+    router.onSessionUpdate(context(1), notification('late-1', 'late'), event('late'));
+    expect(warn).toHaveBeenCalledWith(
+      'SessionManager: sessionUpdate for unknown sessionId',
+      expect.objectContaining({ processOwner: dead, sessionId: 'late-1' })
+    );
+    pendingOnDead.end();
+    expect(pendingNew.size).toBe(0);
+    expect(target.onSessionUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it('drops unknown updates instead of retaining them for a later registration', () => {
     const target = targetSpy();
     const router = new SessionRouter(target, noopLogger);
@@ -18,24 +51,25 @@ describe('SessionRouter', () => {
     expect(target.onSessionUpdate).not.toHaveBeenCalled();
   });
 
-  it('routes the requested and rebound session ids during one scoped load', () => {
+  it('routes only the requested session id during a load and never adopts another', () => {
     const target = targetSpy();
     const router = new SessionRouter(target, noopLogger);
     const connection = context(1);
     const endLoad = router.beginLoad('claude:/repo:1', 'requested', 'conversation-a');
 
     router.onSessionUpdate(connection, notification('requested', 'first'), event('first'));
-    router.onSessionUpdate(connection, notification('rebound', 'first'), event('first'));
+    // An unknown id may be another conversation's new session (#3602): dropped, not adopted.
+    router.onSessionUpdate(connection, notification('other', 'first'), event('first'));
+    router.register('claude:/repo:1', 'other', 'conversation-b');
+    router.onSessionUpdate(connection, notification('other', 'second'), event('second'));
 
-    expect(target.onSessionUpdate).toHaveBeenCalledTimes(2);
-    expect(target.onSessionUpdate.mock.calls.map(([, , params]) => params.sessionId)).toEqual([
-      'requested',
-      'rebound',
+    expect(
+      target.onSessionUpdate.mock.calls.map(([id, , params]) => [id, params.sessionId])
+    ).toEqual([
+      ['conversation-a', 'requested'],
+      ['conversation-b', 'other'],
     ]);
-
     endLoad();
-    router.onSessionUpdate(connection, notification('unknown', 'after'), event('after'));
-    expect(target.onSessionUpdate).toHaveBeenCalledTimes(2);
   });
 
   it('rejects overlapping provisional loads for one process owner', () => {
@@ -524,6 +558,28 @@ describe('SessionRouter', () => {
         expect(router.activeChildSessionIds(owner, 'conversation-b')).toEqual([]);
         expect(router.register(owner, 'agent-x', 'conversation-c')).toBe(false);
         expect(target.onSessionUpdate).not.toHaveBeenCalled();
+      });
+
+      it('does not let a retired child crowd out a new session’s early updates', () => {
+        // A closed conversation's subagent may keep streaming. While a new session is pending,
+        // its traffic must not fill the bounded hold and push the new session's updates out.
+        const { target, router, connection } = launchedDurable();
+        router.unregister(owner, 'conversation-a');
+        const pending = router.beginNew(owner);
+        for (let i = 0; i < 300; i++) {
+          router.onSessionUpdate(
+            connection,
+            notification('agent-x', 'tool_call'),
+            tool(`t${i}`, null)
+          );
+        }
+        router.onSessionUpdate(connection, notification('new-1', 'commands'), event('early'));
+        target.onSessionUpdate.mockClear();
+
+        expect(pending.claim('new-1', 'conversation-n')).toBe(true);
+        expect(
+          target.onSessionUpdate.mock.calls.map(([id, , params]) => [id, params.sessionId])
+        ).toEqual([['conversation-n', 'new-1']]);
       });
 
       it('forgets the oldest retired id beyond the bound', () => {

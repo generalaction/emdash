@@ -4,8 +4,8 @@ import { EventEmitter } from 'node:events';
 import type { LiveSource } from './channel';
 import { connect } from './connect';
 import type { Controller, LiveTopicKind } from './controller';
-import { WireError } from './protocol';
-import { serve } from './serve';
+import { WireError, type WireMessage } from './protocol';
+import { serve, type ServeOptions } from './serve';
 import { replaceableTransport } from './transports/replaceable';
 import { streamTransport } from './transports/stream';
 
@@ -69,11 +69,22 @@ export function refusingBlobChunks(transport: ReturnType<typeof streamTransport>
 /** serve() and connect(replaceable(stream)) over a pipe pair, as desktop and workspace server. */
 export function link(
   controller: Controller,
-  refuseBlobChunks: 'client' | 'server' | undefined = undefined
+  refuseBlobChunks: 'client' | 'server' | undefined = undefined,
+  serveOptions: Omit<ServeOptions, 'instrumentation'> = {},
+  /** Called whenever the server encodes a frame (lets a test make encoding take time). */
+  onServerEncode?: (message: WireMessage) => void
 ) {
   const toClient = pipe();
   const toServer = pipe();
   const serverStream = streamTransport(toServer.input as never, toClient.output);
+  const outbound = serverStream.outbound;
+  if (onServerEncode && outbound) {
+    const encode = outbound.encode;
+    outbound.encode = (message) => {
+      onServerEncode(message);
+      return encode(message);
+    };
+  }
   const clientStream = streamTransport(toClient.input as never, toServer.output);
   const serverTransport =
     refuseBlobChunks === 'server' ? refusingBlobChunks(serverStream) : serverStream;
@@ -84,6 +95,7 @@ export function link(
   clientTransport.onDisconnect(() => disconnects.push('client'));
   let snapshots = 0;
   const stop = serve(serverTransport, controller, {
+    ...serveOptions,
     instrumentation: { snapshot: () => (snapshots += 1) },
   });
   const transport = replaceableTransport();

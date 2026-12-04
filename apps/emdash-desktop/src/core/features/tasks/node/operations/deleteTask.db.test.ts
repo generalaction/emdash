@@ -9,7 +9,7 @@ import {
 import { tasks } from '@core/services/app-db/node/schema';
 import { reconcileSweepTriggers } from '@core/services/reconcile-sweep/node/reconcile-sweep-triggers';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
-import { deleteTask, type TaskDeletionDependencies } from './deleteTask';
+import { deleteTask, WORKTREE_NOT_REMOVED, type TaskDeletionDependencies } from './deleteTask';
 
 /**
  * Task deletion as a plain function (operation-log retirement spec §3, §7): the
@@ -185,13 +185,35 @@ describe('deleteTask', () => {
     const result = await deleteTask(dependencies, { taskId: 'task-1' });
     unsubscribe();
 
-    expect(result.success).toBe(true);
+    // The task is deleted; the worktree that stayed behind is reported, not hidden.
+    expect(result).toMatchObject({ success: false, error: { type: WORKTREE_NOT_REMOVED } });
     // Desktop stages never block on the host: the task row is already gone.
     expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
     // The workspace row stays unchanged and can be removed explicitly after access returns.
     const row = createWorkspaceRegistry(fixture.db).getLive('workspace-1');
     expect(row?.deletionTombstone).toBeNull();
     expect(poked).not.toHaveBeenCalled();
+  });
+
+  it('reports a worktree the host could not remove after deleting the task', async () => {
+    await seedTask();
+    const { registry, runtimes } = makeRuntimes();
+    registry.deleteWorktree.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'remove-failed', message: 'Directory not empty' },
+    } as never);
+    const { dependencies, telemetry } = makeDependencies(runtimes);
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1', deleteBranch: true });
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.type).toBe(WORKTREE_NOT_REMOVED);
+    expect(result.error.message).toContain('Directory not empty');
+    expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
+    expect(telemetry.capture).toHaveBeenCalledWith('task_deleted', expect.anything());
+    // The workspace row stays live, so the removal can be retried from the workspaces view.
+    expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
   });
 
   it('cascades accepted conversation deletion as conversation-registry tombstones', async () => {

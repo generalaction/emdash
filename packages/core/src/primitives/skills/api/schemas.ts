@@ -1,4 +1,15 @@
 import { z } from 'zod';
+import { isSkillFolderName, isValidSkillName } from './validation';
+
+/** A skill name as stored on disk: one plain path segment, see `isValidSkillName`. */
+export const skillNameSchema = z.string().refine(isValidSkillName, {
+  message: 'Invalid skill name',
+});
+
+/** The folder of an existing skill: one path segment naming a direct child, see `isSkillFolderName`. */
+export const skillFolderNameSchema = z.string().refine(isSkillFolderName, {
+  message: 'Invalid skill folder name',
+});
 
 export const skillFrontmatterSchema = z.object({
   name: z.string(),
@@ -35,19 +46,23 @@ export const catalogIndexSchema = z.object({
   skills: z.array(catalogSkillSchema),
 });
 
-export const skillInstallPayloadSchema = z.object({
-  id: z.string(),
-  installId: z.string().optional(),
-  skillMdContent: z.string(),
-  source: z.enum(['openai', 'anthropic', 'skillssh', 'local']).optional(),
-  sourceRef: z.string().optional(),
-  catalogSkillId: z.string().optional(),
-  skillShPath: z.string().optional(),
-  iconUrl: z.string().optional(),
-});
+export const skillInstallPayloadSchema = z
+  .object({
+    id: z.string(),
+    installId: skillNameSchema.optional(),
+    skillMdContent: z.string(),
+    source: z.enum(['openai', 'anthropic', 'skillssh', 'local']).optional(),
+    sourceRef: z.string().optional(),
+    catalogSkillId: z.string().optional(),
+    skillShPath: z.string().optional(),
+    iconUrl: z.string().optional(),
+  })
+  .refine((payload) => isValidSkillName(payload.installId ?? payload.id), {
+    message: 'Invalid skill name',
+  });
 
 export const createSkillInputSchema = z.object({
-  name: z.string(),
+  name: skillNameSchema,
   description: z.string(),
   content: z.string().optional(),
 });
