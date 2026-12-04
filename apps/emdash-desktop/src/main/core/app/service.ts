@@ -1,7 +1,7 @@
 import { exec, execFile, spawn } from 'node:child_process';
-import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { extname, resolve, sep, win32 } from 'node:path';
+import { lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { extname, join, resolve, sep, win32 } from 'node:path';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { parsePortableRelativePath, type HostFileRef } from '@emdash/core/primitives/path/api';
 import type { FsError } from '@emdash/core/runtimes/files/api';
@@ -734,20 +734,45 @@ function windowsPathKey(value: string): string {
 type WindowsLookup = { env: NodeJS.ProcessEnv; systemRoot: string; folder: string };
 
 function runSystemTool(file: string, args: string[], lookup: WindowsLookup) {
-  return new Promise<string | undefined>((resolveRun) => {
+  return new Promise<boolean>((resolveRun) => {
     execFile(
       win32.join(lookup.systemRoot, 'System32', file),
       args,
       { cwd: lookup.systemRoot, env: lookup.env, timeout: 10_000, windowsHide: true },
-      (error, stdout) => resolveRun(error ? undefined : String(stdout))
+      (error) => resolveRun(!error)
     );
   });
 }
 
 /**
- * The full path of the program a command starts, as Windows finds it: on PATH (`where`), and
- * for `start` also under App Paths. Only an existing file with a runnable extension outside
- * the project folder is accepted.
+ * The default value of an App Paths key. `reg export` writes UTF-16 text, so a path with any
+ * letters reads back exactly, unlike console output, which uses the console's code page.
+ */
+async function readAppPath(key: string, lookup: WindowsLookup): Promise<string | undefined> {
+  const dir = await mkdtemp(join(tmpdir(), 'emdash-app-path-'));
+  try {
+    const file = join(dir, 'key.reg');
+    if (!(await runSystemTool('reg.exe', ['export', key, file, '/y'], lookup))) return undefined;
+    const text = (await readFile(file)).toString('utf16le');
+    const plain = /^@="((?:[^"\\]|\\.)*)"/m.exec(text);
+    if (plain) return plain[1]!.replace(/\\(.)/g, '$1');
+    // REG_EXPAND_SZ is written as UTF-16LE bytes, possibly over several lines.
+    const bytes = /^@=hex\(2\):([0-9a-f,\\\s]*)/im.exec(text)?.[1]?.match(/[0-9a-f]{2}/gi);
+    if (!bytes) return undefined;
+    return Buffer.from(bytes.map((byte) => parseInt(byte, 16)))
+      .toString('utf16le')
+      .replace(/\0+$/, '')
+      .replace(/%([^%]+)%/g, (all, name: string) => envValue(lookup.env, name, 'win32') ?? all);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The full path of the program a command starts: the first `<PATH entry>\<program><PATHEXT
+ * extension>` that exists, and for `start` also the App Paths entry. Only an existing file with a
+ * runnable extension outside the project folder is accepted. An App Execution Alias (such as
+ * `wt.exe`) is a link that `stat` may not follow, so a link that `lstat` sees is accepted too.
  */
 async function findWindowsProgram(command: string, lookup: WindowsLookup) {
   const { start, program } = parseWindowsCommand(command);
@@ -760,30 +785,33 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
   const accept = async (candidate: string) => {
     const key = windowsPathKey(candidate);
     if (!win32.isAbsolute(candidate) || !runnable.includes(win32.extname(key))) return false;
-    const keys = [candidate, await realpath(candidate).catch(() => candidate)].map(windowsPathKey);
-    if (keys.some((k) => folderKeys.some((f) => k === f || k.startsWith(`${f}\\`)))) return false;
-    return stat(candidate).then(
+    const exists = await stat(candidate).then(
       (info) => info.isFile(),
-      () => false
+      () =>
+        lstat(candidate).then(
+          (info) => info.isSymbolicLink(),
+          () => false
+        )
     );
+    if (!exists) return false;
+    const keys = [candidate, await realpath(candidate).catch(() => candidate)].map(windowsPathKey);
+    return !keys.some((k) => folderKeys.some((f) => k === f || k.startsWith(`${f}\\`)));
   };
-  const found = (await runSystemTool('where.exe', [program], lookup)) ?? '';
-  for (const line of found.split(/\r?\n/)) {
-    if (line.trim() && (await accept(line.trim()))) return line.trim();
+  const dirs = (envValue(lookup.env, 'PATH', 'win32') ?? '')
+    .split(';')
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
+  for (const dir of dirs) {
+    for (const extension of runnable) {
+      const candidate = win32.resolve(lookup.systemRoot, dir, `${program}${extension}`);
+      if (await accept(candidate)) return candidate;
+    }
   }
   if (!start) return undefined;
   for (const root of ['HKCU', 'HKLM']) {
     const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
-    const output = await runSystemTool('reg.exe', ['query', key, '/ve'], lookup);
-    const value = /REG_(EXPAND_)?SZ[ \t]+(.+)/.exec(output ?? '');
-    if (!value) continue;
-    let registered = value[2]!.trim().replace(/^"(.*)"$/, '$1');
-    if (value[1]) {
-      registered = registered.replace(/%([^%]+)%/g, (all, name: string) => {
-        return envValue(lookup.env, name, 'win32') ?? all;
-      });
-    }
-    if (await accept(registered)) return registered;
+    const registered = (await readAppPath(key, lookup))?.trim().replace(/^"(.*)"$/, '$1');
+    if (registered && (await accept(registered))) return registered;
   }
   return undefined;
 }

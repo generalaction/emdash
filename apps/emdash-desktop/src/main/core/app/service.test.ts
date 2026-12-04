@@ -1,6 +1,7 @@
 import type * as ChildProcess from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -21,8 +22,10 @@ const mocks = vi.hoisted(() => ({
   spawn: vi.fn(),
   stat: vi.fn(),
   realpath: vi.fn(),
+  lstat: vi.fn(),
   actualStat: undefined as unknown as typeof FsPromises.stat,
   actualRealpath: undefined as unknown as typeof FsPromises.realpath,
+  actualLstat: undefined as unknown as typeof FsPromises.lstat,
   launchEnv: {} as NodeJS.ProcessEnv,
   getVersion: vi.fn(() => '1.1.27'),
   openExternal: vi.fn(),
@@ -49,12 +52,15 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
   mocks.actualStat = actual.stat;
   mocks.actualRealpath = actual.realpath;
+  mocks.actualLstat = actual.lstat;
+  mocks.lstat.mockImplementation(actual.lstat);
   mocks.stat.mockImplementation(actual.stat);
   mocks.realpath.mockImplementation(actual.realpath);
   return {
     ...actual,
     stat: (...args: Parameters<typeof actual.stat>) => mocks.stat(...args),
     realpath: (...args: Parameters<typeof actual.realpath>) => mocks.realpath(...args),
+    lstat: (...args: Parameters<typeof actual.lstat>) => mocks.lstat(...args),
   };
 });
 
@@ -128,33 +134,61 @@ function setPlatform(platform: NodeJS.Platform): void {
 
 type AppPaths = Partial<Record<'HKCU' | 'HKLM', Record<string, string>>>;
 
+/** What `reg export` writes for an App Paths key: UTF-16LE text, REG_EXPAND_SZ as hex bytes. */
+function regExport(key: string, value: string): Buffer {
+  const data = value.includes('%')
+    ? `hex(2):${[...Buffer.from(`${value}\0`, 'utf16le')]
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join(',')
+        .replace(/((?:[0-9a-f]{2},){24})/g, '$1\\\r\n  ')}`
+    : `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const root = key.startsWith('HKCU') ? 'HKEY_CURRENT_USER' : 'HKEY_LOCAL_MACHINE';
+  const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${root}${key.slice(4)}]\r\n@=${data}\r\n\r\n`;
+  return Buffer.from(text, 'utf16le');
+}
+
 /**
- * A Windows machine for the open-in launch: every path that is not a known file is a folder,
- * except `missing` ones; `where` prints `C:\\Tools\\<program>.exe` for the programs on PATH
- * (all of them for '*'), after any `listedFirst` lines; App Paths entries are REG_SZ values.
+ * A Windows machine for the open-in launch. PATH is `pathDirs` then `C:\\Tools`, which holds
+ * `<program>.exe` for the programs in `onPath` (all of them for '*'). Every other path is a
+ * folder unless it is in `files`, `aliases` (links only `lstat` sees) or `missing`. App Paths
+ * values are exported the way `reg export` writes them.
  */
 function windowsMachine(options: {
   onPath: readonly string[] | '*';
+  pathDirs?: readonly string[];
   appPaths?: AppPaths;
   files?: readonly string[];
+  aliases?: readonly string[];
   missing?: readonly string[];
-  listedFirst?: (program: string) => string[];
   /** Paths whose real path differs, such as a junction, a symbolic link or a short name. */
   links?: Record<string, string>;
 }) {
+  mocks.launchEnv = {
+    ...mocks.launchEnv,
+    PATH: [...(options.pathDirs ?? []), 'C:\\Tools'].join(';'),
+  };
+  const files = new Set(options.files ?? []);
+  const aliases = new Set(options.aliases ?? []);
+  const missing = new Set(options.missing ?? []);
+  const isFile = (file: string) => {
+    const tool = /^C:\\Tools\\([^\\]+)\.exe$/.exec(file)?.[1];
+    return files.has(file) || (!!tool && (options.onPath === '*' || options.onPath.includes(tool)));
+  };
+  mocks.stat.mockImplementation(async (file: string) => {
+    if (missing.has(file)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    if (aliases.has(file)) throw Object.assign(new Error('UNKNOWN'), { code: 'UNKNOWN' });
+    return { isFile: () => isFile(file), isDirectory: () => !isFile(file) };
+  });
+  mocks.lstat.mockImplementation(async (file: string) => {
+    if (!aliases.has(file)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return { isFile: () => false, isSymbolicLink: () => true };
+  });
   mocks.realpath.mockImplementation(async (file: string) => {
     const real = options.links?.[file];
     if (real !== undefined) return real;
     // Paths of this machine that the POSIX tests create stay real.
     if (!/^(?:[A-Za-z]:|\\\\)/.test(file)) return mocks.actualRealpath(file);
     throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-  });
-  const files = new Set(options.files ?? []);
-  const missing = new Set(options.missing ?? []);
-  mocks.stat.mockImplementation(async (file: string) => {
-    if (missing.has(file)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-    const isFile = files.has(file);
-    return { isFile: () => isFile, isDirectory: () => !isFile };
   });
   mocks.execFile.mockImplementation(
     (
@@ -164,21 +198,12 @@ function windowsMachine(options: {
       callback: (error: Error | null, stdout: string) => void
     ) => {
       const notFound = () => callback(Object.assign(new Error('not found'), { code: 1 }), '');
-      if (file.endsWith('\\where.exe')) {
-        const program = args.at(-1)!;
-        const lines = options.listedFirst?.(program) ?? [];
-        if (options.onPath === '*' || options.onPath.includes(program)) {
-          files.add(`C:\\Tools\\${program}.exe`);
-          lines.push(`C:\\Tools\\${program}.exe`);
-        }
-        return lines.length ? callback(null, `${lines.join('\r\n')}\r\n`) : notFound();
-      }
-      if (file.endsWith('\\reg.exe')) {
+      if (file.endsWith('\\reg.exe') && args[0] === 'export') {
         const [root, , program] = /^(HKCU|HKLM)\\(.*)\\(.+)\.exe$/.exec(args[1]!)!.slice(1);
         const value = options.appPaths?.[root as 'HKCU' | 'HKLM']?.[program!];
         if (value === undefined) return notFound();
-        const type = value.includes('%') ? 'REG_EXPAND_SZ' : 'REG_SZ';
-        return callback(null, `\r\n${args[1]}\r\n    (Default)    ${type}    ${value}\r\n\r\n`);
+        writeFileSync(args[2]!, regExport(args[1]!, value));
+        return callback(null, '');
       }
       notFound();
     }
@@ -220,7 +245,7 @@ describe('AppService.openIn', () => {
     // A plain execFile that succeeds, for the tests that do not launch on Windows.
     const windowsTools = mocks.execFile.getMockImplementation()!;
     mocks.execFile.mockImplementation((file: string, ...rest: unknown[]) => {
-      if (/\\(where|reg)\.exe$/.test(file)) return windowsTools(file, ...rest);
+      if (/\\reg\.exe$/.test(file)) return windowsTools(file, ...rest);
       const callback = rest.at(-1) as ((error: Error | null, stdout: string) => void) | undefined;
       callback?.(null, '');
     });
@@ -230,6 +255,7 @@ describe('AppService.openIn', () => {
     vi.useRealTimers();
     mocks.stat.mockImplementation(mocks.actualStat);
     mocks.realpath.mockImplementation(mocks.actualRealpath);
+    mocks.lstat.mockImplementation(mocks.actualLstat);
     vi.unstubAllEnvs();
     if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
   });
@@ -624,24 +650,24 @@ describe('AppService.openIn', () => {
       expect(mocks.spawn).not.toHaveBeenCalled();
     });
 
-    it('looks programs up with the Windows tools by full path, from the Windows directory', async () => {
+    it('reads App Paths with reg.exe by full path, from the Windows directory', async () => {
       mocks.launchEnv = { SYSTEMROOT: 'D:\\Win' };
       windowsMachine({
         onPath: [],
-        appPaths: { HKLM: { termy: 'C:\\Tools\\termy.exe' } },
-        files: ['C:\\Tools\\termy.exe'],
+        appPaths: { HKLM: { termy: 'C:\\Termy\\termy.exe' } },
+        files: ['C:\\Termy\\termy.exe'],
       });
-      await appService.openIn({ app: 'termy', path: folder }).catch(() => {});
+      await appService.openIn({ app: 'termy', path: folder });
+      const appPaths = 'Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\termy.exe';
       const calls = mocks.execFile.mock.calls.map(([file, args, options]) => [file, args, options]);
-      expect(calls).toEqual([
-        ['D:\\Win\\System32\\where.exe', ['termy'], expect.anything()],
-        ['D:\\Win\\System32\\reg.exe', expect.arrayContaining(['query']), expect.anything()],
-        ['D:\\Win\\System32\\reg.exe', expect.arrayContaining(['query']), expect.anything()],
-      ]);
-      for (const [, , options] of calls) {
-        expect(options).toMatchObject({ cwd: 'D:\\Win', timeout: 10_000, windowsHide: true });
-      }
-      expect(launched()[0]).toMatchObject({ cwd: 'D:\\Win', program: 'C:\\Tools\\termy.exe' });
+      expect(calls).toEqual(
+        ['HKCU', 'HKLM'].map((root) => [
+          'D:\\Win\\System32\\reg.exe',
+          ['export', `${root}\\${appPaths}`, expect.any(String), '/y'],
+          expect.objectContaining({ cwd: 'D:\\Win', timeout: 10_000, windowsHide: true }),
+        ])
+      );
+      expect(launched()[0]).toMatchObject({ cwd: 'D:\\Win', program: 'C:\\Termy\\termy.exe' });
     });
 
     it.each(['HKCU', 'HKLM'] as const)(
@@ -683,35 +709,72 @@ describe('AppService.openIn', () => {
       );
     });
 
-    it('skips a match that cmd cannot run, and one inside the project folder', async () => {
+    it('skips a PATH entry inside the project folder, in any letter case', async () => {
       windowsMachine({
-        onPath: ['cmd'],
-        listedFirst: (name) => [`C:\\Tools\\${name}`, `${folder.toUpperCase()}\\${name}.exe`],
-        files: ['C:\\Tools\\wt', `${folder.toUpperCase()}\\wt.exe`],
+        onPath: ['code'],
+        pathDirs: [folder.toUpperCase()],
+        files: [`${folder.toUpperCase()}\\code.cmd`],
       });
-      await appService.openIn({ app: 'terminal', path: folder });
-      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\cmd.exe' })]);
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
     });
 
     it('accepts only extensions PATHEXT lists, also when it ends with a separator', async () => {
       mocks.launchEnv = { PATHEXT: '.EXE;.CMD;' };
-      windowsMachine({
-        onPath: ['cmd'],
-        listedFirst: (name) => (name === 'wt' ? ['C:\\Tools\\wt'] : []),
-        files: ['C:\\Tools\\wt'],
-      });
+      windowsMachine({ onPath: ['cmd'], files: ['C:\\Tools\\wt'] });
       await appService.openIn({ app: 'terminal', path: folder });
       expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\cmd.exe' })]);
     });
 
-    it('accepts only a full path from the lookup', async () => {
+    it('resolves a relative PATH entry against the Windows directory', async () => {
       windowsMachine({
-        onPath: ['code'],
-        listedFirst: () => ['code.cmd'],
-        files: ['code.cmd'],
+        onPath: [],
+        pathDirs: ['Tools2'],
+        files: ['C:\\Windows\\Tools2\\code.cmd'],
       });
       await appService.openIn({ app: 'vscode', path: folder });
-      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      expect(launched()).toEqual([
+        expect.objectContaining({ program: 'C:\\Windows\\Tools2\\code.cmd' }),
+      ]);
+    });
+
+    it('accepts an App Paths value only as a full path', async () => {
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKLM: { devenv: 'devenv.exe' } },
+        files: ['devenv.exe'],
+      });
+      await expect(
+        appService.openIn({ app: 'visual-studio', path: 'C:/workspace' })
+      ).rejects.toThrow('Visual Studio is not installed (devenv not found).');
+    });
+
+    it('finds a program in a PATH entry with non-ASCII letters', async () => {
+      const bin = 'C:\\Users\\José\\AppData\\Local\\Programs\\Microsoft VS Code\\bin';
+      windowsMachine({ onPath: [], pathDirs: ['C:\\日本\\bin', bin], files: [`${bin}\\code.cmd`] });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: `${bin}\\code.cmd` })]);
+    });
+
+    it.each([
+      { type: 'REG_SZ', value: 'C:\\日本\\Termy\\termy.exe', path: 'C:\\日本\\Termy\\termy.exe' },
+      {
+        type: 'REG_EXPAND_SZ',
+        value: '%LOCALAPPDATA%\\Programs\\Termy José 日本\\termy.exe',
+        path: 'C:\\Users\\José\\AppData\\Local\\Programs\\Termy José 日本\\termy.exe',
+      },
+    ])('reads an App Paths $type value with non-ASCII letters', async (row) => {
+      mocks.launchEnv = { LOCALAPPDATA: 'C:\\Users\\José\\AppData\\Local' };
+      windowsMachine({ onPath: [], appPaths: { HKCU: { termy: row.value } }, files: [row.path] });
+      await appService.openIn({ app: 'termy', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: row.path })]);
+    });
+
+    it('accepts an App Execution Alias that only lstat sees', async () => {
+      const apps = 'C:\\Users\\José\\AppData\\Local\\Microsoft\\WindowsApps';
+      windowsMachine({ onPath: ['cmd'], pathDirs: [apps], aliases: [`${apps}\\wt.exe`] });
+      await appService.openIn({ app: 'terminal', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: `${apps}\\wt.exe` })]);
     });
 
     it.each([
@@ -739,7 +802,7 @@ describe('AppService.openIn', () => {
     it('accepts a program in a folder whose name only starts like the project folder', async () => {
       windowsMachine({
         onPath: [],
-        listedFirst: () => [`${folder}-tools\\code.cmd`],
+        pathDirs: [`${folder}-tools`],
         files: [`${folder}-tools\\code.cmd`],
       });
       await appService.openIn({ app: 'vscode', path: folder });
@@ -748,14 +811,14 @@ describe('AppService.openIn', () => {
       ]);
     });
 
-    it('skips a match in a network project folder written as an extended-length path', async () => {
-      const share = '\\\\server\\share\\dir';
+    it('skips a PATH entry in a network project folder written as an extended-length path', async () => {
+      const entry = '\\\\?\\UNC\\server\\share\\dir';
       windowsMachine({
         onPath: ['code'],
-        listedFirst: () => ['\\\\?\\UNC\\server\\share\\dir\\code.cmd'],
-        files: ['\\\\?\\UNC\\server\\share\\dir\\code.cmd'],
+        pathDirs: [entry],
+        files: [path.win32.resolve(entry, 'code.cmd')],
       });
-      await appService.openIn({ app: 'vscode', path: share });
+      await appService.openIn({ app: 'vscode', path: '\\\\server\\share\\dir' });
       expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
     });
 

@@ -1,17 +1,19 @@
 import type { ExecFileOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
+import path from 'node:path';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Law: on Windows, for every app, every project folder and every set of files in that folder
-// named like the app's programs (any letter case, any spelling of the folder's path, with or
-// without a runnable extension, and App Paths entries that point into it), "Open in" starts
-// exactly the program a fixed model picks: the first of the app's commands whose program is
-// installed outside the project folder, on PATH or, for a `start` command, under App Paths.
+// named like the app's programs (any letter case, any spelling of the folder's path on PATH,
+// with or without a runnable extension, and App Paths entries that point into it), "Open in"
+// starts exactly the program a fixed model picks: the first of the app's commands whose program
+// is installed outside the project folder, on PATH or, for a `start` command, under App Paths.
 // It starts that program by its full path, through cmd running in the Windows directory, and
-// the lookup tools run by their full path from the Windows directory too. When no command's
-// program is installed, nothing is started.
+// reg.exe runs by its full path from the Windows directory too. Install paths contain
+// non-ASCII letters. When no command's program is installed, nothing is started.
 //
 // Run count and seed come from tooling/vitest/setup-fast-check.mjs.
 
@@ -19,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
   spawn: vi.fn(),
   stat: vi.fn(),
+  env: {} as NodeJS.ProcessEnv,
 }));
 
 vi.mock('node:child_process', () => ({
@@ -40,7 +43,7 @@ vi.mock('electron', () => ({
 vi.mock('@main/host/window', () => ({ getMainWindow: vi.fn() }));
 vi.mock('@core/services/app-db/node/schema', () => ({ sshConnections: {} }));
 vi.mock('@main/lib/logger', () => ({ log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
-vi.mock('@main/lib/childProcessEnv', () => ({ buildExternalToolEnv: () => ({}) }));
+vi.mock('@main/lib/childProcessEnv', () => ({ buildExternalToolEnv: () => mocks.env }));
 
 const { appService } = await import('./service');
 const { OPEN_IN_APPS } = await import('@core/primitives/open-in-apps/api/open-in-apps');
@@ -99,8 +102,21 @@ const scenario = fc.record({
 
 const installedAt = (program: string, install: Install) =>
   install === 'path'
-    ? `C:\\Tools\\${program}.exe`
-    : `C:\\Program Files\\${program}\\${program}.exe`;
+    ? `C:\\Users\\José\\Tools\\${program}.exe`
+    : `C:\\Program Files\\日本 ${program}\\${program}.exe`;
+
+/** A path as the file system matches it: resolved, in any letter case. */
+const fsKey = (file: string) =>
+  path.win32
+    .resolve(file.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, ''))
+    .toLowerCase();
+
+/** What `reg export` writes for an App Paths key with a REG_SZ default value: UTF-16LE text. */
+const regExport = (value: string) =>
+  Buffer.from(
+    `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[HKEY]\r\n@="${value.replace(/\\/g, '\\\\')}"\r\n`,
+    'utf16le'
+  );
 
 describe('Windows open-in launch (property)', () => {
   it('starts the program installed outside the project folder that a fixed model picks', async () => {
@@ -112,28 +128,31 @@ describe('Windows open-in launch (property)', () => {
           mocks.spawn.mockReset();
           const folder = target.replace(/\\+$/, '');
           const install = new Map(app.programs.map((program, i) => [program, installs[i]!]));
-          const inFolder = (program: string) =>
-            sameNameFiles.map(({ spelling, upper, extension }) => {
-              const base =
-                spelling === 'extended'
-                  ? folder.startsWith('\\\\')
-                    ? `\\\\?\\UNC\\${folder.slice(2)}`
-                    : `\\\\?\\${folder}`
-                  : spelling === 'parent'
-                    ? `${folder}\\sub\\..`
-                    : folder;
-              return `${upper ? base.toUpperCase() : base}\\${program}${extension}`;
-            });
+          // PATH entries that lead into the project folder, before the real install folder.
+          const folderEntries = sameNameFiles.map(({ spelling, upper }) => {
+            const base =
+              spelling === 'extended'
+                ? folder.startsWith('\\\\')
+                  ? `\\\\?\\UNC\\${folder.slice(2)}`
+                  : `\\\\?\\${folder}`
+                : spelling === 'parent'
+                  ? `${folder}\\sub\\..`
+                  : folder;
+            return upper ? base.toUpperCase() : base;
+          });
+          mocks.env = { PATH: [...folderEntries, 'C:\\Users\\José\\Tools'].join(';') };
           const files = new Set<string>();
           for (const program of app.programs) {
-            for (const file of inFolder(program)) files.add(file);
-            files.add(`${folder}\\${program}.exe`);
+            sameNameFiles.forEach(({ extension }, i) =>
+              files.add(fsKey(`${folderEntries[i]}\\${program}${extension}`))
+            );
+            files.add(fsKey(`${folder}\\${program}.exe`));
             if (install.get(program) !== 'none')
-              files.add(installedAt(program, install.get(program)!));
+              files.add(fsKey(installedAt(program, install.get(program)!)));
           }
           mocks.stat.mockImplementation(async (file: string) => ({
-            isFile: () => files.has(file),
-            isDirectory: () => !files.has(file),
+            isFile: () => files.has(fsKey(file)),
+            isDirectory: () => !files.has(fsKey(file)),
           }));
           mocks.execFile.mockImplementation(
             (
@@ -144,22 +163,15 @@ describe('Windows open-in launch (property)', () => {
             ) => {
               const missing = () =>
                 callback(Object.assign(new Error('not found'), { code: 1 }), '');
-              if (file === 'C:\\Windows\\System32\\where.exe') {
-                const program = args[0]!;
-                // Matches in the project folder come first, as when it is the current directory.
-                const lines = inFolder(program);
-                if (install.get(program) === 'path') lines.push(installedAt(program, 'path'));
-                return lines.length ? callback(null, `${lines.join('\r\n')}\r\n`) : missing();
-              }
-              if (file === 'C:\\Windows\\System32\\reg.exe') {
+              if (file === 'C:\\Windows\\System32\\reg.exe' && args[0] === 'export') {
                 const [, root, program] = /^(HKCU|HKLM)\\.*\\(.+)\.exe$/.exec(args[1]!)!;
                 const value =
                   root === 'HKCU'
                     ? appPathsIntoFolder && `${folder}\\${program}.exe`
                     : install.get(program!) === 'app-paths' && installedAt(program!, 'app-paths');
-                return value
-                  ? callback(null, `\r\n    (Default)    REG_SZ    ${value}\r\n`)
-                  : missing();
+                if (!value) return missing();
+                writeFileSync(args[2]!, regExport(value));
+                return callback(null, '');
               }
               missing();
             }
@@ -188,7 +200,7 @@ describe('Windows open-in launch (property)', () => {
           );
 
           for (const [file, , options] of mocks.execFile.mock.calls) {
-            expect(file).toMatch(/^C:\\Windows\\System32\\(where|reg)\.exe$/);
+            expect(file).toBe('C:\\Windows\\System32\\reg.exe');
             expect((options as ExecFileOptions).cwd).toBe('C:\\Windows');
           }
           if (!chosen) {
