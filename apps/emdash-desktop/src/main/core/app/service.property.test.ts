@@ -315,13 +315,7 @@ describe('Windows open-in commands (property)', () => {
         // The command does not depend on the folder at all.
         expect(built.args).toEqual(reference.args);
         expect(built.args.slice(0, 4)).toEqual(['/d', '/v:off', '/s', '/c']);
-        const text = built.args[4]!;
-        expect(text).not.toContain('{{');
-        // Every reference to the folder sits inside double quotes.
-        const refs = text.split(`%${OPEN_IN_PATH_ENV}%`);
-        for (let i = 1; i < refs.length; i += 1) {
-          expect([refs[i - 1]!.at(-1), refs[i]![0]]).toEqual(['"', '"']);
-        }
+        expect(built.args[4]).not.toContain('{{');
         // The folder arrives whole, without a trailing backslash (a drive root keeps `\.`).
         expect(built.cwd).toBe(target);
         const bare = target.replace(/\\+$/, '');
@@ -331,7 +325,58 @@ describe('Windows open-in commands (property)', () => {
     );
   });
 
-  it('refuses a folder path containing a double quote', () => {
-    expect(() => buildWindowsOpenCommand(['code {{path}}'], 'C:\\a"b')).toThrow();
+  /**
+   * The quote state cmd is in at each reference to the folder variable. It models what
+   * `cmd /d /s /c "<line>"` does with its line: `/s` removes the first and the last double quote
+   * of the argument, then cmd reads the line left to right, every `"` switching quoting on or
+   * off, and `& | < > ^ ( )` acting as operators only while quoting is off. A variable reference
+   * is expanded before that reading, so it is safe exactly when the reading is inside quotes
+   * where it starts (the reference itself contains no quote). Nested `cmd /c` or `cmd /k`
+   * commands, which would read the expanded text a second time, are refused separately.
+   */
+  function quoteStateAtReferences(arg: string): boolean[] {
+    expect([arg[0], arg.at(-1)]).toEqual(['"', '"']);
+    const line = arg.slice(1, -1);
+    const reference = `%${OPEN_IN_PATH_ENV}%`;
+    const states: boolean[] = [];
+    let quoted = false;
+    for (let i = 0; i < line.length;) {
+      if (line.startsWith(reference, i)) {
+        states.push(quoted);
+        i += reference.length;
+      } else {
+        if (line[i] === '"') quoted = !quoted;
+        i += 1;
+      }
+    }
+    expect(quoted).toBe(false);
+    return states;
+  }
+
+  it.each(windowsTemplates)('$id: every folder reference is read inside quotes', ({ commands }) => {
+    const line = buildWindowsOpenCommand(commands, 'C:\\reference').args[4]!;
+    expect(quoteStateAtReferences(line).every((quoted) => quoted)).toBe(true);
+    // A nested cmd would read the expanded folder again.
+    expect(line).not.toMatch(
+      new RegExp(`\\bcmd(?:\\.exe)?\\s+/[ck]\\b.*%${OPEN_IN_PATH_ENV}%`, 'i')
+    );
+  });
+
+  it.each([
+    ['C:\\', 'C:\\.'],
+    ['D:\\', 'D:\\.'],
+    ['C:', 'C:\\.'],
+    ['\\\\server\\share\\', '\\\\server\\share'],
+    // An extended-length drive root is the same root; `\\?\C:` alone is not one.
+    ['\\\\?\\C:\\', 'C:\\.'],
+    ['C:\\work\\\\\\', 'C:\\work'],
+  ])('passes %s as the folder %s', (target, folder) => {
+    const built = buildWindowsOpenCommand(['code {{path}}'], target);
+    expect(built.folder).toBe(folder);
+    expect(built.cwd).toBe(target);
+  });
+
+  it.each(['C:\\a"b', 'C:\\a\rb', 'C:\\a\nb'])('refuses the folder path %j', (target) => {
+    expect(() => buildWindowsOpenCommand(['code {{path}}'], target)).toThrow('Invalid folder path');
   });
 });

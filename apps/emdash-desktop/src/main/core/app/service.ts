@@ -687,10 +687,12 @@ export function buildWindowsOpenCommand(
   commands: readonly string[],
   target: string
 ): { file: string; args: string[]; cwd: string; folder: string } {
-  if (target.includes('"')) throw new Error('Invalid folder path');
+  if (/["\r\n]/.test(target)) throw new Error('Invalid folder path');
   // A trailing backslash would escape the closing quote for most Windows programs.
   const trimmed = target.replace(/\\+$/, '');
-  const folder = /^[A-Za-z]:$/.test(trimmed) || trimmed === '' ? `${trimmed}\\.` : trimmed;
+  // A drive root keeps `X:\.`; an extended-length drive root needs no `\\?\` prefix.
+  const drive = /^(?:\\\\\?\\)?([A-Za-z]:)$/.exec(trimmed);
+  const folder = drive ? `${drive[1]}\\.` : trimmed === '' ? '\\.' : trimmed;
   const command = commands
     .map((cmd) =>
       cmd
