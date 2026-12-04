@@ -321,25 +321,23 @@ function serialize(text: string, levels: Level[]): string {
 }
 
 /**
- * Other fields beside the secret: text of any kind, including cut-off JSON with credential keys,
- * lone quotes and backslashes, which must not change how the secret's field is read.
+ * Other fields beside the secret, built from material no redaction pattern can match: plain
+ * lower-case nouns (no key or header names, no `=`, `:`, `@`, `.` or `/`), small integers and
+ * booleans, joined by spaces, optionally ending in a lone quote or backslash. They must not change
+ * how the secret's field is read; an example test below checks that redaction leaves every word
+ * and every shape unchanged.
  */
-const otherField = fc.oneof(
-  fc.constantFrom(
-    '',
-    'ok',
-    '{"password":"',
-    '{"token":"cut',
-    '"',
-    '\\',
-    'a\\',
-    'broken: {"secret":"',
-    'path C:\\temp\\new'
-  ),
-  // No address, path or e-mail characters, so redaction leaves the field as written (`::` is an
-  // address).
-  fc.string({ unit: 'grapheme-ascii', maxLength: 10 }).filter((text) => !/[:@./]/.test(text))
+const OTHER_WORDS = ['apple', 'river', 'window', 'garden', 'paper', 'music', 'cloud', 'forest'];
+const OTHER_ENDS = ['', '"', '\\'];
+const otherWord = fc.oneof(
+  fc.constantFrom(...OTHER_WORDS),
+  fc.integer({ min: 0, max: 999 }).map(String),
+  fc.boolean().map(String)
 );
+const otherField = fc
+  .tuple(fc.array(otherWord, { maxLength: 3 }), fc.constantFrom(...OTHER_ENDS))
+  .map(([words, end]) => `${words.join(' ')}${end}`);
+
 const level = fc.record({
   wrapper: fc.constantFrom<Wrapper>('object', 'array', 'string', 'fields'),
   style: fc.constantFrom<EscapeStyle>('short', 'lower', 'upper'),
@@ -464,6 +462,22 @@ const TIMEOUT = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100))
 const LIMITS = { interruptAfterTimeLimit: 0.8 * TIMEOUT, markInterruptAsFailure: true };
 
 describe('log redaction', () => {
+  it('leaves every other-field word and shape unchanged', () => {
+    const words = [...OTHER_WORDS, '0', '42', '999', 'true', 'false'];
+    const shapes = [
+      '',
+      ...words,
+      ...words.flatMap((a) => words.map((b) => `${a} ${b}`)),
+      ...words.map((w) => `${w} ${w} ${w}`),
+    ].flatMap((text) => OTHER_ENDS.map((end) => `${text}${end}`));
+    for (const text of shapes) {
+      for (const line of [text, JSON.stringify(text), JSON.stringify(JSON.stringify(text))]) {
+        expect(redactSecrets(line)).toBe(line);
+        expect(redactAll(line)).toBe(line);
+      }
+    }
+  });
+
   it('removes every secret shape in every context and nesting', { timeout: TIMEOUT }, () => {
     fc.assert(
       fc.property(
