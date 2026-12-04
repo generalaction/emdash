@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFrontmatter } from './validation';
+import { parseFrontmatter, skillNameProblem } from './validation';
 
 describe('parseFrontmatter', () => {
   it('parses single-line quoted values', () => {
@@ -61,5 +61,17 @@ license: MIT
 
     expect(frontmatter.description).toBe('Edit documentation.');
     expect(frontmatter.license).toBe('MIT');
+  });
+});
+
+describe('skillNameProblem', () => {
+  it('explains a Windows device name, and accepts a valid name', () => {
+    for (const name of ['con', 'nul', 'aux', 'prn', 'com1', 'lpt9']) {
+      expect(skillNameProblem(name)).toBe('This name is reserved by Windows.');
+    }
+    expect(skillNameProblem('Bad Name')).toBe(
+      'Name must be lowercase letters, numbers, and hyphens (2-64 chars).'
+    );
+    expect(skillNameProblem('console')).toBeNull();
   });
 });

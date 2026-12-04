@@ -141,7 +141,10 @@ describe('AgentSkillsManager names', () => {
               ? await manager.createSkill({ name, description: 'd' })
               : await manager.installSkill({ id: name, skillMdContent: '---\nname: x\n---\n' });
             expect(result.success).toBe(false);
-            if (!result.success) expect(result.error.message).toContain('Invalid skill name');
+            if (!result.success) {
+              expect(result.error.message).toContain('Invalid skill name');
+              expect(result.error.message).toContain('reserved by Windows');
+            }
             expect(await snapshot(home)).toEqual(before);
           } finally {
             await rm(path.dirname(home), { recursive: true, force: true });
