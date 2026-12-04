@@ -4,7 +4,8 @@
  * the documented order and only when allowed:
  *  - `activate()` resolves only after the workspace's prepare script settled, so nothing
  *    that waits on activation (the agent session) starts against a half-prepared tree;
- *  - setup starts only after prepare settled; run starts only after setup succeeded;
+ *  - setup and run start only after prepare settled, whether or not setup is configured
+ *    and allowed to run; run starts only after setup succeeded;
  *  - run never starts unless the workspace's auto-run toggle allows it;
  *  - every script runs in its own workspace with its own workspace's command;
  *  - deactivate cancels in-flight scripts before teardown runs, and reports a failing
@@ -242,6 +243,15 @@ function checkInvariants(h: Harness): void {
         expect(prepared).toBeLessThan(setupStart);
       }
       const runStart = startIndex('run');
+      // Run waits on prepare too, whether or not setup runs in between.
+      if (runStart >= 0 && config.prepare) {
+        const prepared = settleIndex('prepare');
+        expect(
+          prepared,
+          `${ws}#${epoch} run started before prepare settled`
+        ).toBeGreaterThanOrEqual(0);
+        expect(prepared).toBeLessThan(runStart);
+      }
       if (runStart >= 0 && config.setup && config.autoRunSetup) {
         const setup = settle('setup');
         expect(setup?.kind === 'settle' && setup.outcome).toBe('succeeded');

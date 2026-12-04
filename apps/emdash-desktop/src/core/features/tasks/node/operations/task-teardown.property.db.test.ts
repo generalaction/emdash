@@ -1,18 +1,22 @@
 /**
  * Law: for every task shape (owned / scanner-adopted worktree, directory, no workspace;
- * local or SSH host; shared or not), every delete option and every outcome of the session
- * cleanup and host verb (succeeds, fails, throws, slow), deletion and archive keep the
- * documented order and never let a teardown failure block the task's removal:
- *  - delete kills the sessions the resolver reports, on the task's scope and host, while
+ * repository and task workspace each local or on one of two SSH hosts, the same host or
+ * not; shared or not), every delete option and every outcome of the session cleanup and
+ * host verb (succeeds, fails, throws, slow), deletion and archive keep the documented
+ * order and never let a teardown failure block the task's removal:
+ *  - delete kills the sessions the resolver reports, on the task's scope and host (the
+ *    workspace's host, or the repository's when the task has no workspace), while
  *    the task row still exists and before the host removes anything;
  *  - a failing or throwing session cleanup never blocks delete; a failing, throwing or
  *    slow teardown never blocks archive, and archive resolves only after teardown settled;
  *  - delete resolves only after the host removal it started has completed;
  *  - delete always removes the task row; it reports success unless the host removal it
  *    asked for did not succeed, in which case it reports that the worktree was not removed;
- *  - the host removal is asked of the workspace's own host runtime, only for an owned,
- *    unshared worktree the caller did not decline, with the caller's deleteBranch;
- *  - archive only reaps sessions ('archive' teardown), it never removes the workspace.
+ *  - the host removal is asked of the workspace's own host runtime (not the repository's
+ *    when they differ), only for an owned, unshared worktree the caller did not decline,
+ *    with the caller's deleteBranch;
+ *  - archive only reaps sessions ('archive' teardown), it never removes the workspace: the
+ *    task row stays (archived) and the workspace row stays tracked.
  *
  * Guards:
  *  - 0087065375, session half: delete tears sessions down (resolve + kill) while the row
@@ -44,9 +48,12 @@ type Fixture = Awaited<ReturnType<typeof openFixture>>;
 
 const TIMEOUT_MS = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 
+type HostName = 'local' | 'ssh-1' | 'ssh-2';
+
 type Scenario = {
   workspace: 'owned-worktree' | 'adopted-worktree' | 'directory' | 'none';
-  ssh: boolean;
+  repositoryHost: HostName;
+  workspaceHost: HostName;
   shared: boolean;
   deleteWorktree: boolean | undefined;
   deleteBranch: boolean | undefined;
@@ -54,6 +61,18 @@ type Scenario = {
   cleanup: 'ok' | 'resolve-throws' | 'kill-throws';
   verb: 'ok' | 'fails' | 'unreachable' | 'client-unavailable';
 };
+
+const hostNameArb = fc.constantFrom<HostName>('local', 'ssh-1', 'ssh-2');
+
+function hostColumns(name: HostName) {
+  return name === 'local'
+    ? ({ type: 'local', location: 'local', sshConnectionId: null } as const)
+    : ({ type: 'project-ssh', location: 'remote', sshConnectionId: name } as const);
+}
+
+function hostRefOf(name: HostName): HostRef {
+  return name === 'local' ? (LOCAL_HOST_REF as HostRef) : { type: 'remote', id: name };
+}
 
 const scenarioArb: fc.Arbitrary<Scenario> = fc.record({
   // Owned worktrees are the only shape that reaches the host; weight them up.
@@ -63,7 +82,9 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.record({
     { arbitrary: fc.constant('directory' as const), weight: 1 },
     { arbitrary: fc.constant('none' as const), weight: 1 }
   ),
-  ssh: fc.boolean(),
+  // Drawn separately: the repository and the task workspace often live on different hosts.
+  repositoryHost: hostNameArb,
+  workspaceHost: hostNameArb,
   shared: fc.boolean(),
   deleteWorktree: fc.constantFrom(true, false, undefined),
   deleteBranch: fc.constantFrom(true, false, undefined),
@@ -97,7 +118,9 @@ describe('task teardown order (property)', () => {
     fixture = await openFixture('empty');
     fixture.sqlite
       .prepare(
-        `INSERT INTO ssh_connections (id, name, host, username) VALUES ('ssh-1', 'remote', 'example.test', 'me')`
+        `INSERT INTO ssh_connections (id, name, host, username) VALUES
+           ('ssh-1', 'remote', 'example.test', 'me'),
+           ('ssh-2', 'other', 'other.test', 'me')`
       )
       .run();
   });
@@ -120,12 +143,9 @@ describe('task teardown order (property)', () => {
       task: `task-${n}`,
       sibling: `sibling-${n}`,
     };
-    const host = s.ssh
-      ? ({ type: 'project-ssh', location: 'remote', sshConnectionId: 'ssh-1' } as const)
-      : ({ type: 'local', location: 'local', sshConnectionId: null } as const);
     await fixture.db.insert(workspaces).values({
       id: ids.repo,
-      ...host,
+      ...hostColumns(s.repositoryHost),
       kind: 'repository',
       path: `/repo-${n}`,
     });
@@ -135,7 +155,7 @@ describe('task teardown order (property)', () => {
     if (s.workspace !== 'none') {
       await fixture.db.insert(workspaces).values({
         id: ids.workspace,
-        ...host,
+        ...hostColumns(s.workspaceHost),
         kind: s.workspace === 'directory' ? 'directory' : 'worktree',
         path: `/repo-${n}/.worktrees/task`,
         parentId: ids.repo,
@@ -170,9 +190,9 @@ describe('task teardown order (property)', () => {
         workspaceId,
       });
     }
-    const expectedHost: HostRef = s.ssh
-      ? { type: 'remote', id: 'ssh-1' }
-      : (LOCAL_HOST_REF as HostRef);
+    // Sessions and the host removal follow the task workspace; a task without one falls
+    // back to the repository's host.
+    const expectedHost = hostRefOf(s.workspace === 'none' ? s.repositoryHost : s.workspaceHost);
     return { ids, workspaceId, expectedHost };
   }
 
@@ -350,7 +370,8 @@ describe('task teardown order (property)', () => {
           async (outcome, hasWorkspace) => {
             const { ids, workspaceId } = await seed({
               workspace: hasWorkspace ? 'owned-worktree' : 'none',
-              ssh: false,
+              repositoryHost: 'local',
+              workspaceHost: 'local',
               shared: false,
               deleteWorktree: undefined,
               deleteBranch: undefined,
@@ -392,14 +413,17 @@ describe('task teardown order (property)', () => {
             await expect(pending).resolves.toBeUndefined();
             expect(teardownSettled).toBe(true);
             expect(calls).toEqual([[ids.task, 'archive', workspaceId ?? undefined]]);
+            // Both rows are still there: archived, not deleted, and the workspace still tracked.
             const [row] = await fixture.db.select().from(tasks).where(eq(tasks.id, ids.task));
-            expect(row?.archivedAt).not.toBeNull();
+            expect(row, 'archived task row').toBeDefined();
+            expect(row!.archivedAt).not.toBeNull();
             if (workspaceId) {
               const [ws] = await fixture.db
                 .select()
                 .from(workspaces)
                 .where(eq(workspaces.id, workspaceId));
-              expect(ws?.untrackedAt ?? null).toBeNull();
+              expect(ws, 'archived task workspace row').toBeDefined();
+              expect(ws!.untrackedAt).toBeNull();
             }
           }
         ),
