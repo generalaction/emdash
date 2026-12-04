@@ -447,6 +447,14 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
         class: cx('prompt-editor-content', styles.promptEditorContentClass),
         'data-testid': 'prompt-editor',
       },
+      // The prompt is plain text, so a paste is its plain text whenever the clipboard has some:
+      // the HTML a browser adds turns paragraphs into adjacent lines, and loses mentions.
+      handlePaste: (view, event) => {
+        const text = event.clipboardData?.getData('text/plain');
+        if (!text || !event.clipboardData?.getData('text/html')) return false;
+        view.pasteText(text);
+        return true;
+      },
       // One paragraph per pasted line, empty ones included: the default merges blank lines.
       clipboardTextParser: (text, $context) => {
         const { schema } = $context.doc.type;
