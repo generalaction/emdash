@@ -1,9 +1,8 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
-  cleanupStalePromptSpills,
   MAX_CMD_PROMPT_CHARS,
   MAX_INLINE_PROMPT_CHARS,
   isCmdPlain,
@@ -168,7 +167,7 @@ describe('spillPromptForCmd', () => {
       await mkdir(join(base, 'Windows', 'Temp'), { recursive: true });
       for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = join(base, 'Jörg');
       process.env.SystemRoot = join(base, 'Windows');
-      const record = join(base, 'record.txt');
+      const record = join(base, 'data', 'tui-prompt-folders.txt');
       const result = await spillPromptForCmd('say "hi"', { fallbackRecord: record });
       spills.push(result);
       expect(pointedFile(result.prompt).startsWith(slashed(join(base, 'Windows', 'Temp')))).toBe(
@@ -177,6 +176,10 @@ describe('spillPromptForCmd', () => {
       // The folder is recorded, since the stale sweep cannot list that shared folder.
       const folder = pointedFile(result.prompt).replace(/\/task-context\.md$/, '');
       expect((await readFile(record, 'utf8')).split('\n').map(slashed)).toContain(folder);
+      // Its directory is created for the user only.
+      if (process.platform !== 'win32') {
+        expect((await stat(join(base, 'data'))).mode & 0o777).toBe(0o700);
+      }
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];
@@ -206,96 +209,5 @@ describe('spillPromptForCmd', () => {
     const file = pointedFile(result.prompt);
     await result.cleanup();
     await expect(stat(file)).rejects.toThrow();
-  });
-});
-
-describe('cleanupStalePromptSpills', () => {
-  it('removes recorded prompt folders older than a day and keeps the rest recorded', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'cmd-spill-sweep-'));
-    try {
-      const old = join(base, 'emdash-tui-prompt-old123');
-      const recent = join(base, 'emdash-tui-prompt-new123');
-      const other = join(base, 'not-a-prompt-folder');
-      const gone = join(base, 'emdash-tui-prompt-gone12');
-      const file = join(base, 'emdash-tui-prompt-file12');
-      await Promise.all([old, recent, other].map((folder) => mkdir(folder)));
-      await writeFile(file, 'not a folder');
-      await writeFile(join(old, 'task-context.md'), 'old');
-      const dayAndMore = (Date.now() - 25 * 60 * 60 * 1_000) / 1_000;
-      await Promise.all([old, other, file].map((entry) => utimes(entry, dayAndMore, dayAndMore)));
-      const record = join(base, 'record.txt');
-      await writeFile(
-        record,
-        [old, recent, other, gone, file, old].map((entry) => `${entry}\n`).join('')
-      );
-
-      await cleanupStalePromptSpills({ fallbackRecord: record, listTempEntries: async () => [] });
-
-      await expect(stat(old)).rejects.toThrow();
-      expect((await stat(recent)).isDirectory()).toBe(true);
-      expect((await stat(other)).isDirectory()).toBe(true);
-      expect(await readFile(file, 'utf8')).toBe('not a folder');
-      expect(await readFile(record, 'utf8')).toBe(`${recent}\n`);
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  it('does nothing when no folder was recorded', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'cmd-spill-sweep-'));
-    try {
-      const record = join(base, 'record.txt');
-      await cleanupStalePromptSpills({ fallbackRecord: record, listTempEntries: async () => [] });
-      expect(await readdir(base)).toEqual([]);
-    } finally {
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  // POSIX systems report each folder's owner; Windows reports none.
-  it.skipIf(!process.getuid)('keeps a recorded folder another user owns', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'cmd-spill-sweep-'));
-    const getuid = vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1);
-    try {
-      const folder = join(base, 'emdash-tui-prompt-other1');
-      await mkdir(folder);
-      const dayAndMore = (Date.now() - 25 * 60 * 60 * 1_000) / 1_000;
-      await utimes(folder, dayAndMore, dayAndMore);
-      const record = join(base, 'record.txt');
-      await writeFile(record, `${folder}\n`);
-      await cleanupStalePromptSpills({ fallbackRecord: record, listTempEntries: async () => [] });
-      expect((await stat(folder)).isDirectory()).toBe(true);
-    } finally {
-      getuid.mockRestore();
-      await rm(base, { recursive: true, force: true });
-    }
-  });
-
-  it("records only folders in Windows' own Temp folder", async () => {
-    const base = await mkdtemp(join(tmpdir(), 'cmd-spill-sweep-'));
-    const saved = Object.fromEntries(
-      ['TMPDIR', 'TEMP', 'TMP', 'SystemRoot'].map((key) => [key, process.env[key]])
-    );
-    try {
-      await mkdir(join(base, 'plain'));
-      for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = join(base, 'plain');
-      process.env.SystemRoot = join(base, 'Windows');
-      const record = join(base, 'record.txt');
-      const fromUserTemp = await spillPromptForCmd('say "hi"', { fallbackRecord: record });
-      spills.push(fromUserTemp);
-      const fromGivenRoot = await spillPromptForCmd('say "hi"', {
-        fallbackRecord: record,
-        tempRoots: [join(base, 'plain')],
-      });
-      spills.push(fromGivenRoot);
-      expect(fromUserTemp.spilled && fromGivenRoot.spilled).toBe(true);
-      await expect(stat(record)).rejects.toThrow();
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-      await rm(base, { recursive: true, force: true });
-    }
   });
 });

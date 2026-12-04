@@ -20,7 +20,8 @@ function createRuntime(
   userEnv: NodeJS.ProcessEnv,
   command = 'C:\\Tools\\agent.exe',
   fileExists?: (path: string) => boolean,
-  spillPrompt?: (prompt: string) => Promise<PromptSpillResult>
+  spillPrompt?: (prompt: string) => Promise<PromptSpillResult>,
+  promptFolderRecord?: string
 ) {
   const spawner = new FakePtySpawner();
   const agentHost = {
@@ -58,6 +59,7 @@ function createRuntime(
     // No file on the machine running the tests decides how the agent is found.
     fileExists: fileExists ?? (() => false),
     ...(spillPrompt ? { spillPrompt } : {}),
+    ...(promptFolderRecord ? { promptFolderRecord } : {}),
     logger: noopLogger,
   });
   return { runtime, spawner, agentHost };
@@ -300,5 +302,36 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
     const file = /Read the file at (.+) and complete the task/.exec(second)?.[1];
     expect(await readFile(file!, 'utf8')).toBe('two "b"');
     await runtime.dispose();
+  });
+
+  it("records a prompt folder made in Windows' own Temp folder", async () => {
+    const base = await mkdtemp(join(tmpdir(), 'cmd-spill-roots-'));
+    const saved = Object.fromEntries(
+      ['TMPDIR', 'TEMP', 'TMP', 'SystemRoot'].map((key) => [key, process.env[key]])
+    );
+    try {
+      await mkdir(join(base, 'Jörg'));
+      await mkdir(join(base, 'Windows', 'Temp'), { recursive: true });
+      for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = join(base, 'Jörg');
+      process.env.SystemRoot = join(base, 'Windows');
+      const record = join(base, 'data', 'tui-prompt-folders.txt');
+      const { runtime } = createRuntime(
+        'win32',
+        CMD_ENV,
+        'C:\\npm\\agent.cmd',
+        undefined,
+        undefined,
+        record
+      );
+      expect((await runtime.startSession(input('say "hi"'))).success).toBe(true);
+      expect(await readFile(record, 'utf8')).toContain(join(base, 'Windows', 'Temp'));
+      await runtime.dispose();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });

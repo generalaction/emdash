@@ -30,6 +30,8 @@ export interface TuiAgentsRuntimeDeps {
     sweepIntervalMs?: number;
   };
   spillPrompt?: (prompt: string) => Promise<PromptSpillResult>;
+  /** The record of prompt folders made in Windows' own Temp folder (`promptFolderRecordPath`). */
+  promptFolderRecord?: string;
   /** How Windows launch planning checks for a program on PATH; tests replace it. */
   fileExists?: (path: string) => boolean;
   logger: Logger;
