@@ -387,7 +387,7 @@ describe('AppService.openIn', () => {
       // The folder reaches cmd through an environment variable and the working directory.
       expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
-        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%""'],
         expect.objectContaining({
           cwd: target,
           env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: target }),
@@ -414,46 +414,103 @@ describe('AppService.openIn', () => {
   });
 
   describe('Windows launch', () => {
-    // A child whose exit code is decided by the test and that never closes any stream, like a
-    // cmd whose `start`ed window keeps inherited handles open.
-    function childExiting(code: number | null, error?: Error) {
-      mocks.spawn.mockImplementation(() => {
-        const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-        setTimeout(() => (error ? child.emit('error', error) : child.emit('exit', code)), 0);
-        return child;
-      });
+    const notFound = () => Object.assign(new Error('not found'), { code: 1 });
+
+    // The programs Windows finds: on PATH, through `where`, or registered under App Paths.
+    function installed(onPath: string[], appPaths: string[] = []) {
+      mocks.execFile.mockImplementation(
+        (
+          file: string,
+          args: string[],
+          _options: ExecFileOptions,
+          callback: (error: Error | null, stdout: string) => void
+        ) => {
+          const found =
+            file === 'where.exe'
+              ? onPath.includes(args.at(-1)!)
+              : file === 'reg.exe' && appPaths.some((name) => args[1]!.endsWith(`\\${name}.exe`));
+          callback(found ? null : notFound(), '');
+        }
+      );
     }
 
-    it('reports success as soon as cmd exits, without pipes for the app to inherit', async () => {
-      childExiting(0);
-      await expect(
-        appService.openIn({ app: 'terminal', path: 'C:\\projects\\app' })
-      ).resolves.toBeUndefined();
+    // A cmd that keeps running as long as the app it started, like an IDE started directly; with
+    // `error`, a cmd that cannot be started at all.
+    function childStaysOpen(error?: Error) {
+      const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+      mocks.spawn.mockImplementation(() => {
+        setTimeout(() => (error ? child.emit('error', error) : child.emit('spawn')), 0);
+        return child;
+      });
+      return child;
+    }
+
+    function settledWithin(promise: Promise<unknown>, ms: number): Promise<string> {
+      return Promise.race([
+        promise.then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        ),
+        new Promise<string>((resolve) => setTimeout(() => resolve('pending'), ms)),
+      ]);
+    }
+
+    it('reports success once cmd has started, while the app it started stays open', async () => {
+      const child = childStaysOpen();
+      const launch = appService.openIn({ app: 'intellij-idea', path: 'C:\\projects\\app' });
+      expect(await settledWithin(launch, 1_000)).toBe('opened');
       expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
-        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
-        expect.objectContaining({ stdio: 'ignore', cwd: 'C:\\projects\\app' })
+        ['/d', '/v:off', '/s', '/c', '"idea64 "%EMDASH_OPEN_IN_PATH%""'],
+        expect.objectContaining({
+          cwd: 'C:\\projects\\app',
+          stdio: 'ignore',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        })
       );
-      expect(mocks.execFile).not.toHaveBeenCalled();
-      expect(mocks.exec).not.toHaveBeenCalled();
+      expect(child.unref).toHaveBeenCalled();
     });
 
-    it('reports a launch that fails, including its fallback', async () => {
-      childExiting(9009);
-      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
-        'Zed could not be started (exit code 9009).'
+    it.each([
+      { app: 'intellij-idea', onPath: ['idea'], command: 'idea "%EMDASH_OPEN_IN_PATH%"' },
+      { app: 'terminal', onPath: ['cmd'], command: 'start cmd /K' },
+      {
+        app: 'alacritty',
+        onPath: ['alacritty'],
+        command: 'start "" alacritty --working-directory "%EMDASH_OPEN_IN_PATH%"',
+      },
+    ] as const)('starts only the first $app launcher Windows finds', async (row) => {
+      installed([...row.onPath]);
+      await appService.openIn({ app: row.app, path: 'C:\\projects\\app' });
+      expect(mocks.spawn.mock.calls.map(([file, args]) => [file, args])).toEqual([
+        ['cmd.exe', ['/d', '/v:off', '/s', '/c', `"${row.command}"`]],
+      ]);
+    });
+
+    it.each([
+      { app: 'termy', programs: 'termy' },
+      { app: 'alacritty', programs: 'alacritty' },
+      { app: 'intellij-idea', programs: 'idea64, idea' },
+      { app: 'zed', programs: 'zed' },
+    ] as const)('reports $app as not installed without starting anything', async (row) => {
+      installed([]);
+      childStaysOpen();
+      const launch = appService.openIn({ app: row.app, path: 'C:\\projects\\app' });
+      expect(await settledWithin(launch, 1_000)).toBe(
+        `failed: ${OPEN_IN_APPS[row.app].label} is not installed (${row.programs} not found).`
       );
+      expect(mocks.spawn).not.toHaveBeenCalled();
     });
 
     it('reports a launch that cannot start cmd', async () => {
-      childExiting(null, Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }));
+      childStaysOpen(Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }));
       await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
         'ENOENT'
       );
     });
 
     it('opens a network folder in a terminal only through a launcher that takes the path', async () => {
-      childExiting(0);
       await appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' });
       expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
@@ -465,16 +522,33 @@ describe('AppService.openIn', () => {
     });
 
     it('says so when that launcher is missing for a network folder', async () => {
-      childExiting(9009);
+      installed(['cmd']);
       await expect(
         appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' })
-      ).rejects.toThrow('could not open the network folder');
+      ).rejects.toThrow('Terminal could not open the network folder (wt not found).');
+      expect(mocks.spawn).not.toHaveBeenCalled();
     });
 
     it('refuses a network folder for an app that only opens in its working directory', async () => {
       await expect(
         appService.openIn({ app: 'hyper', path: '\\\\server\\share\\dir' })
       ).rejects.toThrow('cannot open a network folder on Windows');
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    });
+
+    it('starts the Visual Studio fallback when devenv is registered under App Paths', async () => {
+      installed([], ['devenv']);
+      await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
+      expect(mocks.spawn.mock.calls.map(([file, args]) => [file, args])).toEqual([
+        ['cmd.exe', ['/d', '/v:off', '/s', '/c', '"start "" devenv "%EMDASH_OPEN_IN_PATH%""']],
+      ]);
+    });
+
+    it('reports Visual Studio as not installed when vswhere and devenv are both missing', async () => {
+      installed([]);
+      await expect(
+        appService.openIn({ app: 'visual-studio', path: 'C:/workspace' })
+      ).rejects.toThrow('Visual Studio is not installed (devenv not found).');
       expect(mocks.spawn).not.toHaveBeenCalled();
     });
   });
@@ -487,7 +561,9 @@ describe('AppService.openIn', () => {
         _options: ExecFileOptions,
         callback: (error: Error | null, stdout: string) => void
       ) => {
-        callback(Object.assign(new Error('missing'), { code: 'ENOENT' }), '');
+        // vswhere is missing; `where` finds devenv on PATH.
+        if (file === 'where.exe') callback(null, '');
+        else callback(Object.assign(new Error('missing'), { code: 'ENOENT' }), '');
       }
     );
     await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });

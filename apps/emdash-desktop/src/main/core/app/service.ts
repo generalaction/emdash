@@ -1,4 +1,4 @@
-import { exec, spawn } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
@@ -675,6 +675,7 @@ export const appService = new AppService();
 
 /** Environment variable through which a Windows open command receives the folder. */
 export const OPEN_IN_PATH_ENV = 'EMDASH_OPEN_IN_PATH';
+const FOLDER_REFERENCE = /\{\{path(?:_raw)?\}\}/;
 
 /**
  * Windows: the folder never appears in the command text. `cmd` reads it from an environment
@@ -703,7 +704,7 @@ export function buildWindowsOpenCommand(
   // cmd cannot use a network folder as its working directory (it falls back to the Windows
   // directory), so a command that relies on the working directory is left out for one.
   const network = /^\\\\(?!\?\\[A-Za-z]:)/.test(folder);
-  const usable = network ? commands.filter((cmd) => /\{\{path(?:_raw)?\}\}/.test(cmd)) : commands;
+  const usable = network ? commands.filter((cmd) => FOLDER_REFERENCE.test(cmd)) : commands;
   const command = usable
     .map((cmd) =>
       cmd
@@ -721,6 +722,43 @@ export function buildWindowsOpenCommand(
   };
 }
 
+/** The program a Windows open command starts: its first word, after `start ""` if present. */
+function windowsProgram(command: string): string {
+  return /^(?:start\s+(?:""\s+)?)?(\S+)/i.exec(command)?.[1] ?? command;
+}
+
+function succeeds(file: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) {
+  return new Promise<boolean>((resolve) => {
+    execFile(file, args, { ...options, timeout: 10_000, windowsHide: true }, (error) =>
+      resolve(!error)
+    );
+  });
+}
+
+/** Whether Windows finds the command's program the way cmd, or `start`, would look for it. */
+async function windowsFinds(
+  command: string,
+  options: { cwd: string; env: NodeJS.ProcessEnv }
+): Promise<boolean> {
+  const program = windowsProgram(command);
+  if (await succeeds('where.exe', ['/q', program], options)) return true;
+  if (!/^start\s/i.test(command)) return false;
+  // `start` also finds programs registered under App Paths, such as Visual Studio's devenv.
+  const key = `Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
+  const found = await Promise.all(
+    ['HKCU', 'HKLM'].map((root) =>
+      succeeds('reg.exe', ['query', `${root}\\${key}`, '/ve'], options)
+    )
+  );
+  return found.includes(true);
+}
+
+/**
+ * Starts the first of the app's commands whose program Windows finds, and settles once cmd has
+ * started: an app started directly keeps cmd running until it closes, and a program `start`
+ * cannot find makes Windows show a dialog, so neither cmd's exit nor a missing program is waited
+ * for.
+ */
 async function runWindowsOpenCommand(
   commands: readonly string[],
   target: string,
@@ -730,25 +768,38 @@ async function runWindowsOpenCommand(
   if (built.omitted === commands.length) {
     throw new Error(`${label} cannot open a network folder on Windows.`);
   }
+  const usable = built.network ? commands.filter((cmd) => FOLDER_REFERENCE.test(cmd)) : commands;
+  const env = { ...buildExternalToolEnv(), [OPEN_IN_PATH_ENV]: built.folder };
+  let chosen: string | undefined;
+  for (const command of usable) {
+    if (await windowsFinds(command, { cwd: target, env })) {
+      chosen = command;
+      break;
+    }
+  }
+  if (chosen === undefined) {
+    const missing = [...new Set(usable.map(windowsProgram))].join(', ');
+    throw new Error(
+      built.omitted > 0
+        ? `${label} could not open the network folder (${missing} not found).`
+        : `${label} is not installed (${missing} not found).`
+    );
+  }
+  const launch = buildWindowsOpenCommand([chosen], target);
   await new Promise<void>((resolve, reject) => {
-    // No pipes: an app started through `start`, or a window started directly, would inherit them
-    // and keep this call open until it closes. Only cmd's own exit decides the outcome.
-    const child = spawn(built.file, built.args, {
-      cwd: built.cwd,
-      env: { ...buildExternalToolEnv(), [OPEN_IN_PATH_ENV]: built.folder },
+    // No pipes and no console window: the app would inherit the pipes and keep them open.
+    const child = spawn(launch.file, launch.args, {
+      cwd: launch.cwd,
+      env,
       windowsVerbatimArguments: true,
+      windowsHide: true,
       stdio: 'ignore',
     });
     child.once('error', reject);
-    child.once('exit', (code) => {
-      if (code === 0) return resolve();
-      reject(
-        new Error(
-          built.omitted > 0
-            ? `${label} could not open the network folder (exit code ${code}).`
-            : `${label} could not be started (exit code ${code}).`
-        )
-      );
+    child.once('spawn', () => {
+      child.removeListener('error', reject);
+      child.unref();
+      resolve();
     });
   });
 }
