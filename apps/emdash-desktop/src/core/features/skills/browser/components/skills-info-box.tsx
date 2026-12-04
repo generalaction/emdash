@@ -22,9 +22,9 @@ export function SkillsInfoBox() {
         >
           Anthropic
         </a>{' '}
-        catalogs. An installed skill is linked into ~/.agents/skills, which Codex, Cursor, Gemini
-        CLI and many other agents read, and into ~/.claude/skills for Claude Code. Skills follow the
-        open{' '}
+        catalogs. An installed skill is linked into ~/.claude/skills for Claude Code and into
+        ~/.agents/skills for Codex, Gemini CLI, OpenCode, GitHub Copilot CLI, Goose, Kilo Code and
+        other agents that read ~/.agents/skills. Skills follow the open{' '}
         <a
           href="https://agentskills.io"
           target="_blank"

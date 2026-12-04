@@ -1,6 +1,6 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { isValidSkillName } from '@emdash/core/primitives/skills/api';
-import { Button, Dialog, Input, Label, Textarea } from '@emdash/ui/react/primitives';
+import { Button, Dialog, Input, Label, Textarea, useToast } from '@emdash/ui/react/primitives';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { useState } from 'react';
 import { useModalController } from '@core/manifests/browser/modal-api';
@@ -8,11 +8,13 @@ import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-butt
 import { defineModal } from '@core/primitives/modals/react';
 import { useCloseGuard } from '@core/primitives/modals/react/use-close-guard';
 import { captureTelemetry } from '@core/primitives/telemetry/browser/telemetry-client';
+import { agentAvailability } from '../agent-availability';
 import { getSkillsClient } from '../client';
 
 export function CreateSkillModal({ host }: { host: HostRef }) {
   const { complete, dismiss } = useModalController('createSkillModal');
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [content, setContent] = useState('');
@@ -50,6 +52,8 @@ export function CreateSkillModal({ host }: { host: HostRef }) {
       }
 
       captureTelemetry('skill_created');
+      const created = result.data.skills.find((s) => s.installId === trimmedName);
+      toast('Skill created', { description: `${trimmedName}. ${agentAvailability(created)}` });
       complete();
       void queryClient.invalidateQueries({ queryKey: ['skills', 'catalog'] });
     } catch (error) {

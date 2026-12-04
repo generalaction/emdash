@@ -13,4 +13,6 @@ export interface PluginFs {
   readlink?(path: string): Promise<string | null>;
   /** Creates a link at `path` to the absolute `target` (a junction on Windows) and its parents. */
   symlink?(target: string, path: string): Promise<void>;
+  /** Removes the link at `path` itself, never recursively; fails for a directory. */
+  removeLink?(path: string): Promise<void>;
 }
