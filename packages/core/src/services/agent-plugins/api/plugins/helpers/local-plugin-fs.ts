@@ -64,6 +64,9 @@ export function createLocalPluginFs(root: string): PluginFs {
         return [];
       }
     },
+    async readdir(path: string): Promise<string[]> {
+      return fs.readdir(resolveSafe(path));
+    },
     async readlink(path: string): Promise<string | null> {
       return fs.readlink(resolveSafe(path)).catch(() => null);
     },

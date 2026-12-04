@@ -481,6 +481,37 @@ describe('agent links', () => {
     timeout
   );
 
+  it('keeps our link when the store cannot be listed again just before removing it', async () => {
+    const { real } = await makeHome(false, false);
+    try {
+      await mkdir(path.join(real.home, '.agents/skills'), { recursive: true });
+      await symlink(path.join(real.realStore, 'gone'), path.join(real.home, '.agents/skills/gone'));
+      const fs = createLocalPluginFs(real.home);
+      let listings = 0;
+      const deps = {
+        agentHost: {
+          fs: {
+            ...fs,
+            // The first listing succeeds; the store is unreadable from then on.
+            readdir: async (p: string) => {
+              if (p === STORE && listings++ > 0)
+                throw Object.assign(new Error(), { code: 'EPERM' });
+              return fs.readdir!(p);
+            },
+          },
+          homeDir: real.home,
+        },
+        logger: noopLogger,
+      } as unknown as AgentConfigRuntimeDeps;
+      await new AgentSkillsManager(deps, createAgentConfigSkillsModel()).refresh();
+      expect(await readlink(path.join(real.home, '.agents/skills/gone'))).toBe(
+        path.join(real.realStore, 'gone')
+      );
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
+  });
+
   it('checks for ~/.claude once per listing', async () => {
     const { real } = await makeHome(false, true);
     try {

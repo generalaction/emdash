@@ -4,6 +4,8 @@ export interface PluginFs {
   delete(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   list(path: string): Promise<string[]>;
+  /** The entries of the folder `path`; unlike `list`, any error (missing, no access) is thrown. */
+  readdir?(path: string): Promise<string[]>;
   /**
    * The canonical absolute path of `path` with every symlink resolved, or null when it does not
    * exist. Optional: in-memory implementations have no links to resolve.
