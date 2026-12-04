@@ -25,7 +25,7 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PromptEditor } from './prompt-editor';
 import { PromptEditorModel } from './prompt-editor-model';
-import { serializeNode } from './serialize';
+import { serializeDoc, serializeNode } from './serialize';
 import type { MentionItem } from './types';
 
 // One editor per test: the time limit follows the configured run count (agents/workflows/testing.md).
@@ -272,9 +272,17 @@ describe('the prompt editor keeps typed and pasted text', () => {
             const text = parts.join('');
             act(() => model.setText(text));
             expect(model.getText()).toBe(sent(text));
+            // A draft opened in a new model: attached to an editor, its document is the text.
             const restored = new PromptEditorModel({ text });
-            expect(restored.getText()).toBe(text);
-            restored.dispose();
+            const view = mount(restored);
+            try {
+              expect(serializeDoc(view.editor.state.doc)).toBe(sent(text));
+              act(() => restored.publish());
+              expect(restored.getText()).toBe(sent(text));
+            } finally {
+              view.unmount();
+              restored.dispose();
+            }
           }),
           interrupt
         );
