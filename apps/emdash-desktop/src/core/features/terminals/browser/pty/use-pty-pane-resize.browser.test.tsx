@@ -1,8 +1,9 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FrontendPty, TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
 import { computeGridDimensions } from '@core/features/terminals/api/browser/pty/pty-dimensions';
+import { getCellMetrics } from '@core/features/terminals/api/browser/pty/xterm-cell-metrics';
 import { createWorkspaceTerminalAttachments } from '@core/features/terminals/api/browser/terminal-attachments';
 import { PaneSizingContextProvider } from '@core/features/terminals/contributions/browser/pty/pane-sizing-context';
 import { PtyPane } from '@core/features/terminals/contributions/browser/pty/pty-pane';
@@ -10,6 +11,7 @@ import type * as hostClientModule from '@core/primitives/desktop-host/browser/ho
 import {
   createPaneDimensionSink,
   PaneDimensionProvider,
+  type PaneDimensionSink,
 } from '@core/primitives/workbench-shell/browser/tabs/pane-dimension-provider';
 import { usePtyPaneResize, type PtyPaneResizeControls } from './use-pty-pane-resize';
 
@@ -150,5 +152,138 @@ describe('PtyPane remount', () => {
     expect(grid).toEqual([]);
     expect([pty.terminal.cols, pty.terminal.rows]).toEqual(settled);
     for (const call of backend) expect(call).toEqual(settled);
+  });
+});
+
+describe('font change on a mounted pane', () => {
+  // A font change on a mounted pane is measured by the terminal itself: xterm
+  // re-measures its cell and calibrates the controller. The grid the PTY receives must
+  // follow that real cell, never an estimate. Expected grids come from xterm's measured
+  // cell and the pane's measured size, so the tests hold whatever fonts the machine has.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+
+  // The app's layout classes, which the test page has no stylesheet for: without them
+  // the pane's container would grow with the terminal instead of keeping the pane size.
+  let layout: HTMLStyleElement | null = null;
+  beforeAll(() => {
+    layout = document.head.appendChild(document.createElement('style'));
+    layout.textContent =
+      '.flex{display:flex}.flex-col{flex-direction:column}.h-full{height:100%}.min-h-0{min-height:0}';
+  });
+  afterAll(() => layout?.remove());
+
+  function setup(name: string) {
+    const backend: Array<[number, number]> = [];
+    pty = new FrontendPty(name, undefined, undefined, undefined, {
+      connect: () => () => {},
+      resize: (cols, rows) => backend.push([cols, rows]),
+    });
+    const sink = createPaneDimensionSink();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const render = (withTerminal: boolean, width = 800) =>
+      act(() =>
+        root!.render(
+          <div style={{ width, height: 400, overflow: 'hidden' }}>
+            <PaneDimensionProvider sink={sink}>
+              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
+                {withTerminal ? (
+                  <PtyPane
+                    attachments={createWorkspaceTerminalAttachments('workspace-1')}
+                    pty={pty!}
+                    sessionId={pty!.sessionId}
+                    workspaceId="workspace-1"
+                  />
+                ) : null}
+              </PaneSizingContextProvider>
+            </PaneDimensionProvider>
+          </div>
+        )
+      );
+    return { backend, sink, render };
+  }
+
+  /** The grid for xterm's real cell in the pane's measured size. */
+  function realGrid(sink: PaneDimensionSink): [number, number] {
+    const cell = getCellMetrics(pty!.terminal);
+    const size = sink.dimensions;
+    expect(cell).not.toBeNull();
+    expect(size).not.toBeNull();
+    const grid = computeGridDimensions({
+      widthPx: size!.width,
+      heightPx: size!.height,
+      cellWidth: cell!.width,
+      cellHeight: cell!.height,
+      paddingPx: TERMINAL_PADDING_PX,
+    });
+    return [grid!.cols, grid!.rows];
+  }
+
+  const changeFont = async (detail: { fontFamily?: string; fontSize?: number }) => {
+    act(() => {
+      window.dispatchEvent(new CustomEvent('terminal-font-changed', { detail }));
+    });
+    await settle();
+  };
+
+  it('sizes the PTY from the real cell after a font size change', async () => {
+    const { backend, sink, render } = setup('font-size-mounted-together');
+    render(true);
+    await expect.poll(() => backend.length).toBeGreaterThan(0);
+    backend.length = 0;
+
+    await changeFont({ fontSize: 18 });
+
+    const expected = realGrid(sink);
+    expect(backend.at(-1)).toEqual(expected);
+    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
+  });
+
+  it('keeps the font size when only the font family changes', async () => {
+    const { backend, sink, render } = setup('font-family-only');
+    render(true);
+    await expect.poll(() => backend.length).toBeGreaterThan(0);
+    await changeFont({ fontSize: 18 });
+    backend.length = 0;
+
+    await changeFont({ fontFamily: 'monospace' });
+
+    const expected = realGrid(sink);
+    expect(pty!.terminal.options.fontSize).toBe(18);
+    expect(backend.at(-1)).toEqual(expected);
+    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
+  });
+
+  it('sends only the real grid when the controller mounted before the terminal', async () => {
+    const { backend, sink, render } = setup('font-controller-first');
+    render(false);
+    render(true);
+    await expect.poll(() => backend.length).toBeGreaterThan(0);
+    const grid: Array<[number, number]> = [];
+    pty!.terminal.onResize(({ cols, rows }) => grid.push([cols, rows]));
+    backend.length = 0;
+
+    await changeFont({ fontSize: 18 });
+
+    const expected = realGrid(sink);
+    expect(backend).toEqual([expected]);
+    expect(grid).toEqual([expected]);
+  });
+
+  it('sizes the PTY from the real cell when the pane resizes after a font change', async () => {
+    const { backend, sink, render } = setup('font-then-resize');
+    render(true);
+    await expect.poll(() => backend.length).toBeGreaterThan(0);
+    await changeFont({ fontSize: 18 });
+    backend.length = 0;
+
+    render(true, 400);
+    await expect.poll(() => sink.dimensions?.width).toBe(400);
+    await settle();
+
+    const expected = realGrid(sink);
+    expect(backend.at(-1)).toEqual(expected);
+    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
   });
 });
