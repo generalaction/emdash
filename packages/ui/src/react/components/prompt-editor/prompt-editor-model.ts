@@ -367,6 +367,13 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
   const editor = new Editor({
     extensions: [
       StarterKit.configure({
+        // The prompt is sent as plain text. These marks would turn typed or pasted `x`, **x**,
+        // __x__, *x*, _x_ and ~~x~~ into formatting whose delimiters are not sent, and a mark does
+        // not record which delimiter was typed. So they are off, and the text stays as typed.
+        bold: false,
+        code: false,
+        italic: false,
+        strike: false,
         heading: false,
         blockquote: false,
         codeBlock: false,
