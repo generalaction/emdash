@@ -173,34 +173,78 @@ async function isInsideSkillsRoot(fs: PluginFs, dir: string, name: string): Prom
  * separator, `//` or `/./` is never ours, nor is a link written before the store moved.
  */
 function isOurLink(target: string | null, realRoot: string, name: string): boolean {
-  if (target === null || process.platform !== 'win32') return target === join(realRoot, name);
+  return target !== null && samePath(target, join(realRoot, name));
+}
+
+function samePath(a: string, b: string): boolean {
+  if (process.platform !== 'win32') return a === b;
   const plain = (p: string) =>
     p
       .replace(/^\\\\\?\\/, '')
       .replaceAll('/', '\\')
       .toLowerCase();
-  return plain(target) === plain(join(realRoot, name));
+  return plain(a) === plain(b);
+}
+
+/** Whether the link at `path` leads to the skill (a junction to a network path does not). */
+async function leadsToSkill(fs: PluginFs, path: string, name: string): Promise<boolean> {
+  const [link, skill] = await Promise.all(
+    [path, `${SKILLS_ROOT}/${name}`].map((p) => fs.realpath!(p).catch(() => null))
+  );
+  return link !== null && skill !== null && samePath(link, skill);
 }
 
 const errorCode = (error: unknown) => String((error as { code?: unknown })?.code ?? 'error');
+
+/**
+ * Links `name` at `path`: true when our link is there and leads to the skill, false when something
+ * else is there (kept). An entry that vanishes between two reads (another listing removing a link
+ * it just made) is tried once more. A link that does not lead to the skill throws; one made just
+ * now is removed again.
+ */
+async function linkOne(
+  fs: PluginFs,
+  realRoot: string,
+  name: string,
+  path: string,
+  retry = true
+): Promise<boolean> {
+  const gone = async (seen: string | null) => retry && seen === null && !(await fs.exists(path));
+  const current = await fs.readlink!(path);
+  let made = false;
+  if (current === null && !(await fs.exists(path))) {
+    const result = await fs.symlink!(join(realRoot, name), path).then(
+      () => true,
+      async (error: unknown) => {
+        // Another listing may have made the same link just now.
+        const seen = await fs.readlink!(path);
+        if (isOurLink(seen, realRoot, name)) return false;
+        if (await gone(seen)) return null;
+        throw error;
+      }
+    );
+    if (result === null) return linkOne(fs, realRoot, name, path, false);
+    made = result;
+  } else {
+    const seen = current ?? (await fs.readlink!(path));
+    if (!isOurLink(seen, realRoot, name)) {
+      return (await gone(seen)) ? linkOne(fs, realRoot, name, path, false) : false;
+    }
+  }
+  if (!(await leadsToSkill(fs, path, name))) {
+    if (made) await fs.removeLink!(path);
+    throw Object.assign(new Error('link does not resolve'), { code: 'link does not resolve' });
+  }
+  return true;
+}
 
 /** Links `name` into `dirs`; anything else at the path is kept (skipped), failures are reported. */
 async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs: AgentDir[]) {
   const result = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
   for (const { label, dir } of dirs) {
-    const path = `${dir}/${name}`;
     try {
-      const current = await fs.readlink!(path);
-      if (current === null && !(await fs.exists(path))) {
-        await fs.symlink!(join(realRoot, name), path).catch(async (error: unknown) => {
-          // Another listing may have made the same link just now.
-          if (!isOurLink(await fs.readlink!(path), realRoot, name)) throw error;
-        });
-      } else if (!isOurLink(current ?? (await fs.readlink!(path)), realRoot, name)) {
-        result.skipped.push(label);
-        continue;
-      }
-      result.linked.push(label);
+      const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`);
+      (linked ? result.linked : result.skipped).push(label);
     } catch (error) {
       const code = errorCode(error);
       if (code === 'EEXIST') result.skipped.push(label);
@@ -212,16 +256,25 @@ async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs
 
 /**
  * Removes our links (only those) whose skill is no longer in the skills directory, by name or for
- * every entry of the agent folders. Returns the places where removing failed.
+ * every entry of the agent folders. A skill is gone only when the skills directory was listed
+ * without error and has no entry of that name (in any case): an error or doubt, such as a store
+ * the user may not list, leaves every link alone. Returns the places where removing failed.
  */
 async function removeOrphanLinks(fs: PluginFs, realRoot: string, names?: string[]) {
   const failed: string[] = [];
-  for (const { label, dir } of AGENT_SKILL_DIRS) {
+  const stored = () =>
+    fs.readdir!(SKILLS_ROOT).then(
+      (entries) => new Set(entries.map((e) => e.toLowerCase())),
+      () => null
+    );
+  const listed = await stored();
+  for (const { label, dir } of listed ? AGENT_SKILL_DIRS : []) {
     for (const name of names ?? (await fs.list(dir))) {
-      const store = `${SKILLS_ROOT}/${name}`;
       try {
+        if (listed!.has(name.toLowerCase())) continue;
         if (!isOurLink(await fs.readlink!(`${dir}/${name}`), realRoot, name)) continue;
-        if ((await fs.readlink!(store)) !== null || (await fs.exists(store))) continue;
+        // Listed again just before removing: a skill installed meanwhile has its entry by now.
+        if ((await stored())?.has(name.toLowerCase()) ?? true) continue;
         await fs.removeLink!(`${dir}/${name}`);
       } catch (error) {
         failed.push(`${label} (${errorCode(error)})`);
@@ -233,7 +286,7 @@ async function removeOrphanLinks(fs: PluginFs, realRoot: string, names?: string[
 
 /** The resolved skills directory when this file system can make and remove links, else null. */
 async function linkRoot(fs: PluginFs): Promise<string | null> {
-  if (!fs.realpath || !fs.readlink || !fs.symlink || !fs.removeLink) return null;
+  if (!fs.realpath || !fs.readlink || !fs.symlink || !fs.removeLink || !fs.readdir) return null;
   return fs.realpath(SKILLS_ROOT).catch(() => null);
 }
 

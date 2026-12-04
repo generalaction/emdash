@@ -57,7 +57,9 @@ const deviceName = fc
   )
   .map(
     ([device, upper, extension, trailing]) =>
-      [...device].map((c, i) => (upper[i] ? c.toUpperCase() : c)).join('') + extension + trailing
+      device.replace(/./g, (c, i: number) => (upper[i] ? c.toUpperCase() : c)) +
+      extension +
+      trailing
   );
 const skillNameInput = fc.oneof(
   deviceName,

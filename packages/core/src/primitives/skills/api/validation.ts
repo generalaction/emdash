@@ -2,8 +2,16 @@ import type { SkillFrontmatter } from './types';
 
 type BlockScalarStyle = 'literal' | 'folded';
 
+/** Windows device names, with any extension or trailing dots and spaces. */
+const DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?[. ]*$/i;
+
+/** A new skill's name. Device names are refused everywhere, so the skill also works on Windows. */
 export function isValidSkillName(name: string): boolean {
-  return /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) && !name.includes('--');
+  return (
+    /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) &&
+    !name.includes('--') &&
+    !DEVICE_NAME.test(name)
+  );
 }
 
 /**
