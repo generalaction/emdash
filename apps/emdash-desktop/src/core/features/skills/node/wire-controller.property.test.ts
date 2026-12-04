@@ -89,9 +89,8 @@ describe('skills Wire procedures', () => {
         }),
         controller.call('create', { host, name, description: 'd' }),
       ]) {
-        const result = (await call) as { success: boolean; error?: { message: string } };
-        expect(result.success).toBe(false);
-        expect(result.error?.message).toBe(`Invalid skill name: "${name}" (reserved by Windows)`);
+        // Refused by the procedures' input schemas, before the controller runs.
+        await expect(call).rejects.toThrow('Invalid skill name (reserved by Windows)');
       }
     }
   });
