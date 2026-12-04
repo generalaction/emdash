@@ -905,6 +905,84 @@ describe('compact transcript activity', () => {
     }
   });
 
+  it('updates reused message rows when completed history arrives after the next turn starts', async () => {
+    const context = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(context);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:840px;height:720px;';
+    document.body.append(host);
+    const view = createChatView({ context, state, parent: host, compactActivity: true });
+    const commands = ['Run command', 'Wait for command'].map((title, index) => ({
+      kind: 'execute-tool-call' as const,
+      id: `tool-${index}`,
+      seq: index + 1,
+      toolCallId: `call-${index}`,
+      title,
+      command: title,
+      status: 'done' as const,
+    }));
+    const first: TranscriptTurn = {
+      id: 'command-turn',
+      seq: 0,
+      initiator: 'user',
+      items: [
+        { kind: 'message', id: 'command-user', seq: 0, role: 'user', text: 'Run a command' },
+        ...commands,
+      ],
+    };
+    const next: TranscriptTurn = {
+      id: 'follow-up-turn',
+      seq: 1,
+      initiator: 'user',
+      items: [{ kind: 'message', id: 'follow-up-user', seq: 0, role: 'user', text: 'Hello' }],
+    };
+    const start = { generation: 'handoff', historyRevision: 0, lastCommittedTurnSeq: null };
+    const handoff = { ...start, historyRevision: 1, lastCommittedTurnSeq: 0 };
+    const coverage = { fromSeq: null, beforeSeq: null };
+    const row = (index: number) => host.querySelector<HTMLElement>(`[data-index="${index}"]`);
+    const userCard = (id: string) =>
+      host.querySelector<HTMLElement>(`[data-chat-canvas] [data-user-card="${id}"]`);
+
+    try {
+      state.transcript.applyPage({
+        kind: 'available',
+        turns: [],
+        nextCursor: null,
+        position: start,
+        coverage,
+      });
+      state.transcript.observe({ ...start, activeTurn: first });
+      await nextPaint();
+      state.transcript.observe({ ...handoff, activeTurn: next });
+      await expect
+        .poll(() => row(2)?.querySelector('[data-user-card="follow-up-user"]'))
+        .toBeTruthy();
+      await expect.poll(() => row(3)?.textContent).toContain('Working');
+
+      state.transcript.applyPage({
+        kind: 'available',
+        turns: [{ ...first, outcome: { kind: 'done' }, items: [...first.items, assistantReply] }],
+        nextCursor: null,
+        position: handoff,
+        coverage,
+      });
+
+      await expect.poll(() => row(2)?.textContent).toContain(assistantReply.text);
+      await nextPaint();
+      expect(row(2)?.querySelector('[data-user-card]')).toBeNull();
+      const firstCard = userCard('command-user')!.getBoundingClientRect();
+      const nextCard = userCard('follow-up-user')!.getBoundingClientRect();
+      expect(nextCard.left).toBe(firstCard.left);
+      expect(nextCard.width).toBe(firstCard.width);
+      expect(nextCard.top).toBeGreaterThanOrEqual(row(2)!.getBoundingClientRect().bottom - 0.1);
+    } finally {
+      view.dispose();
+      state.dispose();
+      context.dispose();
+      host.remove();
+    }
+  });
+
   it('keeps the settled work row in view when the anchor moves into its disclosure', async () => {
     const context = createChatContext({ theme: DEFAULT_THEME });
     const state = createChatState(context);
