@@ -61,7 +61,8 @@ vi.mock('@core/services/app-db/node/schema', () => ({ sshConnections: {} }));
 vi.mock('@main/lib/logger', () => ({ log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
 vi.mock('@main/lib/childProcessEnv', () => ({ buildExternalToolEnv: () => mocks.launchEnv }));
 
-const { appService } = await import('./service');
+const { appService, buildWindowsOpenCommand, OPEN_IN_PATH_ENV } = await import('./service');
+const { OPEN_IN_APPS } = await import('@core/primitives/open-in-apps/api/open-in-apps');
 
 const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'app-service-property-')));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -260,5 +261,77 @@ describe('AppService.readAudioFileDataUrl', () => {
         }
       })
     );
+  });
+});
+
+describe('Windows open-in commands (property)', () => {
+  // Every Windows template in the catalog that runs through cmd.
+  const windowsTemplates = Object.entries(OPEN_IN_APPS).flatMap(([id, app]) => {
+    const commands = app.platforms?.win32?.openCommands;
+    return commands?.length ? [{ id, commands }] : [];
+  });
+  // Folder names built from the characters cmd and Windows programs treat specially.
+  const windowsName = fc
+    .array(
+      fc.constantFrom(
+        'a',
+        'B',
+        '1',
+        ' ',
+        '&',
+        '|',
+        '<',
+        '>',
+        '^',
+        '%',
+        '!',
+        '(',
+        ')',
+        "'",
+        '$',
+        ',',
+        ';',
+        '=',
+        '%TEMP%',
+        '!TEMP!',
+        '\\'
+      ),
+      { minLength: 1, maxLength: 8 }
+    )
+    .map((parts) => parts.join(''));
+  const windowsTarget = fc
+    .tuple(
+      fc.constantFrom('C:\\', 'D:\\work\\', '\\\\server\\share\\'),
+      windowsName,
+      fc.constantFrom('', '\\', '\\\\')
+    )
+    .map(([root, name, tail]) => `${root}${name}${tail}`);
+
+  it('keeps the folder out of the command text and passes it by variable and working directory', () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...windowsTemplates), windowsTarget, ({ commands }, target) => {
+        const built = buildWindowsOpenCommand(commands, target);
+        const reference = buildWindowsOpenCommand(commands, 'C:\\reference');
+        // The command does not depend on the folder at all.
+        expect(built.args).toEqual(reference.args);
+        expect(built.args.slice(0, 4)).toEqual(['/d', '/v:off', '/s', '/c']);
+        const text = built.args[4]!;
+        expect(text).not.toContain('{{');
+        // Every reference to the folder sits inside double quotes.
+        const refs = text.split(`%${OPEN_IN_PATH_ENV}%`);
+        for (let i = 1; i < refs.length; i += 1) {
+          expect([refs[i - 1]!.at(-1), refs[i]![0]]).toEqual(['"', '"']);
+        }
+        // The folder arrives whole, without a trailing backslash (a drive root keeps `\.`).
+        expect(built.cwd).toBe(target);
+        const bare = target.replace(/\\+$/, '');
+        expect(built.folder).toBe(/^[A-Za-z]:$/.test(bare) ? `${bare}\\.` : bare);
+        expect(built.folder.endsWith('\\')).toBe(false);
+      })
+    );
+  });
+
+  it('refuses a folder path containing a double quote', () => {
+    expect(() => buildWindowsOpenCommand(['code {{path}}'], 'C:\\a"b')).toThrow();
   });
 });

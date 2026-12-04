@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { extname, resolve, sep } from 'node:path';
@@ -569,9 +569,15 @@ class AppService implements Disposable {
       );
     }
 
-    const quoted = (p: string) =>
-      process.platform !== 'win32' ? `'${p.replace(/'/g, "'\\''")}'` : `"${p.replace(/"/g, '""')}"`;
     const commands: string[] = platformConfig?.openCommands ?? [];
+    if (commands.length === 0) throw new Error('Unsupported platform or app');
+
+    if (process.platform === 'win32') {
+      await runWindowsOpenCommand(commands, target);
+      return;
+    }
+
+    const quoted = (p: string) => `'${p.replace(/'/g, "'\\''")}'`;
     const command = commands
       // Replacer functions insert the folder name as is; a replacement string would give `$`
       // sequences in it a special meaning.
@@ -579,8 +585,6 @@ class AppService implements Disposable {
         cmd.replace('{{path}}', () => quoted(target)).replace('{{path_raw}}', () => target)
       )
       .join(' || ');
-
-    if (!command) throw new Error('Unsupported platform or app');
 
     await new Promise<void>((resolve, reject) => {
       exec(command, { cwd: target, env: buildExternalToolEnv() }, (err) => {
@@ -668,3 +672,55 @@ class AppService implements Disposable {
 }
 
 export const appService = new AppService();
+
+/** Environment variable through which a Windows open command receives the folder. */
+export const OPEN_IN_PATH_ENV = 'EMDASH_OPEN_IN_PATH';
+
+/**
+ * Windows: the folder never appears in the command text. `cmd` reads it from an environment
+ * variable, referenced inside double quotes, and expands it once before parsing the line, so
+ * characters such as `&`, `|`, `<`, `>`, `^` and `%` in the folder name are passed on as they are.
+ * Delayed expansion is turned off so `!` is literal too, and the command runs with the folder as
+ * its working directory.
+ */
+export function buildWindowsOpenCommand(
+  commands: readonly string[],
+  target: string
+): { file: string; args: string[]; cwd: string; folder: string } {
+  if (target.includes('"')) throw new Error('Invalid folder path');
+  // A trailing backslash would escape the closing quote for most Windows programs.
+  const trimmed = target.replace(/\\+$/, '');
+  const folder = /^[A-Za-z]:$/.test(trimmed) || trimmed === '' ? `${trimmed}\\.` : trimmed;
+  const command = commands
+    .map((cmd) =>
+      cmd
+        .replace('{{path}}', `"%${OPEN_IN_PATH_ENV}%"`)
+        .replace('{{path_raw}}', `%${OPEN_IN_PATH_ENV}%`)
+    )
+    .join(' || ');
+  return {
+    file: process.env.ComSpec || 'cmd.exe',
+    args: ['/d', '/v:off', '/s', '/c', `"${command}"`],
+    cwd: target,
+    folder,
+  };
+}
+
+async function runWindowsOpenCommand(commands: readonly string[], target: string): Promise<void> {
+  const { file, args, cwd, folder } = buildWindowsOpenCommand(commands, target);
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      file,
+      args,
+      {
+        cwd,
+        env: { ...buildExternalToolEnv(), [OPEN_IN_PATH_ENV]: folder },
+        windowsVerbatimArguments: true,
+      },
+      (err) => {
+        if (err) return reject(err);
+        resolve();
+      }
+    );
+  });
+}

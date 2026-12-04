@@ -119,6 +119,16 @@ describe('AppService.openIn', () => {
         callback(null);
       }
     );
+    mocks.execFile.mockImplementation(
+      (
+        _file: string,
+        _args: string[],
+        _options: ExecFileOptions,
+        callback?: (error: Error | null, stdout: string) => void
+      ) => {
+        callback?.(null, '');
+      }
+    );
     mocks.spawn.mockImplementation(() => {
       const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
       setTimeout(() => child.emit('spawn'), 0);
@@ -367,11 +377,18 @@ describe('AppService.openIn', () => {
       setPlatform('win32');
       const target = `C:\\projects\\${name}`;
       await appService.openIn({ app: 'terminal', path: target });
-      expect(mocks.exec).toHaveBeenCalledWith(
-        `wt -d "${target}" || start cmd /K "cd /d ${target}"`,
-        expect.objectContaining({ cwd: target }),
+      // The folder reaches cmd through an environment variable and the working directory.
+      expect(mocks.execFile).toHaveBeenCalledWith(
+        'cmd.exe',
+        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
+        expect.objectContaining({
+          cwd: target,
+          env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: target }),
+          windowsVerbatimArguments: true,
+        }),
         expect.any(Function)
       );
+      expect(mocks.exec).not.toHaveBeenCalled();
     }
   );
 
@@ -392,18 +409,22 @@ describe('AppService.openIn', () => {
   it('falls back to devenv on PATH when vswhere is missing', async () => {
     mocks.execFile.mockImplementation(
       (
-        _file: string,
+        file: string,
         _args: string[],
         _options: ExecFileOptions,
         callback: (error: Error | null, stdout: string) => void
       ) => {
+        if (file === 'cmd.exe') return callback(null, '');
         callback(Object.assign(new Error('missing'), { code: 'ENOENT' }), '');
       }
     );
     await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
-    expect(mocks.exec).toHaveBeenCalledWith(
-      'start "" devenv "C:/workspace"',
-      expect.any(Object),
+    expect(mocks.execFile).toHaveBeenCalledWith(
+      'cmd.exe',
+      ['/d', '/v:off', '/s', '/c', '"start "" devenv "%EMDASH_OPEN_IN_PATH%""'],
+      expect.objectContaining({
+        env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: 'C:/workspace' }),
+      }),
       expect.any(Function)
     );
     expect(mocks.spawn).not.toHaveBeenCalled();
