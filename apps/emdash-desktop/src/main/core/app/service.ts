@@ -805,7 +805,8 @@ async function lookupCall<T>(
   const wake = () => state.waiting.splice(0).forEach((go) => go());
   const system = root === windowsRoot(lookup.systemRoot);
   const reserved = system || options.reserved === true;
-  const skipKey = system ? options.entry : root;
+  // The project folder's real path neither reads nor marks the skipped drives.
+  const skipKey = reserved ? options.entry : root;
   const skipped = () =>
     Date.now() >= until ||
     state.stuck >= (reserved ? WINDOWS_LOOKUP_WORKERS : WINDOWS_STUCK_CALLS) ||

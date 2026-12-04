@@ -1050,6 +1050,23 @@ describe('AppService.openIn', () => {
         ]);
       });
 
+      it('opens a healthy project on a drive whose PATH folder did not answer', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['D:\\bin'], hanging: ['D:\\bin'] });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        mocks.spawn.mockClear();
+        expect(await openOn('vscode', 'D:\\repo', 500)).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('still asks PATH folders on a drive after the project folder real path timed out', async () => {
+        windowsMachine({ onPath: ['code'], hangingRealpath: ['D:\\repo'] });
+        await openOn('vscode', 'D:\\repo', 2_100);
+        windowsMachine({ onPath: [], pathDirs: ['D:\\bin'], files: ['D:\\bin\\code.exe'] });
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'D:\\bin\\code.exe' })]);
+      });
+
       it('starts nothing when the project folder real path does not answer', async () => {
         windowsMachine({ onPath: ['code'], hangingRealpath: ['D:\\repo'] });
         expect(await openOn('vscode', 'D:\\repo', 2_100)).toBe(
