@@ -224,10 +224,7 @@ async function linkOne(
   let made = false;
   if (current === null && !(await fs.exists(path))) {
     // Windows cannot follow a junction to a network path, so none is made there.
-    if (
-      isNetworkPath(realRoot) ||
-      isNetworkPath((await fs.realpath!(`${SKILLS_ROOT}/${name}`)) ?? '')
-    ) {
+    if (isNetworkPath((await fs.realpath!(`${SKILLS_ROOT}/${name}`)) ?? '')) {
       throw Object.assign(new Error(NETWORK), { code: NETWORK });
     }
     const result = await fs.symlink!(join(realRoot, name), path).then(
