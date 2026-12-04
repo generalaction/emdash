@@ -74,4 +74,29 @@ describe('skillNameProblem', () => {
     );
     expect(skillNameProblem('console')).toBeNull();
   });
+
+  it('keeps the confirmed reserved and allowed forms', () => {
+    for (const name of [
+      'con',
+      'CON',
+      'con.txt',
+      'nul.',
+      'aux ',
+      'Lpt1.tar.gz',
+      'con. ',
+      'com9..',
+    ]) {
+      expect(skillNameProblem(name), name).toBe('This name is reserved by Windows.');
+    }
+    for (const name of ['console', 'com10', 'auxiliary', 'com0', 'lpt']) {
+      expect(skillNameProblem(name), name).not.toBe('This name is reserved by Windows.');
+    }
+  });
+
+  it('handles a 100,000-character name of con and spaces', () => {
+    expect(skillNameProblem(`con${' '.repeat(100_000)}x`)).toBe(
+      'Name must be lowercase letters, numbers, and hyphens (2-64 chars).'
+    );
+    expect(skillNameProblem(`con${' '.repeat(100_000)}`)).not.toBeNull();
+  });
 });

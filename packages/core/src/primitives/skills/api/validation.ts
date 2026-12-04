@@ -2,8 +2,23 @@ import type { SkillFrontmatter } from './types';
 
 type BlockScalarStyle = 'literal' | 'folded';
 
-/** Windows device names, with any extension or trailing dots and spaces. */
-const DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?[. ]*$/i;
+const DEVICE_NAMES = new Set(
+  ['con', 'prn', 'aux', 'nul'].concat(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => [`com${n}`, `lpt${n}`])
+  )
+);
+const NAME_RULE = 'Name must be lowercase letters, numbers, and hyphens (2-64 chars).';
+
+/**
+ * A Windows device name, with any extension or trailing dots and spaces (`con`, `CON`, `con.txt`,
+ * `nul.`, `aux `). Linear: trailing dots and spaces are trimmed, the stem is cut at the first dot.
+ */
+function isDeviceName(name: string): boolean {
+  let end = name.length;
+  while (end > 0 && (name[end - 1] === '.' || name[end - 1] === ' ')) end--;
+  const dot = name.indexOf('.');
+  return DEVICE_NAMES.has(name.slice(0, dot >= 0 && dot < end ? dot : end).toLowerCase());
+}
 
 /** A new skill's name. Device names are refused everywhere, so the skill also works on Windows. */
 export function isValidSkillName(name: string): boolean {
@@ -12,10 +27,10 @@ export function isValidSkillName(name: string): boolean {
 
 /** Why `name` is not a valid name for a new skill, or null when it is. */
 export function skillNameProblem(name: string): string | null {
-  if (DEVICE_NAME.test(name)) return 'This name is reserved by Windows.';
-  if (!/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) || name.includes('--')) {
-    return 'Name must be lowercase letters, numbers, and hyphens (2-64 chars).';
-  }
+  // No file name is longer than 255 characters; nothing longer is matched at all.
+  if (name.length > 255) return NAME_RULE;
+  if (isDeviceName(name)) return 'This name is reserved by Windows.';
+  if (!/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) || name.includes('--')) return NAME_RULE;
   return null;
 }
 
