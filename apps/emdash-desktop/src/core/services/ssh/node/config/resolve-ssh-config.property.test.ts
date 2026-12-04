@@ -18,7 +18,8 @@ import { parseSshGOutput, resolveSshConfig } from './resolve-ssh-config';
 // shown by hand mutation (splitting the list at every space fails with a path containing a
 // space).
 
-const hasSsh = spawnSync('ssh', ['-V']).error === undefined;
+// The generated config holds POSIX paths, which OpenSSH reads back unchanged on POSIX hosts.
+const hasSsh = process.platform !== 'win32' && spawnSync('ssh', ['-V']).error === undefined;
 const dir = mkdtempSync(join(tmpdir(), 'ssh-g-prop-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

@@ -141,6 +141,9 @@ describe('ScriptsRuntime overlapping starts (fc.commands)', () => {
             },
             userEnv: async () => ({ HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' }),
             portProbe: async () => true,
+            // The workspace path and shell are POSIX; without this the runtime would read them
+            // with the host's path rules.
+            platform: 'linux',
           });
           const model: Model = {
             pending: [],

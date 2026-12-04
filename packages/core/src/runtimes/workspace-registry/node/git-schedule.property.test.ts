@@ -14,8 +14,9 @@ import {
 // P1 (fc.commands): for every sequence of {run(tier, spelling), withRepoHold(spelling),
 //   whenIdle(spelling), withWriter(spelling), finish ok/throw} where `spelling` ranges
 //   over different spellings of one repository path (`/r/repo`, `/r/repo/`,
-//   `/r/x/../repo`, `/r/./repo`), after every command each operation is queued, inside or
-//   done, and each whenIdle waiter pending or resolved, exactly as in a model where:
+//   `/r/x/../repo`, `/r/./repo`, or their Windows forms on Windows), after every command
+//   each operation is queued, inside or done, and each whenIdle waiter pending or resolved,
+//   exactly as in a model where:
 //   - runs start in tier order, first come first served, while running < capacity, and
 //     creation/activation also while running < capacity + headroom;
 //   - one idle gate per repository, whatever the spelling, counts creation, activation and
@@ -33,7 +34,12 @@ import {
 //   ExecError message, so a lock line followed by more than ~2,000 characters of output
 //   (or redacted) was not retried.
 
-const SPELLINGS = ['/r/repo', '/r/repo/', '/r/x/../repo', '/r/./repo'];
+// Spellings of one repository in the host's own path style: the schedule keys repositories
+// by the host's native path identity.
+const SPELLINGS =
+  process.platform === 'win32'
+    ? ['C:\\r\\repo', 'C:\\r\\repo\\', 'C:\\r\\x\\..\\repo', 'c:/r/./repo']
+    : ['/r/repo', '/r/repo/', '/r/x/../repo', '/r/./repo'];
 const CAPACITY = 1;
 const HEADROOM = 1;
 const TIERS: GitWorkTier[] = ['creation', 'activation', 'background', 'probe'];
