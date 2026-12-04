@@ -55,7 +55,6 @@ describe('pollDeviceToken', () => {
           const controller = new AbortController();
           let now = 0;
           let waits = 0;
-          let cancelledAt: number | null = null;
           const requestsAt: number[] = [];
           const sleeps: number[] = [];
           const expiresIn = 600;
@@ -76,10 +75,7 @@ describe('pollDeviceToken', () => {
             sleep: async (ms) => {
               sleeps.push(ms);
               now += ms;
-              if (cancelDuringWait === waits) {
-                controller.abort();
-                cancelledAt = requestsAt.length;
-              }
+              if (cancelDuringWait === waits) controller.abort();
               waits += 1;
             },
             fetch: async () => {
@@ -91,23 +87,48 @@ describe('pollDeviceToken', () => {
             },
           });
 
-          if (cancelledAt !== null) {
-            expect(requestsAt.length).toBe(cancelledAt);
-            expect(result.success).toBe(false);
-            return;
+          // Expected outcome, worked out from the script before looking at the result: each wait
+          // lasts the current interval, polling stops at the deadline, `slow_down` adds 5 s, and
+          // a cancel during wait w stops polling before the request that would follow it.
+          let t = 0;
+          let wait = interval;
+          let requests = 0;
+          const expectedSleeps: number[] = [];
+          let expected: { ok: true } | { ok: false; message: RegExp };
+          for (let w = 0; ; w++) {
+            t += wait * 1000;
+            expectedSleeps.push(wait * 1000);
+            if (cancelDuringWait === w) {
+              expected = { ok: false, message: /cancelled/ };
+              break;
+            }
+            if (t >= expiresIn * 1000) {
+              expected = { ok: false, message: /expired/ };
+              break;
+            }
+            const answer = script[requests++] ?? 'pending';
+            if (answer === 'token') {
+              expected = { ok: true };
+              break;
+            }
+            if (answer === 'denied') {
+              expected = { ok: false, message: /denied/ };
+              break;
+            }
+            if (answer === 'expired') {
+              expected = { ok: false, message: /expired/ };
+              break;
+            }
+            if (answer === 'slow_down') wait += 5;
           }
-          // Not cancelled: the first final answer decides, within the deadline.
-          const finalIndex = script.findIndex((a) => ['token', 'denied', 'expired'].includes(a));
-          if (result.success) {
-            expect(script[requestsAt.length - 1]).toBe('token');
-            expect(requestsAt.length - 1).toBe(finalIndex);
-          }
+
+          expect(requestsAt).toHaveLength(requests);
+          expect(result.success).toBe(expected.ok);
+          if (result.success) expect(result.data.accessToken).toBe('tok');
+          else if (!expected.ok) expect(result.error.message).toMatch(expected.message);
+          // Polling only between waits, each request after a full wait and before the deadline.
           for (const at of requestsAt) expect(at).toBeLessThan(expiresIn * 1000);
-          let expectedInterval = interval;
-          sleeps.forEach((ms, i) => {
-            expect(ms).toBe(expectedInterval * 1000);
-            if (script[i] === 'slow_down') expectedInterval += 5;
-          });
+          expect(sleeps).toEqual(expectedSleeps);
         }
       )
     );

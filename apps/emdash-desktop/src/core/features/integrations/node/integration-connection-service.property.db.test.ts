@@ -2,9 +2,12 @@
  * Property test: a cancelled connection saves nothing (real SQLite registry, `main-db`).
  *
  * Law: for every sequence of verified connections for an integration (new accounts, a
- * reconnect of an earlier account, with or without an identity), a connection whose caller has
- * already cancelled stores no account and no credentials and announces no change, while every
- * other connection is saved and announced exactly once.
+ * reconnect of an earlier account, with or without an identity), each with its own API key:
+ * - a connection whose caller has already cancelled stores no account, changes no stored secret
+ *   and announces no change;
+ * - every other connection is saved and announced exactly once;
+ * - after each step, every saved account holds the key of its own latest saved connection, so
+ *   saving one account never changes another account's credential.
  *
  * Guards:
  * - b674a70012 fix(integrations): save nothing when device sign-in is cancelled during the save
@@ -44,18 +47,34 @@ beforeAll(async () => {
 });
 afterAll(() => fixture?.close());
 
-type Model = { accounts: Map<string, string>; announced: number }; // user -> accountId
-type Real = { service: IntegrationConnectionService; announced: () => number; run: number };
+type Model = {
+  accounts: Map<string, string>; // user -> accountId
+  keys: Map<string, string>; // accountId -> API key of its latest saved connection
+  announced: number;
+};
+type Real = {
+  service: IntegrationConnectionService;
+  announced: () => number;
+  run: number;
+  nextKey: (token: string) => string;
+};
+
+/** Every stored secret, by reference. */
+const secrets = () => new Map(fixture.secretStore.secrets);
 
 class Connect implements fc.AsyncCommand<Model, Real> {
   constructor(
     readonly user: string,
     readonly reconnect: boolean,
-    readonly cancelled: boolean
+    readonly cancelled: boolean,
+    readonly token: string
   ) {}
   check = () => true;
   async run(model: Model, real: Real): Promise<void> {
     const before = await fixture.registry.listAccounts('linear');
+    const secretsBefore = secrets();
+    // Distinct within a run: the generated token plus the command's position.
+    const apiKey = real.nextKey(this.token);
     const controller = new AbortController();
     if (this.cancelled) controller.abort();
     const accountId = this.reconnect ? model.accounts.get(this.user) : undefined;
@@ -69,7 +88,7 @@ class Connect implements fc.AsyncCommand<Model, Real> {
           host: 'linear.app',
         },
         displayName: this.user,
-        credentials: { apiKey: `key-${this.user}` },
+        credentials: { apiKey },
       },
       { ...(accountId ? { accountId } : {}), signal: controller.signal }
     );
@@ -77,14 +96,24 @@ class Connect implements fc.AsyncCommand<Model, Real> {
     if (this.cancelled) {
       expect(result.success).toBe(false);
       expect(after).toEqual(before);
+      expect(secrets()).toEqual(secretsBefore);
     } else {
       expect(result.success).toBe(true);
-      if (result.success) model.accounts.set(this.user, result.accountId);
+      if (result.success) {
+        model.accounts.set(this.user, result.accountId);
+        model.keys.set(result.accountId, apiKey);
+      }
       model.announced += 1;
     }
     // One account per connected user, and one announcement per saved connection.
     expect(after.map((a) => a.accountId).sort()).toEqual([...model.accounts.values()].sort());
     expect(real.announced()).toBe(model.announced);
+    // Each account holds its own latest key, and no secret is stored for anything else.
+    for (const [accountId, key] of model.keys) {
+      const stored = await fixture.registry.resolveSecret('linear', accountId);
+      expect(stored === null ? null : JSON.parse(stored)).toEqual({ apiKey: key });
+    }
+    expect(fixture.secretStore.secrets.size).toBe(model.keys.size);
   }
   toString = () =>
     `connect(${this.user}${this.reconnect ? ', reconnect' : ''}${this.cancelled ? ', cancelled' : ''})`;
@@ -92,8 +121,13 @@ class Connect implements fc.AsyncCommand<Model, Real> {
 
 const commands = [
   fc
-    .tuple(fc.constantFrom('ada', 'bob', 'cy'), fc.boolean(), fc.boolean())
-    .map(([user, reconnect, cancelled]) => new Connect(user, reconnect, cancelled)),
+    .tuple(
+      fc.constantFrom('ada', 'bob'),
+      fc.boolean(),
+      fc.boolean(),
+      fc.stringMatching(/^[a-z0-9]{1,6}$/)
+    )
+    .map(([user, reconnect, cancelled, token]) => new Connect(user, reconnect, cancelled, token)),
 ];
 
 describe('IntegrationConnectionService.connectVerified', () => {
@@ -101,8 +135,9 @@ describe('IntegrationConnectionService.connectVerified', () => {
     'saves and announces exactly the connections that were not cancelled',
     async () => {
       await fc.assert(
-        fc.asyncProperty(fc.commands(commands, { maxCommands: 4 }), async (cmds) => {
+        fc.asyncProperty(fc.commands(commands, { maxCommands: 6 }), async (cmds) => {
           const run = runs++;
+          let keys = 0;
           try {
             const accountsChanged = vi.fn();
             const service = new IntegrationConnectionService(
@@ -114,16 +149,22 @@ describe('IntegrationConnectionService.connectVerified', () => {
             );
             await fc.asyncModelRun(
               () => ({
-                model: { accounts: new Map(), announced: 0 },
-                real: { service, announced: () => accountsChanged.mock.calls.length, run },
+                model: { accounts: new Map(), keys: new Map(), announced: 0 },
+                real: {
+                  service,
+                  announced: () => accountsChanged.mock.calls.length,
+                  run,
+                  nextKey: (token) => `lin-${token}-${keys++}`,
+                },
               }),
               cmds
             );
           } finally {
-            // Each attempt starts from an empty registry.
+            // Each attempt starts from an empty registry and an empty secret store.
             for (const account of await fixture.registry.listAccounts('linear')) {
               await fixture.registry.removeAccount('linear', account.accountId);
             }
+            fixture.secretStore.secrets.clear();
           }
         }),
         { interruptAfterTimeLimit: timeoutMs * 0.8, markInterruptAsFailure: true }

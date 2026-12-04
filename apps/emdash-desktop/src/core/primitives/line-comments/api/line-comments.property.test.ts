@@ -38,19 +38,35 @@ const path = fc.oneof(
   text.filter((t) => t.length > 0)
 );
 
+const oid = fc.stringMatching(/^[0-9a-f]{4,8}$/);
 const target = fc.oneof(
-  path.map((p) => ({ kind: 'working-tree' as const, group: 'disk' as const, path: p })),
   fc
-    .tuple(path, fc.integer({ min: 1, max: 99 }))
-    .map(([p, n]) => ({ kind: 'pr' as const, prNumber: n, baseOid: 'b', headOid: 'h', path: p }))
+    .tuple(path, fc.constantFrom('disk' as const, 'staged' as const))
+    .map(([p, group]) => ({ kind: 'working-tree' as const, group, path: p })),
+  fc.tuple(path, fc.integer({ min: 1, max: 99 }), oid, oid).map(([p, n, baseOid, headOid]) => ({
+    kind: 'pr' as const,
+    prNumber: n,
+    baseOid,
+    headOid,
+    path: p,
+  }))
 );
 
 const comment = fc
   .record({ target, lineNumber: fc.integer({ min: 1, max: 500 }), content: text })
   .map((c): LineCommentLike => ({ ...c, filePath: c.target.path }));
 
+/** A target's XML attributes as strings, worked out from the generated target. */
+function expectedAttributes(t: NonNullable<LineCommentLike['target']>): Record<string, string> {
+  return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, String(v)]));
+}
+
+const byKey = (entries: Array<[string, string]>) => entries.sort(([a], [b]) => a.localeCompare(b));
+const byLine = (a: [number, string], b: [number, string]) =>
+  a[0] - b[0] || a[1].localeCompare(b[1]);
+
 describe('formatCommentsForAgent', () => {
-  it('keeps every comment as literal text inside well-formed XML', () => {
+  it('keeps every target and comment as literal text inside well-formed XML', () => {
     fc.assert(
       fc.property(
         fc.array(comment, { minLength: 1, maxLength: 6 }),
@@ -63,28 +79,36 @@ describe('formatCommentsForAgent', () => {
           const xml = out.slice(out.indexOf('<user_comments>'));
           const docXml = new DOMParser().parseFromString(xml, 'text/xml');
           expect(docXml.getElementsByTagName('parsererror')).toHaveLength(0);
-          const targets = Array.from(docXml.getElementsByTagName('target'));
-          // A target is identified by every field of it, worked out here rather than by the code under test.
-          const keys = new Set(
-            comments.map((c) =>
-              JSON.stringify(Object.entries(c.target!).sort(([a], [b]) => a.localeCompare(b)))
-            )
-          );
-          expect(targets).toHaveLength(keys.size);
-          const read = targets.flatMap((t) =>
-            Array.from(t.getElementsByTagName('comment')).map((c) => ({
-              path: t.getAttribute('path'),
-              line: Number(c.getAttribute('line')),
-              content: c.textContent,
-            }))
-          );
-          const sortKey = (c: { path: string | null; line: number; content: string | null }) =>
-            JSON.stringify([c.path, c.line, c.content]);
-          expect(read.map(sortKey).sort()).toEqual(
-            comments
-              .map((c) => sortKey({ path: c.target!.path, line: c.lineNumber, content: c.content }))
-              .sort()
-          );
+
+          // Expected: one target per distinct generated target, with all of its attributes and
+          // all of its comments.
+          const expected = new Map<string, Array<[number, string]>>();
+          for (const c of comments) {
+            const key = JSON.stringify(byKey(Object.entries(expectedAttributes(c.target!))));
+            expected.set(key, [...(expected.get(key) ?? []), [c.lineNumber, c.content]]);
+          }
+
+          const read = new Map<string, Array<[number, string]>>();
+          for (const t of Array.from(docXml.getElementsByTagName('target'))) {
+            const attributes = Array.from(t.attributes).map((a): [string, string] => [
+              a.name,
+              a.value,
+            ]);
+            const key = JSON.stringify(byKey(attributes));
+            expect(read.has(key)).toBe(false);
+            read.set(
+              key,
+              Array.from(t.getElementsByTagName('comment')).map((c): [number, string] => [
+                Number(c.getAttribute('line')),
+                c.textContent ?? '',
+              ])
+            );
+          }
+
+          expect([...read.keys()].sort()).toEqual([...expected.keys()].sort());
+          for (const [key, list] of expected) {
+            expect([...read.get(key)!].sort(byLine)).toEqual([...list].sort(byLine));
+          }
         }
       )
     );
