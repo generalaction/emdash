@@ -12,12 +12,11 @@
  *
  * Driven against the real `ensureProjectRepository` (the step of project creation whose
  * `baseRef` is stored) with a fake git runtime client: `ensureRepository` reports the
- * detected base ref, the `getDefaultBranch` verb answers with the unqualified branch name,
- * as the git runtime does (possibly padded with whitespace), and the refs snapshot lists
- * remote branches as `refs/remotes/<R>/<name>`.
- *
- * This property does not cover default branches whose own name contains '/'
- * (e.g. `release/2.0`); the default branch is generated without '/'.
+ * detected base ref, the `getDefaultBranch` verb answers for the remote it is asked about
+ * with the unqualified branch name, as the git runtime does (possibly padded with
+ * whitespace), and the refs snapshot lists remote branches as `refs/remotes/<R>/<name>`.
+ * Every remote other than R reports a default different from R's, so asking the wrong
+ * remote yields a different answer.
  *
  * Guards:
  *  - 8b83144788 (#1881) project creation stored the detected remote base ref as-is
@@ -43,7 +42,8 @@ type RemoteBranch = { remote: string; branch: string };
 
 type Scenario = {
   detected: string;
-  answer: DefaultAnswer;
+  /** What `getDefaultBranch` answers, per remote it is asked about. */
+  answers: Record<string, DefaultAnswer>;
   branches: RemoteBranch[];
   /** `<R>/<D>` when every condition for the upgrade holds, otherwise undefined. */
   upgrade: string | undefined;
@@ -63,10 +63,15 @@ const qualifiedScenario: fc.Arbitrary<Scenario> = fc
     defaultBranch: fc.constantFrom(...DEFAULTS),
     padding: fc.constantFrom('', ' ', '\t'),
     remoteHasDefault: fc.boolean(),
+    otherDefaults: fc.array(fc.nat({ max: DEFAULTS.length - 2 }), {
+      minLength: REMOTES.length,
+      maxLength: REMOTES.length,
+    }),
     others: otherBranches,
   })
   .map((facts): Scenario => {
     const { remote, defaultBranch, answerKind, remoteHasDefault } = facts;
+    const alternatives = DEFAULTS.filter((d) => d !== defaultBranch);
     const isDefault = (b: RemoteBranch) => b.remote === remote && b.branch === defaultBranch;
     const branches = facts.others.filter((b) => !isDefault(b));
     if (remoteHasDefault) branches.push({ remote, branch: defaultBranch });
@@ -74,9 +79,15 @@ const qualifiedScenario: fc.Arbitrary<Scenario> = fc
       answerKind === 'branch'
         ? { kind: 'branch', reported: `${facts.padding}${defaultBranch}${facts.padding}` }
         : { kind: answerKind };
+    const answers = Object.fromEntries(
+      REMOTES.map((r, i): [string, DefaultAnswer] => [
+        r,
+        r === remote ? answer : { kind: 'branch', reported: alternatives[facts.otherDefaults[i]] },
+      ])
+    );
     return {
       detected: `${remote}/${facts.detectedBranch}`,
-      answer,
+      answers,
       branches,
       upgrade:
         answerKind === 'branch' && remoteHasDefault ? `${remote}/${defaultBranch}` : undefined,
@@ -90,21 +101,23 @@ const localScenario: fc.Arbitrary<Scenario> = fc
     reported: fc.constantFrom(...DEFAULTS),
     branches: otherBranches,
   })
-  .map(({ detected, reported, branches }) => ({
+  .map(({ detected, reported, branches }): Scenario => ({
     detected,
-    answer: { kind: 'branch', reported },
+    answers: Object.fromEntries(REMOTES.map((r) => [r, { kind: 'branch', reported }])),
     branches,
     upgrade: undefined,
   }));
 
-function fakeGit({ detected, answer, branches }: Scenario) {
+function fakeGit({ detected, answers, branches }: Scenario) {
   return {
     ensureRepository: async () => ({
       success: true,
       data: { rootPath: hostPathFromNative('/repo'), baseRef: detected },
     }),
     repository: {
-      getDefaultBranch: async () => {
+      getDefaultBranch: async ({ remote }: { remote: string }) => {
+        const answer = answers[remote];
+        if (!answer) throw new Error(`unknown remote ${remote}`);
         if (answer.kind === 'throws') throw new Error('git exploded');
         if (answer.kind === 'failure') {
           return { success: false, error: { type: 'git-error', message: 'no remote HEAD' } };
