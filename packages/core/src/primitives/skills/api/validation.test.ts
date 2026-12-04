@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isValidSkillName, parseFrontmatter } from './validation';
+import { isValidSkillName, parseFrontmatter, skillNameProblem } from './validation';
 
 describe('parseFrontmatter', () => {
   it('parses single-line quoted values', () => {
@@ -86,5 +86,22 @@ describe('isValidSkillName', () => {
     ]) {
       expect(isValidSkillName(name)).toBe(false);
     }
+  });
+});
+
+
+describe('skillNameProblem', () => {
+  it('explains Windows device names, including extensions and trailing dots', () => {
+    for (const name of ['con', 'nul', 'aux', 'prn', 'com1', 'lpt9', 'con.txt', 'nul.', 'Lpt1.tar.gz']) {
+      expect(skillNameProblem(name)).toBe('This name is reserved by Windows.');
+    }
+  });
+
+  it('explains invalid syntax and accepts a valid name', () => {
+    expect(skillNameProblem('Bad Name')).toBe(
+      'Name must be lowercase letters, numbers, and hyphens (1-64 chars).'
+    );
+    expect(skillNameProblem('a')).toBeNull();
+    expect(skillNameProblem('console')).toBeNull();
   });
 });

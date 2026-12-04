@@ -512,6 +512,115 @@ describe('agent links', () => {
     }
   });
 
+  // Windows: a junction cannot point to a network path, so none is made there.
+  for (const root of [
+    '\\\\localhost\\skillshare\\skillstore',
+    '//localhost/skillshare/skillstore',
+    '\\\\?\\UNC\\localhost\\skillshare\\skillstore',
+    '\\\\.\\UNC\\localhost\\skillshare\\skillstore',
+    '\\??\\UNC\\localhost\\skillshare\\skillstore',
+  ]) {
+    it(`makes no link to a skills folder on a network path (${root})`, async () => {
+      const { real } = await makeHome(false, true);
+      try {
+        const fs = createLocalPluginFs(real.home);
+        const linked: string[] = [];
+        const deps = {
+          agentHost: {
+            fs: {
+              ...fs,
+              realpath: async (p: string) =>
+                p === STORE
+                  ? root
+                  : p.startsWith(`${STORE}/`)
+                    ? `${root}/${p.slice(STORE.length + 1)}`
+                    : fs.realpath!(p),
+              symlink: async (t: string, p: string) => (linked.push(p), fs.symlink!(t, p)),
+            },
+            homeDir: real.home,
+          },
+          logger: noopLogger,
+        } as unknown as AgentConfigRuntimeDeps;
+        const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+        const result = await manager.installSkill({
+          id: 'alpha',
+          skillMdContent: skillMd('alpha'),
+        });
+        expect(result.success).toBe(true);
+        expect(linked).toEqual([]);
+        const alpha = result.success ? result.data.find((s) => s.installId === 'alpha') : undefined;
+        expect(alpha?.agentLinks?.failed).toEqual([
+          '~/.agents/skills (the skills folder is on a network path)',
+          '~/.claude/skills (the skills folder is on a network path)',
+        ]);
+      } finally {
+        await rm(real.root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('links a skills folder on a local path written in a long or device form', async () => {
+    const { real } = await makeHome(false, false);
+    try {
+      const fs = createLocalPluginFs(real.home);
+      const local = '\\\\?\\C:\\Users\\tester\\.agentskills';
+      const deps = {
+        agentHost: {
+          fs: {
+            ...fs,
+            realpath: async (p: string) =>
+              p === STORE
+                ? local
+                : p.startsWith(`${STORE}/`)
+                  ? `${local}/${p.slice(STORE.length + 1)}`
+                  : p.startsWith('.agents/skills/')
+                    ? `${local}/${p.slice(15)}`
+                    : fs.realpath!(p),
+          },
+          homeDir: real.home,
+        },
+        logger: noopLogger,
+      } as unknown as AgentConfigRuntimeDeps;
+      const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+      const result = await manager.installSkill({ id: 'alpha', skillMdContent: skillMd('alpha') });
+      const alpha = result.success ? result.data.find((s) => s.installId === 'alpha') : undefined;
+      expect(alpha?.agentLinks?.linked).toEqual(['~/.agents/skills']);
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a new link that does not resolve and cannot be removed, and leaves it', async () => {
+    const { real } = await makeHome(false, false);
+    try {
+      const fs = createLocalPluginFs(real.home);
+      const deps = {
+        agentHost: {
+          fs: {
+            ...fs,
+            realpath: async (p: string) => (p.startsWith('.agents/') ? null : fs.realpath!(p)),
+            removeLink: async () => {
+              throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+            },
+          },
+          homeDir: real.home,
+        },
+        logger: noopLogger,
+      } as unknown as AgentConfigRuntimeDeps;
+      const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+      const result = await manager.installSkill({ id: 'alpha', skillMdContent: skillMd('alpha') });
+      const alpha = result.success ? result.data.find((s) => s.installId === 'alpha') : undefined;
+      expect(alpha?.agentLinks?.failed).toEqual([
+        '~/.agents/skills (link does not resolve; removing it failed: EPERM)',
+      ]);
+      expect(await readlink(path.join(real.home, '.agents/skills/alpha'))).toBe(
+        path.join(real.realStore, 'alpha')
+      );
+    } finally {
+      await rm(real.root, { recursive: true, force: true });
+    }
+  });
+
   it('checks for ~/.claude once per listing', async () => {
     const { real } = await makeHome(false, true);
     try {
