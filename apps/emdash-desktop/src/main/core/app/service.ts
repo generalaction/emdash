@@ -772,7 +772,8 @@ async function readAppPath(key: string, lookup: WindowsLookup): Promise<string |
  * The full path of the program a command starts: the first `<PATH entry>\<program><PATHEXT
  * extension>` that exists, and for `start` also the App Paths entry. Only an existing file with a
  * runnable extension outside the project folder is accepted. An App Execution Alias (such as
- * `wt.exe`) is a link that `stat` may not follow, so a link that `lstat` sees is accepted too.
+ * `wt.exe`) cannot be opened for reading, so `stat` fails with EACCES or EPERM where `lstat`
+ * succeeds; such a file counts as existing, and its written path is compared with the folder.
  */
 async function findWindowsProgram(command: string, lookup: WindowsLookup) {
   const { start, program } = parseWindowsCommand(command);
@@ -787,9 +788,10 @@ async function findWindowsProgram(command: string, lookup: WindowsLookup) {
     if (!win32.isAbsolute(candidate) || !runnable.includes(win32.extname(key))) return false;
     const exists = await stat(candidate).then(
       (info) => info.isFile(),
-      () =>
+      (error: NodeJS.ErrnoException) =>
+        ['EACCES', 'EPERM'].includes(error.code ?? '') &&
         lstat(candidate).then(
-          (info) => info.isSymbolicLink(),
+          () => true,
           () => false
         )
     );
@@ -862,7 +864,13 @@ async function runWindowsOpenCommand(
     // No pipes and no console window: the app would inherit the pipes and keep them open.
     const child = spawn(launch.file, launch.args, {
       cwd: systemRoot,
-      env: { ...toolEnv, [OPEN_IN_PATH_ENV]: folder, [OPEN_IN_PROGRAM_ENV]: chosen.program },
+      env: {
+        ...toolEnv,
+        [OPEN_IN_PATH_ENV]: folder,
+        [OPEN_IN_PROGRAM_ENV]: chosen.program,
+        // cmd leaves its current directory out of program search.
+        NoDefaultCurrentDirectoryInExePath: '1',
+      },
       windowsVerbatimArguments: true,
       windowsHide: true,
       stdio: 'ignore',

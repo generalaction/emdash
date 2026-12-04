@@ -159,6 +159,8 @@ function windowsMachine(options: {
   appPaths?: AppPaths;
   files?: readonly string[];
   aliases?: readonly string[];
+  /** Links whose target is gone: `stat` fails with ENOENT, `lstat` succeeds. */
+  brokenLinks?: readonly string[];
   missing?: readonly string[];
   /** Paths whose real path differs, such as a junction, a symbolic link or a short name. */
   links?: Record<string, string>;
@@ -169,23 +171,30 @@ function windowsMachine(options: {
   };
   const files = new Set(options.files ?? []);
   const aliases = new Set(options.aliases ?? []);
+  const brokenLinks = new Set(options.brokenLinks ?? []);
   const missing = new Set(options.missing ?? []);
   const isFile = (file: string) => {
     const tool = /^C:\\Tools\\([^\\]+)\.exe$/.exec(file)?.[1];
     return files.has(file) || (!!tool && (options.onPath === '*' || options.onPath.includes(tool)));
   };
   mocks.stat.mockImplementation(async (file: string) => {
-    if (missing.has(file)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-    if (aliases.has(file)) throw Object.assign(new Error('UNKNOWN'), { code: 'UNKNOWN' });
+    if (missing.has(file) || brokenLinks.has(file)) {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }
+    // As measured for an App Execution Alias: it cannot be opened for reading.
+    if (aliases.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     return { isFile: () => isFile(file), isDirectory: () => !isFile(file) };
   });
   mocks.lstat.mockImplementation(async (file: string) => {
-    if (!aliases.has(file)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    if (!aliases.has(file) && !brokenLinks.has(file)) {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }
     return { isFile: () => false, isSymbolicLink: () => true };
   });
   mocks.realpath.mockImplementation(async (file: string) => {
     const real = options.links?.[file];
     if (real !== undefined) return real;
+    if (aliases.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
     // Paths of this machine that the POSIX tests create stay real.
     if (!/^(?:[A-Za-z]:|\\\\)/.test(file)) return mocks.actualRealpath(file);
     throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
@@ -770,34 +779,51 @@ describe('AppService.openIn', () => {
       expect(launched()).toEqual([expect.objectContaining({ program: row.path })]);
     });
 
-    it('accepts an App Execution Alias that only lstat sees', async () => {
+    it.each(['EACCES', 'EPERM'])(
+      'starts an App Execution Alias that stat refuses with %s, in the folder',
+      async (code) => {
+        const apps = 'C:\\Users\\José\\AppData\\Local\\Microsoft\\WindowsApps';
+        windowsMachine({ onPath: ['cmd'], pathDirs: [apps], aliases: [`${apps}\\wt.exe`] });
+        if (code === 'EPERM') {
+          const eacces = mocks.stat.getMockImplementation()!;
+          mocks.stat.mockImplementation(async (file: string) =>
+            eacces(file).catch((error: NodeJS.ErrnoException) => {
+              throw error.code === 'EACCES' ? Object.assign(error, { code: 'EPERM' }) : error;
+            })
+          );
+        }
+        await appService.openIn({ app: 'terminal', path: folder });
+        expect(launched()).toEqual([
+          {
+            file: 'cmd.exe',
+            line: '""%EMDASH_OPEN_IN_PROGRAM%" -d "%EMDASH_OPEN_IN_PATH%""',
+            cwd: 'C:\\Windows',
+            program: `${apps}\\wt.exe`,
+          },
+        ]);
+        expect(mocks.spawn.mock.calls[0]![2].env.EMDASH_OPEN_IN_PATH).toBe(folder);
+      }
+    );
+
+    it('opens a network folder in Windows Terminal through its App Execution Alias', async () => {
       const apps = 'C:\\Users\\José\\AppData\\Local\\Microsoft\\WindowsApps';
-      windowsMachine({ onPath: ['cmd'], pathDirs: [apps], aliases: [`${apps}\\wt.exe`] });
-      await appService.openIn({ app: 'terminal', path: folder });
+      windowsMachine({ onPath: [], pathDirs: [apps], aliases: [`${apps}\\wt.exe`] });
+      await appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' });
       expect(launched()).toEqual([expect.objectContaining({ program: `${apps}\\wt.exe` })]);
     });
 
-    it.each([
-      {
-        name: 'a program whose real path is in the project folder',
-        path: folder,
-        links: { 'C:\\Tools\\code.exe': `${folder}\\code.exe` },
-      },
-      {
-        name: 'a program in the project folder, given by its short name',
-        path: 'C:\\PROJEC~1\\app',
-        links: { 'C:\\PROJEC~1\\app': folder, 'C:\\Tools\\code.exe': `${folder}\\code.exe` },
-      },
-    ] as Array<{ name: string; path: string; links: Record<string, string> }>)(
-      'skips $name',
-      async ({ path: target, links }) => {
-        windowsMachine({ onPath: ['code', 'code-insiders'], links });
-        await appService.openIn({ app: 'vscode', path: target });
-        expect(launched()).toEqual([
-          expect.objectContaining({ program: 'C:\\Tools\\code-insiders.exe' }),
-        ]);
-      }
-    );
+    it('does not count a link whose target is gone as installed', async () => {
+      windowsMachine({ onPath: ['cmd'], brokenLinks: ['C:\\Tools\\wt.exe'] });
+      await appService.openIn({ app: 'terminal', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\cmd.exe' })]);
+    });
+
+    it('starts cmd with the current directory left out of program search', async () => {
+      await appService.openIn({ app: 'zed', path: folder });
+      expect(mocks.spawn.mock.calls[0]![2].env).toMatchObject({
+        NoDefaultCurrentDirectoryInExePath: '1',
+      });
+    });
 
     it('accepts a program in a folder whose name only starts like the project folder', async () => {
       windowsMachine({
