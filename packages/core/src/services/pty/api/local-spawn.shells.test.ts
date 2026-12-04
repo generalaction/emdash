@@ -144,7 +144,7 @@ describe('resolveLocalPtySpawn for csh, read by the reference csh reader', () =>
 
   /** What the /bin/sh trampoline would run, decoded by /bin/sh instead of run. */
   function decoded(trampolineInner: string): string {
-    const out = spawnSync('/bin/sh', ['-c', trampolineInner.replace(/^eval /, "printf '%s' ")], {
+    const out = spawnSync('/bin/sh', ['-c', trampolineInner.replace('eval "', `printf '%s' "`)], {
       encoding: 'utf8',
     });
     expect(out.stderr).toBe('');

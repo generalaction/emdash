@@ -87,8 +87,9 @@ export function formatPosixTrampoline(posixLine: string): string {
       }
     } else format += character;
   }
-  // `--`: a format starting with `-` is not an option.
-  return `exec /bin/sh -c 'eval "$(printf -- "${format}")"'`;
+  // `--`: a format starting with `-` is not an option. The `.` printed after the line keeps
+  // its trailing newlines through the command substitution; exactly that `.` is removed again.
+  return `exec /bin/sh -c '__emdash_line=$(printf -- "${format}"; printf .); eval "\${__emdash_line%.}"'`;
 }
 
 const TRAMPOLINE_ESCAPED = new Set(["'", '\\', '!', '\n', '$', '`', '"']);

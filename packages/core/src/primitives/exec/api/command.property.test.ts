@@ -180,7 +180,7 @@ describe('command lines (property): arguments arrive unchanged', () => {
     // What `eval` would run, printed instead of run; one start per variant.
     const script = payloads
       .map((payload) => readCshWords(formatPosixTrampoline(payload))[3]!)
-      .map((inner) => inner.replace(/^eval /, "printf '%s\\0' "))
+      .map((inner) => inner.replace('eval "', `printf '%s\\0' "`))
       .join('\n');
     for (const sh of shells.filter((shell) => shell.family === 'posix' && shell.name !== 'fish')) {
       const out = spawnSync(sh.path, [...sh.args, script], { encoding: 'utf8', cwd: scratch });
@@ -189,6 +189,82 @@ describe('command lines (property): arguments arrive unchanged', () => {
       );
     }
   });
+
+  it('delivers a script unchanged through the complete trampoline, trailing newlines included', () => {
+    const scripts = [
+      '',
+      'printf a',
+      'printf a\n',
+      'printf a\n\n\n',
+      "printf '%s|' foo \\\n",
+      "cat <<'E'\nline\nE\n",
+      '\n\n\n',
+    ];
+    for (const sh of shells.filter((shell) => shell.family === 'posix' && shell.name !== 'fish')) {
+      // One start of the shell under test, which also runs as the inner /bin/sh: for each
+      // script, what eval receives (the inner part, printing instead of running), the script
+      // run directly as `sh -c script`, and the script run through the whole wrapper, each
+      // run with its exit status.
+      const own = `${sh.path} ${sh.args.join(' ')}`;
+      const wrapped = (script: string) =>
+        formatPosixTrampoline(script).replace('exec /bin/sh -c ', `${own} `);
+      const report = scripts
+        .map((script) =>
+          [
+            readCshWords(formatPosixTrampoline(script))[3]!.replace('eval "', 'printf "%s" "'),
+            `printf '\\001'`,
+            `${own} ${quoteArg(script, 'posix')}; printf '[%s]\\001' $?`,
+            `${wrapped(script)}; printf '[%s]\\001' $?`,
+          ].join('\n')
+        )
+        .join('\n');
+      const out = spawnSync(sh.path, [...sh.args, report], { encoding: 'utf8', cwd: scratch });
+      const parts = out.stdout.split('\u0001');
+      for (const [index, script] of scripts.entries()) {
+        const [seen, direct, throughWrapper] = parts.slice(3 * index, 3 * index + 3);
+        expect({ shell: sh.name, script, seen, out: throughWrapper }).toEqual({
+          shell: sh.name,
+          script,
+          seen: script,
+          out: direct,
+        });
+      }
+    }
+  });
+
+  it(
+    'delivers generated scripts to eval unchanged, whatever they end with, a batch per start',
+    () => {
+      const scriptArb = fc
+        .tuple(argArb, fc.constantFrom('', '\n', '\n\n\n', '\\\n', ' \\\n\n', '\n.', '.\n'))
+        .map(([body, ending]) => body + ending);
+      const scripts = fc.sample(scriptArb);
+      for (const sh of shells.filter(
+        (shell) => shell.family === 'posix' && shell.name !== 'fish'
+      )) {
+        for (let start = 0; start < scripts.length; start += BATCH) {
+          const batch = scripts.slice(start, start + BATCH);
+          // The part each trampoline hands to /bin/sh, run by this shell, printing what eval
+          // would receive.
+          const lines = batch.map((script) =>
+            readCshWords(formatPosixTrampoline(script))[3]!.replace('eval "', 'printf "%s\\0" "')
+          );
+          const out = spawnSync(sh.path, [...sh.args, lines.join('\n')], {
+            encoding: 'utf8',
+            cwd: scratch,
+          });
+          expect(out.stderr).toBe('');
+          const seen = out.stdout.split('\0').slice(0, -1);
+          const failing = batch.find((script, index) => seen[index] !== script);
+          if (failing !== undefined) {
+            expect.fail(`${sh.name}: ${JSON.stringify(failing)} did not reach eval unchanged`);
+          }
+          expect(seen).toHaveLength(batch.length);
+        }
+      }
+    },
+    TIMEOUT
+  );
 
   it('as fixed words in the trampoline, and as csh words, read by the reference csh reader', () => {
     fc.assert(
