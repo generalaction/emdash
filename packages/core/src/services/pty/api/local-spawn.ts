@@ -1,7 +1,9 @@
 import { getWindowsEnvValue } from '#primitives/agent-env/api';
 import {
+  assertFitsOneArgument,
   formatCommandLine,
-  quoteArg,
+  formatPosixTrampoline,
+  UnquotableShellArgumentError,
   type CommandSpec,
   type NativeInvocation,
 } from '#primitives/exec/api';
@@ -101,8 +103,30 @@ function getSetupWrapperArgs(intent: PtySpawnIntent): string[] {
 }
 
 function argvToPosixShellLine(intent: PtySpawnIntent, command: string, args: string[]): string {
-  const family = intent.shellProfile?.family === 'csh' ? 'csh' : 'posix';
-  return formatCommandLine({ command, args }, family);
+  return formatArgvForShell({ command, args }, intent.shellProfile);
+}
+
+/** `line` prefixed with `exec`, unless it already replaces the shell itself. */
+function execLine(line: string): string {
+  return line.startsWith('exec ') ? line : `exec ${line}`;
+}
+
+/**
+ * The argv as one line, for the profile's shell, that runs exactly that argv. When the family
+ * cannot carry an argument (csh and characters beyond the BMP), the argv runs through
+ * `/bin/sh` from a line every supported shell reads alike.
+ */
+function formatArgvForShell(
+  argv: { command: string; args: string[] },
+  profile: ResolvedPtyShellProfile | undefined
+): string {
+  const family = profile?.family === 'csh' ? 'csh' : 'posix';
+  try {
+    return formatCommandLine(argv, family, profile?.resolvedShellId);
+  } catch (error) {
+    if (family !== 'csh' || !(error instanceof UnquotableShellArgumentError)) throw error;
+    return formatPosixTrampoline(`exec ${formatCommandLine(argv, 'posix')}`);
+  }
 }
 
 function wrapCmdExeCommandLine(commandLine: string): string {
@@ -253,7 +277,9 @@ function resolvePosixSpawn(
       return {
         invocation: argvInvocation(shell, [
           ...setupWrapperArgs,
-          `${intent.shellSetup} && exec ${quoteArg(shell, 'posix')} ${interactiveArgs.join(' ')}`,
+          `${intent.shellSetup} && ${execLine(
+            formatArgvForShell({ command: shell, args: interactiveArgs }, intent.shellProfile)
+          )}`,
         ]),
         cwd: intent.cwd,
         warnings: [],
@@ -325,7 +351,7 @@ export function resolveLocalPtySpawn({
 }): ResolvedLocalPtySpawn {
   if (platform === 'win32') return { ...resolveWindowsSpawn(intent, env, fileExists), env };
 
-  const resolved = resolvePosixSpawn(intent, env, platform);
+  const resolved = fitsLinuxArguments(resolvePosixSpawn(intent, env, platform), platform);
   if (!intent.tmux) return { ...resolved, env };
   const { invocation } = resolved;
   if (invocation.kind !== 'argv') throw new Error('tmux requires a POSIX argv invocation');
@@ -337,10 +363,25 @@ export function resolveLocalPtySpawn({
     intent.tmux.identity
   );
   return {
-    ...resolved,
-    invocation: argvInvocation('/bin/sh', ['-c', launch.shellLine]),
+    ...fitsLinuxArguments(
+      { ...resolved, invocation: argvInvocation('/bin/sh', ['-c', launch.shellLine]) },
+      platform
+    ),
     env: launch.env,
   };
+}
+
+/**
+ * Report a line too long for one argument on Linux by its size, before anything is spawned.
+ */
+function fitsLinuxArguments(
+  resolved: ResolvedPlatformSpawn,
+  platform: NodeJS.Platform
+): ResolvedPlatformSpawn {
+  if (platform === 'linux' && resolved.invocation.kind === 'argv') {
+    for (const argument of resolved.invocation.argv) assertFitsOneArgument(argument);
+  }
+  return resolved;
 }
 
 export function logLocalPtySpawnWarnings(

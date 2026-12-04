@@ -10,3 +10,12 @@ export type NativeInvocation =
       /** Preformatted arguments only, excluding the executable. Treat as opaque after creation. */
       rawArguments: string;
     };
+
+/**
+ * Whether cmd.exe reads this invocation's command line. Every `windows-command-line` invocation is
+ * `cmd.exe /d /s /c` or `/k`: a command after a cmd shell setup, a `.cmd`/`.bat` program, a shell
+ * line run by cmd, or an interactive cmd shell after its setup.
+ */
+export function passesThroughCmd(invocation: NativeInvocation): boolean {
+  return invocation.kind === 'windows-command-line';
+}

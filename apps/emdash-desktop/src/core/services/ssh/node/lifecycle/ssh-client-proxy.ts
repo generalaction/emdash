@@ -1,4 +1,9 @@
-import { formatCommandLine, type Command } from '@emdash/core/primitives/exec/api';
+import {
+  assertFitsOneArgument,
+  formatCommandLine,
+  formatPosixTrampoline,
+  type Command,
+} from '@emdash/core/primitives/exec/api';
 import type { Client, ClientChannel } from 'ssh2';
 import type {
   SshClientProxy as SshClientProxyContract,
@@ -8,6 +13,15 @@ import type {
 } from '@core/primitives/ssh/api/node/ssh-client-proxy';
 import { execOnClient } from '../operations/exec';
 import { openChannel } from '../operations/open-channel';
+
+/**
+ * Whether the POSIX sh family, fish, csh and tcsh all read `line` as the same words: no
+ * backslash, `!`, newline or character beyond the Basic Multilingual Plane, and no word that
+ * starts with `=` (zsh expands `=word`).
+ */
+function readAlikeEverywhere(line: string): boolean {
+  return /^[^\\!\n\u{10000}-\u{10FFFF}]*$/u.test(line) && !/(?:^|\s)=/u.test(line);
+}
 
 /**
  * Stable reference to an ssh2 Client that survives reconnects.
@@ -93,16 +107,39 @@ export class SshClientProxy implements SshClientProxyContract {
     );
   }
 
-  /** Runs a structured command through the current live connection with bounded resources. */
+  /**
+   * Runs a structured command through the current live connection with bounded resources.
+   * The server hands the line to the account's login shell, which need not be POSIX: a line
+   * that every supported login shell reads the same goes as is; anything else runs through
+   * `/bin/sh`.
+   */
   exec(command: Command, options?: SshExecOptions): Promise<SshExecResult> {
-    const { client, signal } = this.captureConnection(options?.signal);
-    return execOnClient(client, formatCommandLine(command, 'posix'), { ...options, signal });
+    const line = formatCommandLine(command, 'posix');
+    return this.runPosix(line, readAlikeEverywhere(line) ? line : undefined, options);
   }
 
-  /** Runs an explicit POSIX shell script through the current live connection. */
+  /** Runs an explicit POSIX shell script through `/bin/sh`, whatever the login shell is. */
   execScript(script: string, options?: SshExecOptions): Promise<SshExecResult> {
+    return this.runPosix(script, undefined, options);
+  }
+
+  /**
+   * The server passes the command to the login shell as one argument, which Linux caps at
+   * 131,071 bytes; a longer line is refused with its size before anything is sent.
+   */
+  private runPosix(
+    posixText: string,
+    direct: string | undefined,
+    options?: SshExecOptions
+  ): Promise<SshExecResult> {
+    const line = direct ?? formatPosixTrampoline(posixText);
+    try {
+      assertFitsOneArgument(line);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const { client, signal } = this.captureConnection(options?.signal);
-    return execOnClient(client, script, { ...options, signal });
+    return execOnClient(client, line, { ...options, signal });
   }
 
   /** Each operation stays bound to the physical connection on which it started. */

@@ -1,4 +1,8 @@
-import { formatCommandLine, quoteArg } from '@emdash/core/primitives/exec/api';
+import {
+  formatCommandLine,
+  formatPosixTrampoline,
+  quoteArg,
+} from '@emdash/core/primitives/exec/api';
 
 type RemoteEditorScheme = 'vscode' | 'vscodium' | 'cursor' | 'zed';
 
@@ -89,7 +93,10 @@ type RemoteTerminalExecInput = {
  * - keep session alive even when SHELL is unset/invalid by chaining shell fallbacks
  */
 export function buildRemoteTerminalShellCommand(targetPath: string): string {
-  return `cd ${quoteArg(targetPath, 'posix')} && (if command -v infocmp >/dev/null 2>&1 && [ -n "\${TERM:-}" ] && infocmp "\${TERM}" >/dev/null 2>&1; then :; else export TERM=xterm-256color; fi) && (exec "\${SHELL:-/bin/bash}" || exec /bin/bash || exec /bin/sh)`;
+  // Run by the remote login shell, which need not be POSIX: hand the script to /bin/sh.
+  return formatPosixTrampoline(
+    `cd ${quoteArg(targetPath, 'posix')} && (if command -v infocmp >/dev/null 2>&1 && [ -n "\${TERM:-}" ] && infocmp "\${TERM}" >/dev/null 2>&1; then :; else export TERM=xterm-256color; fi) && (exec "\${SHELL:-/bin/bash}" || exec /bin/bash || exec /bin/sh)`
+  );
 }
 
 /**
