@@ -734,23 +734,56 @@ function windowsPathKey(value: string): string {
 type WindowsLookup = {
   env: NodeJS.ProcessEnv;
   systemRoot: string;
-  folder: string;
-  /** Settles when the time for one click's lookup is up; `timedOut` then records a skip. */
+  folderKeys: string[];
+  runnable: string[];
+  /** When the click's lookup time is up, and a promise that settles then. */
+  endsAt: number;
   deadline: Promise<undefined>;
   timedOut: boolean;
+  /** One check per PATH entry per click, shared by the app's commands. */
+  probes: Map<string, Promise<boolean>>;
 };
 
 /** How long one click may spend looking programs up. */
 export const WINDOWS_LOOKUP_MS = 5_000;
+/** How long a PATH entry that did not answer within the lookup time is skipped. */
+export const WINDOWS_DEAD_ENTRY_MS = 60_000;
+/** File system calls the lookup may have in flight; the others of the four workers stay free. */
+export const WINDOWS_LOOKUP_CALLS = 2;
+
+/** Lookup state shared by clicks: entries skipped until a time, and calls in flight. */
+export const windowsLookupState = {
+  dead: new Map<string, number>(),
+  calls: 0,
+  waiting: [] as Array<() => void>,
+};
+
+/** Runs a file system call of the lookup once a slot is free; the slot passes to the next. */
+async function lookupCall<T>(call: () => Promise<T>): Promise<T> {
+  const state = windowsLookupState;
+  if (state.calls < WINDOWS_LOOKUP_CALLS) state.calls++;
+  else await new Promise<void>((go) => state.waiting.push(go));
+  try {
+    return await call();
+  } finally {
+    const next = state.waiting.shift();
+    if (next) next();
+    else state.calls--;
+  }
+}
 
 const answer = <T>(work: Promise<T>) => work.then((value) => ({ value }));
 
 /**
- * The answer, or undefined if the click's lookup time runs out first. An answer that arrived
- * before the deadline still counts after it, because it was wrapped when its work started.
+ * The answer, or undefined if the time runs out first. An answer that arrived before the
+ * deadline still counts after it, because it was wrapped when its work started.
  */
-async function beforeDeadline<T>(answered: Promise<{ value: T }>, lookup: WindowsLookup) {
-  const result = await Promise.race([answered, lookup.deadline]);
+async function beforeDeadline<T>(
+  answered: Promise<{ value: T }>,
+  lookup: WindowsLookup,
+  deadline = lookup.deadline
+) {
+  const result = await Promise.race([answered, deadline]);
   if (!result) lookup.timedOut = true;
   return result?.value;
 }
@@ -794,76 +827,139 @@ async function readAppPath(key: string, lookup: WindowsLookup): Promise<string |
 }
 
 /**
- * The full path of the program a command starts: the first `<PATH entry>\<program><PATHEXT
- * extension>` that exists, and for `start` also the App Paths entry. Only an existing file with a
- * runnable extension outside the project folder is accepted. An App Execution Alias (such as
- * `wt.exe`) cannot be opened for reading, so `stat` fails with EACCES or EPERM where `lstat`
- * succeeds; such a file counts as existing, and its written path is compared with the folder.
+ * Whether a candidate is a program: an existing file with a runnable extension outside the
+ * project folder. An App Execution Alias (such as `wt.exe`) cannot be opened for reading, so
+ * `stat` fails with EACCES or EPERM where `lstat` succeeds; such a file counts as existing, and
+ * its written path is compared with the folder.
  */
-async function findWindowsProgram(command: string, lookup: WindowsLookup) {
-  const { start, program } = parseWindowsCommand(command);
-  const runnable = (envValue(lookup.env, 'PATHEXT', 'win32') || '.COM;.EXE;.BAT;.CMD')
-    .toLowerCase()
-    .split(';')
-    .filter(Boolean);
-  const real = realpath(lookup.folder).catch(() => lookup.folder);
-  const folder = [lookup.folder, (await beforeDeadline(answer(real), lookup)) ?? lookup.folder];
-  const folderKeys = folder.map(windowsPathKey);
-  const accept = async (candidate: string) => {
-    const key = windowsPathKey(candidate);
-    if (!win32.isAbsolute(candidate) || !runnable.includes(win32.extname(key))) return false;
-    const exists = await stat(candidate).then(
-      (info) => info.isFile(),
-      (error: NodeJS.ErrnoException) =>
-        ['EACCES', 'EPERM'].includes(error.code ?? '') &&
-        lstat(candidate).then(
-          (info) => !info.isDirectory(),
-          () => false
-        )
-    );
-    if (!exists) return false;
-    const keys = [candidate, await realpath(candidate).catch(() => candidate)].map(windowsPathKey);
-    return !keys.some((k) => folderKeys.some((f) => k === f || k.startsWith(`${f}\\`)));
-  };
-  // App Paths answers are started now, with the PATH search, so a slow PATH entry cannot use up
-  // their time; they are used only if PATH has no match.
-  const registered = (start ? ['HKCU', 'HKLM'] : []).map((root) => {
+async function isWindowsProgram(candidate: string, lookup: WindowsLookup) {
+  const key = windowsPathKey(candidate);
+  if (!win32.isAbsolute(candidate) || !lookup.runnable.includes(win32.extname(key))) return false;
+  const exists = await lookupCall(() => stat(candidate)).then(
+    (info) => info.isFile(),
+    (error: NodeJS.ErrnoException) =>
+      ['EACCES', 'EPERM'].includes(error.code ?? '') &&
+      lookupCall(() => lstat(candidate)).then(
+        (info) => !info.isDirectory(),
+        () => false
+      )
+  );
+  if (!exists) return false;
+  const real = await lookupCall(() => realpath(candidate)).catch(() => candidate);
+  const keys = [candidate, real].map(windowsPathKey);
+  return !keys.some((k) => lookup.folderKeys.some((f) => k === f || k.startsWith(`${f}\\`)));
+}
+
+/**
+ * Whether a PATH entry is a folder that answers, checked once per click with one call. An entry
+ * whose check has not answered after the lookup time is skipped for a minute, so an unreachable
+ * share holds at most one file system worker per minute.
+ */
+function probeEntry(dir: string, lookup: WindowsLookup): Promise<boolean> {
+  const key = windowsPathKey(dir);
+  const dead = windowsLookupState.dead;
+  let probe = lookup.probes.get(key);
+  if (!probe) {
+    if ((dead.get(key) ?? 0) > Date.now()) probe = Promise.resolve(false);
+    else {
+      dead.delete(key);
+      probe = lookupCall(() => {
+        const slow = setTimeout(
+          () => dead.set(key, Date.now() + WINDOWS_DEAD_ENTRY_MS),
+          WINDOWS_LOOKUP_MS
+        );
+        return stat(dir).finally(() => clearTimeout(slow));
+      }).then(
+        (info) => info.isDirectory(),
+        () => false
+      );
+    }
+    lookup.probes.set(key, probe);
+  }
+  return probe;
+}
+
+/**
+ * The first `<entry>\<program><extension>` that is a program, in PATH order. Every entry is
+ * started at once (its extensions in parallel, once the entry answers) and the answers are taken
+ * in order until the deadline, so an entry that does not answer delays a later hit at most until
+ * then.
+ */
+async function searchEntries(dirs: string[], program: string, lookup: WindowsLookup) {
+  const checks = dirs.map((dir) =>
+    answer(
+      probeEntry(dir, lookup).then(async (alive) => {
+        if (!alive) return undefined;
+        const candidates = lookup.runnable.map((ext) => win32.resolve(dir, program + ext));
+        const ok = await Promise.all(candidates.map((c) => isWindowsProgram(c, lookup)));
+        return candidates.find((_, i) => ok[i]);
+      })
+    )
+  );
+  for (const check of checks) {
+    const found = await beforeDeadline(check, lookup);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * The program an App Paths entry registers, if it is a program. The read gets the time left, but
+ * at least a second, so a slow PATH entry cannot leave it none.
+ */
+async function searchAppPaths(program: string, lookup: WindowsLookup) {
+  const left = lookup.endsAt - Date.now();
+  let timer: NodeJS.Timeout | undefined;
+  const deadline =
+    left >= 1_000
+      ? lookup.deadline
+      : new Promise<undefined>((done) => (timer = setTimeout(done, 1_000, undefined)));
+  const checks = ['HKCU', 'HKLM'].map((root) => {
     const key = `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${program}.exe`;
     return answer(
       readAppPath(key, lookup)
         .catch(() => undefined)
         .then(async (value) => {
           const path = value?.trim().replace(/^"(.*)"$/, '$1');
-          return path && (await accept(path)) ? path : undefined;
+          return path && (await isWindowsProgram(path, lookup)) ? path : undefined;
         })
     );
   });
+  try {
+    for (const check of checks) {
+      const found = await beforeDeadline(check, lookup, deadline);
+      if (found) return found;
+    }
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The full path of each command's program, in command order. Local PATH entries are searched for
+ * every command at once. A command not found there goes on to network PATH entries and, for
+ * `start`, to App Paths, but only if no earlier command was found locally: that earlier command
+ * wins anyway, so an ordinary click asks no network entry and starts no extra process.
+ */
+function findWindowsPrograms(commands: readonly string[], lookup: WindowsLookup) {
   const dirs = (envValue(lookup.env, 'PATH', 'win32') ?? '')
     .split(';')
     .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
-    .filter(Boolean);
-  // Local entries first, then network ones, so an unreachable share is not asked until the
-  // local entries have answered. Within each group, every entry is checked at once (all its
-  // extensions in parallel) and the answers are taken in PATH order until the deadline.
-  const network = (dir: string) => /^[\\/]{2}/.test(dir);
-  for (const group of [dirs.filter((dir) => !network(dir)), dirs.filter(network)]) {
-    const checks = group.map((dir) => {
-      const candidates = runnable.map((ext) =>
-        win32.resolve(lookup.systemRoot, dir, program + ext)
-      );
-      const ok = Promise.all(candidates.map(accept));
-      return answer(ok.then((found) => candidates.find((_, i) => found[i])));
-    });
-    for (const check of checks) {
-      const found = await beforeDeadline(check, lookup);
-      if (found) return found;
-    }
-  }
-  for (const check of registered) {
-    const found = await beforeDeadline(check, lookup);
-    if (found) return found;
-  }
-  return undefined;
+    .filter(Boolean)
+    .map((dir) => win32.resolve(lookup.systemRoot, dir));
+  const network = (dir: string) => /^[\\/]{2}(?![?.][\\/])/.test(dir);
+  const local = dirs.filter((dir) => !network(dir));
+  const parsed = commands.map(parseWindowsCommand);
+  const localHits = parsed.map(({ program }) => searchEntries(local, program, lookup));
+  return parsed.map(({ start, program }, i) =>
+    localHits[i]!.then(async (hit) => {
+      if (hit) return hit;
+      if ((await Promise.all(localHits.slice(0, i))).some(Boolean)) return undefined;
+      const registered = start ? searchAppPaths(program, lookup) : undefined;
+      return (await searchEntries(dirs.filter(network), program, lookup)) ?? (await registered);
+    })
+  );
 }
 
 /**
@@ -894,14 +990,29 @@ async function runWindowsOpenCommand(
   const deadline = new Promise<undefined>((done) => {
     timer = setTimeout(done, WINDOWS_LOOKUP_MS, undefined);
   });
-  const lookup: WindowsLookup = { env: toolEnv, systemRoot, folder, deadline, timedOut: false };
+  const runnable = (envValue(toolEnv, 'PATHEXT', 'win32') || '.COM;.EXE;.BAT;.CMD')
+    .toLowerCase()
+    .split(';')
+    .filter(Boolean);
+  const lookup: WindowsLookup = {
+    env: toolEnv,
+    systemRoot,
+    folderKeys: [],
+    runnable,
+    endsAt: Date.now() + WINDOWS_LOOKUP_MS,
+    deadline,
+    timedOut: false,
+    probes: new Map(),
+  };
   let chosen: { command: string; program: string } | undefined;
   try {
-    // Every command is looked up at once. The first command in order whose program is found
-    // wins: an earlier command is waited for until it answers or the time is up, and each
-    // lookup ends by the deadline on its own.
-    const lookups = usable.map((command) =>
-      findWindowsProgram(command, lookup).catch(() => undefined)
+    const real = lookupCall(() => realpath(folder)).catch(() => folder);
+    const realFolder = (await beforeDeadline(answer(real), lookup)) ?? folder;
+    lookup.folderKeys = [folder, realFolder].map(windowsPathKey);
+    // The first command in order whose program is found wins: an earlier command is waited for
+    // until it answers or the time is up, and each lookup ends by the deadline on its own.
+    const lookups = findWindowsPrograms(usable, lookup).map((found) =>
+      found.catch(() => undefined)
     );
     for (const [i, found] of lookups.entries()) {
       const program = await found;
