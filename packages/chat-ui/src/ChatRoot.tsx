@@ -325,7 +325,13 @@ export function ChatRoot(props: ChatRootProps) {
   // composer === 'slot') or by the external padBottom prop.
   // TRANSCRIPT_VERTICAL_PADDING is added on both paths so there is always
   // 32px of breathing room below the last row.
-  const [slotPadBottom, setSlotPadBottom] = createSignal(0);
+  const [slotPadBottom, setSlotPadBottomSignal] = createSignal(0);
+  const setSlotPadBottom = (height: number) => {
+    if (height === untrack(slotPadBottom)) return;
+    // Composer growth can turn a fitting transcript into an overflowing one.
+    needsProject = true;
+    setSlotPadBottomSignal(height);
+  };
   const padBottom = () => {
     if (props.composer === 'slot') return slotPadBottom() + TRANSCRIPT_VERTICAL_PADDING;
     const v = props.padBottom;
@@ -464,14 +470,11 @@ export function ChatRoot(props: ChatRootProps) {
   // INVARIANT: derives from virt.total() (real measured heights) and is added
   // only in contentH — never fed back into virt — so there is no feedback loop
   // and the heightmap is never polluted with reserve padding.
-  //
-  // Gated by pinUserMessages so views that don't need this behavior are unaffected.
-  // lastUserUnitIdx() is memoized on transcript changes, not per streaming tick.
   const activeTurnReserve = () => {
     if (!props.pinUserMessages) return 0;
-    const idx = lastUserUnitIdx();
-    if (idx < 0) return 0;
-    const tailHeight = totalHeight() - virt.top(idx);
+    const index = lastUserUnitIdx();
+    if (index < 0) return 0;
+    const tailHeight = totalHeight() - virt.top(index);
     // Subtract padBottom (composer height + TRANSCRIPT_VERTICAL_PADDING) so the
     // reserve grants exactly enough room to bring the user message flush to the
     // top edge, not past it. Without this, a short agent response allows the
@@ -479,7 +482,11 @@ export function ChatRoot(props: ChatRootProps) {
     return Math.max(0, viewHeight() - padBottom() - tailHeight);
   };
 
-  const contentH = () => totalHeight() + padTop() + padBottom() + activeTurnReserve();
+  const contentH = () => {
+    const height = totalHeight() + padTop() + padBottom();
+    // A fitting transcript needs no scroll range, even when a new prompt is pinned.
+    return height > viewHeight() ? height + activeTurnReserve() : height;
+  };
   const maxScrollTop = () => Math.max(0, contentH() - viewHeight());
 
   // ── Flat unit view (two-tier, incremental) ────────────────────────────────
@@ -571,10 +578,23 @@ export function ChatRoot(props: ChatRootProps) {
     setCommittedUnitsVersion((v) => v + 1);
   });
 
+  const pendingUserMessage = createMemo(() => {
+    const prompt = state().session.state.pendingPrompt;
+    if (!prompt) return undefined;
+    return {
+      kind: 'message',
+      role: 'user',
+      id: prompt.id,
+      seq: 0,
+      text: prompt.text,
+      attachments: prompt.attachments,
+    } as const satisfies ChatMessage;
+  });
+
   const activeUnits = createMemo(() => {
     committedUnitsVersion();
     const at = state().transcript.state.activeTurnSnapshot;
-    const pendingPrompt = state().session.state.pendingPrompt;
+    const pendingPrompt = pendingUserMessage();
     if ((!at || at.items.length === 0) && !pendingPrompt)
       return [] as ReturnType<typeof flattenTier>;
     const prevKind =
@@ -586,16 +606,7 @@ export function ChatRoot(props: ChatRootProps) {
           id: `pending:${pendingPrompt.id}:turn`,
           seq: 0,
           initiator: 'user',
-          items: [
-            {
-              kind: 'message',
-              id: pendingPrompt.id,
-              seq: 0,
-              role: 'user',
-              text: pendingPrompt.text,
-              attachments: pendingPrompt.attachments,
-            } as TranscriptTurn['items'][number],
-          ],
+          items: [pendingPrompt as TranscriptTurn['items'][number]],
         } satisfies TranscriptTurn)
       : null;
     const turns = [...(at ? [at] : []), ...(pendingTurn ? [pendingTurn] : [])];
@@ -700,41 +711,21 @@ export function ChatRoot(props: ChatRootProps) {
     );
   });
 
-  // ── Last user message unit index ──────────────────────────────────────────
-  // Finds the first unit index (in the full units() view) for the last user-
-  // role message. Scans activeTurn first so the reserve picks up the freshly-
-  // sent message during streaming (ACP bundles the prompt + response into one
-  // activeTurn), then falls back to committed. Used by reservedBottom below.
-  //
-  // Memoized on committedUnitsVersion + activeTurn identity so it does not
-  // recompute on every streaming text patch (only on structural turn changes).
+  // Reserve space for the latest user prompt in an overflowing transcript,
+  // including when it moves between the optimistic, active, and history rows.
   const lastUserUnitIdx = createMemo(() => {
     committedUnitsVersion();
-    const transcript = state().transcript.state;
-    let targetId: string | null = null;
-
-    // 1. Scan activeTurn backward for the latest user message.
+    const model = state();
+    const transcript = model.transcript.state;
+    const pending = model.session.state.pendingPrompt;
     const active = transcript.activeTurnSnapshot;
-    if (active) {
-      for (let i = active.items.length - 1; i >= 0; i--) {
-        const item = active.items[i];
-        if (item && item.kind === 'message' && (item as ChatMessage).role === 'user') {
-          targetId = item.id;
-          break;
-        }
-      }
-    }
-
-    // 2. Include outgoing turns retained while their history page is pending.
-    if (targetId === null) {
-      targetId = findLastUserMessageId(transcript.displayTurns);
-    }
-
-    if (targetId === null) return -1;
-
-    // 3. Map itemId to its first unit index via the O(1) committed map +
-    //    O(activeTurn) scan — no full units() scan needed.
-    return firstUnitIndexOf(targetId);
+    const id =
+      pending?.id ??
+      (active ? findLastUserMessageId([active]) : null) ??
+      findLastUserMessageId(transcript.displayTurns);
+    // A pending prompt follows the active tier, whose length can change independently.
+    if (pending) activeUnits();
+    return id === null ? -1 : firstUnitIndexOf(id);
   });
 
   // ── Pure geometry compute functions (called from write phase only) ─────────
@@ -941,7 +932,7 @@ export function ChatRoot(props: ChatRootProps) {
         const rowTop = virt.top(i) + padTop();
         const target =
           m.edge === 'top' ? rowTop + m.offset : rowTop + virt.size(i) - viewHeight() + m.offset;
-        const next = Math.max(0, target);
+        const next = Math.max(0, Math.min(target, maxScrollTop()));
         // Sub-pixel no-op guard: if the settle correction is smaller than 1 px
         // (anchor already matches the current position), skip the write so the
         // browser thumb is never perturbed by a near-zero adjustment.
@@ -1511,7 +1502,11 @@ export function ChatRoot(props: ChatRootProps) {
 
     const roHeight = new ResizeObserver((entries) => {
       const h = entries[0]?.contentRect.height;
-      if (h && h > 0) setViewHeight(h);
+      if (h && h > 0 && h !== viewHeight()) {
+        // A resize can change whether there's room to restore the current anchor.
+        needsProject = true;
+        setViewHeight(h);
+      }
     });
     roHeight.observe(el);
     onCleanup(() => roHeight.disconnect());
@@ -1727,16 +1722,14 @@ export function ChatRoot(props: ChatRootProps) {
                   {(ps) => {
                     // Resolve the ChatMessage reactively via itemId (stable) so
                     // a stale unit-index lookup can never hand a wrong item to
-                    // PinnedUserMessage. findItemById searches committed-then-active
-                    // so live active-turn user messages resolve too.
+                    // PinnedUserMessage. The optimistic card has no transcript item yet.
                     const pinnedItem = (): ChatMessage | undefined => {
                       const itemId = ps().itemId;
                       if (!itemId) return undefined;
-                      const transcript = state().transcript;
-                      const item = transcript.findItemById(itemId);
-                      return item && item.kind === 'message' && item.role === 'user'
-                        ? (item as ChatMessage)
-                        : undefined;
+                      const item = state().transcript.findItemById(itemId);
+                      if (item?.kind === 'message' && item.role === 'user') return item;
+                      const pending = pendingUserMessage();
+                      return pending?.id === itemId ? pending : undefined;
                     };
                     return (
                       <Show when={pinnedItem()}>

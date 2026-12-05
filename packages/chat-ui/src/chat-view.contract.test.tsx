@@ -12,7 +12,7 @@ import { createChatContext } from '@/chat-context';
 import { createChatView } from '@/chat-view';
 import { generateMockTranscript } from '@/mock-transcript';
 import type { ChatPlanEntry, TranscriptTurn } from '@/model';
-import { createChatState } from '@/state/chat-state';
+import { createChatState, pinTopMode } from '@/state/chat-state';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -261,7 +261,253 @@ describe('plan preview fade', () => {
   });
 });
 
+describe('pinned prompts in overflowing chats', () => {
+  it.each(['reopen', 'history acknowledgment', 'resize', 'composer growth'] as const)(
+    'preserves the prompt position after %s',
+    async (handoff) => {
+      const ctx = createChatContext({ theme: DEFAULT_THEME });
+      const state = createChatState(ctx, { uri: 'pinned-chat' });
+      const other = createChatState(ctx, { uri: 'other-chat' });
+      const previous: TranscriptTurn = {
+        id: 'previous-turn',
+        seq: 0,
+        initiator: 'user',
+        items: [
+          { kind: 'message', id: 'previous-prompt', seq: 0, role: 'user', text: 'Write a list' },
+          {
+            kind: 'message',
+            id: 'previous-answer',
+            seq: 1,
+            role: 'assistant',
+            text: Array.from({ length: 10 }, (_, index) => `Line ${index + 1}`).join('\n\n'),
+          },
+        ],
+        outcome: { kind: 'done' },
+      };
+      const turn: TranscriptTurn = {
+        id: 'short-turn',
+        seq: 1,
+        initiator: 'user',
+        items: [
+          {
+            kind: 'message',
+            id: 'actual-prompt',
+            promptId: 'optimistic-prompt',
+            seq: 0,
+            role: 'user',
+            text: 'Hello',
+          },
+          { kind: 'message', id: 'reply', seq: 1, role: 'assistant', text: 'Hi!' },
+        ],
+      };
+      const position = {
+        generation: 'pinning',
+        historyRevision: 0,
+        lastCommittedTurnSeq: 0,
+      };
+      state.transcript.applyPage({
+        kind: 'available',
+        turns: [previous],
+        nextCursor: null,
+        position,
+        coverage: { fromSeq: null, beforeSeq: null },
+      });
+
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:280px;';
+      const startsFitting = handoff === 'resize' || handoff === 'composer growth';
+      if (startsFitting) host.style.height = '720px';
+      document.body.appendChild(host);
+      const composer = document.createElement('div');
+      composer.style.height = '40px';
+      const view = createChatView({
+        context: ctx,
+        state,
+        parent: host,
+        pinUserMessages: true,
+        composer: handoff === 'composer growth' ? 'slot' : undefined,
+      });
+      view.composerSlot?.appendChild(composer);
+      const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
+      const inset = (id: string) => {
+        const card = host.querySelector<HTMLElement>(`[data-chat-canvas] [data-user-card="${id}"]`);
+        return card
+          ? Math.round(card.getBoundingClientRect().top - scroll.getBoundingClientRect().top)
+          : null;
+      };
+
+      try {
+        await expect.poll(() => scroll.clientHeight).toBe(startsFitting ? 720 : 280);
+        state.session.setPendingPrompt({ id: 'optimistic-prompt', text: 'Hello', attachments: [] });
+        view.setScrollMode(pinTopMode('optimistic-prompt'));
+
+        if (startsFitting) {
+          await expect.poll(() => inset('optimistic-prompt')).toBeGreaterThan(32);
+          expect(scroll.scrollHeight).toBe(scroll.clientHeight);
+          if (handoff === 'composer growth') composer.style.height = '440px';
+          else host.style.height = '280px';
+          await expect.poll(() => inset('optimistic-prompt')).toBe(8);
+        } else {
+          await expect.poll(() => inset('optimistic-prompt')).toBe(8);
+          if (handoff === 'reopen') {
+            state.transcript.activeTurn.set(turn);
+            await expect.poll(() => inset('actual-prompt')).toBe(8);
+          }
+          const completed = { ...turn, outcome: { kind: 'done' as const } };
+          state.transcript.applyPage({
+            kind: 'available',
+            turns: [previous, completed],
+            nextCursor: null,
+            position: { ...position, historyRevision: 1, lastCommittedTurnSeq: 1 },
+            coverage: { fromSeq: null, beforeSeq: null },
+          });
+          await expect.poll(() => inset('actual-prompt')).toBe(8);
+          if (handoff === 'reopen') {
+            view.setModel(other);
+            await nextPaint();
+            view.setModel(state);
+            await expect.poll(() => inset('actual-prompt')).toBe(8);
+          }
+        }
+      } finally {
+        view.dispose();
+        state.dispose();
+        other.dispose();
+        ctx.dispose();
+        host.remove();
+      }
+    }
+  );
+
+  it('pins the optimistic user card when its top scrolls out of view', async () => {
+    const ctx = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(ctx);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:280px;';
+    document.body.appendChild(host);
+    const view = createChatView({ context: ctx, state, parent: host, pinUserMessages: true });
+    const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
+    const pending = {
+      id: 'long-pending-prompt',
+      text: Array.from({ length: 25 }, (_, i) => `Paragraph ${i + 1} of the pending prompt.`).join(
+        '\n\n'
+      ),
+    };
+
+    try {
+      state.session.setPendingPrompt(pending);
+      state.expandedUserId.set(pending.id);
+      await expect.poll(() => scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight + 64);
+      view.scrollToBottom();
+      await expect
+        .poll(
+          () =>
+            host.querySelector('[aria-hidden="true"] [data-user-card="long-pending-prompt"]')
+              ?.textContent
+        )
+        .toContain('Paragraph 1 of the pending prompt.');
+    } finally {
+      view.dispose();
+      state.dispose();
+      ctx.dispose();
+      host.remove();
+    }
+  });
+});
+
 describe('ChatView.setModel', () => {
+  it.each(['saved history', 'a previously live turn'])(
+    'opens a short completed chat at its normal inset after %s',
+    async (source) => {
+      const ctx = createChatContext({ theme: DEFAULT_THEME });
+      const other = createChatState(ctx, { uri: 'other-chat' });
+      const short = createChatState(ctx, { uri: 'short-chat' });
+      const turn: TranscriptTurn = {
+        id: 'short-turn',
+        seq: 0,
+        initiator: 'user',
+        items: [
+          {
+            kind: 'message',
+            id: 'short-user',
+            seq: 0,
+            role: 'user',
+            text: 'Hi',
+            promptId: 'pending-user',
+          },
+          {
+            kind: 'message',
+            id: 'short-reply',
+            seq: 1,
+            role: 'assistant',
+            text: 'Hi! What can I help with?',
+          },
+        ],
+      };
+      other.transcript.history.seed(generateMockTranscript(12, 2));
+      if (source === 'saved history') {
+        short.transcript.history.seed([{ ...turn, outcome: { kind: 'done' } }]);
+      }
+
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:720px;';
+      document.body.appendChild(host);
+      const view = createChatView({
+        context: ctx,
+        state: other,
+        parent: host,
+        composer: 'slot',
+        stickToBottom: true,
+        pinUserMessages: true,
+      });
+
+      try {
+        const composer = document.createElement('div');
+        composer.style.height = '82px';
+        view.composerSlot!.appendChild(composer);
+        const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
+        const promptCard = (id: string) =>
+          host.querySelector<HTMLElement>(`[data-chat-canvas] [data-user-card="${id}"]`);
+        const shortLayout = (id = 'short-user') => {
+          const prompt = promptCard(id);
+          if (!prompt) return null;
+          return {
+            inset: prompt.getBoundingClientRect().top - scroll.getBoundingClientRect().top,
+            scrollTop: scroll.scrollTop,
+            overflow: scroll.scrollHeight - scroll.clientHeight,
+          };
+        };
+        const fittedLayout = { inset: 32, scrollTop: 0, overflow: 0 };
+
+        view.setModel(short);
+        if (source === 'saved history') {
+          await expect.poll(shortLayout).toEqual(fittedLayout);
+        } else {
+          short.session.setPendingPrompt({ id: 'pending-user', text: 'Hi', attachments: [] });
+          view.setScrollMode(pinTopMode('pending-user'));
+          await expect.poll(() => shortLayout('pending-user')).toEqual(fittedLayout);
+
+          short.transcript.activeTurn.set(turn);
+          await expect.poll(shortLayout).toEqual(fittedLayout);
+          short.transcript.activeTurn.commit();
+          await expect.poll(shortLayout).toEqual(fittedLayout);
+        }
+
+        view.setModel(other);
+        await expect.poll(() => scroll.scrollTop).toBeGreaterThan(32);
+        expect(promptCard('short-user')).toBeNull();
+        view.setModel(short);
+        await expect.poll(shortLayout).toEqual(fittedLayout);
+      } finally {
+        view.dispose();
+        short.dispose();
+        other.dispose();
+        ctx.dispose();
+        host.remove();
+      }
+    }
+  );
+
   it('swaps models without throwing', async () => {
     const ctx = createChatContext({ theme: DEFAULT_THEME });
     const stateA = createChatState(ctx, { uri: 'conv-a' });
