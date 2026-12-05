@@ -12,6 +12,7 @@ import type {
   AcpRuntimeError,
   AcpSendPromptError,
   AcpSetOptionError,
+  AgentState,
   InvalidStateError,
   NormalizedEvent,
   PromptInput,
@@ -222,9 +223,18 @@ export class SessionCell {
 
   endReplay(at = Date.now()): void {
     const previousRunningAgentCount = this.lastRunningAgentCount;
+    // Ending the replay settles children that never reported how their run ended.
+    const parsers = [
+      this.transcript,
+      ...this.subagents.sessionIds().map((sessionId) => this.subagents.get(sessionId)!),
+    ];
+    const previousAgents = parsers.map((parser) => parser.agents);
     this.transcript.endReplay(at);
     this.subagents.endReplay(at);
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
+    parsers.forEach((parser, i) =>
+      this.endFinishedChildSessions(previousAgents[i]!, parser.agents)
+    );
     this.applyEvent({ type: 'ReplayEnded', status: 'complete' });
     this.emitTranscriptChanged();
     // Subagents were folded while replaying, when nothing was published for them.
@@ -270,6 +280,7 @@ export class SessionCell {
     }
 
     const previousRunningAgentCount = this.lastRunningAgentCount;
+    const previousAgents = this.transcript.agents;
     this.transcript.pushEvent(event);
     if (event.kind === 'subagent_session') {
       this.subagents.settle(event);
@@ -278,7 +289,7 @@ export class SessionCell {
     }
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
-    this.endChildSessionIfReported(event);
+    this.endFinishedChildSessions(previousAgents, this.transcript.agents, event);
     if (idleTranscriptEvent) this.scheduleQuiesce();
     this.emitTranscriptChanged();
   }
@@ -286,10 +297,15 @@ export class SessionCell {
   /** An update a subagent (ACP child session `sessionId`) sent on its own session. */
   pushSubagent(sessionId: string, event: NormalizedEvent): void {
     const previousRunningAgentCount = this.lastRunningAgentCount;
+    const previousAgents = this.subagents.get(sessionId)?.agents ?? [];
     this.subagents.push(sessionId, event);
     // A subagent the child started keeps this conversation working too.
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
-    this.endChildSessionIfReported(event);
+    this.endFinishedChildSessions(
+      previousAgents,
+      this.subagents.get(sessionId)?.agents ?? [],
+      event
+    );
   }
 
   async prompt(
@@ -756,17 +772,31 @@ export class SessionCell {
     return { kind: sessionlessAgentRuns ? 'unattributed' : 'turn' };
   }
 
-  private endChildSessionIfReported(event: NormalizedEvent): void {
-    let childSessionId: string | undefined;
-    if (event.kind === 'subagent_session' && event.state === 'idle') {
-      childSessionId = event.sessionId;
-    } else if (
-      event.kind === 'subagent_update' &&
-      (event.status === 'completed' || event.status === 'failed')
-    ) {
-      childSessionId = event.agentId;
+  /**
+   * Cancels the requests of the children whose run is over: those `event` reports as ended,
+   * and the agents of one transcript that went from `previous` to `agents` by finishing.
+   */
+  private endFinishedChildSessions(
+    previous: readonly AgentState[],
+    agents: readonly AgentState[],
+    event?: NormalizedEvent
+  ): void {
+    const ended = new Set<string>();
+    if (agents !== previous) {
+      const finishedBefore = new Set(
+        previous.filter((agent) => agent.status !== 'running').map((agent) => agent.agentId)
+      );
+      for (const agent of agents) {
+        if (agent.status !== 'running' && !finishedBefore.has(agent.agentId)) {
+          ended.add(agent.agentId);
+        }
+      }
     }
-    if (childSessionId) this.applyEvent({ type: 'ChildSessionEnded', childSessionId });
+    const reported = event && reportedEndedChild(event, agents);
+    if (reported) ended.add(reported);
+    for (const childSessionId of ended) {
+      this.applyEvent({ type: 'ChildSessionEnded', childSessionId });
+    }
   }
 
   private dispatchAgentsChangedIfNeeded(previousRunningAgentCount: number): void {
@@ -948,6 +978,19 @@ function findToolCall(
     }
   }
   return undefined;
+}
+
+/** The child whose run `event` reports as ended, also when it only names the launching call. */
+function reportedEndedChild(
+  event: NormalizedEvent,
+  agents: readonly AgentState[]
+): string | undefined {
+  if (event.kind === 'subagent_session') {
+    return event.state === 'idle' ? event.sessionId : undefined;
+  }
+  if (event.kind !== 'subagent' && event.kind !== 'subagent_update') return undefined;
+  if (event.status !== 'completed' && event.status !== 'failed') return undefined;
+  return event.agentId ?? agents.find((agent) => agent.toolCallId === event.toolCallId)?.agentId;
 }
 
 function machineOutcome(

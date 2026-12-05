@@ -12,9 +12,15 @@ import { AcpRuntime } from './runtime';
 
 const CANCELLED = { outcome: { outcome: 'cancelled' } };
 
+interface TestAgent {
+  agentId?: string;
+  /** The event that ends the agent; a `subagent_update` unless named. */
+  end?: { kind: 'subagent' | 'subagent_update'; status: 'completed' | 'failed' };
+}
+
 /** `_meta.test` turns a tool call into the launch or end of a background subagent. */
 function enrich(event: NormalizedEvent, raw: SessionUpdate): NormalizedEvent {
-  const test = (raw as { _meta?: { test?: { agentId: string } } })._meta?.test;
+  const test = (raw as { _meta?: { test?: TestAgent } })._meta?.test;
   if (!test) return event;
   if (event.kind === 'tool_call') {
     return {
@@ -27,11 +33,15 @@ function enrich(event: NormalizedEvent, raw: SessionUpdate): NormalizedEvent {
       background: true,
     };
   }
-  return { kind: 'subagent_update', agentId: test.agentId, status: 'completed' };
+  if (event.kind !== 'tool_update') return event;
+  const { kind, status } = test.end ?? { kind: 'subagent_update', status: 'completed' };
+  const ids = { toolCallId: event.toolCallId, ...(test.agentId ? { agentId: test.agentId } : {}) };
+  return kind === 'subagent'
+    ? { kind, ...ids, operation: 'update', title: 'Agent', status, parentToolCallId: null }
+    : { kind, ...ids, status };
 }
 
-async function chat() {
-  const agent = new FakeAcpAgent();
+async function chat(agent = new FakeAcpAgent(), start: 'fresh' | 'resume' = 'fresh') {
   const h = makeAcpHarness({
     acpBehavior: {
       buildSpawn: () => ({ command: '/fake/node', args: ['agent.js'], env: {} }),
@@ -41,30 +51,44 @@ async function chat() {
     lifecycle: { connectionIdleTtlMs: 60_000 },
   });
   const rt = new AcpRuntime(h.deps);
-  expect(await rt.startSession(makeStartInput({ conversationId: 'conv-a' }), 'fresh')).toEqual(
-    ok({ sessionId: 'session-1' })
-  );
+  const input = makeStartInput({
+    conversationId: 'conv-a',
+    ...(start === 'resume' ? { sessionId: 'session-1' } : {}),
+  });
+  expect(await rt.startSession(input, start)).toEqual(ok({ sessionId: 'session-1' }));
   const client = () => agent.capturedClient!;
-  const update = (sessionUpdate: string, fields: Record<string, unknown>) =>
+  const update = (
+    sessionUpdate: string,
+    fields: Record<string, unknown>,
+    sessionId = 'session-1'
+  ) =>
     client().sessionUpdate({
-      sessionId: 'session-1',
+      sessionId,
       update: { sessionUpdate, ...fields } as unknown as SessionUpdate,
     });
   const reportChild = (state: Record<string, string>) =>
     update('subagent_update', { sessionId: 'child-1', state });
-  const launchAgent = (agentId: string) =>
-    update('tool_call', {
-      toolCallId: `launch-${agentId}`,
-      title: 'Agent',
-      status: 'pending',
-      _meta: { test: { agentId } },
-    });
-  const finishAgent = (agentId: string) =>
-    update('tool_call_update', {
-      toolCallId: `launch-${agentId}`,
-      status: 'completed',
-      _meta: { test: { agentId } },
-    });
+  const launchAgent = (agentId: string, sessionId?: string) =>
+    update(
+      'tool_call',
+      {
+        toolCallId: `launch-${agentId}`,
+        title: 'Agent',
+        status: 'pending',
+        _meta: { test: { agentId } },
+      },
+      sessionId
+    );
+  const finishAgent = (agentId: string, test: TestAgent = { agentId }, sessionId?: string) =>
+    update(
+      'tool_call_update',
+      {
+        toolCallId: `launch-${agentId}`,
+        status: test.end?.status ?? 'completed',
+        _meta: { test },
+      },
+      sessionId
+    );
   const ask = (sessionId: string) =>
     client().requestPermission({
       sessionId,
@@ -73,7 +97,7 @@ async function chat() {
     });
   const state = () => rt.getSessionState('conv-a');
   const pending = () => state().pendingPermissions;
-  return { agent, rt, reportChild, launchAgent, finishAgent, ask, state, pending };
+  return { agent, rt, update, reportChild, launchAgent, finishAgent, ask, state, pending };
 }
 
 async function workingChat() {
@@ -192,5 +216,105 @@ describe('permission requests and the session that owns them', () => {
     await vi.waitFor(() => expect(agent.prompt).toHaveBeenCalledOnce(), { timeout: 2000 });
     expect(state().agentTurnActive).toBe(false);
     await rt.dispose();
+  });
+
+  it.each([
+    { kind: 'subagent', status: 'completed', named: true },
+    { kind: 'subagent', status: 'completed', named: false },
+    { kind: 'subagent', status: 'failed', named: false },
+    { kind: 'subagent_update', status: 'completed', named: false },
+    { kind: 'subagent_update', status: 'failed', named: false },
+  ] as const)(
+    'cancels a child’s request when its agent ends ($kind $status, agent id: $named)',
+    async ({ kind, status, named }) => {
+      const c = await workingChat();
+      await c.launchAgent('child-1');
+      await c.reportChild({ state: 'running' });
+      await c.launchAgent('agent-2');
+      const child = c.ask('child-1');
+      await vi.waitFor(() => expect(c.pending()).toHaveLength(1));
+      await c.endTurn();
+      expect(c.pending()).toHaveLength(1);
+
+      await c.finishAgent('child-1', {
+        ...(named ? { agentId: 'child-1' } : {}),
+        end: { kind, status },
+      });
+
+      expect(c.state()).toMatchObject({ pendingPermissions: [], backgroundAgentCount: 1 });
+      await expect(child).resolves.toEqual(CANCELLED);
+      await c.rt.dispose();
+    }
+  );
+
+  it('cancels the request of a finished child when its end is reported again', async () => {
+    const c = await workingChat();
+    await c.launchAgent('child-1');
+    await c.reportChild({ state: 'running' });
+    await c.launchAgent('agent-2');
+    const end = { end: { kind: 'subagent', status: 'completed' } } as const;
+    await c.finishAgent('child-1', end);
+    // The child resumes and asks before its `running` update.
+    const child = c.ask('child-1');
+    await vi.waitFor(() => expect(c.pending()).toHaveLength(1));
+
+    await c.finishAgent('child-1', end);
+
+    expect(c.pending()).toEqual([]);
+    await expect(child).resolves.toEqual(CANCELLED);
+    await c.endTurn();
+    await c.rt.dispose();
+  });
+
+  it('cancels a nested child’s request when the child that launched it reports its end', async () => {
+    const c = await workingChatWithChild();
+    await c.launchAgent('child-2', 'child-1');
+    await c.update(
+      'subagent_update',
+      { sessionId: 'child-2', state: { state: 'running' } },
+      'child-1'
+    );
+    const nested = c.ask('child-2');
+    await vi.waitFor(() => expect(c.pending()).toHaveLength(1));
+    await c.endTurn();
+    expect(c.pending()).toHaveLength(1);
+
+    await c.finishAgent('child-2', { end: { kind: 'subagent', status: 'completed' } }, 'child-1');
+
+    expect(c.state()).toMatchObject({ pendingPermissions: [], backgroundAgentCount: 1 });
+    await expect(nested).resolves.toEqual(CANCELLED);
+    await c.rt.dispose();
+  });
+
+  it('cancels the request of a child that the end of a replay settles', async () => {
+    const agent = new FakeAcpAgent();
+    let child: unknown;
+    agent.loadSession.mockImplementationOnce(async () => {
+      const client = agent.capturedClient!;
+      const announce = (sessionId: string, state?: { state: string }) =>
+        client.sessionUpdate({
+          sessionId: 'session-1',
+          update: {
+            sessionUpdate: 'subagent_update',
+            sessionId,
+            ...(state ? { state } : {}),
+          } as unknown as SessionUpdate,
+        });
+      // Announced without a state and never heard of again: its run was cut off.
+      await announce('child-1');
+      await announce('child-2', { state: 'running' });
+      child = client.requestPermission({
+        sessionId: 'child-1',
+        toolCall: { toolCallId: 'tool-child-1' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+      });
+      return {};
+    });
+
+    const c = await chat(agent, 'resume');
+
+    expect(c.state()).toMatchObject({ pendingPermissions: [], backgroundAgentCount: 1 });
+    await expect(child).resolves.toEqual(CANCELLED);
+    await c.rt.dispose();
   });
 });
