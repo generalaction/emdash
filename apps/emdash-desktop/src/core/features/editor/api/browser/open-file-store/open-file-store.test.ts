@@ -813,10 +813,10 @@ describe('OpenFileStore', () => {
     it('writes a pending backup at once when flushed, and only once', async () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
-      h.store.flushPendingBackups();
+      expect(h.store.flushPendingBackups()).toBe(0);
       bufferHandle(entry).setText('typed just before restart');
 
-      h.store.flushPendingBackups();
+      expect(h.store.flushPendingBackups()).toBe(1);
       await waitFor(() => h.saveBufferCalls.length === 1);
       h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       h.store.flushPendingBackups();

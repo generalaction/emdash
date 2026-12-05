@@ -7,6 +7,7 @@ import type {
 import * as databaseInstance from '@main/db/instance';
 import {
   createShutdownCoordinator,
+  requestBackupFlushes,
   runQuitCleanup,
   shouldAllowWindowClose,
   type ShutdownCoordinatorDependencies,
@@ -448,3 +449,44 @@ function createHarness(
     },
   };
 }
+
+describe('unsaved-buffer backup flush requests', () => {
+  function fakeWindow() {
+    const listeners = new Map<string, (event?: unknown) => void>();
+    return {
+      window: { on: (name: string, listener: (event?: unknown) => void) => listeners.set(name, listener) },
+      fire: (name: string, event?: unknown) => listeners.get(name)?.(event),
+    };
+  }
+
+  it.each(['query-session-end', 'session-end'])(
+    'asks the renderer to flush on %s without holding the session end',
+    (name) => {
+      const { window, fire } = fakeWindow();
+      const emit = vi.fn();
+      requestBackupFlushes(window as never, emit);
+      const event = { reasons: ['shutdown'], preventDefault: vi.fn() };
+
+      fire(name, event);
+
+      expect(emit).toHaveBeenCalledExactlyOnceWith({
+        type: 'flush-editor-backups',
+        reason: 'session-end',
+      });
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+  );
+
+  it('asks the renderer to flush when the window loses focus', () => {
+    const { window, fire } = fakeWindow();
+    const emit = vi.fn();
+    requestBackupFlushes(window as never, emit);
+
+    fire('blur');
+
+    expect(emit).toHaveBeenCalledExactlyOnceWith({
+      type: 'flush-editor-backups',
+      reason: 'window-blur',
+    });
+  });
+});

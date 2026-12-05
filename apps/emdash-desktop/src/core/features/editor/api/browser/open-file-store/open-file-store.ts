@@ -920,13 +920,16 @@ export class OpenFileStore {
    * focus or is hidden: clicking Start before a restart takes focus first, and the app may
    * end about a second later.
    */
-  flushPendingBackups(): void {
+  flushPendingBackups(): number {
+    let written = 0;
     for (const entry of this.entries.values()) {
       if (!entry.autosaveTimer) continue;
       entry.autosaveTimer.dispose();
       entry.autosaveTimer = null;
       this.writeBackup(entry);
+      written += 1;
     }
+    return written;
   }
 
   private writeBackup(entry: OpenFileEntryImpl): void {

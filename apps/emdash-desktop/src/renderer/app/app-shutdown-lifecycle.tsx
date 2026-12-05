@@ -103,6 +103,11 @@ export function AppShutdownLifecycle() {
             modalStore.dismissAll('passive');
           } else if (event.type === 'shutdown-started') {
             void handleShutdownStarted();
+          } else if (event.type === 'flush-editor-backups') {
+            const written = openFileStore.flushPendingBackups();
+            if (event.reason === 'session-end') {
+              log.info(`Session end: wrote ${written} pending editor backup(s)`);
+            }
           }
         },
         onGap: () => {

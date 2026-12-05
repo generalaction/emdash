@@ -1,9 +1,11 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { app, type BrowserWindow } from 'electron';
+import type { DesktopHostEvent } from '@core/primitives/desktop-host/api/host-contract';
 import { desktopHostEvents } from '@core/features/workbench/node';
 import { getActiveSessionSummary } from '@main/host/sessions/active-session-summary';
 import { updateService } from '@main/host/updates/update-service';
+import { log } from '@main/lib/logger';
 import { createShutdownCoordinator } from './coordinator';
 import { runQuitCleanup } from './phases';
 
@@ -59,6 +61,26 @@ export function markShutdownReady(): void {
 
 export function watchWindow(window: BrowserWindow): void {
   shutdownCoordinator.watchWindow(window);
+  requestBackupFlushes(window, (event) => desktopHostEvents.emit(undefined, event));
+}
+
+/**
+ * Asks the renderer to write pending unsaved-buffer backups when Windows starts ending the
+ * session (`query-session-end`, `session-end`; emitted on Windows only) and when the window
+ * loses focus. The backups are written by this process, which outlives the workers by about a
+ * second. The session end is never held or vetoed, and nothing waits for the writes.
+ */
+export function requestBackupFlushes(
+  window: Pick<BrowserWindow, 'on'>,
+  emit: (event: Extract<DesktopHostEvent, { type: 'flush-editor-backups' }>) => void
+): void {
+  const onSessionEnd = (name: string) => () => {
+    log.info(`${name}: asking the renderer to write pending editor backups`);
+    emit({ type: 'flush-editor-backups', reason: 'session-end' });
+  };
+  window.on('query-session-end', onSessionEnd('query-session-end'));
+  window.on('session-end', onSessionEnd('session-end'));
+  window.on('blur', () => emit({ type: 'flush-editor-backups', reason: 'window-blur' }));
 }
 
 export function isShutdownInProgress(): boolean {
