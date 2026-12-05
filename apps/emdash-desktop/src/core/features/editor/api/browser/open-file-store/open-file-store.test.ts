@@ -677,10 +677,8 @@ describe('OpenFileStore', () => {
         expect(listener).toHaveBeenCalledWith({ ref, text: 'saved' });
         expect(bufferHandle(entry).getText()).toBe(newerText);
         expect(entry.dirty).toBe(true);
-        expect(h.clearBufferCalls).toEqual([]);
         h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-        await waitFor(() => h.saveBufferCalls.length === 1);
-        expect(h.saveBufferCalls[0].content).toBe(newerText);
+        await waitFor(() => h.backups.get(entry.uri)?.content === newerText);
         expect(await h.store.save(entry)).toEqual(ok(undefined));
         expect(entry.dirty).toBe(false);
       }
@@ -698,12 +696,10 @@ describe('OpenFileStore', () => {
       pending.resolve();
       expect(await saving).toEqual(ok(undefined));
       expect(entry.dirty).toBe(true);
-      expect(h.saveBufferCalls.at(-1)).toEqual({
-        uri: entry.uri,
-        content: 'newer',
-        // The edit now starts from the version this save wrote.
-        baseEtag: 'write-1',
-      });
+      // The newer edit keeps the buffer dirty and its own debounce backs it up.
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.get(entry.uri)?.content === 'newer');
+      expect(h.backups.get(entry.uri)?.baseEtag).toBe('write-1');
     });
 
     it('isolates synchronous and asynchronous observer failures after a successful write', async () => {
@@ -844,6 +840,66 @@ describe('OpenFileStore', () => {
       expect(store.flushPendingBackups).toHaveBeenCalledTimes(2);
     });
 
+    it('removes the backup when the disk catches up to the buffer', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'v1');
+      bufferHandle(entry).setText('v2');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      // Another program writes exactly the buffer text, then moves on.
+      h.publish(h.diskKey(path), textContent('v2', 'e2'));
+      await waitFor(() => !entry.dirty);
+      await waitFor(() => !h.backups.has(entry.uri));
+      h.publish(h.diskKey(path), textContent('v3', 'e3'));
+      await waitFor(() => bufferHandle(entry).getText() === 'v3');
+
+      expect(h.backups.has(entry.uri)).toBe(false);
+    });
+
+    it('removes the backup as soon as an undo returns the buffer to the disk text', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('one edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      bufferHandle(entry).setText('one');
+
+      await waitFor(() => !h.backups.has(entry.uri));
+    });
+
+    it('removes every backup on Save All', async () => {
+      const h = start();
+      const a = await openReady(h, '/repo/a.ts', 'aaa');
+      const b = await openReady(h, '/repo/b.ts', 'bbb');
+      bufferHandle(a.entry).setText('aaa edited');
+      bufferHandle(b.entry).setText('bbb edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.size === 2);
+
+      await expect(h.store.saveAllDirty()).resolves.toBe(true);
+
+      await waitFor(() => h.backups.size === 0);
+    });
+
+    it('keeps no backup for an oversized buffer that is renamed', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const { entry } = await openReady(h, '/repo/a.ts', 'small');
+      bufferHandle(entry).setText('x'.repeat(MAX_BUFFER_BACKUP_CHARS + 1));
+      await waitFor(() => entry.dirty);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('small', 'e1'));
+      await waitFor(() => entry.status.kind === 'ready');
+
+      expect(h.saveBufferCalls).toEqual([]);
+      expect(h.backups.size).toBe(0);
+    });
+
     it('removes the backup when the buffer is typed back to the saved text', async () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
@@ -907,7 +963,11 @@ describe('OpenFileStore', () => {
       expect(h.store.peek(to)).toBe(entry);
       expect(entry.uri).toBe(encodeResourceUri(to));
       expect(entry.dirty).toBe(true);
-      expect(h.saveBufferCalls).toContainEqual({ uri: entry.uri, content: 'hello world' });
+      expect(h.saveBufferCalls).toContainEqual({
+        uri: entry.uri,
+        content: 'hello world',
+        baseEtag: 'e1',
+      });
       expect(h.clearBufferCalls).toContain(oldUri);
       expect(oldBuffer.disposed).toBe(true);
       expect(oldDisk.disposed).toBe(true);

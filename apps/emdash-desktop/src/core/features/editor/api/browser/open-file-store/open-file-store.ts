@@ -45,7 +45,7 @@ export const OPEN_FILE_LINGER_MS = 15_000;
  * Debounce for crash-recovery autosave of dirty buffer text (spec §7),
  * harvested from the Monaco model registry's buffer debounce.
  */
-export const BUFFER_AUTOSAVE_DEBOUNCE_MS = 1_000;
+export const BUFFER_AUTOSAVE_DEBOUNCE_MS = 2_000;
 
 /** Larger unsaved buffers get no crash-recovery copy (about 2 MB as UTF-16). */
 export const MAX_BUFFER_BACKUP_CHARS = 1_000_000;
@@ -378,21 +378,9 @@ export class OpenFileStore {
       runInAction(() => {
         impl.conflicted = false;
       });
+      // Clean now: reconcileDirty drops the backup. Edits typed during the write keep the
+      // buffer dirty, and their own debounce writes a fresh backup.
       this.reconcileDirty(impl);
-      // A completed write only cleans the snapshot it wrote. Keep newer edits recoverable.
-      const client = await getEditorClient();
-      if (!impl.dirty) {
-        impl.autosaveTimer?.dispose();
-        impl.autosaveTimer = null;
-        await client.clearBuffer({ uri: impl.uri });
-        if (impl.dirty) {
-          await client.saveBuffer({
-            uri: impl.uri,
-            content: handle.getText(),
-            baseEtag: impl.baseEtag,
-          });
-        }
-      }
       this.maybeScheduleBufferEviction(impl);
       const decoded = decodeResourceUri(impl.uri);
       if (decoded.success) {
@@ -428,15 +416,9 @@ export class OpenFileStore {
     this.silentSet(impl, handle, impl.lastDiskText);
     impl.baseEtag = impl.lastDiskEtag;
     runInAction(() => {
-      impl.dirty = false;
       impl.conflicted = false;
     });
-    impl.autosaveTimer?.dispose();
-    impl.autosaveTimer = null;
-    const uri = impl.uri;
-    void getEditorClient()
-      .then((client) => client.clearBuffer({ uri }))
-      .catch(() => undefined);
+    this.setDirty(impl, false, { force: true });
     this.maybeScheduleBufferEviction(impl);
   }
 
@@ -460,7 +442,7 @@ export class OpenFileStore {
 
     if (dirtyText !== undefined) {
       const client = await getEditorClient();
-      await client.saveBuffer({ uri: newUri, content: dirtyText });
+      await writeBackupRow(client, newUri, dirtyText, entry.baseEtag);
       await client.clearBuffer({ uri: oldUri });
     }
     if (this.entries.get(oldKey) !== entry) return;
@@ -834,9 +816,9 @@ export class OpenFileStore {
       if (!matches) this.silentSet(entry, bufferHandle, text);
       entry.baseEtag = entry.lastDiskEtag;
       runInAction(() => {
-        entry.dirty = false;
         entry.conflicted = false;
       });
+      this.setDirty(entry, false);
       this.maybeScheduleBufferEviction(entry);
     } else if (entry.baseEtag !== entry.lastDiskEtag) {
       runInAction(() => {
@@ -940,15 +922,32 @@ export class OpenFileStore {
   private writeBackup(entry: OpenFileEntryImpl): void {
     const handle = entry.slots.get(BUFFER_SLOT)?.handle;
     if (!handle) return;
+    if (!entry.dirty) return;
     const uri = entry.uri;
     const content = handle.getText();
-    // Typing back to the saved text, or past the size cap, leaves no copy behind.
-    const keep = entry.dirty && content.length <= MAX_BUFFER_BACKUP_CHARS;
     const baseEtag = entry.baseEtag;
     void getEditorClient()
-      .then((client) =>
-        keep ? client.saveBuffer({ uri, content, baseEtag }) : client.clearBuffer({ uri })
-      )
+      .then((client) => writeBackupRow(client, uri, content, baseEtag))
+      .catch(() => undefined);
+  }
+
+  /**
+   * The one place `dirty` changes. A buffer that turns clean by any route (save, undo back
+   * to the disk text, the disk catching up, discard) loses its backup, so a backup exists
+   * exactly while the buffer differs from disk.
+   */
+  private setDirty(entry: OpenFileEntryImpl, dirty: boolean, options: { force?: boolean } = {}) {
+    const wasDirty = entry.dirty;
+    runInAction(() => {
+      entry.dirty = dirty;
+      if (!dirty) entry.conflicted = false;
+    });
+    if (dirty || (!wasDirty && !options.force)) return;
+    entry.autosaveTimer?.dispose();
+    entry.autosaveTimer = null;
+    const uri = entry.uri;
+    void getEditorClient()
+      .then((client) => client.clearBuffer({ uri }))
       .catch(() => undefined);
   }
 
@@ -992,10 +991,7 @@ export class OpenFileStore {
     const handle = entry.slots.get(BUFFER_SLOT)?.handle;
     if (!handle || entry.lastDiskText === undefined) return;
     const dirty = handle.getText() !== entry.lastDiskText;
-    runInAction(() => {
-      entry.dirty = dirty;
-      if (!dirty) entry.conflicted = false;
-    });
+    this.setDirty(entry, dirty);
     if (!dirty) entry.baseEtag = entry.lastDiskEtag;
   }
 
@@ -1109,6 +1105,18 @@ function describeWriteError(failure: WriteFailure): string {
  * same file opened from two workspaces — or from outside any workspace —
  * shares one entry. File tabs acquire buffer+disk facets from it on mount.
  */
+/** Stores `content` as the backup, or removes the backup when it is over the size cap. */
+function writeBackupRow(
+  client: Awaited<ReturnType<typeof getEditorClient>>,
+  uri: ResourceUri,
+  content: string,
+  baseEtag: string | undefined
+): Promise<void> {
+  return content.length <= MAX_BUFFER_BACKUP_CHARS
+    ? client.saveBuffer({ uri, content, baseEtag })
+    : client.clearBuffer({ uri });
+}
+
 export const openFileStore = new OpenFileStore();
 
 /** Writes pending backups as soon as the window loses focus or is hidden; returns a disposer. */
