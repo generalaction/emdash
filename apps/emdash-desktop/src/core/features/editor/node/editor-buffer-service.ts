@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import {
   decodeResourceUri,
@@ -55,7 +56,8 @@ export function editorBufferDatabasePath(appDatabasePath: string): string {
 }
 
 export type EditorBufferServiceDeps = {
-  handle: StoreHandle<SqliteConnection>;
+  /** Null when the store could not be opened: backups are off and every call is a no-op. */
+  handle: StoreHandle<SqliteConnection> | null;
   logger?: {
     error(message: string, error: unknown): void;
   };
@@ -74,6 +76,7 @@ export class EditorBufferService {
   constructor(private readonly deps: EditorBufferServiceDeps) {}
 
   async saveBuffer(uri: ResourceUri, content: string, baseEtag?: string): Promise<void> {
+    if (!this.deps.handle) return;
     this.deps.handle.connection.run(
       `INSERT INTO editor_buffers (uri, content, base_etag, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT (uri) DO UPDATE SET content = excluded.content,
@@ -83,6 +86,7 @@ export class EditorBufferService {
   }
 
   async getBuffer(uri: ResourceUri): Promise<EditorBufferBackup | null> {
+    if (!this.deps.handle) return null;
     const [row] = this.deps.handle.connection.all<{ content: string; baseEtag: string | null }>(
       `SELECT content, base_etag AS baseEtag FROM editor_buffers WHERE uri = ?`,
       [canonicalResourceUri(uri)]
@@ -95,6 +99,7 @@ export class EditorBufferService {
 
   /** Removes every buffer for files under `root` (a deleted task's workspace). */
   async clearBuffersUnder(root: ResourceUri): Promise<void> {
+    if (!this.deps.handle) return;
     const prefix = `${canonicalResourceUri(root)}/`;
     this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE substr(uri, 1, ?) = ?`, [
       prefix.length,
@@ -103,6 +108,7 @@ export class EditorBufferService {
   }
 
   async clearBuffer(uri: ResourceUri): Promise<void> {
+    if (!this.deps.handle) return;
     this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE uri = ?`, [
       canonicalResourceUri(uri),
     ]);
@@ -115,6 +121,7 @@ export class EditorBufferService {
    * any workspace root.
    */
   async listBuffers(root?: ResourceUri): Promise<EditorBufferEntry[]> {
+    if (!this.deps.handle) return [];
     if (root === undefined) {
       return this.deps.handle.connection.all<EditorBufferEntry>(
         `SELECT uri, content FROM editor_buffers`
@@ -131,6 +138,7 @@ export class EditorBufferService {
   }
 
   async pruneStale(): Promise<void> {
+    if (!this.deps.handle) return;
     try {
       const cutoff = Date.now() - BUFFER_STALE_MS;
       this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE updated_at < ?`, [cutoff]);
@@ -140,7 +148,7 @@ export class EditorBufferService {
   }
 
   dispose(): void {
-    this.deps.handle.close();
+    this.deps.handle?.close();
   }
 }
 
@@ -150,12 +158,32 @@ function canonicalResourceUri(uri: ResourceUri): ResourceUri {
   return encodeResourceUri(decoded.data);
 }
 
+/**
+ * Opens the backup store without ever failing the caller. Rows are disposable, so a file
+ * that cannot be opened or rebuilt (corrupt, read-only, locked, disk full) is deleted and
+ * created again; if that fails too, backups are off for this run. Either way the reason is
+ * logged once.
+ */
 export function createEditorBufferService(options: {
   databasePath: string;
   logger?: EditorBufferServiceDeps['logger'];
 }): EditorBufferService {
-  return new EditorBufferService({
-    handle: editorBufferSqliteStore.open(options.databasePath),
-    logger: options.logger,
-  });
+  const { databasePath, logger } = options;
+  try {
+    return new EditorBufferService({ handle: editorBufferSqliteStore.open(databasePath), logger });
+  } catch (openError) {
+    try {
+      for (const suffix of ['', '-wal', '-shm'])
+        rmSync(`${databasePath}${suffix}`, { force: true });
+      const handle = editorBufferSqliteStore.open(databasePath);
+      logger?.error(
+        'Unsaved-editor backup store was unreadable and has been recreated:',
+        openError
+      );
+      return new EditorBufferService({ handle, logger });
+    } catch (rebuildError) {
+      logger?.error('Unsaved-editor backups are off: their store cannot be opened:', rebuildError);
+      return new EditorBufferService({ handle: null, logger });
+    }
+  }
 }

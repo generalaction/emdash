@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
@@ -8,7 +8,7 @@ import {
   parseAbsolute,
   type ResourceUri,
 } from '@emdash/core/primitives/path/api';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createEditorBufferService,
   editorBufferDatabasePath,
@@ -159,6 +159,52 @@ describe('EditorBufferService', () => {
     await service.pruneStale();
 
     await expect(service.listBuffers()).resolves.toEqual([{ uri: fresh, content: 'fresh' }]);
+  });
+
+  describe('a store that cannot be opened never stops the app', () => {
+    it('recreates a corrupt file and keeps working', async () => {
+      service.dispose();
+      await writeFile(databasePath, 'this is not a database file, just bytes');
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'kept');
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'kept' });
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
+
+    it('rebuilds a read-only file with an old schema', async () => {
+      service.dispose();
+      const old = editorBufferSqliteStore.open(databasePath);
+      old.connection.exec('PRAGMA user_version = 1');
+      old.close();
+      await chmod(databasePath, 0o444);
+
+      service = createEditorBufferService({ databasePath, logger: { error: vi.fn() } });
+
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'kept');
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'kept' });
+    });
+
+    it('turns backups off when the file cannot be created at all', async () => {
+      service.dispose();
+      // A directory where the file should be: it can be neither opened nor removed.
+      await rm(databasePath, { force: true });
+      await mkdir(databasePath);
+      await writeFile(join(databasePath, 'keep'), 'x');
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      const uri = uriFor('/repo/file.ts');
+      await expect(service.saveBuffer(uri, 'lost')).resolves.toBeUndefined();
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      await expect(service.clearBuffersUnder(uriFor('/repo'))).resolves.toBeUndefined();
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
   });
 
   it('drops and recreates the store on a user_version mismatch', async () => {
