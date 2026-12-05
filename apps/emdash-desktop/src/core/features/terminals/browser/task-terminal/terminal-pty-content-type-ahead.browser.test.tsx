@@ -3,7 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
-import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import {
+  PtySession,
+  REFUSED_BURST_PAUSE_MS,
+} from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
 import type * as hostClientModule from '@core/primitives/desktop-host/browser/host-client';
 import { TerminalPtyContent } from './terminal-pty-content';
@@ -37,6 +40,9 @@ vi.mock('@core/features/terminals/contributions/browser/pty/terminal-search-over
 function createSession() {
   const sent: string[] = [];
   const attaches: { open(): void; fail(): void }[] = [];
+  const onInputRefused = vi.fn();
+  let now = 10_000;
+  let usable = true;
   /** Retained output the next attach replays, through the production log sink. */
   let replay: string | null = null;
   const session = new PtySession(
@@ -55,14 +61,26 @@ function createSession() {
       },
       sendInput: (data) => sent.push(data),
     },
-    () => true,
-    { holdInputWhileConnecting: true }
+    () => usable,
+    { holdInputWhileConnecting: true, onInputRefused, now: () => now }
   );
   const nextAttach = async () => {
     await expect.poll(() => attaches.length, { timeout: 10_000 }).toBeGreaterThan(0);
     return attaches.shift()!;
   };
-  return { session, sent, nextAttach, replayOnAttach: (text: string) => (replay = text) };
+  return {
+    session,
+    sent,
+    onInputRefused,
+    nextAttach,
+    replayOnAttach: (text: string) => (replay = text),
+    advance: (ms: number) => {
+      now += ms;
+    },
+    setUsable: (next: boolean) => {
+      usable = next;
+    },
+  };
 }
 
 /** The app's Tailwind build is not loaded here; these are the layout utilities the pane relies on. */
@@ -229,6 +247,99 @@ describe('TerminalPtyContent type-ahead while its session is not ready (#3459)',
       await userEvent.keyboard('ls{Enter}');
       attach.open();
       await expect.poll(() => harness.sent, { timeout: 10_000 }).toEqual(['ls\r']);
+    });
+  });
+
+  describe('refused burst guard across read-only outage recovery (#3489)', () => {
+    function renderContent(disabledReason: string | null): void {
+      act(() => {
+        root.render(
+          <TerminalPtyContent
+            activeSession={harness.session}
+            allSessionIds={['session-1']}
+            autoFocus
+            disabledReason={disabledReason}
+            emptyState={null}
+            workspaceId="workspace-1"
+          />
+        );
+      });
+    }
+
+    async function ready(): Promise<void> {
+      (await harness.nextAttach()).open();
+      await expect.poll(() => harness.session.status, { timeout: 10_000 }).toBe('ready');
+      await focusedTerminal();
+    }
+
+    it('refuses tail keys and pastes typed straight across read-only recovery until the user pauses', async () => {
+      await ready();
+
+      // Outage: pane shows its read-only notice and refuses the prefix of the line.
+      harness.setUsable(false);
+      renderContent('Live actions are unavailable. Reconnecting to Orion.');
+      textarea()!.focus();
+      await userEvent.keyboard('rm -rf ');
+      expect(harness.onInputRefused).toHaveBeenCalledOnce();
+      expect(harness.onInputRefused).toHaveBeenCalledWith('unavailable');
+
+      // Recovery: read-only notice clears while the user continues typing and pastes into the tail.
+      harness.setUsable(true);
+      renderContent(null);
+      textarea()!.focus();
+      harness.advance(60);
+      await userEvent.keyboard('build/');
+      harness.advance(60);
+      paste('extra');
+      harness.advance(60);
+      await userEvent.keyboard('{Enter}');
+      expect(harness.sent).toEqual([]);
+      expect(harness.onInputRefused).toHaveBeenCalledOnce();
+
+      // Pause past threshold: fresh typing is delivered immediately.
+      harness.advance(REFUSED_BURST_PAUSE_MS);
+      await userEvent.keyboard('ls{Enter}');
+      await expect.poll(() => harness.sent.join(''), { timeout: 10_000 }).toBe('ls\r');
+      expect(harness.onInputRefused).toHaveBeenCalledOnce();
+    });
+
+    it('lets Ctrl+C clear the guard immediately after recovery', async () => {
+      await ready();
+
+      harness.setUsable(false);
+      renderContent('Live actions are unavailable. Reconnecting to Orion.');
+      textarea()!.focus();
+      await userEvent.keyboard('rm -rf ');
+      expect(harness.sent).toEqual([]);
+
+      harness.setUsable(true);
+      renderContent(null);
+      textarea()!.focus();
+      harness.advance(60);
+      await userEvent.keyboard('tail');
+      expect(harness.sent).toEqual([]);
+
+      harness.advance(60);
+      await userEvent.keyboard('{Control>}c{/Control}');
+      await expect.poll(() => harness.sent.join(''), { timeout: 10_000 }).toBe('\x03');
+
+      await userEvent.keyboard('ok{Enter}');
+      await expect.poll(() => harness.sent.join(''), { timeout: 10_000 }).toBe('\x03ok\r');
+      expect(harness.onInputRefused).toHaveBeenCalledOnce();
+    });
+
+    it('delivers the first keystroke immediately after recovery when nothing was refused offline', async () => {
+      await ready();
+
+      harness.setUsable(false);
+      renderContent('Live actions are unavailable. Reconnecting to Orion.');
+      harness.setUsable(true);
+      renderContent(null);
+      textarea()!.focus();
+
+      await userEvent.keyboard('pwd{Enter}');
+      await expect.poll(() => harness.sent.join(''), { timeout: 10_000 }).toBe('pwd\r');
+      expect(harness.onInputRefused).not.toHaveBeenCalled();
     });
   });
 });
