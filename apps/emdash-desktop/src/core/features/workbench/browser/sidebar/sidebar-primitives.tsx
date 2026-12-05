@@ -66,16 +66,24 @@ SidebarMenu.displayName = 'SidebarMenu';
 export const SidebarItemMiniButton = React.forwardRef<
   HTMLButtonElement,
   React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ className, ...props }, ref) => (
+>(({ className, onMouseDown, onPointerDown, ...props }, ref) => (
   <button
     ref={ref}
     className={cn(
       'w-6 h-6 flex items-center justify-center text-foreground-tertiary-muted hover:text-foreground-tertiary rounded-md hover:bg-background-tertiary-2 group-data-[active=true]/row:hover:bg-background-tertiary-3',
       className
     )}
-    onMouseDown={(e) => e.preventDefault()}
-    onPointerDown={(e) => e.stopPropagation()}
     {...props}
+    // Composed rather than overridable: a wrapper's handler (a tooltip trigger,
+    // say) must not let the press reach the row, where it would start a drag.
+    onMouseDown={(e) => {
+      onMouseDown?.(e);
+      e.preventDefault();
+    }}
+    onPointerDown={(e) => {
+      onPointerDown?.(e);
+      e.stopPropagation();
+    }}
   />
 ));
 SidebarItemMiniButton.displayName = 'SidebarItemMiniButton';
