@@ -454,7 +454,9 @@ describe('unsaved-buffer backup flush requests', () => {
   function fakeWindow() {
     const listeners = new Map<string, (event?: unknown) => void>();
     return {
-      window: { on: (name: string, listener: (event?: unknown) => void) => listeners.set(name, listener) },
+      window: {
+        on: (name: string, listener: (event?: unknown) => void) => listeners.set(name, listener),
+      },
       fire: (name: string, event?: unknown) => listeners.get(name)?.(event),
     };
   }

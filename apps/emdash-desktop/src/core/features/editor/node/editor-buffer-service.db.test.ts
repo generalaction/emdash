@@ -203,26 +203,30 @@ describe('EditorBufferService', () => {
     });
 
     // Opening waits out SQLite's 5 s busy timeout before giving up.
-    it('keeps a locked healthy store and its rows, and starts without backups', { timeout: 15_000 }, async () => {
-      const uri = uriFor('/repo/file.ts');
-      await service.saveBuffer(uri, 'precious');
-      service.dispose();
-      // Another process (a second instance, a scanner) holds the file exclusively.
-      const holder = new Database(databasePath, { timeout: 0 });
-      holder.pragma('locking_mode = EXCLUSIVE');
-      holder.exec('BEGIN EXCLUSIVE');
-      const logger = { error: vi.fn() };
+    it(
+      'keeps a locked healthy store and its rows, and starts without backups',
+      { timeout: 15_000 },
+      async () => {
+        const uri = uriFor('/repo/file.ts');
+        await service.saveBuffer(uri, 'precious');
+        service.dispose();
+        // Another process (a second instance, a scanner) holds the file exclusively.
+        const holder = new Database(databasePath, { timeout: 0 });
+        holder.pragma('locking_mode = EXCLUSIVE');
+        holder.exec('BEGIN EXCLUSIVE');
+        const logger = { error: vi.fn() };
 
-      service = createEditorBufferService({ databasePath, logger });
+        service = createEditorBufferService({ databasePath, logger });
 
-      await expect(service.getBuffer(uri)).resolves.toBeNull();
-      expect(logger.error).toHaveBeenCalledOnce();
-      holder.exec('ROLLBACK');
-      holder.close();
-      service.dispose();
-      service = createEditorBufferService({ databasePath });
-      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'precious' });
-    });
+        await expect(service.getBuffer(uri)).resolves.toBeNull();
+        expect(logger.error).toHaveBeenCalledOnce();
+        holder.exec('ROLLBACK');
+        holder.close();
+        service.dispose();
+        service = createEditorBufferService({ databasePath });
+        await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'precious' });
+      }
+    );
 
     it('turns backups off when the file cannot be created at all', async () => {
       service.dispose();

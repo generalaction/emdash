@@ -179,7 +179,8 @@ export function createEditorBufferService(options: {
   } catch (openError) {
     if (!isCorruptDatabaseError(openError)) return disabled(openError);
     try {
-      for (const suffix of ['', '-wal', '-shm']) rmSync(`${databasePath}${suffix}`, { force: true });
+      for (const suffix of ['', '-wal', '-shm'])
+        rmSync(`${databasePath}${suffix}`, { force: true });
       const handle = editorBufferSqliteStore.open(databasePath);
       logger?.error('Unsaved-editor backup store was corrupt and has been recreated:', openError);
       return new EditorBufferService({ handle, logger });
