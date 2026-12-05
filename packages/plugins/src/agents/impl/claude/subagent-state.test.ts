@@ -383,33 +383,6 @@ describe('Claude background agents settle live from subagent_update', () => {
     expect(parser.history.flatMap((turn) => turn.items)).toHaveLength(1);
   });
 
-  it('agrees with the replayed task envelope for the same agent', () => {
-    const live = new AcpTranscriptParser(deps);
-    launch().forEach((update, i) => live.push(update, i));
-    live.endTurn(2);
-    live.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }), 3);
-
-    const envelope: SessionUpdate = {
-      sessionUpdate: 'user_message_chunk',
-      content: {
-        type: 'text',
-        text:
-          `<task-notification><task-id>${TASK}</task-id><tool-use-id>${TOOL}</tool-use-id>` +
-          '<status>completed</status><summary>Agent finished</summary></task-notification>',
-      },
-    };
-    const replay = AcpTranscriptParser.replay([...launch(), envelope], deps);
-
-    expect(replay.agents.map((agent) => agent.status)).toEqual(
-      live.agents.map((agent) => agent.status)
-    );
-    const statuses = (items: { kind: string }[]) =>
-      items.map((item) => ('status' in item ? item.status : undefined));
-    expect(statuses(replay.committed.flatMap((turn) => turn.items))).toEqual(
-      statuses(live.history.flatMap((turn) => turn.items))
-    );
-  });
-
   it('fails an agent the adapter reports idle without a stop reason after a reload', () => {
     // Captured on session/load after the adapter restarted mid-run:
     // `running`, then `idle` with no stop reason for the child that died with the old process.

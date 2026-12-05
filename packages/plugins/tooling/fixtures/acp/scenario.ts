@@ -242,7 +242,7 @@ export const scenario: ScenarioStep[] = [
       '`pwd` and say that the background task is running.',
   },
 
-  // Step 17 — background subagent result / task notification surface
+  // Step 17 — summarize background subagent result
   {
     kind: 'prompt',
     text:

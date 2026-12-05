@@ -2,7 +2,7 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import type { NormalizedEvent } from '@emdash/core/runtimes/acp/api';
 import { AcpTranscriptParser, decodeSessionUpdate } from '@emdash/core/runtimes/acp/api';
 import { describe, expect, it } from 'vitest';
-import { enrichClaudeUpdate, parseTaskNotification } from './acp-transform';
+import { enrichClaudeUpdate } from './acp-transform';
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
 
@@ -288,32 +288,6 @@ describe('enrichClaudeUpdate', () => {
     });
   });
 
-  it('reclassifies task-notification user chunks as subagent updates', () => {
-    const update: NormalizedEvent = {
-      kind: 'message',
-      role: 'user',
-      messageId: 'u1',
-      text: [
-        '<task-notification>',
-        '<task-id>agent-1</task-id>',
-        '<tool-use-id>toolu_123</tool-use-id>',
-        '<output-file>/tmp/agent-1.output</output-file>',
-        '<status>completed</status>',
-        '<summary>Agent "Find event parsing" finished</summary>',
-        '</task-notification>',
-      ].join('\n'),
-    };
-
-    expect(enrichClaudeUpdate(update, makeRaw())).toEqual({
-      kind: 'subagent_update',
-      agentId: 'agent-1',
-      toolCallId: 'toolu_123',
-      status: 'completed',
-      summary: 'Agent "Find event parsing" finished',
-      outputFile: '/tmp/agent-1.output',
-    });
-  });
-
   it('ignores local command pseudo-user chunks', () => {
     const update: NormalizedEvent = {
       kind: 'message',
@@ -323,58 +297,26 @@ describe('enrichClaudeUpdate', () => {
     };
 
     expect(enrichClaudeUpdate(update, makeRaw())).toEqual({ kind: 'ignored' });
-  });
-});
 
-describe('parseTaskNotification', () => {
-  it('extracts the stable notification fields without parsing the result body', () => {
-    expect(
-      parseTaskNotification(
-        [
-          '<task-notification>',
-          '<task-id>agent-1</task-id>',
-          '<tool-use-id>toolu_123</tool-use-id>',
-          '<output-file>/tmp/agent-1.output</output-file>',
-          '<status>completed</status>',
-          '<summary>Background command "Search & report" completed</summary>',
-          '<result>May contain <xml-like> text and markdown.</result>',
-          '</task-notification>',
-        ].join('\n')
-      )
-    ).toEqual({
-      taskId: 'agent-1',
-      toolUseId: 'toolu_123',
-      outputFile: '/tmp/agent-1.output',
-      status: 'completed',
-      summary: 'Background command "Search & report" completed',
-    });
+    const withMessage: NormalizedEvent = {
+      kind: 'message',
+      role: 'user',
+      messageId: 'u2',
+      text: '<command-message>model</command-message><command-name>/model</command-name>',
+    };
+
+    expect(enrichClaudeUpdate(withMessage, makeRaw())).toEqual({ kind: 'ignored' });
   });
 
-  it('accepts an unknown trailing field on the subagent path', () => {
-    expect(
-      parseTaskNotification(
-        '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
-          '<status>completed</status><summary>Done</summary><future>metadata</future>' +
-          '</task-notification>'
-      )
-    ).toEqual({
-      taskId: 'a',
-      toolUseId: 't',
-      status: 'completed',
-      summary: 'Done',
-    });
-  });
+  it('preserves literal user text that mentions command or task-notification tags', () => {
+    const update: NormalizedEvent = {
+      kind: 'message',
+      role: 'user',
+      messageId: 'u3',
+      text: '<task-notification>\nThis is how <command-name> appears in a log.',
+    };
 
-  it.each([
-    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
-      '<status>completed</status><summary>Done</summary><result>bad</task-notification></result>',
-    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
-      '<status>completed</status><summary>Done</summary><usage><task-notification /></usage>' +
-      '</task-notification>',
-    '<task-notification><task-id>a</task-id><tool-use-id>t</tool-use-id>' +
-      '<status>completed</status><summary>Done</summary></task-notification> prose',
-  ])('rejects an envelope boundary violation %s', (text) => {
-    expect(parseTaskNotification(text)).toBeNull();
+    expect(enrichClaudeUpdate(update, makeRaw())).toEqual(update);
   });
 });
 
