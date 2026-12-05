@@ -1030,6 +1030,22 @@ describe('OpenFileStore', () => {
     });
   });
 
+  it('leaves no backup when a dirty file is renamed onto a file that is already open', async () => {
+    const h = start();
+    const from = hostFileRefFromNativePath('/repo/a.ts');
+    const to = hostFileRefFromNativePath('/repo/b.ts');
+    const moved = await openReady(h, '/repo/a.ts', 'aaa');
+    const target = await openReady(h, '/repo/b.ts', 'bbb');
+    bufferHandle(moved.entry).setText('aaa edited');
+    h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+    await waitFor(() => h.backups.has(moved.entry.uri));
+
+    await h.store.rekey(from, to);
+
+    expect(target.entry.dirty).toBe(false);
+    expect(h.backups.size).toBe(0);
+  });
+
   describe('a late backup never replaces what the user did meanwhile', () => {
     it.each([
       [

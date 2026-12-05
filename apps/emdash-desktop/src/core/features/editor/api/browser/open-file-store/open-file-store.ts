@@ -448,7 +448,10 @@ export class OpenFileStore {
 
     if (dirtyText !== undefined) {
       const client = await getEditorClient();
-      await writeBackupRow(client, newUri, dirtyText, entry.baseEtag);
+      // Onto an open file the moved entry is torn down (below) and its edit goes with it, so it
+      // leaves no backup; the open file keeps its own.
+      const ontoOpenFile = newKey !== oldKey && this.entries.has(newKey);
+      if (!ontoOpenFile) await writeBackupRow(client, newUri, dirtyText, entry.baseEtag);
       await client.clearBuffer({ uri: oldUri });
     }
     if (this.entries.get(oldKey) !== entry) return;
