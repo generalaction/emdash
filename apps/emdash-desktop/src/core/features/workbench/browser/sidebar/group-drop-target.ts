@@ -2,18 +2,14 @@ import { arrayMove } from '@dnd-kit/sortable';
 import type { SidebarRow } from './sidebar-store';
 
 /**
- * Group order after the sortable list moves the header at `from` to `to`, as
- * the sliding rows show it. While a group is dragged every group is folded, so
- * the headers are contiguous and only move among each other.
+ * Position among the other groups after the sortable list moves a group's
+ * header from `from` to `to`, as the sliding rows show it: after every group
+ * header above it. Landing among a group's projects puts it after that group.
  */
-export function groupOrderAfterMove(
-  rows: readonly SidebarRow[],
-  from: number,
-  to: number
-): string[] {
-  return arrayMove([...rows], from, to).flatMap((row) =>
-    row.kind === 'group' ? [row.groupId] : []
-  );
+export function groupIndexAfterMove(rows: readonly SidebarRow[], from: number, to: number): number {
+  return arrayMove([...rows], from, to)
+    .slice(0, to)
+    .filter((row) => row.kind === 'group').length;
 }
 
 export type ProjectPlacement = {

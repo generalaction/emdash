@@ -335,18 +335,31 @@ describe('SidebarStore project groups', () => {
     expect(store.hasOpenItems).toBe(false);
   });
 
-  it('folds every group while a group is dragged and restores them afterwards', () => {
+  it('folds the dragged group and every project while a group is dragged', () => {
     const store = threeProjects();
     const handle = groupsMementoHandle();
     store.attachGroupsMemento(handle);
     const groupId = store.createGroup('Customers', 'b');
+    const otherId = store.createGroup('Internal', 'c');
+    store.toggleProjectExpanded('a');
 
-    store.beginDragFold('group');
+    store.beginDragFold({ groupId });
     expect(store.isGroupCollapsed(groupId)).toBe(true);
-    expect(store.sidebarRows).not.toContainEqual({ kind: 'project', projectId: 'b' });
+    expect(store.isGroupCollapsed(otherId)).toBe(false);
+    expect([...store.expandedProjectIds]).toEqual([]);
+    expect(store.sidebarRows).toEqual([
+      { kind: 'project', projectId: 'a' },
+      { kind: 'group', groupId },
+      { kind: 'group', groupId: otherId },
+      { kind: 'project', projectId: 'c' },
+    ]);
+    // Hovering opens other groups, never the dragged one.
+    store.openGroupWhileDragging(groupId);
+    expect(store.isGroupCollapsed(groupId)).toBe(true);
 
     store.endDragFold();
     expect(store.isGroupCollapsed(groupId)).toBe(false);
+    expect([...store.expandedProjectIds]).toEqual(['a']);
     expect(handle.value.groups[0]?.collapsed).toBe(false);
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  groupOrderAfterMove,
+  groupIndexAfterMove,
   projectDropIndex,
   projectPlacementAfterMove,
 } from './group-drop-target';
@@ -17,25 +17,20 @@ const rows: SidebarRow[] = [
   { kind: 'project', projectId: 'p-c' },
 ];
 
-describe('groupOrderAfterMove', () => {
-  // Folded for a group drag: 0 p | 1 [A] | 2 [B] | 3 [C]
-  const folded: SidebarRow[] = [
-    { kind: 'project', projectId: 'p' },
-    { kind: 'group', groupId: 'A' },
-    { kind: 'group', groupId: 'B' },
-    { kind: 'group', groupId: 'C' },
-  ];
-
-  it('moves a group down past others', () => {
-    expect(groupOrderAfterMove(folded, 1, 3)).toEqual(['B', 'C', 'A']);
+describe('groupIndexAfterMove', () => {
+  // A dragged group is folded to its header: rows as in `rows` above.
+  it('moves a group among the others', () => {
+    expect(groupIndexAfterMove(rows, 5, 1)).toBe(0);
+    expect(groupIndexAfterMove(rows, 1, 4)).toBe(1);
+    expect(groupIndexAfterMove(rows, 1, 6)).toBe(2);
   });
 
-  it('moves a group up to first', () => {
-    expect(groupOrderAfterMove(folded, 3, 1)).toEqual(['C', 'A', 'B']);
+  it('goes after a group when it lands among its projects', () => {
+    expect(groupIndexAfterMove(rows, 5, 2)).toBe(1);
   });
 
-  it('keeps the order when nothing moves', () => {
-    expect(groupOrderAfterMove(folded, 2, 2)).toEqual(['A', 'B', 'C']);
+  it('goes first when it lands among the ungrouped projects', () => {
+    expect(groupIndexAfterMove(rows, 4, 0)).toBe(0);
   });
 });
 

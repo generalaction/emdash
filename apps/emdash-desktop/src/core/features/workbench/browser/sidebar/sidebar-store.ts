@@ -73,11 +73,11 @@ export class SidebarStore {
   /** Collapsed groups temporarily opened to show a navigation target; never persisted. */
   private readonly _revealedGroupIds = observable.set<string>();
   /**
-   * What is folded while a drag is in progress, never persisted: dragging a
-   * group folds every group and project, dragging a project folds every project.
+   * What is folded while a drag is in progress, never persisted: every
+   * project's tasks, and the dragged group's projects (`groupId`).
    */
-  private _dragFold: 'groups' | 'projects' | null = null;
-  /** Collapsed groups opened by hovering them while dragging a project. */
+  private _dragFold: { groupId: string | null } | null = null;
+  /** Collapsed groups opened by hovering them while dragging a project or group. */
   private readonly _dragOpenedGroupIds = observable.set<string>();
 
   constructor(private readonly projectManager: ProjectManagerStore) {
@@ -104,7 +104,7 @@ export class SidebarStore {
       _pendingGroupUpdates: false,
       _groupsHandle: observable.ref,
       _revealedGroupIds: false,
-      _dragFold: true,
+      _dragFold: observable.ref,
       _dragOpenedGroupIds: false,
       projectManager: false,
       expandedProjectIds: computed.struct,
@@ -163,7 +163,7 @@ export class SidebarStore {
 
   /** Whether a group's projects are hidden: collapsed by the user and not revealed for navigation. */
   isGroupCollapsed(groupId: string): boolean {
-    if (this._dragFold === 'groups') return true;
+    if (this._dragFold?.groupId === groupId) return true;
     const group = this.projectGroups.find((g) => g.id === groupId);
     return (
       !!group?.collapsed &&
@@ -177,20 +177,24 @@ export class SidebarStore {
     return this._dragFold !== null;
   }
 
-  /** Fold the sidebar for dragging a group or a project, until `endDragFold`. */
-  beginDragFold(kind: 'group' | 'project'): void {
-    this._dragFold = kind === 'group' ? 'groups' : 'projects';
+  /**
+   * Fold the sidebar for dragging a project or a group, until `endDragFold`:
+   * every project folds to one row, and a dragged group to its header, so the
+   * dragged row moves among rows of one height like any other.
+   */
+  beginDragFold(dragged: { groupId: string } | 'project'): void {
+    this._dragFold = { groupId: dragged === 'project' ? null : dragged.groupId };
     this._dragOpenedGroupIds.clear();
   }
 
-  /** Open a collapsed group while a project is dragged over it. */
+  /** Open a collapsed group while a project or another group is dragged over it. */
   openGroupWhileDragging(groupId: string): void {
-    if (this._dragFold === 'projects') this._dragOpenedGroupIds.add(groupId);
+    if (this._dragFold && this._dragFold.groupId !== groupId) this._dragOpenedGroupIds.add(groupId);
   }
 
   /**
    * Restore the sidebar after a drag. A group opened by hovering stays open
-   * when the project was dropped into it (`keepOpenGroupId`).
+   * when the dragged row was dropped into it (`keepOpenGroupId`).
    */
   endDragFold(keepOpenGroupId?: string | null): void {
     if (keepOpenGroupId && this._dragOpenedGroupIds.has(keepOpenGroupId)) {
