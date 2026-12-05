@@ -1,0 +1,307 @@
+import { execFileSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ManualClock } from '@emdash/shared/testing';
+import type { LiveSource, LiveUpdate } from '@emdash/wire/rpc';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { TempStoreHandle } from '#primitives/sqlite-store/api';
+import type { WorkspaceRecords } from '#runtimes/workspace-registry/api';
+import {
+  workspaceRegistryStore,
+  type WorkspaceRegistryDb,
+} from '#runtimes/workspace-registry/node/persistence/store';
+import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
+import { RegistryScanner } from '#runtimes/workspace-registry/node/scan/scanner';
+import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+
+function initGitRepo(repoPath: string): void {
+  execFileSync('git', ['init', '--initial-branch=main'], { cwd: repoPath });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoPath });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoPath });
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath });
+}
+
+async function snapshotOf(source: LiveSource): Promise<WorkspaceRecords> {
+  return (await source.snapshot()).data as WorkspaceRecords;
+}
+
+async function eventually(assertion: () => void | Promise<void>, timeoutMs = 5_000): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    try {
+      await assertion();
+      return;
+    } catch (error) {
+      if (Date.now() - started > timeoutMs) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+}
+
+describe('workspace registry scan publish batching', () => {
+  let root: string;
+  let handle: TempStoreHandle<WorkspaceRegistryDb>;
+  let runtime: WorkspaceRegistryRuntime | null;
+
+  beforeEach(async () => {
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ws-scan-batch-')));
+    handle = await workspaceRegistryStore.openTemp();
+    runtime = null;
+  });
+
+  afterEach(async () => {
+    runtime?.dispose();
+    handle.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('coalesces a repository scan across adoptions, observations, config changes, and vanishes into one publish', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const wtPaths: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const wtPath = path.join(root, `wt-${i}`);
+      execFileSync('git', ['worktree', 'add', '-b', `branch-${i}`, wtPath], { cwd: repoPath });
+      wtPaths.push(wtPath);
+    }
+
+    let recordsChangedCalls = 0;
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      onRecordsChanged: () => {
+        recordsChangedCalls += 1;
+      },
+    });
+
+    const createdRepo = await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+    expect(createdRepo.success).toBe(true);
+    const createdRegisteredWt = await runtime.createWorkspace({
+      workspaceId: 'wt-reg',
+      path: wtPaths[0]!,
+    });
+    expect(createdRegisteredWt.success).toBe(true);
+
+    const lease = runtime.recordsHost.acquireState(undefined, 'list');
+    const source = await lease.ready();
+    const updates: LiveUpdate[] = [];
+    const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+    try {
+      // First scan adopts the 7 unmanaged worktrees and refreshes the repo + registered worktree.
+      recordsChangedCalls = 0;
+      updates.length = 0;
+      await runtime.scanHost();
+
+      expect(recordsChangedCalls).toBe(1);
+      expect(updates).toHaveLength(1);
+      const afterFirst = await snapshotOf(source);
+      expect(Object.keys(afterFirst)).toHaveLength(9);
+
+      // Update .emdash.json on two worktrees, remove two adopted worktrees, and remove the registered one.
+      await fs.writeFile(
+        path.join(wtPaths[1]!, '.emdash.json'),
+        JSON.stringify({ scripts: { setup: 'echo hi' } })
+      );
+      await fs.writeFile(
+        path.join(wtPaths[2]!, '.emdash.json'),
+        JSON.stringify({ scripts: { run: 'echo run' } })
+      );
+      execFileSync('git', ['worktree', 'remove', '--force', wtPaths[0]!], { cwd: repoPath });
+      execFileSync('git', ['worktree', 'remove', '--force', wtPaths[6]!], { cwd: repoPath });
+      execFileSync('git', ['worktree', 'remove', '--force', wtPaths[7]!], { cwd: repoPath });
+
+      recordsChangedCalls = 0;
+      updates.length = 0;
+      await runtime.scanHost();
+
+      expect(recordsChangedCalls).toBe(1);
+      expect(updates).toHaveLength(1);
+
+      const afterSecond = await snapshotOf(source);
+      // 2 adopted worktrees removed; registered worktree kept as missing; 6 remaining + repo = 7 records
+      expect(Object.keys(afterSecond)).toHaveLength(7);
+      expect(afterSecond['wt-reg']?.observedStatus).toBe('missing');
+      const configUpdated = Object.values(afterSecond).find((r) => r.path === wtPaths[1]);
+      expect(configUpdated?.config?.scripts.setup).toBe(true);
+      expect(Object.values(afterSecond).some((r) => r.path === wtPaths[6])).toBe(false);
+      expect(Object.values(afterSecond).some((r) => r.path === wtPaths[7])).toBe(false);
+    } finally {
+      unsubscribe();
+      await lease.release();
+    }
+  });
+
+  it('publishes concurrent non-scan mutations immediately and never resurrects a deleted worktree on batch flush', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const wt1 = path.join(root, 'wt-1');
+    const wt2 = path.join(root, 'wt-2');
+    execFileSync('git', ['worktree', 'add', '-b', 'b1', wt1], { cwd: repoPath });
+    execFileSync('git', ['worktree', 'add', '-b', 'b2', wt2], { cwd: repoPath });
+
+    let pauseSecond = false;
+    const secondGate: { release: (() => void) | null } = { release: null };
+    let secondStarted = false;
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      createScanner: (landing, deps) =>
+        new RegistryScanner(landing, {
+          ...deps,
+          observe: {
+            full: async (workspacePath) => {
+              if (pauseSecond && workspacePath === wt2) {
+                secondStarted = true;
+                await new Promise<void>((resolve) => {
+                  secondGate.release = resolve;
+                });
+              }
+              return null;
+            },
+            refs: async () => null,
+          },
+        }),
+    });
+
+    await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+    await runtime.createWorkspace({ workspaceId: 'wt-1', path: wt1 });
+
+    const lease = runtime.recordsHost.acquireState(undefined, 'list');
+    const source = await lease.ready();
+    const updates: LiveUpdate[] = [];
+    const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+    try {
+      pauseSecond = true;
+      const scanPromise = runtime.scanHost();
+      await eventually(() => {
+        expect(secondStarted).toBe(true);
+      });
+
+      // wt-1 has already landed in the scan batch, so no scan publish yet.
+      expect(updates).toHaveLength(0);
+
+      // Concurrent non-scan delete of wt-1 and create of an unrelated directory publish immediately.
+      const dirPath = path.join(root, 'dir-concurrent');
+      await fs.mkdir(dirPath, { recursive: true });
+      const deleted = await runtime.deleteWorkspace({ workspaceId: 'wt-1' });
+      expect(deleted.success).toBe(true);
+      const created = await runtime.createWorkspace({ workspaceId: 'dir-1', path: dirPath });
+      expect(created.success).toBe(true);
+
+      expect(updates).toHaveLength(2);
+      const midScan = await snapshotOf(source);
+      expect(midScan['wt-1']).toBeUndefined();
+      expect(midScan['dir-1']).toBeDefined();
+
+      // Release the scan; the batch flush adds wt-2 and must not resurrect wt-1 or clobber dir-1.
+      secondGate.release?.();
+      await scanPromise;
+
+      expect(updates).toHaveLength(3);
+      const finalRecords = await snapshotOf(source);
+      expect(finalRecords['wt-1']).toBeUndefined();
+      expect(finalRecords['dir-1']).toBeDefined();
+      expect(Object.values(finalRecords).some((r) => r.path === wt2)).toBe(true);
+    } finally {
+      secondGate.release?.();
+      unsubscribe();
+      await lease.release();
+    }
+  });
+
+  it('matches by path before admin name when a reused admin name lands on an occupied registered path', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const dirA = path.join(root, 'a');
+    const dirB = path.join(root, 'b');
+    await fs.mkdir(dirA, { recursive: true });
+    await fs.mkdir(dirB, { recursive: true });
+    const pathA = path.join(dirA, 'x');
+    const pathB = path.join(dirB, 'x');
+
+    execFileSync('git', ['worktree', 'add', '-b', 'branch-a', pathA], { cwd: repoPath });
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+    });
+
+    await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+    await runtime.createWorkspace({ workspaceId: 'ws-a', path: pathA });
+    await runtime.scanHost();
+
+    // Remove /a/x so git frees admin name 'x', then create a new worktree at /b/x reusing admin name 'x'.
+    execFileSync('git', ['worktree', 'remove', '--force', pathA], { cwd: repoPath });
+    execFileSync('git', ['worktree', 'add', '-b', 'branch-b', pathB], { cwd: repoPath });
+
+    // Register /b/x with gitAdminName still null (e.g. registered before scan observed its admin name).
+    await runtime.createWorkspace({ workspaceId: 'ws-b', path: pathB });
+
+    const lease = runtime.recordsHost.acquireState(undefined, 'list');
+    const source = await lease.ready();
+    try {
+      await runtime.scanHost();
+      const records = await snapshotOf(source);
+      expect(records['ws-b']?.observedStatus).toBe('present');
+      expect(records['ws-b']?.path).toBe(pathB);
+      expect(records['ws-a']?.observedStatus).toBe('missing');
+      expect(records['ws-a']?.path).toBe(pathA);
+    } finally {
+      await lease.release();
+    }
+  });
+
+  it('flushes already-persisted records if a repository scan throws mid-way', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const wt1 = path.join(root, 'wt-1');
+    const wt2 = path.join(root, 'wt-2');
+    execFileSync('git', ['worktree', 'add', '-b', 'b1', wt1], { cwd: repoPath });
+    execFileSync('git', ['worktree', 'add', '-b', 'b2', wt2], { cwd: repoPath });
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      createScanner: (landing, deps) =>
+        new RegistryScanner(landing, {
+          ...deps,
+          observe: {
+            full: async (workspacePath) => {
+              if (workspacePath === wt2) throw new Error('boom mid-scan');
+              return null;
+            },
+            refs: async () => null,
+          },
+        }),
+    });
+
+    await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+
+    const lease = runtime.recordsHost.acquireState(undefined, 'list');
+    const source = await lease.ready();
+    try {
+      await expect(runtime.scanHost()).rejects.toThrow('boom mid-scan');
+      const records = await snapshotOf(source);
+      // wt-1 was adopted before wt-2 threw and must still be published by the finally flush.
+      expect(Object.values(records).some((r) => r.path === wt1)).toBe(true);
+    } finally {
+      await lease.release();
+    }
+  });
+});
