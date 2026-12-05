@@ -1030,67 +1030,94 @@ describe('OpenFileStore', () => {
     });
   });
 
-  describe('a rename onto a file that is already open keeps the unsaved text', () => {
-    it('applies it to the open clean buffer as unsaved, with its backup', async () => {
+  describe('a rename onto a file that is already open keeps the unsaved text as its backup', () => {
+    const from = hostFileRefFromNativePath('/repo/a.ts');
+    const to = hostFileRefFromNativePath('/repo/b.ts');
+
+    it('leaves the open buffer following the disk and restores the text on its next open', async () => {
       const h = start();
-      const from = hostFileRefFromNativePath('/repo/a.ts');
-      const to = hostFileRefFromNativePath('/repo/b.ts');
-      const moved = await openReady(h, '/repo/a.ts', 'aaa', 'e1');
-      const target = await openReady(h, '/repo/b.ts', 'aaa', 'e1');
-      bufferHandle(moved.entry).setText('aaa edited');
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
+      bufferHandle(moved.entry).setText('A edited');
       await waitFor(() => moved.entry.dirty);
 
       await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('A', 'a1'));
+      await waitFor(() => bufferHandle(target.entry).getText() === 'A');
 
-      expect(bufferHandle(target.entry).getText()).toBe('aaa edited');
-      expect(target.entry.dirty).toBe(true);
-      expect(h.backups.get(target.entry.uri)).toEqual({ content: 'aaa edited', baseEtag: 'e1' });
-      expect(h.backups.has(moved.entry.uri)).toBe(false);
+      expect(target.entry.dirty).toBe(false);
+      expect(h.backups.get(encodeResourceUri(to))).toEqual({ content: 'A edited', baseEtag: 'a1' });
+
+      target.bufferLease.release();
+      target.diskLease.release();
+      h.clock.advance(OPEN_FILE_LINGER_MS);
+      await waitFor(() => h.store.peek(to) === undefined);
+      const reopened = await openReady(h, '/repo/b.ts', 'A', 'a1');
+      await waitFor(() => reopened.entry.dirty);
+      expect(bufferHandle(reopened.entry).getText()).toBe('A edited');
+      expect(reopened.entry.conflicted).toBe(false);
+      expect(toastInfo).toHaveBeenCalledOnce();
     });
 
     it('keeps it for a file held only as a diff, and restores it when the file opens', async () => {
       const h = start();
-      const from = hostFileRefFromNativePath('/repo/a.ts');
-      const to = hostFileRefFromNativePath('/repo/b.ts');
-      const moved = await openReady(h, '/repo/a.ts', 'A', 'e1');
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
       const diff = h.store.acquire(to, { kind: 'git', ref: HEAD_REF });
       h.publish(h.gitKey('/repo/b.ts', HEAD_REF), textContent('old b', 'g1'));
       bufferHandle(moved.entry).setText('A edited');
       await waitFor(() => moved.entry.dirty);
 
       await h.store.rekey(from, to);
-      expect(h.backups.get(encodeResourceUri(to))).toEqual({ content: 'A edited', baseEtag: 'e1' });
+      expect(h.backups.get(encodeResourceUri(to))).toEqual({ content: 'A edited', baseEtag: 'a1' });
 
-      const reopened = await openReady(h, '/repo/b.ts', 'A', 'e1');
+      const reopened = await openReady(h, '/repo/b.ts', 'A', 'a1');
+      await waitFor(() => reopened.entry.dirty);
       expect(bufferHandle(reopened.entry).getText()).toBe('A edited');
-      expect(reopened.entry.dirty).toBe(true);
       diff.release();
     });
 
-    it("keeps it unsaved when it equals the open file's old text", async () => {
+    it('keeps the destination equal to the disk when the edit equals its old text', async () => {
       const h = start();
-      const from = hostFileRefFromNativePath('/repo/a.ts');
-      const to = hostFileRefFromNativePath('/repo/b.ts');
       const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
       const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
       bufferHandle(moved.entry).setText('old b');
       await waitFor(() => moved.entry.dirty);
 
       await h.store.rekey(from, to);
-      // The file watcher reports the moved content at b.ts only afterwards.
       h.publish(h.diskKey('/repo/b.ts'), textContent('A', 'a1'));
       await waitFor(() => target.entry.handleFor(DISK)?.getText() === 'A');
 
-      expect(bufferHandle(target.entry).getText()).toBe('old b');
-      expect(target.entry.dirty).toBe(true);
-      expect(target.entry.conflicted).toBe(false);
-      expect(h.backups.get(target.entry.uri)).toEqual({ content: 'old b', baseEtag: 'a1' });
+      expect(bufferHandle(target.entry).getText()).toBe('A');
+      expect(target.entry.dirty).toBe(false);
+      h.store.reloadFromDisk(target.entry);
+      expect(bufferHandle(target.entry).getText()).toBe('A');
+      expect(h.backups.get(encodeResourceUri(to))?.content).toBe('old b');
     });
 
-    it("keeps the open file's own unsaved edits when it already has some", async () => {
+    it('keeps the newest disk snapshot when the destination changes during the rename', async () => {
       const h = start();
-      const from = hostFileRefFromNativePath('/repo/a.ts');
-      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
+      bufferHandle(moved.entry).setText('A edited');
+      await waitFor(() => moved.entry.dirty);
+      const pending = deferred<void>();
+      h.beforeClear.mockImplementationOnce(() => pending.promise);
+
+      const renaming = h.store.rekey(from, to);
+      await waitFor(() => h.beforeClear.mock.calls.length === 1);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('newer b', 'b9'));
+      await waitFor(() => target.entry.handleFor(DISK)?.getText() === 'newer b');
+      pending.resolve();
+      await renaming;
+
+      expect(bufferHandle(target.entry).getText()).toBe('newer b');
+      h.store.reloadFromDisk(target.entry);
+      expect(bufferHandle(target.entry).getText()).toBe('newer b');
+      expect(target.entry.dirty).toBe(false);
+    });
+
+    it("keeps the open file's own unsaved edits and backup when it already has some", async () => {
+      const h = start();
       const moved = await openReady(h, '/repo/a.ts', 'aaa');
       const target = await openReady(h, '/repo/b.ts', 'bbb');
       bufferHandle(target.entry).setText('bbb mine');

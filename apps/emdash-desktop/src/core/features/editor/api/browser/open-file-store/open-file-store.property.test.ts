@@ -10,7 +10,10 @@
 // 3. A backup exists exactly while its buffer is unsaved, across open, close, edit, revert by
 //    typing, save, discard, disk changes, flushes and renames (onto a free or an open path): a
 //    backup always belongs to an unsaved buffer, and once the debounce has passed (or a flush
-//    ran) every unsaved buffer has a backup holding its text. A rename never loses unsaved text.
+//    ran) every unsaved buffer has a backup holding its text. A rename moves unsaved text with
+//    the buffer; onto a path that is already open, the open buffer keeps following the disk and
+//    the moved text is kept as that path's backup (the one exception to "belongs to an unsaved
+//    buffer", until the path's own edits take over).
 //
 // Guards:
 // - e5983933c6 (law 2) a file with no content at the diffed ref kept showing the previous text
@@ -329,7 +332,13 @@ function gitModel(snapshot: GitSnapshot, seq: number): FileContentModel {
 
 const PATHS = ['/repo/a.ts', '/repo/b.ts'] as const;
 type FilePath = (typeof PATHS)[number];
-type BackupModel = { held: Set<FilePath>; disk: Record<FilePath, string>; seq: number };
+type BackupModel = {
+  held: Set<FilePath>;
+  disk: Record<FilePath, string>;
+  seq: number;
+  /** Paths whose backup holds text moved there by a rename onto the open path. */
+  renamedBackups: Set<FilePath>;
+};
 type BackupReal = {
   store: OpenFileStore;
   clock: ManualClock;
@@ -434,10 +443,13 @@ async function ensureOpen(model: BackupModel, real: BackupReal, path: FilePath) 
   return pair[0].entry;
 }
 
-/** A backup always belongs to an unsaved buffer. */
-function checkNoStrayBackup(real: BackupReal): void {
+/** A backup always belongs to an unsaved buffer, except text a rename moved onto an open path. */
+function checkNoStrayBackup(model: BackupModel, real: BackupReal): void {
   for (const path of PATHS) {
-    if (!real.backups.has(uriOf(path))) continue;
+    if (real.store.peek(refOf(path))?.dirty || !real.backups.has(uriOf(path))) {
+      model.renamedBackups.delete(path);
+    }
+    if (!real.backups.has(uriOf(path)) || model.renamedBackups.has(path)) continue;
     expect(real.store.peek(refOf(path))?.dirty, `stray backup for ${path}`).toBe(true);
   }
 }
@@ -458,7 +470,7 @@ abstract class BackupCommand implements fc.AsyncCommand<BackupModel, BackupReal>
   async run(model: BackupModel, real: BackupReal) {
     const settled = await this.act(model, real);
     await settle();
-    checkNoStrayBackup(real);
+    checkNoStrayBackup(model, real);
     if (settled) checkEveryUnsavedBufferBackedUp(real);
   }
 }
@@ -588,18 +600,23 @@ class Rename extends BackupCommand {
     const moved = await ensureOpen(model, real, this.from);
     const unsaved = moved.dirty ? bufferText(moved) : undefined;
     const targetHadEdits = real.store.peek(refOf(this.to))?.dirty === true;
+    const ontoHeldPath = real.store.peek(refOf(this.to)) !== undefined;
     model.seq += 1;
     // The file system moves the content and its etag; something recreates the old path.
     const movedDisk = model.disk[this.from];
     const etag = snapshotEtag(moved);
     model.disk[this.to] = movedDisk;
     await real.store.rekey(refOf(this.from), refOf(this.to));
+    if (ontoHeldPath && unsaved !== undefined && !targetHadEdits) {
+      expect(real.backups.get(uriOf(this.to)), 'a rename lost unsaved text').toBe(unsaved);
+      model.renamedBackups.add(this.to);
+    }
     // The watcher reports the moved content at the new path only after the rename.
     real.publish(this.to, movedDisk, etag);
     const pair = real.leases.get(this.from)!;
     real.leases.delete(this.from);
     model.held.delete(this.from);
-    if (real.store.peek(refOf(this.to)) === moved && !model.held.has(this.to)) {
+    if (!ontoHeldPath) {
       real.leases.set(this.to, pair);
       model.held.add(this.to);
     } else {
@@ -611,10 +628,14 @@ class Rename extends BackupCommand {
     model.disk[this.from] = `recreated ${model.seq}`;
     real.publish(this.from, model.disk[this.from], `recreated-${model.seq}`);
     const target = await ensureOpen(model, real, this.to);
-    // Let the watcher's update for the new path land before judging what was kept.
+    // Let the watcher's update for the new path land before judging the result.
     await settle();
-    if (unsaved !== undefined && !targetHadEdits) {
+    if (!ontoHeldPath && unsaved !== undefined) {
       expect(bufferText(target), 'a rename lost unsaved text').toBe(unsaved);
+    } else if (ontoHeldPath && !targetHadEdits) {
+      expect(bufferText(target), 'the open destination must follow the newest disk text').toBe(
+        movedDisk
+      );
     }
   }
   toString = () => `Rename(${this.from} -> ${this.to})`;
@@ -684,6 +705,7 @@ describe('OpenFileStore properties', () => {
                 held: new Set<FilePath>(),
                 disk: { '/repo/a.ts': 'disk', '/repo/b.ts': 'disk' },
                 seq: 0,
+                renamedBackups: new Set<FilePath>(),
               },
               real,
             }),

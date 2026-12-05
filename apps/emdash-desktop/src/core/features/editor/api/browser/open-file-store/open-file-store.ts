@@ -446,12 +446,12 @@ export class OpenFileStore {
     const bufferSlot = entry.slots.get(BUFFER_SLOT);
     const dirtyText = entry.dirty && bufferSlot?.handle ? bufferSlot.handle.getText() : undefined;
 
-    const movedBaseEtag = entry.baseEtag;
     if (dirtyText !== undefined) {
       const client = await getEditorClient();
-      // An open file at the new path with unsaved edits of its own keeps them and its backup.
+      // The moved text stays recoverable as the new path's backup, even when that path is open
+      // (restored on its next open). An open file there with unsaved edits keeps its own backup.
       const target = newKey !== oldKey ? this.entries.get(newKey) : undefined;
-      if (!target?.dirty) await writeBackupRow(client, newUri, dirtyText, movedBaseEtag);
+      if (!target?.dirty) await writeBackupRow(client, newUri, dirtyText, entry.baseEtag);
       await client.clearBuffer({ uri: oldUri });
     }
     if (this.entries.get(oldKey) !== entry) return;
@@ -461,9 +461,6 @@ export class OpenFileStore {
       // The target identity is already open; the moved entry cannot merge into
       // it, so its facets tear down and holders re-acquire under the new key.
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
-      const target = this.entries.get(newKey);
-      if (target && dirtyText !== undefined)
-        this.carryUnsavedText(target, dirtyText, movedBaseEtag, entry);
       return;
     }
     this.entries.set(newKey, entry);
@@ -948,47 +945,6 @@ export class OpenFileStore {
     void getEditorClient()
       .then((client) => writeBackupRow(client, uri, content, baseEtag))
       .catch(() => undefined);
-  }
-
-  /**
-   * Hands a renamed file's unsaved text to the entry already open at its new path, so a rename
-   * never loses it: applied now as unsaved if that buffer is open and clean, or when its buffer
-   * opens. Edits the target already has win; the moved text's backup was not written then.
-   */
-  private carryUnsavedText(
-    target: OpenFileEntryImpl,
-    text: string,
-    baseEtag: string | undefined,
-    moved: OpenFileEntryImpl
-  ): void {
-    if (target.dirty) return;
-    const handle = target.slots.get(BUFFER_SLOT)?.handle;
-    // The new path now holds the moved file's disk version; the target's view may be stale.
-    if (handle && moved.lastDiskText !== undefined) {
-      target.lastDiskText = moved.lastDiskText;
-      target.lastDiskEtag = moved.lastDiskEtag;
-    }
-    if (!handle || target.lastDiskText === undefined) {
-      target.pendingBufferSeed = text;
-      target.pendingBufferBaseEtag = baseEtag;
-      return;
-    }
-    target.changeSeq += 1;
-    this.silentSet(target, handle, text);
-    target.baseEtag = baseEtag ?? target.lastDiskEtag;
-    this.reconcileDirty(target);
-    if (!target.dirty) {
-      const uri = target.uri;
-      void getEditorClient()
-        .then((client) => client.clearBuffer({ uri }))
-        .catch(() => undefined);
-      return;
-    }
-    if (target.baseEtag !== target.lastDiskEtag) {
-      runInAction(() => {
-        target.conflicted = true;
-      });
-    }
   }
 
   /**
