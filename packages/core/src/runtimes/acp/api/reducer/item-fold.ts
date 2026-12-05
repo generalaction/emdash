@@ -282,11 +282,36 @@ function updateToolCallItem(
         ...common,
         ...(patch.title !== undefined && patch.title !== null ? { pageTitle: nextTitle } : {}),
       };
-    case 'spawn-subagent-tool-call':
+    case 'spawn-subagent-tool-call': {
+      if (item.outcome === 'cancelled') {
+        if (mapped === 'done') {
+          const { outcome: _cleared, ...base } = item;
+          return {
+            ...base,
+            status: 'done',
+            ...(patch.title !== undefined && patch.title !== null
+              ? { title: patch.title, name: nextTitle }
+              : {}),
+            ...(patch.inputSummary !== undefined ? { inputSummary: patch.inputSummary } : {}),
+            ...(patch.locations !== undefined ? { locations: patch.locations } : {}),
+          };
+        }
+        return {
+          ...item,
+          status: 'error',
+          outcome: 'cancelled',
+          ...(patch.title !== undefined && patch.title !== null
+            ? { title: patch.title, name: nextTitle }
+            : {}),
+          ...(patch.inputSummary !== undefined ? { inputSummary: patch.inputSummary } : {}),
+          ...(patch.locations !== undefined ? { locations: patch.locations } : {}),
+        };
+      }
       return {
         ...common,
         ...(patch.title !== undefined && patch.title !== null ? { name: nextTitle } : {}),
       };
+    }
     case 'create-plan-tool-call':
       return common;
     case 'unknown-tool-call':
@@ -315,7 +340,18 @@ function upsertSpecialEvent(
   );
   const seq = existing?.seq ?? nextSeq(items);
   const parentToolCallId = event.parentToolCallId ?? undefined;
-  const mapped = mapToolStatus(event.status) ?? existing?.status ?? 'running';
+  const existingCancelledOutcome =
+    existing?.kind === 'spawn-subagent-tool-call' && existing.outcome === 'cancelled';
+  const clearsCancelledOutcome =
+    event.kind === 'subagent' && (event.agentId !== undefined || event.status === 'completed');
+  const mapped =
+    existingCancelledOutcome && !clearsCancelledOutcome
+      ? 'error'
+      : (mapToolStatus(event.status) ??
+        (event.kind === 'subagent' && existingCancelledOutcome && event.agentId !== undefined
+          ? 'running'
+          : existing?.status) ??
+        'running');
 
   let next: ToolCallItem;
   switch (event.kind) {
@@ -376,7 +412,11 @@ function upsertSpecialEvent(
       break;
   }
 
-  return normalizeToolStructure(upsertToolCallItem(items, { ...existing, ...next }), turnId);
+  const mergedBase =
+    existingCancelledOutcome && clearsCancelledOutcome
+      ? (({ outcome: _cleared, ...rest }) => rest)(existing)
+      : existing;
+  return normalizeToolStructure(upsertToolCallItem(items, { ...mergedBase, ...next }), turnId);
 }
 
 function replaceFileOperations(
@@ -778,15 +818,36 @@ export function foldItem(
  *
  * Input must be plain objects (not Solid/MobX proxies).
  */
-export function finalizeItems(items: TranscriptItem[], at: number): TranscriptItem[] {
+export function finalizeItems(
+  items: TranscriptItem[],
+  at: number,
+  outcome?: { kind: string }
+): TranscriptItem[] {
+  const cancelled = outcome?.kind === 'cancelled';
   const finalizeNode = (item: ToolNode, backgroundAncestor = false): ToolNode => {
-    const background = backgroundAncestor || ('background' in item && item.background === true);
+    const isLaunchingSubagent =
+      cancelled &&
+      !backgroundAncestor &&
+      item.kind === 'spawn-subagent-tool-call' &&
+      item.status === 'running' &&
+      !(item.background === true && item.agentId);
+    const background =
+      backgroundAncestor ||
+      (!isLaunchingSubagent && 'background' in item && item.background === true);
     if (isToolGroup(item)) {
       const children = item.children.map((child) => finalizeNode(child, background));
       return { ...item, children, status: toolRunStatus(children) };
     }
 
     const children = item.children?.map((child) => finalizeNode(child, background));
+    if (isLaunchingSubagent) {
+      return {
+        ...item,
+        status: 'error',
+        outcome: 'cancelled',
+        ...(children?.length ? { children } : {}),
+      } as ToolNode;
+    }
     const status = item.status === 'running' && !background ? 'done' : item.status;
     return {
       ...item,

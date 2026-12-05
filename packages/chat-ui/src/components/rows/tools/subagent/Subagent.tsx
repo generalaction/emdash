@@ -6,6 +6,7 @@ import {
   subagentChevronExpanded,
   subagentDotCompleted,
   subagentDotFailed,
+  subagentDotStopped,
   subagentHeader,
   subagentIndicator,
   subagentName,
@@ -22,6 +23,7 @@ const PHASE_LABELS: Record<SubagentPhase, string> = {
   spawning: 'Spawning',
   running: 'Running',
   completed: 'Completed',
+  stopped: 'Stopped',
   failed: 'Failed',
 };
 
@@ -36,16 +38,20 @@ function SubagentProgressIndicator(props: { phase: SubagentPhase }) {
     onCleanup(() => window.clearInterval(interval));
   });
 
+  const dotClass = () =>
+    props.phase === 'completed'
+      ? subagentDotCompleted
+      : props.phase === 'stopped'
+        ? subagentDotStopped
+        : subagentDotFailed;
+
   return (
     <span class={subagentIndicator} aria-label={PHASE_LABELS[props.phase]}>
       <Show
-        when={props.phase === 'completed' || props.phase === 'failed'}
+        when={props.phase === 'completed' || props.phase === 'stopped' || props.phase === 'failed'}
         fallback={SPINNER_FRAMES[frame()]}
       >
-        <span
-          class={props.phase === 'completed' ? subagentDotCompleted : subagentDotFailed}
-          title={PHASE_LABELS[props.phase]}
-        />
+        <span class={dotClass()} title={PHASE_LABELS[props.phase]} />
       </Show>
     </span>
   );
