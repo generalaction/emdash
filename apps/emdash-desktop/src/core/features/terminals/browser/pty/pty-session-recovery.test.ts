@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { log } from '@core/primitives/logging/browser/logger';
 import type { FrontendPtyConnector } from '../../api/browser/pty/pty';
 import {
+  HELD_INPUT_MAX_AGE_MS,
   HELD_INPUT_MAX_CHARS,
   PtySession,
   REFUSED_BURST_PAUSE_MS,
@@ -467,18 +468,33 @@ describe('input while the session cannot send', () => {
       };
 
       // One refused key while unavailable, then the system clock steps backward by 60 s.
+      vi.mocked(log.warn).mockClear();
       hostReady = false;
       pty.reportDroppedInput('x');
       expect(onInputRefused).toHaveBeenCalledOnce();
       hostReady = true;
       wallClock -= 60_000;
 
-      // After >1 s of monotonic time, typing is admitted even though Date.now() is still 58 s behind.
+      // Tail within 1 s is refused; guardedInput also uses the monotonic clock (never negative forMs).
+      monoClock += 100;
+      wallClock += 100;
+      pty.sendInput('tail');
+      expect(sent).toEqual([]);
+
+      // After >1 s of monotonic time, typing is admitted even though Date.now() is still ~58 s behind.
       monoClock += 2_000;
       wallClock += 2_000;
       pty.sendInput('echo ok\r');
       expect(sent).toEqual(['echo ok\r']);
       expect(onInputRefused).toHaveBeenCalledOnce();
+      expect(log.warn).toHaveBeenCalledWith(
+        'PtySession: dropped input while the session was unavailable',
+        expect.objectContaining({ durationMs: 2_100 })
+      );
+      expect(log.warn).toHaveBeenCalledWith(
+        'PtySession: refused remaining typing burst after outage recovery',
+        expect.objectContaining({ durationMs: 2_000 })
+      );
     } finally {
       dateSpy.mockRestore();
       perfSpy.mockRestore();
@@ -601,7 +617,47 @@ describe('input while the session cannot send', () => {
     session.dispose();
   });
 
-  it('never rolls the refused-burst guard backwards when a failed attach follows a size-cap refusal', async () => {
+  it('drops held keys silently when the initial attach fails (matching main), with no toast or burst guard', async () => {
+    let now = 1_000;
+    const sent: string[] = [];
+    const onInputRefused = vi.fn();
+    const gates: Array<ReturnType<typeof deferred<void>>> = [];
+    const session = new PtySession(
+      'terminal-initial-attach-fail',
+      async () => {
+        const gate = deferred<void>();
+        gates.push(gate);
+        await gate.promise;
+      },
+      undefined,
+      undefined,
+      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
+      () => true,
+      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
+    );
+
+    const first = session.connect().catch(() => {});
+    await Promise.resolve();
+    const pty = session.pty as unknown as { sendInput(data: string): void };
+    pty.sendInput('prefix ');
+    gates.shift()!.reject(new Error('initial attach failed'));
+    await first;
+    expect(session.status).toBe('disconnected');
+    expect(onInputRefused).not.toHaveBeenCalled();
+
+    // Retry immediately: no burst guard was armed by the initial attach failure.
+    const retry = session.connect();
+    await Promise.resolve();
+    now += 50;
+    pty.sendInput('fresh\r');
+    gates.shift()!.resolve();
+    await retry;
+    expect(sent).toEqual(['fresh\r']);
+    expect(onInputRefused).not.toHaveBeenCalled();
+    session.dispose();
+  });
+
+  it('never rolls the refused-burst guard backwards when a failed re-attach follows a size-cap refusal', async () => {
     let now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
@@ -619,17 +675,23 @@ describe('input while the session cannot send', () => {
       () => true,
       { holdInputWhileConnecting: true, onInputRefused, now: () => now }
     );
-    const first = session.connect().catch(() => {});
+    // Reach ready first so a subsequent re-attach failure takes the post-ready gap path.
+    const initial = session.connect();
     await Promise.resolve();
+    gates.shift()!.resolve();
+    await initial;
+
     const pty = session.pty as unknown as {
       sendInput(data: string): void;
     };
+    const reattach = session.refreshAttachment().catch(() => {});
+    await Promise.resolve();
     pty.sendInput('prefix ');
-    // Wait more than 1 s, then hit the size cap so the latest refusal is recent.
+    // Wait more than 1 s, then hit the size cap so the latest refusal is recent while heldLastAt is older.
     now += REFUSED_BURST_PAUSE_MS + 500;
     pty.sendInput('x'.repeat(HELD_INPUT_MAX_CHARS));
     gates.shift()!.reject(new Error('attach failed'));
-    await first;
+    await reattach;
 
     const retry = session.connect();
     await Promise.resolve();
@@ -639,6 +701,162 @@ describe('input while the session cannot send', () => {
     await retry;
     expect(sent).toEqual([]);
     expect(onInputRefused).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
+  it('ignores empty input chunks while unavailable without warning or arming the guard', async () => {
+    let hostReady = true;
+    let now = 1_000;
+    const sent: string[] = [];
+    const onInputRefused = vi.fn();
+    const session = new PtySession(
+      'terminal-empty-input',
+      undefined,
+      undefined,
+      undefined,
+      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
+      () => hostReady,
+      { onInputRefused, now: () => now }
+    );
+    await session.connect();
+    const pty = session.pty as unknown as {
+      sendInput(data: string): void;
+      reportDroppedInput(data: string): void;
+    };
+
+    hostReady = false;
+    pty.sendInput('');
+    pty.reportDroppedInput('');
+    expect(onInputRefused).not.toHaveBeenCalled();
+
+    hostReady = true;
+    now += 50;
+    pty.sendInput('ok\r');
+    expect(sent).toEqual(['ok\r']);
+    expect(onInputRefused).not.toHaveBeenCalled();
+    session.dispose();
+  });
+
+  it('arms the burst guard from the last held key when held input ages out at ready or during connect', async () => {
+    let now = 1_000;
+    const sent: string[] = [];
+    const onInputRefused = vi.fn();
+    const gates: Array<ReturnType<typeof deferred<void>>> = [];
+    const session = new PtySession(
+      'terminal-age-guard',
+      async () => {
+        const gate = deferred<void>();
+        gates.push(gate);
+        await gate.promise;
+      },
+      undefined,
+      undefined,
+      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
+      () => true,
+      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
+    );
+
+    // 1. Held input ages out when connect finishes (releaseHeld): guard starts from lastHeldAt.
+    const first = session.connect();
+    await Promise.resolve();
+    const pty = session.pty as unknown as { sendInput(data: string): void };
+    pty.sendInput('old ');
+    now += HELD_INPUT_MAX_AGE_MS;
+    pty.sendInput('recent');
+    now += 100;
+    gates.shift()!.resolve();
+    await first;
+    expect(sent).toEqual([]);
+    expect(onInputRefused).toHaveBeenCalledOnce();
+    expect(onInputRefused).toHaveBeenCalledWith('age');
+
+    // Within 1 s of 'recent', tail is refused.
+    now += 100;
+    pty.sendInput('tail\r');
+    expect(sent).toEqual([]);
+    // After 1 s pause, fresh input goes through.
+    now += REFUSED_BURST_PAUSE_MS;
+    pty.sendInput('fresh\r');
+    expect(sent).toEqual(['fresh\r']);
+
+    // 2. Held input ages out while still connecting (hold): warns once for the new episode and guards tail.
+    const reattach = session.refreshAttachment();
+    await Promise.resolve();
+    pty.sendInput('start ');
+    now += HELD_INPUT_MAX_AGE_MS + 1;
+    pty.sendInput('overflow');
+    expect(onInputRefused).toHaveBeenCalledTimes(2);
+    gates.shift()!.resolve();
+    await reattach;
+    now += 100;
+    pty.sendInput('tail2\r');
+    expect(sent).toEqual(['fresh\r']);
+    now += REFUSED_BURST_PAUSE_MS;
+    pty.sendInput('ok\r');
+    expect(sent).toEqual(['fresh\r', 'ok\r']);
+    session.dispose();
+  });
+
+  it('warns once per separate outage episode and flushes/resets guard state on dispose', async () => {
+    let hostReady = true;
+    let now = 1_000;
+    const sent: string[] = [];
+    const onInputRefused = vi.fn();
+    const gate = deferred<void>();
+    let gateNext = false;
+    const session = new PtySession(
+      'terminal-episodes-dispose',
+      async () => {
+        if (gateNext) await gate.promise;
+      },
+      undefined,
+      undefined,
+      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
+      () => hostReady,
+      { onInputRefused, now: () => now }
+    );
+    await session.connect();
+    const pty = session.pty as unknown as {
+      sendInput(data: string): void;
+      reportDroppedInput(data: string): void;
+    };
+
+    // Episode 1
+    hostReady = false;
+    pty.reportDroppedInput('one');
+    expect(onInputRefused).toHaveBeenCalledTimes(1);
+    hostReady = true;
+    now += REFUSED_BURST_PAUSE_MS;
+
+    // Episode 2 after a quiet pause warns again.
+    hostReady = false;
+    pty.reportDroppedInput('two');
+    expect(onInputRefused).toHaveBeenCalledTimes(2);
+    hostReady = true;
+    now += 100;
+    vi.mocked(log.warn).mockClear();
+    pty.sendInput('guarded-before-dispose');
+    expect(sent).toEqual([]);
+
+    // dispose() flushes guardedInput and resets hasBeenReady + burst guard.
+    session.dispose();
+    expect(log.warn).toHaveBeenCalledWith(
+      'PtySession: refused remaining typing burst after outage recovery',
+      expect.objectContaining({ droppedChunks: 1, droppedChars: 'guarded-before-dispose'.length })
+    );
+
+    // Reconnecting after dispose behaves as a fresh startup (no stale guard or warning).
+    onInputRefused.mockClear();
+    gateNext = true;
+    const reconnect = session.connect();
+    await Promise.resolve();
+    const pty2 = session.pty as unknown as { sendInput(data: string): void };
+    pty2.sendInput('startup-drop');
+    expect(onInputRefused).not.toHaveBeenCalled();
+    gate.resolve();
+    await reconnect;
+    pty2.sendInput('after-dispose\r');
+    expect(sent).toEqual(['after-dispose\r']);
     session.dispose();
   });
 });

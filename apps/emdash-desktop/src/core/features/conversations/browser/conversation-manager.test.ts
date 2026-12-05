@@ -380,6 +380,50 @@ describe('ConversationManagerStore session hydration', () => {
       store.dispose();
     }
   });
+
+  it('does not attach a PTY input-refused toast handler to ACP conversations', async () => {
+    const state = observable.box<ProjectHostAccessState>({ kind: 'ready', hostGeneration: 1 });
+    const hostAccess = {
+      get state() {
+        return state.get();
+      },
+      get liveAction() {
+        const current = state.get();
+        return current.kind === 'ready'
+          ? ({ kind: 'enabled' } as const)
+          : ({ kind: 'disabled', state: current } as const);
+      },
+    } as ProjectHostAccess;
+    const acpConversation = {
+      id: 'acp-conv-no-toast',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      providerId: 'claude',
+      type: 'acp' as const,
+      title: 'ACP Conversation',
+      lastInteractedAt: null,
+      isInitialConversation: false,
+    };
+    const store = new ConversationManagerStore(
+      'project-1',
+      'task-1',
+      [acpConversation],
+      localSessionHost,
+      hostAccess
+    );
+    try {
+      const session = store.sessions.get(acpConversation.id)!;
+      await session.connect();
+      const pty = session.pty as unknown as { reportDroppedInput(data: string): void };
+      runInAction(() =>
+        state.set({ kind: 'degraded', situation: 'recovering', recovery: 'automatic' })
+      );
+      pty.reportDroppedInput('ignored');
+      expect(toastWarning).not.toHaveBeenCalled();
+    } finally {
+      store.dispose();
+    }
+  });
 });
 
 function acpSession(conversationId: string, lifecycle: 'ready' | 'closed') {

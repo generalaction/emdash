@@ -167,6 +167,11 @@ export class PtySession {
     return this.status !== 'disconnected' && this.pty !== null;
   }
 
+  /** Whether ordinary user input (such as Escape) will be forwarded to the PTY right now. */
+  canAcceptUserInput(): boolean {
+    return this.status === 'ready' && this.canConnect() && !this.isInRefusedBurst(this.now());
+  }
+
   async connect(): Promise<void> {
     this.connectionRequested = true;
     if (!this.canConnect() || this.status === 'ready') return;
@@ -254,7 +259,7 @@ export class PtySession {
           runInAction(() => {
             this.status = 'disconnected';
           });
-          if (this.held.length > 0) {
+          if (this.hasBeenReady && this.held.length > 0) {
             this.refuse('gap');
             this.refusing = false;
           } else {
@@ -290,10 +295,9 @@ export class PtySession {
             return;
           }
           if (inRefusedBurst) {
-            this.recordGuardedInput(data);
+            this.recordGuardedInput(data, now);
             return;
           }
-          this.clearRefusedBurst();
           this.send(data);
         } else if (!this.holdsInput()) {
           if (!this.hasBeenReady && this.canConnect()) {
@@ -303,12 +307,11 @@ export class PtySession {
             this.recordRefusedInput(data);
           }
         } else if (!this.canConnect()) {
-          if (this.held.length > 0 || this.refusing) this.interrupt();
+          if (this.held.length > 0) this.interrupt();
           this.recordRefusedInput(data);
         } else if (this.refusing || inRefusedBurst) {
           this.recordRefusedInput(data);
         } else {
-          this.clearRefusedBurst();
           this.hold(data);
         }
       },
@@ -323,11 +326,7 @@ export class PtySession {
       },
       dropped: (data) => {
         if (!data) return;
-        if (!this.hasBeenReady && !this.holdsInput() && this.canConnect()) {
-          this.droppedInput.dropped(data);
-          return;
-        }
-        if (this.holdsInput() && (this.held.length > 0 || this.refusing)) this.interrupt();
+        if (this.holdsInput() && this.held.length > 0) this.interrupt();
         this.recordRefusedInput(data);
       },
     });
@@ -345,18 +344,14 @@ export class PtySession {
 
   private hold(data: string): void {
     const now = this.now();
-    if (!this.refusing && this.isHeldTooOld()) {
+    if (this.isHeldTooOld()) {
       this.refuse('age', now);
-      this.recordRefusedInput(data, 'age');
+      this.droppedInput.dropped(data);
       return;
     }
-    if (!this.refusing && this.heldChars + data.length > HELD_INPUT_MAX_CHARS) {
+    if (this.heldChars + data.length > HELD_INPUT_MAX_CHARS) {
       this.refuse('size', now);
-      this.recordRefusedInput(data, 'size');
-      return;
-    }
-    if (this.refusing) {
-      this.recordRefusedInput(data);
+      this.droppedInput.dropped(data);
       return;
     }
     this.heldSince ??= now;
@@ -373,11 +368,9 @@ export class PtySession {
       const lastHeldAt = this.heldLastAt;
       this.discardHeld();
       if (!wasRefusing) {
-        this.refusedBurstLastAt = lastHeldAt ?? this.now();
-        if (!this.refusedBurstWarned) {
-          this.refusedBurstWarned = true;
-          this.options.onInputRefused?.('age');
-        }
+        if (lastHeldAt !== undefined) this.advanceRefusedBurst(lastHeldAt);
+        this.refusedBurstWarned = true;
+        this.options.onInputRefused?.('age');
       }
     } else if (this.held.length > 0) {
       const data = this.held.join('');
@@ -392,12 +385,9 @@ export class PtySession {
 
   /** Keys were lost during the hold: drop what is held and refuse the rest until ready. */
   private interrupt(): void {
-    // Already refusing after a size cap: no second warning, but what is held must not go either.
-    if (this.refusing) {
-      this.discardHeld();
-    } else {
-      this.refuse('gap');
-    }
+    // Already refusing (a cap was hit): no second warning, but what is held still goes.
+    if (this.refusing) this.discardHeld();
+    else this.refuse('gap');
   }
 
   private refuse(reason: HeldInputRefusal, burstAt?: number): void {
@@ -415,17 +405,12 @@ export class PtySession {
     }
   }
 
-  private recordGuardedInput(data: string): void {
-    const now = this.now();
+  private recordGuardedInput(data: string, now: number): void {
     this.guardedInput.dropped(data);
-    this.advanceRefusedBurst(now);
-    if (!this.refusedBurstWarned) {
-      this.refusedBurstWarned = true;
-      this.options.onInputRefused?.('unavailable');
-    }
+    this.refusedBurstLastAt = now;
   }
 
-  private recordRefusedInput(data: string, reason: HeldInputRefusal = 'unavailable'): void {
+  private recordRefusedInput(data: string): void {
     const now = this.now();
     if (!this.refusing && !this.isInRefusedBurst(now)) {
       this.refusedBurstWarned = false;
@@ -434,7 +419,7 @@ export class PtySession {
     this.advanceRefusedBurst(now);
     if (!this.refusedBurstWarned) {
       this.refusedBurstWarned = true;
-      this.options.onInputRefused?.(reason);
+      this.options.onInputRefused?.('unavailable');
     }
   }
 
