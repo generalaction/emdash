@@ -136,8 +136,8 @@ export const SidebarTaskItem = observer(function SidebarTaskItem({
           {showPrStatus && <RenderPrBadge task={task} />}
           {canPin && (
             <PinToggle
+              taskName={taskName}
               isPinned={task.data.isPinned}
-              inPinnedList={rowVariant === 'pinned'}
               onToggle={() => void task.setPinned(!task.data.isPinned)}
             />
           )}
@@ -158,34 +158,28 @@ const RenderPrBadge = observer(function RenderPrBadge({ task }: { task: TaskStor
 });
 
 /**
- * Pins a task to the Pinned list at the top, or unpins it. Shown on hover; in
- * the project list it stays visible on pinned tasks to mark them.
+ * Pins a task to the Pinned list at the top, or unpins it. Shown while the row
+ * has hover or focus; it keeps its space, so the row doesn't shift, and stays
+ * reachable with Tab.
  */
-function PinToggle({
+export function PinToggle({
+  taskName,
   isPinned,
-  inPinnedList,
   onToggle,
 }: {
+  taskName: string;
   isPinned: boolean;
-  inPinnedList: boolean;
   onToggle: () => void;
 }) {
-  const label = isPinned ? 'Unpin' : 'Pin to top';
-  const Icon = isPinned && inPinnedList ? PinOff : Pin;
+  const Icon = isPinned ? PinOff : Pin;
   return (
     <Tooltip.Root>
       <Tooltip.Trigger
         render={
           <SidebarItemMiniButton
             type="button"
-            aria-label={label}
-            aria-pressed={isPinned}
-            className={cn(
-              'size-5',
-              isPinned && !inPinnedList
-                ? 'flex'
-                : 'hidden group-focus-within/row:flex group-hover/row:flex'
-            )}
+            aria-label={`${isPinned ? 'Unpin' : 'Pin'} task ${taskName || 'task'}`}
+            className="focus-visible:ring-ring size-5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none"
             onClick={(e) => {
               e.stopPropagation();
               onToggle();
@@ -195,7 +189,7 @@ function PinToggle({
           </SidebarItemMiniButton>
         }
       />
-      <Tooltip.Content>{label}</Tooltip.Content>
+      <Tooltip.Content>{isPinned ? 'Unpin' : 'Pin to top'}</Tooltip.Content>
     </Tooltip.Root>
   );
 }

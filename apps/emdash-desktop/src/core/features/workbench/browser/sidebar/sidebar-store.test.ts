@@ -242,17 +242,17 @@ describe('SidebarStore project ordering', () => {
     expect(store.pinnedSidebarEntries).toEqual([
       { projectId: 'project-1', taskId: 'regular-task' },
     ]);
-    // A pinned task stays in its project's list too; only the automation run is hidden.
-    expect(store.visibleTaskIdsForProject('project-1')).toEqual(['regular-task']);
-    expect(store.sidebarRows).toEqual([
-      { kind: 'project', projectId: 'project-1' },
-      { kind: 'task', projectId: 'project-1', taskId: 'regular-task' },
-    ]);
+    expect(store.visibleTaskIdsForProject('project-1')).toEqual([]);
+    expect(store.sidebarRows).toEqual([{ kind: 'project', projectId: 'project-1' }]);
   });
 
   it('keeps the Pinned list in the saved order, with newly pinned tasks after it', () => {
     const manager = projectManagerWithTasks([
-      { id: 'project-1', createdAt: '2026-01-01T00:00:00.000Z', taskIds: ['a', 'b', 'c'] },
+      {
+        id: 'project-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        taskIds: ['a', 'b', 'c'],
+      },
     ]);
     const project = manager.projects.get('project-1')!;
     const context = project.context?.kind === 'available' ? project.context.context : undefined;
@@ -270,4 +270,89 @@ describe('SidebarStore project ordering', () => {
     expect(ids()).toEqual(['c', 'a', 'b']);
     expect(defaultOrder).toHaveLength(3);
   });
+
+  it('puts a task that is unpinned and pinned again at the end', () => {
+    const manager = projectManagerWithTasks([
+      {
+        id: 'project-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        taskIds: ['a', 'b', 'c'],
+      },
+    ]);
+    const tasks = observableTasks(manager, 'project-1');
+    for (const id of ['a', 'b', 'c']) runInAction(() => (tasks.get(id)!.data.isPinned = true));
+    const store = new SidebarStore(manager);
+    const ids = () => store.pinnedSidebarEntries.map((entry) => entry.taskId);
+    store.setPinnedOrder(['c', 'a', 'b'].map((taskId) => ({ projectId: 'project-1', taskId })));
+    expect(ids()).toEqual(['c', 'a', 'b']);
+
+    runInAction(() => (tasks.get('c')!.data.isPinned = false));
+    expect(ids()).toEqual(['a', 'b']);
+    runInAction(() => (tasks.get('c')!.data.isPinned = true));
+    expect(ids()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps the place of pinned tasks in an unavailable project when reordering', () => {
+    const manager = projectManagerWithTasks([
+      {
+        id: 'project-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        taskIds: ['a', 'b'],
+      },
+      {
+        id: 'project-2',
+        createdAt: '2026-01-02T00:00:00.000Z',
+        taskIds: ['x'],
+      },
+    ]);
+    for (const projectId of ['project-1', 'project-2']) {
+      for (const task of observableTasks(manager, projectId).values()) task.data.isPinned = true;
+    }
+    const store = new SidebarStore(manager);
+    const keys = () => store.pinnedSidebarEntries.map((e) => `${e.projectId}:${e.taskId}`);
+    store.setPinnedOrder([
+      { projectId: 'project-1', taskId: 'a' },
+      { projectId: 'project-2', taskId: 'x' },
+      { projectId: 'project-1', taskId: 'b' },
+    ]);
+
+    const project2 = manager.projects.get('project-2')! as { context: unknown };
+    const context2 = project2.context;
+    project2.context = null;
+    expect(keys()).toEqual(['project-1:a', 'project-1:b']);
+    store.setPinnedOrder([
+      { projectId: 'project-1', taskId: 'b' },
+      { projectId: 'project-1', taskId: 'a' },
+    ]);
+
+    project2.context = context2;
+    expect(keys()).toEqual(['project-1:b', 'project-2:x', 'project-1:a']);
+  });
+
+  it('ignores a malformed saved pin order', () => {
+    const manager = projectManagerWithTasks([
+      {
+        id: 'project-1',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        taskIds: ['a'],
+      },
+    ]);
+    observableTasks(manager, 'project-1').get('a')!.data.isPinned = true;
+    const store = new SidebarStore(manager);
+    store.attachPinsMemento({
+      value: { version: '1', order: 'not-a-list' },
+      ready: Promise.resolve(),
+      update: () => {},
+    } as unknown as Parameters<SidebarStore['attachPinsMemento']>[0]);
+    expect(store.pinnedSidebarEntries).toEqual([{ projectId: 'project-1', taskId: 'a' }]);
+  });
 });
+
+/** Makes the tasks of a test project observable, so reactions see pin changes. */
+function observableTasks(manager: SidebarProjectManager, projectId: string) {
+  const project = manager.projects.get(projectId)!;
+  const context = project.context?.kind === 'available' ? project.context.context : undefined;
+  const tasks = context!.get(taskManagerStoreToken).tasks;
+  for (const [id, task] of tasks) tasks.set(id, observable(task));
+  return tasks;
+}
