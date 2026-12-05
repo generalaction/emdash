@@ -1,6 +1,8 @@
 import type * as ChildProcess from 'node:child_process';
 import type { ExecFileOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { writeFileSync } from 'node:fs';
+import type * as FsPromises from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +12,7 @@ import {
   hostFileRefFromNativePath,
   hostPathFromNative,
 } from '@core/primitives/desktop-runtime/api';
-import { OPEN_IN_APPS } from '@core/primitives/open-in-apps/api/open-in-apps';
+import { OPEN_IN_APPS, type OpenInAppId } from '@core/primitives/open-in-apps/api/open-in-apps';
 import { log } from '@main/lib/logger';
 import { createInstalledAppDetector } from './installed-apps';
 
@@ -18,6 +20,12 @@ const mocks = vi.hoisted(() => ({
   exec: vi.fn(),
   execFile: vi.fn(),
   spawn: vi.fn(),
+  stat: vi.fn(),
+  realpath: vi.fn(),
+  lstat: vi.fn(),
+  actualStat: undefined as unknown as typeof FsPromises.stat,
+  actualRealpath: undefined as unknown as typeof FsPromises.realpath,
+  actualLstat: undefined as unknown as typeof FsPromises.lstat,
   launchEnv: {} as NodeJS.ProcessEnv,
   getVersion: vi.fn(() => '1.1.27'),
   openExternal: vi.fn(),
@@ -39,6 +47,22 @@ vi.mock('node:child_process', () => ({
   execFile: mocks.execFile,
   spawn: mocks.spawn,
 }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  mocks.actualStat = actual.stat;
+  mocks.actualRealpath = actual.realpath;
+  mocks.actualLstat = actual.lstat;
+  mocks.lstat.mockImplementation(actual.lstat);
+  mocks.stat.mockImplementation(actual.stat);
+  mocks.realpath.mockImplementation(actual.realpath);
+  return {
+    ...actual,
+    stat: (...args: Parameters<typeof actual.stat>) => mocks.stat(...args),
+    realpath: (...args: Parameters<typeof actual.realpath>) => mocks.realpath(...args),
+    lstat: (...args: Parameters<typeof actual.lstat>) => mocks.lstat(...args),
+  };
+});
 
 vi.mock('electron', () => ({
   app: {
@@ -93,7 +117,15 @@ vi.mock('@main/lib/childProcessEnv', () => ({
   buildExternalToolEnv: () => mocks.launchEnv,
 }));
 
-const { appService } = await import('./service');
+const {
+  appService,
+  WINDOWS_DEAD_ENTRY_MS,
+  WINDOWS_EARLY_EXIT_MS,
+  WINDOWS_LOOKUP_CALLS,
+  WINDOWS_LOOKUP_MS,
+  windowsLookupState,
+  windowsRoot,
+} = await import('./service');
 appService.initialize({
   acquireWorkspaceRuntime: mocks.workspaceGet,
   emitHostEvent: mocks.eventEmit,
@@ -106,6 +138,151 @@ function setPlatform(platform: NodeJS.Platform): void {
     ...originalPlatform,
     value: platform,
   });
+}
+
+/** File system calls of the fake machine in flight now, and the most at once. */
+const machine = { inFlight: 0, most: 0 };
+
+type AppPaths = Partial<Record<'HKCU' | 'HKLM', Record<string, string | null>>>;
+
+/** What `reg export` writes for an App Paths key: UTF-16LE text, REG_EXPAND_SZ as hex bytes. */
+function regExport(key: string, value: string | null, extra = ''): Buffer {
+  if (value === null) {
+    const root = key.startsWith('HKCU') ? 'HKEY_CURRENT_USER' : 'HKEY_LOCAL_MACHINE';
+    const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${root}${key.slice(4)}]\r\n\r\n${extra}`;
+    return Buffer.from(text, 'utf16le');
+  }
+  const data = value.includes('%')
+    ? `hex(2):${[...Buffer.from(`${value}\0`, 'utf16le')]
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join(',')
+        .replace(/((?:[0-9a-f]{2},){24})/g, '$1\\\r\n  ')}`
+    : `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  const root = key.startsWith('HKCU') ? 'HKEY_CURRENT_USER' : 'HKEY_LOCAL_MACHINE';
+  const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${root}${key.slice(4)}]\r\n@=${data}\r\n\r\n${extra}`;
+  return Buffer.from(text, 'utf16le');
+}
+
+/**
+ * A Windows machine for the open-in launch. PATH is `pathDirs` then `C:\\Tools`, which holds
+ * `<program>.exe` for the programs in `onPath` (all of them for '*'). Every other path is a
+ * folder unless it is in `files`, `aliases` (links only `lstat` sees) or `missing`. App Paths
+ * values are exported the way `reg export` writes them.
+ */
+function windowsMachine(options: {
+  onPath: readonly string[] | '*';
+  pathDirs?: readonly string[];
+  appPaths?: AppPaths;
+  files?: readonly string[];
+  aliases?: readonly string[];
+  /** Links whose target is gone: `stat` fails with ENOENT, `lstat` succeeds. */
+  brokenLinks?: readonly string[];
+  /** Folders that `stat` refuses with EACCES and `lstat` reports as a folder. */
+  lockedFolders?: readonly string[];
+  /** Folders whose file system calls never answer, like an unreachable network share. */
+  hanging?: readonly string[];
+  /** Files that exist but whose `stat` answers only after the given milliseconds. */
+  slowFiles?: Record<string, number>;
+  /** Folders whose `stat` answers only after the given milliseconds. */
+  slowFolders?: Record<string, number>;
+  /** Folders that answer, but whose files' calls never answer. */
+  hangingFiles?: readonly string[];
+  /** Paths whose real path is never answered. */
+  hangingRealpath?: readonly string[];
+  /** Text `reg export` writes after the key's own section. */
+  regExtra?: string;
+  missing?: readonly string[];
+  /** Paths whose real path differs, such as a junction, a symbolic link or a short name. */
+  links?: Record<string, string>;
+}) {
+  machine.inFlight = 0;
+  machine.most = 0;
+  mocks.launchEnv = {
+    ...mocks.launchEnv,
+    PATH: [...(options.pathDirs ?? []), 'C:\\Tools'].join(';'),
+  };
+  const files = new Set(options.files ?? []);
+  const aliases = new Set(options.aliases ?? []);
+  const brokenLinks = new Set(options.brokenLinks ?? []);
+  const lockedFolders = new Set(options.lockedFolders ?? []);
+  const hangs = (file: string) =>
+    (options.hanging ?? []).some((dir) => {
+      const [f, d] = [file.toLowerCase(), dir.toLowerCase()];
+      return f === d || f.startsWith(`${d}\\`);
+    }) ||
+    (options.hangingFiles ?? []).some((dir) =>
+      file.toLowerCase().startsWith(`${dir.toLowerCase()}\\`)
+    );
+  const never = () => new Promise<never>(() => {});
+  const missing = new Set(options.missing ?? []);
+  const isFile = (file: string) => {
+    const tool = /^C:\\Tools\\([^\\]+)\.exe$/.exec(file)?.[1];
+    return files.has(file) || (!!tool && (options.onPath === '*' || options.onPath.includes(tool)));
+  };
+  mocks.stat.mockImplementation(async (file: string) => {
+    if (hangs(file)) return never();
+    const delay = options.slowFiles?.[file];
+    if (delay !== undefined) {
+      await new Promise((done) => setTimeout(done, delay));
+      return { isFile: () => true, isDirectory: () => false };
+    }
+    const folderDelay = options.slowFolders?.[file];
+    if (folderDelay !== undefined) {
+      await new Promise((done) => setTimeout(done, folderDelay));
+      return { isFile: () => false, isDirectory: () => true };
+    }
+    if (lockedFolders.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    if (missing.has(file) || brokenLinks.has(file)) {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }
+    // As measured for an App Execution Alias: it cannot be opened for reading.
+    if (aliases.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return { isFile: () => isFile(file), isDirectory: () => !isFile(file) };
+  });
+  mocks.lstat.mockImplementation(async (file: string) => {
+    if (hangs(file)) return never();
+    if (lockedFolders.has(file)) return { isDirectory: () => true, isSymbolicLink: () => false };
+    if (!aliases.has(file) && !brokenLinks.has(file)) {
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    }
+    return { isFile: () => false, isDirectory: () => false, isSymbolicLink: () => true };
+  });
+  mocks.realpath.mockImplementation(async (file: string) => {
+    if (hangs(file) || options.hangingRealpath?.includes(file)) return never();
+    const real = options.links?.[file];
+    if (real !== undefined) return real;
+    if (aliases.has(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    // Paths of this machine that the POSIX tests create stay real.
+    if (!/^(?:[A-Za-z]:|\\\\)/.test(file)) return mocks.actualRealpath(file);
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  });
+  // Counts the file system calls in flight, and the most at once.
+  for (const fake of [mocks.stat, mocks.lstat, mocks.realpath]) {
+    const inner = fake.getMockImplementation()!;
+    fake.mockImplementation((file: string) => {
+      machine.inFlight++;
+      machine.most = Math.max(machine.most, machine.inFlight);
+      return Promise.resolve(inner(file)).finally(() => machine.inFlight--);
+    });
+  }
+  mocks.execFile.mockImplementation(
+    (
+      file: string,
+      args: string[],
+      _options: ExecFileOptions,
+      callback: (error: Error | null, stdout: string) => void
+    ) => {
+      const notFound = () => callback(Object.assign(new Error('not found'), { code: 1 }), '');
+      if (file.endsWith('\\reg.exe') && args[0] === 'export') {
+        const [root, , program] = /^(HKCU|HKLM)\\(.*)\\(.+)\.exe$/.exec(args[1]!)!.slice(1);
+        const value = options.appPaths?.[root as 'HKCU' | 'HKLM']?.[program!];
+        if (value === undefined) return notFound();
+        writeFileSync(args[2]!, regExport(args[1]!, value, options.regExtra));
+        return callback(null, '');
+      }
+      notFound();
+    }
+  );
 }
 
 describe('AppService.openIn', () => {
@@ -139,10 +316,26 @@ describe('AppService.openIn', () => {
       }, 0);
       return child;
     });
+    // Calls that never answer in a test keep their slots; each test starts with none.
+    windowsLookupState.dead.clear();
+    windowsLookupState.stuck = 0;
+    windowsLookupState.calls = 0;
+    windowsLookupState.waiting.length = 0;
+    windowsMachine({ onPath: '*' });
+    // A plain execFile that succeeds, for the tests that do not launch on Windows.
+    const windowsTools = mocks.execFile.getMockImplementation()!;
+    mocks.execFile.mockImplementation((file: string, ...rest: unknown[]) => {
+      if (/\\reg\.exe$/.test(file)) return windowsTools(file, ...rest);
+      const callback = rest.at(-1) as ((error: Error | null, stdout: string) => void) | undefined;
+      callback?.(null, '');
+    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    mocks.stat.mockImplementation(mocks.actualStat);
+    mocks.realpath.mockImplementation(mocks.actualRealpath);
+    mocks.lstat.mockImplementation(mocks.actualLstat);
     vi.unstubAllEnvs();
     if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
   });
@@ -384,13 +577,16 @@ describe('AppService.openIn', () => {
       setPlatform('win32');
       const target = `C:\\projects\\${name}`;
       await appService.openIn({ app: 'terminal', path: target });
-      // The folder reaches cmd through an environment variable and the working directory.
+      // The folder reaches cmd only through an environment variable.
       expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
-        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
+        ['/d', '/v:off', '/s', '/c', '""%EMDASH_OPEN_IN_PROGRAM%" -d "%EMDASH_OPEN_IN_PATH%""'],
         expect.objectContaining({
-          cwd: target,
-          env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: target }),
+          cwd: 'C:\\Windows',
+          env: expect.objectContaining({
+            EMDASH_OPEN_IN_PATH: target,
+            EMDASH_OPEN_IN_PROGRAM: 'C:\\Tools\\wt.exe',
+          }),
           windowsVerbatimArguments: true,
           stdio: 'ignore',
         })
@@ -414,61 +610,813 @@ describe('AppService.openIn', () => {
   });
 
   describe('Windows launch', () => {
-    // A child whose exit code is decided by the test and that never closes any stream, like a
-    // cmd whose `start`ed window keeps inherited handles open.
-    function childExiting(code: number | null, error?: Error) {
+    const folder = 'C:\\projects\\app';
+    const program = 'EMDASH_OPEN_IN_PROGRAM';
+
+    // A cmd that keeps running as long as the app it started, like an IDE started directly; with
+    // `error`, a cmd that cannot be started; with `exitCode`, a cmd that exits at once.
+    function launchedCmd(outcome: { error?: Error; exitCode?: number } = {}) {
+      const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
       mocks.spawn.mockImplementation(() => {
-        const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-        setTimeout(() => (error ? child.emit('error', error) : child.emit('exit', code)), 0);
+        setTimeout(() => {
+          if (outcome.error) return child.emit('error', outcome.error);
+          child.emit('spawn');
+          if (outcome.exitCode !== undefined) child.emit('exit', outcome.exitCode);
+        }, 0);
         return child;
       });
+      return child;
     }
 
-    it('reports success as soon as cmd exits, without pipes for the app to inherit', async () => {
-      childExiting(0);
-      await expect(
-        appService.openIn({ app: 'terminal', path: 'C:\\projects\\app' })
-      ).resolves.toBeUndefined();
+    function settledWithin(promise: Promise<unknown>, ms: number): Promise<string> {
+      return Promise.race([
+        promise.then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        ),
+        new Promise<string>((resolve) => setTimeout(() => resolve('pending'), ms)),
+      ]);
+    }
+
+    function launched() {
+      return mocks.spawn.mock.calls.map(([file, args, options]) => ({
+        file,
+        line: (args as string[])[4],
+        cwd: (options as { cwd: string }).cwd,
+        program: (options as { env: NodeJS.ProcessEnv }).env[program],
+      }));
+    }
+
+    it('reports success while the app it started stays open, after a short wait', async () => {
+      const child = launchedCmd();
+      const started = Date.now();
+      const launch = appService.openIn({ app: 'intellij-idea', path: folder });
+      expect(await settledWithin(launch, 2_000)).toBe('opened');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(WINDOWS_EARLY_EXIT_MS - 50);
       expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
-        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%" || start cmd /K"'],
-        expect.objectContaining({ stdio: 'ignore', cwd: 'C:\\projects\\app' })
+        ['/d', '/v:off', '/s', '/c', '""%EMDASH_OPEN_IN_PROGRAM%" "%EMDASH_OPEN_IN_PATH%""'],
+        expect.objectContaining({
+          cwd: 'C:\\Windows',
+          env: expect.objectContaining({
+            EMDASH_OPEN_IN_PATH: folder,
+            EMDASH_OPEN_IN_PROGRAM: 'C:\\Tools\\idea64.exe',
+          }),
+          stdio: 'ignore',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        })
       );
-      expect(mocks.execFile).not.toHaveBeenCalled();
-      expect(mocks.exec).not.toHaveBeenCalled();
+      expect(child.unref).toHaveBeenCalled();
     });
 
-    it('reports a launch that fails, including its fallback', async () => {
-      childExiting(9009);
-      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
-        'Zed could not be started (exit code 9009).'
+    it('reports a launcher that exits at once with an error', async () => {
+      launchedCmd({ exitCode: 1 });
+      await expect(appService.openIn({ app: 'zed', path: folder })).rejects.toThrow(
+        'Zed could not be started (exit code 1).'
       );
     });
 
     it('reports a launch that cannot start cmd', async () => {
-      childExiting(null, Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }));
-      await expect(appService.openIn({ app: 'zed', path: 'C:\\projects\\app' })).rejects.toThrow(
-        'ENOENT'
+      launchedCmd({ error: Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }) });
+      await expect(appService.openIn({ app: 'zed', path: folder })).rejects.toThrow('ENOENT');
+    });
+
+    it.each([
+      {
+        app: 'intellij-idea',
+        onPath: ['idea'],
+        line: '"%EMDASH_OPEN_IN_PROGRAM%" "%EMDASH_OPEN_IN_PATH%"',
+        found: 'C:\\Tools\\idea.exe',
+      },
+      {
+        app: 'terminal',
+        onPath: ['cmd'],
+        line: 'start "" /D "%EMDASH_OPEN_IN_PATH%" "%EMDASH_OPEN_IN_PROGRAM%" /K',
+        found: 'C:\\Tools\\cmd.exe',
+      },
+      {
+        app: 'alacritty',
+        onPath: ['alacritty'],
+        line: 'start "" "%EMDASH_OPEN_IN_PROGRAM%" --working-directory "%EMDASH_OPEN_IN_PATH%"',
+        found: 'C:\\Tools\\alacritty.exe',
+      },
+      {
+        app: 'hyper',
+        onPath: ['hyper'],
+        line: 'start "" /D "%EMDASH_OPEN_IN_PATH%" "%EMDASH_OPEN_IN_PROGRAM%"',
+        found: 'C:\\Tools\\hyper.exe',
+      },
+    ] as const)('starts only the first $app program Windows finds, by its path', async (row) => {
+      windowsMachine({ onPath: row.onPath });
+      await appService.openIn({ app: row.app, path: folder });
+      expect(launched()).toEqual([
+        { file: 'cmd.exe', line: `"${row.line}"`, cwd: 'C:\\Windows', program: row.found },
+      ]);
+    });
+
+    it.each([
+      { app: 'termy', programs: 'termy' },
+      { app: 'alacritty', programs: 'alacritty' },
+      { app: 'intellij-idea', programs: 'idea64, idea' },
+      { app: 'zed', programs: 'zed' },
+    ] as const)('reports $app as not installed without starting anything', async (row) => {
+      windowsMachine({ onPath: [] });
+      launchedCmd();
+      const launch = appService.openIn({ app: row.app, path: folder });
+      expect(await settledWithin(launch, 1_000)).toBe(
+        `failed: ${OPEN_IN_APPS[row.app].label} is not installed (${row.programs} not found).`
+      );
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    });
+
+    it('reads App Paths with reg.exe by full path, from the Windows directory', async () => {
+      mocks.launchEnv = { SYSTEMROOT: 'D:\\Win' };
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKLM: { termy: 'C:\\Termy\\termy.exe' } },
+        files: ['C:\\Termy\\termy.exe'],
+      });
+      await appService.openIn({ app: 'termy', path: folder });
+      const appPaths = 'Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\termy.exe';
+      // Both roots are read, in any order, each by full path from the Windows directory.
+      const calls = mocks.execFile.mock.calls.map(([file, args, options]) => [file, args, options]);
+      expect(calls).toHaveLength(2);
+      expect(calls).toEqual(
+        expect.arrayContaining(
+          ['HKCU', 'HKLM'].map((root) => [
+            'D:\\Win\\System32\\reg.exe',
+            ['export', `${root}\\${appPaths}`, expect.any(String), '/y'],
+            expect.objectContaining({ cwd: 'D:\\Win', timeout: 10_000, windowsHide: true }),
+          ])
+        )
+      );
+      expect(launched()[0]).toMatchObject({ cwd: 'D:\\Win', program: 'C:\\Termy\\termy.exe' });
+    });
+
+    it('prefers the App Paths entry of the user over the one of the machine', async () => {
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKCU: { termy: 'C:\\Mine\\termy.exe' }, HKLM: { termy: 'C:\\All\\termy.exe' } },
+        files: ['C:\\Mine\\termy.exe', 'C:\\All\\termy.exe'],
+      });
+      await appService.openIn({ app: 'termy', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Mine\\termy.exe' })]);
+    });
+
+    it.each(['HKCU', 'HKLM'] as const)(
+      'starts the Visual Studio fallback registered under App Paths in %s',
+      async (root) => {
+        windowsMachine({
+          onPath: [],
+          appPaths: { [root]: { devenv: '"C:\\VS\\devenv.exe"' } },
+          files: ['C:\\VS\\devenv.exe'],
+        });
+        await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
+        expect(launched()).toEqual([
+          {
+            file: 'cmd.exe',
+            line: '"start "" "%EMDASH_OPEN_IN_PROGRAM%" "%EMDASH_OPEN_IN_PATH%""',
+            cwd: 'C:\\Windows',
+            program: 'C:\\VS\\devenv.exe',
+          },
+        ]);
+      }
+    );
+
+    it('does not use an App Paths entry whose file is gone', async () => {
+      windowsMachine({ onPath: [], appPaths: { HKLM: { devenv: 'C:\\VS\\devenv.exe' } } });
+      await expect(
+        appService.openIn({ app: 'visual-studio', path: 'C:/workspace' })
+      ).rejects.toThrow('Visual Studio is not installed (devenv not found).');
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    });
+
+    it('uses App Paths only for programs started with start', async () => {
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKLM: { zed: 'C:\\Zed\\zed.exe' } },
+        files: ['C:\\Zed\\zed.exe'],
+      });
+      await expect(appService.openIn({ app: 'zed', path: folder })).rejects.toThrow(
+        'Zed is not installed (zed not found).'
       );
     });
 
+    it('skips a PATH entry inside the project folder, in any letter case', async () => {
+      windowsMachine({
+        onPath: ['code'],
+        pathDirs: [folder.toUpperCase()],
+        files: [`${folder.toUpperCase()}\\code.cmd`],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+    });
+
+    it('accepts only extensions PATHEXT lists, also when it ends with a separator', async () => {
+      mocks.launchEnv = { PATHEXT: '.EXE;.CMD;' };
+      windowsMachine({ onPath: ['cmd'], files: ['C:\\Tools\\wt'] });
+      await appService.openIn({ app: 'terminal', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\cmd.exe' })]);
+    });
+
+    it('resolves a relative PATH entry against the Windows directory', async () => {
+      windowsMachine({
+        onPath: [],
+        pathDirs: ['Tools2'],
+        files: ['C:\\Windows\\Tools2\\code.cmd'],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([
+        expect.objectContaining({ program: 'C:\\Windows\\Tools2\\code.cmd' }),
+      ]);
+    });
+
+    it('accepts an App Paths value only as a full path', async () => {
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKLM: { devenv: 'devenv.exe' } },
+        files: ['devenv.exe'],
+      });
+      await expect(
+        appService.openIn({ app: 'visual-studio', path: 'C:/workspace' })
+      ).rejects.toThrow('Visual Studio is not installed (devenv not found).');
+    });
+
+    it('finds a program in a PATH entry with non-ASCII letters', async () => {
+      const bin = 'C:\\Users\\José\\AppData\\Local\\Programs\\Microsoft VS Code\\bin';
+      windowsMachine({ onPath: [], pathDirs: ['C:\\日本\\bin', bin], files: [`${bin}\\code.cmd`] });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: `${bin}\\code.cmd` })]);
+    });
+
+    it.each([
+      { type: 'REG_SZ', value: 'C:\\日本\\Termy\\termy.exe', path: 'C:\\日本\\Termy\\termy.exe' },
+      {
+        type: 'REG_EXPAND_SZ',
+        value: '%LOCALAPPDATA%\\Programs\\Termy José 日本\\termy.exe',
+        path: 'C:\\Users\\José\\AppData\\Local\\Programs\\Termy José 日本\\termy.exe',
+      },
+    ])('reads an App Paths $type value with non-ASCII letters', async (row) => {
+      mocks.launchEnv = { LOCALAPPDATA: 'C:\\Users\\José\\AppData\\Local' };
+      windowsMachine({ onPath: [], appPaths: { HKCU: { termy: row.value } }, files: [row.path] });
+      await appService.openIn({ app: 'termy', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: row.path })]);
+    });
+
+    it.each(['EACCES', 'EPERM'])(
+      'starts an App Execution Alias that stat refuses with %s, in the folder',
+      async (code) => {
+        const apps = 'C:\\Users\\José\\AppData\\Local\\Microsoft\\WindowsApps';
+        windowsMachine({ onPath: ['cmd'], pathDirs: [apps], aliases: [`${apps}\\wt.exe`] });
+        if (code === 'EPERM') {
+          const eacces = mocks.stat.getMockImplementation()!;
+          mocks.stat.mockImplementation(async (file: string) =>
+            eacces(file).catch((error: NodeJS.ErrnoException) => {
+              throw error.code === 'EACCES' ? Object.assign(error, { code: 'EPERM' }) : error;
+            })
+          );
+        }
+        await appService.openIn({ app: 'terminal', path: folder });
+        expect(launched()).toEqual([
+          {
+            file: 'cmd.exe',
+            line: '""%EMDASH_OPEN_IN_PROGRAM%" -d "%EMDASH_OPEN_IN_PATH%""',
+            cwd: 'C:\\Windows',
+            program: `${apps}\\wt.exe`,
+          },
+        ]);
+        expect(mocks.spawn.mock.calls[0]![2].env.EMDASH_OPEN_IN_PATH).toBe(folder);
+      }
+    );
+
+    it('opens a network folder in Windows Terminal through its App Execution Alias', async () => {
+      const apps = 'C:\\Users\\José\\AppData\\Local\\Microsoft\\WindowsApps';
+      windowsMachine({ onPath: [], pathDirs: [apps], aliases: [`${apps}\\wt.exe`] });
+      await appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' });
+      expect(launched()).toEqual([expect.objectContaining({ program: `${apps}\\wt.exe` })]);
+    });
+
+    it('does not count a link whose target is gone as installed', async () => {
+      windowsMachine({ onPath: ['cmd'], brokenLinks: ['C:\\Tools\\wt.exe'] });
+      await appService.openIn({ app: 'terminal', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\cmd.exe' })]);
+    });
+
+    it('does not let a link whose target is gone hide a later installation', async () => {
+      windowsMachine({
+        onPath: ['code'],
+        pathDirs: ['C:\\Early'],
+        brokenLinks: ['C:\\Early\\code.exe'],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+    });
+
+    it('does not count a folder that stat refuses as a program', async () => {
+      windowsMachine({
+        onPath: ['code'],
+        pathDirs: ['C:\\Early'],
+        lockedFolders: ['C:\\Early\\code.exe'],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+    });
+
+    it('uses only the default value of the App Paths key itself', async () => {
+      const sub =
+        '[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\termy.exe\\sub]\r\n@="C:\\\\Sub\\\\termy.exe"\r\n';
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKCU: { termy: null } },
+        regExtra: sub,
+        files: ['C:\\Sub\\termy.exe'],
+      });
+      await expect(appService.openIn({ app: 'termy', path: folder })).rejects.toThrow(
+        'Termy is not installed (termy not found).'
+      );
+    });
+
+    it('ignores an App Paths export larger than 64 KiB', async () => {
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKCU: { termy: 'C:\\Termy\\termy.exe' } },
+        regExtra: `"Big"="${'x'.repeat(40_000)}"\r\n`,
+        files: ['C:\\Termy\\termy.exe'],
+      });
+      await expect(appService.openIn({ app: 'termy', path: folder })).rejects.toThrow(
+        'Termy is not installed (termy not found).'
+      );
+    });
+
+    it('finds an app installed after an earlier click found nothing', async () => {
+      windowsMachine({ onPath: [] });
+      await expect(appService.openIn({ app: 'zed', path: folder })).rejects.toThrow(
+        'Zed is not installed'
+      );
+      windowsMachine({ onPath: ['zed'] });
+      await appService.openIn({ app: 'zed', path: folder });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\zed.exe' })]);
+    });
+
+    describe('with entries that do not answer', () => {
+      // Real I/O (the App Paths export file) still completes; only the clock is fake.
+      beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }));
+
+      // Lets real I/O run until `ready` holds, then the promise chains after it.
+      async function finishRealIo(ready: () => boolean) {
+        for (let i = 0; i < 100_000 && !ready(); i++) {
+          await new Promise((done) => setImmediate(done));
+        }
+        expect(ready()).toBe(true);
+        for (let i = 0; i < 10; i++) await new Promise((done) => setImmediate(done));
+      }
+
+      async function openWithin(app: OpenInAppId, ms: number) {
+        const started = Date.now();
+        const outcome = appService.openIn({ app, path: folder }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(ms);
+        return { outcome: await Promise.race([outcome, Promise.resolve('pending')]), started };
+      }
+
+      it('asks network entries only after the local ones, and finds a local install at once', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['\\\\gone\\share\\bin'],
+          hanging: ['\\\\gone\\share\\bin'],
+        });
+        const { outcome } = await openWithin('vscode', 50);
+        expect(outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        // code is found locally, so no command asks the network entry.
+        const asked = mocks.stat.mock.calls.map(([file]) => String(file));
+        expect(asked.some((file) => file.startsWith('\\\\gone'))).toBe(false);
+      });
+
+      const askedOn = (prefix: string) =>
+        mocks.stat.mock.calls.filter(([file]) => String(file).startsWith(prefix)).length;
+
+      async function openOn(app: OpenInAppId, path: string, ms: number) {
+        const outcome = appService.openIn({ app, path }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(ms);
+        return Promise.race([outcome, Promise.resolve('pending')]);
+      }
+
+      it('skips a system drive folder that does not answer in 2 s, for a minute', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['C:\\NetTools'], hanging: ['C:\\NetTools'] });
+        expect((await openWithin('vscode', 1_900)).outcome).toBe('pending');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 50)).outcome).toBe('opened');
+        expect(askedOn('C:\\NetTools')).toBe(1);
+        await vi.advanceTimersByTimeAsync(WINDOWS_DEAD_ENTRY_MS);
+        await openWithin('vscode', 2_100);
+        expect(askedOn('C:\\NetTools')).toBe(2);
+      });
+
+      it('never has more than three calls in flight over ten clicks', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['C:\\NetTools', 'Y:\\bin', 'Z:\\bin'],
+          hanging: ['C:\\NetTools', 'Y:', 'Z:'],
+        });
+        for (let click = 0; click < 10; click++) await openWithin('vscode', 3_000);
+        expect(machine.most).toBeLessThanOrEqual(3);
+      });
+
+      it('looks up the project folder real path with two calls stuck elsewhere', async () => {
+        windowsMachine({
+          onPath: ['code-insiders'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin', 'C:\\Link'],
+          hanging: ['Y:', 'Z:'],
+          files: ['C:\\Link\\code.exe'],
+          links: { 'D:\\repo': 'D:\\real\\repo', 'C:\\Link\\code.exe': 'D:\\real\\repo\\code.exe' },
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(windowsLookupState.stuck).toBe(2);
+        mocks.spawn.mockClear();
+        expect(await openOn('vscode', 'D:\\repo', 500)).toBe('opened');
+        expect(mocks.realpath.mock.calls.some(([file]) => file === 'D:\\repo')).toBe(true);
+        // C:\Link\code.exe leads into the project, so the next launcher is used.
+        expect(launched()).toEqual([
+          expect.objectContaining({ program: 'C:\\Tools\\code-insiders.exe' }),
+        ]);
+      });
+
+      it('opens a healthy project on a drive whose PATH folder did not answer', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['D:\\bin'], hanging: ['D:\\bin'] });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        mocks.spawn.mockClear();
+        expect(await openOn('vscode', 'D:\\repo', 500)).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('still asks PATH folders on a drive after the project folder real path timed out', async () => {
+        windowsMachine({ onPath: ['code'], hangingRealpath: ['D:\\repo'] });
+        await openOn('vscode', 'D:\\repo', 2_100);
+        windowsMachine({ onPath: [], pathDirs: ['D:\\bin'], files: ['D:\\bin\\code.exe'] });
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'D:\\bin\\code.exe' })]);
+      });
+
+      it('starts nothing when the project folder real path does not answer', async () => {
+        windowsMachine({ onPath: ['code'], hangingRealpath: ['D:\\repo'] });
+        expect(await openOn('vscode', 'D:\\repo', 2_100)).toBe(
+          'failed: Could not look for VS Code in time; some PATH folders did not respond.'
+        );
+        expect(mocks.spawn).not.toHaveBeenCalled();
+      });
+
+      it('keeps two calls stuck when drives that answered before stop answering', async () => {
+        const dirs = ['W:\\bin', 'X:\\bin', 'Y:\\bin', 'Z:\\bin'];
+        windowsMachine({ onPath: ['code'], pathDirs: dirs });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        windowsMachine({ onPath: ['code'], pathDirs: dirs, hanging: ['W:', 'X:', 'Y:', 'Z:'] });
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 1_000)).outcome).toBe('opened');
+        expect(windowsLookupState.stuck).toBeLessThanOrEqual(2);
+        expect(machine.most).toBeLessThanOrEqual(3);
+      });
+
+      it('finds a program on the system drive behind two dead drives with the project on D:', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin'],
+          hanging: ['Y:', 'Z:'],
+        });
+        const outcome = appService.openIn({ app: 'vscode', path: 'D:\\repo' }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(500);
+        expect(await Promise.race([outcome, Promise.resolve('pending')])).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('never has more than three calls in flight behind two dead drives', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin', 'C:\\Dir0', 'C:\\Dir1'],
+          hanging: ['Y:', 'Z:'],
+          // Slow enough that their calls overlap the stuck ones.
+          slowFolders: { 'C:\\Dir0': 100, 'C:\\Dir1': 100 },
+        });
+        expect((await openWithin('vscode', 1_000)).outcome).toBe('opened');
+        expect(machine.most).toBeLessThanOrEqual(3);
+      });
+
+      it('waits for a slow system drive and keeps using it', async () => {
+        windowsMachine({ onPath: ['code'], slowFolders: { 'C:\\Tools': 400 } });
+        expect((await openWithin('vscode', 300)).outcome).toBe('pending');
+        await vi.advanceTimersByTimeAsync(300);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        expect(windowsLookupState.dead.has('C:')).toBe(false);
+      });
+
+      it('opens a local install on the first click behind two drives that do not answer', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin'],
+          hanging: ['Y:', 'Z:'],
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('opens it on five clicks in a row and after 70 seconds, asking each drive once', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\bin', 'Z:\\bin'],
+          hanging: ['Y:', 'Z:'],
+        });
+        for (let click = 0; click < 5; click++) {
+          mocks.spawn.mockClear();
+          expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        }
+        expect([askedOn('Y:'), askedOn('Z:')]).toEqual([1, 1]);
+        await vi.advanceTimersByTimeAsync(70_000);
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('opens it behind three drives that do not answer, leaving the third alone', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['X:\\bin', 'Y:\\bin', 'Z:\\bin'],
+          hanging: ['X:', 'Y:', 'Z:'],
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        // Two calls are stuck, so a drive that never answered is not asked.
+        expect(windowsLookupState.stuck).toBe(2);
+        expect([askedOn('X:'), askedOn('Y:'), askedOn('Z:')]).toEqual([1, 1, 0]);
+      });
+
+      it('says it could not look when the program is only on a drive left alone', async () => {
+        windowsMachine({
+          onPath: [],
+          pathDirs: ['X:\\bin', 'Y:\\bin', 'Z:\\bin'],
+          hanging: ['X:', 'Y:'],
+          files: ['Z:\\bin\\zed.exe'],
+        });
+        expect((await openWithin('zed', 500)).outcome).toBe(
+          'failed: Could not look for Zed in time; some PATH folders did not respond.'
+        );
+      });
+
+      it('uses a drive again once it answers after its minute', async () => {
+        windowsMachine({ onPath: ['code-insiders'], pathDirs: ['Y:\\bin'], hanging: ['Y:'] });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([
+          expect.objectContaining({ program: 'C:\\Tools\\code-insiders.exe' }),
+        ]);
+        windowsMachine({
+          onPath: ['code-insiders'],
+          pathDirs: ['Y:\\bin'],
+          files: ['Y:\\bin\\code.exe'],
+        });
+        await vi.advanceTimersByTimeAsync(WINDOWS_DEAD_ENTRY_MS + 1_000);
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'Y:\\bin\\code.exe' })]);
+      });
+
+      it('asks a drive that does not answer once for all its PATH entries', async () => {
+        windowsMachine({
+          onPath: ['code'],
+          pathDirs: ['Y:\\a', 'Y:\\b', 'Y:\\c'],
+          hanging: ['Y:'],
+        });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(askedOn('Y:')).toBe(1);
+      });
+
+      it('moves on when a file check does not answer after its folder did', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['Y:\\bin'], hangingFiles: ['Y:\\bin'] });
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+        // The drive is skipped on the next click.
+        const before = askedOn('Y:');
+        mocks.spawn.mockClear();
+        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
+        expect(askedOn('Y:')).toBe(before);
+      });
+
+      it('treats an extended-length share path as a network entry', async () => {
+        const entry = '\\\\?\\UNC\\gone\\share\\bin';
+        windowsMachine({ onPath: ['code'], pathDirs: [entry], hanging: [entry] });
+        expect((await openWithin('vscode', 100)).outcome).toBe('opened');
+        expect(askedOn('\\\\?\\UNC')).toBe(0);
+        expect(windowsRoot(entry)).toBe('\\\\gone\\share');
+        expect(windowsRoot('\\\\?\\C:\\Tools')).toBe('C:');
+        expect(windowsRoot('\\\\Srv\\Share\\x')).toBe('\\\\srv\\share');
+      });
+
+      it('opens a later local install within a moment of an entry that does not answer', async () => {
+        windowsMachine({ onPath: ['code'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        expect((await openWithin('vscode', 400)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+      });
+
+      it('asks an entry that does not answer once per click, then skips it for a minute', async () => {
+        windowsMachine({ onPath: ['cmd'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        const asked = () =>
+          mocks.stat.mock.calls.map(([file]) => String(file)).filter((f) => f.startsWith('Z:'));
+        expect((await openWithin('terminal', WINDOWS_LOOKUP_MS + 100)).outcome).toBe('opened');
+        // One check of the entry for both of Terminal's commands, and nothing inside it.
+        expect(asked()).toEqual(['Z:\\bin']);
+
+        mocks.spawn.mockClear();
+        expect((await openWithin('terminal', 50)).outcome).toBe('opened');
+        expect(asked()).toEqual(['Z:\\bin']);
+
+        await vi.advanceTimersByTimeAsync(WINDOWS_DEAD_ENTRY_MS);
+        mocks.spawn.mockClear();
+        await openWithin('terminal', 50);
+        expect(asked()).toEqual(['Z:\\bin', 'Z:\\bin']);
+      });
+
+      it('keeps at most two lookup calls in flight, also with an entry that does not answer', async () => {
+        const dirs = Array.from({ length: 12 }, (_, i) => `C:\\Dir${i}`);
+        windowsMachine({ onPath: ['cmd'], pathDirs: ['Z:\\bin', ...dirs], hanging: ['Z:\\bin'] });
+        expect((await openWithin('terminal', WINDOWS_LOOKUP_MS + 100)).outcome).toBe('opened');
+        expect(WINDOWS_LOOKUP_CALLS).toBe(2);
+        expect(machine.most).toBe(WINDOWS_LOOKUP_CALLS);
+      });
+
+      it('asks no network entry and starts no extra process when the first program is local', async () => {
+        windowsMachine({
+          onPath: '*',
+          pathDirs: ['\\\\gone\\share\\bin'],
+          hanging: ['\\\\gone\\share\\bin'],
+        });
+        expect((await openWithin('terminal', 50)).outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\wt.exe' })]);
+        const asked = mocks.stat.mock.calls.map(([file]) => String(file));
+        expect(asked.some((file) => file.startsWith('\\\\gone'))).toBe(false);
+        expect(mocks.execFile).not.toHaveBeenCalled();
+      });
+
+      it('gives App Paths at least a second after the local search used up the lookup time', async () => {
+        // Sixty folders that each answer in 200 ms, two at a time, take longer than the limit.
+        const slow = Array.from({ length: 60 }, (_, i) => `C:\\Slow${i}`);
+        windowsMachine({
+          onPath: [],
+          pathDirs: slow,
+          slowFolders: Object.fromEntries(slow.map((dir) => [dir, 200])),
+          appPaths: { HKLM: { termy: 'C:\\Termy\\termy.exe' } },
+          files: ['C:\\Termy\\termy.exe'],
+        });
+        const outcome = appService.openIn({ app: 'termy', path: folder }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        await vi.advanceTimersByTimeAsync(WINDOWS_LOOKUP_MS + 10);
+        expect(mocks.spawn).not.toHaveBeenCalled();
+        const termy = 'C:\\Termy\\termy.exe';
+        await finishRealIo(() => mocks.stat.mock.calls.some(([file]) => file === termy));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(await outcome).toBe('opened');
+        expect(launched()).toEqual([expect.objectContaining({ program: termy })]);
+      });
+
+      it('opens the installed fallback at the deadline when the first program is not answered', async () => {
+        windowsMachine({ onPath: ['cmd'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        const { outcome } = await openWithin('terminal', WINDOWS_LOOKUP_MS + 100);
+        expect(outcome).toBe('opened');
+        expect(launched()).toEqual([
+          expect.objectContaining({
+            line: '"start "" /D "%EMDASH_OPEN_IN_PATH%" "%EMDASH_OPEN_IN_PROGRAM%" /K"',
+            program: 'C:\\Tools\\cmd.exe',
+          }),
+        ]);
+      });
+
+      it('prefers a first program found slowly over a second one found at once', async () => {
+        windowsMachine({
+          onPath: ['code-insiders'],
+          pathDirs: ['Y:\\slow'],
+          // Slow, but within the patience of one call.
+          slowFiles: { 'Y:\\slow\\code.exe': 200 },
+        });
+        expect((await openWithin('vscode', 150)).outcome).toBe('pending');
+        expect(mocks.spawn).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(launched()).toEqual([expect.objectContaining({ program: 'Y:\\slow\\code.exe' })]);
+      });
+
+      it('finds an App Paths fallback after a program whose search is not answered', async () => {
+        windowsMachine({
+          onPath: [],
+          pathDirs: ['Z:\\bin'],
+          hanging: ['Z:\\bin'],
+          appPaths: { HKLM: { cmd: 'C:\\Windows\\System32\\cmd.exe' } },
+          files: ['C:\\Windows\\System32\\cmd.exe'],
+        });
+        const outcome = appService.openIn({ app: 'terminal', path: folder }).then(
+          () => 'opened',
+          (error: Error) => `failed: ${error.message}`
+        );
+        // App Paths is read once the local search for cmd has missed.
+        await vi.advanceTimersByTimeAsync(300);
+        const cmd = 'C:\\Windows\\System32\\cmd.exe';
+        await finishRealIo(() => mocks.stat.mock.calls.some(([file]) => file === cmd));
+        await vi.advanceTimersByTimeAsync(100);
+        expect(await outcome).toBe('opened');
+        expect(launched()).toEqual([
+          expect.objectContaining({ program: 'C:\\Windows\\System32\\cmd.exe' }),
+        ]);
+      });
+
+      it('says the search timed out when nothing was found in time', async () => {
+        windowsMachine({ onPath: [], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
+        const { outcome } = await openWithin('zed', WINDOWS_LOOKUP_MS + 100);
+        expect(outcome).toBe(
+          'failed: Could not look for Zed in time; some PATH folders did not respond.'
+        );
+        expect(mocks.spawn).not.toHaveBeenCalled();
+      });
+    });
+
+    it('starts cmd with the current directory left out of program search', async () => {
+      await appService.openIn({ app: 'zed', path: folder });
+      expect(mocks.spawn.mock.calls[0]![2].env).toMatchObject({
+        NoDefaultCurrentDirectoryInExePath: '1',
+      });
+    });
+
+    it('accepts a program in a folder whose name only starts like the project folder', async () => {
+      windowsMachine({
+        onPath: [],
+        pathDirs: [`${folder}-tools`],
+        files: [`${folder}-tools\\code.cmd`],
+      });
+      await appService.openIn({ app: 'vscode', path: folder });
+      expect(launched()).toEqual([
+        expect.objectContaining({ program: `${folder}-tools\\code.cmd` }),
+      ]);
+    });
+
+    it('skips a PATH entry in a network project folder written as an extended-length path', async () => {
+      const entry = '\\\\?\\UNC\\server\\share\\dir';
+      windowsMachine({
+        onPath: ['code'],
+        pathDirs: [entry],
+        files: [path.win32.resolve(entry, 'code.cmd')],
+      });
+      await appService.openIn({ app: 'vscode', path: '\\\\server\\share\\dir' });
+      expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
+    });
+
+    it('expands variables in an App Paths value of type REG_EXPAND_SZ', async () => {
+      mocks.launchEnv = { ProgramFiles: 'C:\\Program Files' };
+      windowsMachine({
+        onPath: [],
+        appPaths: { HKLM: { devenv: '%ProgramFiles%\\VS\\devenv.exe' } },
+        files: ['C:\\Program Files\\VS\\devenv.exe'],
+      });
+      await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
+      expect(launched()).toEqual([
+        expect.objectContaining({ program: 'C:\\Program Files\\VS\\devenv.exe' }),
+      ]);
+    });
+
+    it('says the folder was not found instead of looking the app up', async () => {
+      windowsMachine({ onPath: '*', missing: [folder] });
+      await expect(appService.openIn({ app: 'vscode', path: folder })).rejects.toThrow(
+        'VS Code cannot open the folder: folder not found.'
+      );
+      expect(mocks.execFile).not.toHaveBeenCalled();
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    });
+
     it('opens a network folder in a terminal only through a launcher that takes the path', async () => {
-      childExiting(0);
       await appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' });
       expect(mocks.spawn).toHaveBeenCalledWith(
         'cmd.exe',
-        ['/d', '/v:off', '/s', '/c', '"wt -d "%EMDASH_OPEN_IN_PATH%""'],
+        ['/d', '/v:off', '/s', '/c', '""%EMDASH_OPEN_IN_PROGRAM%" -d "%EMDASH_OPEN_IN_PATH%""'],
         expect.objectContaining({
+          cwd: 'C:\\Windows',
           env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: '\\\\server\\share\\dir' }),
         })
       );
     });
 
     it('says so when that launcher is missing for a network folder', async () => {
-      childExiting(9009);
+      windowsMachine({ onPath: ['cmd'] });
       await expect(
         appService.openIn({ app: 'terminal', path: '\\\\server\\share\\dir' })
-      ).rejects.toThrow('could not open the network folder');
+      ).rejects.toThrow('Terminal could not open the network folder (wt not found).');
+      expect(mocks.spawn).not.toHaveBeenCalled();
     });
 
     it('refuses a network folder for an app that only opens in its working directory', async () => {
@@ -480,22 +1428,16 @@ describe('AppService.openIn', () => {
   });
 
   it('falls back to devenv on PATH when vswhere is missing', async () => {
-    mocks.execFile.mockImplementation(
-      (
-        file: string,
-        _args: string[],
-        _options: ExecFileOptions,
-        callback: (error: Error | null, stdout: string) => void
-      ) => {
-        callback(Object.assign(new Error('missing'), { code: 'ENOENT' }), '');
-      }
-    );
+    windowsMachine({ onPath: ['devenv'] });
     await appService.openIn({ app: 'visual-studio', path: 'C:/workspace' });
     expect(mocks.spawn).toHaveBeenCalledWith(
       'cmd.exe',
-      ['/d', '/v:off', '/s', '/c', '"start "" devenv "%EMDASH_OPEN_IN_PATH%""'],
+      ['/d', '/v:off', '/s', '/c', '"start "" "%EMDASH_OPEN_IN_PROGRAM%" "%EMDASH_OPEN_IN_PATH%""'],
       expect.objectContaining({
-        env: expect.objectContaining({ EMDASH_OPEN_IN_PATH: 'C:/workspace' }),
+        env: expect.objectContaining({
+          EMDASH_OPEN_IN_PATH: 'C:/workspace',
+          EMDASH_OPEN_IN_PROGRAM: 'C:\\Tools\\devenv.exe',
+        }),
         stdio: 'ignore',
       })
     );
