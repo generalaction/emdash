@@ -173,7 +173,8 @@ describe('lifecycle control', () => {
   });
 
   it('keeps a child session request pending when a turn ends, until that child ends', () => {
-    const pending = evolve(makeWorking(), {
+    const running = evolve(makeWorking(), { type: 'AgentsChanged', runningCount: 1 }).state;
+    const pending = evolve(running, {
       type: 'PermissionRequested',
       request: permRequest,
       owner: { kind: 'child', sessionId: 'child-1' },

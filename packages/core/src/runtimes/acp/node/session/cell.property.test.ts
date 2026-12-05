@@ -9,7 +9,8 @@
  *   answer a permission;
  * - provider events: answer a prompt (end_turn, cancelled, error), speak unprompted, quiesce
  *   timer, start / finish a background agent (a subagent call, a running ACP child session, or
- *   a nested child of a child), request a permission, process exit;
+ *   a nested child of a child), request a permission (on the conversation's session or a
+ *   child's), end the child that asked, process exit;
  * - teardown: dispose, after which only late prompt answers can still arrive.
  *
  * After every action the property compares phase, queue ids, pending permission ids, agent
@@ -244,10 +245,14 @@ class Real {
         }
         break;
       }
-      case 'permissionRequest': {
+      case 'childSessionEnds':
+        cell.push({ kind: 'subagent_session', sessionId: `child-${arg}`, state: 'idle' });
+        break;
+      case 'permissionRequest':
+      case 'childPermissionRequest': {
         const before = cell.machine.pendingPermissions.length;
         void cell.requestPermission({
-          sessionId: 'session-1',
+          sessionId: name === 'permissionRequest' ? 'session-1' : `child-${arg}`,
           toolCall: { toolCallId: `tc-${arg}`, title: 'perm' },
           options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
         });
@@ -317,6 +322,8 @@ const FAMILIES = [
   'backgroundAgentStarts',
   'backgroundAgentFinishes',
   'permissionRequest',
+  'childPermissionRequest',
+  'childSessionEnds',
 ] as const;
 
 /**

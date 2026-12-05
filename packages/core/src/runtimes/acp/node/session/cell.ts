@@ -421,8 +421,6 @@ export class SessionCell {
       optionId,
     });
     this.permissions.settle(requestId, optionId);
-    // The quiet period of the agent's own turn starts over once it has its answer.
-    if (this.machine.agentTurnActive) this.scheduleQuiesce();
     return ok();
   }
 
@@ -567,6 +565,10 @@ export class SessionCell {
         break;
       case 'permissionResolved':
         if (effect.cancelled) this.permissions.cancel(effect.requestId);
+        // Answered or cancelled, it no longer holds the agent's own turn open.
+        if (this.machine.agentTurnActive && this.machine.lifecycle !== 'closed') {
+          this.scheduleQuiesce();
+        }
         break;
       case 'closed':
         this.deps.callbacks?.onClosed?.(effect.exitCode);
@@ -749,7 +751,7 @@ export class SessionCell {
       (agent) =>
         agent.background === true &&
         agent.status === 'running' &&
-        !this.transcript.subagentRow(agent.agentId)
+        !this.subagents.hasSession(agent.agentId)
     );
     return { kind: sessionlessAgentRuns ? 'unattributed' : 'turn' };
   }

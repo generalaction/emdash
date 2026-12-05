@@ -57,6 +57,14 @@ export class SubagentTranscripts {
     return [...this.children.keys()];
   }
 
+  /**
+   * Whether subagent `sessionId` was announced or has sent on its own session, even when the
+   * conversation shows it as its launch tool call instead of a subagent row.
+   */
+  hasSession(sessionId: string): boolean {
+    return this.firstSeen.has(sessionId);
+  }
+
   droppedConfig(sessionId: string): SessionConfigState | undefined {
     return this.droppedConfigs.get(sessionId);
   }

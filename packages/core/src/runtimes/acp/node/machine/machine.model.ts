@@ -6,8 +6,8 @@
  * interprets effects (a `sendPrompt` effect re-dispatches `Prompt`; `settleAgents: all` settles
  * every background agent, so the running count drops to 0), and the provider (a prompt call in
  * flight that later resolves or rejects, idle agent messages with their 250 ms quiesce timer,
- * background agents, permission requests). Effects are drained FIFO, nested effects appended,
- * exactly like `createMachineEffectDriver`.
+ * background agents, permission requests of the conversation and of child sessions). Effects are
+ * drained FIFO, nested effects appended, exactly like `createMachineEffectDriver`.
  *
  * Bounds: at most MAX_PROMPTS prompts ever submitted, MAX_PERMS permission requests ever made,
  * at most MAX_BG background agents running at once. Within those bounds the search runs to a
@@ -23,8 +23,8 @@ import {
   type DomainEvent,
   type Effect,
   evolve,
-  holdsAgentTurn,
   initialMachineState,
+  type PermissionOwner,
   type SessionMachineState,
 } from './machine';
 
@@ -153,6 +153,12 @@ class Step {
         }
         break;
       }
+      case 'permissionResolved':
+        // SessionCell restarts the quiet period of the agent's own turn.
+        if (this.s.m.agentTurnActive && this.s.m.phase.kind !== 'closed') {
+          this.s.quiesceTimer = true;
+        }
+        break;
       case 'settleAgents':
         // scope 'all' fails every running background agent → dispatchAgentsChangedIfNeeded(0).
         if (effect.scope === 'all' && this.s.m.backgroundAgentCount > 0) {
@@ -206,23 +212,30 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
   }
   if (phase === 'closed') return out; // router is invalidated before ProcessClosed; nothing follows.
 
-  // On the conversation's own session. While agents without a child session run, the cell
-  // cannot tell whether the turn or one of them asks.
-  function addPermissionRequest() {
+  function addPermissionRequests() {
     if (s.perms >= bounds.maxPerms) return;
-    add(`permissionRequest(r${s.perms})`, (st) => {
-      st.apply({
-        type: 'PermissionRequested',
-        request: permission(`r${s.perms}`),
-        owner: {
-          kind:
-            s.m.backgroundAgentCount > 0 && bounds.backgroundStartIsForeground !== false
-              ? 'unattributed'
-              : 'turn',
-        },
+    const id = `r${s.perms}`;
+    const request = (label: string, owner: PermissionOwner) =>
+      add(`${label}(${id})`, (st) => {
+        st.apply({ type: 'PermissionRequested', request: permission(id), owner });
+        st.s.perms += 1;
       });
-      st.s.perms += 1;
-    });
+    // On the conversation's own session. While agents without a child session run, the cell
+    // cannot tell whether the turn or one of them asks.
+    const unattributed =
+      s.m.backgroundAgentCount > 0 && bounds.backgroundStartIsForeground !== false;
+    request('permissionRequest', { kind: unattributed ? 'unattributed' : 'turn' });
+    // On a child session, whatever it last reported: a resumed child may ask before it
+    // reports that it runs again.
+    request('childPermissionRequest', { kind: 'child', sessionId: `child-${id}` });
+  }
+  function addChildEnds() {
+    for (const { requestId, owner } of s.m.pendingPermissions) {
+      if (owner.kind !== 'child') continue;
+      add(`childSessionEnds(${requestId})`, (st) =>
+        st.apply({ type: 'ChildSessionEnded', childSessionId: owner.sessionId })
+      );
+    }
   }
 
   // ---- activation (SessionCell.prepareActivation / beginReplay / endReplay) ----
@@ -241,7 +254,8 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
       });
     }
     if (phase === 'replaying') {
-      addPermissionRequest();
+      addPermissionRequests();
+      addChildEnds();
       add('endReplay', (st) => {
         st.apply({ type: 'ReplayEnded', status: 'complete' });
         st.s.activated = true;
@@ -310,8 +324,6 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
           .ok
       ) {
         st.s.resolved.push(pending.requestId);
-        // SessionCell.resolvePermission restarts the quiet period of the agent's own turn.
-        if (st.s.m.agentTurnActive) st.s.quiesceTimer = true;
       }
     });
   }
@@ -354,7 +366,8 @@ export function successors(s: ModelState, bounds: ModelBounds): Transition[] {
     );
   }
   // A request can arrive at any time, also after the turn that made it has ended.
-  addPermissionRequest();
+  addPermissionRequests();
+  addChildEnds();
   add('processClosed', (st) => {
     st.s.quiesceTimer = false; // SessionCell.processClosed clears the timer
     st.apply({ type: 'ProcessClosed', exitCode: 1 });
@@ -438,13 +451,19 @@ export function checkState(s: ModelState): Violation[] {
   if (idle && m.queuedPrompts.length > 0) {
     v.push({ invariant: 'T6-no-stuck-queue', detail: ids.join(',') });
   }
-  // ...and an agent turn that holds the queue always has something that ends it.
+  // ...and an agent turn that holds the queue always has something that ends it: the quiet
+  // timer, or the answer to a request somebody may still wait for. A request of the
+  // conversation's own session whose possible background askers are gone is not one: only the
+  // turn would be left, and nothing tells that it asked.
+  const awaited = m.pendingPermissions.some(
+    (p) => p.owner.kind !== 'unattributed' || m.backgroundAgentCount > 0
+  );
   if (
     phase === 'ready' &&
     m.agentTurnActive &&
     m.queuedPrompts.length > 0 &&
     !s.quiesceTimer &&
-    !holdsAgentTurn(m)
+    !awaited
   ) {
     v.push({ invariant: 'T6-agent-turn-ends', detail: ids.join(',') });
   }

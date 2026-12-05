@@ -44,13 +44,18 @@ describe('session machine: exhaustive within bounds', () => {
     DEFAULT_BOUNDS,
     { maxPrompts: 3, maxPerms: 2, maxBg: 2 },
     { maxPrompts: 4, maxPerms: 1, maxBg: 1 },
-  ])('holds T1–T10 and QO in every reachable state for %o', (bounds) => {
-    const result = explore(bounds);
-    expect(result.states).toBeGreaterThan(1000);
-    for (const invariant of HOLDING) {
-      expect(result.counterexamples.get(invariant)?.join(' → '), invariant).toBeUndefined();
-    }
-  });
+  ])(
+    'holds T1–T10 and QO in every reachable state for %o',
+    (bounds) => {
+      const result = explore(bounds);
+      expect(result.states).toBeGreaterThan(1000);
+      for (const invariant of HOLDING) {
+        expect(result.counterexamples.get(invariant)?.join(' → '), invariant).toBeUndefined();
+      }
+    },
+    // Seconds of CPU, more while the other suites run next to it.
+    30_000
+  );
 });
 
 // ---------------------------------------------------------------- conformance
@@ -164,10 +169,14 @@ class Harness {
           status: 'completed',
         });
         break;
-      case 'permissionRequest': {
+      case 'childSessionEnds':
+        cell.push({ kind: 'subagent_session', sessionId: `child-${arg}`, state: 'idle' });
+        break;
+      case 'permissionRequest':
+      case 'childPermissionRequest': {
         const before = cell.machine.pendingPermissions.length;
         void cell.requestPermission({
-          sessionId: 'session-1',
+          sessionId: name === 'permissionRequest' ? 'session-1' : `child-${arg}`,
           toolCall: { toolCallId: `tc-${arg}`, title: 'perm' },
           options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
         });

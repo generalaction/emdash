@@ -202,10 +202,7 @@ export function evolve(
 
     case 'ReplayEnded': {
       if (s.phase.kind !== 'replaying') return warn(s, `ReplayEnded in phase '${s.phase.kind}'`);
-      const { pendingPermissions, effects: drainEffects } = cancelPermissions(
-        s,
-        (p) => p.owner.kind === 'turn' || s.backgroundAgentCount === 0
-      );
+      const { pendingPermissions, effects: drainEffects } = cancelEndedTurnPermissions(s);
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
         phase: { kind: 'ready' },
@@ -294,13 +291,7 @@ export function evolve(
       const active = activeTurnFromPhase(s.phase);
       if (!active) return warn(s, `TurnEnded with no active turn (phase: '${s.phase.kind}')`);
       const stopReason = ev.outcome.kind === 'stopped' ? ev.outcome.stopReason : null;
-      // The turn no longer waits for its requests. Those of child sessions stay answerable.
-      const { pendingPermissions, effects: drainEffects } = cancelPermissions(
-        s,
-        (p) =>
-          p.owner.kind === 'turn' ||
-          (p.owner.kind === 'unattributed' && s.backgroundAgentCount === 0)
-      );
+      const { pendingPermissions, effects: drainEffects } = cancelEndedTurnPermissions(s);
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
         phase: { kind: 'ready' },
@@ -347,10 +338,12 @@ export function evolve(
     }
 
     case 'AgentsChanged': {
-      const idle = s.phase.kind === 'ready' && !s.agentTurnActive && ev.runningCount === 0;
+      // With no agent left, only the agent's own turn can still wait. An unattributed request
+      // does not count as its own: if an agent asked, it would hold that turn open for good.
+      const noAgentLeft = s.phase.kind === 'ready' && ev.runningCount === 0;
       const { pendingPermissions, effects: drainEffects } = cancelPermissions(
         s,
-        (p) => idle && p.owner.kind !== 'child'
+        (p) => noAgentLeft && (!s.agentTurnActive || p.owner.kind === 'unattributed')
       );
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
@@ -392,9 +385,9 @@ export function evolve(
 
     case 'PermissionRequested': {
       const owner = ev.owner ?? { kind: 'turn' };
-      const idle = s.phase.kind === 'ready' && !s.agentTurnActive && s.backgroundAgentCount === 0;
-      // Nobody waits for it any more. A child may ask before it reports that it runs again.
-      if (s.phase.kind === 'closed' || (idle && owner.kind !== 'child')) {
+      // In an idle session nothing would ever clear it, and Stop does nothing there. That goes
+      // for a child too: one that resumes is taken only while something else still runs.
+      if (s.phase.kind === 'closed' || isIdle(s)) {
         return {
           state: s,
           effects: [
@@ -461,9 +454,21 @@ function cancelPermissions(
   };
 }
 
-/** The agent's own turn lasts while a request that it may be waiting on is unanswered. */
-export function holdsAgentTurn(s: SessionMachineState): boolean {
-  return s.agentTurnActive && s.pendingPermissions.some((p) => p.owner.kind !== 'child');
+/** A turn or replay that ends leaves only the requests that a running agent may wait on. */
+function cancelEndedTurnPermissions(s: SessionMachineState) {
+  return cancelPermissions(s, (p) => p.owner.kind === 'turn' || s.backgroundAgentCount === 0);
+}
+
+/**
+ * The agent's own turn lasts while any request is unanswered: it may be waiting for it, also
+ * for one of a child, and the request must not be left behind in an idle session.
+ */
+function holdsAgentTurn(s: SessionMachineState): boolean {
+  return s.agentTurnActive && s.pendingPermissions.length > 0;
+}
+
+function isIdle(s: SessionMachineState): boolean {
+  return s.phase.kind === 'ready' && !s.agentTurnActive && s.backgroundAgentCount === 0;
 }
 
 function makeTurn(s: SessionMachineState): ControlTurn {
@@ -478,10 +483,8 @@ function dequeueIfIdle(next: SessionMachineState): {
   queuedPrompts: readonly QueuedPrompt[];
   effects: Effect[];
 } {
-  const idle =
-    next.phase.kind === 'ready' && !next.agentTurnActive && next.backgroundAgentCount === 0;
   const [head, ...rest] = next.queuedPrompts;
-  return idle && head
+  return isIdle(next) && head
     ? { queuedPrompts: rest, effects: [{ type: 'sendPrompt', prompt: head }] }
     : { queuedPrompts: next.queuedPrompts, effects: [] };
 }
