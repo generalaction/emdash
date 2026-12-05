@@ -1,18 +1,18 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
-import { action, observable } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import type { TreeMutationError } from '@core/features/editor/browser/task-editor/stores/files-store';
 import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mementos';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
-import { EditorViewStore, promptForPendingConflicts } from './editor-view-store';
+import { EditorViewStore } from './editor-view-store';
 
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError } }));
 const save = vi.hoisted(() => vi.fn());
+const reloadFromDisk = vi.hoisted(() => vi.fn());
 vi.mock('@core/features/editor/api/browser/open-file-store/open-file-store', () => ({
-  openFileStore: { save },
+  openFileStore: { save, reloadFromDisk },
 }));
 
 const isTreeExcluded = (path: string) => path.split('/').includes('dist');
@@ -198,55 +198,80 @@ describe('EditorViewStore save failures', () => {
   });
 });
 
-describe('promptForPendingConflicts', () => {
-  it('opens one dialog per conflict even when opening it touches observed state', async () => {
-    // Like ModalStore.open: reads the stack and writes a new one.
-    const modalStack = observable.box<string[]>([]);
-    const answer = deferred<Result<boolean, unknown>>();
-    const prompt = vi.fn(
-      action((filePath: string) => {
-        modalStack.set([...modalStack.get(), filePath]);
-        return answer.promise;
-      })
-    );
-    const resolveConflict = vi.fn(async () => {});
-    const view = Object.assign(
-      observable({ pendingConflictPath: null as string | null, openFilePaths: ['/repo/a.txt'] }),
-      { resolveConflict }
-    );
-    const stop = promptForPendingConflicts(view, prompt);
+describe('save-conflict prompts', () => {
+  type Answer = ReturnType<typeof deferred<Result<boolean, unknown>>>;
 
-    action(() => {
-      view.pendingConflictPath = '/repo/a.txt';
-    })();
-    action(() => {
-      view.openFilePaths = ['/repo/a.txt', '/repo/b.txt'];
-    })();
-    answer.resolve(ok(false));
-    await answer.promise;
-    await Promise.resolve();
-    stop();
+  function setup() {
+    const entries = {
+      '/repo/a.ts': { dirty: true, conflicted: true },
+      '/repo/b.ts': { dirty: true, conflicted: true },
+    };
+    const resources = Object.entries(entries).map(([path, entry]) => ({ path, entry }));
+    const paneLayout = {
+      groups: [{ pane: { resourcesOfKind: () => resources } }],
+    } as unknown as PaneLayoutStore;
+    const store = new EditorViewStore(
+      paneLayout,
+      'project-1',
+      'workspace-1',
+      mementoHandle({ version: '1', expandedPaths: [] })
+    );
+    const answers: Array<{ path: string; answer: Answer }> = [];
+    const prompt = vi.fn((path: string) => {
+      const answer = deferred<Result<boolean, unknown>>();
+      answers.push({ path, answer });
+      return answer.promise;
+    });
+    return { store, entries, answers, prompt };
+  }
 
-    expect(prompt).toHaveBeenCalledOnce();
-    expect(modalStack.get()).toEqual(['/repo/a.txt']);
-    expect(resolveConflict).toHaveBeenCalledExactlyOnceWith(false);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('asks about each file in turn and applies each answer to its own file', async () => {
+    save.mockClear();
+    reloadFromDisk.mockClear();
+    const { store, entries, answers, prompt } = setup();
+    const detach = store.attachConflictPrompt(prompt);
+
+    await store.saveAllFiles();
+    expect(answers.map((a) => a.path)).toEqual(['/repo/a.ts']);
+
+    answers[0].answer.resolve(err('dismissed'));
+    await settle();
+    expect(answers.map((a) => a.path)).toEqual(['/repo/a.ts', '/repo/b.ts']);
+
+    answers[1].answer.resolve(ok(false));
+    await settle();
+    expect(save).toHaveBeenCalledExactlyOnceWith(entries['/repo/b.ts'], { overwrite: true });
+    expect(reloadFromDisk).not.toHaveBeenCalled();
+    detach();
   });
 
-  it('waits until the conflicted file is open', () => {
-    const prompt = vi.fn(() => new Promise<Result<boolean, unknown>>(() => {}));
-    const view = observable({
-      pendingConflictPath: '/repo/a.txt' as string | null,
-      openFilePaths: [] as string[],
-      resolveConflict: vi.fn(async () => {}),
-    });
-    const stop = promptForPendingConflicts(view, prompt);
-    expect(prompt).not.toHaveBeenCalled();
+  it('asks again on the next save after a dialog was dismissed, writing nothing', async () => {
+    save.mockClear();
+    const { store, answers, prompt } = setup();
+    const detach = store.attachConflictPrompt(prompt);
 
-    action(() => {
-      view.openFilePaths = ['/repo/a.txt'];
-    })();
-    stop();
+    await store.saveFile('/repo/a.ts');
+    answers[0].answer.resolve(err('dismissed'));
+    await settle();
+    expect(save).not.toHaveBeenCalled();
 
-    expect(prompt).toHaveBeenCalledExactlyOnceWith('/repo/a.txt');
+    await store.saveFile('/repo/a.ts');
+    expect(answers.map((a) => a.path)).toEqual(['/repo/a.ts', '/repo/a.ts']);
+    detach();
+  });
+
+  it('opens one dialog per conflict however many panes attach', async () => {
+    const { store, prompt } = setup();
+    const detachA = store.attachConflictPrompt(prompt);
+    const detachB = store.attachConflictPrompt(prompt);
+
+    await store.saveFile('/repo/a.ts');
+    detachA();
+    await store.saveFile('/repo/b.ts');
+
+    expect(prompt).toHaveBeenCalledExactlyOnceWith('/repo/a.ts');
+    detachB();
   });
 });

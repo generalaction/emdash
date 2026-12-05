@@ -45,7 +45,9 @@ export class EditorViewStore {
    * Workspace-absolute path of a file with a conflict pending resolution.
    * EditorProvider watches this via a MobX reaction and shows the conflict modal.
    */
-  pendingConflictPath: string | null = null;
+  /** Files whose save hit a disk conflict, asked about one at a time in this order. */
+  pendingConflictPaths: string[] = [];
+  private conflictPrompt: { stop: () => void; users: number } | null = null;
 
   /** Monotonic signal used by the task-level search command to focus the sidebar input. */
   fileSearchFocusRequest = 0;
@@ -83,7 +85,7 @@ export class EditorViewStore {
 
     makeObservable<EditorViewStore, 'treeHandle'>(this, {
       isSaving: observable,
-      pendingConflictPath: observable,
+      pendingConflictPaths: observable,
       fileSearchFocusRequest: observable,
       revealFileRequest: observable.struct,
       files: observable.ref,
@@ -266,9 +268,7 @@ export class EditorViewStore {
     if (!entry?.dirty) return;
 
     if (entry.conflicted) {
-      runInAction(() => {
-        this.pendingConflictPath = filePath;
-      });
+      this.queueConflict(filePath);
       return;
     }
 
@@ -278,11 +278,7 @@ export class EditorViewStore {
     try {
       const result = await openFileStore.save(entry);
       if (!result.success) {
-        if (result.error.type === 'conflict') {
-          runInAction(() => {
-            this.pendingConflictPath = filePath;
-          });
-        }
+        if (result.error.type === 'conflict') this.queueConflict(filePath);
         // Other save failures show in the editor itself (conflict, deleted, read-only).
         if (result.error.type === 'too-large') {
           toast.error('Save failed', { description: result.error.message });
@@ -305,16 +301,13 @@ export class EditorViewStore {
   }
 
   /**
-   * Resolves a pending conflict: either reloads buffer from disk ("Accept Incoming")
-   * or writes the user's buffer to disk ("Keep Mine").
+   * Resolves the pending conflict on `path`: either reloads the buffer from disk ("Accept
+   * Incoming") or writes the user's buffer to disk ("Keep Mine").
    */
-  async resolveConflict(accept: boolean): Promise<void> {
+  async resolveConflict(path: string, accept: boolean): Promise<void> {
+    if (!this.pendingConflictPaths.includes(path)) return;
+    this.dismissConflict(path);
     if (this.hostAccess?.liveAction.kind === 'disabled') return;
-    const path = this.pendingConflictPath;
-    if (!path) return;
-    runInAction(() => {
-      this.pendingConflictPath = null;
-    });
     const entry = this.openEntryForPath(path);
     if (!entry) return;
 
@@ -334,7 +327,41 @@ export class EditorViewStore {
     }
   }
 
+  /** Closes the question for `path` without a choice; the file stays conflicted. */
+  dismissConflict(path: string): void {
+    runInAction(() => {
+      this.pendingConflictPaths = this.pendingConflictPaths.filter((p) => p !== path);
+    });
+  }
+
+  /** Every pane of this task attaches; only one prompt runs per task. */
+  attachConflictPrompt(prompt: ConflictPrompt): () => void {
+    if (!this.conflictPrompt) {
+      this.conflictPrompt = { stop: promptForPendingConflicts(this, prompt), users: 0 };
+    }
+    const attached = this.conflictPrompt;
+    attached.users += 1;
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      attached.users -= 1;
+      if (attached.users > 0 || this.conflictPrompt !== attached) return;
+      attached.stop();
+      this.conflictPrompt = null;
+    };
+  }
+
+  private queueConflict(path: string): void {
+    if (this.pendingConflictPaths.includes(path)) return;
+    runInAction(() => {
+      this.pendingConflictPaths = [...this.pendingConflictPaths, path];
+    });
+  }
+
   dispose(): void {
+    this.conflictPrompt?.stop();
+    this.conflictPrompt = null;
     this.disposeFiles();
     void this.revealScope.dispose();
   }
@@ -381,25 +408,32 @@ function rewriteAffectedPath(candidate: string, oldPath: string, newPath: string
   return `${newPath}${normalized.slice(oldPath.length)}`;
 }
 
+export type ConflictPrompt = (filePath: string) => Promise<Result<boolean, unknown>>;
+
 /**
- * Opens `prompt` once each time a conflict becomes pending on an open file, then applies the
- * answer. A reaction, not an autorun: opening a modal reads and writes the modal stack, which
- * inside an autorun re-triggered it until MobX gave up, leaving ~100 stacked dialogs.
+ * Asks about the first pending conflict on an open file, waits for the answer, then moves to
+ * the next. Each answer applies to the file it was asked for; dismissing leaves that file
+ * conflicted, so its next save asks again. A reaction, not an autorun: opening a modal reads
+ * and writes the modal stack, which inside an autorun re-triggered it until MobX gave up.
  */
 export function promptForPendingConflicts(
-  view: Pick<EditorViewStore, 'pendingConflictPath' | 'openFilePaths' | 'resolveConflict'>,
-  prompt: (filePath: string) => Promise<Result<boolean, unknown>>
+  view: Pick<
+    EditorViewStore,
+    'pendingConflictPaths' | 'openFilePaths' | 'resolveConflict' | 'dismissConflict'
+  >,
+  prompt: ConflictPrompt
 ): () => void {
   return reaction(
-    () => {
-      const filePath = view.pendingConflictPath;
-      return filePath && view.openFilePaths.includes(filePath) ? filePath : null;
-    },
+    () => view.pendingConflictPaths.find((path) => view.openFilePaths.includes(path)) ?? null,
     (filePath) => {
       if (!filePath) return;
-      void prompt(filePath).then((outcome) => {
-        if (outcome.success) void view.resolveConflict(outcome.data);
-      });
+      void prompt(filePath).then(
+        (outcome) =>
+          outcome.success
+            ? view.resolveConflict(filePath, outcome.data)
+            : view.dismissConflict(filePath),
+        () => view.dismissConflict(filePath)
+      );
     },
     { fireImmediately: true }
   );

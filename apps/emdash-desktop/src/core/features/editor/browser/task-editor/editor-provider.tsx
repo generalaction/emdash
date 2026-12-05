@@ -3,7 +3,6 @@ import { observer } from 'mobx-react-lite';
 import type * as monacoNS from 'monaco-editor';
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { encodeFacetUri } from '@core/features/editor/api/browser/facet-binder/facet-uri';
-import { promptForPendingConflicts } from '@core/features/editor/api/browser/task-editor/stores/editor-view-store';
 import { useIsActiveTask } from '@core/features/tasks/api/browser/hooks/use-is-active-task';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
 import { useTaskComposition } from '@core/features/workbench/api/browser/task-composition-context';
@@ -77,7 +76,7 @@ export const EditorProvider = observer(function EditorProvider({
     editorScopeImplementation
   );
 
-  // Conflict dialog — shown when editorView.pendingConflictPath is set.
+  // Conflict dialog — shown for each path in editorView.pendingConflictPaths.
   const openConflictModal = useOpenModal('conflictDialog');
 
   // The directly-created Monaco editor for this pane.
@@ -226,10 +225,10 @@ export const EditorProvider = observer(function EditorProvider({
   );
 
   // ---------------------------------------------------------------------------
-  // Conflict dialog — reaction on pendingConflictPath shows the modal.
+  // Conflict dialog — one prompt per task, shared by its panes.
   // ---------------------------------------------------------------------------
   useEffect(
-    () => promptForPendingConflicts(editorView, (filePath) => openConflictModal({ filePath })),
+    () => editorView.attachConflictPrompt((filePath) => openConflictModal({ filePath })),
     // oxlint-disable-next-line react/exhaustive-deps
     []
   );
