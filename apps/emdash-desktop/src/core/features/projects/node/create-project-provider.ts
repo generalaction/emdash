@@ -176,6 +176,7 @@ export async function createProvider(
             builtInWorktreeRoot: builtInWorktreeRootFor(homeDirectory, pathProfile, project.path),
             homeDirectory,
             pathProfile,
+            projectPath: project.path,
             hostTmux: hostDefaults.tmux ?? null,
             appDefaultTmux: appDefaults.tmuxByDefault,
           };
