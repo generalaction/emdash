@@ -310,6 +310,14 @@ export class OpenFileStore {
     for (const entry of this.dirtyEntries()) this.reloadFromDisk(entry);
   }
 
+  /** Discards unsaved buffers for files under `root`, such as a deleted task's workspace. */
+  discardUnder(root: HostFileRef): void {
+    const prefix = `${encodeResourceUri(root)}/`;
+    for (const entry of this.dirtyEntries()) {
+      if (entry.uri.startsWith(prefix)) this.reloadFromDisk(entry);
+    }
+  }
+
   /**
    * Writes the buffer through the content model's etag-preconditioned write
    * mutation. A stale etag classifies as a conflict: the entry flags

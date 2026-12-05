@@ -7,6 +7,7 @@ import { expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openFileStore } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import type {
   ProjectHostAccess,
   ProjectHostAccessState,
@@ -332,6 +333,40 @@ describe('TaskManagerStore lifecycle', () => {
     expect(manager.tasks.has('task-1')).toBe(false);
     manager.dispose();
   });
+
+  it.each([
+    ['drops', false],
+    ['keeps', true],
+  ])(
+    '%s unsaved buffers of a deleted task whose workspace is shared: %s',
+    async (_verb, shared) => {
+      const manager = makeTaskManager();
+      const discardUnder = vi.spyOn(openFileStore, 'discardUnder').mockImplementation(() => {});
+      const store = createUnprovisionedTask(makeTask());
+      store.transitionToProvisioned(makeTask(), '/tmp/workspace-1', 'workspace-1');
+      const sibling = createUnprovisionedTask(makeTask({ id: 'task-2' }));
+      sibling.transitionToProvisioned(
+        makeTask({ id: 'task-2' }),
+        '/tmp/workspace-1',
+        'workspace-1'
+      );
+      runInAction(() => {
+        manager.tasks.set('task-1', store);
+        if (shared) manager.tasks.set('task-2', sibling);
+      });
+
+      await manager.deleteTasks(['task-1']);
+
+      if (shared) {
+        expect(discardUnder).not.toHaveBeenCalled();
+      } else {
+        expect(discardUnder).toHaveBeenCalledOnce();
+        expect(discardUnder.mock.calls[0][0].path.segments).toEqual(['tmp', 'workspace-1']);
+      }
+      discardUnder.mockRestore();
+      manager.dispose();
+    }
+  );
 
   it('shows a worktree the host kept and does not restore the deleted task', async () => {
     const manager = makeTaskManager();

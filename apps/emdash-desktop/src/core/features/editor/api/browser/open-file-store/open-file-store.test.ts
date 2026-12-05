@@ -971,6 +971,22 @@ describe('OpenFileStore', () => {
     });
   });
 
+  describe('discarding the unsaved buffers of a deleted workspace', () => {
+    it('discards dirty buffers under the root and keeps the rest', async () => {
+      const h = start();
+      const inside = await openReady(h, '/repo/task-a/a.txt', 'aaa');
+      const sibling = await openReady(h, '/repo/task-ab/b.txt', 'bbb');
+      bufferHandle(inside.entry).setText('aaa edited');
+      bufferHandle(sibling.entry).setText('bbb edited');
+      await waitFor(() => inside.entry.dirty && sibling.entry.dirty);
+
+      h.store.discardUnder(hostFileRefFromNativePath('/repo/task-a'));
+
+      expect(h.store.dirtyEntries()).toEqual([sibling.entry]);
+      expect(bufferHandle(inside.entry).getText()).toBe('aaa');
+    });
+  });
+
   describe('restoring a backup when the file opens again', () => {
     it('brings the backed-up text back as unsaved and says so once', async () => {
       const h = start();
