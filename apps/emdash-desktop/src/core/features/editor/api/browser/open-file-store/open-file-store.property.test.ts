@@ -593,8 +593,9 @@ class Rename extends BackupCommand {
     const movedDisk = model.disk[this.from];
     const etag = snapshotEtag(moved);
     model.disk[this.to] = movedDisk;
-    real.publish(this.to, movedDisk, etag);
     await real.store.rekey(refOf(this.from), refOf(this.to));
+    // The watcher reports the moved content at the new path only after the rename.
+    real.publish(this.to, movedDisk, etag);
     const pair = real.leases.get(this.from)!;
     real.leases.delete(this.from);
     model.held.delete(this.from);
@@ -610,6 +611,8 @@ class Rename extends BackupCommand {
     model.disk[this.from] = `recreated ${model.seq}`;
     real.publish(this.from, model.disk[this.from], `recreated-${model.seq}`);
     const target = await ensureOpen(model, real, this.to);
+    // Let the watcher's update for the new path land before judging what was kept.
+    await settle();
     if (unsaved !== undefined && !targetHadEdits) {
       expect(bufferText(target), 'a rename lost unsaved text').toBe(unsaved);
     }

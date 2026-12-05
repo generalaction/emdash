@@ -1067,6 +1067,26 @@ describe('OpenFileStore', () => {
       diff.release();
     });
 
+    it("keeps it unsaved when it equals the open file's old text", async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
+      bufferHandle(moved.entry).setText('old b');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+      // The file watcher reports the moved content at b.ts only afterwards.
+      h.publish(h.diskKey('/repo/b.ts'), textContent('A', 'a1'));
+      await waitFor(() => target.entry.handleFor(DISK)?.getText() === 'A');
+
+      expect(bufferHandle(target.entry).getText()).toBe('old b');
+      expect(target.entry.dirty).toBe(true);
+      expect(target.entry.conflicted).toBe(false);
+      expect(h.backups.get(target.entry.uri)).toEqual({ content: 'old b', baseEtag: 'a1' });
+    });
+
     it("keeps the open file's own unsaved edits when it already has some", async () => {
       const h = start();
       const from = hostFileRefFromNativePath('/repo/a.ts');

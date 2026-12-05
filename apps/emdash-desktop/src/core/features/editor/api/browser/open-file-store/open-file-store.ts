@@ -463,7 +463,7 @@ export class OpenFileStore {
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
       const target = this.entries.get(newKey);
       if (target && dirtyText !== undefined)
-        this.carryUnsavedText(target, dirtyText, movedBaseEtag);
+        this.carryUnsavedText(target, dirtyText, movedBaseEtag, entry);
       return;
     }
     this.entries.set(newKey, entry);
@@ -958,10 +958,16 @@ export class OpenFileStore {
   private carryUnsavedText(
     target: OpenFileEntryImpl,
     text: string,
-    baseEtag: string | undefined
+    baseEtag: string | undefined,
+    moved: OpenFileEntryImpl
   ): void {
     if (target.dirty) return;
     const handle = target.slots.get(BUFFER_SLOT)?.handle;
+    // The new path now holds the moved file's disk version; the target's view may be stale.
+    if (handle && moved.lastDiskText !== undefined) {
+      target.lastDiskText = moved.lastDiskText;
+      target.lastDiskEtag = moved.lastDiskEtag;
+    }
     if (!handle || target.lastDiskText === undefined) {
       target.pendingBufferSeed = text;
       target.pendingBufferBaseEtag = baseEtag;
