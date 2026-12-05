@@ -1030,20 +1030,60 @@ describe('OpenFileStore', () => {
     });
   });
 
-  it('leaves no backup when a dirty file is renamed onto a file that is already open', async () => {
-    const h = start();
-    const from = hostFileRefFromNativePath('/repo/a.ts');
-    const to = hostFileRefFromNativePath('/repo/b.ts');
-    const moved = await openReady(h, '/repo/a.ts', 'aaa');
-    const target = await openReady(h, '/repo/b.ts', 'bbb');
-    bufferHandle(moved.entry).setText('aaa edited');
-    h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-    await waitFor(() => h.backups.has(moved.entry.uri));
+  describe('a rename onto a file that is already open keeps the unsaved text', () => {
+    it('applies it to the open clean buffer as unsaved, with its backup', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const moved = await openReady(h, '/repo/a.ts', 'aaa', 'e1');
+      const target = await openReady(h, '/repo/b.ts', 'aaa', 'e1');
+      bufferHandle(moved.entry).setText('aaa edited');
+      await waitFor(() => moved.entry.dirty);
 
-    await h.store.rekey(from, to);
+      await h.store.rekey(from, to);
 
-    expect(target.entry.dirty).toBe(false);
-    expect(h.backups.size).toBe(0);
+      expect(bufferHandle(target.entry).getText()).toBe('aaa edited');
+      expect(target.entry.dirty).toBe(true);
+      expect(h.backups.get(target.entry.uri)).toEqual({ content: 'aaa edited', baseEtag: 'e1' });
+      expect(h.backups.has(moved.entry.uri)).toBe(false);
+    });
+
+    it('keeps it for a file held only as a diff, and restores it when the file opens', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'e1');
+      const diff = h.store.acquire(to, { kind: 'git', ref: HEAD_REF });
+      h.publish(h.gitKey('/repo/b.ts', HEAD_REF), textContent('old b', 'g1'));
+      bufferHandle(moved.entry).setText('A edited');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+      expect(h.backups.get(encodeResourceUri(to))).toEqual({ content: 'A edited', baseEtag: 'e1' });
+
+      const reopened = await openReady(h, '/repo/b.ts', 'A', 'e1');
+      expect(bufferHandle(reopened.entry).getText()).toBe('A edited');
+      expect(reopened.entry.dirty).toBe(true);
+      diff.release();
+    });
+
+    it('keeps the open file\'s own unsaved edits when it already has some', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const moved = await openReady(h, '/repo/a.ts', 'aaa');
+      const target = await openReady(h, '/repo/b.ts', 'bbb');
+      bufferHandle(target.entry).setText('bbb mine');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(target.entry.uri));
+      bufferHandle(moved.entry).setText('aaa edited');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+
+      expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
+      expect(h.backups.get(target.entry.uri)?.content).toBe('bbb mine');
+    });
   });
 
   describe('a late backup never replaces what the user did meanwhile', () => {
