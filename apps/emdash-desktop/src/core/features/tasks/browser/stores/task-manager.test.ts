@@ -223,7 +223,7 @@ describe('TaskManagerStore lifecycle', () => {
     hostState = { kind: 'ready', hostGeneration: 1 };
     wire = createTaskWire();
     mocks.deleteBySubject.mockResolvedValue(undefined);
-    mocks.deleteTasks.mockResolvedValue({ worktreeErrors: [] });
+    mocks.deleteTasks.mockResolvedValue({ worktreeErrors: [], removedWorktreeTaskIds: [] });
     mocks.getTasks.mockResolvedValue([]);
     mocks.getProjectManagerStore.mockReturnValue({ projects: new Map() });
   });
@@ -335,29 +335,23 @@ describe('TaskManagerStore lifecycle', () => {
   });
 
   it.each([
-    ['drops', false],
-    ['keeps', true],
+    ['drops', ['task-1']],
+    ['keeps', []],
   ])(
-    '%s unsaved buffers of a deleted task whose workspace is shared: %s',
-    async (_verb, shared) => {
+    '%s unsaved buffers of a deleted task by whether its worktree was removed: %j',
+    async (_verb, removedWorktreeTaskIds) => {
       const manager = makeTaskManager();
+      mocks.deleteTasks.mockResolvedValueOnce({ worktreeErrors: [], removedWorktreeTaskIds });
       const discardUnder = vi.spyOn(openFileStore, 'discardUnder').mockImplementation(() => {});
       const store = createUnprovisionedTask(makeTask());
       store.transitionToProvisioned(makeTask(), '/tmp/workspace-1', 'workspace-1');
-      const sibling = createUnprovisionedTask(makeTask({ id: 'task-2' }));
-      sibling.transitionToProvisioned(
-        makeTask({ id: 'task-2' }),
-        '/tmp/workspace-1',
-        'workspace-1'
-      );
       runInAction(() => {
         manager.tasks.set('task-1', store);
-        if (shared) manager.tasks.set('task-2', sibling);
       });
 
       await manager.deleteTasks(['task-1']);
 
-      if (shared) {
+      if (removedWorktreeTaskIds.length === 0) {
         expect(discardUnder).not.toHaveBeenCalled();
       } else {
         expect(discardUnder).toHaveBeenCalledOnce();
@@ -370,7 +364,10 @@ describe('TaskManagerStore lifecycle', () => {
 
   it('shows a worktree the host kept and does not restore the deleted task', async () => {
     const manager = makeTaskManager();
-    mocks.deleteTasks.mockResolvedValueOnce({ worktreeErrors: ['worktree stayed'] });
+    mocks.deleteTasks.mockResolvedValueOnce({
+      worktreeErrors: ['worktree stayed'],
+      removedWorktreeTaskIds: [],
+    });
     runInAction(() => {
       manager.tasks.set('task-1', createUnprovisionedTask(makeTask()));
     });

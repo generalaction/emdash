@@ -208,24 +208,35 @@ describe('deleteTask', () => {
   );
 
   it.each([
-    ['local', undefined, LOCAL_HOST_REF, true],
-    ['ssh', 'ssh-1', hostRef('remote', 'ssh-1'), true],
-    ['local, worktree kept', undefined, LOCAL_HOST_REF, false],
+    ['local', undefined, LOCAL_HOST_REF],
+    ['ssh', 'ssh-1', hostRef('remote', 'ssh-1')],
   ] as const)(
-    'forgets unsaved-editor backups under the deleted task workspace (%s)',
-    async (_label, sshConnectionId, expectedHost, deleteWorktree) => {
+    'forgets unsaved-editor backups of a worktree it removed (%s)',
+    async (_label, sshConnectionId, expectedHost) => {
       await seedTask({ sshConnectionId });
       const { runtimes } = makeRuntimes();
       const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
 
-      await deleteTask(dependencies, { taskId: 'task-1', deleteWorktree });
+      const result = await deleteTask(dependencies, { taskId: 'task-1' });
 
+      expect(result).toEqual({ success: true, data: { worktreeRemoved: true } });
       expect(forgetEditorBuffers).toHaveBeenCalledExactlyOnceWith(
         hostFileRefFromNativePath('/repo/.worktrees/example', sshConnectionId).path,
         expectedHost
       );
     }
   );
+
+  it('keeps unsaved-editor backups when the worktree stays on disk', async () => {
+    await seedTask();
+    const { runtimes } = makeRuntimes();
+    const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1', deleteWorktree: false });
+
+    expect(result).toEqual({ success: true, data: { worktreeRemoved: false } });
+    expect(forgetEditorBuffers).not.toHaveBeenCalled();
+  });
 
   it('passes deleteBranch through to the verb', async () => {
     await seedTask();
@@ -266,10 +277,11 @@ describe('deleteTask', () => {
       success: false,
       error: { type: 'remove-failed', message: 'Directory not empty' },
     } as never);
-    const { dependencies, telemetry } = makeDependencies(runtimes);
+    const { dependencies, telemetry, forgetEditorBuffers } = makeDependencies(runtimes);
 
     const result = await deleteTask(dependencies, { taskId: 'task-1', deleteBranch: true });
 
+    expect(forgetEditorBuffers).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.type).toBe(WORKTREE_NOT_REMOVED);

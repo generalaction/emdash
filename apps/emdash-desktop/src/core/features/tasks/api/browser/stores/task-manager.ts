@@ -858,7 +858,7 @@ export class TaskManagerStore {
     });
 
     try {
-      const { worktreeErrors } = await tasksClient.deleteTasks({
+      const { worktreeErrors, removedWorktreeTaskIds } = await tasksClient.deleteTasks({
         projectId: this.projectId,
         taskIds,
         options: opts,
@@ -866,16 +866,14 @@ export class TaskManagerStore {
       for (const description of worktreeErrors) {
         toast.error('Worktree not removed', { description });
       }
-      for (const task of removed.values()) {
-        // Unsaved edits in a deleted workspace can no longer be saved; drop them so quit
-        // stops asking about them. A workspace another task still uses keeps its edits.
-        const path = task.workspacePath;
-        const shared = [...this.tasks.values()].some((t) => t.workspaceId === task.workspaceId);
-        if (path && !shared) {
-          openFileStore.discardUnder(
-            hostFileRefFromNativePath(path, task.workspaceSshConnectionId)
-          );
-        }
+      // Unsaved edits can no longer be saved only where the worktree is gone from disk. The
+      // host removes a worktree only when no other task, archived ones included, uses it.
+      for (const id of removedWorktreeTaskIds) {
+        const task = removed.get(id);
+        if (!task?.workspacePath) continue;
+        openFileStore.discardUnder(
+          hostFileRefFromNativePath(task.workspacePath, task.workspaceSshConnectionId)
+        );
       }
       removed.forEach((task) => task.dispose());
       for (const id of removed.keys()) {
