@@ -180,6 +180,9 @@ export class WorkspaceRegistryRuntime {
   private muteScans: (id: string) => () => void = () => () => undefined;
   private readonly overlays = new Map<string, WorkspaceRuntimeOverlay>();
   private readonly recordsCell: Cell<WorkspaceRecords>;
+  private scanPublishBatchDepth = 0;
+  private readonly scanPendingIds = new Set<string>();
+  private readonly scanPendingProjectRoots = new Map<string, Set<string>>();
   private readonly projectConfigPokes = pokeChannel<{ workspaceIds?: readonly string[] }>(
     'workspace-registry:project-config'
   );
@@ -446,6 +449,7 @@ export class WorkspaceRegistryRuntime {
       refreshConfig: async (id, workspacePath) => {
         await this.refreshConfig(id, workspacePath);
       },
+      withPublishBatch: (run) => this.withScanPublishBatch(run),
     };
     const scannerDeps: RegistryScannerDeps = {
       git: this.gitContext,
@@ -1646,7 +1650,10 @@ export class WorkspaceRegistryRuntime {
     return ok(undefined);
   }
 
-  private deleteWorkspaceLocked(input: DeleteWorkspaceInput): void {
+  private deleteWorkspaceLocked(
+    input: DeleteWorkspaceInput,
+    options?: { deferPublish?: boolean }
+  ): void {
     const existing = this.store.get(input.workspaceId);
     const projectRoot = existing ? this.projectRootFor(existing) : null;
     const deleted = this.store.delete(input.workspaceId);
@@ -1654,15 +1661,23 @@ export class WorkspaceRegistryRuntime {
       this.overlays.delete(input.workspaceId);
       this.scanner.evict(input.workspaceId);
       this.configs.delete(input.workspaceId);
-      this.recordsCell.update((previous) => {
-        const next = { ...previous };
-        delete next[input.workspaceId];
-        return next;
-      });
-      this.syncScriptObservers();
-      this.onRecordsChanged?.();
-      if (projectRoot && existing) {
-        this.invalidateProjectConfigForMembershipChange(projectRoot.id, [existing.id]);
+      if (options?.deferPublish && this.scanPublishBatchDepth > 0) {
+        this.scanPendingIds.add(input.workspaceId);
+        if (projectRoot && existing) {
+          this.notePendingProjectRoot(projectRoot.id, existing.id);
+        }
+      } else {
+        this.scanPendingIds.delete(input.workspaceId);
+        this.recordsCell.update((previous) => {
+          const next = { ...previous };
+          delete next[input.workspaceId];
+          return next;
+        });
+        this.syncScriptObservers();
+        this.onRecordsChanged?.();
+        if (projectRoot && existing) {
+          this.invalidateProjectConfigForMembershipChange(projectRoot.id, [existing.id]);
+        }
       }
     } else {
       this.logger.debug?.(`delete of absent workspace '${input.workspaceId}' — idempotent no-op`);
@@ -1710,7 +1725,9 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(() => {
       const current = this.store.get(id);
       if (!current) return;
-      this.saveRecord({ ...current, ...patch } as DurableWorkspaceRecord, now);
+      this.saveRecord({ ...current, ...patch } as DurableWorkspaceRecord, now, {
+        deferPublish: true,
+      });
     });
   }
 
@@ -1733,7 +1750,7 @@ export class WorkspaceRegistryRuntime {
       if (this.store.get(adopted.id)) return false;
       if (this.store.getByPath(adopted.path)) return false;
       this.store.insert(adopted);
-      this.publish(adopted);
+      this.publish(adopted, { deferPublish: true });
       return true;
     });
     if (!accepted) this.configs.delete(adopted.id);
@@ -1745,10 +1762,12 @@ export class WorkspaceRegistryRuntime {
     this.scanner.evict(record.id);
     this.configs.delete(record.id);
     if (record.origin === 'adopted') {
-      this.deleteWorkspaceLocked({ workspaceId: record.id });
+      this.deleteWorkspaceLocked({ workspaceId: record.id }, { deferPublish: true });
       return true;
     }
-    this.saveRecord({ ...record, observedStatus: 'missing', git: null }, now);
+    this.saveRecord({ ...record, observedStatus: 'missing', git: null }, now, {
+      deferPublish: true,
+    });
     return false;
   }
 
@@ -1902,7 +1921,7 @@ export class WorkspaceRegistryRuntime {
         ],
       }));
     } else if (record) {
-      this.publish(record);
+      this.publish(record, { deferPublish: this.scanPublishBatchDepth > 0 });
     }
     const projectRoot = record ? this.projectRootFor(record) : null;
     if (projectRoot) this.invalidateProjectConfigForProjectRoot(projectRoot.id);
@@ -1934,7 +1953,11 @@ export class WorkspaceRegistryRuntime {
   }
 
   /** Persists a scan result, stamping observation time and bumping updatedAt on change. */
-  private saveRecord(next: DurableWorkspaceRecord, now: number): void {
+  private saveRecord(
+    next: DurableWorkspaceRecord,
+    now: number,
+    options?: { deferPublish?: boolean }
+  ): void {
     const previous = this.store.get(next.id);
     const changed = !previous || !sameRecordEssence(previous, next);
     const record: DurableWorkspaceRecord = {
@@ -1943,7 +1966,7 @@ export class WorkspaceRegistryRuntime {
       lastObservedAt: now,
     };
     this.store.update(record);
-    this.publish(record);
+    this.publish(record, options);
   }
 
   /**
@@ -1984,10 +2007,62 @@ export class WorkspaceRegistryRuntime {
     return next;
   }
 
-  private publish(record: DurableWorkspaceRecord): void {
+  private async withScanPublishBatch<T>(run: () => Promise<T>): Promise<T> {
+    this.scanPublishBatchDepth += 1;
+    try {
+      return await run();
+    } finally {
+      this.scanPublishBatchDepth -= 1;
+      if (this.scanPublishBatchDepth === 0) {
+        await this.enqueue(() => this.flushScanPublishBatch());
+      }
+    }
+  }
+
+  private notePendingProjectRoot(projectRootId: string, removedId?: string): void {
+    let removed = this.scanPendingProjectRoots.get(projectRootId);
+    if (!removed) {
+      removed = new Set();
+      this.scanPendingProjectRoots.set(projectRootId, removed);
+    }
+    if (removedId !== undefined) removed.add(removedId);
+  }
+
+  private flushScanPublishBatch(): void {
+    if (this.scanPendingIds.size === 0 && this.scanPendingProjectRoots.size === 0) return;
+    const ids = [...this.scanPendingIds];
+    this.scanPendingIds.clear();
+    const projectRoots = new Map(this.scanPendingProjectRoots);
+    this.scanPendingProjectRoots.clear();
+
+    if (ids.length > 0) {
+      this.recordsCell.update((previous) => {
+        const next = { ...previous };
+        for (const id of ids) {
+          const current = this.store.get(id);
+          if (current) next[id] = this.toWire(current);
+          else delete next[id];
+        }
+        return next;
+      });
+    }
+    for (const [projectRootId, removedIds] of projectRoots) {
+      this.invalidateProjectConfigForMembershipChange(projectRootId, [...removedIds]);
+    }
+    this.syncScriptObservers();
+    this.onRecordsChanged?.();
+  }
+
+  private publish(record: DurableWorkspaceRecord, options?: { deferPublish?: boolean }): void {
+    const projectRoot = this.projectRootFor(record);
+    if (options?.deferPublish && this.scanPublishBatchDepth > 0) {
+      this.scanPendingIds.add(record.id);
+      if (projectRoot) this.notePendingProjectRoot(projectRoot.id);
+      return;
+    }
+    this.scanPendingIds.delete(record.id);
     const wire = this.toWire(record);
     this.recordsCell.update((previous) => ({ ...previous, [record.id]: wire }));
-    const projectRoot = this.projectRootFor(record);
     if (projectRoot) this.invalidateProjectConfigForMembershipChange(projectRoot.id);
     this.syncScriptObservers();
     this.onRecordsChanged?.();

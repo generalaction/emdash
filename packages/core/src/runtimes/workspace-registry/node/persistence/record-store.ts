@@ -36,6 +36,9 @@ export type DurableWorkspaceRecord = Omit<WorkspaceRecord, 'runtime' | 'config'>
 
 export class WorkspaceRecordStore {
   private readonly profile: PathProfile;
+  /** Lazily built pathKey -> record ids index so getByPath/recordsAtPath avoid full table scans. */
+  private pathIndex: Map<string, Set<string>> | null = null;
+  private idToPathKey: Map<string, string> | null = null;
 
   constructor(
     private readonly handle: StoreHandle<WorkspaceRegistryDb>,
@@ -63,10 +66,14 @@ export class WorkspaceRecordStore {
   }
 
   recordsAtPath(path: string): DurableWorkspaceRecord[] {
-    const key = this.pathKey(path);
-    return this.list()
-      .filter((record) => this.pathKey(record.path) === key)
-      .sort(compareRecords);
+    const ids = this.ensurePathIndex().get(this.pathKey(path));
+    if (!ids || ids.size === 0) return [];
+    const matches: DurableWorkspaceRecord[] = [];
+    for (const id of ids) {
+      const record = this.get(id);
+      if (record) matches.push(record);
+    }
+    return matches.sort(compareRecords);
   }
 
   pathsEqual(left: string, right: string): boolean {
@@ -103,6 +110,7 @@ export class WorkspaceRecordStore {
         legacyDesktopSettingsMigrated: false,
       })
       .run();
+    this.indexRecord(record.id, record.path);
   }
 
   update(record: DurableWorkspaceRecord): void {
@@ -120,11 +128,65 @@ export class WorkspaceRecordStore {
       : record;
     const { id, ...columns } = recordToRow(persisted);
     this.handle.db.update(workspaceRecords).set(columns).where(eq(workspaceRecords.id, id)).run();
+    this.indexRecord(persisted.id, persisted.path);
   }
 
   delete(id: string): boolean {
     const result = this.handle.db.delete(workspaceRecords).where(eq(workspaceRecords.id, id)).run();
+    if (result.changes > 0) this.unindexRecord(id);
     return result.changes > 0;
+  }
+
+  private ensurePathIndex(): Map<string, Set<string>> {
+    if (this.pathIndex !== null) return this.pathIndex;
+    const pathIndex = new Map<string, Set<string>>();
+    const idToPathKey = new Map<string, string>();
+    const rows = this.handle.db
+      .select({ id: workspaceRecords.id, path: workspaceRecords.path })
+      .from(workspaceRecords)
+      .all();
+    for (const row of rows) {
+      const key = this.pathKey(row.path);
+      idToPathKey.set(row.id, key);
+      let bucket = pathIndex.get(key);
+      if (!bucket) {
+        bucket = new Set();
+        pathIndex.set(key, bucket);
+      }
+      bucket.add(row.id);
+    }
+    this.pathIndex = pathIndex;
+    this.idToPathKey = idToPathKey;
+    return pathIndex;
+  }
+
+  private indexRecord(id: string, path: string): void {
+    if (this.pathIndex === null || this.idToPathKey === null) return;
+    const key = this.pathKey(path);
+    const previousKey = this.idToPathKey.get(id);
+    if (previousKey === key) return;
+    if (previousKey !== undefined) {
+      const prevBucket = this.pathIndex.get(previousKey);
+      prevBucket?.delete(id);
+      if (prevBucket && prevBucket.size === 0) this.pathIndex.delete(previousKey);
+    }
+    this.idToPathKey.set(id, key);
+    let bucket = this.pathIndex.get(key);
+    if (!bucket) {
+      bucket = new Set();
+      this.pathIndex.set(key, bucket);
+    }
+    bucket.add(id);
+  }
+
+  private unindexRecord(id: string): void {
+    if (this.pathIndex === null || this.idToPathKey === null) return;
+    const previousKey = this.idToPathKey.get(id);
+    if (previousKey === undefined) return;
+    this.idToPathKey.delete(id);
+    const prevBucket = this.pathIndex.get(previousKey);
+    prevBucket?.delete(id);
+    if (prevBucket && prevBucket.size === 0) this.pathIndex.delete(previousKey);
   }
 
   getPersonalConfig(repositoryId: string): PersonalProjectConfig {
