@@ -152,6 +152,10 @@ class OpenFileEntryImpl implements OpenFileEntry {
   everReady = false;
   /** Buffer text carried across a re-key, applied once the new handle exists. */
   pendingBufferSeed: string | undefined;
+  /** The disk version that carried text started from, so a changed file still conflicts. */
+  pendingBufferBaseEtag: string | undefined;
+  /** Bumped on every user edit, save and discard; a late backup lookup checks it. */
+  changeSeq = 0;
   /** Suppresses buffer change handling while the store itself writes text. */
   applyingStoreEdit = false;
   autosaveTimer: TimerHandle | null = null;
@@ -345,6 +349,7 @@ export class OpenFileStore {
         : null;
     if (!precondition) return err({ type: 'no-etag' as const });
 
+    impl.changeSeq += 1;
     runInAction(() => {
       impl.saving = true;
     });
@@ -413,6 +418,7 @@ export class OpenFileStore {
     if (!impl || impl !== entry) return;
     const handle = impl.slots.get(BUFFER_SLOT)?.handle;
     if (!handle || impl.lastDiskText === undefined) return;
+    impl.changeSeq += 1;
     this.silentSet(impl, handle, impl.lastDiskText);
     impl.baseEtag = impl.lastDiskEtag;
     runInAction(() => {
@@ -464,6 +470,7 @@ export class OpenFileStore {
     });
 
     entry.pendingBufferSeed = dirtyText;
+    entry.pendingBufferBaseEtag = dirtyText === undefined ? undefined : entry.baseEtag;
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = null;
     entry.lastDiskText = undefined;
@@ -861,6 +868,8 @@ export class OpenFileStore {
           const seed = entry.pendingBufferSeed;
           if (seed !== undefined) {
             entry.pendingBufferSeed = undefined;
+            entry.baseEtag = entry.pendingBufferBaseEtag ?? entry.lastDiskEtag;
+            entry.pendingBufferBaseEtag = undefined;
             this.silentSet(entry, handle, seed);
             this.reconcileDirty(entry);
           }
@@ -896,6 +905,7 @@ export class OpenFileStore {
 
   private onBufferChanged(entry: OpenFileEntryImpl): void {
     if (entry.applyingStoreEdit) return;
+    entry.changeSeq += 1;
     this.reconcileDirty(entry);
 
     entry.autosaveTimer?.dispose();
@@ -959,10 +969,13 @@ export class OpenFileStore {
    */
   private async restoreBackup(entry: OpenFileEntryImpl, handle: FacetHandle): Promise<void> {
     const uri = entry.uri;
+    const changeSeq = entry.changeSeq;
     try {
       const client = await getEditorClient();
       const backup = await client.getBuffer({ uri });
       if (!backup || entry.uri !== uri || entry.slots.get(BUFFER_SLOT)?.handle !== handle) return;
+      // Anything the user did meanwhile (edit, undo, save, discard) wins over the backup.
+      if (entry.changeSeq !== changeSeq) return;
       if (entry.dirty || entry.lastDiskText === undefined) return;
       if (backup.content === entry.lastDiskText) {
         await client.clearBuffer({ uri });
