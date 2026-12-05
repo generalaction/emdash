@@ -95,6 +95,8 @@ type Harness = {
   clock: ManualClock;
   publish(key: FilesContentKey, value: FileContentModel): void;
   saveBufferCalls: Array<{ uri: string; content: string }>;
+  /** The editor domain's backup rows, keyed by ResourceUri. */
+  backups: Map<string, string>;
   diskKey: FilesContentKey;
   gitKey: FilesContentKey;
 };
@@ -125,11 +127,15 @@ function setup(): Harness {
   wireClient.current = wire.client;
 
   const saveBufferCalls: Array<{ uri: string; content: string }> = [];
+  const backups = new Map<string, string>();
   editorClient.current = {
     saveBuffer: async (input: { uri: string; content: string }) => {
       saveBufferCalls.push(input);
+      backups.set(input.uri, input.content);
     },
-    clearBuffer: async () => {},
+    clearBuffer: async (input: { uri: string }) => {
+      backups.delete(input.uri);
+    },
     getBuffer: async () => null,
   };
 
@@ -144,6 +150,7 @@ function setup(): Harness {
     clock,
     publish: (key, value) => cellFor(key).set(value),
     saveBufferCalls,
+    backups,
     diskKey: { uri, source: 'disk' },
     gitKey: { uri, source: { ref: HEAD_REF } },
   };
@@ -210,6 +217,15 @@ class Advance implements fc.AsyncCommand<BufferModel, BufferReal> {
   toString = () => `Advance(${this.ms})`;
 }
 
+/** A backup exists only while its buffer differs from the file on disk. */
+function checkBackupLaw(model: Readonly<BufferModel>, real: BufferReal): void {
+  if (model.held === 0) return;
+  const entry = real.leases[real.leases.length - 1]![0].entry;
+  if (real.h.backups.has(entry.uri)) {
+    expect(entry.dirty, 'a backup row outlived its unsaved changes').toBe(true);
+  }
+}
+
 class DiskChange implements fc.AsyncCommand<BufferModel, BufferReal> {
   constructor(readonly text: string) {}
   check = () => true;
@@ -218,6 +234,7 @@ class DiskChange implements fc.AsyncCommand<BufferModel, BufferReal> {
     model.disk = this.text;
     real.h.publish(real.h.diskKey, textContent(this.text, `e${model.etag}`));
     await settle();
+    checkBackupLaw(model, real);
   }
   toString = () => `DiskChange(${JSON.stringify(this.text)})`;
 }
@@ -238,6 +255,7 @@ class Edit implements fc.AsyncCommand<BufferModel, BufferReal> {
     if (dirty) {
       expect(real.h.saveBufferCalls.at(-1)).toMatchObject({ uri: entry.uri, content: this.text });
     }
+    checkBackupLaw(model, real);
   }
   toString = () => `Edit(${JSON.stringify(this.text)})`;
 }
