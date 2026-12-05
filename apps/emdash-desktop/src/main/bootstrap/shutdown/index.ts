@@ -57,6 +57,10 @@ export function markShutdownReady(): void {
   shutdownCoordinator.markShutdownReady();
 }
 
+export function setHasUnsavedChanges(hasUnsavedChanges: boolean): void {
+  shutdownCoordinator.setHasUnsavedChanges(hasUnsavedChanges);
+}
+
 export function watchWindow(window: BrowserWindow): void {
   shutdownCoordinator.watchWindow(window);
 }

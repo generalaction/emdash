@@ -7,6 +7,7 @@ import {
   ackShutdownFlush,
   markShutdownReady,
   resolveQuitConfirmation,
+  setHasUnsavedChanges,
 } from '@main/bootstrap/shutdown';
 import {
   cleanupExpiredDroppedBlobs,
@@ -141,6 +142,9 @@ export const appOperations = {
   },
   ackShutdownFlush,
   shutdownReady: markShutdownReady,
+  setHasUnsavedChanges: (args: { hasUnsavedChanges: boolean }) => {
+    setHasUnsavedChanges(args.hasUnsavedChanges);
+  },
   openIn: async (args: {
     app: OpenInAppId;
     path: string;

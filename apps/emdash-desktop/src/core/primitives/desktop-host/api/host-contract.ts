@@ -130,6 +130,10 @@ export const desktopHostContract = defineContract({
   }),
   ackShutdownFlush: procedure({ input: z.void(), output: z.void() }),
   shutdownReady: procedure({ input: z.void(), output: z.void() }),
+  setHasUnsavedChanges: procedure({
+    input: z.object({ hasUnsavedChanges: z.boolean() }),
+    output: z.void(),
+  }),
   openIn: procedure({
     input: z.object({
       app: z.custom<OpenInAppId>(),

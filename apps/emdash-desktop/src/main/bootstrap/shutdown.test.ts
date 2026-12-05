@@ -354,6 +354,88 @@ describe('shutdown coordinator', () => {
     expect(harness.exit).toHaveBeenCalledOnce();
   });
 
+  describe('Windows session end', () => {
+    it('does not hold the session end without unsaved changes', () => {
+      const harness = createHarness();
+
+      expect(harness.window.querySessionEnd()).toBe(false);
+      expect(harness.events).toEqual([]);
+      expect(harness.coordinator.state).toBe('idle');
+    });
+
+    it('holds the session end and keeps the app open when the prompt is cancelled', async () => {
+      const harness = createHarness();
+      harness.coordinator.setHasUnsavedChanges(true);
+
+      expect(harness.window.querySessionEnd(['logoff'])).toBe(true);
+      const confirmation = await harness.nextEvent('quit-confirmation-requested');
+      expect(harness.window.show).toHaveBeenCalledOnce();
+      harness.coordinator.resolveQuitConfirmation(confirmation.requestId, false);
+
+      await vi.waitFor(() => expect(harness.coordinator.state).toBe('idle'));
+      expect(harness.runCleanup).not.toHaveBeenCalled();
+    });
+
+    it('quits once the held prompt is confirmed', async () => {
+      const harness = createHarness();
+      harness.coordinator.setHasUnsavedChanges(true);
+
+      expect(harness.window.querySessionEnd()).toBe(true);
+      const confirmation = await harness.nextEvent('quit-confirmation-requested');
+      harness.coordinator.resolveQuitConfirmation(confirmation.requestId, true);
+      await harness.nextEvent('shutdown-started');
+      harness.coordinator.ackShutdownFlush();
+      await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(0));
+      expect(harness.runCleanup).toHaveBeenCalledOnce();
+    });
+
+    it('keeps holding a repeated query without a second prompt', async () => {
+      const harness = createHarness();
+      harness.coordinator.setHasUnsavedChanges(true);
+
+      harness.window.querySessionEnd();
+      await harness.nextEvent('quit-confirmation-requested');
+
+      expect(harness.window.querySessionEnd()).toBe(true);
+      expect(
+        harness.events.filter((event) => event.type === 'quit-confirmation-requested')
+      ).toHaveLength(1);
+    });
+
+    it('does not hold the session end once unsaved changes are resolved', () => {
+      const harness = createHarness();
+      harness.coordinator.setHasUnsavedChanges(true);
+      harness.coordinator.setHasUnsavedChanges(false);
+
+      expect(harness.window.querySessionEnd()).toBe(false);
+      expect(harness.events).toEqual([]);
+    });
+
+    it.each([
+      ['a critical session end', (h: Harness) => h.window.querySessionEnd(['critical'])],
+      [
+        'a renderer that navigated away',
+        (h: Harness) => {
+          h.window.emitWebContents('did-navigate', {}, 'app://emdash/index.html', 200, 'OK');
+          return h.window.querySessionEnd();
+        },
+      ],
+      [
+        'a pending updater install',
+        (h: Harness) => {
+          h.setInstallRequested(true);
+          return h.window.querySessionEnd();
+        },
+      ],
+    ])('does not hold %s', (_name, query) => {
+      const harness = createHarness();
+      harness.coordinator.setHasUnsavedChanges(true);
+
+      expect(query(harness)).toBe(false);
+      expect(harness.events).toEqual([]);
+    });
+  });
+
   it('allows a window to close when an updater install is pending', () => {
     expect(shouldAllowWindowClose()).toBe(false);
 
@@ -368,11 +450,13 @@ interface FakeWindow {
   readonly show: ReturnType<typeof vi.fn>;
   readonly focus: ReturnType<typeof vi.fn>;
   emitWebContents(event: string, ...args: unknown[]): void;
+  /** Emits Windows `query-session-end`; returns whether the listener called preventDefault. */
+  querySessionEnd(reasons?: string[]): boolean;
 }
 
 function createFakeWindow(id: number): FakeWindow {
   const webContentsListeners = new Map<string, (...args: unknown[]) => void>();
-  const windowListeners = new Map<string, () => void>();
+  const windowListeners = new Map<string, (...args: unknown[]) => void>();
   const show = vi.fn();
   const focus = vi.fn();
   const window = {
@@ -388,7 +472,7 @@ function createFakeWindow(id: number): FakeWindow {
         webContentsListeners.set(event, listener);
       },
     },
-    on: (event: string, listener: () => void) => {
+    on: (event: string, listener: (...args: unknown[]) => void) => {
       windowListeners.set(event, listener);
     },
   } as unknown as BrowserWindow;
@@ -397,8 +481,16 @@ function createFakeWindow(id: number): FakeWindow {
     show,
     focus,
     emitWebContents: (event, ...args) => webContentsListeners.get(event)?.(...args),
+    querySessionEnd: (reasons = ['shutdown']) => {
+      let prevented = false;
+      const event = { reasons, preventDefault: () => (prevented = true) };
+      windowListeners.get('query-session-end')?.(event);
+      return prevented;
+    },
   };
 }
+
+type Harness = ReturnType<typeof createHarness>;
 
 function createHarness(
   options: {

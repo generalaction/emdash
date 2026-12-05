@@ -81,6 +81,7 @@ export function createDesktopWireOptions(
       resolveQuitConfirmation: (input) => appOperations.resolveQuitConfirmation(input),
       ackShutdownFlush: () => appOperations.ackShutdownFlush(),
       shutdownReady: () => appOperations.shutdownReady(),
+      setHasUnsavedChanges: (input) => appOperations.setHasUnsavedChanges(input),
       openIn: (input) => appOperations.openIn(input),
       checkInstalledApps: () => appOperations.checkInstalledApps(),
       listInstalledFonts: (input) => appOperations.listInstalledFonts(input),

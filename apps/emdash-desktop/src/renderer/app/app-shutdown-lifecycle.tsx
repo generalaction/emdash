@@ -1,4 +1,5 @@
 import { Spinner, toast } from '@emdash/ui/react/primitives';
+import { reaction } from 'mobx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { openFileStore } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
@@ -86,6 +87,7 @@ export function AppShutdownLifecycle() {
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
+    let stopReportingUnsaved: (() => void) | undefined;
     void getDesktopWireClient().then(async (client) => {
       const nextUnsubscribe = await client.host.events.subscribe(undefined, {
         onEvent: (event) => {
@@ -109,10 +111,18 @@ export function AppShutdownLifecycle() {
       }
       unsubscribe = nextUnsubscribe;
       await client.host.shutdownReady();
+      if (disposed) return;
+      // Windows asks synchronously at restart/sign-out, so main keeps a copy of this flag.
+      stopReportingUnsaved = reaction(
+        () => openFileStore.dirtyEntries().length > 0,
+        (hasUnsavedChanges) => void client.host.setHasUnsavedChanges({ hasUnsavedChanges }),
+        { fireImmediately: true }
+      );
     });
     return () => {
       disposed = true;
       unsubscribe?.();
+      stopReportingUnsaved?.();
     };
   }, [handleConfirmationRequest, handleShutdownStarted]);
 

@@ -30,6 +30,9 @@ export interface ShutdownCoordinator {
   resolveQuitConfirmation(requestId: string, confirmed: boolean): void;
   ackShutdownFlush(): void;
   markShutdownReady(): void;
+  setHasUnsavedChanges(hasUnsavedChanges: boolean): void;
+  /** Windows `query-session-end`: true when the session end is held for the quit prompt. */
+  handleSessionEndQuery(reasons: readonly string[]): boolean;
   watchWindow(window: BrowserWindow): void;
   isShutdownInProgress(): boolean;
 }
@@ -40,6 +43,7 @@ export function createShutdownCoordinator(
   let state: QuitState = 'idle';
   let activeWindow: BrowserWindow | null = null;
   let capableWebContentsId: number | null = null;
+  let hasUnsavedChanges = false;
   let pendingConfirmation:
     | {
         requestId: string;
@@ -83,6 +87,7 @@ export function createShutdownCoordinator(
   const invalidateRenderer = (webContentsId: number): void => {
     if (capableWebContentsId !== webContentsId) return;
     capableWebContentsId = null;
+    hasUnsavedChanges = false;
     settleConfirmation(false, 'renderer-invalidated');
     settleFlush();
   };
@@ -153,7 +158,7 @@ export function createShutdownCoordinator(
     }
   };
 
-  return {
+  const coordinator: ShutdownCoordinator = {
     get state() {
       return state;
     },
@@ -189,6 +194,20 @@ export function createShutdownCoordinator(
     ackShutdownFlush() {
       settleFlush();
     },
+    setHasUnsavedChanges(value) {
+      hasUnsavedChanges = value;
+    },
+    handleSessionEndQuery(reasons) {
+      // Windows asks synchronously and shows its own "app is preventing shutdown" screen while
+      // the answer is no, so hold only for unsaved edits the prompt can resolve. A critical
+      // session end cannot be held.
+      if (state === 'confirming') return true;
+      if (state !== 'idle' || reasons.includes('critical')) return false;
+      if (!hasUnsavedChanges || dependencies.isInstallRequested()) return false;
+      if (!isRendererShutdownCapable()) return false;
+      void coordinator.handleQuitRequested();
+      return true;
+    },
     markShutdownReady() {
       const window = activeWindow;
       if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
@@ -205,6 +224,9 @@ export function createShutdownCoordinator(
         if (isMainFrame) invalidateRenderer(webContentsId);
       });
       window.webContents.on('render-process-gone', () => invalidateRenderer(webContentsId));
+      window.on('query-session-end', (event) => {
+        if (coordinator.handleSessionEndQuery(event.reasons)) event.preventDefault();
+      });
       window.on('closed', () => {
         invalidateRenderer(webContentsId);
         if (activeWindow === window) activeWindow = null;
@@ -214,4 +236,5 @@ export function createShutdownCoordinator(
       return state !== 'idle';
     },
   };
+  return coordinator;
 }

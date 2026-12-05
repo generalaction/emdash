@@ -201,7 +201,8 @@ export class OpenFileStore {
     };
   }
 
-  private readonly entries = new Map<ResourceKey, OpenFileEntryImpl>();
+  /** Observable so `dirtyEntries()` reacts to entries opening and closing. */
+  private readonly entries = observable.map<ResourceKey, OpenFileEntryImpl>([], { deep: false });
   private readonly scope = createScope({ label: 'open-file-store' });
   private readonly clock: Clock;
   private binder: FacetHandleBinder | null = null;
@@ -234,8 +235,9 @@ export class OpenFileStore {
     const key = resourceKeyFromFileRef(ref);
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = new OpenFileEntryImpl(key, encodeResourceUri(ref));
-      this.entries.set(key, entry);
+      const created = new OpenFileEntryImpl(key, encodeResourceUri(ref));
+      runInAction(() => this.entries.set(key, created));
+      entry = created;
     }
 
     const slotKey = facetSlotKey(facet);
@@ -469,15 +471,15 @@ export class OpenFileStore {
     }
     if (this.entries.get(oldKey) !== entry) return;
 
-    this.entries.delete(oldKey);
+    runInAction(() => this.entries.delete(oldKey));
     if (newKey !== oldKey && this.entries.has(newKey)) {
       // The target identity is already open; the moved entry cannot merge into
       // it, so its facets tear down and holders re-acquire under the new key.
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
       return;
     }
-    this.entries.set(newKey, entry);
     runInAction(() => {
+      this.entries.set(newKey, entry);
       entry.key = newKey;
       entry.uri = newUri;
       entry.dirty = dirtyText !== undefined;
@@ -525,7 +527,7 @@ export class OpenFileStore {
     for (const entry of [...this.entries.values()]) {
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
     }
-    this.entries.clear();
+    runInAction(() => this.entries.clear());
     this.contentRemotePromise = null;
     await this.scope.dispose();
   }
@@ -1031,7 +1033,7 @@ export class OpenFileStore {
       }
     }
 
-    if (entry.slots.size === 0) this.entries.delete(entry.key);
+    if (entry.slots.size === 0) runInAction(() => this.entries.delete(entry.key));
   }
 
   /** Disposes a slot's handle and stales any in-flight handle creation. */

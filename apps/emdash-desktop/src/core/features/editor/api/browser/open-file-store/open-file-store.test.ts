@@ -7,6 +7,7 @@ import { stableStringify } from '@emdash/shared/util';
 import { defineContract, WireError } from '@emdash/wire/rpc';
 import { cell, expose, snapshot, type Cell } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
+import { reaction } from 'mobx';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filesWireContract, type FilesContentKey } from '@core/features/files/api';
 import { hostFileRefFromNativePath, portablePath } from '@core/primitives/desktop-runtime/api';
@@ -971,6 +972,24 @@ describe('OpenFileStore', () => {
       h.store.discardAllDirty();
       expect(bufferHandle(a.entry).getText()).toBe('aaa edited');
       expect(h.store.dirtyEntries()).toHaveLength(0);
+    });
+
+    it('lets a reaction observe edits in files opened after it started', async () => {
+      const h = start();
+      const seen: boolean[] = [];
+      const stop = reaction(
+        () => h.store.dirtyEntries().length > 0,
+        (hasUnsaved) => seen.push(hasUnsaved),
+        { fireImmediately: true }
+      );
+      const a = await openReady(h, '/repo/a.ts', 'aaa');
+
+      bufferHandle(a.entry).setText('aaa edited');
+      await waitFor(() => a.entry.dirty);
+      h.store.discardAllDirty();
+      stop();
+
+      expect(seen).toEqual([false, true, false]);
     });
   });
 });
