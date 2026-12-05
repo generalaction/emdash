@@ -142,6 +142,7 @@ describe('deleteTask', () => {
     };
     const telemetry = { capture: vi.fn() };
     const evictFileSearchRoot = vi.fn();
+    const forgetEditorBuffers = vi.fn();
     const dependencies: TaskDeletionDependencies = {
       db: fixture.db,
       runtimes,
@@ -149,8 +150,16 @@ describe('deleteTask', () => {
       getMementosRuntimeClient: async () => mementos as unknown as MementosRuntimeClient,
       telemetry,
       evictFileSearchRoot,
+      forgetEditorBuffers,
     };
-    return { dependencies, sessionCleanup, mementos, telemetry, evictFileSearchRoot };
+    return {
+      dependencies,
+      sessionCleanup,
+      mementos,
+      telemetry,
+      evictFileSearchRoot,
+      forgetEditorBuffers,
+    };
   }
 
   it('deletes desktop rows immediately and removes the worktree through the verb when reachable', async () => {
@@ -192,6 +201,26 @@ describe('deleteTask', () => {
       expect(result.success).toBe(true);
       expect(evictFileSearchRoot).toHaveBeenCalledTimes(1);
       expect(evictFileSearchRoot).toHaveBeenCalledWith(
+        hostFileRefFromNativePath('/repo/.worktrees/example', sshConnectionId).path,
+        expectedHost
+      );
+    }
+  );
+
+  it.each([
+    ['local', undefined, LOCAL_HOST_REF, true],
+    ['ssh', 'ssh-1', hostRef('remote', 'ssh-1'), true],
+    ['local, worktree kept', undefined, LOCAL_HOST_REF, false],
+  ] as const)(
+    'forgets unsaved-editor backups under the deleted task workspace (%s)',
+    async (_label, sshConnectionId, expectedHost, deleteWorktree) => {
+      await seedTask({ sshConnectionId });
+      const { runtimes } = makeRuntimes();
+      const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
+
+      await deleteTask(dependencies, { taskId: 'task-1', deleteWorktree });
+
+      expect(forgetEditorBuffers).toHaveBeenCalledExactlyOnceWith(
         hostFileRefFromNativePath('/repo/.worktrees/example', sshConnectionId).path,
         expectedHost
       );
@@ -292,13 +321,15 @@ describe('deleteTask', () => {
       workspaceId: 'workspace-1',
     });
     const { registry, runtimes } = makeRuntimes();
-    const { dependencies } = makeDependencies(runtimes);
+    const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
 
     const result = await deleteTask(dependencies, { taskId: 'task-1' });
 
     expect(result.success).toBe(true);
     expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
     expect(registry.deleteWorktree).not.toHaveBeenCalled();
+    // The sibling task still uses these files, so their backups stay.
+    expect(forgetEditorBuffers).not.toHaveBeenCalled();
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
   });
 

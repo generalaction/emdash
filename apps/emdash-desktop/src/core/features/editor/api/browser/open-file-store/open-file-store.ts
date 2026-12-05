@@ -10,6 +10,7 @@ import type { ContentSeamErrorCode, FileContentModel } from '@emdash/core/runtim
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
+import { toast } from '@emdash/ui/react/primitives';
 import { observe, remote, snapshot, type RemoteModel, type Snapshot } from '@emdash/wire/state';
 import { makeObservable, observable, runInAction } from 'mobx';
 import { getEditorClient } from '@core/features/editor/api/browser/client';
@@ -44,7 +45,10 @@ export const OPEN_FILE_LINGER_MS = 15_000;
  * Debounce for crash-recovery autosave of dirty buffer text (spec §7),
  * harvested from the Monaco model registry's buffer debounce.
  */
-export const BUFFER_AUTOSAVE_DEBOUNCE_MS = 2_000;
+export const BUFFER_AUTOSAVE_DEBOUNCE_MS = 1_000;
+
+/** Larger unsaved buffers get no crash-recovery copy (about 2 MB as UTF-16). */
+export const MAX_BUFFER_BACKUP_CHARS = 1_000_000;
 
 /** The closed seam-error enum rendered by retryable placeholders (spec §4). */
 export type SeamErrorCode = ContentSeamErrorCode;
@@ -307,28 +311,6 @@ export class OpenFileStore {
   }
 
   /**
-   * Applies a crash-recovery buffer row to an already-open entry (the
-   * workspace-open restore flow). User edits made since the entry was opened
-   * win over the persisted row; a still-loading buffer takes the row as its
-   * seed, applied once the handle exists. Entries that are not open are left
-   * alone — their rows apply when a tab opens them.
-   */
-  hydrateBuffer(ref: HostFileRef, content: string): void {
-    const entry = this.entries.get(resourceKeyFromFileRef(ref));
-    if (!entry || entry.dirty) return;
-    const slot = entry.slots.get(BUFFER_SLOT);
-    if (!slot) return;
-    const handle = slot.handle;
-    if (!handle) {
-      entry.pendingBufferSeed = content;
-      return;
-    }
-    if (handle.getText() === content) return;
-    this.silentSet(entry, handle, content);
-    this.reconcileDirty(entry);
-  }
-
-  /**
    * Writes the buffer through the content model's etag-preconditioned write
    * mutation. A stale etag classifies as a conflict: the entry flags
    * `conflicted` and the caller resolves via `{ overwrite: true }` or
@@ -395,7 +377,13 @@ export class OpenFileStore {
         impl.autosaveTimer?.dispose();
         impl.autosaveTimer = null;
         await client.clearBuffer({ uri: impl.uri });
-        if (impl.dirty) await client.saveBuffer({ uri: impl.uri, content: handle.getText() });
+        if (impl.dirty) {
+          await client.saveBuffer({
+            uri: impl.uri,
+            content: handle.getText(),
+            baseEtag: impl.baseEtag,
+          });
+        }
       }
       this.maybeScheduleBufferEviction(impl);
       const decoded = decodeResourceUri(impl.uri);
@@ -887,6 +875,7 @@ export class OpenFileStore {
             this.reconcileDirty(entry);
           }
           this.applyDiskText(entry);
+          void this.restoreBackup(entry, handle);
         } else if (slot.facet.kind === 'disk') {
           const text = entry.lastDiskText;
           if (text !== undefined && handle.getText() !== text) handle.setText(text);
@@ -922,15 +911,55 @@ export class OpenFileStore {
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = this.clock.schedule(BUFFER_AUTOSAVE_DEBOUNCE_MS, () => {
       entry.autosaveTimer = null;
-      if (!entry.dirty) return;
       const handle = entry.slots.get(BUFFER_SLOT)?.handle;
       if (!handle) return;
       const uri = entry.uri;
       const content = handle.getText();
+      // Typing back to the saved text, or past the size cap, leaves no copy behind.
+      const keep = entry.dirty && content.length <= MAX_BUFFER_BACKUP_CHARS;
+      const baseEtag = entry.baseEtag;
       void getEditorClient()
-        .then((client) => client.saveBuffer({ uri, content }))
+        .then((client) =>
+          keep ? client.saveBuffer({ uri, content, baseEtag }) : client.clearBuffer({ uri })
+        )
         .catch(() => undefined);
     });
+  }
+
+  /**
+   * Re-applies the crash-recovery copy of a buffer that opens without edits of its own: the
+   * previous run ended before the change was saved or discarded. The disk version the edit
+   * started from comes back with it, so a file changed since then is marked conflicted and
+   * saving it asks which version to keep.
+   */
+  private async restoreBackup(entry: OpenFileEntryImpl, handle: FacetHandle): Promise<void> {
+    const uri = entry.uri;
+    try {
+      const client = await getEditorClient();
+      const backup = await client.getBuffer({ uri });
+      if (!backup || entry.uri !== uri || entry.slots.get(BUFFER_SLOT)?.handle !== handle) return;
+      if (entry.dirty || entry.lastDiskText === undefined) return;
+      if (backup.content === entry.lastDiskText) {
+        await client.clearBuffer({ uri });
+        return;
+      }
+      this.silentSet(entry, handle, backup.content);
+      this.reconcileDirty(entry);
+      entry.baseEtag = backup.baseEtag ?? entry.lastDiskEtag;
+      const diskChanged = entry.baseEtag !== entry.lastDiskEtag;
+      runInAction(() => {
+        entry.conflicted = diskChanged;
+      });
+      const decoded = decodeResourceUri(uri);
+      const name = decoded.success ? (decoded.data.path.segments.at(-1) ?? 'a file') : 'a file';
+      toast.info(`Unsaved changes to ${name} were restored`, {
+        description: diskChanged
+          ? 'The file on disk has changed since then. Saving will ask which version to keep.'
+          : 'They were not saved before Emdash last closed.',
+      });
+    } catch (error) {
+      log.warn('Failed to restore unsaved buffer', error);
+    }
   }
 
   private reconcileDirty(entry: OpenFileEntryImpl): void {

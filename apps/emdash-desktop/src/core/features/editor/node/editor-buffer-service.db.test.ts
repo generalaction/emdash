@@ -63,6 +63,34 @@ describe('EditorBufferService', () => {
     await expect(service.listBuffers()).resolves.toEqual([]);
   });
 
+  it('returns one buffer with the disk version its edit started from', async () => {
+    const uri = uriFor('/repo/src/index.ts');
+    await expect(service.getBuffer(uri)).resolves.toBeNull();
+
+    await service.saveBuffer(uri, 'edited', 'sha256:abc');
+    await expect(service.getBuffer(uri)).resolves.toEqual({
+      content: 'edited',
+      baseEtag: 'sha256:abc',
+    });
+
+    await service.saveBuffer(uri, 'edited again');
+    await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'edited again' });
+  });
+
+  it('clears buffers under a root only, on that root host', async () => {
+    const inside = uriFor('/repo/src/index.ts');
+    const sibling = uriFor('/repo-other/src/index.ts');
+    const remote = uriFor('/repo/src/index.ts', REMOTE_HOST);
+    await service.saveBuffer(inside, 'a');
+    await service.saveBuffer(sibling, 'b');
+    await service.saveBuffer(remote, 'c');
+
+    await service.clearBuffersUnder(uriFor('/repo'));
+
+    const left = await service.listBuffers();
+    expect(left.map((buffer) => buffer.uri).sort()).toEqual([sibling, remote].sort());
+  });
+
   it('lists buffers under a root ResourceUri prefix only', async () => {
     const inside = uriFor('/repo/src/index.ts');
     const nested = uriFor('/repo/docs/notes/readme.md');

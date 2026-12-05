@@ -68,6 +68,8 @@ export type TaskDeletionDependencies = {
   getMementosRuntimeClient(): Promise<MementosRuntimeClient>;
   telemetry: Pick<TelemetryService, 'capture'>;
   evictFileSearchRoot(path: HostAbsolutePath, host: HostRef): Promise<void> | void;
+  /** Drops unsaved-editor backups for files under the task's workspace. */
+  forgetEditorBuffers(path: HostAbsolutePath, host: HostRef): Promise<void> | void;
 };
 
 export async function deleteTask(
@@ -139,6 +141,14 @@ export async function deleteTask(
   // Tombstoned-while-reachable trigger (ADR 0006): freshly written conversation
   // tombstones converge now when the host is up; otherwise the reconnect sweep owns them.
   if (tombstonedConversations > 0) reconcileSweepTriggers.poke(host);
+  if (workspace?.path && !workspaceShared) {
+    const root = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
+    try {
+      await dependencies.forgetEditorBuffers(root.path, root.host);
+    } catch {
+      // Best effort: a backup left behind is pruned after seven days.
+    }
+  }
 
   // Artifact destruction is a capability derived from durable provenance, never from
   // the caller's boolean alone. Directory/repository workspaces and scanner-adopted

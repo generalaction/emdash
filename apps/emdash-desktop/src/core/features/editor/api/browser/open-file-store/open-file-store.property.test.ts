@@ -130,6 +130,7 @@ function setup(): Harness {
       saveBufferCalls.push(input);
     },
     clearBuffer: async () => {},
+    getBuffer: async () => null,
   };
 
   const binder: FacetHandleBinder = {
@@ -235,7 +236,7 @@ class Edit implements fc.AsyncCommand<BufferModel, BufferReal> {
     await real.h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
     await settle(() => !dirty || real.h.saveBufferCalls.length > before);
     if (dirty) {
-      expect(real.h.saveBufferCalls.at(-1)).toEqual({ uri: entry.uri, content: this.text });
+      expect(real.h.saveBufferCalls.at(-1)).toMatchObject({ uri: entry.uri, content: this.text });
     }
   }
   toString = () => `Edit(${JSON.stringify(this.text)})`;

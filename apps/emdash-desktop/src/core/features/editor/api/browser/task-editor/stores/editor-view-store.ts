@@ -1,6 +1,5 @@
 import {
   containsAbsolute,
-  decodeResourceUri,
   hostFileRef,
   parseNativeAbsolute,
 } from '@emdash/core/primitives/path/api';
@@ -8,7 +7,6 @@ import { type Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
 import { toast } from '@emdash/ui/react/primitives';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
-import { getEditorClient } from '@core/features/editor/api/browser/client';
 import { normalizeFileTreePath } from '@core/features/editor/api/browser/file-tree/tree-utils';
 import {
   openFileStore,
@@ -333,29 +331,6 @@ export class EditorViewStore {
           this.isSaving = false;
         });
       }
-    }
-  }
-
-  /**
-   * Hydrates crash-recovery buffer rows into the OpenFileStore for this
-   * workspace. Called by EditorProvider on mount, after the persisted pane
-   * layout has re-opened the tabs whose leases the rows apply to. Rows for
-   * files that are not open stay persisted untouched.
-   */
-  async restoreBuffers(): Promise<void> {
-    // Scope the listing to this view's workspace root, which the files store
-    // resolved at the renderer edge when the session started.
-    const root = this.files?.rootUri;
-    if (!root) return;
-    try {
-      const buffers = await (await getEditorClient()).listBuffers({ root });
-      for (const { uri: bufferKey, content } of buffers) {
-        const decoded = decodeResourceUri(bufferKey);
-        if (!decoded.success) continue;
-        openFileStore.hydrateBuffer(decoded.data, content);
-      }
-    } catch (e) {
-      log.warn('[EditorViewStore] Failed to restore buffers:', e);
     }
   }
 

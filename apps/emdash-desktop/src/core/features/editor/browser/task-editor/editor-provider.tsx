@@ -225,15 +225,6 @@ export const EditorProvider = observer(function EditorProvider({
   );
 
   // ---------------------------------------------------------------------------
-  // Restore — re-apply crash-recovery buffer content for persisted open tabs.
-  // ---------------------------------------------------------------------------
-  useEffect(() => {
-    if (!taskId) return;
-    void editorView.restoreBuffers();
-    // oxlint-disable-next-line react/exhaustive-deps
-  }, [taskId]);
-
-  // ---------------------------------------------------------------------------
   // Conflict dialog — reaction on pendingConflictPath shows the modal.
   // ---------------------------------------------------------------------------
   useEffect(

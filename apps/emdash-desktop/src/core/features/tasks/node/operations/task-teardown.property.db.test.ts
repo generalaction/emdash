@@ -284,6 +284,7 @@ describe('task teardown order (property)', () => {
               }) as unknown as MementosRuntimeClient,
             telemetry: { capture: () => undefined },
             evictFileSearchRoot: () => undefined,
+            forgetEditorBuffers: () => undefined,
           };
 
           let settled = false;

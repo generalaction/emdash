@@ -12,12 +12,16 @@ export const editorDomain = 'editor' as const;
 export const editorContract = defineContract({
   lsp: editorLspContract,
   saveBuffer: procedure({
-    input: editorBufferKeySchema.extend({ content: z.string() }),
+    input: editorBufferKeySchema.extend({ content: z.string(), baseEtag: z.string().optional() }),
     output: z.void(),
   }),
   clearBuffer: procedure({
     input: editorBufferKeySchema,
     output: z.void(),
+  }),
+  getBuffer: procedure({
+    input: editorBufferKeySchema,
+    output: z.object({ content: z.string(), baseEtag: z.string().optional() }).nullable(),
   }),
   // Recovery enumeration: `root` scopes to buffers under that root ResourceUri
   // prefix; omitting it lists every buffer, including files outside any root.

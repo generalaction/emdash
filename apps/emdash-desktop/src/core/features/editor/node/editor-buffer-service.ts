@@ -29,6 +29,7 @@ const schemaSql = `
   CREATE TABLE editor_buffers (
     uri TEXT PRIMARY KEY,
     content TEXT NOT NULL,
+    base_etag TEXT,
     updated_at INTEGER NOT NULL
   ) STRICT;
 `;
@@ -61,6 +62,8 @@ export type EditorBufferServiceDeps = {
 };
 
 export type EditorBufferEntry = { uri: ResourceUri; content: string };
+/** `baseEtag`: the disk version the unsaved edit started from. */
+export type EditorBufferBackup = { content: string; baseEtag?: string };
 
 /**
  * Crash-recovery buffer store keyed by ResourceUri. Keys are canonicalized
@@ -70,12 +73,33 @@ export type EditorBufferEntry = { uri: ResourceUri; content: string };
 export class EditorBufferService {
   constructor(private readonly deps: EditorBufferServiceDeps) {}
 
-  async saveBuffer(uri: ResourceUri, content: string): Promise<void> {
+  async saveBuffer(uri: ResourceUri, content: string, baseEtag?: string): Promise<void> {
     this.deps.handle.connection.run(
-      `INSERT INTO editor_buffers (uri, content, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT (uri) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
-      [canonicalResourceUri(uri), content, Date.now()]
+      `INSERT INTO editor_buffers (uri, content, base_etag, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (uri) DO UPDATE SET content = excluded.content,
+         base_etag = excluded.base_etag, updated_at = excluded.updated_at`,
+      [canonicalResourceUri(uri), content, baseEtag ?? null, Date.now()]
     );
+  }
+
+  async getBuffer(uri: ResourceUri): Promise<EditorBufferBackup | null> {
+    const [row] = this.deps.handle.connection.all<{ content: string; baseEtag: string | null }>(
+      `SELECT content, base_etag AS baseEtag FROM editor_buffers WHERE uri = ?`,
+      [canonicalResourceUri(uri)]
+    );
+    if (!row) return null;
+    return row.baseEtag === null
+      ? { content: row.content }
+      : { content: row.content, baseEtag: row.baseEtag };
+  }
+
+  /** Removes every buffer for files under `root` (a deleted task's workspace). */
+  async clearBuffersUnder(root: ResourceUri): Promise<void> {
+    const prefix = `${canonicalResourceUri(root)}/`;
+    this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE substr(uri, 1, ?) = ?`, [
+      prefix.length,
+      prefix,
+    ]);
   }
 
   async clearBuffer(uri: ResourceUri): Promise<void> {
