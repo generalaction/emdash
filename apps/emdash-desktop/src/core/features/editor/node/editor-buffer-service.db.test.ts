@@ -8,6 +8,7 @@ import {
   parseAbsolute,
   type ResourceUri,
 } from '@emdash/core/primitives/path/api';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createEditorBufferService,
@@ -175,18 +176,52 @@ describe('EditorBufferService', () => {
       expect(logger.error).toHaveBeenCalledOnce();
     });
 
-    it('rebuilds a read-only file with an old schema', async () => {
+    it('leaves a read-only store alone and runs without backups', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'precious');
       service.dispose();
       const old = editorBufferSqliteStore.open(databasePath);
       old.connection.exec('PRAGMA user_version = 1');
       old.close();
       await chmod(databasePath, 0o444);
+      const logger = { error: vi.fn() };
 
-      service = createEditorBufferService({ databasePath, logger: { error: vi.fn() } });
+      service = createEditorBufferService({ databasePath, logger });
 
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      expect(logger.error).toHaveBeenCalledOnce();
+      service.dispose();
+      await chmod(databasePath, 0o644);
+      const raw = new Database(databasePath, { readonly: true });
+      // Untouched: still the old schema version, with the row.
+      expect(raw.pragma('user_version', { simple: true })).toBe(1);
+      expect(raw.prepare('SELECT content FROM editor_buffers').all()).toEqual([
+        { content: 'precious' },
+      ]);
+      raw.close();
+      service = createEditorBufferService({ databasePath });
+    });
+
+    // Opening waits out SQLite's 5 s busy timeout before giving up.
+    it('keeps a locked healthy store and its rows, and starts without backups', { timeout: 15_000 }, async () => {
       const uri = uriFor('/repo/file.ts');
-      await service.saveBuffer(uri, 'kept');
-      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'kept' });
+      await service.saveBuffer(uri, 'precious');
+      service.dispose();
+      // Another process (a second instance, a scanner) holds the file exclusively.
+      const holder = new Database(databasePath, { timeout: 0 });
+      holder.pragma('locking_mode = EXCLUSIVE');
+      holder.exec('BEGIN EXCLUSIVE');
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      expect(logger.error).toHaveBeenCalledOnce();
+      holder.exec('ROLLBACK');
+      holder.close();
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'precious' });
     });
 
     it('turns backups off when the file cannot be created at all', async () => {

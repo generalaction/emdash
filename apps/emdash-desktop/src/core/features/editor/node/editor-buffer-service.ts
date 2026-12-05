@@ -159,31 +159,39 @@ function canonicalResourceUri(uri: ResourceUri): ResourceUri {
 }
 
 /**
- * Opens the backup store without ever failing the caller. Rows are disposable, so a file
- * that cannot be opened or rebuilt (corrupt, read-only, locked, disk full) is deleted and
- * created again; if that fails too, backups are off for this run. Either way the reason is
- * logged once.
+ * Opens the backup store without ever failing the caller. Only a file SQLite reports as not a
+ * database or corrupt is deleted and created again. Any other failure (a lock held by another
+ * process or a scanner, read-only, permissions, disk full, I/O) leaves every file exactly as it
+ * is, because it may hold the only copy of unsaved edits: backups are off for this run. The
+ * reason is logged once.
  */
 export function createEditorBufferService(options: {
   databasePath: string;
   logger?: EditorBufferServiceDeps['logger'];
 }): EditorBufferService {
   const { databasePath, logger } = options;
+  const disabled = (error: unknown) => {
+    logger?.error('Unsaved-editor backups are off for this run; the store was left as is:', error);
+    return new EditorBufferService({ handle: null, logger });
+  };
   try {
     return new EditorBufferService({ handle: editorBufferSqliteStore.open(databasePath), logger });
   } catch (openError) {
+    if (!isCorruptDatabaseError(openError)) return disabled(openError);
     try {
-      for (const suffix of ['', '-wal', '-shm'])
-        rmSync(`${databasePath}${suffix}`, { force: true });
+      for (const suffix of ['', '-wal', '-shm']) rmSync(`${databasePath}${suffix}`, { force: true });
       const handle = editorBufferSqliteStore.open(databasePath);
-      logger?.error(
-        'Unsaved-editor backup store was unreadable and has been recreated:',
-        openError
-      );
+      logger?.error('Unsaved-editor backup store was corrupt and has been recreated:', openError);
       return new EditorBufferService({ handle, logger });
     } catch (rebuildError) {
-      logger?.error('Unsaved-editor backups are off: their store cannot be opened:', rebuildError);
-      return new EditorBufferService({ handle: null, logger });
+      return disabled(rebuildError);
     }
   }
+}
+
+function isCorruptDatabaseError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return (
+    typeof code === 'string' && (code === 'SQLITE_NOTADB' || code.startsWith('SQLITE_CORRUPT'))
+  );
 }
