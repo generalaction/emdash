@@ -1,11 +1,12 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
+import { observable, runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import type { TreeMutationError } from '@core/features/editor/browser/task-editor/stores/files-store';
 import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mementos';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
-import { EditorViewStore } from './editor-view-store';
+import { dismissWhenFileCloses, EditorViewStore } from './editor-view-store';
 
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError } }));
@@ -206,9 +207,12 @@ describe('save-conflict prompts', () => {
       '/repo/a.ts': { dirty: true, conflicted: true },
       '/repo/b.ts': { dirty: true, conflicted: true },
     };
-    const resources = Object.entries(entries).map(([path, entry]) => ({ path, entry }));
+    const resources = observable.array(
+      Object.entries(entries).map(([path, entry]) => ({ path, entry })),
+      { deep: false }
+    );
     const paneLayout = {
-      groups: [{ pane: { resourcesOfKind: () => resources } }],
+      groups: [{ pane: { resourcesOfKind: () => resources.slice() } }],
     } as unknown as PaneLayoutStore;
     const store = new EditorViewStore(
       paneLayout,
@@ -222,7 +226,7 @@ describe('save-conflict prompts', () => {
       answers.push({ path, answer });
       return answer.promise;
     });
-    return { store, entries, answers, prompt };
+    return { store, entries, resources, answers, prompt };
   }
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -262,6 +266,36 @@ describe('save-conflict prompts', () => {
     detach();
   });
 
+  it('asks nothing on top of a dialog whose file was closed, and adds no duplicate', async () => {
+    const { store, resources, answers, prompt } = setup();
+    const detach = store.attachConflictPrompt(prompt);
+    await store.saveAllFiles();
+    const a = resources[0]!;
+
+    runInAction(() => resources.remove(a));
+    expect(answers.map((x) => x.path)).toEqual(['/repo/a.ts']);
+    runInAction(() => resources.unshift(a));
+    expect(answers.map((x) => x.path)).toEqual(['/repo/a.ts']);
+
+    // The closed file's dialog dismisses itself; only then is the next file asked.
+    answers[0].answer.resolve(err('dismissed'));
+    await settle();
+    expect(answers.map((x) => x.path)).toEqual(['/repo/a.ts', '/repo/b.ts']);
+    detach();
+  });
+
+  it('dismisses a conflict dialog once its file closes', () => {
+    const open = observable.box(true);
+    const dismiss = vi.fn();
+    const stop = dismissWhenFileCloses(() => open.get(), dismiss);
+    expect(dismiss).not.toHaveBeenCalled();
+
+    runInAction(() => open.set(false));
+    stop();
+
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
   it('opens one dialog per conflict however many panes attach', async () => {
     const { store, prompt } = setup();
     const detachA = store.attachConflictPrompt(prompt);
@@ -271,7 +305,7 @@ describe('save-conflict prompts', () => {
     detachA();
     await store.saveFile('/repo/b.ts');
 
-    expect(prompt).toHaveBeenCalledExactlyOnceWith('/repo/a.ts');
+    expect(prompt).toHaveBeenCalledExactlyOnceWith('/repo/a.ts', expect.any(Function));
     detachB();
   });
 });

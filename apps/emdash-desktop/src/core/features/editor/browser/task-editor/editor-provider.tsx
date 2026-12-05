@@ -228,7 +228,10 @@ export const EditorProvider = observer(function EditorProvider({
   // Conflict dialog — one prompt per task, shared by its panes.
   // ---------------------------------------------------------------------------
   useEffect(
-    () => editorView.attachConflictPrompt((filePath) => openConflictModal({ filePath })),
+    () =>
+      editorView.attachConflictPrompt((filePath, isFileOpen) =>
+        openConflictModal({ filePath, isFileOpen })
+      ),
     // oxlint-disable-next-line react/exhaustive-deps
     []
   );

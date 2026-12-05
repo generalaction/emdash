@@ -408,13 +408,17 @@ function rewriteAffectedPath(candidate: string, oldPath: string, newPath: string
   return `${newPath}${normalized.slice(oldPath.length)}`;
 }
 
-export type ConflictPrompt = (filePath: string) => Promise<Result<boolean, unknown>>;
+export type ConflictPrompt = (
+  filePath: string,
+  isFileOpen: () => boolean
+) => Promise<Result<boolean, unknown>>;
 
 /**
- * Asks about the first pending conflict on an open file, waits for the answer, then moves to
- * the next. Each answer applies to the file it was asked for; dismissing leaves that file
- * conflicted, so its next save asks again. A reaction, not an autorun: opening a modal reads
- * and writes the modal stack, which inside an autorun re-triggered it until MobX gave up.
+ * Asks about the first pending conflict on an open file, waits until that dialog is settled,
+ * then moves to the next, so dialogs never stack. Each answer applies to the file it was asked
+ * for; a dialog closed without a choice (including because its file was closed) leaves that
+ * file conflicted, so its next save asks again. A reaction, not an autorun: opening a modal
+ * reads and writes the modal stack, which inside an autorun re-triggered it until MobX gave up.
  */
 export function promptForPendingConflicts(
   view: Pick<
@@ -423,18 +427,37 @@ export function promptForPendingConflicts(
   >,
   prompt: ConflictPrompt
 ): () => void {
-  return reaction(
-    () => view.pendingConflictPaths.find((path) => view.openFilePaths.includes(path)) ?? null,
-    (filePath) => {
-      if (!filePath) return;
-      void prompt(filePath).then(
+  const nextPath = () =>
+    view.pendingConflictPaths.find((path) => view.openFilePaths.includes(path)) ?? null;
+  let asking = false;
+  let stopped = false;
+  const askNext = () => {
+    const filePath = nextPath();
+    if (asking || stopped || !filePath) return;
+    asking = true;
+    void prompt(filePath, () => view.openFilePaths.includes(filePath))
+      .then(
         (outcome) =>
           outcome.success
             ? view.resolveConflict(filePath, outcome.data)
             : view.dismissConflict(filePath),
         () => view.dismissConflict(filePath)
-      );
-    },
-    { fireImmediately: true }
-  );
+      )
+      .finally(() => {
+        asking = false;
+        askNext();
+      });
+  };
+  const stopReaction = reaction(nextPath, askNext, { fireImmediately: true });
+  return () => {
+    stopped = true;
+    stopReaction();
+  };
+}
+
+/** Dismisses a conflict dialog once its file is no longer open; returns a disposer. */
+export function dismissWhenFileCloses(isFileOpen: () => boolean, dismiss: () => void): () => void {
+  return reaction(isFileOpen, (open) => {
+    if (!open) dismiss();
+  });
 }
