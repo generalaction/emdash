@@ -380,3 +380,27 @@ function rewriteAffectedPath(candidate: string, oldPath: string, newPath: string
   if (normalized === oldPath) return newPath;
   return `${newPath}${normalized.slice(oldPath.length)}`;
 }
+
+/**
+ * Opens `prompt` once each time a conflict becomes pending on an open file, then applies the
+ * answer. A reaction, not an autorun: opening a modal reads and writes the modal stack, which
+ * inside an autorun re-triggered it until MobX gave up, leaving ~100 stacked dialogs.
+ */
+export function promptForPendingConflicts(
+  view: Pick<EditorViewStore, 'pendingConflictPath' | 'openFilePaths' | 'resolveConflict'>,
+  prompt: (filePath: string) => Promise<Result<boolean, unknown>>
+): () => void {
+  return reaction(
+    () => {
+      const filePath = view.pendingConflictPath;
+      return filePath && view.openFilePaths.includes(filePath) ? filePath : null;
+    },
+    (filePath) => {
+      if (!filePath) return;
+      void prompt(filePath).then((outcome) => {
+        if (outcome.success) void view.resolveConflict(outcome.data);
+      });
+    },
+    { fireImmediately: true }
+  );
+}

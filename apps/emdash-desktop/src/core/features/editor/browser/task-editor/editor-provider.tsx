@@ -3,6 +3,7 @@ import { observer } from 'mobx-react-lite';
 import type * as monacoNS from 'monaco-editor';
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { encodeFacetUri } from '@core/features/editor/api/browser/facet-binder/facet-uri';
+import { promptForPendingConflicts } from '@core/features/editor/api/browser/task-editor/stores/editor-view-store';
 import { useIsActiveTask } from '@core/features/tasks/api/browser/hooks/use-is-active-task';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
 import { useTaskComposition } from '@core/features/workbench/api/browser/task-composition-context';
@@ -228,18 +229,7 @@ export const EditorProvider = observer(function EditorProvider({
   // Conflict dialog — reaction on pendingConflictPath shows the modal.
   // ---------------------------------------------------------------------------
   useEffect(
-    () =>
-      autorun(() => {
-        const filePath = editorView.pendingConflictPath; // reactive
-        if (!filePath) return;
-        if (!editorView.openFilePaths.includes(filePath)) return;
-        void (async () => {
-          const outcome = await openConflictModal({ filePath });
-          if (outcome.success) {
-            void editorView.resolveConflict(outcome.data);
-          }
-        })();
-      }),
+    () => promptForPendingConflicts(editorView, (filePath) => openConflictModal({ filePath })),
     // oxlint-disable-next-line react/exhaustive-deps
     []
   );

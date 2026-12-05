@@ -1,11 +1,12 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
+import { action, observable } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import type { TreeMutationError } from '@core/features/editor/browser/task-editor/stores/files-store';
 import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mementos';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
-import { EditorViewStore } from './editor-view-store';
+import { EditorViewStore, promptForPendingConflicts } from './editor-view-store';
 
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError } }));
@@ -194,5 +195,58 @@ describe('EditorViewStore save failures', () => {
     save.mockResolvedValueOnce(err({ type: 'write-failed', message: '{"type":"not-found"}' }));
     await storeWithDirtyFile().saveFile('/repo/gone.txt');
     expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
+describe('promptForPendingConflicts', () => {
+  it('opens one dialog per conflict even when opening it touches observed state', async () => {
+    // Like ModalStore.open: reads the stack and writes a new one.
+    const modalStack = observable.box<string[]>([]);
+    const answer = deferred<Result<boolean, unknown>>();
+    const prompt = vi.fn(
+      action((filePath: string) => {
+        modalStack.set([...modalStack.get(), filePath]);
+        return answer.promise;
+      })
+    );
+    const resolveConflict = vi.fn(async () => {});
+    const view = Object.assign(
+      observable({ pendingConflictPath: null as string | null, openFilePaths: ['/repo/a.txt'] }),
+      { resolveConflict }
+    );
+    const stop = promptForPendingConflicts(view, prompt);
+
+    action(() => {
+      view.pendingConflictPath = '/repo/a.txt';
+    })();
+    action(() => {
+      view.openFilePaths = ['/repo/a.txt', '/repo/b.txt'];
+    })();
+    answer.resolve(ok(false));
+    await answer.promise;
+    await Promise.resolve();
+    stop();
+
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(modalStack.get()).toEqual(['/repo/a.txt']);
+    expect(resolveConflict).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('waits until the conflicted file is open', () => {
+    const prompt = vi.fn(() => new Promise<Result<boolean, unknown>>(() => {}));
+    const view = observable({
+      pendingConflictPath: '/repo/a.txt' as string | null,
+      openFilePaths: [] as string[],
+      resolveConflict: vi.fn(async () => {}),
+    });
+    const stop = promptForPendingConflicts(view, prompt);
+    expect(prompt).not.toHaveBeenCalled();
+
+    action(() => {
+      view.openFilePaths = ['/repo/a.txt'];
+    })();
+    stop();
+
+    expect(prompt).toHaveBeenCalledExactlyOnceWith('/repo/a.txt');
   });
 });
