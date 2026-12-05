@@ -7,8 +7,9 @@ import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-butt
 import { defineModal } from '@core/primitives/modals/react';
 
 type ProjectGroupNameModalArgs =
-  /** Create a group, optionally moving `projectId` into it. */
-  { mode: 'create'; projectId?: string } | { mode: 'rename'; groupId: string; currentName: string };
+  /** Create a group, optionally moving `projectId` into it; placed as `createGroup`'s `after`. */
+  | { mode: 'create'; projectId?: string; after?: string | null }
+  | { mode: 'rename'; groupId: string; currentName: string };
 
 export const ProjectGroupNameModal = observer(function ProjectGroupNameModal(
   args: ProjectGroupNameModalArgs
@@ -24,7 +25,7 @@ export const ProjectGroupNameModal = observer(function ProjectGroupNameModal(
     if (!isValid) return;
     const sidebar = getSidebarStore();
     if (args.mode === 'create') {
-      sidebar.createGroup(trimmedName, args.projectId);
+      sidebar.createGroup(trimmedName, { projectId: args.projectId, after: args.after });
     } else {
       sidebar.renameGroup(args.groupId, trimmedName);
     }

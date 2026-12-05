@@ -385,12 +385,17 @@ export class SidebarStore {
     this.updateState((current) => ({ ...current, projectOrder: ids }));
   }
 
-  /** Create a group, optionally moving a project into it. Returns the new group's id. */
-  createGroup(name: string, projectId?: string): string {
+  /**
+   * Create a group, optionally moving `projectId` into it. It goes right after
+   * group `after`, first with `after: null`, and last when `after` is omitted
+   * or gone. Returns the new group's id.
+   */
+  createGroup(name: string, options: { projectId?: string; after?: string | null } = {}): string {
+    const { projectId, after } = options;
     const id = newGroupId();
     this.updateGroupsState((current) => ({
       ...current,
-      groups: [...current.groups, { id, name, collapsed: false }],
+      groups: insertGroupAfter(current.groups, { id, name, collapsed: false }, after),
       groupByProjectId: projectId
         ? this.withProjectGroup(current.groupByProjectId, projectId, id)
         : current.groupByProjectId,
@@ -582,4 +587,15 @@ export class SidebarStore {
   private sortTasksForSidebar(tasks: TaskStore[]): TaskStore[] {
     return [...tasks].sort((a, b) => this.compareSidebarTasks(a, b));
   }
+}
+
+/** `groups` with `group` inserted after `after` (first for `null`, last for `undefined` or a missing id). */
+function insertGroupAfter(
+  groups: readonly SidebarProjectGroup[],
+  group: SidebarProjectGroup,
+  after: string | null | undefined
+): SidebarProjectGroup[] {
+  const at = after === null ? 0 : groups.findIndex((g) => g.id === after) + 1;
+  if (at <= 0 && after !== null) return [...groups, group];
+  return [...groups.slice(0, at), group, ...groups.slice(at)];
 }
