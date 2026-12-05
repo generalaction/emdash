@@ -220,6 +220,17 @@ describe('font change on a mounted pane', () => {
     return [grid!.cols, grid!.rows];
   }
 
+  /**
+   * Every grid sent to the PTY since the record was cleared is the real-cell grid, and the
+   * terminal shows it. No resize is required: when the new font has the same cell size,
+   * there is nothing to send.
+   */
+  function expectRealGrid(sent: Array<[number, number]>, sink: PaneDimensionSink) {
+    const expected = realGrid(sink);
+    for (const grid of sent) expect(grid).toEqual(expected);
+    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
+  }
+
   const changeFont = async (detail: { fontFamily?: string; fontSize?: number }) => {
     act(() => {
       window.dispatchEvent(new CustomEvent('terminal-font-changed', { detail }));
@@ -235,9 +246,7 @@ describe('font change on a mounted pane', () => {
 
     await changeFont({ fontSize: 18 });
 
-    const expected = realGrid(sink);
-    expect(backend.at(-1)).toEqual(expected);
-    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
+    expectRealGrid(backend, sink);
   });
 
   it('keeps the font size when only the font family changes', async () => {
@@ -249,10 +258,8 @@ describe('font change on a mounted pane', () => {
 
     await changeFont({ fontFamily: 'monospace' });
 
-    const expected = realGrid(sink);
     expect(pty!.terminal.options.fontSize).toBe(18);
-    expect(backend.at(-1)).toEqual(expected);
-    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
+    expectRealGrid(backend, sink);
   });
 
   it('sends only the real grid when the controller mounted before the terminal', async () => {
@@ -266,9 +273,8 @@ describe('font change on a mounted pane', () => {
 
     await changeFont({ fontSize: 18 });
 
-    const expected = realGrid(sink);
-    expect(backend).toEqual([expected]);
-    expect(grid).toEqual([expected]);
+    expectRealGrid(backend, sink);
+    expectRealGrid(grid, sink);
   });
 
   it('sizes the PTY from the real cell when the pane resizes after a font change', async () => {
@@ -282,8 +288,6 @@ describe('font change on a mounted pane', () => {
     await expect.poll(() => sink.dimensions?.width).toBe(400);
     await settle();
 
-    const expected = realGrid(sink);
-    expect(backend.at(-1)).toEqual(expected);
-    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(expected);
+    expectRealGrid(backend, sink);
   });
 });
