@@ -286,7 +286,7 @@ describe('SidebarStore project groups', () => {
 
   it('lists ungrouped projects first, then each group with its projects', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
 
     expect(store.sidebarRows).toEqual([
       { kind: 'project', projectId: 'c' },
@@ -298,7 +298,7 @@ describe('SidebarStore project groups', () => {
 
   it('hides projects of a collapsed group but keeps the header', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.toggleGroupCollapsed(groupId);
 
     expect(store.sidebarRows).toEqual([
@@ -310,7 +310,7 @@ describe('SidebarStore project groups', () => {
 
   it('collapses and expands every group and project at once', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.toggleProjectExpanded('c');
     expect(store.hasOpenItems).toBe(true);
 
@@ -326,7 +326,7 @@ describe('SidebarStore project groups', () => {
 
   it('collapse all also closes groups and projects opened for navigation', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.toggleGroupCollapsed(groupId);
     store.revealProject('b');
     expect(store.hasOpenItems).toBe(true);
@@ -339,8 +339,8 @@ describe('SidebarStore project groups', () => {
     const store = threeProjects();
     const handle = groupsMementoHandle();
     store.attachGroupsMemento(handle);
-    const groupId = store.createGroup('Customers', 'b');
-    const otherId = store.createGroup('Internal', 'c');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
+    const otherId = store.createGroup('Internal', { projectId: 'c' });
     store.toggleProjectExpanded('a');
 
     store.beginDragFold({ groupId });
@@ -365,7 +365,7 @@ describe('SidebarStore project groups', () => {
 
   it('counts only visible projects as open', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.collapseAll();
     store.toggleProjectExpanded('b');
     // `b` is expanded but hidden inside the collapsed group.
@@ -379,7 +379,7 @@ describe('SidebarStore project groups', () => {
     const store = threeProjects();
     const handle = groupsMementoHandle();
     store.attachGroupsMemento(handle);
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.toggleGroupCollapsed(groupId);
 
     store.beginDragFold('project');
@@ -399,7 +399,7 @@ describe('SidebarStore project groups', () => {
     const store = threeProjects();
     const handle = groupsMementoHandle();
     store.attachGroupsMemento(handle);
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.toggleGroupCollapsed(groupId);
 
     store.revealProject('b');
@@ -414,7 +414,7 @@ describe('SidebarStore project groups', () => {
 
   it('places a project inside a group, expanding it and persisting display order', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.toggleGroupCollapsed(groupId);
     store.placeProject('c', groupId, 1);
 
@@ -439,7 +439,7 @@ describe('SidebarStore project groups', () => {
 
   it('keeps group edits made before the memento is attached', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Early', 'a');
+    const groupId = store.createGroup('Early', { projectId: 'a' });
     const handle = groupsMementoHandle({
       version: '1',
       groups: [{ id: 'saved', name: 'Saved', collapsed: false }],
@@ -453,12 +453,22 @@ describe('SidebarStore project groups', () => {
 
   it('ungroups projects when their group is deleted', () => {
     const store = threeProjects();
-    const groupId = store.createGroup('Customers', 'b');
+    const groupId = store.createGroup('Customers', { projectId: 'b' });
     store.deleteGroup(groupId);
 
     expect(store.projectGroups).toEqual([]);
     expect(store.groupIdForProject('b')).toBeUndefined();
     expect(store.sidebarRows.every((row) => row.kind === 'project')).toBe(true);
+  });
+
+  it('creates a group after a given group, first, or last', () => {
+    const store = threeProjects();
+    const a = store.createGroup('A');
+    store.createGroup('B');
+    store.createGroup('After A', { after: a });
+    store.createGroup('First', { after: null });
+    store.createGroup('Last', { after: 'gone' });
+    expect(store.projectGroups.map((g) => g.name)).toEqual(['First', 'A', 'After A', 'B', 'Last']);
   });
 
   it('moves groups up and down within bounds', () => {

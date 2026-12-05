@@ -88,7 +88,9 @@ export const SidebarProjectGroupItem = observer(function SidebarProjectGroupItem
           <ArrowDown className="size-4" />
           Move Down
         </ContextMenu.Item>
-        <ContextMenu.Item onClick={() => void openGroupNameModal({ mode: 'create' })}>
+        <ContextMenu.Item
+          onClick={() => void openGroupNameModal({ mode: 'create', after: groupId })}
+        >
           <FolderPlus className="size-4" />
           New Group
         </ContextMenu.Item>

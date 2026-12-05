@@ -76,7 +76,7 @@ export const ProjectsGroupLabel = observer(function ProjectsGroupLabel() {
                 variant="ghost"
                 size="xs"
                 icon
-                onClick={() => void openGroupNameModal({ mode: 'create' })}
+                onClick={() => void openGroupNameModal({ mode: 'create', after: null })}
                 aria-label="New Group"
               >
                 <FolderTree />

@@ -264,7 +264,16 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
               No group
             </ContextMenu.Item>
           )}
-          <ContextMenu.Item onClick={() => void openGroupNameModal({ mode: 'create', projectId })}>
+          <ContextMenu.Item
+            onClick={() =>
+              void openGroupNameModal({
+                mode: 'create',
+                projectId,
+                // Next to the project's group; ungrouped projects are above every group.
+                after: getSidebarStore().groupIdForProject(projectId) ?? null,
+              })
+            }
+          >
             <FolderPlus className="size-4" />
             New Group…
           </ContextMenu.Item>
