@@ -123,6 +123,10 @@ export interface PromptEditorProps {
   value?: string;
   /** Controlled placeholder text when the editor is empty. */
   placeholder?: string;
+  /** Accessible name of the editable text field. */
+  ariaLabel?: string;
+  /** Invoked on Escape when an autocomplete suggestion is not active. */
+  onEscape?: () => void;
   /** Whether the editor is disabled (read-only, no input). */
   disabled?: boolean;
   /** Called with the serialized plain-text value on every change. */

@@ -152,7 +152,9 @@ export function decide(
       return ok([{ type: 'CancellationRequested' }]);
 
     case 'EditQueuedPrompt':
-      if (!s.queuedPrompts.some((prompt) => prompt.id === cmd.id)) return ok([]);
+      if (!s.queuedPrompts.some((prompt) => prompt.id === cmd.id)) {
+        return acpErr.invalidState('Prompt is no longer queued');
+      }
       return ok([
         { type: 'QueuedPromptEdited', id: cmd.id, input: cmd.input, updatedAt: cmd.updatedAt },
       ]);
