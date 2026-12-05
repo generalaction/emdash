@@ -919,19 +919,37 @@ export class OpenFileStore {
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = this.clock.schedule(BUFFER_AUTOSAVE_DEBOUNCE_MS, () => {
       entry.autosaveTimer = null;
-      const handle = entry.slots.get(BUFFER_SLOT)?.handle;
-      if (!handle) return;
-      const uri = entry.uri;
-      const content = handle.getText();
-      // Typing back to the saved text, or past the size cap, leaves no copy behind.
-      const keep = entry.dirty && content.length <= MAX_BUFFER_BACKUP_CHARS;
-      const baseEtag = entry.baseEtag;
-      void getEditorClient()
-        .then((client) =>
-          keep ? client.saveBuffer({ uri, content, baseEtag }) : client.clearBuffer({ uri })
-        )
-        .catch(() => undefined);
+      this.writeBackup(entry);
     });
+  }
+
+  /**
+   * Writes every backup still waiting for its debounce now. Called when the window loses
+   * focus or is hidden: clicking Start before a restart takes focus first, and the app may
+   * end about a second later.
+   */
+  flushPendingBackups(): void {
+    for (const entry of this.entries.values()) {
+      if (!entry.autosaveTimer) continue;
+      entry.autosaveTimer.dispose();
+      entry.autosaveTimer = null;
+      this.writeBackup(entry);
+    }
+  }
+
+  private writeBackup(entry: OpenFileEntryImpl): void {
+    const handle = entry.slots.get(BUFFER_SLOT)?.handle;
+    if (!handle) return;
+    const uri = entry.uri;
+    const content = handle.getText();
+    // Typing back to the saved text, or past the size cap, leaves no copy behind.
+    const keep = entry.dirty && content.length <= MAX_BUFFER_BACKUP_CHARS;
+    const baseEtag = entry.baseEtag;
+    void getEditorClient()
+      .then((client) =>
+        keep ? client.saveBuffer({ uri, content, baseEtag }) : client.clearBuffer({ uri })
+      )
+      .catch(() => undefined);
   }
 
   /**
@@ -1092,3 +1110,21 @@ function describeWriteError(failure: WriteFailure): string {
  * shares one entry. File tabs acquire buffer+disk facets from it on mount.
  */
 export const openFileStore = new OpenFileStore();
+
+/** Writes pending backups as soon as the window loses focus or is hidden; returns a disposer. */
+export function flushBackupsWhenWindowLeaves(
+  store: Pick<OpenFileStore, 'flushPendingBackups'>,
+  win: EventTarget,
+  doc: EventTarget & { readonly visibilityState: string }
+): () => void {
+  const flush = () => store.flushPendingBackups();
+  const onVisibilityChange = () => {
+    if (doc.visibilityState === 'hidden') flush();
+  };
+  win.addEventListener('blur', flush);
+  doc.addEventListener('visibilitychange', onVisibilityChange);
+  return () => {
+    win.removeEventListener('blur', flush);
+    doc.removeEventListener('visibilitychange', onVisibilityChange);
+  };
+}

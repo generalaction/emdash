@@ -1,6 +1,9 @@
 import { Spinner, toast } from '@emdash/ui/react/primitives';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { openFileStore } from '@core/features/editor/api/browser/open-file-store/open-file-store';
+import {
+  flushBackupsWhenWindowLeaves,
+  openFileStore,
+} from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import type { ActiveSessionSummary } from '@core/primitives/desktop-host/api/host-contract';
 import { log } from '@core/primitives/logging/browser/logger';
@@ -82,6 +85,9 @@ export function AppShutdownLifecycle() {
       await client.host.ackShutdownFlush();
     }
   }, [mementoClient]);
+
+  // A restart or shutdown can end Emdash about a second after focus moves to Start.
+  useEffect(() => flushBackupsWhenWindowLeaves(openFileStore, window, document), []);
 
   useEffect(() => {
     let disposed = false;

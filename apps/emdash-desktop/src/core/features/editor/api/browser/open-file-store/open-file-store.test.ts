@@ -15,6 +15,7 @@ import type { FacetDescriptor, FacetHandle, FacetHandleBinder } from './facet-ha
 import {
   BUFFER_AUTOSAVE_DEBOUNCE_MS,
   FIRST_LOAD_DEADLINE_MS,
+  flushBackupsWhenWindowLeaves,
   MAX_BUFFER_BACKUP_CHARS,
   OPEN_FILE_LINGER_MS,
   OpenFileStore,
@@ -808,6 +809,39 @@ describe('OpenFileStore', () => {
       h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.clearBufferCalls.includes(entry.uri));
       expect(h.saveBufferCalls).toHaveLength(0);
+    });
+
+    it('writes a pending backup at once when flushed, and only once', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      h.store.flushPendingBackups();
+      bufferHandle(entry).setText('typed just before restart');
+
+      h.store.flushPendingBackups();
+      await waitFor(() => h.saveBufferCalls.length === 1);
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      h.store.flushPendingBackups();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(h.saveBufferCalls).toEqual([
+        { uri: entry.uri, content: 'typed just before restart', baseEtag: 'e1' },
+      ]);
+    });
+
+    it('flushes when the window loses focus or is hidden', () => {
+      const store = { flushPendingBackups: vi.fn() };
+      const win = new EventTarget();
+      const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+      const stop = flushBackupsWhenWindowLeaves(store, win, doc);
+
+      win.dispatchEvent(new Event('blur'));
+      doc.dispatchEvent(new Event('visibilitychange'));
+      doc.visibilityState = 'hidden';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      stop();
+      win.dispatchEvent(new Event('blur'));
+
+      expect(store.flushPendingBackups).toHaveBeenCalledTimes(2);
     });
 
     it('removes the backup when the buffer is typed back to the saved text', async () => {
