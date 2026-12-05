@@ -462,7 +462,8 @@ export class OpenFileStore {
       // it, so its facets tear down and holders re-acquire under the new key.
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
       const target = this.entries.get(newKey);
-      if (target && dirtyText !== undefined) this.carryUnsavedText(target, dirtyText, movedBaseEtag);
+      if (target && dirtyText !== undefined)
+        this.carryUnsavedText(target, dirtyText, movedBaseEtag);
       return;
     }
     this.entries.set(newKey, entry);

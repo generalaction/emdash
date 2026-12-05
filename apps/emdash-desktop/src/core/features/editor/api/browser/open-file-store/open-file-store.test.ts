@@ -1067,7 +1067,7 @@ describe('OpenFileStore', () => {
       diff.release();
     });
 
-    it('keeps the open file\'s own unsaved edits when it already has some', async () => {
+    it("keeps the open file's own unsaved edits when it already has some", async () => {
       const h = start();
       const from = hostFileRefFromNativePath('/repo/a.ts');
       const to = hostFileRefFromNativePath('/repo/b.ts');
