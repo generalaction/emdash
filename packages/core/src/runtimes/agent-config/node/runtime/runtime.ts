@@ -141,7 +141,7 @@ export class AgentConfigRuntime {
     return this.skills.installSkill(input.skill);
   }
 
-  removeSkill(name: string): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  removeSkill(name: string) {
     return this.skills.removeSkill(name);
   }
 
