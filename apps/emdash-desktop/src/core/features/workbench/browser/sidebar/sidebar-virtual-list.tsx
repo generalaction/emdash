@@ -36,7 +36,7 @@ import {
 } from '@core/primitives/navigation/browser/navigation-hooks';
 import { cn } from '@core/primitives/styling/browser/cn';
 import {
-  groupOrderAfterMove,
+  groupIndexAfterMove,
   projectDropIndex,
   projectPlacementAfterMove,
 } from './group-drop-target';
@@ -220,7 +220,7 @@ export const SidebarVirtualList = observer(function SidebarVirtualList() {
     if (!dragged || dragged.kind === 'task' || dragged.kind === 'ungroup-target') return;
     const index = allDndIds.indexOf(id);
     if (index !== -1) setDragStart({ index, totalSize: virtualizer.getTotalSize(), moved: false });
-    sidebar.beginDragFold(dragged.kind);
+    sidebar.beginDragFold(dragged.kind === 'group' ? { groupId: dragged.groupId } : 'project');
   }
 
   function handleDragMove({ delta }: DragMoveEvent) {
@@ -229,12 +229,12 @@ export const SidebarVirtualList = observer(function SidebarVirtualList() {
     }
   }
 
-  // Hovering a project over a collapsed group for a moment opens it.
+  // Hovering a project or group over a collapsed group for a moment opens it.
   function handleDragOver(event: DragOverEvent) {
     const dragged = parseDndId(String(event.active.id));
     const over = event.over ? parseDndId(String(event.over.id)) : null;
     const groupId =
-      dragged?.kind === 'project' &&
+      (dragged?.kind === 'project' || dragged?.kind === 'group') &&
       over?.kind === 'group' &&
       sidebar.isGroupCollapsed(over.groupId)
         ? over.groupId
@@ -377,11 +377,11 @@ function parseDndId(id: string): SidebarDndId | null {
 }
 
 /**
- * While dragging, the sidebar is folded to one level (see `beginDragFold`), so
- * the drop is plain sortable semantics: the dragged row takes the place of the
- * row it is over, exactly as the sliding rows show. Group drags only target
- * group headers, project drags projects and headers, task drags the tasks of
- * their own project.
+ * While a project or group is dragged the sidebar is folded to one row per
+ * project (see `beginDragFold`), so the drop is plain sortable semantics: the
+ * dragged row takes the place of the row it is over, exactly as the sliding
+ * rows show. Project and group drags target projects and headers, task drags
+ * the tasks of their own project.
  */
 const sidebarCollision: CollisionDetection = (args) => {
   const dragged = parseDndId(String(args.active.id));
@@ -390,7 +390,7 @@ const sidebarCollision: CollisionDetection = (args) => {
   // nearest neighbour counts as hovered and slides as soon as a drag starts.
   const containers = args.droppableContainers.filter((c) => {
     const target = parseDndId(String(c.id));
-    if (dragged.kind === 'group') return target?.kind === 'group';
+    if (dragged.kind === 'group') return target?.kind === 'group' || target?.kind === 'project';
     if (dragged.kind === 'project') {
       return (
         target?.kind === 'group' || target?.kind === 'project' || target?.kind === 'ungroup-target'
@@ -432,10 +432,9 @@ function applyDrop(
   if (from === -1 || to === -1 || from === to) return undefined;
 
   if (dragged.kind === 'group') {
-    const order = groupOrderAfterMove(rows, from, to);
     const oldPos = sidebar.projectGroups.findIndex((g) => g.id === dragged.groupId);
-    const newPos = order.indexOf(dragged.groupId);
-    if (oldPos !== -1 && newPos !== -1 && newPos !== oldPos) {
+    const newPos = groupIndexAfterMove(rows, from, to);
+    if (oldPos !== -1 && newPos !== oldPos) {
       // `moveGroupTo` counts positions before the group is removed.
       sidebar.moveGroupTo(dragged.groupId, newPos > oldPos ? newPos + 1 : newPos);
     }
