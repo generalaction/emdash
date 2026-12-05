@@ -20,6 +20,7 @@ import type {
   Surfaces,
   SurfaceScopeName,
   SyntaxRole,
+  TerminalAnsiPalette,
 } from './contract/roles';
 import { fillGaps } from './generate/fill-gaps';
 import { generateRamp, generateNeutralRamp } from './generate/ramp';
@@ -29,6 +30,7 @@ import { generateShadowVars } from './generate/shadows';
 import { generateSurfaces } from './generate/surfaces';
 import { generateSyntaxVars } from './generate/syntax';
 import type { SyntaxThemeInput } from './generate/syntax';
+import { generateTerminalPalette, terminalPaletteToCssVars } from './generate/terminal';
 
 // ── ThemeInput ────────────────────────────────────────────────────────────────
 
@@ -115,10 +117,12 @@ export interface ResolvedTheme {
   selector: string;
   scales: Scales;
   surfaces: Surfaces;
+  /** 16-color ANSI terminal palette (#rrggbb hex strings) calibrated against surfaces.paper. */
+  terminal: TerminalAnsiPalette;
   /**
    * Fully resolved CSS custom property map. Includes palette vars
-   * (--neutral-1..12 etc.), surface vars, semantic vars, and syntax
-   * token vars (--syntax-<role>, --syntax-editor-*).
+   * (--neutral-1..12 etc.), surface vars, semantic vars, syntax token vars
+   * (--syntax-<role>, --syntax-editor-*), and ANSI terminal vars (--terminal-*).
    */
   cssVars: Record<string, string>;
 }
@@ -221,5 +225,9 @@ export function defineTheme(input: ThemeInput): ResolvedTheme {
   const syntaxInput: SyntaxThemeInput = input.syntax ?? { generate: true };
   Object.assign(cssVars, generateSyntaxVars(scales, polarity, syntaxInput));
 
-  return { id, label, polarity, selector, scales, surfaces, cssVars };
+  // 6. Generate 16-color ANSI terminal palette vars (--terminal-<color>)
+  const terminal = generateTerminalPalette(scales, surfaces, polarity);
+  Object.assign(cssVars, terminalPaletteToCssVars(terminal));
+
+  return { id, label, polarity, selector, scales, surfaces, terminal, cssVars };
 }

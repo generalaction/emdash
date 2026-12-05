@@ -354,6 +354,22 @@
     --xterm-cursor-accent: var(--foreground-inverse);
     --xterm-selection-bg: color(display-p3 0.004 0.502 0.984 / 0.212);
     --xterm-selection-fg: var(--blue-12);
+    --xterm-black: var(--em-terminal-black);
+    --xterm-red: var(--em-terminal-red);
+    --xterm-green: var(--em-terminal-green);
+    --xterm-yellow: var(--em-terminal-yellow);
+    --xterm-blue: var(--em-terminal-blue);
+    --xterm-magenta: var(--em-terminal-magenta);
+    --xterm-cyan: var(--em-terminal-cyan);
+    --xterm-white: var(--em-terminal-white);
+    --xterm-bright-black: var(--em-terminal-bright-black);
+    --xterm-bright-red: var(--em-terminal-bright-red);
+    --xterm-bright-green: var(--em-terminal-bright-green);
+    --xterm-bright-yellow: var(--em-terminal-bright-yellow);
+    --xterm-bright-blue: var(--em-terminal-bright-blue);
+    --xterm-bright-magenta: var(--em-terminal-bright-magenta);
+    --xterm-bright-cyan: var(--em-terminal-bright-cyan);
+    --xterm-bright-white: var(--em-terminal-bright-white);
 
     --foreground-diff-added: var(--green-9);
     --foreground-diff-modified: var(--amber-9);
@@ -667,6 +683,22 @@
     --xterm-cursor-accent: var(--foreground-inverse);
     --xterm-selection-bg: color(display-p3 0.224 0.557 1 / 0.475);
     --xterm-selection-fg: var(--blue-11);
+    --xterm-black: var(--em-terminal-black);
+    --xterm-red: var(--em-terminal-red);
+    --xterm-green: var(--em-terminal-green);
+    --xterm-yellow: var(--em-terminal-yellow);
+    --xterm-blue: var(--em-terminal-blue);
+    --xterm-magenta: var(--em-terminal-magenta);
+    --xterm-cyan: var(--em-terminal-cyan);
+    --xterm-white: var(--em-terminal-white);
+    --xterm-bright-black: var(--em-terminal-bright-black);
+    --xterm-bright-red: var(--em-terminal-bright-red);
+    --xterm-bright-green: var(--em-terminal-bright-green);
+    --xterm-bright-yellow: var(--em-terminal-bright-yellow);
+    --xterm-bright-blue: var(--em-terminal-bright-blue);
+    --xterm-bright-magenta: var(--em-terminal-bright-magenta);
+    --xterm-bright-cyan: var(--em-terminal-bright-cyan);
+    --xterm-bright-white: var(--em-terminal-bright-white);
 
     --foreground-diff-added: var(--green-10);
     --foreground-diff-modified: var(--amber-9);
