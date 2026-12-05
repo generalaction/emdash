@@ -61,6 +61,7 @@ export const storedBaseProjectSettingsSchema = z.object({
   baseRemote: z.string().optional(),
   pushRemote: z.string().optional(),
   integrationAccounts: storedIntegrationAccountsSchema.optional(),
+  jiraSyncJql: z.string().trim().optional(),
   agentGitCredentials: agentGitCredentialsSettingSchema.optional(),
   /**
    * Overrides the app-wide branch prefix; an empty string means no prefix.
