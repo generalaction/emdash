@@ -192,8 +192,9 @@ export class SessionRouter implements InboundRouter {
     if (!resolved) return Promise.resolve(CANCELLED_PERMISSION);
     if (resolved.kind === 'child') {
       // A subagent's request goes to the parent conversation's permission UI and is answered
-      // on the same request. Being idle is no reason to refuse: a resumed child can ask
-      // before its `running` update. A run a Stop has claimed can no longer ask.
+      // on the same request. A child that reported idle is not refused here: a resumed child
+      // can ask before its `running` update, and the session knows whether anything still
+      // runs. A run a Stop has claimed can no longer ask.
       if (resolved.route.claim) {
         this.logger.warn('SessionManager: cancelled permission request from a stopping child', {
           processOwner,

@@ -503,7 +503,9 @@ describe('SessionCell provider results after disposal', () => {
 });
 describe('SessionCell permissions', () => {
   it('brokers permission requests through the per-cell broker', async () => {
-    const { cell } = makeCell();
+    const { cell, agent } = makeCell();
+    agent.prompt = vi.fn().mockReturnValue(new Promise(() => {}));
+    void cell.prompt({ text: 'work' });
     const permission = cell.requestPermission({
       sessionId: 'session-1',
       toolCall: { toolCallId: 'tool-1', title: 'Read a file', kind: 'read' },
@@ -524,8 +526,63 @@ describe('SessionCell permissions', () => {
     });
     expect(cell.sessionState.pendingPermissions).toHaveLength(0);
   });
-  it('drains pending permissions on dispose', async () => {
+  const ask = (toolCallId: string) => ({
+    sessionId: 'session-1',
+    toolCall: { toolCallId, title: 'Run a command' },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' as PermissionOptionKind }],
+  });
+
+  it('keeps an unprompted turn open until its permission request is answered', async () => {
+    vi.useFakeTimers();
     const { cell } = makeCell();
+    try {
+      cell.push({ kind: 'message', role: 'assistant', messageId: null, text: 'unprompted' });
+      const permission = cell.requestPermission(ask('tool-1'));
+      vi.advanceTimersByTime(1000);
+
+      expect(cell.sessionState).toMatchObject({ agentTurnActive: true, canCancel: true });
+      expect(cell.history().active).not.toBeNull();
+      cell.resolvePermission(cell.sessionState.pendingPermissions[0]!.requestId, 'allow');
+      await expect(permission).resolves.toMatchObject({ outcome: { outcome: 'selected' } });
+      vi.advanceTimersByTime(250);
+      expect(cell.sessionState.agentTurnActive).toBe(false);
+      expect(cell.history().active).toBeNull();
+    } finally {
+      cell.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a request that a background agent without a session may have made', async () => {
+    const { cell, agent } = makeCell();
+    let finish!: (result: { stopReason: 'end_turn' }) => void;
+    agent.prompt = vi.fn().mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const turn = cell.prompt({ text: 'work' });
+    cell.push({
+      kind: 'subagent',
+      toolCallId: 'launch-1',
+      agentId: 'agent-1',
+      title: 'Background agent',
+      status: 'in_progress',
+      parentToolCallId: null,
+      background: true,
+    });
+    await vi.waitFor(() => expect(agent.prompt).toHaveBeenCalledOnce());
+    const permission = cell.requestPermission(ask('tool-1'));
+    finish({ stopReason: 'end_turn' });
+    await turn;
+    expect(cell.sessionState.pendingPermissions).toHaveLength(1);
+
+    cell.push({ kind: 'subagent_update', agentId: 'agent-1', status: 'completed' });
+    expect(cell.sessionState.pendingPermissions).toEqual([]);
+    await expect(permission).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+    cell.dispose();
+  });
+
+  it('drains pending permissions on dispose', async () => {
+    const { cell, agent } = makeCell();
+    agent.prompt = vi.fn().mockReturnValue(new Promise(() => {}));
+    void cell.prompt({ text: 'work' });
     const permission = cell.requestPermission({
       sessionId: 'session-1',
       toolCall: { toolCallId: 'tool-2', title: 'Write a file', kind: 'edit' },
