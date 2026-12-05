@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import {
   decodeResourceUri,
@@ -29,6 +30,7 @@ const schemaSql = `
   CREATE TABLE editor_buffers (
     uri TEXT PRIMARY KEY,
     content TEXT NOT NULL,
+    base_etag TEXT,
     updated_at INTEGER NOT NULL
   ) STRICT;
 `;
@@ -54,13 +56,16 @@ export function editorBufferDatabasePath(appDatabasePath: string): string {
 }
 
 export type EditorBufferServiceDeps = {
-  handle: StoreHandle<SqliteConnection>;
+  /** Null when the store could not be opened: backups are off and every call is a no-op. */
+  handle: StoreHandle<SqliteConnection> | null;
   logger?: {
     error(message: string, error: unknown): void;
   };
 };
 
 export type EditorBufferEntry = { uri: ResourceUri; content: string };
+/** `baseEtag`: the disk version the unsaved edit started from. */
+export type EditorBufferBackup = { content: string; baseEtag?: string };
 
 /**
  * Crash-recovery buffer store keyed by ResourceUri. Keys are canonicalized
@@ -70,15 +75,40 @@ export type EditorBufferEntry = { uri: ResourceUri; content: string };
 export class EditorBufferService {
   constructor(private readonly deps: EditorBufferServiceDeps) {}
 
-  async saveBuffer(uri: ResourceUri, content: string): Promise<void> {
+  async saveBuffer(uri: ResourceUri, content: string, baseEtag?: string): Promise<void> {
+    if (!this.deps.handle) return;
     this.deps.handle.connection.run(
-      `INSERT INTO editor_buffers (uri, content, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT (uri) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
-      [canonicalResourceUri(uri), content, Date.now()]
+      `INSERT INTO editor_buffers (uri, content, base_etag, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (uri) DO UPDATE SET content = excluded.content,
+         base_etag = excluded.base_etag, updated_at = excluded.updated_at`,
+      [canonicalResourceUri(uri), content, baseEtag ?? null, Date.now()]
     );
   }
 
+  async getBuffer(uri: ResourceUri): Promise<EditorBufferBackup | null> {
+    if (!this.deps.handle) return null;
+    const [row] = this.deps.handle.connection.all<{ content: string; baseEtag: string | null }>(
+      `SELECT content, base_etag AS baseEtag FROM editor_buffers WHERE uri = ?`,
+      [canonicalResourceUri(uri)]
+    );
+    if (!row) return null;
+    return row.baseEtag === null
+      ? { content: row.content }
+      : { content: row.content, baseEtag: row.baseEtag };
+  }
+
+  /** Removes every buffer for files under `root` (a deleted task's workspace). */
+  async clearBuffersUnder(root: ResourceUri): Promise<void> {
+    if (!this.deps.handle) return;
+    const prefix = `${canonicalResourceUri(root)}/`;
+    this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE substr(uri, 1, ?) = ?`, [
+      prefix.length,
+      prefix,
+    ]);
+  }
+
   async clearBuffer(uri: ResourceUri): Promise<void> {
+    if (!this.deps.handle) return;
     this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE uri = ?`, [
       canonicalResourceUri(uri),
     ]);
@@ -91,6 +121,7 @@ export class EditorBufferService {
    * any workspace root.
    */
   async listBuffers(root?: ResourceUri): Promise<EditorBufferEntry[]> {
+    if (!this.deps.handle) return [];
     if (root === undefined) {
       return this.deps.handle.connection.all<EditorBufferEntry>(
         `SELECT uri, content FROM editor_buffers`
@@ -107,6 +138,7 @@ export class EditorBufferService {
   }
 
   async pruneStale(): Promise<void> {
+    if (!this.deps.handle) return;
     try {
       const cutoff = Date.now() - BUFFER_STALE_MS;
       this.deps.handle.connection.run(`DELETE FROM editor_buffers WHERE updated_at < ?`, [cutoff]);
@@ -116,7 +148,7 @@ export class EditorBufferService {
   }
 
   dispose(): void {
-    this.deps.handle.close();
+    this.deps.handle?.close();
   }
 }
 
@@ -126,12 +158,41 @@ function canonicalResourceUri(uri: ResourceUri): ResourceUri {
   return encodeResourceUri(decoded.data);
 }
 
+/**
+ * Opens the backup store without ever failing the caller. Only a file SQLite reports as not a
+ * database or corrupt is deleted and created again. Any other failure (a lock held by another
+ * process or a scanner, read-only, permissions, disk full, I/O) leaves every file exactly as it
+ * is, because it may hold the only copy of unsaved edits: backups are off for this run. The
+ * reason is logged once.
+ */
 export function createEditorBufferService(options: {
   databasePath: string;
   logger?: EditorBufferServiceDeps['logger'];
 }): EditorBufferService {
-  return new EditorBufferService({
-    handle: editorBufferSqliteStore.open(options.databasePath),
-    logger: options.logger,
-  });
+  const { databasePath, logger } = options;
+  const disabled = (error: unknown) => {
+    logger?.error('Unsaved-editor backups are off for this run; the store was left as is:', error);
+    return new EditorBufferService({ handle: null, logger });
+  };
+  try {
+    return new EditorBufferService({ handle: editorBufferSqliteStore.open(databasePath), logger });
+  } catch (openError) {
+    if (!isCorruptDatabaseError(openError)) return disabled(openError);
+    try {
+      for (const suffix of ['', '-wal', '-shm'])
+        rmSync(`${databasePath}${suffix}`, { force: true });
+      const handle = editorBufferSqliteStore.open(databasePath);
+      logger?.error('Unsaved-editor backup store was corrupt and has been recreated:', openError);
+      return new EditorBufferService({ handle, logger });
+    } catch (rebuildError) {
+      return disabled(rebuildError);
+    }
+  }
+}
+
+function isCorruptDatabaseError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return (
+    typeof code === 'string' && (code === 'SQLITE_NOTADB' || code.startsWith('SQLITE_CORRUPT'))
+  );
 }
