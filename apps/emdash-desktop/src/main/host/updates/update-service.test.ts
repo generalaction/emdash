@@ -136,6 +136,17 @@ describe('desktop update lifecycle', () => {
     expect(() => service.downloadUpdate()).not.toThrow();
   });
 
+  // #3583: on Windows, Restart opened the setup wizard and waited for Next instead of installing.
+  it('installs a downloaded update silently and relaunches the app', async () => {
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
   it('preserves active and ready updates when checks or late check events arrive', async () => {
     service.downloadUpdate();
     await service.checkForUpdates();
