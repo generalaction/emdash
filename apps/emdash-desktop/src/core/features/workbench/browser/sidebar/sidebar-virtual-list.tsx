@@ -35,11 +35,7 @@ import {
   useWorkspaceSlots,
 } from '@core/primitives/navigation/browser/navigation-hooks';
 import { cn } from '@core/primitives/styling/browser/cn';
-import {
-  groupIndexAfterMove,
-  projectDropIndex,
-  projectPlacementAfterMove,
-} from './group-drop-target';
+import { groupDrop, projectDropIndex, projectPlacementAfterMove } from './group-drop-target';
 import { SidebarProjectGroupItem } from './project-group-item';
 import { SidebarProjectItem } from './project-item';
 import { SidebarTaskItem } from './task-item';
@@ -108,14 +104,19 @@ export const SidebarVirtualList = observer(function SidebarVirtualList() {
   const navCollapsed = navStateRef.current.collapsed;
 
   const allDndIds = useMemo(() => rows.map(rowToDndId), [rows]);
-  // Slide rows to where the drop will put the project (see `projectDropIndex`).
+  // Slide rows to where the drop will put the project or group (see
+  // `projectDropIndex` and `groupDrop`).
   const sortingStrategy = useMemo<SortingStrategy>(
-    () => (args) =>
-      verticalListSortingStrategy(
-        rows[args.activeIndex]?.kind === 'project'
-          ? { ...args, overIndex: projectDropIndex(rows, args.activeIndex, args.overIndex) }
-          : args
-      ),
+    () => (args) => {
+      const kind = rows[args.activeIndex]?.kind;
+      const overIndex =
+        kind === 'project'
+          ? projectDropIndex(rows, args.activeIndex, args.overIndex)
+          : kind === 'group'
+            ? (groupDrop(rows, args.activeIndex, args.overIndex)?.slot ?? args.activeIndex)
+            : args.overIndex;
+      return verticalListSortingStrategy({ ...args, overIndex });
+    },
     [rows]
   );
   const activeDragIndex = activeDragId ? allDndIds.indexOf(activeDragId) : -1;
@@ -432,11 +433,11 @@ function applyDrop(
   if (from === -1 || to === -1 || from === to) return undefined;
 
   if (dragged.kind === 'group') {
+    const drop = groupDrop(rows, from, to);
     const oldPos = sidebar.projectGroups.findIndex((g) => g.id === dragged.groupId);
-    const newPos = groupIndexAfterMove(rows, from, to);
-    if (oldPos !== -1 && newPos !== oldPos) {
+    if (drop && oldPos !== -1) {
       // `moveGroupTo` counts positions before the group is removed.
-      sidebar.moveGroupTo(dragged.groupId, newPos > oldPos ? newPos + 1 : newPos);
+      sidebar.moveGroupTo(dragged.groupId, drop.index >= oldPos ? drop.index + 1 : drop.index);
     }
     return undefined;
   }
