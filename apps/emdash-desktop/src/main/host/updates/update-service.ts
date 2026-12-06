@@ -321,7 +321,7 @@ export class UpdateService implements Disposable {
 
     setTimeout(() => {
       try {
-        getAutoUpdater().quitAndInstall(false, true);
+        getAutoUpdater().quitAndInstall(true, true);
       } catch (error) {
         rollback(`quitAndInstall threw: ${formatUpdaterError(error)}`);
       }
