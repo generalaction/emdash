@@ -1,7 +1,9 @@
-import type { HostSettingsState } from './schemas';
-
+/** The `get` verb of the host-settings contract, typed structurally (no runtime import). */
 type HostSettingsReader = {
-  get(): Promise<{ success: true; data: HostSettingsState } | { success: false }>;
+  get(): Promise<
+    | { success: true; data: { settings: { agentEnvPassthrough?: readonly string[] } } }
+    | { success: false }
+  >;
 };
 
 /**

@@ -8,7 +8,7 @@ import { createAcpController } from '#runtimes/acp/node/api/controller';
 import { ChildAcpProcessHost } from '#runtimes/acp/node/node/child-process-host';
 import { AcpRuntime } from '#runtimes/acp/node/runtime/runtime';
 import type { AcpRuntimeDeps } from '#runtimes/acp/node/runtime/types';
-import { hostSettingsContract, readAgentEnvPassthrough } from '#runtimes/host-settings/api';
+import { readAgentEnvPassthrough } from '#services/agent-plugins/api/agent-env-passthrough';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
 import { conversationAttachmentsContract } from '#services/attachments/api';
@@ -19,6 +19,7 @@ import {
   createHostDependencyResolverFromDependency,
   hostDependencyResolverContract,
 } from '#services/host-dependencies/node';
+import { hostRuntimesDefinitions } from '#services/runtime-broker/api';
 import {
   createFileSessionIntentStore,
   createNoopSessionIntentStore,
@@ -51,7 +52,7 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
       conversations: requireContract(conversationReportsContract),
       attachments: requireContract(conversationAttachmentsContract),
       userEnv: requireContract(userShellEnvContract),
-      hostSettings: requireContract(hostSettingsContract),
+      hostSettings: requireContract(hostRuntimesDefinitions.hostSettings),
     },
     configSchema: acpComponentConfigSchema,
     create: ({ config, dependencies, instance, logger, scope }) => {

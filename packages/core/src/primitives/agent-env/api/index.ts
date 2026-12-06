@@ -205,11 +205,6 @@ export interface BuildAllowlistedAgentEnvOptions {
 
 const AGENT_ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** True for a name that `passthroughNames` accepts: letters, digits and `_`, not a digit first. */
-export function isAgentEnvPassthroughName(name: string): boolean {
-  return AGENT_ENV_NAME_PATTERN.test(name);
-}
-
 export type AgentEnvPlatform = 'posix' | 'windows';
 
 type EnvRecord = Readonly<Record<string, string | undefined>>;
@@ -245,7 +240,7 @@ export function buildAllowlistedAgentEnv(
   if (options.includeShellVar && shell) env.SHELL = shell;
 
   for (const name of options.passthroughNames ?? []) {
-    if (!isAgentEnvPassthroughName(name)) continue;
+    if (!AGENT_ENV_NAME_PATTERN.test(name)) continue;
     if (platform === 'windows') {
       if (name.toLowerCase() === 'shell' || getWindowsEnvKey(env, name) !== undefined) continue;
       const sourceKey = getWindowsEnvKey(sourceEnv, name);

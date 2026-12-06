@@ -319,7 +319,7 @@ describe('buildAllowlistedAgentEnv passthroughNames', () => {
 
     expect(env).not.toHaveProperty('BAD-NAME');
     expect(env).not.toHaveProperty('1ABC');
-    expect(env).not.toHaveProperty('');
+    expect(Object.keys(env)).not.toContain('');
     expect(env).not.toHaveProperty('LINEAR_PAT');
   });
 

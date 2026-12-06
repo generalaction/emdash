@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { isAgentEnvPassthroughName } from '#primitives/agent-env/api';
 
 /**
  * Per-host default settings (spec: activation-scripts-via-terminals, host settings):
@@ -40,9 +39,10 @@ export const hostSettingsStateSchema = z.object({
 
 export type HostSettingsState = z.infer<typeof hostSettingsStateSchema>;
 
+/** Same rule as `buildAllowlistedAgentEnv`, which also skips invalid names from a hand-edited file. */
 const agentEnvPassthroughNameSchema = z
   .string()
-  .refine(isAgentEnvPassthroughName, 'Use letters, digits and _, and do not start with a digit');
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Use letters, digits and _, and do not start with a digit');
 
 /**
  * Partial update: absent fields stay untouched, `null` clears a field back to
