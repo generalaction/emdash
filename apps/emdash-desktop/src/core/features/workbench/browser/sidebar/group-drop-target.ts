@@ -1,15 +1,47 @@
 import { arrayMove } from '@dnd-kit/sortable';
 import type { SidebarRow } from './sidebar-store';
 
+export type GroupDrop = {
+  /** Position among the other groups, not counting the moved group. */
+  index: number;
+  /** Row the dragged header slides to, so the list shows where it will land. */
+  slot: number;
+};
+
 /**
- * Position among the other groups after the sortable list moves a group's
- * header from `from` to `to`, as the sliding rows show it: after every group
- * header above it. Landing among a group's projects puts it after that group.
+ * Where a group dropped on row `to` lands. A group only sits between whole
+ * groups: dropped on a header it takes that header's place, dropped on a
+ * project it goes right after that project's group (first when the project is
+ * ungrouped). `slot` is the row it lands on, which the sliding rows show.
+ * `null` when nothing changes.
  */
-export function groupIndexAfterMove(rows: readonly SidebarRow[], from: number, to: number): number {
-  return arrayMove([...rows], from, to)
-    .slice(0, to)
-    .filter((row) => row.kind === 'group').length;
+export function groupDrop(rows: readonly SidebarRow[], from: number, to: number): GroupDrop | null {
+  const dragged = rows[from];
+  const over = rows[to];
+  if (dragged?.kind !== 'group' || !over || over.kind === 'task' || from === to) return null;
+  const others = rows.filter((_, i) => i !== from);
+  const headers = others.flatMap((row) => (row.kind === 'group' ? [row.groupId] : []));
+  let index = 0;
+  if (over.kind === 'group') {
+    index = headers.indexOf(over.groupId) + (from < to ? 1 : 0);
+  } else {
+    const header = sectionHeader(rows, to, from);
+    index = header ? headers.indexOf(header) + 1 : 0;
+  }
+  const current = rows.slice(0, from).filter((row) => row.kind === 'group').length;
+  if (index === current) return null;
+  const next = headers[index];
+  const slot = others.findIndex((row) => row.kind === 'group' && row.groupId === next);
+  return { index, slot: slot === -1 ? others.length : slot };
+}
+
+/** Id of the group header above row `at`, skipping row `skip`; `undefined` when ungrouped. */
+function sectionHeader(rows: readonly SidebarRow[], at: number, skip: number): string | undefined {
+  for (let i = at - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (i !== skip && row?.kind === 'group') return row.groupId;
+  }
+  return undefined;
 }
 
 export type ProjectPlacement = {

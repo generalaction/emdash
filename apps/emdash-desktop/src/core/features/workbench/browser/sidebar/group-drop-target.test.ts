@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  groupIndexAfterMove,
-  projectDropIndex,
-  projectPlacementAfterMove,
-} from './group-drop-target';
+import { groupDrop, projectDropIndex, projectPlacementAfterMove } from './group-drop-target';
 import type { SidebarRow } from './sidebar-store';
 
 // Folded for a project drag: 0 p-ungrouped | 1 [A] | 2 p-a1 | 3 p-a2 | 4 [B] | 5 [C] | 6 p-c
@@ -17,20 +13,28 @@ const rows: SidebarRow[] = [
   { kind: 'project', projectId: 'p-c' },
 ];
 
-describe('groupIndexAfterMove', () => {
-  // A dragged group is folded to its header: rows as in `rows` above.
-  it('moves a group among the others', () => {
-    expect(groupIndexAfterMove(rows, 5, 1)).toBe(0);
-    expect(groupIndexAfterMove(rows, 1, 4)).toBe(1);
-    expect(groupIndexAfterMove(rows, 1, 6)).toBe(2);
+describe('groupDrop', () => {
+  // A dragged group is folded to its header, so B and C show no projects here.
+  it('takes the place of the header it is dropped on', () => {
+    expect(groupDrop(rows, 4, 1)).toEqual({ index: 0, slot: 1 });
+    expect(groupDrop(rows, 4, 5)).toEqual({ index: 2, slot: 6 });
+    expect(groupDrop(rows, 5, 4)).toEqual({ index: 1, slot: 4 });
   });
 
-  it('goes after a group when it lands among its projects', () => {
-    expect(groupIndexAfterMove(rows, 5, 2)).toBe(1);
+  it('goes right after the group of the project it is dropped on', () => {
+    expect(groupDrop(rows, 5, 3)).toEqual({ index: 1, slot: 4 });
+    expect(groupDrop(rows, 5, 2)).toEqual({ index: 1, slot: 4 });
+    expect(groupDrop(rows, 4, 6)).toEqual({ index: 2, slot: 6 });
   });
 
-  it('goes first when it lands among the ungrouped projects', () => {
-    expect(groupIndexAfterMove(rows, 4, 0)).toBe(0);
+  it('goes first when dropped on an ungrouped project', () => {
+    expect(groupDrop(rows, 4, 0)).toEqual({ index: 0, slot: 1 });
+  });
+
+  it('is null when the group stays where it is', () => {
+    expect(groupDrop(rows, 4, 2)).toBeNull();
+    expect(groupDrop(rows, 4, 4)).toBeNull();
+    expect(groupDrop(rows, 2, 4)).toBeNull();
   });
 });
 
