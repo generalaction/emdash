@@ -27,6 +27,42 @@ export type ListWorkspacesInput = z.infer<typeof listWorkspacesInputSchema>;
 
 export const workspaceRegistryDomain = 'workspaceRegistry' as const;
 
+export const workspaceDatabaseSpaceSchema = z.object({
+  /** Size of the app database in bytes (page count × page size). */
+  totalBytes: z.number(),
+  /** Bytes held by free pages that `VACUUM` can return to the file system. */
+  freeBytes: z.number(),
+});
+export type WorkspaceDatabaseSpace = z.infer<typeof workspaceDatabaseSpaceSchema>;
+
+const workspaceCleanupCountsSchema = z.object({
+  /** Already-untracked rows that nothing references, deleted for good. */
+  deletedRecords: z.number(),
+  /** Live `missing` worktree rows that nothing references, untracked. */
+  missingWorktrees: z.number(),
+  /** Untracked rows kept because their host is offline or still lists the record. */
+  waitingForHost: z.number(),
+});
+
+export const workspaceCleanupPreviewSchema = workspaceCleanupCountsSchema.extend({
+  database: workspaceDatabaseSpaceSchema,
+});
+export type WorkspaceCleanupPreview = z.infer<typeof workspaceCleanupPreviewSchema>;
+
+export const workspaceCleanupReportSchema = workspaceCleanupCountsSchema.extend({
+  compaction: z.discriminatedUnion('status', [
+    z.object({ status: z.literal('skipped') }),
+    z.object({
+      status: z.literal('done'),
+      bytesBefore: z.number(),
+      bytesAfter: z.number(),
+      bytesFreed: z.number(),
+    }),
+    z.object({ status: z.literal('failed'), message: z.string() }),
+  ]),
+});
+export type WorkspaceCleanupReport = z.infer<typeof workspaceCleanupReportSchema>;
+
 export const workspaceClaimErrorSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('workspace-identity-conflict'),
@@ -183,6 +219,25 @@ export const workspaceRegistryWireContract = defineContract({
   abandonWorkspaceRemoval: procedure({
     input: z.object({ workspaceId: z.string().min(1) }),
     output: z.void(),
+  }),
+
+  /**
+   * Counts what the explicit cleanup would remove, plus the database size and free
+   * space. Reads the mirror only; changes nothing.
+   */
+  previewWorkspaceCleanup: procedure({
+    input: z.void(),
+    output: workspaceCleanupPreviewSchema,
+  }),
+
+  /**
+   * User-triggered cleanup: deletes untracked rows that no task or project
+   * references and that the host no longer lists, untracks unreferenced `missing`
+   * worktree rows, and optionally runs `VACUUM`. Never runs on its own.
+   */
+  runWorkspaceCleanup: procedure({
+    input: z.object({ compactDatabase: z.boolean() }),
+    output: workspaceCleanupReportSchema,
   }),
 });
 

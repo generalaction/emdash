@@ -84,6 +84,7 @@ import type { WorkspacePlacementResolver } from '@core/features/workspaces/api/n
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import type { WorkspaceIdentityService } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { createLifecycleScriptsWireController } from '@core/features/workspaces/node/lifecycle-scripts-wire-controller';
+import type { HostRecordIndex } from '@core/features/workspaces/node/operations/workspace-cleanup';
 import {
   createProjectSettingsWireController,
   createProjectWorkspacesWireController,
@@ -153,6 +154,8 @@ export type DesktopControllerContext = {
   readonly pullRequestsRegistration?: { refreshOpenProject(projectId: string): Promise<void> };
   readonly providerSettings: ProviderOverrideSettings;
   readonly reconcileSweep: ReconcileSweepHandle;
+  /** Latest host registry snapshot ids, read by the explicit workspace cleanup. */
+  readonly workspaceHostRecords: HostRecordIndex;
   readonly hosts: Hosts;
   readonly runtimeClients: {
     getMementosRuntimeClient(): Promise<MementosRuntimeClient>;
@@ -353,8 +356,13 @@ export const desktopNodeControllers = {
     },
   },
   workspaceRegistry: {
-    create: ({ db, reconcileSweep, runtimes }) =>
-      createWorkspaceRegistryWireController({ db, runtimes, sweep: reconcileSweep }),
+    create: ({ db, reconcileSweep, runtimes, workspaceHostRecords }) =>
+      createWorkspaceRegistryWireController({
+        db,
+        runtimes,
+        sweep: reconcileSweep,
+        hostRecords: workspaceHostRecords,
+      }),
   },
   lifecycleScripts: {
     create: ({ runtimes, workspaceIdentity }) =>

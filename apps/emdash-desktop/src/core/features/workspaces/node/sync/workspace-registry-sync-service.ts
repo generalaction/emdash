@@ -7,6 +7,10 @@ import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { observe, remote, whenReady } from '@emdash/wire/state';
 import type { WorkspaceHostIdentity } from '@core/features/workspaces/api/node/registry';
+import {
+  HostRecordSnapshots,
+  type HostRecordIndex,
+} from '@core/features/workspaces/node/operations/workspace-cleanup';
 import type { AppDb } from '@core/services/app-db/node/db';
 import {
   applyWorkspaceRegistrySnapshot,
@@ -33,6 +37,7 @@ export interface WorkspaceRegistrySyncServiceOptions {
 export class WorkspaceRegistrySyncService {
   private readonly attachments = new Map<string, Scope>();
   private readonly reportedIdentityConflicts = new Set<string>();
+  private readonly snapshots = new HostRecordSnapshots();
   private disposed = false;
 
   constructor(private readonly options: WorkspaceRegistrySyncServiceOptions) {
@@ -70,8 +75,13 @@ export class WorkspaceRegistrySyncService {
               host: hostIdentity,
               records: parsed,
             });
+            if (this.attachments.get(key) === scope) {
+              this.snapshots.record(host, Object.values(parsed).map((record) => record.id));
+            }
           })
           .catch((error) => {
+            // A failed delivery leaves the mirror unconfirmed: cleanup purges nothing here.
+            this.snapshots.forget(host);
             if (error instanceof WorkspaceIdentityConflictError) {
               identityFailed = true;
               const fingerprint = error.fingerprint();
@@ -93,7 +103,16 @@ export class WorkspaceRegistrySyncService {
     if (this.attachments.get(key) !== scope) await scope.dispose();
   }
 
+  /**
+   * The ids in each attached host's latest applied snapshot. A host that is detached
+   * or has not delivered yet has no entry, so cleanup purges none of its rows.
+   */
+  get hostRecords(): HostRecordIndex {
+    return this.snapshots;
+  }
+
   detachHost(host: HostRef): void {
+    this.snapshots.forget(host);
     const scope = this.attachments.get(hostRefKey(host));
     if (!scope) return;
     this.attachments.delete(hostRefKey(host));
@@ -102,6 +121,7 @@ export class WorkspaceRegistrySyncService {
 
   dispose(): void {
     this.disposed = true;
+    this.snapshots.clear();
     for (const scope of this.attachments.values()) {
       void scope.dispose();
     }

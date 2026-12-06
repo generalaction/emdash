@@ -125,5 +125,20 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
 
     await service.attachHost(LOCAL_HOST_REF);
     expect(onError).toHaveBeenCalledTimes(1);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
+  });
+
+  it('indexes the ids of the latest applied snapshot until the host detaches', async () => {
+    hostRecords.set({ a: hostRecord('a', '/a') });
+    await service.attachHost(LOCAL_HOST_REF);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toEqual(new Set(['a']));
+
+    hostRecords.set({ b: hostRecord('b', '/b') });
+    await vi.waitFor(() =>
+      expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toEqual(new Set(['b']))
+    );
+
+    service.detachHost(LOCAL_HOST_REF);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
   });
 });
