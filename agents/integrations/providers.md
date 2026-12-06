@@ -7,9 +7,9 @@
 - `src/main/core/dependencies/dependency-managers.ts`
 - `src/main/core/pty/`
 
-## Current Providers (38)
+## Current Providers (39)
 
-codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, pi, prime-agent, autohand, letta, mimocode, zero, bob
+codex, claude, grok, devin, qwen, qoder, droid, antigravity, cursor, copilot, amp, commandcode, opencode, hermes, charm, auggie, goose, kimi, kilocode, kiro, rovo, cline, codebuddy, continue, codebuff, freebuff, mistral, muse, jules, junie, oh-my-pi, omh, pi, prime-agent, autohand, letta, mimocode, zero, bob
 
 ## Current ACP-Capable Providers (24)
 
@@ -121,6 +121,10 @@ for which variables reach a spawned agent.
 OpenAI, Anthropic, Google, DeepSeek, Qwen, and more through one API key (`sk-orca-…`). OpenCode
 resolves `orcarouter/*` models through its models.dev catalog, so setting `ORCAROUTER_API_KEY` lets
 you select an OrcaRouter model from the OpenCode model picker.
+
+## Oh My Hermes terminal
+
+The `omh` provider opens the separately installed Oh My Hermes TUI. Prompts are typed into the terminal; there is no `omh acp` or prompt CLI flag. Approval and model settings are managed inside OMH. Resume uses a captured Hermes session ID when available, otherwise it opens OMH's session picker; the Emdash conversation UUID is never sent as a Hermes session ID.
 
 ## Provider Runtime Notes
 
