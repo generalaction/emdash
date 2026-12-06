@@ -3,6 +3,7 @@ import type { Logger } from '@emdash/shared/logger';
 import type { PluginRegistry } from '@emdash/shared/plugins';
 import { defineWireComponent, requireContract } from '@emdash/wire/worker';
 import { z } from 'zod';
+import { hostSettingsContract, readAgentEnvPassthrough } from '#runtimes/host-settings/api';
 import { tuiAgentsContract } from '#runtimes/tui-agents/api';
 import { createTuiAgentsController } from '#runtimes/tui-agents/node/api/controller';
 import { cleanupStalePromptSpills } from '#runtimes/tui-agents/node/runtime/prompt-spill';
@@ -48,6 +49,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
       hostDependencies: requireContract(hostDependencyResolverContract),
       conversations: requireContract(conversationReportsContract),
       userEnv: requireContract(userShellEnvContract),
+      hostSettings: requireContract(hostSettingsContract),
       gitCredentialChannels: requireContract(gitCredentialChannelsContract),
     },
     configSchema: tuiAgentsComponentConfigSchema,
@@ -70,6 +72,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
+        agentEnvPassthrough: () => readAgentEnvPassthrough(dependencies.hostSettings),
       });
       const runtime = new TuiAgentsRuntime({
         agentHost,

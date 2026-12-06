@@ -8,6 +8,7 @@ import { createAcpController } from '#runtimes/acp/node/api/controller';
 import { ChildAcpProcessHost } from '#runtimes/acp/node/node/child-process-host';
 import { AcpRuntime } from '#runtimes/acp/node/runtime/runtime';
 import type { AcpRuntimeDeps } from '#runtimes/acp/node/runtime/types';
+import { hostSettingsContract, readAgentEnvPassthrough } from '#runtimes/host-settings/api';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
 import { conversationAttachmentsContract } from '#services/attachments/api';
@@ -50,6 +51,7 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
       conversations: requireContract(conversationReportsContract),
       attachments: requireContract(conversationAttachmentsContract),
       userEnv: requireContract(userShellEnvContract),
+      hostSettings: requireContract(hostSettingsContract),
     },
     configSchema: acpComponentConfigSchema,
     create: ({ config, dependencies, instance, logger, scope }) => {
@@ -72,6 +74,7 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
         fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
+        agentEnvPassthrough: () => readAgentEnvPassthrough(dependencies.hostSettings),
       });
       const acp = new AcpRuntime({
         agentHost,

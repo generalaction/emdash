@@ -195,6 +195,19 @@ export interface BuildAllowlistedAgentEnvOptions {
   username?: string;
   includeShellVar?: boolean;
   platform?: AgentEnvPlatform;
+  /**
+   * Extra variable names that the user allows on this machine (host settings
+   * `agentEnvPassthrough`). Only names are configured; values come from `sourceEnv`. A name never
+   * replaces a key that the built-in rules already set or deliberately omit.
+   */
+  passthroughNames?: readonly string[];
+}
+
+const AGENT_ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** True for a name that `passthroughNames` accepts: letters, digits and `_`, not a digit first. */
+export function isAgentEnvPassthroughName(name: string): boolean {
+  return AGENT_ENV_NAME_PATTERN.test(name);
 }
 
 export type AgentEnvPlatform = 'posix' | 'windows';
@@ -230,6 +243,20 @@ export function buildAllowlistedAgentEnv(
   if (tmpDir) env.TMPDIR = tmpDir;
   if (sshAuthSock) env.SSH_AUTH_SOCK = sshAuthSock;
   if (options.includeShellVar && shell) env.SHELL = shell;
+
+  for (const name of options.passthroughNames ?? []) {
+    if (!isAgentEnvPassthroughName(name)) continue;
+    if (platform === 'windows') {
+      if (name.toLowerCase() === 'shell' || getWindowsEnvKey(env, name) !== undefined) continue;
+      const sourceKey = getWindowsEnvKey(sourceEnv, name);
+      const value = sourceKey ? sourceEnv[sourceKey] : undefined;
+      if (sourceKey && value) env[sourceKey] = value;
+    } else {
+      if (name === 'SHELL' || env[name] !== undefined) continue;
+      const value = sourceEnv[name];
+      if (value) env[name] = value;
+    }
+  }
 
   return env;
 }

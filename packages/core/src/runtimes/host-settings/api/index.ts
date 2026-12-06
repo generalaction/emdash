@@ -1,3 +1,4 @@
+export { readAgentEnvPassthrough } from '#runtimes/host-settings/api/agent-env-passthrough';
 export {
   hostSettingsContract,
   type HostSettingsContract,
