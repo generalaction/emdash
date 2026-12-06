@@ -131,6 +131,7 @@ describe('SETTINGS_SEARCH_INDEX integrity', () => {
     expect(matchedTabsForQuery('font')).toContain('interface');
     expect(matchedTabsForQuery('worktree storage')).toEqual(['workspaces-local']);
     expect(matchedTabsForQuery('cookies')).toEqual(['browser']);
+    expect(matchedTabsForQuery('vacuum')).toEqual(['system']);
   });
 
   it('resolves SettingRow auto-derived ids: slugified labels match entry ids for row-backed settings', () => {

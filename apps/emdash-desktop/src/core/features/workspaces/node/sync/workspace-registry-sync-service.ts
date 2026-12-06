@@ -76,7 +76,10 @@ export class WorkspaceRegistrySyncService {
               records: parsed,
             });
             if (this.attachments.get(key) === scope) {
-              this.snapshots.record(host, Object.values(parsed).map((record) => record.id));
+              this.snapshots.record(
+                host,
+                Object.values(parsed).map((record) => record.id)
+              );
             }
           })
           .catch((error) => {

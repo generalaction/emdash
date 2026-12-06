@@ -203,7 +203,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     label: 'Clean up workspace records',
     tab: 'system',
     description: 'Delete removed workspace records and compact the app database.',
-    keywords: ['cleanup', 'vacuum', 'database', 'disk', 'storage', 'missing worktrees'],
+    keywords: ['cleanup', 'vacuum', 'compact', 'database', 'records'],
   },
 
   // Conversations
