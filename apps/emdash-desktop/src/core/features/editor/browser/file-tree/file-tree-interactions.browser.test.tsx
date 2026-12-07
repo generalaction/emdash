@@ -345,6 +345,45 @@ describe('file tree browser interactions', () => {
     );
   });
 
+  it.each(['row', 'root'])('leaves focus in a dialog opened by the %s menu', async (menu) => {
+    function Tree() {
+      const [open, setOpen] = useState(false);
+      const items = () => [{ id: 'delete', label: 'Delete', onSelect: () => setOpen(true) }];
+      return (
+        <>
+          <FileTree {...props} getContextMenuItems={items} getRootContextMenuItems={items} />
+          <Dialog.Root open={open} onOpenChange={setOpen}>
+            <Dialog.Content>
+              <Dialog.Title>Delete file?</Dialog.Title>
+              <Dialog.Close>Cancel</Dialog.Close>
+              <button type="button">Delete</button>
+            </Dialog.Content>
+          </Dialog.Root>
+        </>
+      );
+    }
+    await act(async () => root.render(<Tree />));
+    const row = page.getByRole('button', { name: 'README.md' });
+    await row.click({ button: 'right' });
+    if (menu === 'root') {
+      // The root menu has a virtual anchor; give it a previous focus target to return to.
+      await userEvent.keyboard('{Escape}');
+      await expect.element(row).toHaveFocus();
+      await page.getByRole('region', { name: 'File tree' }).click({
+        button: 'right',
+        position: { x: 100, y: 120 },
+      });
+    }
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect
+      .poll(() => document.querySelector('[data-slot="context-menu-content"]'))
+      .toBeNull();
+    const dialog = page.getByRole('dialog', { name: 'Delete file?' });
+    await expect.element(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.keyboard('{Tab}');
+    await expect.element(dialog.getByRole('button', { name: 'Delete' })).toHaveFocus();
+  });
+
   it.each([
     ['New File', 'file', 'File name'],
     ['New Folder', 'directory', 'Folder name'],

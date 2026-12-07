@@ -344,7 +344,7 @@ function FileTreeInner(
       {rootMenuItems?.length ? (
         <ContextMenu.Root>
           <ContextMenu.Trigger {...bodyProps}>{bodyInnerContent}</ContextMenu.Trigger>
-          <ContextMenu.Content finalFocus={() => !hasInlineInput}>
+          <FileTreeMenuContent hasInlineInput={hasInlineInput}>
             {rootMenuItems.map((item) => (
               <ContextMenu.Item
                 key={item.id}
@@ -356,7 +356,7 @@ function FileTreeInner(
                 {item.label}
               </ContextMenu.Item>
             ))}
-          </ContextMenu.Content>
+          </FileTreeMenuContent>
         </ContextMenu.Root>
       ) : (
         <div {...bodyProps}>{bodyInnerContent}</div>
@@ -493,12 +493,9 @@ function FileTreeInner(
     return (
       <ContextMenu.Root>
         <ContextMenu.Trigger className={styles.rowWrapper}>{content}</ContextMenu.Trigger>
-        <ContextMenu.Content
-          finalFocus={() => {
-            // Rename replaces the trigger. Don't fall back to an earlier popup's focus target.
-            const button = rowButtons.current.get(normalizedPath);
-            return !hasInlineInput && button?.isConnected ? button : false;
-          }}
+        <FileTreeMenuContent
+          hasInlineInput={hasInlineInput}
+          getRowButton={() => rowButtons.current.get(normalizedPath)}
         >
           {menuItems.map((item) => (
             <ContextMenu.Item
@@ -511,7 +508,7 @@ function FileTreeInner(
               {item.label}
             </ContextMenu.Item>
           ))}
-        </ContextMenu.Content>
+        </FileTreeMenuContent>
       </ContextMenu.Root>
     );
   }
@@ -756,6 +753,38 @@ function FileTreeInner(
 }
 
 export const FileTree = React.forwardRef(FileTreeInner);
+
+function FileTreeMenuContent({
+  hasInlineInput,
+  getRowButton,
+  children,
+}: React.PropsWithChildren<{
+  hasInlineInput: boolean;
+  getRowButton?: () => HTMLButtonElement | undefined;
+}>) {
+  const popup = React.useRef<HTMLDivElement>(null);
+  return (
+    <ContextMenu.Content
+      ref={popup}
+      finalFocus={() => {
+        const menu = popup.current;
+        const doc = menu?.ownerDocument ?? document;
+        // A menu action can focus a dialog before the menu's exit animation finishes.
+        if (
+          hasInlineInput ||
+          (doc.activeElement !== doc.body && !menu?.contains(doc.activeElement))
+        ) {
+          return false;
+        }
+        if (!getRowButton) return true;
+        const button = getRowButton();
+        return button?.isConnected ? button : false;
+      }}
+    >
+      {children}
+    </ContextMenu.Content>
+  );
+}
 
 function DraftRow({
   kind,
