@@ -129,8 +129,9 @@ describe('createMachinesWireController system dependencies', () => {
       git: ok({
         id: 'git',
         name: 'Git',
-        tier: 'required',
+        group: 'required',
         status: 'available',
+        bundled: false,
         path: '/usr/bin/git',
         installDocs: 'https://git-scm.com/downloads',
         installOptions: GIT_DEPENDENCY_DESCRIPTOR.installCommands?.macos ?? [],
@@ -188,8 +189,9 @@ describe('createMachinesWireController system dependencies', () => {
       git: ok({
         id: 'git',
         name: 'Git',
-        tier: 'required',
+        group: 'required',
         status: 'available',
+        bundled: false,
         path: '/usr/bin/git',
         installDocs: 'https://git-scm.com/downloads',
         installOptions: GIT_DEPENDENCY_DESCRIPTOR.installCommands?.macos ?? [],

@@ -78,8 +78,8 @@ vi.mock('../components/machine-status-kind', () => ({
   deriveMachineStatusKind: () => 'idle',
 }));
 
-vi.mock('../components/machine-system-dependencies', () => ({
-  MachineSystemDependenciesCard: () => null,
+vi.mock('../components/machine-dependency-cards', () => ({
+  MachineDependencyCards: () => null,
 }));
 
 vi.mock('../components/workspace-server-card', () => ({

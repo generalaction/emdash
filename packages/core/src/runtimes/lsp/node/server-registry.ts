@@ -120,7 +120,7 @@ export async function resolveLanguageServer(
     (resolved.success && resolved.data.source.kind === 'auto') ||
     (!resolved.success && resolved.error.type === 'missing')
   ) {
-    const bundled = await bundledLanguageServer(key.serverId, env);
+    const bundled = await bundledLanguageServer(definition.dependencyId, env);
     if (bundled) {
       return {
         ...bundled,
@@ -130,7 +130,7 @@ export async function resolveLanguageServer(
   }
   if (!resolved.success)
     throw new Error(
-      `${languageServers.find((server) => server.id === key.serverId)?.name ?? key.serverId} language server is unavailable on this host. Install or select it in machine dependencies, then restart language services.`
+      `${languageServers.find((server) => server.id === key.serverId)?.name ?? key.serverId} language server is unavailable on this host. Check the Language servers section in machine settings, then restart language services.`
     );
   return {
     command: resolved.data.path,
