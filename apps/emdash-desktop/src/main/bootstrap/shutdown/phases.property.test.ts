@@ -114,7 +114,10 @@ describe('runQuitCleanup (property)', () => {
             calls.outcome.set('projects-dispose', projectsDispose);
             configureQuitCleanupServices({
               automations: { stop: vi.fn() },
-              editorBuffers: { dispose: step('editor-buffers') as () => void },
+              editorBuffers: {
+                dispose: step('editor-buffers') as () => void,
+                retryFailedClears: () => {},
+              },
               projects: {
                 release: step('projects-release') as () => Promise<void>,
                 dispose: step('projects-dispose') as () => Promise<void>,

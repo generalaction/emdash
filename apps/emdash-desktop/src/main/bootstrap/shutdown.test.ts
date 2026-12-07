@@ -86,9 +86,10 @@ afterEach(() => {
 
 describe('quit cleanup phases', () => {
   it('closes the database after app scope and telemetry', async () => {
+    const retryFailedClears = vi.fn();
     configureQuitCleanupServices({
       automations: { stop: mocks.automationsStop },
-      editorBuffers: { dispose: mocks.editorBuffersDispose },
+      editorBuffers: { dispose: mocks.editorBuffersDispose, retryFailedClears },
       projects: {
         dispose: mocks.projectsDispose,
         release: mocks.projectsRelease,
@@ -101,6 +102,10 @@ describe('quit cleanup phases', () => {
 
     expect(mocks.closeAppDb).toHaveBeenCalledOnce();
     expect(mocks.editorBuffersDispose).toHaveBeenCalledOnce();
+    // Backup clears that failed get one last bounded try before the store closes.
+    expect(retryFailedClears.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.editorBuffersDispose.mock.invocationCallOrder[0]!
+    );
     expect(mocks.projectsRelease.mock.invocationCallOrder[0]!).toBeLessThan(
       mocks.runtimesDispose.mock.invocationCallOrder[0]!
     );
@@ -479,10 +484,11 @@ describe('unsaved-buffer backup flush requests', () => {
     }
   );
 
-  it('asks the renderer to flush when the window loses focus', () => {
+  it('asks the renderer to flush and retries failed clears when the window loses focus', () => {
     const { window, fire } = fakeWindow();
     const emit = vi.fn();
-    requestBackupFlushes(window as never, emit);
+    const retryFailedClears = vi.fn();
+    requestBackupFlushes(window as never, emit, retryFailedClears);
 
     fire('blur');
 
@@ -490,5 +496,17 @@ describe('unsaved-buffer backup flush requests', () => {
       type: 'flush-editor-backups',
       reason: 'window-blur',
     });
+    expect(retryFailedClears).toHaveBeenCalledOnce();
+  });
+
+  it('does no store work on a session end, so it never waits on a locked store', () => {
+    const { window, fire } = fakeWindow();
+    const retryFailedClears = vi.fn();
+    requestBackupFlushes(window as never, vi.fn(), retryFailedClears);
+
+    fire('query-session-end', { reasons: ['shutdown'], preventDefault: vi.fn() });
+    fire('session-end', { reasons: ['shutdown'], preventDefault: vi.fn() });
+
+    expect(retryFailedClears).not.toHaveBeenCalled();
   });
 });

@@ -1322,6 +1322,33 @@ describe('OpenFileStore', () => {
       expect(toastInfo).not.toHaveBeenCalled();
     });
 
+    it("drops a saved file's backup whose clear failed instead of restoring it", async () => {
+      const path = '/repo/src/index.ts';
+      const first = start();
+      const { entry } = await openReady(first, path, 'disk text', 'e1');
+      bufferHandle(entry).setText('saved text');
+      first.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => first.backups.has(entry.uri));
+      first.beforeClear.mockImplementationOnce(() => Promise.reject(new Error('locked')));
+      const row = first.backups.get(entry.uri)!;
+      expect(await first.store.save(entry)).toEqual(ok(undefined));
+      // The store was locked: the clear failed and the row survived the app's end.
+      const disk = first.diskContent(first.diskKey(path));
+
+      const next = start();
+      next.backups.set(entry.uri, row);
+      const reopened = await openReady(
+        next,
+        path,
+        'saved text',
+        disk?.kind === 'text' ? disk.etag : 'e2'
+      );
+
+      await waitFor(() => !next.backups.has(entry.uri));
+      expect(reopened.entry.dirty).toBe(false);
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
     it('never clobbers edits typed before the backup arrived', async () => {
       const h = start();
       const path = '/repo/src/index.ts';

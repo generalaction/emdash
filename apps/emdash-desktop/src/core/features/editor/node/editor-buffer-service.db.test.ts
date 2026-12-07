@@ -202,31 +202,26 @@ describe('EditorBufferService', () => {
       service = createEditorBufferService({ databasePath });
     });
 
-    // Opening waits out SQLite's 5 s busy timeout before giving up.
-    it(
-      'keeps a locked healthy store and its rows, and starts without backups',
-      { timeout: 15_000 },
-      async () => {
-        const uri = uriFor('/repo/file.ts');
-        await service.saveBuffer(uri, 'precious');
-        service.dispose();
-        // Another process (a second instance, a scanner) holds the file exclusively.
-        const holder = new Database(databasePath, { timeout: 0 });
-        holder.pragma('locking_mode = EXCLUSIVE');
-        holder.exec('BEGIN EXCLUSIVE');
-        const logger = { error: vi.fn() };
+    it('keeps a locked healthy store and its rows, and starts without backups', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'precious');
+      service.dispose();
+      // Another process (a second instance, a scanner) holds the file exclusively.
+      const holder = new Database(databasePath, { timeout: 0 });
+      holder.pragma('locking_mode = EXCLUSIVE');
+      holder.exec('BEGIN EXCLUSIVE');
+      const logger = { error: vi.fn() };
 
-        service = createEditorBufferService({ databasePath, logger });
+      service = createEditorBufferService({ databasePath, logger });
 
-        await expect(service.getBuffer(uri)).resolves.toBeNull();
-        expect(logger.error).toHaveBeenCalledOnce();
-        holder.exec('ROLLBACK');
-        holder.close();
-        service.dispose();
-        service = createEditorBufferService({ databasePath });
-        await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'precious' });
-      }
-    );
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      expect(logger.error).toHaveBeenCalledOnce();
+      holder.exec('ROLLBACK');
+      holder.close();
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'precious' });
+    });
 
     it('turns backups off when the file cannot be created at all', async () => {
       service.dispose();
@@ -243,6 +238,92 @@ describe('EditorBufferService', () => {
       await expect(service.getBuffer(uri)).resolves.toBeNull();
       await expect(service.clearBuffersUnder(uriFor('/repo'))).resolves.toBeUndefined();
       expect(logger.error).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('another process holding the lock never blocks or loses a clear', () => {
+    const BOUND_MS = 300;
+    let holder: Database.Database | undefined;
+    const lock = () => {
+      // Like a second instance in the middle of a write: it holds the write lock.
+      holder = new Database(databasePath, { timeout: 1_000 });
+      holder.exec('BEGIN EXCLUSIVE');
+    };
+    const unlock = () => {
+      holder?.exec('ROLLBACK');
+      holder?.close();
+      holder = undefined;
+    };
+    const timed = async (call: () => unknown) => {
+      const started = performance.now();
+      await call();
+      return performance.now() - started;
+    };
+
+    afterEach(() => {
+      unlock();
+      vi.useRealTimers();
+    });
+
+    it('drops a write within the bound instead of blocking, and logs once', async () => {
+      service.dispose();
+      const logger = { error: vi.fn() };
+      service = createEditorBufferService({ databasePath, logger });
+      const uri = uriFor('/repo/file.ts');
+      lock();
+
+      expect(await timed(() => service.saveBuffer(uri, 'typed'))).toBeLessThan(BOUND_MS);
+      expect(await timed(() => service.saveBuffer(uri, 'typed more'))).toBeLessThan(BOUND_MS);
+      expect(await timed(() => service.clearBuffer(uri))).toBeLessThan(BOUND_MS);
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
+
+    it('never offers back text whose clear failed, and clears it once the lock is gone', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'discarded');
+      lock();
+
+      await service.clearBuffer(uri);
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+
+      unlock();
+      vi.setSystemTime(Date.now() + 5_000);
+      await service.saveBuffer(uriFor('/repo/other.ts'), 'other');
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+    });
+
+    it('retries a failed clear at quit, within the bound while still locked', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'discarded');
+      lock();
+      await service.clearBuffer(uri);
+
+      expect(await timed(() => service.retryFailedClears())).toBeLessThan(BOUND_MS);
+
+      unlock();
+      vi.setSystemTime(Date.now() + 5_000);
+      service.retryFailedClears();
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+    });
+
+    it('forgets a failed clear once a newer backup for the same file is written', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'old');
+      lock();
+      await service.clearBuffer(uri);
+      unlock();
+      vi.setSystemTime(Date.now() + 5_000);
+
+      await service.saveBuffer(uri, 'newer');
+
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'newer' });
     });
   });
 

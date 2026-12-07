@@ -18,7 +18,7 @@ const GRACE_WINDOW_MS = 400;
 
 type QuitCleanupServices = {
   automations: Pick<AutomationsService, 'stop'>;
-  editorBuffers: Pick<EditorBufferService, 'dispose'>;
+  editorBuffers: Pick<EditorBufferService, 'dispose' | 'retryFailedClears'>;
   projects: Pick<ProjectAttachmentManager, 'dispose' | 'release'>;
   pullRequests: Pick<PullRequestsRegistration, 'dispose'>;
   runtimes: { dispose(): Promise<void> };
@@ -28,6 +28,11 @@ let cleanupServices: QuitCleanupServices | undefined;
 
 export function configureQuitCleanupServices(services: QuitCleanupServices): void {
   cleanupServices = services;
+}
+
+/** Retries unsaved-buffer backup clears that failed, bounded by the store's busy timeout. */
+export function retryFailedEditorBufferClears(): void {
+  cleanupServices?.editorBuffers.retryFailedClears();
 }
 
 function criticalPhases(services: QuitCleanupServices): Phase<void>[] {
@@ -66,7 +71,11 @@ function criticalPhases(services: QuitCleanupServices): Phase<void>[] {
     },
     {
       name: 'editor-buffers',
-      run: async () => services.editorBuffers.dispose(),
+      run: async () => {
+        // One last bounded try for clears that failed; then the store closes.
+        services.editorBuffers.retryFailedClears();
+        services.editorBuffers.dispose();
+      },
     },
   ];
 }
