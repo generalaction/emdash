@@ -208,6 +208,10 @@ type SaveListener = (event: FileSaveEvent) => void | Promise<void>;
  */
 export class OpenFileStore {
   private readonly saveListeners = new Set<SaveListener>();
+  /** Backups a rename onto an open file could not write yet; the next flush writes them. */
+  private readonly pendingMovedBackups = new Map<ResourceUri, { text: string; base?: string }>();
+  private flushing: Promise<number> | null = null;
+  private flushAgain = false;
 
   onDidSave(listener: SaveListener): () => void {
     this.saveListeners.add(listener);
@@ -453,13 +457,21 @@ export class OpenFileStore {
     const bufferSlot = entry.slots.get(BUFFER_SLOT);
     const dirtyText = entry.dirty && bufferSlot?.handle ? bufferSlot.handle.getText() : undefined;
 
+    // A rename always completes in the editor; a backup the store refuses stays pending.
+    let backupRefused = false;
+    const movedBase = entry.baseEtag;
     if (dirtyText !== undefined) {
       const client = await getEditorClient();
       // The moved text stays recoverable as the new path's backup, even when that path is open
       // (restored on its next open). An open file there with unsaved edits keeps its own backup.
       const target = newKey !== oldKey ? this.entries.get(newKey) : undefined;
-      if (!target?.dirty) await writeBackupRow(client, newUri, dirtyText, entry.baseEtag);
-      await client.clearBuffer({ uri: oldUri });
+      if (!target?.dirty) {
+        backupRefused = !(await writeBackupRow(client, newUri, dirtyText, movedBase).then(
+          () => true,
+          () => false
+        ));
+      }
+      await client.clearBuffer({ uri: oldUri }).catch(() => undefined);
     }
     if (this.entries.get(oldKey) !== entry) return;
 
@@ -468,6 +480,10 @@ export class OpenFileStore {
       // The target identity is already open; the moved entry cannot merge into
       // it, so its facets tear down and holders re-acquire under the new key.
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
+      if (backupRefused) {
+        this.pendingMovedBackups.set(newUri, { text: dirtyText!, base: movedBase });
+        this.clock.schedule(BUFFER_AUTOSAVE_DEBOUNCE_MS, () => void this.flushPendingBackups());
+      }
       return;
     }
     this.entries.set(newKey, entry);
@@ -483,6 +499,7 @@ export class OpenFileStore {
     entry.pendingBufferBaseEtag = dirtyText === undefined ? undefined : entry.baseEtag;
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = null;
+    if (backupRefused) this.scheduleBackup(entry);
     entry.lastDiskText = undefined;
     entry.lastDiskEtag = undefined;
     entry.baseEtag = undefined;
@@ -931,28 +948,72 @@ export class OpenFileStore {
 
   /**
    * Writes pending backups now, one at a time (on focus loss and session end), and retries
-   * failed lookups. Stops at the first refused write, so a locked store costs one wait.
+   * failed lookups; with nothing to write, retries refused clears. One flush runs at a time: a
+   * call during a flush returns it and asks for one more pass, skipped if the store refused,
+   * so a locked store costs one wait however many callers there are.
    */
-  async flushPendingBackups(): Promise<number> {
+  flushPendingBackups(): Promise<number> {
+    if (this.flushing) {
+      this.flushAgain = true;
+      return this.flushing;
+    }
+    const flush = this.flushOnce().then(({ written, refused }) => {
+      this.flushing = null;
+      const again = this.flushAgain && !refused;
+      this.flushAgain = false;
+      if (again) void this.flushPendingBackups();
+      return written;
+    });
+    this.flushing = flush;
+    return flush;
+  }
+
+  private async flushOnce(): Promise<{ written: number; refused: boolean }> {
     for (const entry of this.entries.values()) this.retryBackupLookup(entry);
     let written = 0;
-    for (const entry of [...this.entries.values()]) {
-      if (!entry.autosaveTimer) continue;
-      entry.autosaveTimer.dispose();
-      entry.autosaveTimer = null;
-      if (!(await this.writeBackup(entry))) break;
-      written += 1;
+    try {
+      return await this.writePending(await getEditorClient(), (count) => (written = count));
+    } catch {
+      return { written, refused: true };
     }
-    return written;
+  }
+
+  private async writePending(
+    client: Awaited<ReturnType<typeof getEditorClient>>,
+    progress: (written: number) => void
+  ): Promise<{ written: number; refused: boolean }> {
+    let written = 0;
+    for (const [uri, { text, base }] of [...this.pendingMovedBackups]) {
+      try {
+        await writeBackupRow(client, uri, text, base);
+      } catch {
+        return { written, refused: true };
+      }
+      this.pendingMovedBackups.delete(uri);
+      progress((written += 1));
+    }
+    const pending = [...this.entries.values()].filter((entry) => entry.autosaveTimer);
+    if (written === 0 && pending.length === 0) {
+      return { written, refused: !(await client.retryFailedClears()) };
+    }
+    for (const entry of pending) {
+      entry.autosaveTimer?.dispose();
+      entry.autosaveTimer = null;
+      if (!(await this.writeBackup(entry))) return { written, refused: true };
+      progress((written += 1));
+    }
+    return { written, refused: false };
   }
 
   private async writeBackup(entry: OpenFileEntryImpl): Promise<boolean> {
-    const handle = entry.slots.get(BUFFER_SLOT)?.handle;
-    if (!handle || !entry.dirty) return true;
+    // Before its buffer exists (just renamed), the entry's text is the carried seed.
+    const text = entry.slots.get(BUFFER_SLOT)?.handle?.getText() ?? entry.pendingBufferSeed;
+    if (text === undefined || !entry.dirty) return true;
     const uri = entry.uri;
     try {
       const client = await getEditorClient();
-      await writeBackupRow(client, uri, handle.getText(), entry.baseEtag);
+      await writeBackupRow(client, uri, text, entry.baseEtag ?? entry.pendingBufferBaseEtag);
+      this.pendingMovedBackups.delete(uri);
       return true;
     } catch {
       if (entry.dirty && entry.uri === uri && !entry.autosaveTimer) this.scheduleBackup(entry);

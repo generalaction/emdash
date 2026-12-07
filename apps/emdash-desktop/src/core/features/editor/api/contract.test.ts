@@ -13,6 +13,7 @@ describe('editorContract', () => {
       'lsp',
       'saveBuffer',
       'clearBuffer',
+      'retryFailedClears',
       'getBuffer',
       'listBuffers',
     ]);

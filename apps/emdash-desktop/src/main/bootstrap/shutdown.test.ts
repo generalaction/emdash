@@ -484,29 +484,17 @@ describe('unsaved-buffer backup flush requests', () => {
     }
   );
 
-  it('asks the renderer to flush and retries failed clears when the window loses focus', () => {
+  it('only asks the renderer to flush when the window loses focus', () => {
     const { window, fire } = fakeWindow();
     const emit = vi.fn();
-    const retryFailedClears = vi.fn();
-    requestBackupFlushes(window as never, emit, retryFailedClears);
+    requestBackupFlushes(window as never, emit);
 
     fire('blur');
 
+    // The renderer's single flush also retries refused clears, so a focus change waits once.
     expect(emit).toHaveBeenCalledExactlyOnceWith({
       type: 'flush-editor-backups',
       reason: 'window-blur',
     });
-    expect(retryFailedClears).toHaveBeenCalledOnce();
-  });
-
-  it('does no store work on a session end, so it never waits on a locked store', () => {
-    const { window, fire } = fakeWindow();
-    const retryFailedClears = vi.fn();
-    requestBackupFlushes(window as never, vi.fn(), retryFailedClears);
-
-    fire('query-session-end', { reasons: ['shutdown'], preventDefault: vi.fn() });
-    fire('session-end', { reasons: ['shutdown'], preventDefault: vi.fn() });
-
-    expect(retryFailedClears).not.toHaveBeenCalled();
   });
 });

@@ -103,6 +103,7 @@ function failNextLookup(): void {
   };
 }
 const stores: OpenFileStore[] = [];
+let writeAttempts = 0;
 
 /** One run of the app: an open-file store over the files wire, backed by the real service. */
 function startApp(disk: Map<string, Cell<FileContentModel | undefined>>) {
@@ -152,10 +153,13 @@ function startApp(disk: Map<string, Cell<FileContentModel | undefined>>) {
     content: provider,
   }).client;
   editorClient.current = {
-    saveBuffer: (input: { uri: ResourceUri; content: string; baseEtag?: string }) =>
-      service.saveBuffer(input.uri, input.content, input.baseEtag),
+    saveBuffer: (input: { uri: ResourceUri; content: string; baseEtag?: string }) => {
+      writeAttempts += 1;
+      return service.saveBuffer(input.uri, input.content, input.baseEtag);
+    },
     clearBuffer: (input: { uri: ResourceUri }) => service.clearBuffer(input.uri),
     getBuffer: (input: { uri: ResourceUri }) => service.getBuffer(input.uri),
+    retryFailedClears: async () => service.retryFailedClears(),
   };
   const store = new OpenFileStore({ clock });
   store.registerBinder({ createHandle: (descriptor) => new FakeFacetHandle(descriptor) });
@@ -316,6 +320,58 @@ describe('a locked backup store', () => {
       baseEtag: 'a1',
     });
     await expect(backupOf('/repo/a.txt')).resolves.toBeNull();
+  });
+});
+
+describe('renames and flushes against a locked store', () => {
+  it('completes a rename of an unsaved file and backs it up at the new path later', async () => {
+    const disk = new Map();
+    const app = startApp(disk);
+    app.publish('/repo/src.txt', 'src disk', 's1');
+    const entry = await app.open('/repo/src.txt');
+    entry.handleFor(BUFFER)!.setText('UNSAVED_RENAMED');
+    await app.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+    await settle();
+    lock();
+
+    await expect(
+      app.store.rekey(
+        hostFileRefFromNativePath('/repo/src.txt'),
+        hostFileRefFromNativePath('/repo/dst.txt')
+      )
+    ).resolves.toBeUndefined();
+    app.publish('/repo/dst.txt', 'src disk', 's1');
+    expect(app.store.peek(hostFileRefFromNativePath('/repo/dst.txt'))).toBe(entry);
+    expect(app.store.peek(hostFileRefFromNativePath('/repo/src.txt'))).toBeUndefined();
+    unlock();
+
+    await app.store.flushPendingBackups();
+    await expect(backupOf('/repo/dst.txt')).resolves.toEqual({
+      content: 'UNSAVED_RENAMED',
+      baseEtag: 's1',
+    });
+    await expect(backupOf('/repo/src.txt')).resolves.toBeNull();
+  });
+
+  it('runs one flush for two callers in the same tick, waiting on the lock once', async () => {
+    const disk = new Map();
+    const app = startApp(disk);
+    const files = ['a', 'b', 'c', 'd', 'e'].map((name) => `/repo/${name}.txt`);
+    for (const path of files) app.publish(path, 'disk', 'e1');
+    const entries = [];
+    for (const path of files) entries.push(await app.open(path));
+    await service.saveBuffer(uriOf('/repo/gone.txt'), 'discarded');
+    lock();
+    await service.clearBuffer(uriOf('/repo/gone.txt')); // refused: a pending clear
+    for (const entry of entries) entry.handleFor(BUFFER)!.setText('unsaved');
+    writeAttempts = 0;
+
+    const started = performance.now();
+    await Promise.all([app.store.flushPendingBackups(), app.store.flushPendingBackups()]);
+    const blocked = performance.now() - started;
+
+    expect(writeAttempts).toBe(1);
+    expect(blocked).toBeLessThan(300);
   });
 });
 

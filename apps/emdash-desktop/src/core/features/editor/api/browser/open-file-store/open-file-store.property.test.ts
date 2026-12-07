@@ -147,6 +147,7 @@ function setup(): Harness {
       backups.delete(input.uri);
     },
     getBuffer: async () => null,
+    retryFailedClears: async () => true,
   };
 
   const binder: FacetHandleBinder = {
@@ -407,6 +408,7 @@ function setupBackups(): BackupReal {
       backups.delete(input.uri);
     },
     getBuffer: async () => null,
+    retryFailedClears: async () => true,
   };
   const store = new OpenFileStore({ clock });
   store.registerBinder({ createHandle: (descriptor) => new FakeFacetHandle(descriptor) });

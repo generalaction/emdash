@@ -30,11 +30,6 @@ export function configureQuitCleanupServices(services: QuitCleanupServices): voi
   cleanupServices = services;
 }
 
-/** Retries unsaved-buffer backup clears that failed, bounded by the store's busy timeout. */
-export function retryFailedEditorBufferClears(): void {
-  cleanupServices?.editorBuffers.retryFailedClears();
-}
-
 function criticalPhases(services: QuitCleanupServices): Phase<void>[] {
   return [
     {

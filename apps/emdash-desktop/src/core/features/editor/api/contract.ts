@@ -19,6 +19,8 @@ export const editorContract = defineContract({
     input: editorBufferKeySchema,
     output: z.void(),
   }),
+  // Retries clears the store refused; false while they are still pending.
+  retryFailedClears: procedure({ input: z.void(), output: z.boolean() }),
   getBuffer: procedure({
     input: editorBufferKeySchema,
     output: z.object({ content: z.string(), baseEtag: z.string().optional() }).nullable(),

@@ -243,6 +243,7 @@ function setup() {
       backups.delete(input.uri);
       await beforeClear();
     },
+    retryFailedClears: async () => true,
     getBuffer: async (input: { uri: string }) => {
       // The main process answers from the row as it was when the lookup arrived.
       const row = backups.get(input.uri) ?? null;

@@ -7,7 +7,7 @@ import { getActiveSessionSummary } from '@main/host/sessions/active-session-summ
 import { updateService } from '@main/host/updates/update-service';
 import { log } from '@main/lib/logger';
 import { createShutdownCoordinator } from './coordinator';
-import { retryFailedEditorBufferClears, runQuitCleanup } from './phases';
+import { runQuitCleanup } from './phases';
 
 let sessionSummarySource:
   | { runtimes: RuntimeBroker; attachedHosts: () => readonly HostRef[] }
@@ -61,11 +61,7 @@ export function markShutdownReady(): void {
 
 export function watchWindow(window: BrowserWindow): void {
   shutdownCoordinator.watchWindow(window);
-  requestBackupFlushes(
-    window,
-    (event) => desktopHostEvents.emit(undefined, event),
-    retryFailedEditorBufferClears
-  );
+  requestBackupFlushes(window, (event) => desktopHostEvents.emit(undefined, event));
 }
 
 /**
@@ -76,8 +72,7 @@ export function watchWindow(window: BrowserWindow): void {
  */
 export function requestBackupFlushes(
   window: Pick<BrowserWindow, 'on'>,
-  emit: (event: Extract<DesktopHostEvent, { type: 'flush-editor-backups' }>) => void,
-  retryFailedClears: () => void = () => {}
+  emit: (event: Extract<DesktopHostEvent, { type: 'flush-editor-backups' }>) => void
 ): void {
   const onSessionEnd = (name: string) => () => {
     log.info(`${name}: asking the renderer to write pending editor backups`);
@@ -85,10 +80,8 @@ export function requestBackupFlushes(
   };
   window.on('query-session-end', onSessionEnd('query-session-end'));
   window.on('session-end', onSessionEnd('session-end'));
-  window.on('blur', () => {
-    emit({ type: 'flush-editor-backups', reason: 'window-blur' });
-    retryFailedClears();
-  });
+  // The renderer's flush also retries refused clears, so one focus change waits once.
+  window.on('blur', () => emit({ type: 'flush-editor-backups', reason: 'window-blur' }));
 }
 
 export function isShutdownInProgress(): boolean {
