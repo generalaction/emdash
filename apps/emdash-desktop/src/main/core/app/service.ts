@@ -581,9 +581,7 @@ class AppService implements Disposable {
     const command = commands
       // Replacer functions insert the folder name as is; a replacement string would give `$`
       // sequences in it a special meaning.
-      .map((cmd) =>
-        cmd.replace('{{path}}', () => quoted(target)).replace('{{path_raw}}', () => target)
-      )
+      .map((cmd) => cmd.replace('{{path}}', () => quoted(target)))
       .join(' || ');
 
     await new Promise<void>((resolve, reject) => {
