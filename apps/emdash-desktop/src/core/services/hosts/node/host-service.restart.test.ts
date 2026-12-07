@@ -9,7 +9,7 @@ import { HostStateModel } from './state-model';
 import { createFaultPeer } from './testing/connection-supervisor-fixture';
 import { CONTROL_READ_FRAME } from './workspace-server/provision/installer';
 
-const remote = { running: true, starts: 0, installs: 0 };
+const remote = { running: true, starts: 0, installs: 0, slowStart: false };
 let peer: ReturnType<typeof createFaultPeer>;
 
 // The SSH stream-local channel to the daemon socket: open while the fake daemon runs.
@@ -38,10 +38,16 @@ const proxy = {
       remote.installs += 1;
       return ok('');
     }
-    if (command.args[1]?.includes('readlink')) return framed('versions/1.2.3\n');
+    if (command.args[1]?.includes('readlink'))
+      return framed(`versions/${remote.installs ? '1.2.3' : '1.0.0'}\n`);
     if (command.command.endsWith('bin/emdash-workspace-server')) {
       if (command.args[0] === 'start') {
         remote.starts += 1;
+        if (remote.slowStart) {
+          // 0.1.20 start exits nonzero after its five-second health check; serve is detached.
+          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          return { stdout: '', stderr: 'workspace-server failed: connect ENOENT', exitCode: 1 };
+        }
         remote.running = true;
       } else if (command.args[0] === 'stop') remote.running = false;
       return ok('');
@@ -60,10 +66,12 @@ describe('Host service when the workspace server stops', () => {
   let scope: ReturnType<typeof createScope>;
   let stateModel: HostStateModel;
   let entry: HostServiceEntry;
+  const warn = vi.fn();
 
   beforeEach(() => {
     vi.useFakeTimers();
-    Object.assign(remote, { running: true, starts: 0, installs: 0 });
+    Object.assign(remote, { running: true, starts: 0, installs: 0, slowStart: false });
+    warn.mockClear();
     peer = createFaultPeer();
     scope = createScope({ label: 'host-service-restart-test' });
     stateModel = new HostStateModel();
@@ -84,6 +92,7 @@ describe('Host service when the workspace server stops', () => {
       },
       nextGeneration: () => ++generation,
       onReady: () => {},
+      logger: { warn },
     });
   });
   afterEach(async () => {
@@ -104,6 +113,71 @@ describe('Host service when the workspace server stops', () => {
     expect(await entry.service.connection.pin()).toMatchObject({ success: true });
     await settle();
   }
+
+  async function updatedDaemonListens() {
+    await peer.dispose();
+    peer = createFaultPeer('1.2.3');
+    remote.running = true;
+  }
+
+  it('reattaches after Update when the daemon boots after the launcher and six-probe budgets', async () => {
+    await connect();
+    const before = availability();
+    expect(before.kind).toBe('ready');
+    remote.slowStart = true;
+    const update = entry.service.server.update().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(availability()).toMatchObject({ kind: 'preparing' });
+    await updatedDaemonListens();
+    await settle();
+
+    expect(await update).toBeUndefined();
+    expect(availability()).toMatchObject({ kind: 'ready' });
+    expect(availability()).not.toEqual(before);
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'healthy', version: '1.2.3' });
+    expect(remote.starts).toBe(1);
+    expect(remote.installs).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not finish Update on a handshake from the old version', async () => {
+    await connect();
+    // The launcher succeeds, but the old peer is still answering at the shared socket.
+    const update = entry.service.server.update().catch((error: unknown) => error);
+    await settle();
+    expect(availability()).toMatchObject({ kind: 'preparing' });
+    await updatedDaemonListens();
+    await settle();
+    expect(await update).toBeUndefined();
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'healthy', version: '1.2.3' });
+    expect(availability().kind).toBe('ready');
+    expect(remote.starts).toBe(1);
+  });
+
+  it('stops recovery, logs the last error once and allows Retry if Update never becomes ready', async () => {
+    await connect();
+    remote.slowStart = true;
+    const update = entry.service.server.update().catch((error: unknown) => error);
+    const refresh = entry.service.server.refresh(); // Machines queues this while Update is running.
+    await vi.advanceTimersByTimeAsync(180_000);
+    await refresh;
+
+    expect(await update).toBeInstanceOf(Error);
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'stopped' });
+    expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('recovery stopped'),
+      expect.objectContaining({
+        host: hostRef('remote', 'ssh-1'),
+        error: expect.stringContaining('open failed: connect failed'),
+      })
+    );
+    await updatedDaemonListens();
+    await connect(); // Settings → Retry pins the same machine.
+    expect(availability().kind).toBe('ready');
+    expect(remote.starts).toBe(1);
+  });
 
   it('starts a server that stopped, verifying it again instead of trusting a cached target', async () => {
     await connect();

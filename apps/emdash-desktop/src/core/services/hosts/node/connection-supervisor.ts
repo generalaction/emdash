@@ -796,6 +796,11 @@ export class HostConnectionSupervisor {
           if (action !== 'stop') this.resumeRuntime();
           else this.pauseRuntime();
         } else {
+          this.options.logger?.warn?.('Workspace server recovery stopped', {
+            host: this.options.host,
+            action,
+            error: result.error instanceof Error ? result.error.message : String(result.error),
+          });
           this.pauseRuntime(
             translateHostPreparationError(this.options.host, 'provisioning', result.error),
             'failed'
