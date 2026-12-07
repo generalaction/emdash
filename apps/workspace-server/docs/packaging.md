@@ -52,14 +52,16 @@ The packaging process:
 
 1. Bundles the server and its ten workers with all pure-JavaScript dependencies emitted into the
    entry files or shared chunks.
-2. Installs only `node-pty`, `better-sqlite3`, `@parcel/watcher`, and their runtime dependencies for
-   the target platform. Linux native modules are compiled in the Docker builder; Darwin modules
-   are installed with the downloaded target Node.js runtime.
+2. Installs `node-pty`, `better-sqlite3`, `@parcel/watcher`, TypeScript, typescript-language-server,
+   Pyright and their production dependencies from `runtime-deps/package-lock.json`. Linux uses
+   the target's Bookworm builder; Darwin uses npm from the downloaded target Node distribution.
 3. Downloads the pinned ripgrep release for the target, verifies its repository-owned SHA-256,
    and copies `rg` plus its license files into the artifact.
 4. Downloads the official Node version pinned by the repository's `.nvmrc`, verifies it against
    Node's published `SHASUMS256.txt`, and copies its `node` executable into the artifact.
-5. Writes the launcher and manifest, then creates the archive under `dist-artifacts/`.
+5. Writes the launcher and manifest. Before archiving, checks the staged `node_modules` package
+   paths, names and versions against the target's locked inventory, including nested packages.
+   Missing, extra or mismatched packages fail packaging even without `--verify`.
 6. Writes a sibling `<archive>.sha256` file suitable for `sha256sum -c` verification.
 
 Before assembling an artifact, the packager parses every emitted JavaScript bundle with Acorn.
@@ -72,6 +74,30 @@ Artifact URLs are immutable. Once an archive has been published for a workspace-
 that version must never be rebuilt with different contents. Any change that affects the packaged
 artifact requires a version bump in `apps/workspace-server/package.json` before publication. The
 desktop installer deliberately treats an existing `versions/<version>/` directory as final.
+
+### Updating the runtime dependency lock
+
+The standalone npm tree is separate from the pnpm workspace used to build the bundles. Update
+`runtime-deps/package.json` when changing a direct dependency. From `apps/workspace-server`,
+with the repository's `.nvmrc` Node and its bundled npm, refresh the lock in an **empty directory**
+so a host's installed `node_modules` cannot drop optional binaries for the other targets:
+
+```bash
+stage=$(mktemp -d)
+cp runtime-deps/package{,-lock}.json "$stage/"
+(cd "$stage" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund) &&
+  cp "$stage/package-lock.json" runtime-deps/package-lock.json
+rm -r "$stage"
+```
+
+Commit both inputs and review changes to transitive versions and tarball integrity hashes.
+Packaging rejects drift between the manifest and lock. In a temporary manifest it makes the
+target's locked watcher binding required and runs `npm ci --omit=dev --omit=optional
+--ignore-scripts`. This keeps just the glibc or Apple silicon binding: npm 11's lock does not
+preserve the watcher binaries' libc constraint. It also keeps Pyright's optional `fsevents` out
+of the artifact, as in 0.1.20. `npm rebuild @parcel/watcher node-pty` runs only the existing
+native install hooks. In particular SQLite uses its shipped prebuild, without npm inferring a
+new `node-gyp rebuild` from its `binding.gyp`.
 
 ## Publish a Release
 
