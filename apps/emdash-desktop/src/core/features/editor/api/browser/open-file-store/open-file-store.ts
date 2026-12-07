@@ -47,6 +47,9 @@ export const OPEN_FILE_LINGER_MS = 15_000;
  */
 export const BUFFER_AUTOSAVE_DEBOUNCE_MS = 2_000;
 
+/** How soon a backup lookup that failed (the store was locked) is tried again. */
+export const BACKUP_LOOKUP_RETRY_MS = 2_000;
+
 /** Larger unsaved buffers get no crash-recovery copy (about 2 MB as UTF-16). */
 export const MAX_BUFFER_BACKUP_CHARS = 1_000_000;
 
@@ -156,6 +159,14 @@ class OpenFileEntryImpl implements OpenFileEntry {
   pendingBufferBaseEtag: string | undefined;
   /** Bumped on every user edit, save and discard; a late backup lookup checks it. */
   changeSeq = 0;
+  /**
+   * The backup lookup failed, so whether a backup exists is unknown: nothing writes or clears
+   * one for this file until a retried lookup answers. `backupLookupSeq` is `changeSeq` when the
+   * first lookup started, so edits made meanwhile still win over a late backup.
+   */
+  backupUnknown = false;
+  backupLookupSeq = 0;
+  backupLookupRetry: TimerHandle | null = null;
   /** Suppresses buffer change handling while the store itself writes text. */
   applyingStoreEdit = false;
   autosaveTimer: TimerHandle | null = null;
@@ -446,7 +457,7 @@ export class OpenFileStore {
     const bufferSlot = entry.slots.get(BUFFER_SLOT);
     const dirtyText = entry.dirty && bufferSlot?.handle ? bufferSlot.handle.getText() : undefined;
 
-    if (dirtyText !== undefined) {
+    if (dirtyText !== undefined && !entry.backupUnknown) {
       const client = await getEditorClient();
       // The moved text stays recoverable as the new path's backup, even when that path is open
       // (restored on its next open). An open file there with unsaved edits keeps its own backup.
@@ -926,6 +937,7 @@ export class OpenFileStore {
   flushPendingBackups(): number {
     let written = 0;
     for (const entry of this.entries.values()) {
+      this.retryBackupLookup(entry);
       if (!entry.autosaveTimer) continue;
       entry.autosaveTimer.dispose();
       entry.autosaveTimer = null;
@@ -938,7 +950,7 @@ export class OpenFileStore {
   private writeBackup(entry: OpenFileEntryImpl): void {
     const handle = entry.slots.get(BUFFER_SLOT)?.handle;
     if (!handle) return;
-    if (!entry.dirty) return;
+    if (!entry.dirty || entry.backupUnknown) return;
     const uri = entry.uri;
     const content = handle.getText();
     const baseEtag = entry.baseEtag;
@@ -958,7 +970,7 @@ export class OpenFileStore {
       entry.dirty = dirty;
       if (!dirty) entry.conflicted = false;
     });
-    if (dirty || (!wasDirty && !options.force)) return;
+    if (dirty || (!wasDirty && !options.force) || entry.backupUnknown) return;
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = null;
     const uri = entry.uri;
@@ -973,13 +985,37 @@ export class OpenFileStore {
    * started from comes back with it, so a file changed since then is marked conflicted and
    * saving it asks which version to keep.
    */
-  private async restoreBackup(entry: OpenFileEntryImpl, handle: FacetHandle): Promise<void> {
+  private async restoreBackup(
+    entry: OpenFileEntryImpl,
+    handle: FacetHandle,
+    changeSeq = entry.changeSeq
+  ): Promise<void> {
     const uri = entry.uri;
-    const changeSeq = entry.changeSeq;
     try {
       const client = await getEditorClient();
-      const backup = await client.getBuffer({ uri });
-      if (!backup || entry.uri !== uri || entry.slots.get(BUFFER_SLOT)?.handle !== handle) return;
+      let backup: Awaited<ReturnType<typeof client.getBuffer>>;
+      try {
+        backup = await client.getBuffer({ uri });
+      } catch (error) {
+        // Unknown, not absent: hold this file's backup writes and ask again shortly.
+        log.warn('Backup lookup failed; will retry', error);
+        entry.backupUnknown = true;
+        entry.backupLookupSeq = changeSeq;
+        entry.backupLookupRetry?.dispose();
+        entry.backupLookupRetry = this.clock.schedule(BACKUP_LOOKUP_RETRY_MS, () =>
+          this.retryBackupLookup(entry)
+        );
+        return;
+      }
+      if (entry.uri !== uri || entry.slots.get(BUFFER_SLOT)?.handle !== handle) return;
+      if (entry.backupUnknown) {
+        entry.backupUnknown = false;
+        entry.backupLookupRetry?.dispose();
+        entry.backupLookupRetry = null;
+        // Edits held back while the answer was unknown get their backup now.
+        if (!backup || entry.changeSeq !== changeSeq) this.writeBackup(entry);
+      }
+      if (!backup) return;
       // Anything the user did meanwhile (edit, undo, save, discard) wins over the backup.
       if (entry.changeSeq !== changeSeq) return;
       if (entry.dirty || entry.lastDiskText === undefined) return;
@@ -1004,6 +1040,12 @@ export class OpenFileStore {
     } catch (error) {
       log.warn('Failed to restore unsaved buffer', error);
     }
+  }
+
+  private retryBackupLookup(entry: OpenFileEntryImpl): void {
+    if (!entry.backupUnknown) return;
+    const handle = entry.slots.get(BUFFER_SLOT)?.handle;
+    if (handle) void this.restoreBackup(entry, handle, entry.backupLookupSeq);
   }
 
   private reconcileDirty(entry: OpenFileEntryImpl): void {

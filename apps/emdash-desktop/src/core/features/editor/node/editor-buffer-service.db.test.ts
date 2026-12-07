@@ -312,6 +312,37 @@ describe('EditorBufferService', () => {
       await expect(service.getBuffer(uri)).resolves.toBeNull();
     });
 
+    it('reads an existing backup within the bound while writes are cooling down', async () => {
+      const other = uriFor('/repo/other.ts');
+      await service.saveBuffer(other, 'unsaved elsewhere');
+      lock();
+      await service.saveBuffer(uriFor('/repo/file.ts'), 'typed'); // hits the lock
+
+      let read: unknown;
+      expect(await timed(async () => (read = await service.getBuffer(other)))).toBeLessThan(
+        BOUND_MS
+      );
+      expect(read).toEqual({ content: 'unsaved elsewhere' });
+    });
+
+    it('never lets a retried folder clear remove a backup written after it', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const old = uriFor('/repo/wt/a.ts');
+      await service.saveBuffer(old, 'old task edit');
+      lock();
+      await service.clearBuffersUnder(uriFor('/repo/wt')); // the task was deleted; queued
+      unlock();
+      vi.setSystemTime(Date.now() + 5_000);
+
+      // The worktree path is reused and a file there is edited.
+      const fresh = uriFor('/repo/wt/b.ts');
+      await service.saveBuffer(fresh, 'new edit');
+      service.retryFailedClears();
+
+      await expect(service.getBuffer(fresh)).resolves.toEqual({ content: 'new edit' });
+      await expect(service.getBuffer(old)).resolves.toBeNull();
+    });
+
     it('forgets a failed clear once a newer backup for the same file is written', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       const uri = uriFor('/repo/file.ts');

@@ -13,6 +13,7 @@ import { hostFileRefFromNativePath, portablePath } from '@core/primitives/deskto
 import { HEAD_REF, type GitRef } from '@core/primitives/git/api';
 import type { FacetDescriptor, FacetHandle, FacetHandleBinder } from './facet-handle';
 import {
+  BACKUP_LOOKUP_RETRY_MS,
   BUFFER_AUTOSAVE_DEBOUNCE_MS,
   FIRST_LOAD_DEADLINE_MS,
   flushBackupsWhenWindowLeaves,
@@ -1347,6 +1348,43 @@ describe('OpenFileStore', () => {
       await waitFor(() => !next.backups.has(entry.uri));
       expect(reopened.entry.dirty).toBe(false);
       expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('treats a failed lookup as unknown and restores the backup when it retries', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      h.backups.set(h.diskKey(path).uri, { content: 'recovered edits', baseEtag: 'e1' });
+      h.beforeGetBuffer.mockImplementationOnce(() => Promise.reject(new Error('locked')));
+
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(entry.dirty).toBe(false);
+
+      h.clock.advance(BACKUP_LOOKUP_RETRY_MS);
+      await waitFor(() => entry.dirty);
+      expect(bufferHandle(entry).getText()).toBe('recovered edits');
+      expect(toastInfo).toHaveBeenCalledOnce();
+    });
+
+    it('writes and clears nothing for a file whose backup is unknown', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      h.backups.set(h.diskKey(path).uri, { content: 'unseen backup', baseEtag: 'e1' });
+      h.beforeGetBuffer
+        .mockImplementationOnce(() => Promise.reject(new Error('locked')))
+        .mockImplementationOnce(() => Promise.reject(new Error('locked')));
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      bufferHandle(entry).setText('typed');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      h.store.flushPendingBackups(); // a focus change retries the lookup, which fails again
+      bufferHandle(entry).setText('disk text');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(h.saveBufferCalls).toEqual([]);
+      expect(h.clearBufferCalls).toEqual([]);
+      expect(h.backups.get(entry.uri)?.content).toBe('unseen backup');
     });
 
     it('never clobbers edits typed before the backup arrived', async () => {

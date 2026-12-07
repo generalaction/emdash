@@ -109,16 +109,25 @@ export class EditorBufferService {
     if (!saved && failedClear) this.failedClears.set(key, failedClear);
   }
 
+  /**
+   * Reads skip the write cooldown: a held write lock does not block WAL readers, and one read
+   * is bounded by the busy timeout. A read that fails rejects, so the caller treats the backup
+   * as unknown, never as absent.
+   */
   async getBuffer(uri: ResourceUri): Promise<EditorBufferBackup | null> {
     const key = canonicalResourceUri(uri);
-    if (this.clearIsPending(key)) return null;
+    const handle = this.deps.handle;
+    if (!handle || this.clearIsPending(key)) return null;
     let row: { content: string; baseEtag: string | null } | undefined;
-    this.attempt((connection) => {
-      [row] = connection.all<{ content: string; baseEtag: string | null }>(
+    try {
+      [row] = handle.connection.all<{ content: string; baseEtag: string | null }>(
         `SELECT content, base_etag AS baseEtag FROM editor_buffers WHERE uri = ?`,
         [key]
       );
-    });
+    } catch (error) {
+      this.noteFailure(error);
+      throw error;
+    }
     if (!row) return null;
     return row.baseEtag === null
       ? { content: row.content }
@@ -197,9 +206,10 @@ export class EditorBufferService {
   }
 
   /**
-   * Runs one store call, bounded by the busy timeout. Returns false, without throwing, when
-   * backups are off, the store failed within the cooldown, or the call fails now (logged once
-   * per run). A success first retries failed clears.
+   * Runs one store write, bounded by the busy timeout. Clears that failed earlier run first,
+   * in order, so a retried clear can never remove a row written after it was requested; while
+   * any is still queued, the write counts as failed. Returns false, without throwing, when
+   * backups are off, the store failed within the cooldown, or the write fails now.
    */
   private attempt(
     operation: (connection: SqliteConnection) => void,
@@ -207,21 +217,28 @@ export class EditorBufferService {
   ): boolean {
     const handle = this.deps.handle;
     if (!handle || Date.now() < this.failingUntil) return false;
+    if (!options.retrying && this.failedClears.size > 0) {
+      this.retryFailedClears();
+      if (this.failedClears.size > 0) return false;
+    }
     try {
       operation(handle.connection);
     } catch (error) {
-      this.failingUntil = Date.now() + STORE_FAILURE_COOLDOWN_MS;
-      if (!this.failureLogged) {
-        this.failureLogged = true;
-        this.deps.logger?.error(
-          'Unsaved-editor backup store is locked or failing; skipping its writes for now:',
-          error
-        );
-      }
+      this.noteFailure(error);
       return false;
     }
-    if (!options.retrying && this.failedClears.size > 0) this.retryFailedClears();
     return true;
+  }
+
+  /** Starts the write cooldown and logs the first failure of the run. */
+  private noteFailure(error: unknown): void {
+    this.failingUntil = Date.now() + STORE_FAILURE_COOLDOWN_MS;
+    if (this.failureLogged) return;
+    this.failureLogged = true;
+    this.deps.logger?.error(
+      'Unsaved-editor backup store is locked or failing; skipping its writes for now:',
+      error
+    );
   }
 }
 
