@@ -749,6 +749,9 @@ export class HostConnectionSupervisor {
     if (this.scope.disposed) throw this.runtimeUnavailable('Host identity disposed');
     this.explicitRequested = false;
     void this.operations.dispose(new Error('Host was disconnected'));
+    if (this.runtimePolicy.kind === 'paused' && this.runtimePolicy.reason === 'operation') {
+      this.runtimePolicy = { kind: 'active' };
+    }
     this.cancel();
     this.publish({ kind: 'stopped' });
     this.rejectWaiters(new Error('Host was disconnected'));

@@ -12,7 +12,15 @@ import { HostStateModel } from './state-model';
 import { createFaultPeer, observePromise } from './testing/connection-supervisor-fixture';
 import { CONTROL_READ_FRAME } from './workspace-server/provision/installer';
 
-const initial = { running: true, starts: 0, installs: 0, slowStart: false, exit: 0, dials: 0 };
+const initial = {
+  running: true,
+  starts: 0,
+  installs: 0,
+  slowStart: false,
+  installDelay: 0,
+  exit: 0,
+  dials: 0,
+};
 const remote = { ...initial };
 const sshCall = vi.fn<(_: 'start' | 'stop' | 'probe') => void>();
 let link: AbortController;
@@ -48,6 +56,8 @@ const proxy = {
           JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
         );
       if (command.args[1]?.includes('trap cleanup')) {
+        if (remote.installDelay)
+          await systemClock.sleep(remote.installDelay, { signal: options?.signal });
         remote.installs += 1;
         return ok('');
       }
@@ -259,6 +269,47 @@ describe('Host service when the workspace server stops', () => {
     expect(availability().kind).toBe('suspended');
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['install', true],
+    ['install', false],
+    ['readiness', true],
+    ['readiness', false],
+  ] as const)(
+    'reconnects after Disconnect during Update %s (server running: %s)',
+    async (phase, running) => {
+      await connect();
+      remote.installDelay = phase === 'install' ? 30_000 : 0;
+      remote.slowStart = true;
+      const update = observePromise(entry.service.server.update());
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(peek(entry.service.server.state)).toMatchObject({
+        status: 'booting',
+        detail: phase === 'install' ? 'Updating workspace server' : 'Restarting workspace server',
+      });
+      const queuedStop = observePromise(entry.service.server.stop());
+      await entry.service.connection.disconnect();
+      expect(availability().kind).toBe('suspended');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(update.outcome).toBe('rejected');
+      expect(queuedStop.outcome).toBe('rejected');
+
+      // Disconnect before the installer switches current leaves the previous version installed.
+      const installed = phase === 'install' ? '1.0.0' : '1.2.3';
+      if (phase === 'readiness') await updatedDaemonListens();
+      remote.running = running;
+      remote.slowStart = false;
+      const starts = remote.starts;
+      await connect();
+      expect(availability()).toMatchObject({ kind: 'ready', generation: 2 });
+      expect(peek(entry.service.server.state)).toMatchObject({
+        status: 'healthy',
+        version: installed,
+      });
+      expect(remote.starts - starts).toBe(running ? 0 : 1);
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
 
   it.each(['start', 'probe', 'stop'] as const)(
     'hands back Update if %s reports SSH loss before the physical close notification',
