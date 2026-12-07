@@ -777,9 +777,10 @@ export class HostConnectionSupervisor {
     this.revalidate('retry');
   }
 
-  serverOperationOwner(): HostServerOperationOwner {
+  serverOperationOwner(connectionSignal: () => AbortSignal | undefined): HostServerOperationOwner {
     const scope = this.operations;
     let paused = false;
+    let ssh: AbortSignal | undefined;
     return {
       scope,
       before: async (action, signal) => {
@@ -788,6 +789,8 @@ export class HostConnectionSupervisor {
         if (!action.startsWith('refresh')) {
           this.pauseRuntime(undefined, 'operation');
           paused = true;
+          ssh = connectionSignal();
+          return ssh ? AbortSignal.any([signal, ssh]) : signal;
         }
       },
       settled: (action, result) => {
@@ -795,6 +798,13 @@ export class HostConnectionSupervisor {
         if (result.success) {
           if (action !== 'stop') this.resumeRuntime();
           else this.pauseRuntime();
+        } else if (ssh?.aborted || this.sshBlocked || !this.options.ssh.connected()) {
+          // SSH recovery owns the published state. Do not clear an authentication block or
+          // leave runtime demand paused when the next physical connection becomes usable.
+          this.runtimePolicy =
+            action === 'stop' ? { kind: 'paused', reason: 'stopped' } : { kind: 'active' };
+          if (action !== 'stop') this.options.intent.maintainRuntime();
+          this.start();
         } else {
           this.options.logger?.warn?.('Workspace server recovery stopped', {
             host: this.options.host,

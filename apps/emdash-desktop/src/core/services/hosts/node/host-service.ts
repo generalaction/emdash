@@ -166,7 +166,10 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
   const server = new RemoteHostWorkspaceServer({
     connectionId: id,
     scope,
-    owner: () => managed.supervisor.serverOperationOwner(),
+    owner: () =>
+      managed.supervisor.serverOperationOwner(
+        () => options.ssh.manager.getProxy(id)?.connectionSignal
+      ),
     state,
     host,
     installer,

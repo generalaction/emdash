@@ -3,29 +3,37 @@ import { PROTOCOL_VERSION } from '@emdash/core/workspace-server';
 import { createScope } from '@emdash/shared/concurrency';
 import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { SshConnectionManager } from '@core/primitives/ssh/api/node/ssh-connection-manager';
 import { createHostService, type HostServiceEntry } from './host-service';
 import { HostStateModel } from './state-model';
-import { createFaultPeer } from './testing/connection-supervisor-fixture';
+import { createFaultPeer, observePromise } from './testing/connection-supervisor-fixture';
 import { CONTROL_READ_FRAME } from './workspace-server/provision/installer';
 
-const remote = { running: true, starts: 0, installs: 0, slowStart: false };
+const initial = { running: true, starts: 0, installs: 0, slowStart: false, exit: 0, dials: 0 };
+const remote = { ...initial };
+let link: AbortController;
 let peer: ReturnType<typeof createFaultPeer>;
 
 // The SSH stream-local channel to the daemon socket: open while the fake daemon runs.
 vi.mock('./workspace-server/connect/ssh-streamlocal-transport', () => ({
   openSshWorkspaceServerTransport: async () => {
+    remote.dials++;
     if (!remote.running) throw new Error('open failed: connect failed');
     return await peer.openTransport();
   },
 }));
 
 const ok = (stdout: string) => ({ stdout, stderr: '', exitCode: 0 });
+const failed = (exitCode: number, stderr: string) => ({ stdout: '', stderr, exitCode });
 const framed = (output: string) =>
   ok(`${CONTROL_READ_FRAME} begin\n${output}\n${CONTROL_READ_FRAME} end 0\n`);
 
 /** The remote side of the control plane: probe, layout, manifest, launcher and installer. */
 const proxy = {
+  get connectionSignal() {
+    return link.signal;
+  },
   isConnected: true,
   exec: vi.fn(async (command: { command: string; args: string[] }) => {
     if (command.args[1]?.includes('uname -s')) return framed('Linux\n');
@@ -43,10 +51,11 @@ const proxy = {
     if (command.command.endsWith('bin/emdash-workspace-server')) {
       if (command.args[0] === 'start') {
         remote.starts += 1;
+        if (remote.exit) return failed(remote.exit, 'Permission denied');
         if (remote.slowStart) {
           // 0.1.20 start exits nonzero after its five-second health check; serve is detached.
           await new Promise((resolve) => setTimeout(resolve, 5_000));
-          return { stdout: '', stderr: 'workspace-server failed: connect ENOENT', exitCode: 1 };
+          return failed(1, `workspace-server failed: connect ENOENT ${command.args[2]}`);
         }
         remote.running = true;
       } else if (command.args[0] === 'stop') remote.running = false;
@@ -67,10 +76,14 @@ describe('Host service when the workspace server stops', () => {
   let stateModel: HostStateModel;
   let entry: HostServiceEntry;
   const warn = vi.fn();
+  const establish = vi.fn(async () => proxy as never);
 
   beforeEach(() => {
     vi.useFakeTimers();
-    Object.assign(remote, { running: true, starts: 0, installs: 0, slowStart: false });
+    Object.assign(remote, initial);
+    establish.mockReset();
+    link = new AbortController();
+    proxy.isConnected = true;
     warn.mockClear();
     peer = createFaultPeer();
     scope = createScope({ label: 'host-service-restart-test' });
@@ -85,7 +98,7 @@ describe('Host service when the workspace server stops', () => {
         control: {
           readIntent: async () => true,
           writeIntent: async () => {},
-          establish: async () => proxy as never,
+          establish,
           reset: () => {},
           probe: async () => {},
         },
@@ -160,9 +173,11 @@ describe('Host service when the workspace server stops', () => {
     const update = entry.service.server.update().catch((error: unknown) => error);
     const refresh = entry.service.server.refresh(); // Machines queues this while Update is running.
     await vi.advanceTimersByTimeAsync(180_000);
+    expect(await update).toMatchObject({
+      name: 'WorkspaceServerDaemonError',
+      message: expect.stringMatching(/connect ENOENT.*last probe: open failed/),
+    });
     await refresh;
-
-    expect(await update).toBeInstanceOf(Error);
     expect(peek(entry.service.server.state)).toMatchObject({ status: 'stopped' });
     expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -177,6 +192,71 @@ describe('Host service when the workspace server stops', () => {
     await connect(); // Settings → Retry pins the same machine.
     expect(availability().kind).toBe('ready');
     expect(remote.starts).toBe(1);
+  });
+
+  it.each([1, 126, 127])('fails exit %i immediately without probing', async (exit) => {
+    await connect();
+    remote.exit = exit;
+    const before = remote.dials;
+    const error = entry.service.server.start().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote.dials).toBe(before);
+    expect(await error).toMatchObject({ name: 'WorkspaceServerDaemonError' });
+    expect(peek(entry.service.server.state)?.error?.code).toBe('daemon-operation-failed');
+  });
+
+  it.each(['transport', 'host-key', 'authentication', 'configuration'] as const)(
+    'hands SSH %s loss back to the supervisor during Update',
+    async (kind) => {
+      await connect();
+      remote.slowStart = true;
+      const update = observePromise(entry.service.server.update());
+      await vi.advanceTimersByTimeAsync(7_000);
+      establish.mockRejectedValue(new SshConnectionFailure(kind, 'SSH unavailable'));
+      proxy.isConnected = false;
+      link.abort(new Error('SSH lost'));
+      entry.sshDisconnected();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(update.outcome).toBe('rejected');
+      expect(availability()).toMatchObject({
+        recovery: kind === 'transport' ? 'waiting' : 'blocked',
+      });
+      expect(warn).not.toHaveBeenCalledWith('Workspace server recovery stopped', expect.anything());
+      await updatedDaemonListens();
+      establish.mockReset();
+      proxy.isConnected = true;
+      link = new AbortController();
+      if (kind !== 'transport')
+        expect(await entry.service.connection.pin()).toMatchObject({ success: true });
+      await settle();
+      expect(availability().kind).toBe('ready');
+      expect(remote.starts).toBe(1);
+    }
+  );
+
+  it('cancels the readiness wait silently on Disconnect', async () => {
+    await connect();
+    remote.slowStart = true;
+    const update = observePromise(entry.service.server.update());
+    await vi.advanceTimersByTimeAsync(7_000);
+    await entry.service.connection.disconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(update.outcome).toBe('rejected');
+    expect(availability().kind).toBe('suspended');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('starts the installed version even when the channel points to a newer version', async () => {
+    await connect();
+    await entry.service.server.stop();
+    await entry.service.server.refresh();
+    expect(peek(entry.service.server.state)?.latestVersion).toBe('1.2.3');
+    const start = observePromise(entry.service.server.start());
+    await settle();
+    expect(start.outcome).toBe('fulfilled');
+    expect(availability().kind).toBe('ready');
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'healthy', version: '1.0.0' });
+    expect(remote.installs).toBe(0);
   });
 
   it('starts a server that stopped, verifying it again instead of trusting a cached target', async () => {

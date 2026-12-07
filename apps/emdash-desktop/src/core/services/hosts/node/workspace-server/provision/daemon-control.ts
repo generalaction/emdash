@@ -5,6 +5,8 @@ export class WorkspaceServerDaemonError extends Error {
   readonly name = 'WorkspaceServerDaemonError';
 }
 
+export class WorkspaceServerStartPendingError extends WorkspaceServerDaemonError {}
+
 export class RemoteWorkspaceServerDaemon {
   constructor(private readonly ssh: WorkspaceServerSshPort) {}
 
@@ -49,9 +51,20 @@ export class RemoteWorkspaceServerDaemon {
       }
     );
     if (result.exitCode !== 0) {
-      throw new WorkspaceServerDaemonError(
-        `Workspace-server ${action} failed: ${result.stderr.trim() || `exit ${result.exitCode}`}`
-      );
+      const stderr = result.stderr.trim();
+      const lastLine = stderr.split('\n').at(-1);
+      const message = `Workspace-server ${action} failed: ${stderr || `exit ${result.exitCode}`}`;
+      // 0.1.20 drops the typed timeout. These socket errors are nonfatal on the pre-spawn probe:
+      // only the post-spawn health wait can return them from start.
+      if (
+        action === 'start' &&
+        result.exitCode === 1 &&
+        ['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'].some(
+          (code) => lastLine === `workspace-server failed: connect ${code} ${layout.socketPath}`
+        )
+      )
+        throw new WorkspaceServerStartPendingError(message);
+      throw new WorkspaceServerDaemonError(message);
     }
   }
 }

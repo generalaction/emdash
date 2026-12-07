@@ -19,6 +19,7 @@ import type { WorkspaceServerDialer } from './workspace-server/connect/wire-conn
 import { workspaceServerLayout, type WorkspaceServerLayout } from './workspace-server/layout';
 import {
   WorkspaceServerDaemonError,
+  WorkspaceServerStartPendingError,
   type RemoteWorkspaceServerDaemon,
 } from './workspace-server/provision/daemon-control';
 import {
@@ -43,7 +44,7 @@ export type HostServerAction =
 /** Captured before queueing: an operation never migrates to a replacement Host identity. */
 export type HostServerOperationOwner = {
   scope: Scope;
-  before(action: HostServerAction, signal: AbortSignal): Promise<void>;
+  before(action: HostServerAction, signal: AbortSignal): Promise<AbortSignal | void>;
   settled(action: HostServerAction, result: Result<void, unknown>): void;
 };
 
@@ -311,10 +312,10 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       .start(connectionId, layout, signal)
       .catch((error: unknown) => {
         throwIfAborted(signal);
-        const message = operationFailure(error).message;
-        noteFailure(message);
-        return message;
+        if (!(error instanceof WorkspaceServerStartPendingError)) throw error;
+        return error.message;
       });
+    noteFailure(startError ?? 'Waiting for the workspace server to answer');
     const target = sshWorkspaceServerTarget(connectionId, layout);
     const handshake = await retry(
       async () => {
@@ -426,8 +427,8 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
             let lastFailure: string | undefined;
             try {
               await runWithTimeout(
-                async (inner) => {
-                  await owner?.before(action, inner);
+                async (deadline) => {
+                  const inner = (await owner?.before(action, deadline)) ?? deadline;
                   throwIfAborted(inner);
                   await operation(inner, (message) => {
                     lastFailure = message;
@@ -440,7 +441,9 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
             } catch (error) {
               return err(
                 error instanceof TimeoutError && lastFailure
-                  ? new Error(`${error.message}: ${lastFailure}`, { cause: error })
+                  ? new WorkspaceServerDaemonError(`${error.message}: ${lastFailure}`, {
+                      cause: error,
+                    })
                   : error
               );
             }

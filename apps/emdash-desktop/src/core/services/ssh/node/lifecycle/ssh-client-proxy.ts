@@ -70,6 +70,10 @@ export class SshClientProxy implements SshClientProxyContract {
     return this._client !== null;
   }
 
+  get connectionSignal(): AbortSignal {
+    return this.connectionLifetime.signal;
+  }
+
   async openTcpChannel(
     target: SshTcpTarget,
     options: { signal?: AbortSignal; timeoutMs?: number } = {}
