@@ -4,7 +4,7 @@ import {
   type FileTreeNode,
   type FileTreeProps,
 } from '@emdash/ui/react/components';
-import { act, createRef } from 'react';
+import { act, createRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -304,6 +304,40 @@ describe('file tree browser interactions', () => {
     await render({ renamePath: '/repo/README.md', onRenameSubmit: rename });
     await userEvent.fill(page.getByRole('textbox'), 'renamed.md');
     await userEvent.keyboard('{Enter}');
+    expect(rename).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ path: '/repo/README.md' }),
+      'renamed.md'
+    );
+  });
+
+  it('keeps focus in the rename input when another row is in popup focus history', async () => {
+    const rename = vi.fn();
+    function Tree() {
+      const [renamePath, setRenamePath] = useState<string | null>(null);
+      return (
+        <FileTree
+          {...props}
+          renamePath={renamePath}
+          getContextMenuItems={(entry) => [
+            { id: 'rename', label: 'Rename', onSelect: () => setRenamePath(entry.path) },
+          ]}
+          onRenameCancel={() => setRenamePath(null)}
+          onRenameSubmit={rename}
+        />
+      );
+    }
+    await act(async () => root.render(<Tree />));
+
+    // Leave a connected target in the popup's return-focus history, as a dialog does.
+    const src = page.getByRole('button', { name: 'src', exact: true });
+    await src.click({ button: 'right' });
+    await userEvent.keyboard('{Escape}');
+    await expect.element(src).toHaveFocus();
+
+    await page.getByRole('button', { name: 'README.md' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await expect.element(page.getByPlaceholder('New name')).toHaveFocus();
+    await userEvent.keyboard('renamed.md{Enter}');
     expect(rename).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ path: '/repo/README.md' }),
       'renamed.md'

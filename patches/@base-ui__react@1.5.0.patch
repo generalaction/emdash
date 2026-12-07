@@ -1,0 +1,28 @@
+diff --git a/esm/floating-ui-react/components/FloatingFocusManager.js b/esm/floating-ui-react/components/FloatingFocusManager.js
+index 7aa90fa6c07652ce575b84ce45196dffc4f89e50..5f08b8cb5c757148c42848a84137cb5c69b494ec 100644
+--- a/esm/floating-ui-react/components/FloatingFocusManager.js
++++ b/esm/floating-ui-react/components/FloatingFocusManager.js
+@@ -455,6 +455,9 @@ export function FloatingFocusManager(props) {
+         // This is `returnElement`, if it's tabbable, or its first tabbable child.
+         const tabbableReturnElement = getFirstTabbableElement(returnElement);
+         const hasExplicitReturnFocus = typeof returnFocusValueOrFn !== 'boolean';
++        // A popup action may have focused its replacement since cleanup queued this microtask.
++        const focusNow = activeElement(doc);
++        if (!hasExplicitReturnFocus && focusNow !== activeEl && focusNow !== doc.body) preventReturnFocusRef.current = true;
+         if (returnFocusValueOrFn && !preventReturnFocusRef.current && isHTMLElement(tabbableReturnElement) && (
+         // If the focus moved somewhere else after mount, avoid returning focus
+         // since it likely entered a different element which should be
+diff --git a/floating-ui-react/components/FloatingFocusManager.js b/floating-ui-react/components/FloatingFocusManager.js
+index c6dea1609c78d08563acac236cc10ec1d95933d2..578a215be2ed02a5fe1897665c0497b26fe1d215 100644
+--- a/floating-ui-react/components/FloatingFocusManager.js
++++ b/floating-ui-react/components/FloatingFocusManager.js
+@@ -461,6 +461,9 @@ function FloatingFocusManager(props) {
+         // This is `returnElement`, if it's tabbable, or its first tabbable child.
+         const tabbableReturnElement = getFirstTabbableElement(returnElement);
+         const hasExplicitReturnFocus = typeof returnFocusValueOrFn !== 'boolean';
++        // A popup action may have focused its replacement since cleanup queued this microtask.
++        const focusNow = (0, _element.activeElement)(doc);
++        if (!hasExplicitReturnFocus && focusNow !== activeEl && focusNow !== doc.body) preventReturnFocusRef.current = true;
+         if (returnFocusValueOrFn && !preventReturnFocusRef.current && (0, _dom.isHTMLElement)(tabbableReturnElement) && (
+         // If the focus moved somewhere else after mount, avoid returning focus
+         // since it likely entered a different element which should be

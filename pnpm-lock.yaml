@@ -39,6 +39,9 @@ overrides:
   zod: ^4.6.7
 
 patchedDependencies:
+  '@base-ui/react@1.5.0':
+    hash: 50ebc5ea96281e913bdf4449dc7745f437b430119f9a2f3156cc497422508c4f
+    path: patches/@base-ui__react@1.5.0.patch
   ssh2@1.17.0:
     hash: 7d283671fb93073e2c74fd830fad75df3bf657ded2f1262061f5f94e6e3693ed
     path: patches/ssh2@1.17.0.patch
@@ -167,7 +170,7 @@ importers:
     devDependencies:
       '@base-ui/react':
         specifier: ^1.3.0
-        version: 1.5.0(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        version: 1.5.0(patch_hash=50ebc5ea96281e913bdf4449dc7745f437b430119f9a2f3156cc497422508c4f)(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@dnd-kit/core':
         specifier: ^6.3.1
         version: 6.3.1(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -779,7 +782,7 @@ importers:
     dependencies:
       '@base-ui/react':
         specifier: ^1.3.0
-        version: 1.5.0(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+        version: 1.5.0(patch_hash=50ebc5ea96281e913bdf4449dc7745f437b430119f9a2f3156cc497422508c4f)(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@emdash/chat-ui':
         specifier: workspace:*
         version: link:../chat-ui
@@ -8486,7 +8489,7 @@ snapshots:
       '@babel/helper-string-parser': 8.0.0-rc.6
       '@babel/helper-validator-identifier': 8.0.0-rc.6
 
-  '@base-ui/react@1.5.0(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@base-ui/react@1.5.0(patch_hash=50ebc5ea96281e913bdf4449dc7745f437b430119f9a2f3156cc497422508c4f)(@types/react@19.2.17)(date-fns@4.4.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@base-ui/utils': 0.2.9(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
