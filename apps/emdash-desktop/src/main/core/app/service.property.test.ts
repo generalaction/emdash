@@ -153,7 +153,11 @@ describe('AppService.openIn (local, POSIX)', () => {
             rmSync(target, { recursive: true, force: true });
           }
         }),
-        { interruptAfterTimeLimit: Math.floor(TIMEOUT_MS * 0.8), markInterruptAsFailure: true }
+        {
+          examples: [['{{path_raw}}'], ["it's {{path_raw}} notes"]],
+          interruptAfterTimeLimit: Math.floor(TIMEOUT_MS * 0.8),
+          markInterruptAsFailure: true,
+        }
       );
     },
     TIMEOUT_MS
