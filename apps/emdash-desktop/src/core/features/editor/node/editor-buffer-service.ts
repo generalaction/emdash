@@ -15,11 +15,9 @@ import {
 const BUFFER_STALE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 /**
  * The store is written on the main process. Another process holding its lock (a second
- * instance, a scanner, a backup tool) may block a call only this long; after a failure, calls
- * skip SQLite for the cooldown instead of each waiting again.
+ * instance, a scanner, a backup tool) may block one call only this long.
  */
 export const EDITOR_BUFFER_BUSY_TIMEOUT_MS = 200;
-const STORE_FAILURE_COOLDOWN_MS = 2_000;
 
 /**
  * Crash-recovery buffers live in their own SQLite database, independent of the
@@ -81,23 +79,17 @@ export type EditorBufferBackup = { content: string; baseEtag?: string };
  * never depends on the caller's encoding.
  */
 export class EditorBufferService {
-  /**
-   * Clears that failed (the store was locked or failing), by key: one file, or every file under
-   * a root. They are retried after the next successful call, on window blur and at quit, and
-   * meanwhile their rows read as absent, so saved or discarded text is never offered back.
-   */
-  private readonly failedClears = new Map<ResourceUri, 'file' | 'root'>();
-  private failingUntil = 0;
+  /** Clears the store refused; retried before any later write, on blur and at quit. */
+  private readonly failedFileClears = new Set<ResourceUri>();
+  private readonly failedFolderClears = new Set<ResourceUri>();
   private failureLogged = false;
 
   constructor(private readonly deps: EditorBufferServiceDeps) {}
 
   async saveBuffer(uri: ResourceUri, content: string, baseEtag?: string): Promise<void> {
+    if (!this.deps.handle) return;
     const key = canonicalResourceUri(uri);
-    // The new row supersedes a clear that failed for this file; if the write fails too, the
-    // clear stays pending. A failed write is dropped: the next change or flush writes it again.
-    const failedClear = this.failedClears.get(key);
-    this.failedClears.delete(key);
+    const hadFailedClear = this.failedFileClears.delete(key);
     const saved = this.attempt((connection) =>
       connection.run(
         `INSERT INTO editor_buffers (uri, content, base_etag, updated_at) VALUES (?, ?, ?, ?)
@@ -106,14 +98,12 @@ export class EditorBufferService {
         [key, content, baseEtag ?? null, Date.now()]
       )
     );
-    if (!saved && failedClear) this.failedClears.set(key, failedClear);
+    if (saved) return;
+    if (hadFailedClear) this.failedFileClears.add(key);
+    throw new Error('The unsaved-editor backup store is busy');
   }
 
-  /**
-   * Reads skip the write cooldown: a held write lock does not block WAL readers, and one read
-   * is bounded by the busy timeout. A read that fails rejects, so the caller treats the backup
-   * as unknown, never as absent.
-   */
+  /** A failed read rejects, so the caller retries rather than taking it for "no backup". */
   async getBuffer(uri: ResourceUri): Promise<EditorBufferBackup | null> {
     const key = canonicalResourceUri(uri);
     const handle = this.deps.handle;
@@ -136,21 +126,39 @@ export class EditorBufferService {
 
   /** Removes every buffer for files under `root` (a deleted task's workspace). */
   async clearBuffersUnder(root: ResourceUri): Promise<void> {
-    this.clear(canonicalResourceUri(root), 'root');
+    const key = canonicalResourceUri(root);
+    if (this.attempt((connection) => runClear(connection, key, 'folder'))) return;
+    if (!this.deps.handle) return;
+    this.failedFolderClears.add(key);
+    for (const file of this.failedFileClears) {
+      if (file.startsWith(`${key}/`)) this.failedFileClears.delete(file);
+    }
   }
 
   async clearBuffer(uri: ResourceUri): Promise<void> {
-    this.clear(canonicalResourceUri(uri), 'file');
+    const key = canonicalResourceUri(uri);
+    if (this.attempt((connection) => runClear(connection, key, 'file'))) return;
+    if (this.deps.handle && !this.clearIsPending(key)) this.failedFileClears.add(key);
   }
 
-  /** Retries clears that failed; stops at the first failure so a locked store costs one wait. */
-  retryFailedClears(): void {
-    for (const [key, scope] of [...this.failedClears]) {
-      if (!this.attempt((connection) => runClear(connection, key, scope), { retrying: true })) {
-        return;
-      }
-      this.failedClears.delete(key);
+  /** Runs every failed clear in one transaction (one busy wait); false if still pending. */
+  retryFailedClears(): boolean {
+    const handle = this.deps.handle;
+    if (!handle || (this.failedFileClears.size === 0 && this.failedFolderClears.size === 0)) {
+      return true;
     }
+    try {
+      handle.transaction(() => {
+        for (const folder of this.failedFolderClears) runClear(handle.connection, folder, 'folder');
+        for (const file of this.failedFileClears) runClear(handle.connection, file, 'file');
+      });
+    } catch (error) {
+      this.noteFailure(error);
+      return false;
+    }
+    this.failedFileClears.clear();
+    this.failedFolderClears.clear();
+    return true;
   }
 
   /**
@@ -190,59 +198,38 @@ export class EditorBufferService {
     this.deps.handle?.close();
   }
 
-  private clear(key: ResourceUri, scope: 'file' | 'root'): void {
-    if (this.attempt((connection) => runClear(connection, key, scope))) {
-      this.failedClears.delete(key);
-    } else if (this.deps.handle) {
-      this.failedClears.set(key, scope);
-    }
-  }
-
   private clearIsPending(key: ResourceUri): boolean {
-    for (const [pending, scope] of this.failedClears) {
-      if (pending === key || (scope === 'root' && key.startsWith(`${pending}/`))) return true;
+    if (this.failedFileClears.has(key)) return true;
+    for (const folder of this.failedFolderClears) {
+      if (key.startsWith(`${folder}/`)) return true;
     }
     return false;
   }
 
-  /**
-   * Runs one store write, bounded by the busy timeout. Clears that failed earlier run first,
-   * in order, so a retried clear can never remove a row written after it was requested; while
-   * any is still queued, the write counts as failed. Returns false, without throwing, when
-   * backups are off, the store failed within the cooldown, or the write fails now.
-   */
-  private attempt(
-    operation: (connection: SqliteConnection) => void,
-    options: { retrying?: boolean } = {}
-  ): boolean {
+  /** Runs one write after any failed clears, so a retried clear never removes a newer row. */
+  private attempt(operation: (connection: SqliteConnection) => void): boolean {
     const handle = this.deps.handle;
-    if (!handle || Date.now() < this.failingUntil) return false;
-    if (!options.retrying && this.failedClears.size > 0) {
-      this.retryFailedClears();
-      if (this.failedClears.size > 0) return false;
-    }
+    if (!handle || !this.retryFailedClears()) return false;
     try {
       operation(handle.connection);
+      return true;
     } catch (error) {
       this.noteFailure(error);
       return false;
     }
-    return true;
   }
 
-  /** Starts the write cooldown and logs the first failure of the run. */
   private noteFailure(error: unknown): void {
-    this.failingUntil = Date.now() + STORE_FAILURE_COOLDOWN_MS;
     if (this.failureLogged) return;
     this.failureLogged = true;
     this.deps.logger?.error(
-      'Unsaved-editor backup store is locked or failing; skipping its writes for now:',
+      'Unsaved-editor backup store is locked or failing; its writes are retried:',
       error
     );
   }
 }
 
-function runClear(connection: SqliteConnection, key: ResourceUri, scope: 'file' | 'root'): void {
+function runClear(connection: SqliteConnection, key: ResourceUri, scope: 'file' | 'folder'): void {
   if (scope === 'file') {
     connection.run(`DELETE FROM editor_buffers WHERE uri = ?`, [key]);
     return;

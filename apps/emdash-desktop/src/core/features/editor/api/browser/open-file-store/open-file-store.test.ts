@@ -814,13 +814,13 @@ describe('OpenFileStore', () => {
     it('writes a pending backup at once when flushed, and only once', async () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
-      expect(h.store.flushPendingBackups()).toBe(0);
+      await expect(h.store.flushPendingBackups()).resolves.toBe(0);
       bufferHandle(entry).setText('typed just before restart');
 
-      expect(h.store.flushPendingBackups()).toBe(1);
-      await waitFor(() => h.saveBufferCalls.length === 1);
+      await expect(h.store.flushPendingBackups()).resolves.toBe(1);
+      expect(h.saveBufferCalls).toHaveLength(1);
       h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-      h.store.flushPendingBackups();
+      await h.store.flushPendingBackups();
       await new Promise((resolve) => setTimeout(resolve, 5));
 
       expect(h.saveBufferCalls).toEqual([
@@ -1350,7 +1350,7 @@ describe('OpenFileStore', () => {
       expect(toastInfo).not.toHaveBeenCalled();
     });
 
-    it('treats a failed lookup as unknown and restores the backup when it retries', async () => {
+    it('retries a failed lookup and restores the backup', async () => {
       const h = start();
       const path = '/repo/src/index.ts';
       h.backups.set(h.diskKey(path).uri, { content: 'recovered edits', baseEtag: 'e1' });
@@ -1366,25 +1366,29 @@ describe('OpenFileStore', () => {
       expect(toastInfo).toHaveBeenCalledOnce();
     });
 
-    it('writes and clears nothing for a file whose backup is unknown', async () => {
+    it('stops retrying a failed lookup once the closed file is torn down', async () => {
       const h = start();
-      const path = '/repo/src/index.ts';
-      h.backups.set(h.diskKey(path).uri, { content: 'unseen backup', baseEtag: 'e1' });
-      h.beforeGetBuffer
-        .mockImplementationOnce(() => Promise.reject(new Error('locked')))
-        .mockImplementationOnce(() => Promise.reject(new Error('locked')));
-      const { entry } = await openReady(h, path, 'disk text', 'e1');
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      h.beforeGetBuffer.mockImplementation(() => Promise.reject(new Error('locked')));
+      const { bufferLease, diskLease } = await openReady(h, '/repo/src/index.ts', 'disk', 'e1');
+      bufferLease.release();
+      diskLease.release();
+      const tick = async (ms: number) => {
+        h.clock.advance(ms);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      };
+      // The buffer lingers 15 s after close and retries meanwhile; then it is torn down.
+      let elapsed = 0;
+      while (elapsed + BACKUP_LOOKUP_RETRY_MS < OPEN_FILE_LINGER_MS) {
+        await tick(BACKUP_LOOKUP_RETRY_MS);
+        elapsed += BACKUP_LOOKUP_RETRY_MS;
+      }
+      await tick(OPEN_FILE_LINGER_MS - elapsed);
+      const lookups = h.beforeGetBuffer.mock.calls.length;
 
-      bufferHandle(entry).setText('typed');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-      h.store.flushPendingBackups(); // a focus change retries the lookup, which fails again
-      bufferHandle(entry).setText('disk text');
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      for (let i = 0; i < 5; i += 1) await tick(BACKUP_LOOKUP_RETRY_MS);
 
-      expect(h.saveBufferCalls).toEqual([]);
-      expect(h.clearBufferCalls).toEqual([]);
-      expect(h.backups.get(entry.uri)?.content).toBe('unseen backup');
+      expect(h.beforeGetBuffer.mock.calls.length).toBe(lookups);
+      h.beforeGetBuffer.mockReset();
     });
 
     it('never clobbers edits typed before the backup arrived', async () => {

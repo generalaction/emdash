@@ -116,7 +116,7 @@ describe('runQuitCleanup (property)', () => {
               automations: { stop: vi.fn() },
               editorBuffers: {
                 dispose: step('editor-buffers') as () => void,
-                retryFailedClears: () => {},
+                retryFailedClears: () => true,
               },
               projects: {
                 release: step('projects-release') as () => Promise<void>,

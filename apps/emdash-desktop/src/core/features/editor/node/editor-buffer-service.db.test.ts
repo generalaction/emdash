@@ -262,24 +262,24 @@ describe('EditorBufferService', () => {
 
     afterEach(() => {
       unlock();
-      vi.useRealTimers();
     });
 
-    it('drops a write within the bound instead of blocking, and logs once', async () => {
+    it('refuses each write within the bound instead of blocking, and logs once', async () => {
       service.dispose();
       const logger = { error: vi.fn() };
       service = createEditorBufferService({ databasePath, logger });
       const uri = uriFor('/repo/file.ts');
       lock();
+      const refused = (call: () => Promise<void>) => timed(() => call().catch(() => undefined));
 
-      expect(await timed(() => service.saveBuffer(uri, 'typed'))).toBeLessThan(BOUND_MS);
-      expect(await timed(() => service.saveBuffer(uri, 'typed more'))).toBeLessThan(BOUND_MS);
+      expect(await refused(() => service.saveBuffer(uri, 'typed'))).toBeLessThan(BOUND_MS);
+      expect(await refused(() => service.saveBuffer(uri, 'typed more'))).toBeLessThan(BOUND_MS);
+      await expect(service.saveBuffer(uri, 'again')).rejects.toThrow();
       expect(await timed(() => service.clearBuffer(uri))).toBeLessThan(BOUND_MS);
       expect(logger.error).toHaveBeenCalledOnce();
     });
 
     it('never offers back text whose clear failed, and clears it once the lock is gone', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
       const uri = uriFor('/repo/file.ts');
       await service.saveBuffer(uri, 'discarded');
       lock();
@@ -288,7 +288,6 @@ describe('EditorBufferService', () => {
       await expect(service.getBuffer(uri)).resolves.toBeNull();
 
       unlock();
-      vi.setSystemTime(Date.now() + 5_000);
       await service.saveBuffer(uriFor('/repo/other.ts'), 'other');
       service.dispose();
       service = createEditorBufferService({ databasePath });
@@ -296,7 +295,6 @@ describe('EditorBufferService', () => {
     });
 
     it('retries a failed clear at quit, within the bound while still locked', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
       const uri = uriFor('/repo/file.ts');
       await service.saveBuffer(uri, 'discarded');
       lock();
@@ -305,18 +303,17 @@ describe('EditorBufferService', () => {
       expect(await timed(() => service.retryFailedClears())).toBeLessThan(BOUND_MS);
 
       unlock();
-      vi.setSystemTime(Date.now() + 5_000);
-      service.retryFailedClears();
+      expect(service.retryFailedClears()).toBe(true);
       service.dispose();
       service = createEditorBufferService({ databasePath });
       await expect(service.getBuffer(uri)).resolves.toBeNull();
     });
 
-    it('reads an existing backup within the bound while writes are cooling down', async () => {
+    it('reads an existing backup within the bound while writes are refused', async () => {
       const other = uriFor('/repo/other.ts');
       await service.saveBuffer(other, 'unsaved elsewhere');
       lock();
-      await service.saveBuffer(uriFor('/repo/file.ts'), 'typed'); // hits the lock
+      await expect(service.saveBuffer(uriFor('/repo/file.ts'), 'typed')).rejects.toThrow();
 
       let read: unknown;
       expect(await timed(async () => (read = await service.getBuffer(other)))).toBeLessThan(
@@ -326,13 +323,11 @@ describe('EditorBufferService', () => {
     });
 
     it('never lets a retried folder clear remove a backup written after it', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
       const old = uriFor('/repo/wt/a.ts');
       await service.saveBuffer(old, 'old task edit');
       lock();
       await service.clearBuffersUnder(uriFor('/repo/wt')); // the task was deleted; queued
       unlock();
-      vi.setSystemTime(Date.now() + 5_000);
 
       // The worktree path is reused and a file there is edited.
       const fresh = uriFor('/repo/wt/b.ts');
@@ -344,13 +339,11 @@ describe('EditorBufferService', () => {
     });
 
     it('forgets a failed clear once a newer backup for the same file is written', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] });
       const uri = uriFor('/repo/file.ts');
       await service.saveBuffer(uri, 'old');
       lock();
       await service.clearBuffer(uri);
       unlock();
-      vi.setSystemTime(Date.now() + 5_000);
 
       await service.saveBuffer(uri, 'newer');
 

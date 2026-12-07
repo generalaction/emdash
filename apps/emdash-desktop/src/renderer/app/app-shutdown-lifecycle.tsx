@@ -104,10 +104,11 @@ export function AppShutdownLifecycle() {
           } else if (event.type === 'shutdown-started') {
             void handleShutdownStarted();
           } else if (event.type === 'flush-editor-backups') {
-            const written = openFileStore.flushPendingBackups();
-            if (event.reason === 'session-end') {
-              log.info(`Session end: wrote ${written} pending editor backup(s)`);
-            }
+            void openFileStore.flushPendingBackups().then((written) => {
+              if (event.reason === 'session-end') {
+                log.info(`Session end: wrote ${written} pending editor backup(s)`);
+              }
+            });
           }
         },
         onGap: () => {
