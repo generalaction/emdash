@@ -72,9 +72,14 @@ function criticalPhases(services: QuitCleanupServices): Phase<void>[] {
     {
       name: 'editor-buffers',
       run: async () => {
-        // One last bounded try for clears that failed; then the store closes.
-        services.editorBuffers.retryFailedClears();
-        services.editorBuffers.dispose();
+        // One last bounded try (one 200 ms busy wait at most) for clears that failed. It must
+        // never fail the phase; closing the store does, as before.
+        try {
+          services.editorBuffers.retryFailedClears();
+        } catch {
+          // The store logs its own failures once.
+        }
+        await services.editorBuffers.dispose();
       },
     },
   ];
