@@ -381,7 +381,9 @@ export class SessionCell {
       // The agent's own turn has no prompt result to close it, and the quiesce timer no longer
       // will once Stop clears the activity: close it here, before the queue continues.
       this.clearQuiesce();
+      const previousRunningAgentCount = this.lastRunningAgentCount;
       this.transcript.settleTurn({ kind: 'cancelled', reason: 'cancelled' });
+      this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
       this.emitTranscriptChanged();
     }
     const dispatchResult = this.dispatchFor<AcpCancelTurnError>({ type: 'Cancel' }, [

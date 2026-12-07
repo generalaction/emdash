@@ -915,4 +915,251 @@ describe('SessionCell idle turns and queue commands', () => {
     expect(isOk(cell.removeQueuedPrompt(first.id))).toBe(true);
     expect(cell.sessionState.queuedPrompts.map((prompt) => prompt.id)).toEqual([second.id]);
   });
+
+  it('clears cancelled outcome when a late launch response proves the subagent started and finishes', async () => {
+    const { cell, agent } = makeCell();
+    try {
+      const promptDeferred = deferred<{ stopReason: 'cancelled' }>();
+      agent.prompt.mockReturnValueOnce(promptDeferred.promise);
+
+      const promptPromise = cell.prompt({ text: 'Run background agent' });
+      cell.push({
+        kind: 'subagent',
+        operation: 'start',
+        toolCallId: 'toolu_late',
+        title: 'Background worker',
+        status: 'in_progress',
+        parentToolCallId: null,
+      });
+
+      expect(isOk(await cell.cancel())).toBe(true);
+      promptDeferred.resolve({ stopReason: 'cancelled' });
+      await promptPromise;
+
+      const rowAfterStop = cell
+        .history()
+        .committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call');
+      expect(rowAfterStop).toMatchObject({
+        toolCallId: 'toolu_late',
+        status: 'error',
+        outcome: 'cancelled',
+      });
+      expect(cell.sessionState.backgroundAgentCount).toBe(0);
+
+      // Late launch response proves the subagent actually started in the background.
+      cell.push({
+        kind: 'subagent',
+        operation: 'update',
+        toolCallId: 'toolu_late',
+        title: 'Background worker',
+        status: 'in_progress',
+        parentToolCallId: null,
+        background: true,
+        agentId: 'child-late-1',
+      });
+
+      const rowWhenRunning = cell
+        .history()
+        .committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call');
+      expect(rowWhenRunning).toMatchObject({
+        toolCallId: 'toolu_late',
+        status: 'running',
+        background: true,
+        agentId: 'child-late-1',
+      });
+      expect(
+        rowWhenRunning && 'outcome' in rowWhenRunning ? rowWhenRunning.outcome : undefined
+      ).toBeUndefined();
+      expect(cell.transcript.agents).toMatchObject([
+        { agentId: 'child-late-1', status: 'running', background: true },
+      ]);
+      expect(cell.transcript.agents[0]?.completedAt).toBeUndefined();
+      expect(cell.sessionState.backgroundAgentCount).toBe(1);
+
+      // Child finishes normally -> row must show done (Completed), not Stopped.
+      cell.push({
+        kind: 'subagent_session',
+        sessionId: 'child-late-1',
+        state: 'idle',
+        stopReason: 'end_turn',
+      });
+
+      const rowWhenDone = cell
+        .history()
+        .committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call');
+      expect(rowWhenDone).toMatchObject({
+        toolCallId: 'toolu_late',
+        status: 'done',
+        agentId: 'child-late-1',
+      });
+      expect(
+        rowWhenDone && 'outcome' in rowWhenDone ? rowWhenDone.outcome : undefined
+      ).toBeUndefined();
+      expect(cell.transcript.agents).toMatchObject([
+        { agentId: 'child-late-1', status: 'completed' },
+      ]);
+      expect(cell.sessionState.backgroundAgentCount).toBe(0);
+    } finally {
+      cell.dispose();
+    }
+  });
+
+  it('clears backgroundAgentCount when cancelling an agent-initiated turn with a launching background subagent', async () => {
+    const { cell } = makeCell();
+    try {
+      cell.push({
+        kind: 'subagent',
+        operation: 'start',
+        toolCallId: 'toolu_agent_turn_bg',
+        title: 'Unsolicited background launch',
+        status: 'pending',
+        parentToolCallId: null,
+        background: true,
+      });
+      expect(cell.sessionState.agentTurnActive).toBe(true);
+      expect(cell.sessionState.backgroundAgentCount).toBe(1);
+
+      expect(isOk(await cell.cancel())).toBe(true);
+      expect(cell.sessionState.backgroundAgentCount).toBe(0);
+      expect(
+        cell.history().committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call')
+      ).toMatchObject({
+        toolCallId: 'toolu_agent_turn_bg',
+        status: 'error',
+        outcome: 'cancelled',
+      });
+    } finally {
+      cell.dispose();
+    }
+  });
+
+  it('keeps a stopped launch row Stopped when late failed updates arrive after Stop', async () => {
+    const { cell, agent } = makeCell();
+    try {
+      const promptDeferred = deferred<{ stopReason: 'cancelled' }>();
+      agent.prompt.mockReturnValueOnce(promptDeferred.promise);
+
+      const promptPromise = cell.prompt({ text: 'Launch agent' });
+      cell.push({
+        kind: 'subagent',
+        operation: 'start',
+        toolCallId: 'toolu_late_fail',
+        title: 'Worker',
+        status: 'in_progress',
+        parentToolCallId: null,
+      });
+      expect(isOk(await cell.cancel())).toBe(true);
+      promptDeferred.resolve({ stopReason: 'cancelled' });
+      await promptPromise;
+
+      // Provider reports the interrupted launch as failed (both subagent and tool_update forms).
+      cell.push({
+        kind: 'subagent',
+        operation: 'update',
+        toolCallId: 'toolu_late_fail',
+        title: 'Worker',
+        status: 'failed',
+        parentToolCallId: null,
+      });
+      cell.push({
+        kind: 'tool_update',
+        toolCallId: 'toolu_late_fail',
+        parentToolCallId: null,
+        status: 'failed',
+      });
+
+      expect(
+        cell.history().committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call')
+      ).toMatchObject({
+        toolCallId: 'toolu_late_fail',
+        status: 'error',
+        outcome: 'cancelled',
+      });
+      expect(cell.transcript.agents).toMatchObject([
+        { toolCallId: 'toolu_late_fail', status: 'failed' },
+      ]);
+      expect(cell.sessionState.backgroundAgentCount).toBe(0);
+    } finally {
+      cell.dispose();
+    }
+  });
+
+  it('keeps a stopped launch row Stopped on late in_progress or duplicate start without agentId, then clears on completed', async () => {
+    const { cell, agent } = makeCell();
+    try {
+      const promptDeferred = deferred<{ stopReason: 'cancelled' }>();
+      agent.prompt.mockReturnValueOnce(promptDeferred.promise);
+
+      const promptPromise = cell.prompt({ text: 'Launch agent' });
+      cell.push({
+        kind: 'subagent',
+        operation: 'start',
+        toolCallId: 'toolu_late_progress',
+        title: 'Worker',
+        status: 'pending',
+        parentToolCallId: null,
+        background: true,
+      });
+      expect(isOk(await cell.cancel())).toBe(true);
+      promptDeferred.resolve({ stopReason: 'cancelled' });
+      await promptPromise;
+
+      // Late in_progress (without agentId), duplicate start, and tool_update(in_progress) must
+      // NOT revive the row into an infinite spinner or bump backgroundAgentCount.
+      cell.push({
+        kind: 'subagent',
+        operation: 'update',
+        toolCallId: 'toolu_late_progress',
+        title: 'Worker',
+        status: 'in_progress',
+        parentToolCallId: null,
+        background: true,
+      });
+      cell.push({
+        kind: 'subagent',
+        operation: 'start',
+        toolCallId: 'toolu_late_progress',
+        title: 'Worker',
+        status: 'pending',
+        parentToolCallId: null,
+        background: true,
+      });
+      cell.push({
+        kind: 'tool_update',
+        toolCallId: 'toolu_late_progress',
+        parentToolCallId: null,
+        status: 'in_progress',
+      });
+
+      expect(
+        cell.history().committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call')
+      ).toMatchObject({
+        toolCallId: 'toolu_late_progress',
+        status: 'error',
+        outcome: 'cancelled',
+      });
+      expect(cell.transcript.agents).toMatchObject([
+        { toolCallId: 'toolu_late_progress', status: 'failed' },
+      ]);
+      expect(cell.sessionState.backgroundAgentCount).toBe(0);
+
+      // A genuine completed status still wins and clears the cancelled mark.
+      cell.push({
+        kind: 'tool_update',
+        toolCallId: 'toolu_late_progress',
+        parentToolCallId: null,
+        status: 'completed',
+      });
+      const doneRow = cell
+        .history()
+        .committed[0]?.items.find((item) => item.kind === 'spawn-subagent-tool-call');
+      expect(doneRow).toMatchObject({
+        toolCallId: 'toolu_late_progress',
+        status: 'done',
+      });
+      expect(doneRow && 'outcome' in doneRow ? doneRow.outcome : undefined).toBeUndefined();
+    } finally {
+      cell.dispose();
+    }
+  });
 });
