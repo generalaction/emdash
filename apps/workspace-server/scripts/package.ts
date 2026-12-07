@@ -482,7 +482,11 @@ async function installDarwinRuntimeDependencies(
     [npmPath, 'ci', '--omit=dev', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund'],
     options
   );
-  await runCommand(nodePath, [npmPath, 'rebuild', '@parcel/watcher', 'node-pty'], options);
+  await runCommand(
+    nodePath,
+    [npmPath, 'rebuild', '--ignore-scripts=false', '@parcel/watcher', 'node-pty'],
+    options
+  );
   const nodeModules = join(stagingDirectory, 'node_modules');
   // Upstream node-pty tarballs ship the macOS spawn-helper prebuild without the executable bit;
   // without it every PTY spawn fails with "posix_spawnp failed".

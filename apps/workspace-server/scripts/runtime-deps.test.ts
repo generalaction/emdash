@@ -8,6 +8,16 @@ import manifest from '../runtime-deps/package.json';
 import { releaseTargets } from './package-helpers';
 import { runtimeInstallPlan, verifyRuntimeDependencies } from './runtime-deps';
 
+it('pins every runtime tarball to the npm registry with SHA-512 integrity', () => {
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    if (path === '') continue; // The root manifest is not a downloaded package.
+    expect(entry, path).toMatchObject({
+      integrity: expect.stringMatching(/^sha512-[A-Za-z0-9+/]{86}==$/),
+      resolved: expect.stringMatching(/^https:\/\/registry\.npmjs\.org\/.+$/),
+    });
+  }
+});
+
 it.each(releaseTargets)('locks the direct dependencies and native binding for $id', (target) => {
   const { expected, manifest: staged } = runtimeInstallPlan(target);
   for (const [name, version] of Object.entries(manifest.dependencies)) {
@@ -28,7 +38,6 @@ it.each(releaseTargets)('locks the direct dependencies and native binding for $i
   expect(lock.packages[bindingPath]).toMatchObject({
     cpu: [target.arch],
     os: [target.os],
-    integrity: expect.stringMatching(/^sha512-/),
   });
   expect(expected.get(bindingPath)).toBe(manifest.dependencies['@parcel/watcher']);
   expect(staged.dependencies).toHaveProperty(binding, expected.get(bindingPath));

@@ -10,7 +10,7 @@ RUN apt-get update \
 WORKDIR /runtime-deps
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund \
-  && npm rebuild @parcel/watcher node-pty
+  && npm rebuild --ignore-scripts=false @parcel/watcher node-pty
 
 FROM scratch
 COPY --from=build /runtime-deps/node_modules /node_modules
