@@ -35,6 +35,18 @@ describe('published workspace-server start diagnostics', () => {
 
   const home = '/home/alice';
   const connectError = launcherLine(`connect ENOENT ${workspaceServerLayout(home).socketPath}`);
+  // The two-line failure from workspace-server's daemon/start-cli.test.ts.
+  it('does not mistake the server log location for a pending start', async () => {
+    const dead = start(
+      home,
+      1,
+      launcherLine(
+        `serve child exited with code 42\nServer log: ${workspaceServerLayout(home).socketPath}.log`
+      )
+    );
+    await expect(dead).rejects.toBeInstanceOf(WorkspaceServerDaemonError);
+    await expect(dead).rejects.not.toBeInstanceOf(WorkspaceServerStartPendingError);
+  });
   it.each([
     [126, connectError],
     [127, connectError],
