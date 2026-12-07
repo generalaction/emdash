@@ -548,4 +548,114 @@ describe('workspace registry scan publish batching', () => {
     await expect(failingScan).rejects.toThrow('scan failure before dispose');
     runtime = null;
   });
+
+  it('batches config-invalid and config-unreadable notice transitions during a repository scan', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const wt1 = path.join(root, 'wt-1');
+    const wt2 = path.join(root, 'wt-2');
+    execFileSync('git', ['worktree', 'add', '-b', 'b1', wt1], { cwd: repoPath });
+    execFileSync('git', ['worktree', 'add', '-b', 'b2', wt2], { cwd: repoPath });
+
+    let recordsChangedCalls = 0;
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      onRecordsChanged: () => {
+        recordsChangedCalls += 1;
+      },
+    });
+
+    await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+    await runtime.scanHost();
+
+    const lease = runtime.recordsHost.acquireState(undefined, 'list');
+    const source = await lease.ready();
+    const updates: LiveUpdate[] = [];
+    const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+    try {
+      // Invalid .emdash.json in both worktrees: still one publish for the whole scan.
+      await fs.writeFile(path.join(wt1, '.emdash.json'), '{not-json');
+      await fs.writeFile(path.join(wt2, '.emdash.json'), '{also-not-json');
+      recordsChangedCalls = 0;
+      updates.length = 0;
+      await runtime.scanHost();
+      expect(recordsChangedCalls).toBe(1);
+      expect(updates).toHaveLength(1);
+      const afterInvalid = await snapshotOf(source);
+      expect(
+        Object.values(afterInvalid).filter((r) =>
+          r.runtime?.notices.some((n) => n.id === 'config-invalid')
+        )
+      ).toHaveLength(2);
+
+      // Repair both .emdash.json files: invalid -> valid also batches into one publish.
+      await fs.writeFile(
+        path.join(wt1, '.emdash.json'),
+        JSON.stringify({ scripts: { setup: 'echo 1' } })
+      );
+      await fs.writeFile(
+        path.join(wt2, '.emdash.json'),
+        JSON.stringify({ scripts: { setup: 'echo 2' } })
+      );
+      recordsChangedCalls = 0;
+      updates.length = 0;
+      await runtime.scanHost();
+      expect(recordsChangedCalls).toBe(1);
+      expect(updates).toHaveLength(1);
+      const afterRepair = await snapshotOf(source);
+      expect(
+        Object.values(afterRepair).filter((r) =>
+          r.runtime?.notices.some((n) => n.id === 'config-invalid')
+        )
+      ).toHaveLength(0);
+
+      // Unreadable .emdash.json (directory instead of file -> EISDIR): batches into one publish.
+      await fs.rm(path.join(wt1, '.emdash.json'));
+      await fs.rm(path.join(wt2, '.emdash.json'));
+      await fs.mkdir(path.join(wt1, '.emdash.json'));
+      await fs.mkdir(path.join(wt2, '.emdash.json'));
+      recordsChangedCalls = 0;
+      updates.length = 0;
+      await runtime.scanHost();
+      expect(recordsChangedCalls).toBe(1);
+      expect(updates).toHaveLength(1);
+      const afterUnreadable = await snapshotOf(source);
+      expect(
+        Object.values(afterUnreadable).filter((r) =>
+          r.runtime?.notices.some((n) => n.id === 'config-unreadable')
+        )
+      ).toHaveLength(2);
+
+      // Clear unreadable state by restoring valid files: also batches into one publish.
+      await fs.rm(path.join(wt1, '.emdash.json'), { recursive: true });
+      await fs.rm(path.join(wt2, '.emdash.json'), { recursive: true });
+      await fs.writeFile(
+        path.join(wt1, '.emdash.json'),
+        JSON.stringify({ scripts: { setup: 'echo 1' } })
+      );
+      await fs.writeFile(
+        path.join(wt2, '.emdash.json'),
+        JSON.stringify({ scripts: { setup: 'echo 2' } })
+      );
+      recordsChangedCalls = 0;
+      updates.length = 0;
+      await runtime.scanHost();
+      expect(recordsChangedCalls).toBe(1);
+      expect(updates).toHaveLength(1);
+      const afterCleared = await snapshotOf(source);
+      expect(
+        Object.values(afterCleared).filter((r) =>
+          r.runtime?.notices.some((n) => n.id === 'config-unreadable')
+        )
+      ).toHaveLength(0);
+    } finally {
+      unsubscribe();
+      await lease.release();
+    }
+  });
 });

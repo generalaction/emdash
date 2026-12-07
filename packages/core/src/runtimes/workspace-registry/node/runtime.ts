@@ -1628,7 +1628,8 @@ export class WorkspaceRegistryRuntime {
   /** Overlay writes republish the merged record; an all-empty overlay reads as null. */
   private updateOverlay(
     id: string,
-    mutate: (overlay: WorkspaceRuntimeOverlay) => WorkspaceRuntimeOverlay
+    mutate: (overlay: WorkspaceRuntimeOverlay) => WorkspaceRuntimeOverlay,
+    options?: { deferPublish?: boolean }
   ): void {
     const current = this.overlays.get(id) ?? { creation: null, notices: [], activation: null };
     const next = mutate(current);
@@ -1638,7 +1639,7 @@ export class WorkspaceRegistryRuntime {
       this.overlays.set(id, next);
     }
     const record = this.store.get(id);
-    if (record) this.publish(record);
+    if (record) this.publish(record, options);
   }
 
   private async removeWorkspace(
@@ -1908,22 +1909,26 @@ export class WorkspaceRegistryRuntime {
   ): void {
     const record = this.store.get(id);
     if (entry.parseError !== (previous?.parseError ?? false)) {
-      this.updateOverlay(id, (overlay) => ({
-        ...overlay,
-        notices: [
-          ...overlay.notices.filter((notice) => notice.id !== 'config-invalid'),
-          ...(entry.parseError
-            ? [
-                {
-                  id: 'config-invalid',
-                  kind: 'config-invalid' as const,
-                  message: `Could not parse .emdash.json in '${workspacePath}'; using defaults`,
-                  at: this.clock.now(),
-                },
-              ]
-            : []),
-        ],
-      }));
+      this.updateOverlay(
+        id,
+        (overlay) => ({
+          ...overlay,
+          notices: [
+            ...overlay.notices.filter((notice) => notice.id !== 'config-invalid'),
+            ...(entry.parseError
+              ? [
+                  {
+                    id: 'config-invalid',
+                    kind: 'config-invalid' as const,
+                    message: `Could not parse .emdash.json in '${workspacePath}'; using defaults`,
+                    at: this.clock.now(),
+                  },
+                ]
+              : []),
+          ],
+        }),
+        { deferPublish: this.scanPublishBatchDepth > 0 }
+      );
     } else if (record) {
       this.publish(record, { deferPublish: this.scanPublishBatchDepth > 0 });
     }
@@ -1933,27 +1938,35 @@ export class WorkspaceRegistryRuntime {
 
   private onConfigReadError(id: string, error: unknown, workspacePath: string): void {
     const detail = errorMessage(error);
-    this.updateOverlay(id, (overlay) => ({
-      ...overlay,
-      notices: [
-        ...overlay.notices.filter((notice) => notice.id !== 'config-unreadable'),
-        {
-          id: 'config-unreadable',
-          kind: 'config-unreadable',
-          message: `Could not read .emdash.json in '${workspacePath}'; keeping the last valid settings (${detail})`,
-          at: this.clock.now(),
-        },
-      ],
-    }));
+    this.updateOverlay(
+      id,
+      (overlay) => ({
+        ...overlay,
+        notices: [
+          ...overlay.notices.filter((notice) => notice.id !== 'config-unreadable'),
+          {
+            id: 'config-unreadable',
+            kind: 'config-unreadable',
+            message: `Could not read .emdash.json in '${workspacePath}'; keeping the last valid settings (${detail})`,
+            at: this.clock.now(),
+          },
+        ],
+      }),
+      { deferPublish: this.scanPublishBatchDepth > 0 }
+    );
   }
 
   private clearConfigReadError(id: string): void {
     const overlay = this.overlays.get(id);
     if (!overlay?.notices.some((notice) => notice.id === 'config-unreadable')) return;
-    this.updateOverlay(id, (current) => ({
-      ...current,
-      notices: current.notices.filter((notice) => notice.id !== 'config-unreadable'),
-    }));
+    this.updateOverlay(
+      id,
+      (current) => ({
+        ...current,
+        notices: current.notices.filter((notice) => notice.id !== 'config-unreadable'),
+      }),
+      { deferPublish: this.scanPublishBatchDepth > 0 }
+    );
   }
 
   /** Persists a scan result, stamping observation time and bumping updatedAt on change. */
