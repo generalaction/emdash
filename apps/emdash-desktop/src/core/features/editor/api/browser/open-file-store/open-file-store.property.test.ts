@@ -17,6 +17,7 @@
 //
 // Guards:
 // - e5983933c6 (law 2) a file with no content at the diffed ref kept showing the previous text
+// - f04ff51b1c (law 3) typing back to the disk text clears the unsaved buffer's backup
 //
 // Law 1 also covers a regression caught before release: a84282ed60 (#1764, the content listener
 // disposed on close was not re-attached on re-open).
