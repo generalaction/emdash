@@ -201,6 +201,7 @@ function FileTreeInner(
   const hoverExpandTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverExpandPathRef = React.useRef<string | null>(null);
   const treeViewRef = React.useRef<TreeViewHandle>(null);
+  const rowButtons = React.useRef(new Map<string, HTMLButtonElement>());
 
   React.useEffect(() => {
     if (expandedPaths || defaultExpanded !== 'all') return;
@@ -223,6 +224,7 @@ function FileTreeInner(
     return normalizedSelectedPath ? new Set([normalizedSelectedPath]) : new Set<string>();
   }, [normalizedSelectedPath, selectedPaths]);
   const normalizedRenamePath = renamePath ? normalizeFileTreePath(renamePath) : null;
+  const hasInlineInput = Boolean(draft || (onRenameSubmit && normalizedRenamePath));
   const selectedNode = normalizedSelectedPath ? nodesByPath.get(normalizedSelectedPath) : undefined;
   const targetPath = creationTargetPath(selectedNode, normalizedRootPath);
 
@@ -342,7 +344,7 @@ function FileTreeInner(
       {rootMenuItems?.length ? (
         <ContextMenu.Root>
           <ContextMenu.Trigger {...bodyProps}>{bodyInnerContent}</ContextMenu.Trigger>
-          <ContextMenu.Content>
+          <ContextMenu.Content finalFocus={() => !hasInlineInput}>
             {rootMenuItems.map((item) => (
               <ContextMenu.Item
                 key={item.id}
@@ -398,6 +400,10 @@ function FileTreeInner(
     const icon = renderIcon ? renderIcon(node, { expanded: isExpanded }) : defaultIcon(node);
     const content = (
       <button
+        ref={(button) => {
+          if (button) rowButtons.current.set(normalizedPath, button);
+          else rowButtons.current.delete(normalizedPath);
+        }}
         type="button"
         className={styles.row}
         style={rowIndentStyle(row.depth)}
@@ -487,7 +493,13 @@ function FileTreeInner(
     return (
       <ContextMenu.Root>
         <ContextMenu.Trigger className={styles.rowWrapper}>{content}</ContextMenu.Trigger>
-        <ContextMenu.Content>
+        <ContextMenu.Content
+          finalFocus={() => {
+            // Rename replaces the trigger. Don't fall back to an earlier popup's focus target.
+            const button = rowButtons.current.get(normalizedPath);
+            return !hasInlineInput && button?.isConnected ? button : false;
+          }}
+        >
           {menuItems.map((item) => (
             <ContextMenu.Item
               key={item.id}

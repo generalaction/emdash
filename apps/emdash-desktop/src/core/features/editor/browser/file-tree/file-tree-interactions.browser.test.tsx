@@ -4,6 +4,7 @@ import {
   type FileTreeNode,
   type FileTreeProps,
 } from '@emdash/ui/react/components';
+import { Dialog } from '@emdash/ui/react/primitives';
 import { act, createRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -343,6 +344,51 @@ describe('file tree browser interactions', () => {
       'renamed.md'
     );
   });
+
+  it.each([
+    ['New File', 'file', 'File name'],
+    ['New Folder', 'directory', 'Folder name'],
+  ] as const)(
+    'keeps focus in the root %s draft after a dialog closes',
+    async (label, kind, hint) => {
+      const create = vi.fn();
+      await act(async () => {
+        root.render(
+          <>
+            <Dialog.Root>
+              <Dialog.Trigger>Close dirty tab</Dialog.Trigger>
+              <Dialog.Content finalFocus={false}>
+                <Dialog.Title>Unsaved Changes</Dialog.Title>
+                <Dialog.Close>Discard</Dialog.Close>
+              </Dialog.Content>
+            </Dialog.Root>
+            <FileTree
+              {...props}
+              ref={ref}
+              getRootContextMenuItems={() => [
+                { id: kind, label, onSelect: () => ref.current?.startDraft(kind) },
+              ]}
+              onCreateFile={create}
+              onCreateDirectory={create}
+            />
+          </>
+        );
+      });
+      await page.getByRole('button', { name: 'Close dirty tab' }).click();
+      await page.getByRole('button', { name: 'Discard' }).click();
+      await page.getByRole('region', { name: 'File tree' }).click({
+        button: 'right',
+        position: { x: 100, y: 120 },
+      });
+      await page.getByRole('menuitem', { name: label }).click();
+      await expect
+        .poll(() => document.querySelector('[data-slot="context-menu-content"]'))
+        .toBeNull();
+      await expect.element(page.getByPlaceholder(hint)).toHaveFocus();
+      await userEvent.keyboard('created{Enter}');
+      expect(create).toHaveBeenCalledExactlyOnceWith('/repo', 'created');
+    }
+  );
 
   it('virtualizes thousands of files and reveals a distant row', async () => {
     const rootNodes = Array.from({ length: 10000 }, (_, index) => node(`file-${index}.ts`));
