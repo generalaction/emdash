@@ -107,7 +107,15 @@ a TCP listener.
 5. Remove stale pid/socket files when no healthy daemon is present.
 6. Spawn `serve --socket <path>` as a detached child with stdout/stderr redirected
    to the log file.
-7. Wait until the socket answers `health`, then exit.
+7. Wait up to five seconds for `health`, watching the child for exit.
+
+`start` exits 0 when a server answers. If the child is still starting when the
+wait expires, it exits 1 with the last probe error as before. In particular,
+`workspace-server failed: connect <errno> <socket>` is recognized by the desktop
+as a reason to keep probing. If the child exits, `start` checks once more for a
+healthy server: another `serve` may have taken the socket. If none answers,
+`start` exits 1 with the child's exit code or signal and the path to the server
+log. Child output stays in that log.
 
 The lifecycle command does not keep the daemon alive after spawning it. Once the
 detached `serve` process is healthy, it owns the socket and pid file until it
