@@ -1,6 +1,7 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
 import { PROTOCOL_VERSION } from '@emdash/core/workspace-server';
 import { createScope } from '@emdash/shared/concurrency';
+import { redactAll } from '@emdash/shared/logger';
 import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
@@ -55,7 +56,7 @@ const proxy = {
         if (remote.slowStart) {
           // 0.1.20 start exits nonzero after its five-second health check; serve is detached.
           await new Promise((resolve) => setTimeout(resolve, 5_000));
-          return failed(1, `workspace-server failed: connect ENOENT ${command.args[2]}`);
+          return failed(1, redactAll(`workspace-server failed: connect ENOENT ${command.args[2]}`));
         }
         remote.running = true;
       } else if (command.args[0] === 'stop') remote.running = false;

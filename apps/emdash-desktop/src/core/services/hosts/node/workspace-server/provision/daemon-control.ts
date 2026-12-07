@@ -52,17 +52,13 @@ export class RemoteWorkspaceServerDaemon {
     );
     if (result.exitCode !== 0) {
       const stderr = result.stderr.trim();
-      const lastLine = stderr.split('\n').at(-1);
       const message = `Workspace-server ${action} failed: ${stderr || `exit ${result.exitCode}`}`;
-      // 0.1.20 drops the typed timeout. These socket errors are nonfatal on the pre-spawn probe:
-      // only the post-spawn health wait can return them from start.
-      if (
-        action === 'start' &&
-        result.exitCode === 1 &&
-        ['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'].some(
-          (code) => lastLine === `workspace-server failed: connect ${code} ${layout.socketPath}`
-        )
-      )
+      // Mirrors apps/workspace-server/src/index.ts, src/stderr.ts, src/daemon/start.ts and
+      // src/daemon/probe.ts: only the post-spawn wait returns these redacted connect errors.
+      // Exclude health-RPC timeouts: a wedged old socket can produce one before spawn.
+      const postSpawnError =
+        /^workspace-server failed: connect (?:ENOENT|ECONNREFUSED|ECONNRESET|ETIMEDOUT)(?:\s|$)/m;
+      if (action === 'start' && result.exitCode === 1 && postSpawnError.test(result.stderr))
         throw new WorkspaceServerStartPendingError(message);
       throw new WorkspaceServerDaemonError(message);
     }
