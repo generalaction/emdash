@@ -1,7 +1,12 @@
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { win32 } from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, win32 } from 'node:path';
 import { APP_ID, PRODUCT_NAME } from '@core/primitives/app-identity/api/app-identity';
-import { envValue, runCommand } from '@main/core/app/app-path-lookup';
+import { envValue } from '@main/core/app/app-path-lookup';
+
+const REG_TIMEOUT_MS = 3_000;
 
 /** electron-builder's NSIS GUIDs: UUID v5 of the app id. The installer registers under them. */
 export const NSIS_GUIDS: Record<typeof APP_ID, string> = {
@@ -9,28 +14,57 @@ export const NSIS_GUIDS: Record<typeof APP_ID, string> = {
   'com.emdash.canary': '67747cfa-8ccb-5fcb-9278-432fe286b0d2',
 };
 
-async function isRegistered(root: 'HKCU' | 'HKLM'): Promise<boolean | undefined> {
+/** The output of `reg.exe`, or undefined if it failed. */
+function runReg(args: string[]): Promise<string | undefined> {
   const systemRoot = envValue(process.env, 'SystemRoot', 'win32') || 'C:\\Windows';
-  const result = await runCommand(
-    win32.join(systemRoot, 'System32', 'reg.exe'),
-    ['query', `${root}\\Software\\${NSIS_GUIDS[APP_ID]}`, '/v', 'InstallLocation', '/reg:64'],
-    process.env,
-    new AbortController().signal
-  );
-  if (result.ok) return true;
-  return result.code === 1 ? false : undefined;
+  return new Promise((resolve) => {
+    execFile(
+      win32.join(systemRoot, 'System32', 'reg.exe'),
+      args,
+      { cwd: systemRoot, encoding: 'utf8', timeout: REG_TIMEOUT_MS, windowsHide: true },
+      (error, stdout) => resolve(error ? undefined : stdout)
+    );
+  });
 }
 
 /**
- * Whether a silent NSIS install updates the running copy and only that copy. With a per-user and
- * an all-users copy registered it updates the all-users one and removes the other. Over an MSI
- * install it adds a second copy. The wizard lets the user choose, so those cases keep it, as does
- * a failed lookup. Only the Windows updater reads the silent flag.
+ * Where the NSIS copy of a scope is installed: null if none is registered, undefined if unknown.
+ * `reg.exe` exits 1 for a missing key and for one it cannot read, so the parent's list of keys
+ * decides whether the key is missing. `reg export` writes UTF-16, so any path reads back exactly.
+ */
+async function readInstallLocation(root: 'HKCU' | 'HKLM'): Promise<string | null | undefined> {
+  const key = `Software\\${NSIS_GUIDS[APP_ID]}`;
+  const listed = (await runReg(['query', `${root}\\Software`, '/reg:64']))?.trim().toLowerCase();
+  if (!listed) return undefined;
+  if (!listed.split(/\s*\n\s*/).some((line) => line.endsWith(`\\${key.toLowerCase()}`))) {
+    return null;
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'emdash-install-location-'));
+  try {
+    const file = join(dir, 'key.reg');
+    const exported = await runReg(['export', `${root}\\${key}`, file, '/y', '/reg:64']);
+    if (exported === undefined) return undefined;
+    const text = await readFile(file, 'utf16le');
+    const value = /^"InstallLocation"="((?:[^"\\]|\\.)+)"/im.exec(text)?.[1];
+    return value?.replace(/\\(.)/g, '$1');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const folderKey = (folder: string) => win32.resolve(folder).replace(/\\+$/, '').toLowerCase();
+
+/**
+ * Whether a silent NSIS install updates the running copy and only that copy: the running folder is
+ * the only one registered. With a per-user and an all-users copy, a silent install updates the
+ * all-users one and removes the other. Over an MSI install it adds a second copy. The wizard stays
+ * for those and whenever a lookup is unsure. Only the Windows updater reads the silent flag.
  */
 export async function canInstallSilently(): Promise<boolean> {
   if (process.platform !== 'win32') return true;
-  const uninstaller = `Uninstall ${PRODUCT_NAME}.exe`;
-  if (!existsSync(win32.join(win32.dirname(process.execPath), uninstaller))) return false;
-  const [perUser, allUsers] = await Promise.all([isRegistered('HKCU'), isRegistered('HKLM')]);
-  return perUser !== undefined && allUsers !== undefined && perUser !== allUsers;
+  const running = win32.dirname(process.execPath);
+  if (!existsSync(win32.join(running, `Uninstall ${PRODUCT_NAME}.exe`))) return false;
+  const locations = await Promise.all([readInstallLocation('HKCU'), readInstallLocation('HKLM')]);
+  const [registered, ...others] = locations.filter((location) => location !== null);
+  return !!registered && others.length === 0 && folderKey(registered) === folderKey(running);
 }

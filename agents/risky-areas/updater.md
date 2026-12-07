@@ -49,10 +49,11 @@ tests and Storybook states.
 
 ## Windows Install On Restart
 
-Restart installs silently only when the running copy came from the NSIS installer and is the only
-registered copy (`src/main/host/updates/silent-install.ts`). With a per-user and an all-users copy, a
-silent NSIS run updates the all-users one and removes the per-user one. Over an MSI install it would
-add a second copy. Those cases, and a failed registry lookup, keep the setup wizard.
+Restart installs silently only when the running folder is the only registered NSIS copy
+(`src/main/host/updates/silent-install.ts`). With a per-user and an all-users copy, a silent NSIS run
+updates the all-users one and removes the per-user one. Over an MSI install it would add a second
+copy. From a copied folder it would update the registered one. Those cases keep the setup wizard, and
+so does any lookup that fails, is denied or takes longer than a few seconds.
 
 ## Update Feed / Publishing Strategy
 

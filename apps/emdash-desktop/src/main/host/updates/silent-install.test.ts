@@ -1,64 +1,115 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type * as AppPathLookup from '@main/core/app/app-path-lookup';
-import { runCommand } from '@main/core/app/app-path-lookup';
+import { APP_ID, PRODUCT_NAME } from '@core/primitives/app-identity/api/app-identity';
 import { canInstallSilently, NSIS_GUIDS } from './silent-install';
 
-vi.mock('node:fs', () => ({ existsSync: vi.fn() }));
-vi.mock('@main/core/app/app-path-lookup', async (importOriginal) => ({
-  ...(await importOriginal<typeof AppPathLookup>()),
-  runCommand: vi.fn(),
+vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
+vi.mock('node:fs', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  existsSync: vi.fn(),
 }));
 
-const found = { ok: true, stdout: '' } as const;
-const missing = { ok: false, code: 1 } as const;
-const failed = { ok: false, code: 'ENOENT' } as const;
-type Lookup = typeof found | typeof missing | typeof failed;
+const RUNNING = 'D:\\Apps\\Émdash';
+const KEY = `Software\\${NSIS_GUIDS[APP_ID]}`;
+const NAMES = { HKCU: 'HKEY_CURRENT_USER', HKLM: 'HKEY_LOCAL_MACHINE' };
+
+/** An InstallLocation, or the state of a scope that has none. */
+type Scope = { path: string } | 'absent' | 'no value' | 'key denied' | 'scope denied' | 'no output';
 
 const { platform, execPath } = process;
 
-function installed(perUser: Lookup, allUsers: Lookup, uninstaller = true) {
+function installed(perUser: Scope, allUsers: Scope, uninstaller = true) {
   vi.mocked(existsSync).mockImplementation(
-    (path) => uninstaller && path === 'D:\\Apps\\Emdash\\Uninstall Emdash.exe'
+    (path) => uninstaller && path === `${RUNNING}\\Uninstall ${PRODUCT_NAME}.exe`
   );
-  vi.mocked(runCommand).mockImplementation(async (_file, args) =>
-    args[1]!.startsWith('HKCU\\') ? perUser : allUsers
-  );
+  vi.mocked(execFile).mockImplementation(((
+    _file: string,
+    args: string[],
+    _options: object,
+    done: (error: Error | null, stdout: string) => void
+  ) => {
+    const root = args[1]!.slice(0, 4) as 'HKCU' | 'HKLM';
+    const scope = root === 'HKCU' ? perUser : allUsers;
+    // reg.exe exits 1 both for a missing key and for one it cannot read.
+    const fail = () => done(Object.assign(new Error('reg.exe'), { code: 1 }), '');
+    if (args[0] === 'query') {
+      if (scope === 'scope denied') return fail();
+      const listed = `\r\n${NAMES[root]}\\Software\\Microsoft\r\n`;
+      const own = scope === 'absent' ? '' : `${NAMES[root]}\\${KEY}\r\n`;
+      return done(null, scope === 'no output' ? '' : listed + own);
+    }
+    if (scope === 'absent' || scope === 'key denied') return fail();
+    const path = typeof scope === 'object' ? scope.path.replace(/\\/g, '\\\\') : undefined;
+    const value = path === undefined ? '' : `"InstallLocation"="${path}"\r\n`;
+    const text = `\uFEFFWindows Registry Editor Version 5.00\r\n\r\n[${NAMES[root]}\\${KEY}]\r\n${value}"KeepShortcuts"="true"\r\n`;
+    writeFileSync(args[2]!, text, 'utf16le');
+    done(null, '');
+  }) as unknown as typeof execFile);
 }
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubEnv('SystemRoot', 'C:\\Win');
   Object.defineProperty(process, 'platform', { value: 'win32' });
-  process.execPath = 'D:\\Apps\\Emdash\\Emdash.exe';
+  process.execPath = `${RUNNING}\\${PRODUCT_NAME}.exe`;
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   Object.defineProperty(process, 'platform', { value: platform });
   process.execPath = execPath;
 });
 
 describe('canInstallSilently', () => {
-  it.each([
-    ['one per-user copy', found, missing, true],
-    ['one all-users copy', missing, found, true],
-    ['a per-user and an all-users copy', found, found, false],
-    ['no registered copy', missing, missing, false],
-    ['a failed per-user lookup', failed, found, false],
-    ['a failed all-users lookup', found, failed, false],
+  const running = { path: RUNNING };
+  const other = { path: 'C:\\Installed\\Emdash' };
+
+  it.each<[string, Scope, Scope, boolean]>([
+    ['the running copy registered per user', running, 'absent', true],
+    ['the running copy registered for all users', 'absent', running, true],
+    [
+      'the running folder in other case and form',
+      { path: 'd:\\apps\\X\\..\\éMDASH\\' },
+      'absent',
+      true,
+    ],
+    ['only another folder registered', other, 'absent', false],
+    ['an empty folder registered', { path: '' }, 'absent', false],
+    ['a registration without a folder', 'no value', 'absent', false],
+    ['a per-user and an all-users copy', running, other, false],
+    ['no registered copy', 'absent', 'absent', false],
+    ['access to the other key denied', running, 'key denied', false],
+    ['access to the other scope denied', running, 'scope denied', false],
+    ['an empty answer for the other scope', running, 'no output', false],
+    ['access to the own key denied', 'key denied', 'absent', false],
   ])('with %s', async (_name, perUser, allUsers, expected) => {
     installed(perUser, allUsers);
     expect(await canInstallSilently()).toBe(expected);
   });
 
   it('is false for a copy without the NSIS uninstaller, such as an MSI install', async () => {
-    installed(found, missing, false);
+    installed(running, 'absent', false);
     expect(await canInstallSilently()).toBe(false);
+  });
+
+  it('runs reg.exe by full path, from the Windows directory', async () => {
+    installed(running, 'absent');
+    await canInstallSilently();
+    const calls = vi.mocked(execFile).mock.calls.map(([file, , options]) => [file, options]);
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(call).toEqual([
+        'C:\\Win\\System32\\reg.exe',
+        expect.objectContaining({ cwd: 'C:\\Win' }),
+      ]);
+    }
   });
 
   it('does not look anything up outside Windows', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
     expect(await canInstallSilently()).toBe(true);
-    expect(runCommand).not.toHaveBeenCalled();
+    expect(execFile).not.toHaveBeenCalled();
   });
 });
 

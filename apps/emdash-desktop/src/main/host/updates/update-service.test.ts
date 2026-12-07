@@ -149,15 +149,33 @@ describe('desktop update lifecycle', () => {
     expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
   });
 
-  it('keeps the wizard when a silent install would not update the running copy', async () => {
-    mocks.canInstallSilently.mockResolvedValue(false);
+  it.each([
+    ['says no', async () => false],
+    ['rejects', () => Promise.reject(new Error('lookup failed'))],
+    ['never settles', () => new Promise<boolean>(() => {})],
+  ])('installs once with the wizard when the silent check %s', async (_name, check) => {
+    mocks.canInstallSilently.mockImplementation(check);
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(updater.quitAndInstall.mock.calls).toEqual([[false, true]]);
+    expect(service.getState().status).toBe('installing');
+  });
+
+  it('offers the update again when the installer call fails', async () => {
+    updater.quitAndInstall.mockImplementationOnce(() => {
+      throw new Error('spawn failed');
+    });
     service.downloadUpdate();
     await vi.advanceTimersByTimeAsync(1);
     updater.emit('update-downloaded', info);
     transfer.resolve([]);
     service.quitAndInstall();
     await vi.advanceTimersByTimeAsync(250);
-    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
+    expect(service.getState().status).toBe('downloaded');
   });
 
   it('preserves active and ready updates when checks or late check events arrive', async () => {
