@@ -9,7 +9,8 @@ import { log } from '@main/lib/logger';
 import { UpdateService } from './update-service';
 import { formatUpdaterError } from './utils';
 
-const mocks = vi.hoisted(() => ({ getUpdater: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getUpdater: vi.fn(), canInstallSilently: vi.fn() }));
+vi.mock('./silent-install', () => ({ canInstallSilently: mocks.canInstallSilently }));
 vi.mock('electron-updater', () => ({
   default: {
     get autoUpdater() {
@@ -41,6 +42,7 @@ beforeEach(async () => {
   updater.removeAllListeners();
   vi.clearAllMocks();
   mocks.getUpdater.mockReturnValue(updater);
+  mocks.canInstallSilently.mockResolvedValue(true);
   transfer = deferred<string[]>();
   updater.downloadUpdate.mockImplementation(() => transfer.promise);
   service = new UpdateService();
@@ -134,6 +136,46 @@ describe('desktop update lifecycle', () => {
     expect(() => service.downloadUpdate()).not.toThrow();
     service.quitAndInstall();
     expect(() => service.downloadUpdate()).not.toThrow();
+  });
+
+  // #3583: on Windows, Restart opened the setup wizard and waited for Next instead of installing.
+  it('installs a downloaded update silently and relaunches the app', async () => {
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it.each([
+    ['says no', async () => false],
+    ['rejects', () => Promise.reject(new Error('lookup failed'))],
+    ['never settles', () => new Promise<boolean>(() => {})],
+  ])('installs once with the wizard when the silent check %s', async (_name, check) => {
+    mocks.canInstallSilently.mockImplementation(check);
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(updater.quitAndInstall.mock.calls).toEqual([[false, true]]);
+    expect(service.getState().status).toBe('installing');
+  });
+
+  it('offers the update again when the installer call fails', async () => {
+    updater.quitAndInstall.mockImplementationOnce(() => {
+      throw new Error('spawn failed');
+    });
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(service.getState().status).toBe('downloaded');
   });
 
   it('preserves active and ready updates when checks or late check events arrive', async () => {
