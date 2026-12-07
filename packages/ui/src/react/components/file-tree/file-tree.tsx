@@ -201,6 +201,7 @@ function FileTreeInner(
   const hoverExpandTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverExpandPathRef = React.useRef<string | null>(null);
   const treeViewRef = React.useRef<TreeViewHandle>(null);
+  const rowButtons = React.useRef(new Map<string, HTMLButtonElement>());
 
   React.useEffect(() => {
     if (expandedPaths || defaultExpanded !== 'all') return;
@@ -223,6 +224,7 @@ function FileTreeInner(
     return normalizedSelectedPath ? new Set([normalizedSelectedPath]) : new Set<string>();
   }, [normalizedSelectedPath, selectedPaths]);
   const normalizedRenamePath = renamePath ? normalizeFileTreePath(renamePath) : null;
+  const hasInlineInput = Boolean(draft || (onRenameSubmit && normalizedRenamePath));
   const selectedNode = normalizedSelectedPath ? nodesByPath.get(normalizedSelectedPath) : undefined;
   const targetPath = creationTargetPath(selectedNode, normalizedRootPath);
 
@@ -342,7 +344,7 @@ function FileTreeInner(
       {rootMenuItems?.length ? (
         <ContextMenu.Root>
           <ContextMenu.Trigger {...bodyProps}>{bodyInnerContent}</ContextMenu.Trigger>
-          <ContextMenu.Content>
+          <FileTreeMenuContent hasInlineInput={hasInlineInput}>
             {rootMenuItems.map((item) => (
               <ContextMenu.Item
                 key={item.id}
@@ -354,7 +356,7 @@ function FileTreeInner(
                 {item.label}
               </ContextMenu.Item>
             ))}
-          </ContextMenu.Content>
+          </FileTreeMenuContent>
         </ContextMenu.Root>
       ) : (
         <div {...bodyProps}>{bodyInnerContent}</div>
@@ -398,6 +400,10 @@ function FileTreeInner(
     const icon = renderIcon ? renderIcon(node, { expanded: isExpanded }) : defaultIcon(node);
     const content = (
       <button
+        ref={(button) => {
+          if (button) rowButtons.current.set(normalizedPath, button);
+          else rowButtons.current.delete(normalizedPath);
+        }}
         type="button"
         className={styles.row}
         style={rowIndentStyle(row.depth)}
@@ -487,7 +493,10 @@ function FileTreeInner(
     return (
       <ContextMenu.Root>
         <ContextMenu.Trigger className={styles.rowWrapper}>{content}</ContextMenu.Trigger>
-        <ContextMenu.Content>
+        <FileTreeMenuContent
+          hasInlineInput={hasInlineInput}
+          getRowButton={() => rowButtons.current.get(normalizedPath)}
+        >
           {menuItems.map((item) => (
             <ContextMenu.Item
               key={item.id}
@@ -499,7 +508,7 @@ function FileTreeInner(
               {item.label}
             </ContextMenu.Item>
           ))}
-        </ContextMenu.Content>
+        </FileTreeMenuContent>
       </ContextMenu.Root>
     );
   }
@@ -744,6 +753,38 @@ function FileTreeInner(
 }
 
 export const FileTree = React.forwardRef(FileTreeInner);
+
+function FileTreeMenuContent({
+  hasInlineInput,
+  getRowButton,
+  children,
+}: React.PropsWithChildren<{
+  hasInlineInput: boolean;
+  getRowButton?: () => HTMLButtonElement | undefined;
+}>) {
+  const popup = React.useRef<HTMLDivElement>(null);
+  return (
+    <ContextMenu.Content
+      ref={popup}
+      finalFocus={() => {
+        const menu = popup.current;
+        const doc = menu?.ownerDocument ?? document;
+        // A menu action can focus a dialog before the menu's exit animation finishes.
+        if (
+          hasInlineInput ||
+          (doc.activeElement !== doc.body && !menu?.contains(doc.activeElement))
+        ) {
+          return false;
+        }
+        if (!getRowButton) return true;
+        const button = getRowButton();
+        return button?.isConnected ? button : false;
+      }}
+    >
+      {children}
+    </ContextMenu.Content>
+  );
+}
 
 function DraftRow({
   kind,

@@ -4,7 +4,8 @@ import {
   type FileTreeNode,
   type FileTreeProps,
 } from '@emdash/ui/react/components';
-import { act, createRef } from 'react';
+import { Dialog } from '@emdash/ui/react/primitives';
+import { act, createRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -309,6 +310,124 @@ describe('file tree browser interactions', () => {
       'renamed.md'
     );
   });
+
+  it('keeps focus in the rename input when another row is in popup focus history', async () => {
+    const rename = vi.fn();
+    function Tree() {
+      const [renamePath, setRenamePath] = useState<string | null>(null);
+      return (
+        <FileTree
+          {...props}
+          renamePath={renamePath}
+          getContextMenuItems={(entry) => [
+            { id: 'rename', label: 'Rename', onSelect: () => setRenamePath(entry.path) },
+          ]}
+          onRenameCancel={() => setRenamePath(null)}
+          onRenameSubmit={rename}
+        />
+      );
+    }
+    await act(async () => root.render(<Tree />));
+
+    // Leave a connected target in the popup's return-focus history, as a dialog does.
+    const src = page.getByRole('button', { name: 'src', exact: true });
+    await src.click({ button: 'right' });
+    await userEvent.keyboard('{Escape}');
+    await expect.element(src).toHaveFocus();
+
+    await page.getByRole('button', { name: 'README.md' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await expect.element(page.getByPlaceholder('New name')).toHaveFocus();
+    await userEvent.keyboard('renamed.md{Enter}');
+    expect(rename).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ path: '/repo/README.md' }),
+      'renamed.md'
+    );
+  });
+
+  it.each(['row', 'root'])('leaves focus in a dialog opened by the %s menu', async (menu) => {
+    function Tree() {
+      const [open, setOpen] = useState(false);
+      const items = () => [{ id: 'delete', label: 'Delete', onSelect: () => setOpen(true) }];
+      return (
+        <>
+          <FileTree {...props} getContextMenuItems={items} getRootContextMenuItems={items} />
+          <Dialog.Root open={open} onOpenChange={setOpen}>
+            <Dialog.Content>
+              <Dialog.Title>Delete file?</Dialog.Title>
+              <Dialog.Close>Cancel</Dialog.Close>
+              <button type="button">Delete</button>
+            </Dialog.Content>
+          </Dialog.Root>
+        </>
+      );
+    }
+    await act(async () => root.render(<Tree />));
+    const row = page.getByRole('button', { name: 'README.md' });
+    await row.click({ button: 'right' });
+    if (menu === 'root') {
+      // The root menu has a virtual anchor; give it a previous focus target to return to.
+      await userEvent.keyboard('{Escape}');
+      await expect.element(row).toHaveFocus();
+      await page.getByRole('region', { name: 'File tree' }).click({
+        button: 'right',
+        position: { x: 100, y: 120 },
+      });
+    }
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect
+      .poll(() => document.querySelector('[data-slot="context-menu-content"]'))
+      .toBeNull();
+    const dialog = page.getByRole('dialog', { name: 'Delete file?' });
+    await expect.element(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.keyboard('{Tab}');
+    await expect.element(dialog.getByRole('button', { name: 'Delete' })).toHaveFocus();
+  });
+
+  it.each([
+    ['New File', 'file', 'File name'],
+    ['New Folder', 'directory', 'Folder name'],
+  ] as const)(
+    'keeps focus in the root %s draft after a dialog closes',
+    async (label, kind, hint) => {
+      const create = vi.fn();
+      await act(async () => {
+        root.render(
+          <>
+            <Dialog.Root>
+              <Dialog.Trigger>Close dirty tab</Dialog.Trigger>
+              <Dialog.Content finalFocus={false}>
+                <Dialog.Title>Unsaved Changes</Dialog.Title>
+                <Dialog.Close>Discard</Dialog.Close>
+              </Dialog.Content>
+            </Dialog.Root>
+            <FileTree
+              {...props}
+              ref={ref}
+              getRootContextMenuItems={() => [
+                { id: kind, label, onSelect: () => ref.current?.startDraft(kind) },
+              ]}
+              onCreateFile={create}
+              onCreateDirectory={create}
+            />
+          </>
+        );
+      });
+      await page.getByRole('button', { name: 'Close dirty tab' }).click();
+      await page.getByRole('button', { name: 'Discard' }).click();
+      await page.getByRole('region', { name: 'File tree' }).click({
+        button: 'right',
+        position: { x: 100, y: 120 },
+      });
+      await page.getByRole('menuitem', { name: label }).click();
+      await expect
+        .poll(() => document.querySelector('[data-slot="context-menu-content"]'))
+        .toBeNull();
+      await expect.element(page.getByPlaceholder(hint)).toHaveFocus();
+      await userEvent.keyboard('created{Enter}');
+      expect(create).toHaveBeenCalledExactlyOnceWith('/repo', 'created');
+    }
+  );
 
   it('virtualizes thousands of files and reveals a distant row', async () => {
     const rootNodes = Array.from({ length: 10000 }, (_, index) => node(`file-${index}.ts`));
