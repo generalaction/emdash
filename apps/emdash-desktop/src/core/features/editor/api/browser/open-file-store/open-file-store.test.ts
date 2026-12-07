@@ -993,6 +993,31 @@ describe('OpenFileStore', () => {
   });
 
   describe('rename keeps the disk version an edit started from', () => {
+    it('keeps unsaved edits through a second rename before the first one reloaded', async () => {
+      const h = start();
+      const a = hostFileRefFromNativePath('/repo/a.ts');
+      const b = hostFileRefFromNativePath('/repo/b.ts');
+      const c = hostFileRefFromNativePath('/repo/c.ts');
+      const { entry } = await openReady(h, '/repo/a.ts', 'aaa', 'e1');
+      bufferHandle(entry).setText('aaa edited');
+      await waitFor(() => entry.dirty);
+
+      await h.store.rekey(a, b);
+      await h.store.rekey(b, c); // b.ts never loaded in between
+      h.publish(h.diskKey('/repo/b.ts'), textContent('aaa', 'e1'));
+      h.publish(h.diskKey('/repo/c.ts'), textContent('aaa', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('aaa edited');
+      expect(entry.dirty).toBe(true);
+      expect(h.backups.get(encodeResourceUri(c))).toEqual({
+        content: 'aaa edited',
+        baseEtag: 'e1',
+      });
+      expect(h.backups.has(encodeResourceUri(a))).toBe(false);
+      expect(h.backups.has(encodeResourceUri(b))).toBe(false);
+    });
+
     it('marks the renamed buffer conflicted when the file changed meanwhile', async () => {
       const h = start();
       const from = hostFileRefFromNativePath('/repo/a.ts');

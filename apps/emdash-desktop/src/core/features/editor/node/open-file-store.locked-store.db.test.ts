@@ -370,8 +370,70 @@ describe('renames and flushes against a locked store', () => {
     await Promise.all([app.store.flushPendingBackups(), app.store.flushPendingBackups()]);
     const blocked = performance.now() - started;
 
-    expect(writeAttempts).toBe(1);
+    // The refused clear is retried first and stops the flush: at most one wait on the lock.
+    expect(writeAttempts).toBeLessThanOrEqual(1);
     expect(blocked).toBeLessThan(300);
+  });
+});
+
+describe('a rename onto an open file while the store is locked', () => {
+  const src = hostFileRefFromNativePath('/repo/src.txt');
+  const open = hostFileRefFromNativePath('/repo/open.txt');
+
+  async function renameOntoOpenUnderLock() {
+    const app = startApp(new Map());
+    app.publish('/repo/src.txt', 'src disk', 's1');
+    app.publish('/repo/open.txt', 'open disk', 'o1');
+    const moved = await app.open('/repo/src.txt');
+    const target = await app.open('/repo/open.txt');
+    moved.handleFor(BUFFER)!.setText('OLD_MOVED_TEXT');
+    lock();
+    await expect(app.store.rekey(src, open)).resolves.toBeUndefined();
+    return { app, target };
+  }
+
+  it('lets the moved text go and leaves nothing that a later flush writes', async () => {
+    const { app } = await renameOntoOpenUnderLock();
+    unlock();
+
+    await app.store.flushPendingBackups();
+    for (let i = 0; i < 4; i += 1) await app.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+    await settle();
+
+    await expect(backupOf('/repo/open.txt')).resolves.toBeNull();
+    await expect(backupOf('/repo/src.txt')).resolves.toBeNull();
+  });
+
+  it('never writes the moved text over the target saved afterwards', async () => {
+    const { app, target } = await renameOntoOpenUnderLock();
+    target.handleFor(BUFFER)!.setText('USER_NEW_SAVED');
+    expect(await app.store.save(target)).toEqual(ok(undefined));
+    unlock();
+
+    await app.store.flushPendingBackups();
+    await settle();
+
+    await expect(backupOf('/repo/open.txt')).resolves.toBeNull();
+  });
+});
+
+describe('a flush after an edit was undone while the store was locked', () => {
+  it('still retries the refused clears', async () => {
+    const app = startApp(new Map());
+    app.publish('/repo/y.txt', 'disk_y', 'y1');
+    const y = await app.open('/repo/y.txt');
+    await service.saveBuffer(uriOf('/repo/x.txt'), 'OLD_DISCARDED');
+    lock();
+    await service.clearBuffer(uriOf('/repo/x.txt')); // refused: pending
+    y.handleFor(BUFFER)!.setText('typed');
+    y.handleFor(BUFFER)!.setText('disk_y'); // undone back to the disk text
+    await settle();
+    unlock();
+
+    await app.store.flushPendingBackups();
+
+    restartService();
+    await expect(backupOf('/repo/x.txt')).resolves.toBeNull();
   });
 });
 
