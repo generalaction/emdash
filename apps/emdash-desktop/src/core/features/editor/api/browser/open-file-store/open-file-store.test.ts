@@ -13,18 +13,25 @@ import { hostFileRefFromNativePath, portablePath } from '@core/primitives/deskto
 import { HEAD_REF, type GitRef } from '@core/primitives/git/api';
 import type { FacetDescriptor, FacetHandle, FacetHandleBinder } from './facet-handle';
 import {
+  BACKUP_LOOKUP_RETRY_MS,
   BUFFER_AUTOSAVE_DEBOUNCE_MS,
   FIRST_LOAD_DEADLINE_MS,
+  flushBackupsWhenWindowLeaves,
+  MAX_BUFFER_BACKUP_CHARS,
   OPEN_FILE_LINGER_MS,
   OpenFileStore,
+  type OpenFileEntry,
 } from './open-file-store';
 
 const wireClient = vi.hoisted(() => ({ current: undefined as unknown }));
+const toastInfo = vi.hoisted(() => vi.fn());
 const editorClient = vi.hoisted(() => ({ current: undefined as unknown }));
 
 vi.mock('@core/features/files/api/browser/client', () => ({
   getFilesClient: async () => wireClient.current,
 }));
+
+vi.mock('@emdash/ui/react/primitives', () => ({ toast: { info: toastInfo } }));
 
 vi.mock('@core/features/editor/api/browser/client', () => ({
   getEditorClient: async () => editorClient.current,
@@ -220,15 +227,28 @@ function setup() {
   const wire = createTestWire(testContract, { content: countedProvider });
   wireClient.current = wire.client;
 
-  const saveBufferCalls: Array<{ uri: string; content: string }> = [];
+  type Backup = { content: string; baseEtag?: string };
+  const saveBufferCalls: Array<{ uri: string; content: string; baseEtag?: string }> = [];
   const clearBufferCalls: string[] = [];
+  /** The editor domain's crash-recovery rows, keyed by ResourceUri. */
+  const backups = new Map<string, Backup>();
+  const beforeGetBuffer = vi.fn<() => Promise<void> | void>();
   editorClient.current = {
-    saveBuffer: async (input: { uri: string; content: string }) => {
+    saveBuffer: async (input: { uri: string; content: string; baseEtag?: string }) => {
       saveBufferCalls.push(input);
+      backups.set(input.uri, { content: input.content, baseEtag: input.baseEtag });
     },
     clearBuffer: async (input: { uri: string }) => {
       clearBufferCalls.push(input.uri);
+      backups.delete(input.uri);
       await beforeClear();
+    },
+    retryFailedClears: async () => true,
+    getBuffer: async (input: { uri: string }) => {
+      // The main process answers from the row as it was when the lookup arrived.
+      const row = backups.get(input.uri) ?? null;
+      await beforeGetBuffer();
+      return row;
     },
   };
 
@@ -267,6 +287,8 @@ function setup() {
     createdHandles,
     saveBufferCalls,
     clearBufferCalls,
+    backups,
+    beforeGetBuffer,
     diskKey,
     gitKey,
     publish,
@@ -288,6 +310,7 @@ afterEach(async () => {
   harness = null;
   wireClient.current = undefined;
   editorClient.current = undefined;
+  toastInfo.mockClear();
 });
 
 /** Acquire buffer+disk facets and drive the entry to ready with `content`. */
@@ -659,10 +682,8 @@ describe('OpenFileStore', () => {
         expect(listener).toHaveBeenCalledWith({ ref, text: 'saved' });
         expect(bufferHandle(entry).getText()).toBe(newerText);
         expect(entry.dirty).toBe(true);
-        expect(h.clearBufferCalls).toEqual([]);
         h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-        await waitFor(() => h.saveBufferCalls.length === 1);
-        expect(h.saveBufferCalls[0].content).toBe(newerText);
+        await waitFor(() => h.backups.get(entry.uri)?.content === newerText);
         expect(await h.store.save(entry)).toEqual(ok(undefined));
         expect(entry.dirty).toBe(false);
       }
@@ -680,7 +701,10 @@ describe('OpenFileStore', () => {
       pending.resolve();
       expect(await saving).toEqual(ok(undefined));
       expect(entry.dirty).toBe(true);
-      expect(h.saveBufferCalls.at(-1)).toEqual({ uri: entry.uri, content: 'newer' });
+      // The newer edit keeps the buffer dirty and its own debounce backs it up.
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.get(entry.uri)?.content === 'newer');
+      expect(h.backups.get(entry.uri)?.baseEtag).toBe('write-1');
     });
 
     it('isolates synchronous and asynchronous observer failures after a successful write', async () => {
@@ -763,7 +787,11 @@ describe('OpenFileStore', () => {
       expect(h.saveBufferCalls).toHaveLength(0);
       h.clock.advance(1);
       await waitFor(() => h.saveBufferCalls.length === 1);
-      expect(h.saveBufferCalls[0]).toEqual({ uri: entry.uri, content: 'one edited' });
+      expect(h.saveBufferCalls[0]).toEqual({
+        uri: entry.uri,
+        content: 'one edited',
+        baseEtag: 'e1',
+      });
 
       await h.store.save(entry);
       expect(h.clearBufferCalls).toContain(entry.uri);
@@ -780,8 +808,142 @@ describe('OpenFileStore', () => {
       await waitFor(() => !entry.dirty);
 
       h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await waitFor(() => h.clearBufferCalls.includes(entry.uri));
       expect(h.saveBufferCalls).toHaveLength(0);
+    });
+
+    it('writes a pending backup at once when flushed, and only once', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      await expect(h.store.flushPendingBackups()).resolves.toBe(0);
+      bufferHandle(entry).setText('typed just before restart');
+
+      await expect(h.store.flushPendingBackups()).resolves.toBe(1);
+      expect(h.saveBufferCalls).toHaveLength(1);
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.store.flushPendingBackups();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(h.saveBufferCalls).toEqual([
+        { uri: entry.uri, content: 'typed just before restart', baseEtag: 'e1' },
+      ]);
+    });
+
+    it('flushes when the window loses focus or is hidden', () => {
+      const store = { flushPendingBackups: vi.fn() };
+      const win = new EventTarget();
+      const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+      const stop = flushBackupsWhenWindowLeaves(store, win, doc);
+
+      win.dispatchEvent(new Event('blur'));
+      doc.dispatchEvent(new Event('visibilitychange'));
+      doc.visibilityState = 'hidden';
+      doc.dispatchEvent(new Event('visibilitychange'));
+      stop();
+      win.dispatchEvent(new Event('blur'));
+
+      expect(store.flushPendingBackups).toHaveBeenCalledTimes(2);
+    });
+
+    it('removes the backup when the disk catches up to the buffer', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'v1');
+      bufferHandle(entry).setText('v2');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      // Another program writes exactly the buffer text, then moves on.
+      h.publish(h.diskKey(path), textContent('v2', 'e2'));
+      await waitFor(() => !entry.dirty);
+      await waitFor(() => !h.backups.has(entry.uri));
+      h.publish(h.diskKey(path), textContent('v3', 'e3'));
+      await waitFor(() => bufferHandle(entry).getText() === 'v3');
+
+      expect(h.backups.has(entry.uri)).toBe(false);
+    });
+
+    it('removes the backup as soon as an undo returns the buffer to the disk text', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('one edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      bufferHandle(entry).setText('one');
+
+      await waitFor(() => !h.backups.has(entry.uri));
+    });
+
+    it('removes every backup on Save All', async () => {
+      const h = start();
+      const a = await openReady(h, '/repo/a.ts', 'aaa');
+      const b = await openReady(h, '/repo/b.ts', 'bbb');
+      bufferHandle(a.entry).setText('aaa edited');
+      bufferHandle(b.entry).setText('bbb edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.size === 2);
+
+      await expect(h.store.saveAllDirty()).resolves.toBe(true);
+
+      await waitFor(() => h.backups.size === 0);
+    });
+
+    it('keeps no backup for an oversized buffer that is renamed', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const { entry } = await openReady(h, '/repo/a.ts', 'small');
+      bufferHandle(entry).setText('x'.repeat(MAX_BUFFER_BACKUP_CHARS + 1));
+      await waitFor(() => entry.dirty);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('small', 'e1'));
+      await waitFor(() => entry.status.kind === 'ready');
+
+      expect(h.saveBufferCalls).toEqual([]);
+      expect(h.backups.size).toBe(0);
+    });
+
+    it('removes the backup when the buffer is typed back to the saved text', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('one edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      bufferHandle(entry).setText('one');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+
+      await waitFor(() => !h.backups.has(entry.uri));
+    });
+
+    it('removes the backup when the buffer is discarded', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('one edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      h.store.reloadFromDisk(entry);
+
+      await waitFor(() => !h.backups.has(entry.uri));
+      expect(bufferHandle(entry).getText()).toBe('one');
+    });
+
+    it('keeps no backup for a buffer over the size cap', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('small edit');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(entry.uri));
+
+      bufferHandle(entry).setText('x'.repeat(MAX_BUFFER_BACKUP_CHARS + 1));
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+
+      await waitFor(() => !h.backups.has(entry.uri));
+      expect(h.saveBufferCalls).toHaveLength(1);
+      expect(entry.dirty).toBe(true);
     });
   });
 
@@ -806,12 +968,17 @@ describe('OpenFileStore', () => {
       expect(h.store.peek(to)).toBe(entry);
       expect(entry.uri).toBe(encodeResourceUri(to));
       expect(entry.dirty).toBe(true);
-      expect(h.saveBufferCalls).toContainEqual({ uri: entry.uri, content: 'hello world' });
+      expect(h.saveBufferCalls).toContainEqual({
+        uri: entry.uri,
+        content: 'hello world',
+        baseEtag: 'e1',
+      });
       expect(h.clearBufferCalls).toContain(oldUri);
       expect(oldBuffer.disposed).toBe(true);
       expect(oldDisk.disposed).toBe(true);
 
-      h.publish(h.diskKey(toPath), textContent('hello', 'e9'));
+      // A move keeps the content, and with it the etag.
+      h.publish(h.diskKey(toPath), textContent('hello', 'e1'));
       await waitFor(() => entry.status.kind === 'ready');
       await waitFor(() => entry.handleFor(BUFFER) !== undefined);
 
@@ -822,6 +989,219 @@ describe('OpenFileStore', () => {
       expect(entry.dirty).toBe(true);
       // The rename did not create a conflict: the disk did not change under the base.
       expect(entry.conflicted).toBe(false);
+    });
+  });
+
+  describe('rename keeps the disk version an edit started from', () => {
+    it('keeps unsaved edits through a second rename before the first one reloaded', async () => {
+      const h = start();
+      const a = hostFileRefFromNativePath('/repo/a.ts');
+      const b = hostFileRefFromNativePath('/repo/b.ts');
+      const c = hostFileRefFromNativePath('/repo/c.ts');
+      const { entry } = await openReady(h, '/repo/a.ts', 'aaa', 'e1');
+      bufferHandle(entry).setText('aaa edited');
+      await waitFor(() => entry.dirty);
+
+      await h.store.rekey(a, b);
+      await h.store.rekey(b, c); // b.ts never loaded in between
+      h.publish(h.diskKey('/repo/b.ts'), textContent('aaa', 'e1'));
+      h.publish(h.diskKey('/repo/c.ts'), textContent('aaa', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('aaa edited');
+      expect(entry.dirty).toBe(true);
+      expect(h.backups.get(encodeResourceUri(c))).toEqual({
+        content: 'aaa edited',
+        baseEtag: 'e1',
+      });
+      expect(h.backups.has(encodeResourceUri(a))).toBe(false);
+      expect(h.backups.has(encodeResourceUri(b))).toBe(false);
+    });
+
+    it('marks the renamed buffer conflicted when the file changed meanwhile', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const { entry } = await openReady(h, '/repo/a.ts', 'hello', 'e1');
+      bufferHandle(entry).setText('my edit');
+      await waitFor(() => entry.dirty);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('agent rewrite', 'e9'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('my edit');
+      await waitFor(() => entry.conflicted);
+      expect(h.backups.get(entry.uri)?.baseEtag).toBe('e1');
+      expect(await h.store.save(entry)).toEqual(err({ type: 'conflict' }));
+    });
+
+    it('restores a renamed backup as conflicted after the file changed', async () => {
+      const h = start();
+      const from = hostFileRefFromNativePath('/repo/a.ts');
+      const to = hostFileRefFromNativePath('/repo/b.ts');
+      const first = await openReady(h, '/repo/a.ts', 'hello', 'e1');
+      bufferHandle(first.entry).setText('my edit');
+      await waitFor(() => first.entry.dirty);
+      await h.store.rekey(from, to);
+      const row = h.backups.get(encodeResourceUri(to));
+      expect(row).toEqual({ content: 'my edit', baseEtag: 'e1' });
+
+      // Emdash ends; another program rewrites b.ts; the next run opens it.
+      const h2 = start();
+      h2.backups.set(encodeResourceUri(to), row!);
+      const reopened = await openReady(h2, '/repo/b.ts', 'agent rewrite', 'e9');
+
+      await waitFor(() => reopened.entry.dirty);
+      expect(reopened.entry.conflicted).toBe(true);
+    });
+  });
+
+  describe('a rename onto a file that is already open keeps the unsaved text as its backup', () => {
+    const from = hostFileRefFromNativePath('/repo/a.ts');
+    const to = hostFileRefFromNativePath('/repo/b.ts');
+
+    it('leaves the open buffer following the disk and restores the text on its next open', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
+      bufferHandle(moved.entry).setText('A edited');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('A', 'a1'));
+      await waitFor(() => bufferHandle(target.entry).getText() === 'A');
+
+      expect(target.entry.dirty).toBe(false);
+      expect(h.backups.get(encodeResourceUri(to))).toEqual({ content: 'A edited', baseEtag: 'a1' });
+
+      target.bufferLease.release();
+      target.diskLease.release();
+      h.clock.advance(OPEN_FILE_LINGER_MS);
+      await waitFor(() => h.store.peek(to) === undefined);
+      const reopened = await openReady(h, '/repo/b.ts', 'A', 'a1');
+      await waitFor(() => reopened.entry.dirty);
+      expect(bufferHandle(reopened.entry).getText()).toBe('A edited');
+      expect(reopened.entry.conflicted).toBe(false);
+      expect(toastInfo).toHaveBeenCalledOnce();
+    });
+
+    it('keeps it for a file held only as a diff, and restores it when the file opens', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const diff = h.store.acquire(to, { kind: 'git', ref: HEAD_REF });
+      h.publish(h.gitKey('/repo/b.ts', HEAD_REF), textContent('old b', 'g1'));
+      bufferHandle(moved.entry).setText('A edited');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+      expect(h.backups.get(encodeResourceUri(to))).toEqual({ content: 'A edited', baseEtag: 'a1' });
+
+      const reopened = await openReady(h, '/repo/b.ts', 'A', 'a1');
+      await waitFor(() => reopened.entry.dirty);
+      expect(bufferHandle(reopened.entry).getText()).toBe('A edited');
+      diff.release();
+    });
+
+    it('keeps the destination equal to the disk when the edit equals its old text', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
+      bufferHandle(moved.entry).setText('old b');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('A', 'a1'));
+      await waitFor(() => target.entry.handleFor(DISK)?.getText() === 'A');
+
+      expect(bufferHandle(target.entry).getText()).toBe('A');
+      expect(target.entry.dirty).toBe(false);
+      h.store.reloadFromDisk(target.entry);
+      expect(bufferHandle(target.entry).getText()).toBe('A');
+      expect(h.backups.get(encodeResourceUri(to))?.content).toBe('old b');
+    });
+
+    it('keeps the newest disk snapshot when the destination changes during the rename', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'A', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'old b', 'b1');
+      bufferHandle(moved.entry).setText('A edited');
+      await waitFor(() => moved.entry.dirty);
+      const pending = deferred<void>();
+      h.beforeClear.mockImplementationOnce(() => pending.promise);
+
+      const renaming = h.store.rekey(from, to);
+      await waitFor(() => h.beforeClear.mock.calls.length === 1);
+      h.publish(h.diskKey('/repo/b.ts'), textContent('newer b', 'b9'));
+      await waitFor(() => target.entry.handleFor(DISK)?.getText() === 'newer b');
+      pending.resolve();
+      await renaming;
+
+      expect(bufferHandle(target.entry).getText()).toBe('newer b');
+      h.store.reloadFromDisk(target.entry);
+      expect(bufferHandle(target.entry).getText()).toBe('newer b');
+      expect(target.entry.dirty).toBe(false);
+    });
+
+    it("keeps the open file's own unsaved edits and backup when it already has some", async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'aaa');
+      const target = await openReady(h, '/repo/b.ts', 'bbb');
+      bufferHandle(target.entry).setText('bbb mine');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(target.entry.uri));
+      bufferHandle(moved.entry).setText('aaa edited');
+      await waitFor(() => moved.entry.dirty);
+
+      await h.store.rekey(from, to);
+
+      expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
+      expect(h.backups.get(target.entry.uri)?.content).toBe('bbb mine');
+    });
+  });
+
+  describe('a late backup never replaces what the user did meanwhile', () => {
+    it.each([
+      [
+        'an undo back to the disk text',
+        async (_h: Harness, buffer: FacetHandle) => {
+          buffer.setText('typed');
+          buffer.setText('disk text');
+        },
+      ],
+      [
+        'a save',
+        async (h: Harness, buffer: FacetHandle, entry: OpenFileEntry) => {
+          buffer.setText('saved now');
+          expect(await h.store.save(entry)).toEqual(ok(undefined));
+        },
+      ],
+      [
+        'a discard',
+        async (h: Harness, buffer: FacetHandle, entry: OpenFileEntry) => {
+          buffer.setText('thrown away');
+          h.store.reloadFromDisk(entry);
+        },
+      ],
+    ])('skips the backup after %s', async (_name, act) => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      h.backups.set(h.diskKey(path).uri, { content: 'old backup', baseEtag: 'e1' });
+      const pending = deferred<void>();
+      h.beforeGetBuffer.mockImplementationOnce(() => pending.promise);
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
+      const buffer = bufferHandle(entry);
+      const before = buffer.getText();
+
+      await act(h, buffer, entry);
+      const after = buffer.getText();
+      pending.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(buffer.getText()).toBe(after);
+      expect(after).not.toBe('old backup');
+      expect(before).toBe('disk text');
+      expect(toastInfo).not.toHaveBeenCalled();
     });
   });
 
@@ -904,51 +1284,153 @@ describe('OpenFileStore', () => {
     });
   });
 
-  describe('dirty-buffer hydration (restore after restart)', () => {
-    it('applies a persisted row to a clean open buffer and marks it dirty', async () => {
+  describe('discarding the unsaved buffers of a deleted workspace', () => {
+    it('discards dirty buffers under the root and keeps the rest', async () => {
+      const h = start();
+      const inside = await openReady(h, '/repo/task-a/a.txt', 'aaa');
+      const sibling = await openReady(h, '/repo/task-ab/b.txt', 'bbb');
+      bufferHandle(inside.entry).setText('aaa edited');
+      bufferHandle(sibling.entry).setText('bbb edited');
+      await waitFor(() => inside.entry.dirty && sibling.entry.dirty);
+
+      h.store.discardUnder(hostFileRefFromNativePath('/repo/task-a'));
+
+      expect(h.store.dirtyEntries()).toEqual([sibling.entry]);
+      expect(bufferHandle(inside.entry).getText()).toBe('aaa');
+    });
+  });
+
+  describe('restoring a backup when the file opens again', () => {
+    it('brings the backed-up text back as unsaved and says so once', async () => {
       const h = start();
       const path = '/repo/src/index.ts';
-      const { ref, entry } = await openReady(h, path, 'disk text');
+      h.backups.set(h.diskKey(path).uri, { content: 'recovered edits', baseEtag: 'e1' });
 
-      h.store.hydrateBuffer(ref, 'recovered edits');
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
 
+      await waitFor(() => entry.dirty);
       expect(bufferHandle(entry).getText()).toBe('recovered edits');
-      expect(entry.dirty).toBe(true);
       expect(entry.conflicted).toBe(false);
+      expect(toastInfo).toHaveBeenCalledOnce();
+      expect(toastInfo.mock.calls[0][0]).toBe('Unsaved changes to index.ts were restored');
+
+      expect(await h.store.save(entry)).toEqual(ok(undefined));
+      const disk = h.diskContent(h.diskKey(path));
+      expect(disk?.kind === 'text' && disk.content).toBe('recovered edits');
+      expect(h.backups.has(entry.uri)).toBe(false);
     });
 
-    it('never clobbers edits the user made before hydration arrived', async () => {
+    it('marks the buffer conflicted when the file on disk changed since the backup', async () => {
       const h = start();
       const path = '/repo/src/index.ts';
-      const { ref, entry } = await openReady(h, path, 'disk text');
+      h.backups.set(h.diskKey(path).uri, { content: 'recovered edits', baseEtag: 'e0' });
 
-      bufferHandle(entry).setText('typed after restart');
+      const { entry } = await openReady(h, path, 'changed elsewhere', 'e1');
+
       await waitFor(() => entry.dirty);
-      h.store.hydrateBuffer(ref, 'stale recovered edits');
+      expect(bufferHandle(entry).getText()).toBe('recovered edits');
+      expect(entry.conflicted).toBe(true);
+      expect(toastInfo.mock.calls[0][1]).toEqual({
+        description:
+          'The file on disk has changed since then. Saving will ask which version to keep.',
+      });
+      expect(h.backups.get(entry.uri)?.content).toBe('recovered edits');
+    });
+
+    it('drops a backup that matches the file on disk without telling the user', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      h.backups.set(h.diskKey(path).uri, { content: 'disk text', baseEtag: 'e0' });
+
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
+
+      await waitFor(() => !h.backups.has(entry.uri));
+      expect(entry.dirty).toBe(false);
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it("drops a saved file's backup whose clear failed instead of restoring it", async () => {
+      const path = '/repo/src/index.ts';
+      const first = start();
+      const { entry } = await openReady(first, path, 'disk text', 'e1');
+      bufferHandle(entry).setText('saved text');
+      first.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => first.backups.has(entry.uri));
+      first.beforeClear.mockImplementationOnce(() => Promise.reject(new Error('locked')));
+      const row = first.backups.get(entry.uri)!;
+      expect(await first.store.save(entry)).toEqual(ok(undefined));
+      // The store was locked: the clear failed and the row survived the app's end.
+      const disk = first.diskContent(first.diskKey(path));
+
+      const next = start();
+      next.backups.set(entry.uri, row);
+      const reopened = await openReady(
+        next,
+        path,
+        'saved text',
+        disk?.kind === 'text' ? disk.etag : 'e2'
+      );
+
+      await waitFor(() => !next.backups.has(entry.uri));
+      expect(reopened.entry.dirty).toBe(false);
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('retries a failed lookup and restores the backup', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      h.backups.set(h.diskKey(path).uri, { content: 'recovered edits', baseEtag: 'e1' });
+      h.beforeGetBuffer.mockImplementationOnce(() => Promise.reject(new Error('locked')));
+
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(entry.dirty).toBe(false);
+
+      h.clock.advance(BACKUP_LOOKUP_RETRY_MS);
+      await waitFor(() => entry.dirty);
+      expect(bufferHandle(entry).getText()).toBe('recovered edits');
+      expect(toastInfo).toHaveBeenCalledOnce();
+    });
+
+    it('stops retrying a failed lookup once the closed file is torn down', async () => {
+      const h = start();
+      h.beforeGetBuffer.mockImplementation(() => Promise.reject(new Error('locked')));
+      const { bufferLease, diskLease } = await openReady(h, '/repo/src/index.ts', 'disk', 'e1');
+      bufferLease.release();
+      diskLease.release();
+      const tick = async (ms: number) => {
+        h.clock.advance(ms);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      };
+      // The buffer lingers 15 s after close and retries meanwhile; then it is torn down.
+      let elapsed = 0;
+      while (elapsed + BACKUP_LOOKUP_RETRY_MS < OPEN_FILE_LINGER_MS) {
+        await tick(BACKUP_LOOKUP_RETRY_MS);
+        elapsed += BACKUP_LOOKUP_RETRY_MS;
+      }
+      await tick(OPEN_FILE_LINGER_MS - elapsed);
+      const lookups = h.beforeGetBuffer.mock.calls.length;
+
+      for (let i = 0; i < 5; i += 1) await tick(BACKUP_LOOKUP_RETRY_MS);
+
+      expect(h.beforeGetBuffer.mock.calls.length).toBe(lookups);
+      h.beforeGetBuffer.mockReset();
+    });
+
+    it('never clobbers edits typed before the backup arrived', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      h.backups.set(h.diskKey(path).uri, { content: 'stale recovered edits', baseEtag: 'e1' });
+      const pending = deferred<void>();
+      h.beforeGetBuffer.mockImplementationOnce(() => pending.promise);
+
+      const { entry } = await openReady(h, path, 'disk text', 'e1');
+      bufferHandle(entry).setText('typed after restart');
+      pending.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 5));
 
       expect(bufferHandle(entry).getText()).toBe('typed after restart');
-    });
-
-    it('seeds a still-loading buffer so the row applies once content arrives', async () => {
-      const h = start();
-      const path = '/repo/src/slow.ts';
-      const ref = hostFileRefFromNativePath(path);
-      const lease = h.store.acquire(ref, BUFFER);
-      expect(lease.entry.status.kind).toBe('loading');
-
-      h.store.hydrateBuffer(ref, 'recovered edits');
-      h.publish(h.diskKey(path), textContent('disk text', 'e1'));
-      await waitFor(() => lease.entry.handleFor(BUFFER) !== undefined);
-
-      expect(bufferHandle(lease.entry).getText()).toBe('recovered edits');
-      expect(lease.entry.dirty).toBe(true);
-    });
-
-    it('leaves files that are not open alone', () => {
-      const h = start();
-      const ref = hostFileRefFromNativePath('/repo/not-open.ts');
-      expect(() => h.store.hydrateBuffer(ref, 'row')).not.toThrow();
-      expect(h.store.peek(ref)).toBeUndefined();
+      expect(toastInfo).not.toHaveBeenCalled();
     });
   });
 

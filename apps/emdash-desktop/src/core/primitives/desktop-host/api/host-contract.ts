@@ -45,6 +45,8 @@ export type DesktopHostEvent =
     }
   | { type: 'quit-confirmation-cancelled'; requestId: string }
   | { type: 'shutdown-started' }
+  /** Write pending unsaved-buffer backups now: the OS is ending the session or focus left. */
+  | { type: 'flush-editor-backups'; reason: 'session-end' | 'window-blur' }
   | { type: 'window-maximize-changed'; maximized: boolean }
   | { type: 'external-link-open-requested'; url: string }
   | {

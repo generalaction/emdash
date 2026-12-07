@@ -43,8 +43,9 @@ function configureConnection(connection: SqliteConnection, busyTimeoutMs: number
   if (!Number.isSafeInteger(busyTimeoutMs) || busyTimeoutMs < 0) {
     throw new RangeError(`SQLite busy timeout must be a non-negative integer: ${busyTimeoutMs}`);
   }
-  connection.exec('PRAGMA journal_mode = WAL');
+  // The busy timeout first, so it also bounds the journal-mode switch on a locked file.
   connection.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
+  connection.exec('PRAGMA journal_mode = WAL');
 }
 
 function openStoreConnection<TDb, TNative, TSchemaResult>(

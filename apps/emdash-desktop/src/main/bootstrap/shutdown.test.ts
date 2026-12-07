@@ -7,6 +7,7 @@ import type {
 import * as databaseInstance from '@main/db/instance';
 import {
   createShutdownCoordinator,
+  requestBackupFlushes,
   runQuitCleanup,
   shouldAllowWindowClose,
   type ShutdownCoordinatorDependencies,
@@ -85,9 +86,10 @@ afterEach(() => {
 
 describe('quit cleanup phases', () => {
   it('closes the database after app scope and telemetry', async () => {
+    const retryFailedClears = vi.fn();
     configureQuitCleanupServices({
       automations: { stop: mocks.automationsStop },
-      editorBuffers: { dispose: mocks.editorBuffersDispose },
+      editorBuffers: { dispose: mocks.editorBuffersDispose, retryFailedClears },
       projects: {
         dispose: mocks.projectsDispose,
         release: mocks.projectsRelease,
@@ -100,6 +102,10 @@ describe('quit cleanup phases', () => {
 
     expect(mocks.closeAppDb).toHaveBeenCalledOnce();
     expect(mocks.editorBuffersDispose).toHaveBeenCalledOnce();
+    // Backup clears that failed get one last bounded try before the store closes.
+    expect(retryFailedClears.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.editorBuffersDispose.mock.invocationCallOrder[0]!
+    );
     expect(mocks.projectsRelease.mock.invocationCallOrder[0]!).toBeLessThan(
       mocks.runtimesDispose.mock.invocationCallOrder[0]!
     );
@@ -448,3 +454,47 @@ function createHarness(
     },
   };
 }
+
+describe('unsaved-buffer backup flush requests', () => {
+  function fakeWindow() {
+    const listeners = new Map<string, (event?: unknown) => void>();
+    return {
+      window: {
+        on: (name: string, listener: (event?: unknown) => void) => listeners.set(name, listener),
+      },
+      fire: (name: string, event?: unknown) => listeners.get(name)?.(event),
+    };
+  }
+
+  it.each(['query-session-end', 'session-end'])(
+    'asks the renderer to flush on %s without holding the session end',
+    (name) => {
+      const { window, fire } = fakeWindow();
+      const emit = vi.fn();
+      requestBackupFlushes(window as never, emit);
+      const event = { reasons: ['shutdown'], preventDefault: vi.fn() };
+
+      fire(name, event);
+
+      expect(emit).toHaveBeenCalledExactlyOnceWith({
+        type: 'flush-editor-backups',
+        reason: 'session-end',
+      });
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+  );
+
+  it('only asks the renderer to flush when the window loses focus', () => {
+    const { window, fire } = fakeWindow();
+    const emit = vi.fn();
+    requestBackupFlushes(window as never, emit);
+
+    fire('blur');
+
+    // The renderer's single flush also retries refused clears, so a focus change waits once.
+    expect(emit).toHaveBeenCalledExactlyOnceWith({
+      type: 'flush-editor-backups',
+      reason: 'window-blur',
+    });
+  });
+});
