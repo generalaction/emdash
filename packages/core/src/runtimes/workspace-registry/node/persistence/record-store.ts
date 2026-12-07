@@ -127,8 +127,12 @@ export class WorkspaceRecordStore {
       ? { ...record, path: stableNativePathDisplay(current.path, record.path, this.profile) }
       : record;
     const { id, ...columns } = recordToRow(persisted);
-    this.handle.db.update(workspaceRecords).set(columns).where(eq(workspaceRecords.id, id)).run();
-    this.indexRecord(persisted.id, persisted.path);
+    const result = this.handle.db
+      .update(workspaceRecords)
+      .set(columns)
+      .where(eq(workspaceRecords.id, id))
+      .run();
+    if (result.changes > 0) this.indexRecord(persisted.id, persisted.path);
   }
 
   delete(id: string): boolean {

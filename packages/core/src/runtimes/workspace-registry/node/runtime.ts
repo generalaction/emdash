@@ -1667,7 +1667,6 @@ export class WorkspaceRegistryRuntime {
           this.notePendingProjectRoot(projectRoot.id, existing.id);
         }
       } else {
-        this.scanPendingIds.delete(input.workspaceId);
         this.recordsCell.update((previous) => {
           const next = { ...previous };
           delete next[input.workspaceId];
@@ -1879,10 +1878,15 @@ export class WorkspaceRegistryRuntime {
     additionalWorkspaceIds: readonly string[] = []
   ): void {
     const next = this.projectMembershipFingerprint(projectRootId);
-    if (this.projectMembershipFingerprints.get(projectRootId) === next) return;
-    if (next === '[]') this.projectMembershipFingerprints.delete(projectRootId);
-    else this.projectMembershipFingerprints.set(projectRootId, next);
-    this.invalidateProjectConfigForProjectRoot(projectRootId, additionalWorkspaceIds);
+    const changed = this.projectMembershipFingerprints.get(projectRootId) !== next;
+    if (!changed && additionalWorkspaceIds.length === 0) return;
+    if (changed) {
+      if (next === '[]') this.projectMembershipFingerprints.delete(projectRootId);
+      else this.projectMembershipFingerprints.set(projectRootId, next);
+      this.invalidateProjectConfigForProjectRoot(projectRootId, additionalWorkspaceIds);
+    } else {
+      this.projectConfigPokes.poke({ workspaceIds: [...additionalWorkspaceIds] });
+    }
   }
 
   private projectMembershipFingerprint(projectRootId: string): string {
@@ -2029,6 +2033,7 @@ export class WorkspaceRegistryRuntime {
   }
 
   private flushScanPublishBatch(): void {
+    if (this.disposed) return;
     if (this.scanPendingIds.size === 0 && this.scanPendingProjectRoots.size === 0) return;
     const ids = [...this.scanPendingIds];
     this.scanPendingIds.clear();
@@ -2060,7 +2065,6 @@ export class WorkspaceRegistryRuntime {
       if (projectRoot) this.notePendingProjectRoot(projectRoot.id);
       return;
     }
-    this.scanPendingIds.delete(record.id);
     const wire = this.toWire(record);
     this.recordsCell.update((previous) => ({ ...previous, [record.id]: wire }));
     if (projectRoot) this.invalidateProjectConfigForMembershipChange(projectRoot.id);

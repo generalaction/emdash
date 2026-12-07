@@ -167,11 +167,24 @@ describe('workspace registry settings persistence', () => {
       expect(records.getByPath('c:\\gamma')?.id).toBe('repo-3');
 
       // Deleting one colliding record leaves the sibling findable; deleting the last clears the bucket
+      const getSpy = vi.spyOn(records, 'get');
       expect(records.delete('repo-2')).toBe(true);
+      getSpy.mockClear();
       expect(records.recordsAtPath('c:\\alpha').map((record) => record.id)).toEqual(['repo-1']);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(getSpy).toHaveBeenCalledWith('repo-1');
+
       expect(records.delete('repo-1')).toBe(true);
+      getSpy.mockClear();
       expect(records.recordsAtPath('c:\\alpha')).toEqual([]);
+      expect(getSpy).not.toHaveBeenCalled();
       expect(records.delete('does-not-exist')).toBe(false);
+
+      // Updating a non-existent record does not add a phantom entry to the path index
+      records.update({ ...repositoryRecord(), id: 'ghost-id', path: 'C:\\Ghost', updatedAt: 6 });
+      getSpy.mockClear();
+      expect(records.recordsAtPath('c:\\ghost')).toEqual([]);
+      expect(getSpy).not.toHaveBeenCalled();
 
       expect(listSpy).not.toHaveBeenCalled();
     } finally {

@@ -2,11 +2,15 @@ import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createScope } from '@emdash/shared/concurrency';
 import { ManualClock } from '@emdash/shared/testing';
 import type { LiveSource, LiveUpdate } from '@emdash/wire/rpc';
+import { pin, remote, snapshot } from '@emdash/wire/state';
+import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
-import type { WorkspaceRecords } from '#runtimes/workspace-registry/api';
+import { workspaceRegistryContract, type WorkspaceRecords } from '#runtimes/workspace-registry/api';
+import { createWorkspaceRegistryController } from '#runtimes/workspace-registry/node/api/controller';
 import {
   workspaceRegistryStore,
   type WorkspaceRegistryDb,
@@ -303,5 +307,245 @@ describe('workspace registry scan publish batching', () => {
     } finally {
       await lease.release();
     }
+  });
+
+  it('invalidates projectConfig when a repository scan adopts a worktree', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+    await fs.writeFile(
+      path.join(repoPath, '.emdash.json'),
+      JSON.stringify({ scripts: { setup: 'repo setup' } })
+    );
+    execFileSync('git', ['add', '.emdash.json'], { cwd: repoPath });
+    execFileSync('git', ['commit', '-m', 'add config'], { cwd: repoPath });
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+    });
+    const wire = createTestWire(
+      workspaceRegistryContract,
+      createWorkspaceRegistryController(runtime)
+    );
+    const scope = createScope({ label: 'scan-batch-adopt-config-test' });
+    const configs = remote(workspaceRegistryContract.projectConfig, wire.client.projectConfig, {
+      scope,
+    });
+
+    try {
+      await wire.client.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+      const current = configs({ workspaceId: 'repo-1' }).states.current;
+      pin(scope, [current]);
+      await current.refresh();
+      expect(snapshot(current).value?.sources.setup).toHaveLength(1);
+
+      const wtPath = path.join(root, 'wt-adopted');
+      execFileSync('git', ['worktree', 'add', '-b', 'branch-adopted', wtPath], { cwd: repoPath });
+      await runtime.scanHost();
+
+      await eventually(() => {
+        expect(snapshot(current).value?.sources.setup).toHaveLength(2);
+      });
+    } finally {
+      await scope.dispose();
+      await wire.dispose();
+    }
+  });
+
+  it('invalidates a scan-removed worktree projectConfig even when another same-repo publish runs before flush', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const wtAdopted = path.join(root, 'wt-adopted');
+    const wtSibling = path.join(root, 'wt-sibling');
+    execFileSync('git', ['worktree', 'add', '-b', 'branch-adopted', wtAdopted], { cwd: repoPath });
+    execFileSync('git', ['worktree', 'add', '-b', 'branch-sibling', wtSibling], { cwd: repoPath });
+
+    let pauseOnRepo = false;
+    let repoPaused = false;
+    const repoGate: { release: (() => void) | null } = { release: null };
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      createScanner: (landing, deps) =>
+        new RegistryScanner(landing, {
+          ...deps,
+          observe: {
+            full: async (workspacePath) => {
+              if (pauseOnRepo && workspacePath === repoPath) {
+                repoPaused = true;
+                await new Promise<void>((resolve) => {
+                  repoGate.release = resolve;
+                });
+              }
+              return null;
+            },
+            refs: async () => null,
+          },
+        }),
+    });
+
+    const wire = createTestWire(
+      workspaceRegistryContract,
+      createWorkspaceRegistryController(runtime)
+    );
+    const scope = createScope({ label: 'scan-batch-vanish-config-test' });
+    const configs = remote(workspaceRegistryContract.projectConfig, wire.client.projectConfig, {
+      scope,
+    });
+
+    try {
+      await wire.client.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+      await wire.client.createWorkspace({ workspaceId: 'wt-sibling', path: wtSibling });
+      // Adopt wtAdopted on the first scan.
+      await runtime.scanHost();
+
+      const recordsLease = runtime.recordsHost.acquireState(undefined, 'list');
+      const recordsSource = await recordsLease.ready();
+      const afterAdopt = await snapshotOf(recordsSource);
+      await recordsLease.release();
+      const adoptedRecord = Object.values(afterAdopt).find((r) => r.path === wtAdopted);
+      expect(adoptedRecord).toBeDefined();
+      const adoptedId = adoptedRecord!.id;
+
+      const adoptedConfig = configs({ workspaceId: adoptedId }).states.current;
+      pin(scope, [adoptedConfig]);
+      await adoptedConfig.refresh();
+      expect(snapshot(adoptedConfig).status).toBe('live');
+
+      // Remove wtAdopted on disk, then pause the scan after vanished(adoptedId) lands (deferred)
+      // and before flushScanPublishBatch() runs.
+      execFileSync('git', ['worktree', 'remove', '--force', wtAdopted], { cwd: repoPath });
+      pauseOnRepo = true;
+      const scanPromise = runtime.scanHost();
+      await eventually(() => {
+        expect(repoPaused).toBe(true);
+      });
+
+      // An intervening non-scan publish on the same repository updates the membership
+      // fingerprint (without adoptedId) before the scan batch flushes.
+      await wire.client.deleteWorkspace({ workspaceId: 'wt-sibling' });
+
+      // Release the scan: flush must still poke adoptedId so its projectConfig stops staying live.
+      repoGate.release?.();
+      await scanPromise;
+
+      await eventually(async () => {
+        const checkLease = runtime!.projectConfigHost.acquireState(
+          { workspaceId: adoptedId },
+          'current'
+        );
+        try {
+          await expect(checkLease.ready()).rejects.toThrow(
+            `Workspace '${adoptedId}' was not found`
+          );
+        } finally {
+          await checkLease.release();
+        }
+      });
+    } finally {
+      repoGate.release?.();
+      await scope.dispose();
+      await wire.dispose();
+    }
+  });
+
+  it('skips flushScanPublishBatch after dispose without firing onRecordsChanged or masking scan errors', async () => {
+    const repoPath = path.join(root, 'repo');
+    await fs.mkdir(repoPath, { recursive: true });
+    initGitRepo(repoPath);
+
+    const wt1 = path.join(root, 'wt-1');
+    const wt2 = path.join(root, 'wt-2');
+    execFileSync('git', ['worktree', 'add', '-b', 'b1', wt1], { cwd: repoPath });
+    execFileSync('git', ['worktree', 'add', '-b', 'b2', wt2], { cwd: repoPath });
+
+    // Case 1: normal scan completion after dispose + DB close must not fire onRecordsChanged or throw.
+    let recordsChangedAfterDispose = 0;
+    let disposed = false;
+    let paused = false;
+    const gate: { release: (() => void) | null } = { release: null };
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      onRecordsChanged: () => {
+        if (disposed) recordsChangedAfterDispose += 1;
+      },
+      createScanner: (landing, deps) =>
+        new RegistryScanner(landing, {
+          ...deps,
+          observe: {
+            full: async (workspacePath) => {
+              if (workspacePath === wt2) {
+                paused = true;
+                await new Promise<void>((resolve) => {
+                  gate.release = resolve;
+                });
+              }
+              return null;
+            },
+            refs: async () => null,
+          },
+        }),
+    });
+
+    await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+    const scanPromise = runtime.scanHost();
+    await eventually(() => {
+      expect(paused).toBe(true);
+    });
+
+    disposed = true;
+    runtime.dispose();
+    gate.release?.();
+    await expect(scanPromise).resolves.toBeUndefined();
+    expect(recordsChangedAfterDispose).toBe(0);
+    handle.close();
+
+    // Case 2: scan throwing after dispose + DB close must surface the scan error, not a SqliteError.
+    handle = await workspaceRegistryStore.openTemp();
+    let pausedErr = false;
+    const errGate: { reject: ((err: Error) => void) | null } = { reject: null };
+
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock: new ManualClock(10_000),
+      createScanner: (landing, deps) =>
+        new RegistryScanner(landing, {
+          ...deps,
+          observe: {
+            full: async (workspacePath) => {
+              if (workspacePath === wt2) {
+                pausedErr = true;
+                await new Promise<void>((_resolve, reject) => {
+                  errGate.reject = reject;
+                });
+              }
+              return null;
+            },
+            refs: async () => null,
+          },
+        }),
+    });
+
+    await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
+    const failingScan = runtime.scanHost();
+    await eventually(() => {
+      expect(pausedErr).toBe(true);
+    });
+
+    runtime.dispose();
+    handle.close();
+    errGate.reject?.(new Error('scan failure before dispose'));
+    await expect(failingScan).rejects.toThrow('scan failure before dispose');
+    runtime = null;
   });
 });
