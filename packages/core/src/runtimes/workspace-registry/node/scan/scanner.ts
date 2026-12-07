@@ -37,6 +37,8 @@ export type ScanLanding = {
   /** False when the id or path got claimed while the scan observed. */
   adoption(record: DurableWorkspaceRecord): Promise<boolean>;
   refreshConfig(id: string, path: string): Promise<void>;
+  /** Coalesces snapshot publishes produced by a repository scan into one flush at scan end. */
+  withPublishBatch?<T>(fn: () => Promise<T>): Promise<T>;
 };
 
 /** The observation seam: tests inject gated fakes; production uses observe-git. */
@@ -225,7 +227,15 @@ export class RegistryScanner {
    * Reconciles one present repository and its worktrees with the disk. Returns the ids
    * of every worktree record it settled (so the host scan skips them).
    */
-  private async scanRepository(
+  private scanRepository(
+    repository: DurableWorkspaceRecord,
+    records: DurableWorkspaceRecord[]
+  ): Promise<Set<string>> {
+    const run = () => this.scanRepositoryBody(repository, records);
+    return this.landing.withPublishBatch ? this.landing.withPublishBatch(run) : run();
+  }
+
+  private async scanRepositoryBody(
     repository: DurableWorkspaceRecord,
     records: DurableWorkspaceRecord[]
   ): Promise<Set<string>> {

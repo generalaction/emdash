@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
@@ -83,12 +83,19 @@ const targetPath = fc.oneof(
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'remote-open-in-property-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
+// The remote command hands its script to `/bin/sh -c`. That shell is modelled by `remote-sh` in
+// the scratch folder: it defines `cd` as a function that prints its operand and stops, then runs
+// the script it was given.
+const REMOTE_SH = path.join(scratch, 'remote-sh');
+writeFileSync(REMOTE_SH, `#!/bin/sh\ncd() { printf 'CD:%s' "$1"; exit 0; }\nshift\neval "$1"\n`);
+chmodSync(REMOTE_SH, 0o755);
+
 // `ssh` is replaced by a function printing each argument NUL-terminated, then running the remote
-// command (the last argument) as the remote shell would, with `cd` replaced by a function that
-// prints its operand and stops. PATH points at an empty directory so nothing real can run.
+// command (the last argument) as the remote shell would, with its `/bin/sh` replaced by the model
+// above. PATH points at a folder holding only that model, so nothing real can run.
 const SSH_STUB = [
   `ssh() { for a in "$@"; do printf '%s\\000' "$a"; last=$a; done;`,
-  `cd() { printf 'CD:%s' "$1"; exit 0; };`,
+  `case $last in "exec /bin/sh -c "*) last="exec '${REMOTE_SH}' -c \${last#"exec /bin/sh -c "}";; esac;`,
   `eval "$last"; exit 0; };`,
 ].join(' ');
 

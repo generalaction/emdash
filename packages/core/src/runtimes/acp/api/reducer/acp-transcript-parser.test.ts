@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { SESSION_PLAN_ID } from '../models/plan';
 import { wrapHiddenContext } from '../models/prompt';
 import type { TranscriptItem } from '../models/turns';
+import { spawnSubagentToolCallSchema } from '../models/turns/tool-calls';
 import { transcriptTurnSchema } from '../models/turns/turn';
 import {
   makeDiffId,
@@ -907,6 +908,142 @@ describe('AcpTranscriptParser', () => {
       completedAt: 300,
       summary: 'Done',
     });
+  });
+
+  it('settles a launching foreground subagent as cancelled when the turn is stopped', () => {
+    const p = new AcpTranscriptParser(deps());
+    p.pushEvent(
+      {
+        kind: 'subagent',
+        toolCallId: 'toolu_fg',
+        title: 'Inspect repo',
+        status: 'in_progress',
+        parentToolCallId: null,
+      },
+      100
+    );
+    p.settleTurn({ kind: 'cancelled', reason: 'cancelled' }, 200);
+
+    const fgRow = p.history[0].items.find((item) => item.kind === 'spawn-subagent-tool-call');
+    expect(fgRow).toMatchObject({
+      toolCallId: 'toolu_fg',
+      status: 'error',
+      outcome: 'cancelled',
+    });
+    expect(spawnSubagentToolCallSchema.parse(fgRow)).toMatchObject({ outcome: 'cancelled' });
+    expect(p.agents).toMatchObject([
+      { toolCallId: 'toolu_fg', status: 'failed', completedAt: 200 },
+    ]);
+  });
+
+  it('settles a launching background subagent without agentId as cancelled when the turn is stopped', () => {
+    const p = new AcpTranscriptParser(deps());
+    p.pushEvent(
+      {
+        kind: 'subagent',
+        toolCallId: 'toolu_bg',
+        title: 'Background check',
+        status: 'pending',
+        parentToolCallId: null,
+        background: true,
+      },
+      100
+    );
+    p.settleTurn({ kind: 'cancelled', reason: 'cancelled' }, 200);
+
+    expect(
+      p.history[0].items.find((item) => item.kind === 'spawn-subagent-tool-call')
+    ).toMatchObject({
+      toolCallId: 'toolu_bg',
+      status: 'error',
+      outcome: 'cancelled',
+    });
+    expect(p.agents).toMatchObject([
+      { toolCallId: 'toolu_bg', status: 'failed', completedAt: 200 },
+    ]);
+  });
+
+  it('keeps an already-launched background subagent and its nested launching child running on cancelled turn_end', () => {
+    const p = new AcpTranscriptParser(deps());
+    p.pushEvent(
+      {
+        kind: 'subagent',
+        toolCallId: 'toolu_launched',
+        title: 'Launched worker',
+        status: 'in_progress',
+        parentToolCallId: null,
+        background: true,
+        agentId: 'child-1',
+      },
+      100
+    );
+    p.pushEvent(
+      {
+        kind: 'subagent',
+        toolCallId: 'toolu_nested_child',
+        title: 'Nested launch',
+        status: 'pending',
+        parentToolCallId: 'toolu_launched',
+      },
+      150
+    );
+    p.settleTurn({ kind: 'cancelled', reason: 'cancelled' }, 200);
+
+    const parentRow = p.history[0].items.find((item) => item.kind === 'spawn-subagent-tool-call');
+    expect(parentRow).toMatchObject({
+      toolCallId: 'toolu_launched',
+      status: 'running',
+      agentId: 'child-1',
+    });
+    expect(parentRow && 'children' in parentRow ? parentRow.children : undefined).toMatchObject([
+      {
+        kind: 'spawn-subagent-tool-call',
+        toolCallId: 'toolu_nested_child',
+        status: 'running',
+      },
+    ]);
+    expect(p.agents).toMatchObject([
+      { agentId: 'child-1', status: 'running' },
+      { toolCallId: 'toolu_nested_child', status: 'running' },
+    ]);
+  });
+
+  it('revives a cancelled launch when a late agentId arrives with status null', () => {
+    const p = new AcpTranscriptParser(deps());
+    p.pushEvent(
+      {
+        kind: 'subagent',
+        toolCallId: 'toolu_null',
+        title: 'Null-status launch',
+        status: 'in_progress',
+        parentToolCallId: null,
+      },
+      100
+    );
+    p.settleTurn({ kind: 'cancelled', reason: 'cancelled' }, 200);
+    p.pushEvent(
+      {
+        kind: 'subagent',
+        operation: 'update',
+        toolCallId: 'toolu_null',
+        title: 'Null-status launch',
+        status: null,
+        parentToolCallId: null,
+        background: true,
+        agentId: 'child-null',
+      },
+      250
+    );
+
+    const row = p.history[0].items.find((item) => item.kind === 'spawn-subagent-tool-call');
+    expect(row).toMatchObject({
+      toolCallId: 'toolu_null',
+      status: 'running',
+      agentId: 'child-null',
+    });
+    expect(row && 'outcome' in row ? row.outcome : undefined).toBeUndefined();
+    expect(p.agents).toMatchObject([{ agentId: 'child-null', status: 'running' }]);
+    expect(p.agents[0]?.completedAt).toBeUndefined();
   });
 
   // ── replay vs push+endTurn parity ─────────────────────────────────────────

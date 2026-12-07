@@ -15,7 +15,11 @@ import {
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import { FailedInputLog } from '@core/features/terminals/api/browser/pty/dropped-input-log';
 import type { FrontendPtyConnector } from '@core/features/terminals/api/browser/pty/pty';
-import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import {
+  HELD_INPUT_MAX_AGE_MS,
+  HELD_INPUT_MAX_CHARS,
+  PtySession,
+} from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
 import { type AgentStatus, type NotificationType } from '@core/primitives/agents/api';
 import { Resource } from '@core/primitives/async-resource/browser/resource';
@@ -25,6 +29,7 @@ import {
   type CreateConversationParams,
 } from '@core/primitives/conversations/api';
 import { makePtySessionId } from '@core/primitives/pty/api';
+import { notifyPtyInputRefused } from '@core/primitives/pty/browser/notify-input-refused';
 import { getConversationsClient } from './client';
 
 /**
@@ -568,7 +573,16 @@ export class ConversationManagerStore implements Disposable {
       handlers.onOpenFile,
       handlers.onOpenExternal,
       connector,
-      () => this.hostAccess?.liveAction.kind !== 'disabled'
+      () => this.hostAccess?.liveAction.kind !== 'disabled',
+      conversation.type === 'acp'
+        ? undefined
+        : {
+            onInputRefused: (reason) =>
+              notifyPtyInputRefused(reason, {
+                maxChars: HELD_INPUT_MAX_CHARS,
+                maxAgeMs: HELD_INPUT_MAX_AGE_MS,
+              }),
+          }
     );
   }
 }

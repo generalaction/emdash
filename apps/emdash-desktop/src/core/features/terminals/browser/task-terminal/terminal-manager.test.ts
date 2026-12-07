@@ -4,6 +4,7 @@ import type {
   ProjectHostAccess,
   ProjectHostAccessState,
 } from '@core/features/projects/api/browser/stores/project-context';
+import { REFUSED_BURST_PAUSE_MS } from '@core/features/terminals/api/browser/pty/pty-session';
 import { TerminalManagerStore } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
 
 const createTerminal = vi.hoisted(() => vi.fn());
@@ -385,24 +386,40 @@ describe('TerminalManagerStore session hydration', () => {
     const type = (data: string) =>
       (session.pty as unknown as { sendInput(data: string): void }).sendInput(data);
 
-    type('rm -rf ');
-    // The Host check fails: the pane is hidden, and keys typed now reach no session.
-    runInAction(() =>
-      state.set({ kind: 'degraded', situation: 'checking', recovery: 'automatic' })
-    );
-    // It recovers on the same generation, so the attach in flight carries on.
-    runInAction(() => state.set({ kind: 'ready', hostGeneration: 1 }));
-    type('*\r');
-    attach();
-    await connecting;
-    expect(session.status).toBe('ready');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sendTerminalInput).not.toHaveBeenCalled();
-    expect(toastWarning).toHaveBeenCalledOnce();
+    let now = 10_000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      type('rm -rf ');
+      // The Host check fails: the pane is hidden, and keys typed now reach no session.
+      runInAction(() =>
+        state.set({ kind: 'degraded', situation: 'checking', recovery: 'automatic' })
+      );
+      // It recovers on the same generation, so the attach in flight carries on.
+      runInAction(() => state.set({ kind: 'ready', hostGeneration: 1 }));
+      now += 50;
+      type('*\r');
+      attach();
+      await connecting;
+      expect(session.status).toBe('ready');
+      await Promise.resolve();
+      expect(sendTerminalInput).not.toHaveBeenCalled();
+      expect(toastWarning).toHaveBeenCalledOnce();
 
-    type('ls\r');
-    await vi.waitFor(() => expect(sendTerminalInput).toHaveBeenCalledOnce());
-    expect(sendTerminalInput).toHaveBeenCalledWith(expect.objectContaining({ data: 'ls\r' }));
-    store.dispose();
+      // Tail typed without pausing is refused with no second warning.
+      now += 50;
+      type('more');
+      await Promise.resolve();
+      expect(sendTerminalInput).not.toHaveBeenCalled();
+      expect(toastWarning).toHaveBeenCalledOnce();
+
+      // After pausing, fresh typing flows to the shell.
+      now += REFUSED_BURST_PAUSE_MS;
+      type('ls\r');
+      await vi.waitFor(() => expect(sendTerminalInput).toHaveBeenCalledOnce());
+      expect(sendTerminalInput).toHaveBeenCalledWith(expect.objectContaining({ data: 'ls\r' }));
+    } finally {
+      nowSpy.mockRestore();
+      store.dispose();
+    }
   });
 });

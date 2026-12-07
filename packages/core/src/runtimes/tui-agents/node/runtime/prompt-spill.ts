@@ -4,6 +4,11 @@ import { join } from 'node:path';
 
 /** Keep provider argv comfortably below the lowest practical OS command-line limit. */
 export const MAX_INLINE_PROMPT_CHARS = 16_384;
+/**
+ * The longest prompt left on a line cmd.exe reads. cmd.exe takes at most 8,191 characters per line,
+ * after a `.cmd` wrapper expands `%*` with its own paths, so this leaves room for the rest.
+ */
+export const MAX_CMD_PROMPT_CHARS = 4_096;
 
 const TEMP_DIR_PREFIX = 'emdash-tui-prompt-';
 const CONTEXT_FILE_NAME = 'task-context.md';
@@ -13,6 +18,8 @@ export type PromptSpillResult = {
   prompt: string;
   spilled: boolean;
   cleanup: () => Promise<void>;
+  /** No file could be written where its pointer stays plain: the prompt must not be sent. */
+  refused?: true;
 };
 
 export type PromptSpillDeps = {
@@ -21,6 +28,7 @@ export type PromptSpillDeps = {
   writeContextFile?: (filePath: string, contents: string) => Promise<void>;
   removeTempDir?: (directory: string) => Promise<void>;
   onError?: (error: unknown, promptLength: number) => void;
+  pointerMessage?: (filePath: string) => string;
 };
 
 export type StalePromptCleanupDeps = {
@@ -58,7 +66,8 @@ export async function spillLargePrompt(
   const createTempDir = deps.createTempDir ?? (() => mkdtemp(join(tmpdir(), TEMP_DIR_PREFIX)));
   const writeContextFile =
     deps.writeContextFile ??
-    ((filePath: string, contents: string) => writeFile(filePath, contents, { mode: 0o600 }));
+    ((filePath: string, contents: string) =>
+      writeFile(filePath, contents, { mode: 0o600, flag: 'wx' }));
   const removeTempDir =
     deps.removeTempDir ?? ((directory: string) => rm(directory, { recursive: true, force: true }));
 
@@ -69,7 +78,7 @@ export async function spillLargePrompt(
     await writeContextFile(filePath, prompt);
     const createdDirectory = directory;
     return {
-      prompt: buildPromptPointerMessage(filePath),
+      prompt: (deps.pointerMessage ?? buildPromptPointerMessage)(filePath),
       spilled: true,
       cleanup: () => removeTempDir(createdDirectory),
     };
@@ -111,4 +120,54 @@ export async function cleanupStalePromptSpills(deps: StalePromptCleanupDeps = {}
   } catch (error) {
     deps.onError?.(error);
   }
+}
+
+/**
+ * Characters that every layer between the app and an agent started through cmd.exe hands on
+ * unchanged: cmd.exe's own parse, the second parse a `.cmd` wrapper gives `%*`, batch argument
+ * splitting (`%1`..`%9`, `shift`, `for`: delimiters space, `,`, `;`, `=`, and wildcards in `for`),
+ * and the usual Windows argument parsers (MSVC and `CommandLineToArgvW`, MinGW and `setargv`
+ * wildcards, Cygwin quotes, globs and `@file`). ASCII letters and digits, space (the argument is
+ * then quoted as a whole), and `.`, `:`, `_`, `/`, `#`, `$`, `+`, `-`, which none of them treats
+ * specially.
+ */
+const CMD_PLAIN = /^[A-Za-z0-9 .:_/#$+-]*$/;
+
+export function isCmdPlain(text: string): boolean {
+  return CMD_PLAIN.test(text);
+}
+
+/** Whether a prompt may go on a command line cmd.exe reads as it is. */
+export function fitsCmdLine(prompt: string, maxChars = MAX_CMD_PROMPT_CHARS): boolean {
+  return isCmdPlain(prompt) && prompt.length <= maxChars;
+}
+
+/**
+ * For a command line that cmd.exe reads: a plain prompt within MAX_CMD_PROMPT_CHARS stays on the line;
+ * any other prompt goes to a file under the first temp root whose path is plain, and the line gets
+ * a plain pointer to it (with `/` separators). With no such root the result is `refused`.
+ */
+export async function spillPromptForCmd(
+  prompt: string,
+  deps: PromptSpillDeps & {
+    tempRoots?: string[];
+    makeTempDir?: (root: string) => Promise<string>;
+  } = {}
+): Promise<PromptSpillResult> {
+  if (fitsCmdLine(prompt, deps.maxChars)) return { prompt, spilled: false, cleanup: noopCleanup };
+  const systemTemp = process.env.SystemRoot && join(process.env.SystemRoot, 'Temp');
+  for (const root of deps.tempRoots ?? [tmpdir(), ...(systemTemp ? [systemTemp] : [])]) {
+    const slashed = (path: string) => path.replaceAll('\\', '/');
+    if (!isCmdPlain(slashed(join(root, `${TEMP_DIR_PREFIX}XXXXXX`, CONTEXT_FILE_NAME)))) continue;
+    const spill = await spillLargePrompt(prompt, {
+      ...deps,
+      maxChars: -1,
+      createTempDir: () => (deps.makeTempDir ?? ((at) => mkdtemp(join(at, TEMP_DIR_PREFIX))))(root),
+      pointerMessage: (filePath) =>
+        `The task description has been written to a file. Read the file at ${slashed(filePath)} ` +
+        `and complete the task described in it.`,
+    });
+    if (spill.spilled) return spill;
+  }
+  return { prompt, spilled: false, cleanup: noopCleanup, refused: true };
 }

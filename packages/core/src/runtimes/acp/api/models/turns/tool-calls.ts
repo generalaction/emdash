@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { subagentOutcomeSchema, type SubagentOutcome } from './subagents';
 import type { ToolCallGroupKind, ToolStatus } from './tools';
 import { toolCallGroupKindSchema, toolStatusSchema } from './tools';
 
@@ -73,6 +74,7 @@ export interface SpawnSubagentToolCall extends BaseToolCallItem {
   name: string;
   background?: boolean;
   agentId?: string;
+  outcome?: SubagentOutcome;
 }
 
 export interface CreatePlanToolCall extends BaseToolCallItem {
@@ -196,6 +198,7 @@ export const spawnSubagentToolCallSchema = baseToolCallItemSchema.extend({
   background: z.boolean().optional(),
   /** Provider/runtime id for matching later background-agent status updates. */
   agentId: z.string().optional(),
+  outcome: subagentOutcomeSchema.optional(),
 });
 
 export const createPlanToolCallSchema = baseToolCallItemSchema.extend({

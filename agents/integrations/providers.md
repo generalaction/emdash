@@ -34,26 +34,22 @@ requests set `awaiting-input`, including requests already present on first obser
 Resolving the final request restores `working` if generation continues and the session is
 not cancelling. The task and conversation indicators consume this projected status.
 
-Provider-injected transcript notifications are normalized by the provider plugin, not by the
-Markdown renderer. Claude monitor envelopes become passive `notification` items; they do not open
-user turns, settle foreground work, or mark an idle session as generating. Task envelopes with a
-tool-use id, an explicit known status, and no `event` field update subagent state. The
-`stopped`, `killed`, `cancelled`, and `canceled` mappings apply only to these correlated
-notifications. Correlated notifications may contain unknown well-formed fields. Missing or
-unknown statuses must not default to running. Passive notifications stay strict, reject unknown
-fields, and never show `usage` metadata. Incomplete or unrecognized envelopes remain readable
-message text: chat-ui renders HTML/XML nodes literally instead of dropping them or executing
-markup. A stopped background shell currently follows the correlated mapping and settles as
-failed when its Bash tool-use id is present. Distinguishing a stopped shell from a cancelled
-agent requires reducer knowledge of which tool-use ids represent agents.
+The ACP reducer supports passive `notification` items, not the Markdown renderer; they do not open
+user turns, settle foreground work, or mark an idle session as generating. Unrecognized or literal
+HTML/XML nodes remain readable message text: chat-ui renders HTML/XML nodes literally instead of
+dropping them or executing markup (note that the bundled Claude adapter strips balanced transcript
+marker tags such as `<task-notification>...</task-notification>` from replayed user text before
+the renderer sees it).
 
-Subagents come from the ACP subagents protocol, not from those envelopes. The shared ACP
-handshake declares `clientCapabilities.subagents: {}` for every provider (a provider cannot
-override it). An agent that exposes subagents then announces each one as a child session with a
-`subagent_update` on its parent and sends the child's messages, thinking and tool calls on the
-child's own session id; exposing them is optional, so agents that don't (Prime Agent, for one)
-keep reporting subagent results in the parent chat. The bundled adapters both do:
-`@agentclientprotocol/claude-agent-acp` 0.113 and `@agentclientprotocol/codex-acp` 2.12. Neither
+Subagents come from the ACP subagents protocol: the bundled Claude adapter strips stored
+`<task-notification>` envelopes during replay and processes live SDK `task_notification` frames as
+structured lifecycle events rather than replaying XML envelopes. The shared ACP handshake declares
+`clientCapabilities.subagents: {}` for every provider (a provider cannot override it). An agent
+that exposes subagents then announces each one as a child session with a `subagent_update` on its
+parent and sends the child's messages, thinking and tool calls on the child's own session id;
+exposing them is optional, so agents that don't (Prime Agent, for one) keep reporting subagent
+results in the parent chat. The bundled adapters both do:
+`@agentclientprotocol/claude-agent-acp` 0.114 and `@agentclientprotocol/codex-acp` 2.12. Neither
 sends a launching `Agent` tool call in the parent any more; the parent shows one
 `subagent-session` row per announced child, and the child's chat opens in its own read-only tab.
 Claude also sends the task a child received and the report it returned as `session_message`s;

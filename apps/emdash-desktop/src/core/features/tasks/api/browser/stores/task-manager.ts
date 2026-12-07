@@ -6,6 +6,7 @@ import { createLiveJobReplicaCache, LiveJobFailedError } from '@emdash/wire/live
 import { optimistic, remote, type OptimisticView, type RemoteModel } from '@emdash/wire/state';
 import { makeObservable, observable, runInAction, toJS } from 'mobx';
 import { match } from 'ts-pattern';
+import { openFileStore } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import { PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE } from '@core/features/projects/api/attachments';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import {
@@ -29,6 +30,7 @@ import {
 import { taskSubject } from '@core/features/tasks/contributions/subject';
 import { workspacesWireContract, type WorkspaceError } from '@core/features/workspaces/api';
 import { getWorkspacesWireClient } from '@core/features/workspaces/api/browser/client';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import { log } from '@core/primitives/logging/browser/logger';
 import { getNavigation } from '@core/primitives/navigation/browser/navigation-selectors';
@@ -856,13 +858,22 @@ export class TaskManagerStore {
     });
 
     try {
-      const { worktreeErrors } = await tasksClient.deleteTasks({
+      const { worktreeErrors, removedWorktreeTaskIds } = await tasksClient.deleteTasks({
         projectId: this.projectId,
         taskIds,
         options: opts,
       });
       for (const description of worktreeErrors) {
         toast.error('Worktree not removed', { description });
+      }
+      // Unsaved edits can no longer be saved only where the worktree is gone from disk. The
+      // host removes a worktree only when no other task, archived ones included, uses it.
+      for (const id of removedWorktreeTaskIds) {
+        const task = removed.get(id);
+        if (!task?.workspacePath) continue;
+        openFileStore.discardUnder(
+          hostFileRefFromNativePath(task.workspacePath, task.workspaceSshConnectionId)
+        );
       }
       removed.forEach((task) => task.dispose());
       for (const id of removed.keys()) {

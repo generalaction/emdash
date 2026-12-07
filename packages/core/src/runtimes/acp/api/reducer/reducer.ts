@@ -152,7 +152,7 @@ export function closeActive(
   if (!t.active) return t;
   const committed: TranscriptTurn = {
     ...t.active,
-    items: finalizeItems(t.active.items, at),
+    items: finalizeItems(t.active.items, at, outcome),
     ...(outcome !== undefined ? { outcome } : {}),
   };
   return { committed: [...t.committed, committed], active: null };
@@ -221,25 +221,26 @@ function updateAgentSlice(
   const agentId = event.agentId ?? existing?.agentId ?? event.toolCallId;
   if (!agentId) return agents;
   const toolCallId = event.toolCallId ?? existing?.toolCallId ?? agentId;
-  const status = event.status === null && existing ? existing.status : toAgentStatus(event.status);
-  const completedAt =
-    status === 'completed' || status === 'failed'
-      ? { completedAt: at }
-      : idx >= 0
-        ? agents[idx].completedAt !== undefined
-          ? { completedAt: agents[idx].completedAt }
-          : {}
-        : {};
+  const status =
+    event.status === null && existing
+      ? event.kind === 'subagent' && event.agentId !== undefined && existing.status === 'failed'
+        ? 'running'
+        : existing.status
+      : toAgentStatus(event.status);
+  const completedAt = status === 'completed' || status === 'failed' ? { completedAt: at } : {};
+  const previous = existing
+    ? (({ completedAt: _previousCompletedAt, ...rest }) => rest)(existing)
+    : undefined;
 
   if (event.kind === 'subagent') {
     const next: AgentState = {
-      ...(idx >= 0 ? agents[idx] : {}),
+      ...(previous ?? {}),
       agentId,
       toolCallId,
       launchTurnId: existing?.launchTurnId ?? launchTurnId,
       name: event.title,
       status,
-      startedAt: idx >= 0 ? agents[idx].startedAt : at,
+      startedAt: existing ? existing.startedAt : at,
       ...(event.background !== undefined ? { background: event.background } : {}),
       ...(event.outputFile !== undefined ? { outputFile: event.outputFile } : {}),
       ...completedAt,
@@ -248,15 +249,13 @@ function updateAgentSlice(
   }
 
   const next: AgentState = {
-    ...(idx >= 0
-      ? agents[idx]
-      : {
-          agentId,
-          toolCallId,
-          launchTurnId,
-          name: agentId,
-          startedAt: at,
-        }),
+    ...(previous ?? {
+      agentId,
+      toolCallId,
+      launchTurnId,
+      name: agentId,
+      startedAt: at,
+    }),
     agentId,
     toolCallId,
     status,
@@ -611,6 +610,10 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
 
   if (input.kind === 'turn_end') {
     const active = s.transcript.active;
+    const cancelledLaunches =
+      input.outcome?.kind === 'cancelled' && active
+        ? collectLaunchingSubagentCallIds(active.items)
+        : null;
     const timed =
       active?.startedAt === undefined
         ? s.transcript
@@ -619,9 +622,23 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
             active: { ...active, durationMs: Math.max(0, input.at - active.startedAt) },
           };
     const transcript = closeActive(timed, input.at, input.outcome);
-    return transcript === s.transcript
-      ? { ...s, segment: initialSegment() }
-      : { ...s, transcript, segment: initialSegment() };
+    const hasMatchingAgent =
+      cancelledLaunches !== null &&
+      cancelledLaunches.size > 0 &&
+      s.agents.some(
+        (agent) => agent.status === 'running' && cancelledLaunches.has(agent.toolCallId)
+      );
+    const agents = hasMatchingAgent
+      ? s.agents.map((agent) =>
+          agent.status === 'running' && cancelledLaunches.has(agent.toolCallId)
+            ? { ...agent, status: 'failed' as const, completedAt: input.at }
+            : agent
+        )
+      : s.agents;
+    if (transcript === s.transcript && agents === s.agents) {
+      return { ...s, segment: initialSegment() };
+    }
+    return { ...s, transcript, agents, segment: initialSegment() };
   }
 
   let event =
@@ -814,7 +831,14 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   let agents = s.agents;
   for (const operation of operations) {
     items = foldItem(items, operation, turnId, input.at);
-    agents = updateAgentSlice(agents, operation, turnId, input.at);
+    const staysCancelledLaunch =
+      operation.kind === 'subagent' &&
+      operation.agentId === undefined &&
+      operation.status !== 'completed' &&
+      hasCancelledSpawnToolCall(items, operation.toolCallId);
+    if (!staysCancelledLaunch) {
+      agents = updateAgentSlice(agents, operation, turnId, input.at);
+    }
   }
   const updated = items === owner.items ? owner : { ...owner, items };
   const transcript = isActive
@@ -851,4 +875,44 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   }
   assertTranscriptInvariants(result.transcript);
   return result;
+}
+
+function collectLaunchingSubagentCallIds(
+  items: readonly (TranscriptItem | ToolNode)[],
+  out = new Set<string>()
+): Set<string> {
+  for (const item of items) {
+    const isLaunchingSubagent =
+      item.kind === 'spawn-subagent-tool-call' &&
+      item.status === 'running' &&
+      !(item.background === true && item.agentId);
+    if (isLaunchingSubagent) {
+      out.add(item.toolCallId);
+    } else if ('background' in item && item.background === true) {
+      continue;
+    }
+    if ('children' in item && item.children?.length) {
+      collectLaunchingSubagentCallIds(item.children, out);
+    }
+  }
+  return out;
+}
+
+function hasCancelledSpawnToolCall(
+  items: readonly (TranscriptItem | ToolNode)[],
+  toolCallId: string
+): boolean {
+  for (const item of items) {
+    if (
+      item.kind === 'spawn-subagent-tool-call' &&
+      item.toolCallId === toolCallId &&
+      item.outcome === 'cancelled'
+    ) {
+      return true;
+    }
+    if ('children' in item && item.children?.length) {
+      if (hasCancelledSpawnToolCall(item.children, toolCallId)) return true;
+    }
+  }
+  return false;
 }

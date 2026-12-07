@@ -114,10 +114,10 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [isActive, activeConversation, activeConversationSeen]);
 
-  // Ctrl+C reaches the agent only once its session is ready; before that it changes nothing.
+  // Escape reaches the agent only when its session is ready and not refusing an interrupted burst.
   const onInterruptPress = activeConversation
     ? () => {
-        if (activeSession?.status === 'ready') activeConversation.clearWorking();
+        if (activeSession?.canAcceptUserInput()) activeConversation.clearWorking();
       }
     : undefined;
   const hideContextBarTrigger = interfaceSettings?.hideContextBar ?? false;

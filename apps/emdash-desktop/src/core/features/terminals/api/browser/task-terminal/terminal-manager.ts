@@ -1,6 +1,5 @@
 import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api';
 import type { Disposable } from '@emdash/shared/concurrency';
-import { toast } from '@emdash/ui/react/primitives';
 import { ReplicaLog } from '@emdash/wire/live';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { makeFileLinkHandlers } from '@core/features/editor/api/browser/open-file-in-file-editor';
@@ -21,12 +20,12 @@ import {
   HELD_INPUT_MAX_AGE_MS,
   HELD_INPUT_MAX_CHARS,
   PtySession,
-  type HeldInputRefusal,
 } from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
 import { Resource } from '@core/primitives/async-resource/browser/resource';
 import { log } from '@core/primitives/logging/browser/logger';
 import { makePtySessionId } from '@core/primitives/pty/api';
+import { notifyPtyInputRefused } from '@core/primitives/pty/browser/notify-input-refused';
 import { type CreateTerminalParams, type Terminal } from '@core/primitives/terminals/api';
 import { nextTerminalName } from '../../../browser/task-terminal/terminal-tabs';
 
@@ -317,7 +316,14 @@ export class TerminalManagerStore implements Disposable {
       ),
       () => this.hostAccess?.liveAction.kind !== 'disabled',
       // Keys typed while the terminal starts or re-attaches are type-ahead (#3459).
-      { holdInputWhileConnecting: true, onInputRefused: notifyInputRefused }
+      {
+        holdInputWhileConnecting: true,
+        onInputRefused: (reason) =>
+          notifyPtyInputRefused(reason, {
+            maxChars: HELD_INPUT_MAX_CHARS,
+            maxAgeMs: HELD_INPUT_MAX_AGE_MS,
+          }),
+      }
     );
   }
 
@@ -338,17 +344,6 @@ export class TerminalStore {
     this.data = terminal;
     makeObservable(this, { data: observable });
   }
-}
-
-function notifyInputRefused(reason: HeldInputRefusal): void {
-  toast.warning('Some typed input was not sent', {
-    description:
-      reason === 'size'
-        ? `The terminal was not ready yet, and input past ${HELD_INPUT_MAX_CHARS.toLocaleString('en-US')} characters is not kept. Type it again once it is ready.`
-        : reason === 'age'
-          ? `The terminal was not ready within ${HELD_INPUT_MAX_AGE_MS / 1000} s, so what was typed meanwhile was discarded.`
-          : 'The connection dropped before the terminal was ready, so what was typed meanwhile was discarded.',
-  });
 }
 
 function terminalErrorMessage(error: { type: string; message?: string }): string {

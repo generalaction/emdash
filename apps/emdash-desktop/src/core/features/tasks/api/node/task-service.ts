@@ -563,7 +563,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
   }
 
   async deleteTask(projectId: string, taskId: string, options?: DeleteTaskOptions): Promise<void> {
-    const worktreeError = await this.deleteTaskReportingWorktree(projectId, taskId, options);
+    const { worktreeError } = await this.deleteTaskReportingWorktree(projectId, taskId, options);
     if (worktreeError !== null) throw new Error(worktreeError);
   }
 
@@ -572,7 +572,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     projectId: string,
     taskId: string,
     options?: DeleteTaskOptions
-  ): Promise<string | null> {
+  ): Promise<{ worktreeError: string | null; worktreeRemoved: boolean }> {
     const result = await deleteTask(this.dependencies.deletion, {
       taskId,
       deleteWorktree: options?.deleteWorktree,
@@ -585,7 +585,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       throw new Error(result.error.message);
     }
     this.notifyTaskDeleted(taskId, projectId);
-    return worktreeError;
+    return { worktreeError, worktreeRemoved: result.success && result.data.worktreeRemoved };
   }
 
   notifyTaskDeleted(taskId: string, projectId: string): void {
@@ -596,7 +596,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     projectId: string,
     taskIds: string[],
     options?: DeleteTaskOptions
-  ): Promise<{ worktreeErrors: string[] }> {
+  ): Promise<{ worktreeErrors: string[]; removedWorktreeTaskIds: string[] }> {
     // Notify per deletion: one failure must not suppress taskDeleted for the
     // already-removed tasks, or the renderer rollback would resurrect them.
     const results = await Promise.allSettled(
@@ -606,9 +606,13 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       (result): result is PromiseRejectedResult => result.status === 'rejected'
     );
     if (failure) throw failure.reason;
+    const outcomes = results.flatMap((result) =>
+      result.status === 'fulfilled' ? [result.value] : []
+    );
     return {
-      worktreeErrors: results.flatMap((result) =>
-        result.status === 'fulfilled' && result.value !== null ? [result.value] : []
+      worktreeErrors: outcomes.flatMap((o) => (o.worktreeError !== null ? [o.worktreeError] : [])),
+      removedWorktreeTaskIds: outcomes.flatMap((o, index) =>
+        o.worktreeRemoved ? [taskIds[index]!] : []
       ),
     };
   }

@@ -12,6 +12,7 @@ import type {
   AcpRuntimeError,
   AcpSendPromptError,
   AcpSetOptionError,
+  AgentState,
   InvalidStateError,
   NormalizedEvent,
   PromptInput,
@@ -40,6 +41,7 @@ import {
   type Command,
   type DomainEvent,
   type Effect,
+  type PermissionOwner,
   SessionMachine,
   type SessionMachineContext,
 } from '#runtimes/acp/node/machine/machine';
@@ -221,9 +223,18 @@ export class SessionCell {
 
   endReplay(at = Date.now()): void {
     const previousRunningAgentCount = this.lastRunningAgentCount;
+    // Ending the replay settles children that never reported how their run ended.
+    const parsers = [
+      this.transcript,
+      ...this.subagents.sessionIds().map((sessionId) => this.subagents.get(sessionId)!),
+    ];
+    const previousAgents = parsers.map((parser) => parser.agents);
     this.transcript.endReplay(at);
     this.subagents.endReplay(at);
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
+    parsers.forEach((parser, i) =>
+      this.endFinishedChildSessions(previousAgents[i]!, parser.agents)
+    );
     this.applyEvent({ type: 'ReplayEnded', status: 'complete' });
     this.emitTranscriptChanged();
     // Subagents were folded while replaying, when nothing was published for them.
@@ -269,6 +280,7 @@ export class SessionCell {
     }
 
     const previousRunningAgentCount = this.lastRunningAgentCount;
+    const previousAgents = this.transcript.agents;
     this.transcript.pushEvent(event);
     if (event.kind === 'subagent_session') {
       this.subagents.settle(event);
@@ -277,6 +289,7 @@ export class SessionCell {
     }
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
+    this.endFinishedChildSessions(previousAgents, this.transcript.agents, event);
     if (idleTranscriptEvent) this.scheduleQuiesce();
     this.emitTranscriptChanged();
   }
@@ -284,9 +297,15 @@ export class SessionCell {
   /** An update a subagent (ACP child session `sessionId`) sent on its own session. */
   pushSubagent(sessionId: string, event: NormalizedEvent): void {
     const previousRunningAgentCount = this.lastRunningAgentCount;
+    const previousAgents = this.subagents.get(sessionId)?.agents ?? [];
     this.subagents.push(sessionId, event);
     // A subagent the child started keeps this conversation working too.
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
+    this.endFinishedChildSessions(
+      previousAgents,
+      this.subagents.get(sessionId)?.agents ?? [],
+      event
+    );
   }
 
   async prompt(
@@ -362,7 +381,9 @@ export class SessionCell {
       // The agent's own turn has no prompt result to close it, and the quiesce timer no longer
       // will once Stop clears the activity: close it here, before the queue continues.
       this.clearQuiesce();
+      const previousRunningAgentCount = this.lastRunningAgentCount;
       this.transcript.settleTurn({ kind: 'cancelled', reason: 'cancelled' });
+      this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
       this.emitTranscriptChanged();
     }
     const dispatchResult = this.dispatchFor<AcpCancelTurnError>({ type: 'Cancel' }, [
@@ -437,8 +458,14 @@ export class SessionCell {
       sessionId: params.sessionId,
       request: params,
     });
-    this.applyEvent({ type: 'PermissionRequested', request });
-    return this.permissions.request(request);
+    // Registered first: the machine may cancel the request at once.
+    const response = this.permissions.request(request);
+    this.applyEvent({
+      type: 'PermissionRequested',
+      request,
+      owner: this.permissionOwner(params.sessionId),
+    });
+    return response;
   }
 
   async setOption(
@@ -556,6 +583,10 @@ export class SessionCell {
         break;
       case 'permissionResolved':
         if (effect.cancelled) this.permissions.cancel(effect.requestId);
+        // Answered or cancelled, it no longer holds the agent's own turn open.
+        if (this.machine.agentTurnActive && this.machine.lifecycle !== 'closed') {
+          this.scheduleQuiesce();
+        }
         break;
       case 'closed':
         this.deps.callbacks?.onClosed?.(effect.exitCode);
@@ -732,6 +763,44 @@ export class SessionCell {
     }
   }
 
+  private permissionOwner(sessionId: string): PermissionOwner {
+    if (sessionId !== this.acpSessionId) return { kind: 'child', sessionId };
+    const sessionlessAgentRuns = this.transcript.agents.some(
+      (agent) =>
+        agent.background === true &&
+        agent.status === 'running' &&
+        !this.subagents.hasSession(agent.agentId)
+    );
+    return { kind: sessionlessAgentRuns ? 'unattributed' : 'turn' };
+  }
+
+  /**
+   * Cancels the requests of the children whose run is over: those `event` reports as ended,
+   * and the agents of one transcript that went from `previous` to `agents` by finishing.
+   */
+  private endFinishedChildSessions(
+    previous: readonly AgentState[],
+    agents: readonly AgentState[],
+    event?: NormalizedEvent
+  ): void {
+    const ended = new Set<string>();
+    if (agents !== previous) {
+      const finishedBefore = new Set(
+        previous.filter((agent) => agent.status !== 'running').map((agent) => agent.agentId)
+      );
+      for (const agent of agents) {
+        if (agent.status !== 'running' && !finishedBefore.has(agent.agentId)) {
+          ended.add(agent.agentId);
+        }
+      }
+    }
+    const reported = event && reportedEndedChild(event, agents);
+    if (reported) ended.add(reported);
+    for (const childSessionId of ended) {
+      this.applyEvent({ type: 'ChildSessionEnded', childSessionId });
+    }
+  }
+
   private dispatchAgentsChangedIfNeeded(previousRunningAgentCount: number): void {
     const nextRunningAgentCount =
       this.transcript.agents.filter(
@@ -813,7 +882,7 @@ export class SessionCell {
     if (this.quiesceTimer) clearTimeout(this.quiesceTimer);
     this.quiesceTimer = setTimeout(() => {
       this.quiesceTimer = null;
-      if (!this.machine.agentTurnActive) return;
+      if (!this.machine.agentTurnActive || this.machine.holdsAgentTurn) return;
       this.transcript.settleTurn({ kind: 'done', reason: 'quiesced' });
       this.emitTranscriptChanged();
       this.applyEvent({ type: 'AgentActivity', active: false });
@@ -911,6 +980,19 @@ function findToolCall(
     }
   }
   return undefined;
+}
+
+/** The child whose run `event` reports as ended, also when it only names the launching call. */
+function reportedEndedChild(
+  event: NormalizedEvent,
+  agents: readonly AgentState[]
+): string | undefined {
+  if (event.kind === 'subagent_session') {
+    return event.state === 'idle' ? event.sessionId : undefined;
+  }
+  if (event.kind !== 'subagent' && event.kind !== 'subagent_update') return undefined;
+  if (event.status !== 'completed' && event.status !== 'failed') return undefined;
+  return event.agentId ?? agents.find((agent) => agent.toolCallId === event.toolCallId)?.agentId;
 }
 
 function machineOutcome(

@@ -8,6 +8,20 @@ describe('quoteArg', () => {
     expect(quoteArg('/home/user/file name', 'posix')).toBe("'/home/user/file name'");
     expect(quoteArg('# comment', 'posix')).toBe("'# comment'");
     expect(quoteArg("a'; rm -rf /; echo '", 'posix')).toBe("'a'\\''; rm -rf /; echo '\\'''");
+    expect(quoteArg('a\\', 'posix')).toBe("'a\\'");
+    expect(quoteArg('=x', 'posix')).toBe('=x');
+  });
+
+  it('writes what fish reads inside single quotes between the quoted parts', () => {
+    expect(quoteArg("it's", 'posix', 'fish')).toBe("'it'\\''s'");
+    expect(quoteArg('a\\b', 'posix', 'fish')).toBe("'a\\b'");
+    expect(quoteArg('a\\', 'posix', 'fish')).toBe("'a'\\\\");
+    expect(quoteArg('a\\\\b', 'posix', 'fish')).toBe("'a'\\\\'\\b'");
+  });
+
+  it('quotes a word zsh would expand as =command', () => {
+    expect(quoteArg('=sh', 'posix', 'zsh')).toBe("'=sh'");
+    expect(quoteArg('a=b', 'posix', 'zsh')).toBe('a=b');
   });
 
   it('uses POSIX quoting for WSL arguments', () => {
@@ -28,6 +42,10 @@ describe('quoteArg', () => {
     expect(quoteArg('', 'powershell')).toBe("''");
     expect(quoteArg('plain', 'powershell')).toBe('plain');
     expect(quoteArg("a b'c", 'powershell')).toBe("'a b''c'");
+    expect(quoteArg('*', 'powershell')).toBe("'*'");
+    expect(quoteArg('a?', 'powershell')).toBe("'a?'");
+    expect(quoteArg('~', 'powershell')).toBe("'~'");
+    expect(quoteArg('it\u2019s', 'powershell')).toBe("'it\u2019\u2019s'");
   });
 });
 
