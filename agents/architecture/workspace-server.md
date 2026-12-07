@@ -76,6 +76,11 @@ explicit Connect or Retry gets an attempt of its own, even if it lands while an 
 SSH, provisioning, the handshake, the SSH probe or its retry delay; that attempt verifies the daemon
 again, its start is not counted, and it resets the bound, as do Install, Start, Restart and Update.
 A successful Stop pauses automatic recovery; explicit actions resume it.
+After a launcher succeeds or reports that its detached child has not answered yet, both paths
+poll for a handshake from the installed version without starting it again. The operation deadline
+or the supervisor's preparation timeout bounds that wait; losing SSH ends it. Probes spend no
+automatic starts. If SSH interrupts the launch itself, reconnect may need one more launch because
+the first command's result is unknown.
 When the daemon must be installed or the user explicitly requests an update, the desktop downloads
 the channel pointer for its protocol major, then downloads and executes that version's immutable
 `apps/workspace-server/install.sh` on the remote with the selected version pinned. Canary desktops

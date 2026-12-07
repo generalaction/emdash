@@ -5,9 +5,11 @@ import { TimeoutError } from '@emdash/shared/scheduling';
 import { createManualClock, deferred, type ManualClock } from '@emdash/shared/testing';
 import { snapshot } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { translateHostPreparationError } from '../../runtime-resolution';
 import { HostStateModel } from '../../state-model';
 import { WorkspaceServerProtocolError } from '../connect/protocol';
+import { WorkspaceServerDaemonError, WorkspaceServerStartPendingError } from './daemon-control';
 import {
   CONTROL_READ_FRAME,
   WorkspaceServerInstallError,
@@ -95,6 +97,34 @@ describe('WorkspaceServerProvisioner', () => {
     expect(fixture.daemon.start).toHaveBeenCalledOnce();
     expect(fixture.daemon.restart).not.toHaveBeenCalled();
     expect(fixture.status('ssh-1')).toMatchObject({ status: 'healthy' });
+    await fixture.dispose();
+  });
+
+  it('immediately propagates SSH loss while waiting for a spawned child', async () => {
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.3' });
+    const lost = new SshConnectionFailure(
+      'transport',
+      'SSH connection closed while opening streamlocal channel'
+    );
+    fixture.daemon.start.mockRejectedValue(new WorkspaceServerStartPendingError('still booting'));
+    fixture.dialOnce.mockRejectedValueOnce(new Error('socket missing')).mockRejectedValueOnce(lost);
+    await expect(fixture.provisioner.ensure()).rejects.toMatchObject({ cause: lost });
+    expect(fixture.dialOnce).toHaveBeenCalledTimes(2);
+    expect(fixture.daemon.start).toHaveBeenCalledOnce();
+    await fixture.dispose();
+  });
+
+  it('does not probe after a definitive automatic launcher failure', async () => {
+    const fixture = createProvisionerFixture({ installedVersion: '1.2.3' });
+    const denied = new WorkspaceServerDaemonError('launcher: Permission denied');
+    fixture.dialOnce.mockRejectedValueOnce(new Error('socket missing'));
+    fixture.daemon.start.mockRejectedValue(denied);
+    await expect(fixture.provisioner.ensure()).rejects.toMatchObject({
+      code: 'daemon-start-failed',
+      manualRecovery: false,
+      cause: denied,
+    });
+    expect(fixture.dialOnce).toHaveBeenCalledOnce();
     await fixture.dispose();
   });
 
@@ -437,7 +467,7 @@ describe('WorkspaceServerProvisioner', () => {
 
   it('does not start a daemon or overwrite replacement state after a cancelled install finishes', async () => {
     const fixture = createProvisionerFixture();
-    const installed = deferred<void>();
+    const installed = deferred<string>();
     const installing = deferred<void>();
     fixture.dialOnce.mockRejectedValueOnce(new Error('socket missing'));
     fixture.installer.install.mockImplementationOnce(() => {
@@ -451,7 +481,7 @@ describe('WorkspaceServerProvisioner', () => {
 
     fixture.dialOnce.mockResolvedValue(handshake('2.0.0'));
     const replacement = await fixture.provisioner.ensure();
-    installed.resolve();
+    installed.resolve('1.2.3');
     await cancelling;
     await rejected;
 
@@ -501,10 +531,11 @@ function createProvisionerFixture(
       );
     });
   });
+  let current = options.installedVersion;
   const installer = {
-    install: vi.fn(async () => {}),
+    install: vi.fn(async () => (current = '1.2.3')),
     availableVersion: vi.fn(async () => '1.2.3'),
-    installedVersion: vi.fn(async (): Promise<string | undefined> => options.installedVersion),
+    installedVersion: vi.fn(async (): Promise<string | undefined> => current),
     installedManifest: vi.fn(async (): Promise<{ protocolMajor: number } | { damaged: string }> => {
       const declared = 'protocolVersion' in options ? options.protocolVersion : PROTOCOL_VERSION;
       return declared === undefined
@@ -517,7 +548,7 @@ function createProvisionerFixture(
     restart: vi.fn(async () => {}),
   };
   const dialOnce = vi.fn((_target, dialOptions: { signal: AbortSignal }) => {
-    if (!options.blockDial) return Promise.resolve(handshake());
+    if (!options.blockDial) return Promise.resolve(handshake(current));
     return new Promise<never>((_resolve, reject) => {
       dialOptions.signal.addEventListener(
         'abort',
@@ -655,7 +686,9 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     const dialOnce = vi
       .fn()
       .mockRejectedValueOnce(new Error('open failed: connect failed'))
-      .mockResolvedValue(handshake());
+      .mockImplementation(async () =>
+        handshake(remote.installs.length ? '1.2.3' : versions[installed])
+      );
     const provisioner = new WorkspaceServerProvisioner({
       connectionId: 'ssh-1',
       scope,

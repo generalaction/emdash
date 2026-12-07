@@ -133,8 +133,11 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
       },
     },
     runtime: {
-      prepare: (signal, { explicit }) => {
+      prepare: (deadline, { explicit }) => {
         scope.signal.throwIfAborted();
+        const link = options.ssh.manager.getProxy(id)?.connectionSignal;
+        const signal = link ? AbortSignal.any([deadline, link]) : deadline;
+        signal.throwIfAborted();
         const abort = () => {
           void provisioner.cancel();
         };

@@ -2,16 +2,8 @@ import { isNewerRelease, type WireInitializeResult } from '@emdash/core/workspac
 import { ok, err, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
-import {
-  retry,
-  retrySchedules,
-  runWithTimeout,
-  systemClock,
-  TimeoutError,
-  type Clock,
-} from '@emdash/shared/scheduling';
+import { runWithTimeout, systemClock, TimeoutError, type Clock } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
-import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
 import type { HostStateModel } from './state-model';
@@ -20,7 +12,7 @@ import type { WorkspaceServerDialer } from './workspace-server/connect/wire-conn
 import { workspaceServerLayout, type WorkspaceServerLayout } from './workspace-server/layout';
 import {
   WorkspaceServerDaemonError,
-  WorkspaceServerStartPendingError,
+  rethrowSshFailure,
   type RemoteWorkspaceServerDaemon,
 } from './workspace-server/provision/daemon-control';
 import {
@@ -31,6 +23,7 @@ import {
   WorkspaceServerInstallError,
   type WorkspaceServerInstaller,
 } from './workspace-server/provision/installer';
+import { launchAndWait } from './workspace-server/provision/launch-and-wait';
 import { sshWorkspaceServerTarget } from './workspace-server/targets';
 
 export type HostServerAction =
@@ -78,9 +71,6 @@ type LatestVersionCacheEntry = {
   checkedAt: number;
 };
 
-const serverReadyRetrySchedule = retrySchedules.sequence([100, 250, 500, 1_000, 2_000], {
-  repeatLast: true,
-});
 const latestVersionCacheTtlMs = 5 * 60_000;
 
 export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
@@ -119,9 +109,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         status: 'booting',
         detail: 'Installing workspace server',
       });
-      await this.deps.installer.install({ connectionId, layout, signal });
-      throwIfAborted(signal);
-      const version = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      const version = await this.deps.installer.install({ connectionId, layout, signal });
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'booting',
@@ -207,9 +195,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         status: 'booting',
         detail: 'Updating workspace server',
       });
-      await this.deps.installer.install({ connectionId, layout, signal });
-      throwIfAborted(signal);
-      const version = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      const version = await this.deps.installer.install({ connectionId, layout, signal });
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'shutting-down',
@@ -304,39 +290,19 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   private async startAndVerify(
     connectionId: string,
     layout: WorkspaceServerLayout,
-    version: string | undefined,
+    version: string,
     signal: AbortSignal,
     noteFailure: (message: string) => void
   ): Promise<void> {
-    // The launcher can fail its five-second health check while its detached child is still booting.
-    const startError = await this.deps.daemon
-      .start(connectionId, layout, signal)
-      .catch((error: unknown) => {
-        throwIfAborted(signal);
-        if (!(error instanceof WorkspaceServerStartPendingError)) throw error;
-        return error.message;
-      });
-    noteFailure(startError ?? 'Waiting for the workspace server to answer');
     const target = sshWorkspaceServerTarget(connectionId, layout);
-    const handshake = await retry(
-      async () => {
-        const result = await this.deps.wire.dialOnce(target, { signal });
-        if (version && result.server.appVersion !== version)
-          throw new Error(`Expected workspace server ${version}, got ${result.server.appVersion}`);
-        return result;
-      },
-      {
-        clock: this.clock,
-        schedule: serverReadyRetrySchedule,
-        signal,
-        shouldRetry: (error) =>
-          !(error instanceof WorkspaceServerProtocolError || error instanceof SshConnectionFailure),
-        onRetry: ({ error }) => {
-          const probe = operationFailure(error).message;
-          noteFailure(startError ? `${startError}; last probe: ${probe}` : probe);
-        },
-      }
-    );
+    const handshake = await launchAndWait({
+      launch: () => this.deps.daemon.start(connectionId, layout, signal),
+      probe: () => this.deps.wire.dialOnce(target, { signal }),
+      version,
+      signal,
+      clock: this.clock,
+      noteFailure,
+    });
     throwIfAborted(signal);
     this.publishHealthy(connectionId, handshake);
   }
@@ -469,10 +435,6 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
 }
 
 type HostServerOperationErrorCode = 'not-installed' | 'unsupported-platform';
-
-function rethrowSshFailure(error: unknown): void {
-  if (error instanceof SshConnectionFailure) throw error;
-}
 
 class HostServerOperationError extends Error {
   readonly name = 'HostServerOperationError';

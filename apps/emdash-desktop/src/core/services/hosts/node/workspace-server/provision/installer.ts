@@ -152,7 +152,7 @@ export class WorkspaceServerInstaller {
     return { damaged: `the manifest.json of version ${version} is not a valid manifest` };
   }
 
-  async install(options: WorkspaceServerInstallOptions): Promise<void> {
+  async install(options: WorkspaceServerInstallOptions): Promise<string> {
     const selectedVersion =
       options.version ?? (await this.availableVersion(options.connectionId, options.signal));
     const command = buildWorkspaceServerInstallCommand(this.baseUrl, selectedVersion);
@@ -189,6 +189,7 @@ export class WorkspaceServerInstaller {
           : `Workspace-server installation installed ${installedVersion} instead of ${selectedVersion}`
       );
     }
+    return installedVersion;
   }
 
   private async installedVersionFromProxy(

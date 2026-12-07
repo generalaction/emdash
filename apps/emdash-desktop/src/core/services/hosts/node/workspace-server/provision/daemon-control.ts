@@ -1,3 +1,4 @@
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { WorkspaceServerLayout } from '../layout';
 import type { WorkspaceServerSshPort } from '../ports';
 
@@ -6,6 +7,11 @@ export class WorkspaceServerDaemonError extends Error {
 }
 
 export class WorkspaceServerStartPendingError extends WorkspaceServerDaemonError {}
+
+/** A best-effort stop can ignore a daemon failure, but must not launch after losing SSH. */
+export function rethrowSshFailure(error: unknown): void {
+  if (error instanceof SshConnectionFailure) throw error;
+}
 
 export class RemoteWorkspaceServerDaemon {
   constructor(private readonly ssh: WorkspaceServerSshPort) {}
@@ -27,7 +33,8 @@ export class RemoteWorkspaceServerDaemon {
     layout: WorkspaceServerLayout,
     signal?: AbortSignal
   ): Promise<void> {
-    await this.stop(connectionId, layout, signal).catch(() => {});
+    await this.stop(connectionId, layout, signal).catch(rethrowSshFailure);
+    signal?.throwIfAborted();
     await this.start(connectionId, layout, signal);
   }
 

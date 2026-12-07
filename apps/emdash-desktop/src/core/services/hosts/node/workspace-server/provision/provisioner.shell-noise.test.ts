@@ -101,7 +101,7 @@ describe.skipIf(process.platform === 'win32')(
             dialOnce: vi
               .fn()
               .mockRejectedValueOnce(new Error('open failed: connect failed'))
-              .mockResolvedValue(handshake()),
+              .mockResolvedValue(handshake(outcome === 'start' ? version : '1.2.3')),
           },
         });
 
@@ -145,11 +145,11 @@ describe.skipIf(process.platform === 'win32')(
   }
 );
 
-function handshake(): WireInitializeResult {
+function handshake(appVersion: string): WireInitializeResult {
   return {
     protocolVersion: PROTOCOL_VERSION,
     agreedVersion: PROTOCOL_VERSION,
     agreedMinor: 0,
-    server: { appVersion: '1.2.3', daemonId: 'daemon', startedAt: 1 },
+    server: { appVersion, daemonId: 'daemon', startedAt: 1 },
   };
 }

@@ -2,6 +2,7 @@ import { hostRef } from '@emdash/core/primitives/host/api';
 import { PROTOCOL_VERSION } from '@emdash/core/workspace-server';
 import { createScope } from '@emdash/shared/concurrency';
 import { redactAll } from '@emdash/shared/logger';
+import { systemClock } from '@emdash/shared/scheduling';
 import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
@@ -38,39 +39,44 @@ const proxy = {
     return link.signal;
   },
   isConnected: true,
-  exec: vi.fn(async (command: { command: string; args: string[] }) => {
-    if (command.args[1]?.includes('uname -s')) return framed('Linux\n');
-    if (command.args[1]?.includes('"$HOME"')) return framed('/home/dev');
-    if (command.args[1]?.includes('command -v curl'))
-      return framed(
-        JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
-      );
-    if (command.args[1]?.includes('trap cleanup')) {
-      remote.installs += 1;
-      return ok('');
-    }
-    if (command.args[1]?.includes('readlink'))
-      return framed(`versions/${remote.installs ? '1.2.3' : '1.0.0'}\n`);
-    if (command.command.endsWith('bin/emdash-workspace-server')) {
-      if (command.args[0] === 'start') {
-        sshCall('start');
-        remote.starts += 1;
-        if (remote.exit) return failed(remote.exit, 'Permission denied');
-        if (remote.slowStart) {
-          // 0.1.20 start exits nonzero after its five-second health check; serve is detached.
-          await new Promise((resolve) => setTimeout(resolve, 5_000));
-          return failed(1, redactAll(`workspace-server failed: connect ENOENT ${command.args[2]}`));
-        }
-        remote.running = true;
-      } else if (command.args[0] === 'stop') {
-        sshCall('stop');
-        remote.running = false;
+  exec: vi.fn(
+    async (command: { command: string; args: string[] }, options?: { signal?: AbortSignal }) => {
+      if (command.args[1]?.includes('uname -s')) return framed('Linux\n');
+      if (command.args[1]?.includes('"$HOME"')) return framed('/home/dev');
+      if (command.args[1]?.includes('command -v curl'))
+        return framed(
+          JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
+        );
+      if (command.args[1]?.includes('trap cleanup')) {
+        remote.installs += 1;
+        return ok('');
       }
-      return ok('');
+      if (command.args[1]?.includes('readlink'))
+        return framed(`versions/${remote.installs ? '1.2.3' : '1.0.0'}\n`);
+      if (command.command.endsWith('bin/emdash-workspace-server')) {
+        if (command.args[0] === 'start') {
+          sshCall('start');
+          remote.starts += 1;
+          if (remote.exit) return failed(remote.exit, 'Permission denied');
+          if (remote.slowStart) {
+            // 0.1.20 start exits nonzero after its five-second health check; serve is detached.
+            await systemClock.sleep(5_000, { signal: options?.signal });
+            return failed(
+              1,
+              redactAll(`workspace-server failed: connect ENOENT ${command.args[2]}`)
+            );
+          }
+          remote.running = true;
+        } else if (command.args[0] === 'stop') {
+          sshCall('stop');
+          remote.running = false;
+        }
+        return ok('');
+      }
+      // The manifest read.
+      return framed(JSON.stringify({ version: '1.2.3', protocolVersion: PROTOCOL_VERSION }));
     }
-    // The manifest read.
-    return framed(JSON.stringify({ version: '1.2.3', protocolVersion: PROTOCOL_VERSION }));
-  }),
+  ),
 };
 
 /**
@@ -332,6 +338,83 @@ describe('Host service when the workspace server stops', () => {
     expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
 
     // An explicit Retry starts it and is not refused by the exhausted bound.
+    await connect();
+    expect(remote.starts).toBe(4);
+    expect(availability().kind).toBe('ready');
+  });
+
+  it('charges only one automatic start for a daemon that takes 30 seconds to listen', async () => {
+    await connect();
+    remote.slowStart = true;
+    await serverStops();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(remote.starts).toBe(1);
+    remote.running = true;
+    await settle();
+    expect(availability().kind).toBe('ready');
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'healthy', version: '1.0.0' });
+
+    // The slow start spent one of the three credits, leaving two for subsequent outages.
+    remote.slowStart = false;
+    for (let i = 0; i < 2; i++) {
+      await serverStops();
+      expect(availability().kind).toBe('ready');
+    }
+    await serverStops();
+    expect(remote.starts).toBe(3);
+    expect(availability()).toMatchObject({ recovery: 'manual' });
+  });
+
+  it('waits for the updated version after losing SSH during launch and reconnecting mid-boot', async () => {
+    await connect();
+    remote.slowStart = true;
+    const update = observePromise(entry.service.server.update());
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(remote.starts).toBe(1);
+    const lost = new SshConnectionFailure(
+      'transport',
+      'SSH connection closed while running command'
+    );
+    establish.mockRejectedValue(lost);
+    proxy.isConnected = false;
+    link.abort(lost);
+    entry.sshDisconnected();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(update.outcome).toBe('rejected');
+
+    establish.mockReset();
+    proxy.isConnected = true;
+    link = new AbortController();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(remote.starts).toBe(2); // SSH lost the first start's result; recovery launched once.
+    // A stray handshake from the old version must not finish the automatic wait.
+    remote.running = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(availability().kind).not.toBe('ready');
+    await updatedDaemonListens();
+    await settle();
+    expect(availability()).toMatchObject({ kind: 'ready', generation: 2 });
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'healthy', version: '1.2.3' });
+    expect(remote.starts).toBe(2);
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('not starting it automatically'),
+      expect.anything()
+    );
+  });
+
+  it('allows three full preparation deadlines for spawned children that exit before listening, then Retry', async () => {
+    await connect();
+    remote.slowStart = true; // A crashed child yields the same launcher exit as a slow boot.
+    await serverStops();
+    await vi.advanceTimersByTimeAsync(100_000);
+    for (const starts of [1, 2, 3]) {
+      expect(remote.starts).toBe(starts);
+      expect(availability()).not.toMatchObject({ recovery: 'manual' });
+      await vi.advanceTimersByTimeAsync(starts === 3 ? 20_000 : 120_000);
+    }
+    expect(remote.starts).toBe(3);
+    expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
+    remote.slowStart = false;
     await connect();
     expect(remote.starts).toBe(4);
     expect(availability().kind).toBe('ready');
