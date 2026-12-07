@@ -9,7 +9,8 @@ import { log } from '@main/lib/logger';
 import { UpdateService } from './update-service';
 import { formatUpdaterError } from './utils';
 
-const mocks = vi.hoisted(() => ({ getUpdater: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getUpdater: vi.fn(), canInstallSilently: vi.fn() }));
+vi.mock('./silent-install', () => ({ canInstallSilently: mocks.canInstallSilently }));
 vi.mock('electron-updater', () => ({
   default: {
     get autoUpdater() {
@@ -41,6 +42,7 @@ beforeEach(async () => {
   updater.removeAllListeners();
   vi.clearAllMocks();
   mocks.getUpdater.mockReturnValue(updater);
+  mocks.canInstallSilently.mockResolvedValue(true);
   transfer = deferred<string[]>();
   updater.downloadUpdate.mockImplementation(() => transfer.promise);
   service = new UpdateService();
@@ -145,6 +147,17 @@ describe('desktop update lifecycle', () => {
     service.quitAndInstall();
     await vi.advanceTimersByTimeAsync(250);
     expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it('keeps the wizard when a silent install would not update the running copy', async () => {
+    mocks.canInstallSilently.mockResolvedValue(false);
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
   });
 
   it('preserves active and ready updates when checks or late check events arrive', async () => {

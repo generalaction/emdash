@@ -8,6 +8,7 @@ import { updateEvents } from '@core/features/updates/node';
 import { IS_CANARY, UPDATE_CHANNEL } from '@core/primitives/app-identity/api/app-identity';
 import { resolveAppVersion } from '@main/core/app/utils';
 import { log } from '@main/lib/logger';
+import { canInstallSilently } from './silent-install';
 import { formatUpdaterError, getUpdaterErrorDetails, sanitizeUpdaterLogArgs } from './utils';
 
 let autoUpdater: typeof _electronUpdater.autoUpdater | undefined;
@@ -319,13 +320,14 @@ export class UpdateService implements Disposable {
       rollback('quitAndInstall timed out before app quit; allowing retry');
     }, INSTALL_RESTART_GUARD_TIMEOUT_MS);
 
-    setTimeout(() => {
+    const install = async () => {
       try {
-        getAutoUpdater().quitAndInstall(true, true);
+        getAutoUpdater().quitAndInstall(await canInstallSilently(), true);
       } catch (error) {
         rollback(`quitAndInstall threw: ${formatUpdaterError(error)}`);
       }
-    }, 250);
+    };
+    setTimeout(() => void install(), 250);
   }
 
   async fetchReleaseNotes(): Promise<string | null> {

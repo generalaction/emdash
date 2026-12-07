@@ -3,6 +3,7 @@
 ## Main Files
 
 - `src/main/host/updates/update-service.ts`
+- `src/main/host/updates/silent-install.ts`
 - `src/core/features/updates/node/wire-controller.ts`
 - `src/core/features/updates/browser/update-store.tsx`
 - `src/core/features/settings/browser/components/UpdateCard.tsx`
@@ -45,6 +46,13 @@ for the Details disclosure and Copy details action; summaries and updater log me
 Regression coverage lives in `src/main/host/updates/update-service.test.ts`,
 `src/main/host/updates/utils.test.ts`, `src/renderer/tests/update-flow.test.ts`, and the shared card's
 tests and Storybook states.
+
+## Windows Install On Restart
+
+Restart installs silently only when the running copy came from the NSIS installer and is the only
+registered copy (`src/main/host/updates/silent-install.ts`). With a per-user and an all-users copy, a
+silent NSIS run updates the all-users one and removes the per-user one. Over an MSI install it would
+add a second copy. Those cases, and a failed registry lookup, keep the setup wizard.
 
 ## Update Feed / Publishing Strategy
 
