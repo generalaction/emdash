@@ -22,6 +22,8 @@
  *        refusal warnings and never arm a burst guard.
  *   I-6  Monotonic clock immunity: backward Date.now() jumps never break I-3 after >= 1000 ms
  *        of monotonic time.
+ *   I-7  Per-episode warning discipline: at most one refusal warning per burst, and a fresh
+ *        outage episode after >= 1000 ms quiet pause while ready warns again.
  */
 import { deferred } from '@emdash/shared/testing';
 import fc from 'fast-check';
@@ -63,13 +65,15 @@ type TypedToken = {
   readonly token: string;
   readonly burstId: number;
   readonly at: number;
-  /** True when the token was typed during initial startup before ever becoming ready while host was up. */
-  readonly initialStartup: boolean;
+  /** True when the token was typed during initial startup before ever becoming ready while host stayed up. */
+  initialStartup: boolean;
 };
 
 type SpecModel = {
   readonly holdInputWhileConnecting: boolean;
   hostUp: boolean;
+  ptyMounted: boolean;
+  attached: boolean;
   hasEverBeenReady: boolean;
   monoClock: number;
   nextTokenId: number;
@@ -81,8 +85,8 @@ type SpecModel = {
   lastDeliveredIndex: number;
   /** Token IDs observed in `sent` so far. */
   deliveredIds: Set<number>;
-  /** True if the current burst had a refusal while ready or post-ready (excluding silent initial startup). */
-  burstsWithRefusal: Set<number>;
+  /** Burst IDs that have already emitted a refusal warning. */
+  warnedBursts: Set<number>;
   /** Number of connect promises currently in flight. */
   pendingAttaches: number;
 };
@@ -152,10 +156,14 @@ function assertHistoryInvariants(m: SpecModel, r: Real): void {
 
 class ConnectCmd implements fc.AsyncCommand<SpecModel, Real> {
   check(m: SpecModel): boolean {
-    return m.hostUp && m.pendingAttaches === 0;
+    return m.hostUp && !m.attached && m.pendingAttaches === 0;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    if (r.session.status === 'ready') return;
+    if (r.session.status === 'ready') {
+      m.attached = true;
+      return;
+    }
+    m.ptyMounted = true;
     m.pendingAttaches += 1;
     void r.session.connect().catch(() => {});
     await flushMicrotasks();
@@ -176,7 +184,12 @@ class ResolveAttachCmd implements fc.AsyncCommand<SpecModel, Real> {
     m.pendingAttaches = Math.max(0, m.pendingAttaches - 1);
     gate.resolve();
     await flushMicrotasks();
-    if (r.session.status === 'ready') m.hasEverBeenReady = true;
+    if (r.session.status === 'ready') {
+      m.hasEverBeenReady = true;
+      m.attached = true;
+    } else {
+      m.attached = false;
+    }
     assertHistoryInvariants(m, r);
   }
   toString() {
@@ -192,6 +205,7 @@ class FailAttachCmd implements fc.AsyncCommand<SpecModel, Real> {
     const gate = r.gates.shift();
     if (!gate) return;
     m.pendingAttaches = Math.max(0, m.pendingAttaches - 1);
+    m.attached = false;
     const warningsBefore = r.warnings.length;
     gate.reject(new Error('attach failed'));
     await flushMicrotasks();
@@ -215,6 +229,14 @@ class HostToggleCmd implements fc.AsyncCommand<SpecModel, Real> {
     m.hostUp = this.up;
     r.hostUp = this.up;
     if (!this.up) {
+      // An outage interrupts any initial-startup type-ahead still held while connecting.
+      if (m.holdInputWhileConnecting && r.session.status === 'connecting') {
+        for (const entry of m.typed) {
+          if (entry.burstId === m.currentBurstId && !m.deliveredIds.has(entry.id)) {
+            entry.initialStartup = false;
+          }
+        }
+      }
       r.session.interruptHeldInput();
     } else {
       r.session.resumeIfRequested();
@@ -232,6 +254,7 @@ class ReattachCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.hostUp && m.hasEverBeenReady && m.pendingAttaches === 0;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
+    m.attached = false;
     m.pendingAttaches += 1;
     void r.session.refreshAttachment().catch(() => {});
     await flushMicrotasks();
@@ -273,6 +296,7 @@ class WallClockBackwardCmd implements fc.AsyncCommand<SpecModel, Real> {
 class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
   constructor(private readonly viaReadOnlyDrop: boolean) {}
   check(m: SpecModel): boolean {
+    if (!m.ptyMounted) return false;
     if (this.viaReadOnlyDrop) return !m.hostUp;
     return true;
   }
@@ -289,7 +313,11 @@ class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
 
     const id = m.nextTokenId++;
     const token = `[u${id}]`;
-    const initialStartup = !m.hasEverBeenReady && m.hostUp && !m.holdInputWhileConnecting;
+    const initialStartup = !m.hasEverBeenReady && m.hostUp;
+    const silentInitialDrop =
+      initialStartup &&
+      !this.viaReadOnlyDrop &&
+      (!m.holdInputWhileConnecting || r.session.status === 'disconnected');
     m.typed.push({
       id,
       token,
@@ -297,25 +325,37 @@ class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
       at: m.monoClock,
       initialStartup,
     });
-    m.lastUserAt = m.monoClock;
+    if (!silentInitialDrop) m.lastUserAt = m.monoClock;
 
     const sentBefore = r.sent.length;
     const warningsBefore = r.warnings.length;
+    const wasReady = r.session.status === 'ready';
+    const alreadyWarnedThisBurst = m.warnedBursts.has(m.currentBurstId);
     if (this.viaReadOnlyDrop) {
       pty.reportDroppedInput(token);
     } else {
       pty.sendInput(token);
     }
+    const warningDelta = r.warnings.length - warningsBefore;
+    if (warningDelta > 0) m.warnedBursts.add(m.currentBurstId);
 
     // I-3 & I-6: when ready + host up and paused >= 1 s since last user input, token MUST land now.
-    if (!this.viaReadOnlyDrop && r.session.status === 'ready' && m.hostUp && wasPaused) {
+    if (!this.viaReadOnlyDrop && wasReady && m.hostUp && wasPaused) {
       expect(r.sent.length).toBe(sentBefore + 1);
       expect(r.sent[sentBefore]).toBe(token);
     }
 
-    // I-5: initial local startup on a non-holding pane emits no warning.
-    if (initialStartup && !this.viaReadOnlyDrop) {
-      expect(r.warnings.length).toBe(warningsBefore);
+    // I-5: initial local startup drop emits no warning.
+    if (silentInitialDrop) {
+      expect(warningDelta).toBe(0);
+    }
+
+    // I-7: at most one refusal warning per burst; a fresh outage episode after a quiet pause warns again.
+    expect(warningDelta).toBeLessThanOrEqual(1);
+    if (alreadyWarnedThisBurst) {
+      expect(warningDelta).toBe(0);
+    } else if (wasReady && !m.hostUp && wasPaused) {
+      expect(warningDelta).toBe(1);
     }
 
     assertHistoryInvariants(m, r);
@@ -326,13 +366,14 @@ class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
 }
 
 class SendCtrlCCmd implements fc.AsyncCommand<SpecModel, Real> {
-  check(): boolean {
-    return true;
+  check(m: SpecModel): boolean {
+    return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
     const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
     if (!pty) return;
     const sentBefore = r.sent.length;
+    const warningsBefore = r.warnings.length;
     pty.sendInput('\x03');
     if (r.session.status === 'ready' && m.hostUp) {
       // Ctrl+C on a ready writable PTY always goes through and starts a fresh burst.
@@ -341,8 +382,13 @@ class SendCtrlCCmd implements fc.AsyncCommand<SpecModel, Real> {
       m.currentBurstId += 1;
       m.lastUserAt = undefined;
     } else {
+      const silentInitialDrop =
+        !m.hasEverBeenReady &&
+        m.hostUp &&
+        (!m.holdInputWhileConnecting || r.session.status === 'disconnected');
       advanceBurstIfPaused(m);
-      m.lastUserAt = m.monoClock;
+      if (r.warnings.length > warningsBefore) m.warnedBursts.add(m.currentBurstId);
+      if (!silentInitialDrop) m.lastUserAt = m.monoClock;
     }
     assertHistoryInvariants(m, r);
   }
@@ -352,8 +398,8 @@ class SendCtrlCCmd implements fc.AsyncCommand<SpecModel, Real> {
 }
 
 class SendEscapeCmd implements fc.AsyncCommand<SpecModel, Real> {
-  check(): boolean {
-    return true;
+  check(m: SpecModel): boolean {
+    return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
     const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
@@ -361,6 +407,7 @@ class SendEscapeCmd implements fc.AsyncCommand<SpecModel, Real> {
     // I-4: Escape reaches the PTY iff canAcceptUserInput() is true right beforehand.
     const expectedAccepted = r.session.canAcceptUserInput();
     const sentBefore = r.sent.length;
+    const warningsBefore = r.warnings.length;
     pty.sendInput('\x1b');
     if (expectedAccepted) {
       expect(r.sent.length).toBe(sentBefore + 1);
@@ -368,8 +415,14 @@ class SendEscapeCmd implements fc.AsyncCommand<SpecModel, Real> {
     } else {
       expect(r.sent.length).toBe(sentBefore);
     }
+    const silentInitialDrop =
+      r.session.status !== 'ready' &&
+      !m.hasEverBeenReady &&
+      m.hostUp &&
+      (!m.holdInputWhileConnecting || r.session.status === 'disconnected');
     advanceBurstIfPaused(m);
-    m.lastUserAt = m.monoClock;
+    if (r.warnings.length > warningsBefore) m.warnedBursts.add(m.currentBurstId);
+    if (!silentInitialDrop) m.lastUserAt = m.monoClock;
     assertHistoryInvariants(m, r);
   }
   toString() {
@@ -378,8 +431,8 @@ class SendEscapeCmd implements fc.AsyncCommand<SpecModel, Real> {
 }
 
 class TerminalReplyCmd implements fc.AsyncCommand<SpecModel, Real> {
-  check(): boolean {
-    return true;
+  check(m: SpecModel): boolean {
+    return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
     const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
@@ -402,97 +455,125 @@ class TerminalReplyCmd implements fc.AsyncCommand<SpecModel, Real> {
   }
 }
 
+const tickArb = fc
+  .oneof(
+    { weight: 3, arbitrary: fc.integer({ min: 1, max: 350 }) },
+    { weight: 3, arbitrary: fc.integer({ min: 500, max: REFUSED_BURST_PAUSE_MS - 1 }) },
+    { weight: 1, arbitrary: fc.constant(REFUSED_BURST_PAUSE_MS - 1) },
+    { weight: 2, arbitrary: fc.constant(REFUSED_BURST_PAUSE_MS) },
+    { weight: 1, arbitrary: fc.integer({ min: REFUSED_BURST_PAUSE_MS + 1, max: 5_000 }) }
+  )
+  .map((delta) => new TickCmd(delta));
+
 const commandArb = fc.commands(
   [
     fc.constant(new ConnectCmd()),
+    fc.constant(new ConnectCmd()),
+    fc.constant(new ResolveAttachCmd()),
     fc.constant(new ResolveAttachCmd()),
     fc.constant(new FailAttachCmd()),
+    fc.constant(new FailAttachCmd()),
+    fc.constant(new HostToggleCmd(false)),
     fc.constant(new HostToggleCmd(false)),
     fc.constant(new HostToggleCmd(true)),
+    fc.constant(new HostToggleCmd(true)),
     fc.constant(new ReattachCmd()),
-    fc
-      .oneof(
-        fc.integer({ min: 1, max: 300 }),
-        fc.constant(REFUSED_BURST_PAUSE_MS - 1),
-        fc.constant(REFUSED_BURST_PAUSE_MS),
-        fc.integer({ min: REFUSED_BURST_PAUSE_MS + 1, max: 5_000 })
-      )
-      .map((delta) => new TickCmd(delta)),
+    fc.constant(new ReattachCmd()),
+    tickArb,
+    tickArb,
+    tickArb,
     fc.integer({ min: 1_000, max: 120_000 }).map((jump) => new WallClockBackwardCmd(jump)),
     fc.constant(new TypeUserCmd(false)),
+    fc.constant(new TypeUserCmd(false)),
+    fc.constant(new TypeUserCmd(false)),
+    fc.constant(new TypeUserCmd(true)),
     fc.constant(new TypeUserCmd(true)),
     fc.constant(new SendCtrlCCmd()),
     fc.constant(new SendEscapeCmd()),
+    fc.constant(new SendEscapeCmd()),
     fc.constant(new TerminalReplyCmd()),
   ],
-  { maxCommands: 45 }
+  { maxCommands: 55, size: '+1' }
 );
 
 describe('PtySession refused-burst guard property', () => {
   it('preserves burst isolation, liveness, Escape consistency, and monotonic timing under arbitrary schedules', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), commandArb, async (holdInputWhileConnecting, cmds) => {
-        const sent: string[] = [];
-        const warnings: HeldInputRefusal[] = [];
-        const gates: Array<ReturnType<typeof deferred<void>>> = [];
+      fc.asyncProperty(
+        fc.boolean(),
+        fc.constantFrom(true, true, false),
+        commandArb,
+        async (holdInputWhileConnecting, startReady, cmds) => {
+          const sent: string[] = [];
+          const warnings: HeldInputRefusal[] = [];
+          const gates: Array<ReturnType<typeof deferred<void>>> = [];
 
-        const real: Real = {
-          session: null as unknown as PtySession,
-          hostUp: true,
-          monoClock: 10_000,
-          wallClock: 1_700_000_000_000,
-          gates,
-          sent,
-          warnings,
-          dateSpy: vi.spyOn(Date, 'now').mockImplementation(() => real.wallClock),
-          perfSpy: vi.spyOn(performance, 'now').mockImplementation(() => real.monoClock),
-        };
+          const real: Real = {
+            session: null as unknown as PtySession,
+            hostUp: true,
+            monoClock: 10_000,
+            wallClock: 1_700_000_000_000,
+            gates,
+            sent,
+            warnings,
+            dateSpy: vi.spyOn(Date, 'now').mockImplementation(() => real.wallClock),
+            perfSpy: vi.spyOn(performance, 'now').mockImplementation(() => real.monoClock),
+          };
 
-        real.session = new PtySession(
-          'prop-session',
-          async () => {
-            const gate = deferred<void>();
-            gates.push(gate);
-            await gate.promise;
-          },
-          undefined,
-          undefined,
-          {
-            connect: () => () => {},
-            sendInput: (data) => sent.push(data),
-          },
-          () => real.hostUp,
-          {
-            holdInputWhileConnecting,
-            onInputRefused: (reason) => warnings.push(reason),
+          real.session = new PtySession(
+            'prop-session',
+            async () => {
+              const gate = deferred<void>();
+              gates.push(gate);
+              await gate.promise;
+            },
+            undefined,
+            undefined,
+            {
+              connect: () => () => {},
+              sendInput: (data) => sent.push(data),
+            },
+            () => real.hostUp,
+            {
+              holdInputWhileConnecting,
+              onInputRefused: (reason) => warnings.push(reason),
+            }
+          );
+
+          if (startReady) {
+            const connectPromise = real.session.connect();
+            await flushMicrotasks();
+            gates.shift()?.resolve();
+            await connectPromise;
           }
-        );
 
-        const model: SpecModel = {
-          holdInputWhileConnecting,
-          hostUp: true,
-          hasEverBeenReady: false,
-          monoClock: 10_000,
-          nextTokenId: 1,
-          currentBurstId: 1,
-          lastUserAt: undefined,
-          typed: [],
-          lastDeliveredIndex: -1,
-          deliveredIds: new Set(),
-          burstsWithRefusal: new Set(),
-          pendingAttaches: 0,
-        };
+          const model: SpecModel = {
+            holdInputWhileConnecting,
+            hostUp: true,
+            ptyMounted: startReady,
+            attached: startReady,
+            hasEverBeenReady: startReady,
+            monoClock: 10_000,
+            nextTokenId: 1,
+            currentBurstId: 1,
+            lastUserAt: undefined,
+            typed: [],
+            lastDeliveredIndex: -1,
+            deliveredIds: new Set(),
+            warnedBursts: new Set(),
+            pendingAttaches: 0,
+          };
 
-        try {
-          await fc.asyncModelRun(() => ({ model, real }), cmds);
-        } finally {
-          for (const gate of gates.splice(0)) gate.resolve();
-          real.session.dispose();
-          real.dateSpy.mockRestore();
-          real.perfSpy.mockRestore();
+          try {
+            await fc.asyncModelRun(() => ({ model, real }), cmds);
+          } finally {
+            for (const gate of gates.splice(0)) gate.resolve();
+            real.session.dispose();
+            real.dateSpy.mockRestore();
+            real.perfSpy.mockRestore();
+          }
         }
-      }),
-      { numRuns: 200 }
+      )
     );
   });
 });
