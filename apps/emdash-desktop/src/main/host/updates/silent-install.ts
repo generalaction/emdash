@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { APP_ID, PRODUCT_NAME } from '@core/primitives/app-identity/api/app-identity';
@@ -44,13 +43,18 @@ async function readInstallLocation(root: 'HKCU' | 'HKLM'): Promise<string | null
     const file = join(dir, 'key.reg');
     const exported = await runReg(['export', `${root}\\${key}`, file, '/y', '/reg:64']);
     if (exported === undefined) return undefined;
-    const text = await readFile(file, 'utf16le');
+    // Only the key's own section: subkeys follow under their own `[...]` headers.
+    const text = (await readFile(file, 'utf16le')).split(/\r?\n\[/)[1] ?? '';
     const value = /^"InstallLocation"="((?:[^"\\]|\\.)+)"/im.exec(text)?.[1];
-    return value?.replace(/\\(.)/g, '$1');
+    const location = value?.replace(/\\(.)/g, '$1');
+    return location && isFullPath(location) ? location : undefined;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/** Absolute and with a drive or share, so `win32.resolve` adds nothing from the working directory. */
+const isFullPath = (path: string) => win32.isAbsolute(path) && win32.parse(path).root.length > 1;
 
 const folderKey = (folder: string) => win32.resolve(folder).replace(/\\+$/, '').toLowerCase();
 
@@ -63,7 +67,12 @@ const folderKey = (folder: string) => win32.resolve(folder).replace(/\\+$/, '').
 export async function canInstallSilently(): Promise<boolean> {
   if (process.platform !== 'win32') return true;
   const running = win32.dirname(process.execPath);
-  if (!existsSync(win32.join(running, `Uninstall ${PRODUCT_NAME}.exe`))) return false;
+  const uninstaller = win32.join(running, `Uninstall ${PRODUCT_NAME}.exe`);
+  const isNsisCopy = await access(uninstaller).then(
+    () => true,
+    () => false
+  );
+  if (!isNsisCopy) return false;
   const locations = await Promise.all([readInstallLocation('HKCU'), readInstallLocation('HKLM')]);
   const [registered, ...others] = locations.filter((location) => location !== null);
   return !!registered && others.length === 0 && folderKey(registered) === folderKey(running);
