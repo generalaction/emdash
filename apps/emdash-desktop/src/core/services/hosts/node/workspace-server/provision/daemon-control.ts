@@ -1,8 +1,16 @@
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { WorkspaceServerLayout } from '../layout';
 import type { WorkspaceServerSshPort } from '../ports';
 
 export class WorkspaceServerDaemonError extends Error {
   readonly name = 'WorkspaceServerDaemonError';
+}
+
+export class WorkspaceServerStartPendingError extends WorkspaceServerDaemonError {}
+
+/** A best-effort stop can ignore a daemon failure, but must not launch after losing SSH. */
+export function rethrowSshFailure(error: unknown): void {
+  if (error instanceof SshConnectionFailure) throw error;
 }
 
 export class RemoteWorkspaceServerDaemon {
@@ -25,7 +33,8 @@ export class RemoteWorkspaceServerDaemon {
     layout: WorkspaceServerLayout,
     signal?: AbortSignal
   ): Promise<void> {
-    await this.stop(connectionId, layout, signal).catch(() => {});
+    await this.stop(connectionId, layout, signal).catch(rethrowSshFailure);
+    signal?.throwIfAborted();
     await this.start(connectionId, layout, signal);
   }
 
@@ -49,9 +58,16 @@ export class RemoteWorkspaceServerDaemon {
       }
     );
     if (result.exitCode !== 0) {
-      throw new WorkspaceServerDaemonError(
-        `Workspace-server ${action} failed: ${result.stderr.trim() || `exit ${result.exitCode}`}`
-      );
+      const stderr = result.stderr.trim();
+      const message = `Workspace-server ${action} failed: ${stderr || `exit ${result.exitCode}`}`;
+      // Mirrors apps/workspace-server/src/index.ts, src/stderr.ts, src/daemon/start.ts and
+      // src/daemon/probe.ts: only the post-spawn wait returns these redacted connect errors.
+      // Exclude health-RPC timeouts: a wedged old socket can produce one before spawn.
+      const postSpawnError =
+        /^workspace-server failed: connect (?:ENOENT|ECONNREFUSED|ECONNRESET|ETIMEDOUT)(?:\s|$)/m;
+      if (action === 'start' && result.exitCode === 1 && postSpawnError.test(result.stderr))
+        throw new WorkspaceServerStartPendingError(message);
+      throw new WorkspaceServerDaemonError(message);
     }
   }
 }

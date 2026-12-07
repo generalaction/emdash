@@ -23,6 +23,7 @@ describe('RemoteHostWorkspaceServer', () => {
     fixture.installer.install.mockImplementationOnce(async () => {
       entered.resolve();
       await release.promise;
+      return '1.2.3';
     });
     const install = fixture.operations.install();
     expect(fixture.operations.install()).toBe(install);
@@ -225,7 +226,7 @@ function createFixture(options: { platform?: 'posix' | 'win32' } = {}) {
   const installer = {
     installedVersion: vi.fn(async () => '1.2.3' as string | undefined),
     availableVersion: vi.fn(async () => '1.2.4'),
-    install: vi.fn(async () => {}),
+    install: vi.fn(async () => '1.2.3'),
   };
   const daemon = {
     start: vi.fn(async () => {}),
