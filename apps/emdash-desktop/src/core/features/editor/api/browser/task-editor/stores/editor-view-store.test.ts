@@ -296,6 +296,12 @@ describe('save-conflict prompts', () => {
     expect(dismiss).toHaveBeenCalledOnce();
   });
 
+  it('dismisses a conflict dialog whose file closed before it mounted', () => {
+    const dismiss = vi.fn();
+    dismissWhenFileCloses(() => false, dismiss)();
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
   it('opens one dialog per conflict however many panes attach', async () => {
     const { store, prompt } = setup();
     const detachA = store.attachConflictPrompt(prompt);

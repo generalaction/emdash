@@ -457,7 +457,11 @@ export function promptForPendingConflicts(
 
 /** Dismisses a conflict dialog once its file is no longer open; returns a disposer. */
 export function dismissWhenFileCloses(isFileOpen: () => boolean, dismiss: () => void): () => void {
-  return reaction(isFileOpen, (open) => {
-    if (!open) dismiss();
-  });
+  return reaction(
+    isFileOpen,
+    (open) => {
+      if (!open) dismiss();
+    },
+    { fireImmediately: true }
+  );
 }
