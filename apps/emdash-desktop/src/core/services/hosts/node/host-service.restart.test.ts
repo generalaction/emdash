@@ -13,6 +13,7 @@ import { CONTROL_READ_FRAME } from './workspace-server/provision/installer';
 
 const initial = { running: true, starts: 0, installs: 0, slowStart: false, exit: 0, dials: 0 };
 const remote = { ...initial };
+const sshCall = vi.fn<(_: 'start' | 'stop' | 'probe') => void>();
 let link: AbortController;
 let peer: ReturnType<typeof createFaultPeer>;
 
@@ -20,6 +21,7 @@ let peer: ReturnType<typeof createFaultPeer>;
 vi.mock('./workspace-server/connect/ssh-streamlocal-transport', () => ({
   openSshWorkspaceServerTransport: async () => {
     remote.dials++;
+    sshCall('probe');
     if (!remote.running) throw new Error('open failed: connect failed');
     return await peer.openTransport();
   },
@@ -51,6 +53,7 @@ const proxy = {
       return framed(`versions/${remote.installs ? '1.2.3' : '1.0.0'}\n`);
     if (command.command.endsWith('bin/emdash-workspace-server')) {
       if (command.args[0] === 'start') {
+        sshCall('start');
         remote.starts += 1;
         if (remote.exit) return failed(remote.exit, 'Permission denied');
         if (remote.slowStart) {
@@ -59,7 +62,10 @@ const proxy = {
           return failed(1, redactAll(`workspace-server failed: connect ENOENT ${command.args[2]}`));
         }
         remote.running = true;
-      } else if (command.args[0] === 'stop') remote.running = false;
+      } else if (command.args[0] === 'stop') {
+        sshCall('stop');
+        remote.running = false;
+      }
       return ok('');
     }
     // The manifest read.
@@ -83,6 +89,7 @@ describe('Host service when the workspace server stops', () => {
     vi.useFakeTimers();
     Object.assign(remote, initial);
     establish.mockReset();
+    sshCall.mockReset();
     link = new AbortController();
     proxy.isConnected = true;
     warn.mockClear();
@@ -246,6 +253,47 @@ describe('Host service when the workspace server stops', () => {
     expect(availability().kind).toBe('suspended');
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it.each(['start', 'probe', 'stop'] as const)(
+    'hands back Update if %s reports SSH loss before the physical close notification',
+    async (phase) => {
+      await connect();
+      const error = new SshConnectionFailure(
+        'transport',
+        phase === 'probe'
+          ? 'SSH connection closed while opening streamlocal channel'
+          : 'SSH connection closed while running command'
+      );
+      sshCall.mockImplementation((call) => {
+        if (call !== phase) return;
+        establish.mockRejectedValue(error);
+        throw error;
+      });
+      const update = observePromise(entry.service.server.update());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(proxy.isConnected).toBe(true);
+      expect(link.signal.aborted).toBe(false);
+      expect(update.outcome).toBe('rejected');
+      expect(warn).not.toHaveBeenCalledWith('Workspace server recovery stopped', expect.anything());
+      expect(availability()).toMatchObject({ recovery: 'waiting' });
+
+      await vi.advanceTimersByTimeAsync(15);
+      proxy.isConnected = false;
+      link.abort(error);
+      entry.sshDisconnected();
+      await updatedDaemonListens();
+      sshCall.mockReset();
+      establish.mockReset();
+      proxy.isConnected = true;
+      link = new AbortController();
+      await settle();
+      expect(availability()).toMatchObject({ kind: 'ready', generation: 2 });
+      expect(peek(entry.service.server.state)).toMatchObject({
+        status: 'healthy',
+        version: '1.2.3',
+      });
+    }
+  );
 
   it('starts the installed version even when the channel points to a newer version', async () => {
     await connect();

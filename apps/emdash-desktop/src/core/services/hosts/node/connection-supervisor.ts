@@ -798,7 +798,12 @@ export class HostConnectionSupervisor {
         if (result.success) {
           if (action !== 'stop') this.resumeRuntime();
           else this.pauseRuntime();
-        } else if (ssh?.aborted || this.sshBlocked || !this.options.ssh.connected()) {
+        } else if (
+          result.error instanceof SshConnectionFailure ||
+          ssh?.aborted ||
+          this.sshBlocked ||
+          !this.options.ssh.connected()
+        ) {
           // SSH recovery owns the published state. Do not clear an authentication block or
           // leave runtime demand paused when the next physical connection becomes usable.
           this.runtimePolicy =

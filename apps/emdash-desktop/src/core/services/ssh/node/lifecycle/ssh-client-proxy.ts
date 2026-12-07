@@ -13,6 +13,7 @@ import type {
 } from '@core/primitives/ssh/api/node/ssh-client-proxy';
 import { execOnClient } from '../operations/exec';
 import { openChannel } from '../operations/open-channel';
+import { transportFailure } from '../operations/transport-error';
 
 /**
  * Whether the POSIX sh family, fish, csh and tcsh all read `line` as the same words: no
@@ -44,13 +45,13 @@ export class SshClientProxy implements SshClientProxyContract {
     const previousLifetime = this.connectionLifetime;
     this.connectionLifetime = new AbortController();
     this._client = client;
-    previousLifetime.abort(new Error('SSH connection replaced'));
+    previousLifetime.abort(transportFailure('SSH connection replaced'));
   }
 
   /** Called by SshConnectionManager when the connection drops. */
   invalidate(): void {
     this._client = null;
-    this.connectionLifetime.abort(new Error('SSH connection is not available'));
+    this.connectionLifetime.abort(transportFailure('SSH connection is not available'));
   }
 
   /**
@@ -60,7 +61,7 @@ export class SshClientProxy implements SshClientProxyContract {
    */
   get client(): Client {
     if (!this._client) {
-      throw new Error('SSH connection is not available');
+      throw transportFailure('SSH connection is not available');
     }
     return this._client;
   }

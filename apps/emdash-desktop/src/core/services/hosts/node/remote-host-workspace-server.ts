@@ -11,6 +11,7 @@ import {
   type Clock,
 } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
 import type { HostStateModel } from './state-model';
@@ -184,7 +185,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       });
       await this.deps.wire.invalidateConnection(connectionId);
       throwIfAborted(signal);
-      await this.deps.daemon.stop(connectionId, layout, signal).catch(() => {});
+      await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'booting',
@@ -217,7 +218,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       });
       await this.deps.wire.invalidateConnection(connectionId);
       throwIfAborted(signal);
-      await this.deps.daemon.stop(connectionId, layout, signal).catch(() => {});
+      await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'booting',
@@ -328,7 +329,8 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         clock: this.clock,
         schedule: serverReadyRetrySchedule,
         signal,
-        shouldRetry: (error) => !(error instanceof WorkspaceServerProtocolError),
+        shouldRetry: (error) =>
+          !(error instanceof WorkspaceServerProtocolError || error instanceof SshConnectionFailure),
         onRetry: ({ error }) => {
           const probe = operationFailure(error).message;
           noteFailure(startError ? `${startError}; last probe: ${probe}` : probe);
@@ -467,6 +469,10 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
 }
 
 type HostServerOperationErrorCode = 'not-installed' | 'unsupported-platform';
+
+function rethrowSshFailure(error: unknown): void {
+  if (error instanceof SshConnectionFailure) throw error;
+}
 
 class HostServerOperationError extends Error {
   readonly name = 'HostServerOperationError';

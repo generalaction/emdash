@@ -1,3 +1,4 @@
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { WorkspaceServerSshPort } from '../ports';
 import { readFramed } from './installer';
 
@@ -42,6 +43,7 @@ export class RemoteHostProbe {
       { script: 'uname -s; s=$?', args: [], command: 'uname', what: 'the remote platform' },
       { ...probeOptions, signal }
     ).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    if (platform instanceof SshConnectionFailure) throw platform;
     if (platform instanceof Error || platform.status !== '0') {
       const windows = await proxy.exec(
         { command: 'cmd.exe', args: ['/d', '/s', '/c', 'ver'] },
