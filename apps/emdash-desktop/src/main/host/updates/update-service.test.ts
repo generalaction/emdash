@@ -32,7 +32,9 @@ const updater = Object.assign(new EventEmitter(), {
   }),
   downloadUpdate: vi.fn<() => Promise<string[]>>(),
   quitAndInstall: vi.fn(),
+  autoInstallOnAppQuit: true,
 });
+const { platform } = process;
 let service: UpdateService;
 let transfer: ReturnType<typeof deferred<string[]>>;
 
@@ -53,6 +55,7 @@ afterEach(() => {
   service.dispose();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  Object.defineProperty(process, 'platform', { value: platform });
 });
 
 describe('desktop update lifecycle', () => {
@@ -163,6 +166,71 @@ describe('desktop update lifecycle', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(updater.quitAndInstall.mock.calls).toEqual([[false, true]]);
     expect(service.getState().status).toBe('installing');
+  });
+
+  // #3698: quitting after a download installs silently, so it needs the same check as Restart.
+  it.each([
+    ['allows it', async () => true, true],
+    ['says no', async () => false, false],
+    ['rejects', () => Promise.reject(new Error('lookup failed')), false],
+    ['allows it too late', () => new Promise<boolean>((r) => setTimeout(r, 6_000, true)), false],
+  ])('on Windows, sets install on quit when the check %s', async (_name, check, expected) => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    mocks.canInstallSilently.mockImplementation(check);
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(updater.autoInstallOnAppQuit).toBe(expected);
+  });
+
+  it('on Windows, starts the download without waiting and keeps install on quit off until the check ends', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const check = deferred<boolean>();
+    mocks.canInstallSilently.mockReturnValue(check.promise);
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce();
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+    check.resolve(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(updater.autoInstallOnAppQuit).toBe(true);
+  });
+
+  it('on Windows, ignores an older check after a retried download', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const older = deferred<boolean>();
+    mocks.canInstallSilently.mockReturnValueOnce(older.promise).mockResolvedValueOnce(false);
+    service.downloadUpdate();
+    transfer.reject(new Error('Connection interrupted'));
+    await vi.advanceTimersByTimeAsync(1);
+    transfer = deferred<string[]>();
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    older.resolve(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.canInstallSilently).toHaveBeenCalledTimes(2);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+  });
+
+  it('on Windows, checks again on Restart', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(1);
+    updater.emit('update-downloaded', info);
+    transfer.resolve([]);
+    mocks.canInstallSilently.mockResolvedValue(false);
+    service.quitAndInstall();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(updater.quitAndInstall.mock.calls).toEqual([[false, true]]);
+  });
+
+  it.each(['darwin', 'linux'])('leaves install on quit alone on %s', async (os) => {
+    Object.defineProperty(process, 'platform', { value: os });
+    mocks.canInstallSilently.mockResolvedValue(false);
+    service.downloadUpdate();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce();
+    expect(mocks.canInstallSilently).not.toHaveBeenCalled();
+    expect(updater.autoInstallOnAppQuit).toBe(true);
   });
 
   it('offers the update again when the installer call fails', async () => {
