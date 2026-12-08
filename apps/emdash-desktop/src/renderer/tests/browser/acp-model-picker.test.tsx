@@ -460,6 +460,18 @@ it('distinguishes an empty group from a search with no matches', async () => {
   await expect.element(page.getByText('No models available')).toBeVisible();
 });
 
+it('truncates a long choice name without clipping the effort', async () => {
+  const name = 'Anthropic/Claude Sonnet 4.5 (latest) with extended context';
+  const long = { ...model, options: [{ value: 'default', name }] };
+  await act(async () => root.render(<AcpModelPicker options={[long, effort]} />));
+  const trigger = page.getByRole('button', { name: `${name} Extra High` });
+  const label = trigger.getByText(name).element();
+  expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+  const level = trigger.getByText('Extra High').element().getBoundingClientRect();
+  expect(level.left).toBeGreaterThanOrEqual(label.getBoundingClientRect().right);
+  expect(level.right).toBeLessThanOrEqual(trigger.element().getBoundingClientRect().right);
+});
+
 it.each(['top', 'bottom'] as const)(
   'fits nested choices at the %s right edge of a narrow window',
   async (edge) => {

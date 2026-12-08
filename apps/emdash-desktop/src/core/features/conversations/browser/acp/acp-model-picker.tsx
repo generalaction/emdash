@@ -571,10 +571,8 @@ export function AcpModelPicker({
         title={[providerName, selectedModel?.name ?? 'Model settings'].filter(Boolean).join(' · ')}
       >
         {icon}
-        <span className="truncate">
-          {selectedModel?.name ?? 'Model settings'}
-          {selectedEffort && <span className="text-foreground-muted"> {selectedEffort}</span>}
-        </span>
+        <span className="min-w-0 truncate">{selectedModel?.name ?? 'Model settings'}</span>
+        {selectedEffort && <span className="shrink-0 text-foreground-muted">{selectedEffort}</span>}
         {marks > 0 && (
           <span aria-hidden="true" className="flex shrink-0 items-center text-foreground-muted">
             <Zap size={11} className="size-[11px]" fill="currentColor" />
