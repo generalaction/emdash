@@ -261,6 +261,208 @@ describe('plan preview fade', () => {
   });
 });
 
+describe('scroll range at the fit boundary', () => {
+  const paragraphs = (n: number, text = 'One line.') => Array(n).fill(text).join('\n\n');
+  const turn = (seq: number, reply: string): TranscriptTurn => ({
+    id: `turn-${seq}`,
+    seq,
+    initiator: 'user',
+    items: [
+      { kind: 'message', id: `user-${seq}`, seq: 0, role: 'user', text: 'Hello' },
+      { kind: 'message', id: `reply-${seq}`, seq: 1, role: 'assistant', text: reply },
+    ],
+  });
+
+  async function mount(replies: string[], zoom = 1, slot = true) {
+    const ctx = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(ctx);
+    state.transcript.history.seed(
+      replies.map((reply, i) => ({ ...turn(i, reply), outcome: { kind: 'done' } }))
+    );
+    const host = document.createElement('div');
+    host.style.cssText = `position:fixed;top:0;left:0;width:800px;height:720px;zoom:${zoom}`;
+    document.body.appendChild(host);
+    const view = createChatView({
+      context: ctx,
+      state,
+      parent: host,
+      composer: slot ? 'slot' : 'none',
+      pinUserMessages: true,
+    });
+    const composer = document.createElement('div');
+    composer.style.height = '82px';
+    view.composerSlot?.appendChild(composer);
+    const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
+    const canvas = host.querySelector<HTMLElement>('[data-chat-canvas]')!;
+    await nextPaint();
+    await nextPaint();
+    return {
+      state,
+      host,
+      composer,
+      view,
+      scroll,
+      canvas,
+      dispose() {
+        view.dispose();
+        state.dispose();
+        ctx.dispose();
+        host.remove();
+      },
+    };
+  }
+
+  // Sample every displayed frame, including intermediate virtual-height corrections.
+  async function movement(el: HTMLElement, change: () => void) {
+    const positions = [el.scrollTop];
+    change();
+    for (let i = 0; i < 6; i++) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      positions.push(el.scrollTop);
+    }
+    return Math.max(...positions.slice(1).map((v, i) => Math.abs(v - positions[i]!)));
+  }
+
+  it.each([1, 1.25, 1.5])('follows fractional overflow at %sx zoom', async (zoom) => {
+    const f = await mount([paragraphs(6), 'Hi!'], zoom);
+    try {
+      const natural = parseFloat(f.canvas.style.height);
+      let peak = 0;
+      for (const delta of [1, 0.3, -0.4, -1, 0, 1]) {
+        peak = Math.max(
+          peak,
+          await movement(f.scroll, () => {
+            f.host.style.height = `${natural + delta}px`;
+          })
+        );
+      }
+      expect(peak).toBeLessThanOrEqual(1);
+      expect(f.scroll.scrollTop).toBe(0);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it('moves a fitting pinned turn by at most the height of each streamed paragraph', async () => {
+    const f = await mount([paragraphs(5)]);
+    try {
+      f.host.style.height = '500px';
+      f.state.transcript.activeTurn.set(turn(1, paragraphs(1)));
+      f.view.setScrollMode(pinTopMode('user-1'));
+      await nextPaint();
+      await nextPaint();
+      expect(f.scroll.scrollTop).toBe(0);
+      let peak = 0;
+      for (let n = 2; n <= 10; n++) {
+        peak = Math.max(
+          peak,
+          await movement(f.scroll, () => f.state.transcript.activeTurn.set(turn(1, paragraphs(n))))
+        );
+      }
+      expect(f.scroll.scrollTop).toBeGreaterThan(0);
+      expect(peak).toBeLessThanOrEqual(26);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it.each([2, 8])(
+    'follows natural overflow as the composer grows and shrinks (%i turns)',
+    async (n) => {
+      const f = await mount([paragraphs(6), ...Array<string>(n - 1).fill('Hi!')]);
+      try {
+        f.host.style.height = '550px';
+        f.composer.style.height = '80px';
+        await nextPaint();
+        await nextPaint();
+        f.view.scrollToBottom();
+        const initial = f.scroll.scrollTop;
+        const grow = await movement(f.scroll, () => {
+          f.composer.style.height = '260px';
+        });
+        const grown = f.scroll.scrollTop;
+        const gap =
+          f.composer.getBoundingClientRect().top -
+          f.canvas.lastElementChild!.getBoundingClientRect().bottom;
+        const shrink = await movement(f.scroll, () => {
+          f.composer.style.height = '80px';
+        });
+        expect(grown).toBeGreaterThan(initial);
+        expect(f.scroll.scrollTop).toBe(initial);
+        expect(Math.max(grow, shrink)).toBeLessThanOrEqual(180);
+        expect(Math.abs(gap - 24)).toBeLessThanOrEqual(1);
+      } finally {
+        f.dispose();
+      }
+    }
+  );
+
+  it('adds only the height of rewrapped rows on a narrow resize', async () => {
+    const f = await mount([
+      paragraphs(
+        6,
+        'These words fit across a wide transcript but wrap onto more lines in a narrow pane.'
+      ),
+      'Hi!',
+    ]);
+    try {
+      f.host.style.height = '550px';
+      await nextPaint();
+      const wide = f.scroll.scrollTop;
+      const peak = await movement(f.scroll, () => {
+        f.host.style.width = '320px';
+      });
+      const narrow = f.scroll.scrollTop;
+      const gap =
+        f.composer.getBoundingClientRect().top -
+        f.canvas.lastElementChild!.getBoundingClientRect().bottom;
+      await movement(f.scroll, () => {
+        f.host.style.width = '800px';
+      });
+      expect(wide).toBe(0);
+      expect(narrow).toBeGreaterThan(0);
+      expect(peak).toBeLessThanOrEqual(narrow);
+      expect(Math.abs(gap - 24)).toBeLessThanOrEqual(1);
+      expect(f.scroll.scrollTop).toBe(0);
+    } finally {
+      f.dispose();
+    }
+  });
+
+  it('projects a pending prompt when external bottom padding changes', async () => {
+    const f = await mount([paragraphs(6)], 1, false);
+    try {
+      f.view.setContentPadding({ bottom: 40 });
+      f.state.session.setPendingPrompt({ id: 'pending', text: 'Hello' });
+      f.view.setScrollMode(pinTopMode('pending'));
+      await nextPaint();
+      const card = f.canvas.querySelector<HTMLElement>('[data-user-card="pending"]')!;
+      const inset = () => card.getBoundingClientRect().top - f.scroll.getBoundingClientRect().top;
+      expect(f.scroll.scrollTop).toBe(0);
+      expect(inset()).toBeGreaterThan(32);
+      let scrolls = 0;
+      f.scroll.addEventListener('scroll', () => scrolls++);
+      await movement(f.scroll, () => f.view.setContentPadding({ bottom: 440 }));
+      expect(inset()).toBe(8);
+      expect(scrolls).toBe(1);
+      await movement(f.scroll, () => f.view.setContentPadding({ top: 12, bottom: 440 }));
+      expect(inset()).toBe(8);
+      expect(scrolls).toBe(2);
+      // When the prompt is only partly covered, the pin has an intermediate
+      // position too. It must not switch from unpinned to fully pinned in one pixel.
+      const full = f.scroll.scrollTop;
+      await movement(f.scroll, () => f.view.setContentPadding({ bottom: 405, top: 0 }));
+      const partial = f.scroll.scrollTop;
+      const step = await movement(f.scroll, () => f.view.setContentPadding({ bottom: 406 }));
+      expect(partial).toBeGreaterThan(0);
+      expect(partial).toBeLessThan(full);
+      expect(step).toBeLessThanOrEqual(4);
+    } finally {
+      f.dispose();
+    }
+  });
+});
+
 describe('pinned prompts in overflowing chats', () => {
   it.each(['reopen', 'history acknowledgment', 'resize', 'composer growth'] as const)(
     'preserves the prompt position after %s',

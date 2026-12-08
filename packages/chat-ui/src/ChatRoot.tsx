@@ -325,13 +325,7 @@ export function ChatRoot(props: ChatRootProps) {
   // composer === 'slot') or by the external padBottom prop.
   // TRANSCRIPT_VERTICAL_PADDING is added on both paths so there is always
   // 32px of breathing room below the last row.
-  const [slotPadBottom, setSlotPadBottomSignal] = createSignal(0);
-  const setSlotPadBottom = (height: number) => {
-    if (height === untrack(slotPadBottom)) return;
-    // Composer growth can turn a fitting transcript into an overflowing one.
-    needsProject = true;
-    setSlotPadBottomSignal(height);
-  };
+  const [slotPadBottom, setSlotPadBottom] = createSignal(0);
   const padBottom = () => {
     if (props.composer === 'slot') return slotPadBottom() + TRANSCRIPT_VERTICAL_PADDING;
     const v = props.padBottom;
@@ -459,33 +453,34 @@ export function ChatRoot(props: ChatRootProps) {
   };
 
   // ── Geometry shadow ───────────────────────────────────────────────────────
-  //
-  // activeTurnReserve: the min-height of the active turn's response region,
-  // expressed as trailing canvas space. When the tail of content (from the last
-  // user message to the end) is shorter than the viewport, the reserve expands
-  // maxScrollTop so projectAnchor('anchor'/'top') can place the user message at the
-  // top. As the agent streams a response, tailHeight grows, reserve shrinks,
-  // and once the tail fills the viewport reserve is 0 (normal scrolling).
-  //
-  // INVARIANT: derives from virt.total() (real measured heights) and is added
-  // only in contentH — never fed back into virt — so there is no feedback loop
-  // and the heightmap is never polluted with reserve padding.
-  const activeTurnReserve = () => {
-    if (!props.pinUserMessages) return 0;
-    const index = lastUserUnitIdx();
-    if (index < 0) return 0;
-    const tailHeight = totalHeight() - virt.top(index);
-    // Subtract padBottom (composer height + TRANSCRIPT_VERTICAL_PADDING) so the
-    // reserve grants exactly enough room to bring the user message flush to the
-    // top edge, not past it. Without this, a short agent response allows the
-    // user message to over-scroll into blank space below the composer.
-    return Math.max(0, viewHeight() - padBottom() - tailHeight);
-  };
-
+  // A tail-following live reply can finish before its history page arrives.
+  // Keep only the range already used by that projection across the handoff.
+  let liveTailId: string | undefined;
+  let liveTailTop = 0;
   const contentH = () => {
     const height = totalHeight() + padTop() + padBottom();
-    // A fitting transcript needs no scroll range, even when a new prompt is pinned.
-    return height > viewHeight() ? height + activeTurnReserve() : height;
+    if (!props.pinUserMessages || height <= viewHeight()) return height;
+    const transcript = state().transcript.state;
+    const finishedTail =
+      anchor().kind === 'tail' &&
+      !transcript.activeTurnSnapshot &&
+      !state().session.state.pendingPrompt;
+    if (finishedTail && (!liveTailId || transcript.displayTurns.at(-1)?.id !== liveTailId)) {
+      return height;
+    }
+    const index = lastUserUnitIdx();
+    if (index < 0) return height;
+
+    // Reserve room for the prompt, not the reply. Streaming below a visible
+    // prompt therefore adds only the actual new rows. As a resize covers the
+    // prompt, expose its pin range in proportion to the row that was covered.
+    const top = virt.top(index) + padTop();
+    const size = virt.size(index);
+    const covered = top + size + padBottom() - viewHeight();
+    // Let natural overflow absorb the first CSS pixel of fractional layout.
+    const fraction = Math.max(0, Math.min(1, (covered - 1) / Math.max(1, size - 1)));
+    const pin = top * fraction;
+    return Math.max(height, viewHeight() + (finishedTail ? Math.min(pin, liveTailTop) : pin));
   };
   const maxScrollTop = () => Math.max(0, contentH() - viewHeight());
 
@@ -948,6 +943,15 @@ export function ChatRoot(props: ChatRootProps) {
     // tail mode (or anchor item not found yet): re-pin to end.
     if (props.stickToBottom !== false) {
       writeScrollTop(maxScrollTop());
+      if (props.pinUserMessages && m.kind === 'tail') {
+        const naturalEnd = totalHeight() + padTop() + padBottom() - viewHeight();
+        if (expectedScrollTop <= Math.max(0, naturalEnd)) {
+          liveTailId = undefined;
+        } else {
+          liveTailId = state().transcript.state.activeTurnSnapshot?.id ?? liveTailId;
+          liveTailTop = expectedScrollTop;
+        }
+      }
     }
   };
 
@@ -1174,12 +1178,10 @@ export function ChatRoot(props: ChatRootProps) {
     requestFrame: () => scheduler.request(),
   });
 
-  // ── Invalidation bridge — the single reactive input list ─────────────────
+  // ── Layout invalidation ──────────────────────────────────────────────────
   //
-  // One createEffect reads every layout-affecting signal and calls
-  // scheduler.request(). This replaces the per-memo dependency curation that
-  // drifted (and caused blank transcripts / stale pins). Any layout input
-  // change => one arm, never more, never fewer.
+  // Content changes wake the scheduler. Changes to the usable viewport
+  // also re-project the anchor, whether the host uses a slot or explicit padding.
   //
   // Output signals (visible, pin) are intentionally NOT in this list —
   // reading them here would create a feedback loop.
@@ -1188,14 +1190,21 @@ export function ChatRoot(props: ChatRootProps) {
     // list it here separately.
     units();
     totalHeight();
-    padTop();
-    padBottom();
-    viewHeight();
     containerWidth();
     measureEpoch();
     expandedUserId();
     scheduler.request();
   });
+  createEffect(
+    on(
+      [padTop, padBottom, viewHeight],
+      () => {
+        needsProject = true;
+        scheduler.request();
+      },
+      { defer: true }
+    )
+  );
 
   // Idle-time prefetch state — referenced by readPhase / schedulePrefetch
   let prefetchIdleId: ReturnType<typeof requestIdleCallback> | null = null;
@@ -1298,8 +1307,8 @@ export function ChatRoot(props: ChatRootProps) {
   const doScrollToBottom = (opts?: { behavior?: ScrollBehavior }) => {
     const el = scrollEl;
     if (!el) return;
-    const target = maxScrollTop();
     setAnchor({ kind: 'tail' });
+    const target = maxScrollTop();
     if (opts?.behavior === 'smooth') {
       smoothScrolling = true;
       smoothScrollTarget = target;
@@ -1455,6 +1464,8 @@ export function ChatRoot(props: ChatRootProps) {
   // the browser never clamps to the outgoing model's stale canvas height —
   // the root cause of "open at top after tab switch".
   function attach(target: ChatState): void {
+    liveTailId = undefined;
+    liveTailTop = 0;
     const m = target.scroll.get();
     // Update the local signal without persisting (it already IS the canonical value).
     setAnchorSignal(m);
@@ -1502,11 +1513,7 @@ export function ChatRoot(props: ChatRootProps) {
 
     const roHeight = new ResizeObserver((entries) => {
       const h = entries[0]?.contentRect.height;
-      if (h && h > 0 && h !== viewHeight()) {
-        // A resize can change whether there's room to restore the current anchor.
-        needsProject = true;
-        setViewHeight(h);
-      }
+      if (h && h > 0) setViewHeight(h);
     });
     roHeight.observe(el);
     onCleanup(() => roHeight.disconnect());
