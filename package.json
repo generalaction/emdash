@@ -48,6 +48,7 @@
       "ssh2"
     ],
     "patchedDependencies": {
+      "node-gyp@12.4.0": "patches/node-gyp@12.4.0.patch",
       "ssh2@1.17.0": "patches/ssh2@1.17.0.patch"
     },
     "ignoredOptionalDependencies": [
@@ -94,7 +95,7 @@
       "qs@>=6.0.0 <6.16.1": "^6.17.1",
       "seroval@<1.6.11": "^1.6.12",
       "source-map-js@<1.2.2": "^1.2.4",
-      "tar@<=7.5.20": "^7.5.23",
+      "tar@7": "^8.1.5",
       "undici@6": "^6.29.1",
       "undici@7": "^7.30.2",
       "vite-node>vite": "^7.3.8",
