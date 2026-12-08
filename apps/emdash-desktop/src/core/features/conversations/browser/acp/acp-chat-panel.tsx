@@ -613,6 +613,7 @@ const ComposerForStore = observer(function ComposerForStore({
           queuedPromptEdit={{
             value: store.queuedPromptEdit,
             saving: store.savingQueuedPromptEdit,
+            failed: store.queuedPromptEditFailed,
             onChange: (edit) => store.setQueuedPromptEdit(edit),
           }}
           onEditQueuedPrompt={(id, text) => store.editQueuedPrompt(id, text)}

@@ -3,7 +3,6 @@ import {
   sessionNotFoundErrorSchema,
   type AcpSessionStartMode,
   type PromptAttachment,
-  type PromptInput,
   type ProviderConfigOption,
   type QueuedPrompt,
   type SessionMcpServer,
@@ -115,6 +114,7 @@ export class AcpChatStore {
   draftAttachments: AcpPromptAttachment[] = [];
   unconfirmedPromptIds: string[] = [];
   queuedPromptEdit: ComposerQueuedPromptEdit | null = null;
+  queuedPromptEditFailed = false;
   savingQueuedPromptEdit = false;
 
   private _view: ChatView | null = null;
@@ -173,6 +173,7 @@ export class AcpChatStore {
       permissionQueue: computed,
       queuedPrompts: computed,
       queuedPromptEdit: observable.ref,
+      queuedPromptEditFailed: observable,
       savingQueuedPromptEdit: observable,
       usage: computed,
       affordances: computed,
@@ -572,30 +573,25 @@ export class AcpChatStore {
   setQueuedPromptEdit(edit: ComposerQueuedPromptEdit | null): void {
     if (edit && this.savingQueuedPromptEdit) return;
     this.queuedPromptEdit = edit;
+    this.queuedPromptEditFailed = false;
   }
 
   async editQueuedPrompt(id: string, text: string): Promise<boolean> {
     if (this.savingQueuedPromptEdit) return false;
-    const session = this.session;
-    if (!session || !this.liveActionsEnabled) {
-      this._toastError('Failed to edit queued prompt', new Error('Chat session is not ready'));
-      return false;
-    }
-    const existing = this._queuedPromptModels().find((prompt) => prompt.id === id);
-    if (!existing) {
-      this._toastError('Failed to edit queued prompt', new Error('Prompt is no longer queued'));
-      return false;
-    }
-    const input: PromptInput = {
-      text,
-      hiddenContext: existing.hiddenContext,
-      attachments: existing.attachments,
-    };
     const edit = this.queuedPromptEdit;
+    this.queuedPromptEditFailed = false;
     this.savingQueuedPromptEdit = true;
     let saved = false;
     try {
-      const result = await session.editQueuedPrompt(id, input);
+      const session = this.session;
+      if (!session || !this.liveActionsEnabled) throw new Error('Chat session is not ready');
+      const existing = this._queuedPromptModels().find((prompt) => prompt.id === id);
+      if (!existing) throw new Error('Prompt is no longer queued');
+      const result = await session.editQueuedPrompt(id, {
+        text,
+        hiddenContext: existing.hiddenContext,
+        attachments: existing.attachments,
+      });
       if (result.success) {
         saved = true;
         return true;
@@ -605,7 +601,10 @@ export class AcpChatStore {
       this._toastError('Failed to edit queued prompt', error);
     } finally {
       runInAction(() => {
-        if (saved && this.queuedPromptEdit === edit) this.queuedPromptEdit = null;
+        if (edit && this.queuedPromptEdit === edit) {
+          if (saved) this.queuedPromptEdit = null;
+          else this.queuedPromptEditFailed = true;
+        }
         this.savingQueuedPromptEdit = false;
       });
     }

@@ -285,6 +285,40 @@ it.each(['/foo', '@nomatch', '@file'])(
   }
 );
 
+it('returns focus to an uncontrolled queued edit after a failed save and clears its stale error on input', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const save = deferred<boolean>();
+  const editor = page.getByRole('textbox', { name: 'Edit queued prompt' });
+  try {
+    await act(async () =>
+      root.render(
+        <ChatComposer
+          queuedPrompts={[{ id: 'one', text: 'original' }]}
+          onEditQueuedPrompt={() => save.promise}
+          onReorderQueuedPrompts={vi.fn()}
+          onDeleteQueuedPrompt={vi.fn()}
+          onSendQueuedPromptNow={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      )
+    );
+    await act(async () => page.getByRole('button', { name: 'Edit queued prompt 1' }).click());
+    await act(async () => page.getByRole('button', { name: 'Save queued prompt' }).click());
+    await act(async () => save.resolve(false));
+    const error = page.getByText('Could not save changes');
+    await expect.element(error).toBeVisible();
+    expect.soft(document.activeElement === editor.element()).toBe(true);
+    await act(async () => editor.click());
+    await act(async () => userEvent.keyboard('!'));
+    expect(error.query()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it('edits and sends queued prompts from explicit row actions without disturbing the current draft', async () => {
   await page.viewport(1100, 800);
   fixture.restored = false;
@@ -425,6 +459,40 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     expect(queued.get().map(({ id }) => id)).toEqual(['queued-1', 'queued-2']);
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
     expect(sendPrompt).not.toHaveBeenCalled();
+
+    // A failed save belongs to the edit, even if its composer was detached at completion.
+    const failed = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await failed.promise;
+      throw new Error('Connection interrupted');
+    });
+    await start();
+    await act(async () => save.click());
+    await act(async () => root.render(null));
+    await act(async () => failed.resolve());
+    await act(async () => root.render(<AcpChatPanel key="back-after-failure" />));
+    const failure = page.getByText('Could not save changes');
+    await expect.element(failure).toBeVisible();
+    await editText('Retry this edit');
+    await expect.element(failure).not.toBeInTheDocument();
+
+    const retry = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await retry.promise;
+      throw new Error('Connection interrupted again');
+    });
+    await act(async () => save.click());
+    await act(async () => retry.resolve());
+    await expect.element(failure).toBeVisible();
+    await expect.element(queuedEditor).toHaveFocus();
+    const finalSave = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await finalSave.promise;
+      return ok(undefined);
+    });
+    await act(async () => save.click());
+    await expect.element(failure).not.toBeInTheDocument();
+    await act(async () => finalSave.resolve());
 
     await start();
     await editText('Keep my edit visible');
