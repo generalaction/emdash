@@ -204,7 +204,7 @@ it('keeps Fast and Workspace access in one footer row with direct option menus',
       currentValue: 'default',
       options: [
         { value: 'default', name: 'Default' },
-        { value: 'plan', name: 'Plan' },
+        { value: 'plan', name: 'Plan', description: 'Plan before making changes' },
       ],
     },
     {
@@ -287,7 +287,10 @@ it('keeps Fast and Workspace access in one footer row with direct option menus',
   await act(async () => page.getByRole('switch', { name: 'Detailed updates' }).click());
   expect(change).toHaveBeenLastCalledWith('other-boolean', true);
   await act(async () => page.getByRole('combobox', { name: 'Collaboration mode' }).click());
-  await act(async () => page.getByRole('option', { name: 'Plan' }).click());
+  const plan = page.getByRole('option', { name: 'Plan', exact: true });
+  await expect.element(plan.getByText('Plan before making changes')).toBeVisible();
+  await expect.element(plan).toHaveAccessibleDescription('Plan before making changes');
+  await act(async () => plan.click());
   expect(change).toHaveBeenLastCalledWith('collaboration_mode', 'plan');
   await act(async () => page.getByRole('combobox', { name: 'Execution' }).click());
   await expect

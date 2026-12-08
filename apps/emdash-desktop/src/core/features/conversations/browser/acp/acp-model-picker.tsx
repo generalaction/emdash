@@ -55,11 +55,6 @@ function effortName(choice: Choice) {
     : choice.name;
 }
 
-function choiceDescription(choice: Choice) {
-  const description = choice.description ?? undefined;
-  return { title: description, 'aria-description': description };
-}
-
 function ChoiceLabel({ choice, name = choice.name }: { choice: Choice; name?: string }) {
   return (
     <span className="flex min-w-0 flex-col text-left">
@@ -218,11 +213,11 @@ function EffortChoices({
             value={choice.value}
             nativeButton
             render={<Button variant="ghost" size="sm" className="w-full justify-between px-2" />}
-            {...choiceDescription(choice)}
+            aria-label={effortName(choice)}
+            aria-description={choice.description ?? undefined}
+            style={choice.description ? { height: 'auto' } : undefined}
           >
-            <span className="min-w-0 flex-1 truncate text-left text-foreground">
-              {effortName(choice)}
-            </span>
+            <ChoiceLabel choice={choice} name={effortName(choice)} />
             {choice.value === value && <SelectionCheck />}
           </Radio.Root>
         ),
@@ -264,9 +259,11 @@ function SpeedChoices({
             key={choice.value}
             value={choice.value}
             size="xs"
-            {...choiceDescription(choice)}
+            aria-label={choice.name}
+            aria-description={choice.description ?? undefined}
+            style={choice.description ? { height: 'auto' } : undefined}
           >
-            {choice.name}
+            <ChoiceLabel choice={choice} />
           </ToggleGroup.Item>
         ),
         (id, name, children) => (
@@ -406,15 +403,12 @@ function OptionSelect({
             <Select.Item
               key={choice.value}
               value={choice.value}
-              aria-label={access ? choice.name : undefined}
-              {...choiceDescription(choice)}
+              aria-label={choice.name}
+              aria-description={choice.description ?? undefined}
             >
-              {access && choice.description ? (
-                <span className="flex max-w-64 min-w-0 flex-col items-start">
-                  <span>{choice.name}</span>
-                  <span className="text-xs whitespace-normal text-foreground-muted">
-                    {choice.description}
-                  </span>
+              {choice.description ? (
+                <span className="min-w-0 max-w-64">
+                  <ChoiceLabel choice={choice} />
                 </span>
               ) : (
                 choice.name
