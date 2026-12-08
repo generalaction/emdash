@@ -389,7 +389,7 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
 
     await act(async () => runInAction(() => queued.set(prompts)));
     vi.mocked(openModal).mockClear();
-    const sendNow = page.getByRole('button', { name: 'Send queued prompt now' }).nth(1);
+    const sendNow = page.getByRole('button', { name: 'Send queued prompt 2 now' });
     await act(async () => {
       await sendNow.click();
       await sendNow.click();

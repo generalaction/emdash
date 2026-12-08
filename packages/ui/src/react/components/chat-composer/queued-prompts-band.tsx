@@ -175,7 +175,7 @@ export function QueuedPromptsBand({
                     variant="ghost"
                     size="xs"
                     icon
-                    aria-label="Send queued prompt now"
+                    aria-label={`Send queued prompt ${index + 1} now`}
                     title="Send now - cancels the active turn"
                     disabled={disabled}
                     onClick={(event) => {
@@ -191,7 +191,7 @@ export function QueuedPromptsBand({
                     tone="destructive"
                     size="xs"
                     icon
-                    aria-label="Delete queued prompt"
+                    aria-label={`Delete queued prompt ${index + 1}`}
                     title="Delete queued prompt"
                     disabled={disabled}
                     onClick={(event) => {
