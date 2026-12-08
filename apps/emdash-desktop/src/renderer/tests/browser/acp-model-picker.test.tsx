@@ -332,6 +332,21 @@ it('puts legacy on/off Ultracode in the footer and passes its original values th
   expect(change).toHaveBeenLastCalledWith('ultracode', 'off');
 });
 
+it('explains unavailable speed on keyboard focus without enabling the toggle', async () => {
+  const reason = 'Fast mode is unavailable for this account';
+  const fast = { ...ultracode, id: 'fast', name: 'Fast mode', description: reason };
+  await act(async () => root.render(<AcpModelPicker options={[model, fast]} />));
+  await act(async () => page.getByRole('button', { name: 'Default (recommended)' }).click());
+  await expect.element(page.getByRole('combobox', { name: 'Search models' })).toHaveFocus();
+  await act(async () => userEvent.keyboard('{Tab}'));
+  await expect.element(page.getByRole('tooltip')).toHaveTextContent(reason);
+  expect(document.activeElement).toHaveAccessibleDescription(reason);
+  const toggle = page.getByRole('button', { name: 'Fast mode' });
+  await expect.element(toggle).toBeDisabled();
+  await act(async () => userEvent.keyboard('{Enter}'));
+  await expect.element(toggle).toHaveAttribute('aria-pressed', 'false');
+});
+
 it('renders grouped models and exactly the advertised speed choices with opaque values', async () => {
   const change = vi.fn();
   const options: ProviderConfigOption[] = [

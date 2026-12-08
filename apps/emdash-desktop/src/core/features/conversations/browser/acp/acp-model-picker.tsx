@@ -14,9 +14,10 @@ import {
   Switch,
   Toggle,
   ToggleGroup,
+  Tooltip,
 } from '@emdash/ui/react/primitives';
 import { Check, ChevronDown, ChevronRight, Search, ShieldCheck, Workflow, Zap } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { cn } from '@core/primitives/styling/browser/cn';
 
 type SelectOption = Extract<ProviderConfigOption, { type: 'select' }>;
@@ -232,6 +233,35 @@ function EffortChoices({
   );
 }
 
+function OptionHint({
+  option,
+  disabled,
+  children,
+}: {
+  option: ProviderConfigOption;
+  disabled: boolean;
+  children: ReactElement;
+}) {
+  if (!option.description) return children;
+  return (
+    <Tooltip.Root>
+      {disabled ? (
+        <Tooltip.Trigger
+          render={<span role="group" tabIndex={0} />}
+          aria-label={option.name}
+          aria-disabled
+          aria-description={option.description}
+        >
+          {children}
+        </Tooltip.Trigger>
+      ) : (
+        <Tooltip.Trigger render={children} />
+      )}
+      <Tooltip.Content role="tooltip">{option.description}</Tooltip.Content>
+    </Tooltip.Root>
+  );
+}
+
 function SpeedChoices({
   option,
   value,
@@ -255,16 +285,17 @@ function SpeedChoices({
       {renderChoices(
         option,
         (choice) => (
-          <ToggleGroup.Item
-            key={choice.value}
-            value={choice.value}
-            size="xs"
-            aria-label={choice.name}
-            aria-description={choice.description ?? undefined}
-            style={choice.description ? { height: 'auto' } : undefined}
-          >
-            <ChoiceLabel choice={choice} />
-          </ToggleGroup.Item>
+          <OptionHint key={choice.value} option={option} disabled={!onChange}>
+            <ToggleGroup.Item
+              value={choice.value}
+              size="xs"
+              aria-label={choice.name}
+              aria-description={choice.description ?? undefined}
+              style={choice.description ? { height: 'auto' } : undefined}
+            >
+              <ChoiceLabel choice={choice} />
+            </ToggleGroup.Item>
+          </OptionHint>
         ),
         (id, name, children) => (
           <div key={id} role="group" aria-label={name}>
@@ -289,19 +320,20 @@ function FooterToggle({
   icon: ReactNode;
 }) {
   return (
-    <Toggle
-      size="xs"
-      pressed={value === true || value === 'on'}
-      disabled={!onChange}
-      title={option.description ?? option.name}
-      aria-description={option.description ?? undefined}
-      onPressedChange={(pressed) =>
-        onChange?.(option.id, option.type === 'boolean' ? pressed : pressed ? 'on' : 'off')
-      }
-    >
-      {icon}
-      {option.name}
-    </Toggle>
+    <OptionHint option={option} disabled={!onChange}>
+      <Toggle
+        size="xs"
+        pressed={value === true || value === 'on'}
+        disabled={!onChange}
+        aria-description={option.description ?? undefined}
+        onPressedChange={(pressed) =>
+          onChange?.(option.id, option.type === 'boolean' ? pressed : pressed ? 'on' : 'off')
+        }
+      >
+        {icon}
+        {option.name}
+      </Toggle>
+    </OptionHint>
   );
 }
 
@@ -316,19 +348,18 @@ function OptionSwitch({
 }) {
   const labelId = useId();
   return (
-    <div
-      className="flex items-center justify-between gap-2 px-2 py-1 text-xs"
-      title={option.description ?? undefined}
-    >
+    <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
       <span id={labelId}>{option.name}</span>
-      <Switch
-        aria-labelledby={labelId}
-        aria-description={option.description ?? undefined}
-        size="sm"
-        checked={value === true}
-        disabled={!onChange}
-        onCheckedChange={(checked) => onChange?.(option.id, checked)}
-      />
+      <OptionHint option={option} disabled={!onChange}>
+        <Switch
+          aria-labelledby={labelId}
+          aria-description={option.description ?? undefined}
+          size="sm"
+          checked={value === true}
+          disabled={!onChange}
+          onCheckedChange={(checked) => onChange?.(option.id, checked)}
+        />
+      </OptionHint>
     </div>
   );
 }
@@ -407,7 +438,7 @@ function OptionSelect({
               aria-description={choice.description ?? undefined}
             >
               {choice.description ? (
-                <span className="min-w-0 max-w-64">
+                <span className="max-w-64 min-w-0">
                   <ChoiceLabel choice={choice} />
                 </span>
               ) : (
