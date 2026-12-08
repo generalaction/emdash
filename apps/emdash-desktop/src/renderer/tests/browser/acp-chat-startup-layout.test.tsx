@@ -401,6 +401,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
 
     await start();
     await editText('Keep this');
+    const focusDraft = vi.spyOn(store.composerModel, 'focus');
+    await act(async () => root.render(<AcpChatPanel key="back-to-edit" />));
+    expect(focusDraft).not.toHaveBeenCalled();
+    await expect.element(visibleEditor).toHaveFocus();
+    focusDraft.mockRestore();
     await act(async () => save.click());
     expect(editQueuedPrompt).toHaveBeenCalledWith(original.id, {
       text: 'Keep this',

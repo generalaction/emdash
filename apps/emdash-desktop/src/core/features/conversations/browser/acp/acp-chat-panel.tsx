@@ -227,8 +227,8 @@ const ComposerForStore = observer(function ComposerForStore({
 
   // Autofocus when the slot becomes available.
   useEffect(() => {
-    editorApiRef.current?.focus();
-  }, [composerSlot]);
+    if (!store.queuedPromptEdit) editorApiRef.current?.focus();
+  }, [composerSlot, store]);
 
   const buildHiddenIssueContext = useCallback(
     (value: string) =>
