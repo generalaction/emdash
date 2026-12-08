@@ -123,7 +123,7 @@ vi.mock('@core/features/agents/api/browser/use-agents', () => ({
   useAgents: () => ({ data: fixture.agents }),
 }));
 vi.mock('@core/features/agents/api/browser/use-agent-metadata', () => ({
-  useAgentMetadata: () => ({ data: [] }),
+  useAgentMetadata: () => ({ data: [{ id: 'codex', name: 'Codex' }] }),
 }));
 vi.mock('@core/features/agents/contributions/browser/agent-icon', () => ({
   AgentIcon: () => null,
@@ -1041,6 +1041,8 @@ it.each([
   const config = cell<SessionConfigState>({
     availableCommands: [],
   });
+  const usage = { contextUsed: 2_500, contextSize: 10_000, cost: null };
+  const setOption = vi.fn(async () => ok({ reapplyFailures: [] }));
   const mcpServers = cell<SessionMcpServer[]>([{ name: 'docs', transport: 'http' }]);
   const contract = defineContract({
     acp: defineContract({
@@ -1048,12 +1050,13 @@ it.each([
       startSession: conversationsContract.acp.startSession,
       session: conversationsContract.acp.session,
       loadHistory: conversationsContract.acp.loadHistory,
+      setOption: conversationsContract.acp.setOption,
     }),
   });
   const session = expose(contract.acp.session, {
     state,
     config,
-    usage: cell(null),
+    usage: cell(usage),
     plan: cell(null),
     agents: cell([]),
     terminals: cell([]),
@@ -1079,6 +1082,7 @@ it.each([
           startSession: async () => ok({ sessionId: 'session-1' }),
           session,
           loadHistory,
+          setOption,
         },
       },
       { validate: 'full' }
@@ -1105,20 +1109,24 @@ it.each([
   try {
     await act(async () => root.render(<AcpChatPanel />));
     if (cached) {
-      expect(parent.textContent).toContain('Cached model');
-      expect(parent.textContent).toContain('Medium');
-      expect(parent.textContent).toContain('Ask permissions');
-      await expect.element(page.getByRole('combobox', { name: 'Permission mode' })).toBeDisabled();
-      await expect.element(page.getByRole('switch', { name: 'Fast mode' })).toBeDisabled();
+      const trigger = page.getByRole('button', { name: 'Cached model Medium' });
+      await expect.element(trigger).toHaveAttribute('aria-description', 'Codex, Fast');
       await expect
-        .element(page.getByRole('switch', { name: 'Fast mode' }))
-        .toHaveAttribute('aria-checked', 'true');
+        .element(page.getByRole('combobox', { name: 'Access mode' }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole('button', { name: 'Fast mode' })).not.toBeInTheDocument();
+      await act(async () => trigger.click());
+      const access = page.getByRole('combobox', { name: 'Access mode' });
+      await expect.element(access).toHaveTextContent('Ask permissions');
+      await expect.element(access).toBeDisabled();
+      await expect.element(page.getByRole('option', { name: 'Cached model' })).toBeDisabled();
+      await expect.element(page.getByRole('button', { name: 'Fast mode' })).toBeDisabled();
       await expect
-        .element(page.elementLocator(parent.querySelector('[data-slot=combobox-trigger]')!))
-        .toBeVisible();
-      await expect
-        .element(page.elementLocator(parent.querySelector('[data-slot=combobox-trigger]')!))
-        .toBeDisabled();
+        .element(page.getByRole('button', { name: 'Fast mode' }))
+        .toHaveAttribute('aria-pressed', 'true');
+      await act(async () => userEvent.keyboard('{Escape}'));
+      await expect.element(trigger).toHaveFocus();
+      expect(setOption).not.toHaveBeenCalled();
     }
     if (!restored) {
       await vi.waitFor(() => expect(editor()).not.toBeNull());
@@ -1136,11 +1144,9 @@ it.each([
       expect(store.isEmpty).toBe(true);
       expect(editorY()).toBeLessThan(450);
       expect(parent.textContent).not.toContain('Loading controls');
-      if (!cached) expect(parent.querySelector('[data-slot="combobox-trigger"]')).toBeNull();
-      else
-        await expect
-          .element(page.elementLocator(parent.querySelector('[data-slot=combobox-trigger]')!))
-          .toBeDisabled();
+      if (!cached) {
+        await expect.element(page.getByRole('button', { name: 'Model settings' })).toBeDisabled();
+      }
     }
     if (controls)
       config.set({
@@ -1159,7 +1165,10 @@ it.each([
             category: 'mode',
             type: 'select',
             currentValue: 'full',
-            options: [{ value: 'full', name: 'Full access' }],
+            options: [
+              { value: 'ask', name: 'Ask permissions' },
+              { value: 'full', name: 'Full access' },
+            ],
           },
           { id: 'fast', name: 'Fast mode', type: 'boolean', currentValue: false },
         ],
@@ -1172,28 +1181,43 @@ it.each([
       expect(editorY()).toBeLessThan(450);
       if (cached) {
         expect(parent.textContent).not.toContain('Cached model');
-        await expect
-          .element(page.elementLocator(parent.querySelector('[data-slot=combobox-trigger]')!))
-          .toBeEnabled();
+        const trigger = page.getByRole('button', { name: 'Diagnostic Model' });
+        await act(async () => trigger.click());
+        const access = page.getByRole('combobox', { name: 'Access mode' });
+        await expect.element(access).toHaveTextContent('Full access');
+        await act(async () => access.click());
+        await act(async () => page.getByRole('option', { name: 'Ask permissions' }).click());
+        await vi.waitFor(() =>
+          expect(setOption).toHaveBeenCalledWith(
+            { conversationId: 'startup-diagnostic', configId: 'mode', value: 'ask' },
+            expect.anything()
+          )
+        );
+        await expect.element(access).toHaveTextContent('Full access');
         // Revalidation can briefly withdraw config; keep this conversation's last live controls.
         config.set({ availableCommands: [] });
         flushStateTurn();
         await vi.waitFor(() => expect(store.canSetOptions).toBe(false));
-        await expect
-          .element(page.elementLocator(parent.querySelector('[data-slot=combobox-trigger]')!))
-          .toBeDisabled();
+        await expect.element(access).toBeDisabled();
         expect(parent.textContent).not.toContain('Cached model');
         config.set({ availableCommands: [], options: [] });
         flushStateTurn();
         await vi.waitFor(() => expect(store.providerOptions).toEqual([]));
         expect(parent.textContent).not.toContain('Diagnostic Model');
         expect(parent.textContent).not.toContain('Cached model');
+        await expect.element(page.getByRole('button', { name: 'Model settings' })).toBeDisabled();
       }
     }
     historyGate.resolve();
     await vi.waitFor(() => expect(store.historyLoading).toBe(false));
     await vi.waitFor(() => expect(store.isEmpty).toBe(!populated));
     await vi.waitFor(() => expect(editor()).not.toBeNull());
+    await vi.waitFor(() => expect(store.usage).toEqual(usage));
+    await expect
+      .element(page.getByRole('button', { name: /Context window/ }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByRole('button', { name: 'Add attachment' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Send message' })).toBeVisible();
     if (populated) expect(editorY()).toBeGreaterThan(500);
     else expect(editorY()).toBeLessThan(450);
     if (initialEditorY !== undefined) expect(editorY()).toBeCloseTo(initialEditorY, 1);

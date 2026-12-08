@@ -24,7 +24,7 @@ export const providerConfigOptionSchema = z.discriminatedUnion('type', [
   providerOptionBase.extend({
     type: z.literal('select'),
     currentValue: z.string(),
-    options: z.union([z.array(providerChoiceSchema), z.array(providerGroupSchema)]),
+    options: z.array(z.union([providerChoiceSchema, providerGroupSchema])),
   }),
   providerOptionBase.extend({ type: z.literal('boolean'), currentValue: z.boolean() }),
 ]);

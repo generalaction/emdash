@@ -3,7 +3,6 @@ import type { AttachmentRef } from '@emdash/core/services/attachments/api';
 import { ChatComposer, ImageViewerDialog, MermaidViewerDialog } from '@emdash/ui/react/components';
 import type {
   CommandItem,
-  ComposerAgentOption,
   ComposerAttachment,
   ComposerPermissionRequest,
   ContextMentionProvider,
@@ -30,10 +29,7 @@ import {
 } from '@core/features/conversations/api/browser/chat/diff-comments-mention';
 import { useProviderSettings } from '@core/features/conversations/api/browser/provider-preferences';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
-import {
-  providerComposerOptions,
-  selectCachedProviderOptions,
-} from '@core/features/conversations/contributions/browser/provider-composer-options';
+import { selectCachedProviderOptions } from '@core/features/conversations/contributions/browser/provider-composer-options';
 import { useConnectedIssueProviders } from '@core/features/integrations/api/browser/use-connected-issue-providers';
 import { IntegrationIcon } from '@core/features/integrations/contributions/browser/integration-icon';
 import { getIssuesClient } from '@core/features/issues/api/browser/client';
@@ -69,6 +65,7 @@ import {
   toAcpImageAttachmentMimeType,
   uploadDroppedFile,
 } from './acp-dropped-file';
+import { AcpModelPicker } from './acp-model-picker';
 import { openSubagentTab } from './acp-subagent-tabs';
 import { useAgentIconSrc } from './agent-icon-src';
 import { appendDraftCommentsContext } from './draft-comments-context';
@@ -212,10 +209,12 @@ function bytesToBase64(bytes: Uint8Array): string {
 const ComposerForStore = observer(function ComposerForStore({
   store,
   composerSlot,
+  providerName,
   onViewerOpen,
 }: {
   store: AcpChatStore;
   composerSlot: HTMLElement;
+  providerName?: string;
   onViewerOpen: (src?: string, alt?: string) => void;
 }) {
   const editorApiRef = useRef<PromptEditorRef | null>(null);
@@ -505,18 +504,6 @@ const ComposerForStore = observer(function ComposerForStore({
     issueProviderContext.repositoryUrl,
   ]);
 
-  // Display-only (the selector is locked): static registry metadata, no host needed.
-  const { data: agents } = useAgentMetadata();
-  const agentOptions = useMemo<ComposerAgentOption[]>(
-    () =>
-      (agents ?? []).map((a) => ({
-        id: a.id,
-        name: a.name,
-        icon: <AgentIcon id={a.id} size={14} className="rounded-sm" />,
-      })),
-    [agents]
-  );
-
   const providerId =
     conversationRegistry.get(store.taskId)?.conversations.get(store.conversationId)?.data
       .providerId ?? null;
@@ -621,27 +608,23 @@ const ComposerForStore = observer(function ComposerForStore({
           onReorderQueuedPrompts={(ids) => store.reorderQueuedPrompts(ids)}
           onSendQueuedPromptNow={(id) => store.sendQueuedPromptNow(id)}
           editorApiRef={editorApiRef}
-          {...providerComposerOptions(
-            composerOptions,
-            store.configuredOptions,
-            (id, value) => store.setOption(id, value),
-            store.canSetOptions,
-            providerOptions !== undefined
-          )}
-          mcpServers={store.mcpServers}
-          agentOptions={agentOptions}
-          selectedAgent={providerId ?? undefined}
-          agentLocked
-          onAgentChange={() => {}}
-          contextUsage={
-            store.usage
-              ? {
-                  used: store.usage.contextUsed,
-                  size: store.usage.contextSize,
-                  cost: store.usage.cost,
+          configurationControls={
+            (providerId || composerOptions.length > 0) && (
+              <AcpModelPicker
+                options={composerOptions}
+                cachedValues={providerOptions === undefined ? store.configuredOptions : undefined}
+                onChange={
+                  store.canSetOptions ? (id, value) => store.setOption(id, value) : undefined
                 }
-              : null
+                providerName={providerName}
+                providerIcon={
+                  providerId && <AgentIcon id={providerId} size={14} className="rounded-sm" />
+                }
+                loading={providerOptions === undefined}
+              />
+            )
           }
+          mcpServers={store.mcpServers}
           mentionProvider={mentionProvider}
           renderMentionIcon={renderMentionIcon}
           queryCommands={querySlashItems}
@@ -737,6 +720,7 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
   );
   const host = useMemo(() => hostRefFromConnectionId(connectionId), [connectionId]);
   const { data: agents } = useAgents(host);
+  const { data: metadata } = useAgentMetadata();
   const providerId = conversationStore?.data.providerId ?? null;
   const agent = agents?.find((candidate) => candidate.id === providerId) ?? null;
   const cliAuthMethod =
@@ -973,6 +957,12 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
           key={store.conversationId}
           store={store}
           composerSlot={composerSlot}
+          providerName={
+            agent?.name ??
+            metadata?.find(({ id }) => id === providerId)?.name ??
+            providerId ??
+            undefined
+          }
           onViewerOpen={handleViewerOpen}
         />
       )}
