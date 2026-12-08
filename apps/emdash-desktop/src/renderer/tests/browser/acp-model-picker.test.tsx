@@ -477,6 +477,46 @@ it('labels an effort-only picker with its current setting', async () => {
   await expect.element(page.getByRole('button', { name: 'Extra High', exact: true })).toBeVisible();
 });
 
+it('tabs through settings to Send without cycling back into the picker', async () => {
+  const collaboration = {
+    ...model,
+    id: 'collaboration_mode',
+    category: 'collaboration_mode',
+    name: 'Collaboration mode',
+  };
+  const access = { ...model, id: 'mode', category: 'mode' };
+  const fast = { ...ultracode, id: 'fast', name: 'Fast mode' };
+  await act(async () =>
+    root.render(
+      <>
+        <AcpModelPicker
+          options={[model, effort, collaboration, fast, ultracode, access]}
+          onChange={vi.fn()}
+        />
+        <button>Send</button>
+        <button>Next</button>
+      </>
+    )
+  );
+  await act(async () =>
+    page.getByRole('button', { name: 'Default (recommended) Extra High' }).click()
+  );
+  for (const control of [
+    page.getByRole('radio', { name: 'Extra High' }),
+    page.getByRole('combobox', { name: 'Collaboration mode' }),
+    page.getByRole('button', { name: 'Fast mode' }),
+    page.getByRole('button', { name: 'Ultracode' }),
+    page.getByRole('combobox', { name: 'Access mode' }),
+    page.getByRole('button', { name: 'Send' }),
+  ]) {
+    await act(async () => userEvent.keyboard('{Tab}'));
+    await expect.element(control).toHaveFocus();
+  }
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  await act(async () => userEvent.keyboard('{Tab}'));
+  await expect.element(page.getByRole('button', { name: 'Next' })).toHaveFocus();
+});
+
 it('names provider-defined speed toggles and announces opaque active tiers', async () => {
   const speed = { ...model, id: 'performance', name: 'Priority processing', category: 'speed' };
   const change = vi.fn();
