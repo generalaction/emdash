@@ -27,6 +27,7 @@ const OPS = {
   queue: 6,
   answer: 2,
   agentDies: 2,
+  sessionGone: 2,
   agentShutsDown: 2,
   agentShutsDownExitFirst: 2,
   reload: 1,
@@ -152,6 +153,7 @@ class World {
         this.pending.shift()?.resolve({ stopReason: 'end_turn' });
         break;
       case 'agentDies':
+      case 'sessionGone':
       case 'agentShutsDown':
       case 'agentShutsDownExitFirst': {
         if (this.state()?.suspended || !this.attached) break;
@@ -167,7 +169,11 @@ class World {
           this.pending.shift()?.resolve({ stopReason: 'end_turn' });
           await this.react();
         }
-        if (op === 'agentShutsDownExitFirst') {
+        if (op === 'sessionGone') {
+          for (const turn of this.pending.splice(0)) {
+            turn.reject({ code: -32002, data: { sessionId: 'session-1' } });
+          }
+        } else if (op === 'agentShutsDownExitFirst') {
           this.h.lastChild.emitExit(1);
           await this.react();
           close();

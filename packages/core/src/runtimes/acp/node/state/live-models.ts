@@ -79,6 +79,7 @@ export type SessionProjectionSource =
   | {
       kind: 'suspended';
       retained?: RetainedPresentation;
+      transcript?: SessionState['transcript'];
       returnedPrompts?: readonly QueuedPrompt[];
     }
   | { kind: 'active'; snapshot: ActivationSnapshot };
@@ -249,9 +250,14 @@ function createProjection(): SessionLiveModels {
           const current = snapshot(source).value;
           if (current.kind === 'active') return current.snapshot.state;
           if (current.kind !== 'suspended') return closedSessionState;
-          return current.returnedPrompts?.length
-            ? { ...suspendedSessionState, returnedPrompts: [...current.returnedPrompts] }
-            : suspendedSessionState;
+          if (!current.transcript && !current.returnedPrompts?.length) return suspendedSessionState;
+          return {
+            ...suspendedSessionState,
+            transcript: current.transcript ?? null,
+            ...(current.returnedPrompts?.length
+              ? { returnedPrompts: [...current.returnedPrompts] }
+              : {}),
+          };
         },
         { name: 'acp-session-state' }
       ),

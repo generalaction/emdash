@@ -139,4 +139,81 @@ describe('conversation restoration', () => {
       context.dispose();
     }
   });
+
+  it('retracts a previously visible refusal at the final transcript boundary, even after retaining it', () => {
+    const context = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(context);
+    const partial = userTurn('started');
+    partial.items.push({
+      kind: 'message',
+      id: 'output',
+      role: 'assistant',
+      seq: 1,
+      text: 'Partial response',
+    });
+    const refused = userTurn('refused', 1);
+    const initial = {
+      generation: 'one',
+      historyRevision: 0,
+      lastCommittedTurnSeq: null,
+      activeTurn: partial,
+    };
+    const sessionState = source<{
+      pendingPermissions: [];
+      transcript: TranscriptSnapshot | null;
+      suspended?: boolean;
+    }>({
+      pendingPermissions: [],
+      transcript: initial,
+    });
+    const disconnect = connectSession(state, { sessionState, plan: source(null) });
+    try {
+      sessionState.set({
+        pendingPermissions: [],
+        transcript: {
+          ...initial,
+          activeTurn: refused,
+          historyRevision: 1,
+          lastCommittedTurnSeq: 0,
+        },
+      });
+      expect(state.transcript.state.activeTurnSnapshot?.id).toBe(refused.id);
+      sessionState.set({ pendingPermissions: [], transcript: null });
+      const position = { generation: 'one', lastCommittedTurnSeq: 0, historyRevision: 2 };
+      sessionState.set({
+        pendingPermissions: [],
+        suspended: true,
+        transcript: { ...position, activeTurn: null },
+      });
+      expect(state.transcript.state.displayTurns.map((turn) => turn.id)).not.toContain(refused.id);
+      expect(
+        state.transcript.applyPage({
+          kind: 'available',
+          position: { ...position, historyRevision: 1, lastCommittedTurnSeq: 1 },
+          turns: [partial, refused],
+          nextCursor: null,
+          coverage: { fromSeq: null, beforeSeq: null },
+        })
+      ).toBe(false);
+      state.transcript.applyPage({
+        kind: 'available',
+        position,
+        turns: [{ ...partial, outcome: { kind: 'error', reason: 'prompt_failed' } }],
+        nextCursor: null,
+        coverage: { fromSeq: null, beforeSeq: null },
+      });
+      expect(state.transcript.state.displayTurns).toMatchObject([
+        {
+          id: partial.id,
+          items: [{ role: 'user' }, { text: 'Partial response' }],
+          outcome: { kind: 'error', reason: 'prompt_failed' },
+        },
+      ]);
+      expect(state.transcript.state.activeTurnSnapshot).toBeNull();
+    } finally {
+      disconnect();
+      state.dispose();
+      context.dispose();
+    }
+  });
 });

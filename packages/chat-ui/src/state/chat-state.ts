@@ -108,6 +108,7 @@ export type ConnectSessionSource = {
   sessionState: LiveReadable<{
     pendingPermissions: readonly AcpPermissionRequest[];
     transcript: TranscriptSnapshot | null;
+    suspended?: boolean;
   }>;
 };
 
@@ -333,7 +334,8 @@ export function connectSession(
   const syncSessionState = (): void => {
     const snapshot = source.sessionState.getSnapshot();
     state.session.setPermissions(snapshot?.pendingPermissions ?? []);
-    if (snapshot && state.transcript.observe(snapshot.transcript)) options.onTurnCommitted?.();
+    if (snapshot && state.transcript.observe(snapshot.transcript, snapshot.suspended))
+      options.onTurnCommitted?.();
   };
 
   const syncPlan = (): void => {

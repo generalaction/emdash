@@ -543,9 +543,27 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
 
     await act(async () => page.getByRole('button', { name: 'Edit queued prompt 2' }).click());
     await editText('Recovered edit');
+    const lateSave = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await lateSave.promise;
+      return {
+        success: false,
+        error: { type: 'invalid_state', message: 'Prompt is no longer queued' },
+      };
+    });
+    await act(async () => save.click());
+    // The head was dispatched before the adapter refused it. A fast refusal can
+    // return even an optimistic prompt before its transcript echo reaches this view.
+    const outstanding = queued.get();
+    await act(async () => runInAction(() => queued.set(outstanding.slice(1))));
+    store.chatState.session.setPendingPrompt({
+      id: original.id,
+      text: original.text,
+      attachments: [],
+    });
     await act(async () => {
       runInAction(() => {
-        returned.set(queued.get());
+        returned.set(outstanding);
         queued.set([]);
       });
     });
@@ -557,6 +575,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
       'Unsent follow-up draft\n\nOriginal queued text\n\nRecovered edit'
     );
     expect(store.draftAttachments.map(({ ref }) => ref.id)).toEqual([attachment.id]);
+    expect(store.chatState.session.state.pendingPrompt).toBeNull();
+    const editError = vi.spyOn(toast, 'error');
+    await act(async () => lateSave.resolve());
+    expect(editError).not.toHaveBeenCalled();
+    editError.mockRestore();
     expect(deleteQueuedPrompt.mock.calls).toEqual([['queued-1'], ['queued-2']]);
     expect(sendPrompt).not.toHaveBeenCalled();
   } finally {

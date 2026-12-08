@@ -160,7 +160,10 @@ export class SessionManager {
         this.publishSubagent(record.input.conversationId, sessionId),
       onRecordClosed: (record) => {
         if (!record.conversation.isCurrentRecord(record)) return;
-        void this.stop(record.input.conversationId, 'process-exited');
+        void this.stop(
+          record.input.conversationId,
+          record.cell.sessionGone ? 'session-gone' : 'process-exited'
+        );
       },
       discardRecord: (record) => {
         record.conversation.discardProvisional(record);
@@ -396,6 +399,7 @@ export class SessionManager {
       if (!entry.isCurrent()) return acpErr.conversationNotFound(input.conversationId);
       const preserved = await entry.preserveSession(lease.value);
       if (!preserved.success) return this.mapWakeError(preserved.error);
+      if (lease.value.cell.sessionGone) return acpErr.invalidState('The agent session has ended.');
       this.lifecycle.recordInput(input.conversationId);
       if (input.placement === 'queue') {
         const state = lease.value.cell.sessionState;
@@ -511,12 +515,12 @@ export class SessionManager {
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {
     const ending = this.retained.get(conversationId);
-    const record = ending?.readyRecord();
-    if (ending && record && cause === 'process-exited') {
+    const record = cause === 'session-gone' ? ending?.currentRecord() : ending?.readyRecord();
+    if (ending && record && (cause === 'process-exited' || cause === 'session-gone')) {
       // The prompt in flight is known unsent only once its request fails: wait for the pipe to
       // close (bounded), then return all of them at once and in order. One found later was in
       // flight, so ahead of the others.
-      await record.cell.settleQueuedSend(UNSENT_SETTLE_MS);
+      if (cause === 'process-exited') await record.cell.settlePendingSend(UNSENT_SETTLE_MS);
       const taken = record.cell.takeUnsentPrompts((late) =>
         ending.returnPrompts(late, taken[0]?.id)
       );
@@ -651,12 +655,13 @@ export class SessionManager {
     limit = 50,
     subagentSessionId?: string
   ): HistoryPage {
-    const record = this.readyRecord(conversationId);
-    if (!record || record.cell.sessionState.transcript === null) return { kind: 'unavailable' };
+    const entry = this.retained.get(conversationId);
+    const record = entry?.readyRecord();
+    if (record?.cell.sessionState.transcript === null) return { kind: 'unavailable' };
     const transcript =
       subagentSessionId === undefined
-        ? record.cell.transcript
-        : record.cell.subagents.get(subagentSessionId);
+        ? (record?.cell.finalHistory ?? record?.cell.transcript ?? entry?.suspendedHistory)
+        : record?.cell.subagents.get(subagentSessionId);
     if (!transcript) return { kind: 'unavailable' };
     const turns = transcript.history;
     const filtered = before === undefined ? turns : turns.filter((turn) => turn.seq < before);
@@ -1119,6 +1124,16 @@ export class SessionManager {
   }
 
   private async interruptRecord(record: SessionRecord): Promise<void> {
+    if (record.cell.sessionGone) {
+      // The parent no longer exists. Waiting for its close RPC to succeed could block
+      // every subsequent restore on this healthy, possibly shared connection.
+      const children = this.router.requestStop(
+        this.routeOwner(record),
+        record.input.conversationId
+      );
+      void this.cancelChildren(record, children);
+      return;
+    }
     void record.cell
       .cancel()
       .then((result) => {

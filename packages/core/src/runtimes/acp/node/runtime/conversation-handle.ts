@@ -58,6 +58,8 @@ export class ConversationHandle {
   private disposedValue = false;
   private evictionPromiseValue: Promise<void> | null = null;
   private retainedValue: RetainedPresentation;
+  private activationWasUntouched = false;
+  private finalHistoryValue: SessionRecord['cell']['finalHistory'] = null;
   /** Queued prompts that never reached the agent; in memory until the composer takes them. */
   private returnedPromptsValue: readonly QueuedPrompt[] = [];
   private desiredRevisionValue = 0;
@@ -376,6 +378,27 @@ export class ConversationHandle {
     return this.stateValue === 'active' ? (this.recordValue ?? undefined) : undefined;
   }
 
+  get suspendedHistory() {
+    return this.stateValue === 'suspended' || this.stateValue === 'stopping'
+      ? this.finalHistoryValue
+      : null;
+  }
+
+  private retainFinalHistory(record: SessionRecord): void {
+    const final = record.cell.finalHistory;
+    if (!final || final === this.finalHistoryValue || !this.isEpochCurrent(record.epoch)) return;
+    this.finalHistoryValue = final;
+    if (this.activationWasUntouched && final.history.length === 0) {
+      // Undo the crash-safety write made before dispatch, now that the first RPC
+      // was definitively refused. Never replace a session with established history.
+      this.unstarted = true;
+      // If process exit already finished, don't turn its suspended intent back into
+      // an active one. This still enables the next send on the surviving handle.
+      if (this.stateValue !== 'suspended') this.saveIntent();
+    }
+    if (this.suspendedHistory) this.publishSuspended();
+  }
+
   isCurrentRecord(record: SessionRecord): boolean {
     return (
       this.isEpochCurrent(record.epoch) &&
@@ -387,6 +410,9 @@ export class ConversationHandle {
   }
 
   syncRecord(record: SessionRecord): void {
+    // The rejection may settle after bounded process-exit teardown. Only its
+    // own generation can correct the history, never a later activation.
+    if (record.cell.finalHistory) this.retainFinalHistory(record);
     if (!this.canPublishRecord(record)) return;
     if (this.stateValue === 'active') this.captureRetained(record);
     const snapshot = this.buildSnapshot(record);
@@ -402,7 +428,12 @@ export class ConversationHandle {
     if (record && this.canPublishRecord(record)) return record.cell.sessionState;
     return this.stateValue === 'killed' || this.stateValue === 'closed'
       ? closedSessionState
-      : suspendedSessionState;
+      : this.suspendedHistory
+        ? {
+            ...suspendedSessionState,
+            transcript: { ...this.suspendedHistory.position, activeTurn: null },
+          }
+        : suspendedSessionState;
   }
 
   materializationInput(): AcpStartInput {
@@ -493,7 +524,7 @@ export class ConversationHandle {
   ): Promise<Result<void, ActivationStartError>> {
     if (!this.isCurrentRecord(record)) return acpErr.conversationNotFound(this.conversationId);
     const saved = await this.deps.persistIntent(() => {
-      if (!this.isCurrentRecord(record)) return null;
+      if (!this.isCurrentRecord(record) || record.cell.sessionGone) return null;
       const sessionId = record.cell.acpSessionId;
       const replacePresentation = materialized && record.resumeOutcome === 'replaced-by-new';
       const retained = replacePresentation
@@ -505,12 +536,14 @@ export class ConversationHandle {
         onPersisted: () => {
           if (!this.isEpochCurrent(record.epoch)) return;
           this.descriptor = { ...this.descriptor, sessionId };
-          this.unstarted = unstarted;
+          if (!record.cell.sessionGone) this.unstarted = unstarted;
           this.initialQueueConsumed = initialQueueConsumed;
           if (replacePresentation) {
             this.retainedValue = emptyRetainedPresentation(this.retainedValue.configured);
           }
           if (materialized) {
+            this.activationWasUntouched = unstarted;
+            this.finalHistoryValue = null;
             this.everMaterialized = true;
           }
         },
@@ -617,6 +650,9 @@ export class ConversationHandle {
     this.deps.projection.source.set({
       kind: 'suspended',
       retained: this.retainedValue,
+      transcript: this.finalHistoryValue
+        ? { ...this.finalHistoryValue.position, activeTurn: null }
+        : null,
       returnedPrompts: this.returnedPromptsValue,
     });
     this.deps.listProjector.suspend(this.descriptor);
