@@ -376,9 +376,11 @@ While a rematerialized session's provider config catalog is pending, the handle 
 retained catalog to avoid transiently removing its controls. A ready catalog atomically replaces
 all retained model, effort, mode, and collaboration-mode groups; explicit empty or unsupported
 groups are authoritative and must not fall back to retained values. Successful `newSession` and
-`loadSession` handshakes end the pending phase; omitted or null config options produce a ready empty
-catalog. Available commands have a separate readiness lifecycle and are retained independently
-while materialization is pending.
+`loadSession` handshakes end the pending phase. A catalog in the response supersedes earlier
+configuration notifications, including when the response explicitly gives `[]` or `null`. If the
+response omits the catalog, use the last catalog received on this activation, or an empty catalog
+if none arrived. Available commands have a separate readiness lifecycle and are retained
+independently while materialization is pending.
 
 On worker boot, every valid persisted intent is restored only as a lightweight suspended index row;
 the worker never starts a provider from disk. The first desktop `attach` hydrates a handle using a

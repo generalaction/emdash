@@ -210,9 +210,6 @@ export class SessionMaterializer {
           epoch,
           scope
         );
-        record.cell.applySessionMeta({
-          configOptions: response.configOptions,
-        });
         // Routed now, not after the options below, so its next updates reach it directly.
         if (!pending.claim(response.sessionId, input.conversationId)) {
           await this.callbacks.discardRecord(record);
@@ -220,6 +217,9 @@ export class SessionMaterializer {
             'The agent gave this conversation the session of one of its subagents.'
           );
         }
+        // claim() delivers notifications held during session/new. As with loadSession,
+        // let the response's catalog supersede those; an omitted catalog preserves them.
+        record.cell.applySessionMeta({ configOptions: response.configOptions });
         await this.applyDesiredConfiguration(record, entry, {
           defaults: binding.behavior.newSessionDefaults,
           fresh: true,

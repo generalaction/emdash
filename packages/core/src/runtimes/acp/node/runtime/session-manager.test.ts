@@ -2261,6 +2261,89 @@ describe('provider-native option persistence', () => {
     expect(h.agent.newSession).not.toHaveBeenCalled();
     await runtime.dispose();
   });
+  it.each(['omitted', 'withdrawn', 'empty'] as const)(
+    'checks a dormant choice against the completed new-session catalog (%s)',
+    async (catalog) => {
+      const h = makeAcpHarness();
+      const runtime = new AcpRuntime(h.deps);
+      const input = makeStartInput();
+      const initial = { ...effortConfigOption('low'), type: 'select' as const };
+      const onlyLow = { ...initial, options: [{ value: 'low', name: 'Low' }] };
+      h.agent.newSession.mockImplementationOnce(async () => {
+        await h.client().sessionUpdate({
+          sessionId: 'session-1',
+          update: { sessionUpdate: 'config_option_update', configOptions: [initial] },
+        });
+        return {
+          sessionId: 'session-1',
+          ...(catalog === 'omitted' ? {} : { configOptions: catalog === 'empty' ? [] : [onlyLow] }),
+        };
+      });
+      h.agent.setSessionConfigOption.mockResolvedValue({
+        configOptions: [{ ...initial, currentValue: 'high' }],
+      });
+      try {
+        expect((await runtime.attachSession(input)).success).toBe(true);
+        expect((await runtime.setOption(input.conversationId, initial.id, 'high')).success).toBe(
+          true
+        );
+        expect(h.agent.newSession).not.toHaveBeenCalled();
+        expect((await runtime.sendPrompt(input.conversationId, { text: 'wake' })).success).toBe(
+          true
+        );
+        expect(
+          h.agent.setSessionConfigOption.mock.calls.map(([r]) => [r.configId, r.value])
+        ).toEqual(catalog === 'omitted' ? [[initial.id, 'high']] : []);
+        expect(h.agent.prompt).toHaveBeenCalledOnce();
+      } finally {
+        await runtime.dispose();
+      }
+    }
+  );
+  it('revalidates stopped-session choices after loading and again after switching model', async () => {
+    const h = makeAcpHarness();
+    const runtime = new AcpRuntime(h.deps);
+    const input = makeStartInput();
+    const models = {
+      ...modelConfigOption('a'),
+      options: ['a', 'b'].map((value) => ({ value, name: value })),
+    };
+    const effort = effortConfigOption('low');
+    const sessionId = 'prior-session';
+    h.agent.newSession.mockResolvedValueOnce({
+      sessionId,
+      configOptions: [models, effort, collaborationModeConfigOption('default')],
+    });
+    h.agent.loadSession.mockResolvedValueOnce({ configOptions: [models, effort] });
+    h.agent.setSessionConfigOption.mockResolvedValue({
+      configOptions: [
+        { ...models, currentValue: 'b' },
+        { ...effort, options: [{ value: 'low', name: 'Low' }] },
+      ],
+    });
+    try {
+      expect((await runtime.startSession(input, 'resume')).success).toBe(true);
+      await runtime.stopSession(input.conversationId);
+      // All three were offered before stop. The loaded session has no collaboration
+      // mode, and choosing B withdraws High from its subsequent catalog.
+      for (const [id, value] of [
+        ['collaboration_mode', 'plan'],
+        ['reasoning_effort', 'high'],
+        ['model', 'b'],
+      ] as const) {
+        expect((await runtime.setOption(input.conversationId, id, value)).success).toBe(true);
+      }
+      expect(h.agent.setSessionConfigOption).not.toHaveBeenCalled();
+      expect((await runtime.sendPrompt(input.conversationId, { text: 'wake' })).success).toBe(true);
+      expect(h.agent.loadSession).toHaveBeenCalledOnce();
+      expect(h.agent.setSessionConfigOption.mock.calls.map(([r]) => r)).toEqual([
+        { sessionId, configId: 'model', value: 'b' },
+      ]);
+      expect(h.agent.prompt).toHaveBeenCalledOnce();
+    } finally {
+      await runtime.dispose();
+    }
+  });
   it('applies a newer selection received while the initial settings are applying', async () => {
     const h = makeAcpHarness();
     let selected = 'default-model';
