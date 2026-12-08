@@ -178,9 +178,8 @@ function ModelChoices({
       }}
       autoHighlight
     >
-      <div style={{ paddingInline: 2 }}>
+      <div className="px-0.5">
         <Combobox.Input
-          className="border-b-0!"
           inputRef={inputRef}
           showTrigger={false}
           leftAddon={<Search aria-hidden="true" size={14} />}
@@ -190,7 +189,6 @@ function ModelChoices({
           placeholder="Search models…"
         />
       </div>
-      <div aria-hidden="true" className="-mx-1.5 border-b border-(--em-border-subtle)" />
       <Combobox.Empty style={{ display: 'contents' }}>
         <div className="px-2 py-2 text-xs text-foreground-muted">
           {choices.length ? 'No matching models' : 'No models available'}
@@ -646,17 +644,7 @@ export function AcpModelPicker({
           </div>
         </div>
         {hasFooter && (
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              flexShrink: 0,
-              alignItems: 'center',
-              gap: '0.25rem',
-              borderTop: '1px solid var(--em-border-subtle)',
-              padding: '0.25rem 0.375rem 0.375rem',
-            }}
-          >
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-(--em-border-subtle) px-1.5 pt-1 pb-1.5">
             {speeds.map((option) =>
               option.type === 'boolean' || isOnOffOption(option) ? (
                 <FooterToggle
