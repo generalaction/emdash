@@ -1082,6 +1082,7 @@ export function ChatComposer({
           <PromptEditor
             ref={queuedEditorRef}
             value={queuedEditText}
+            startAtEnd
             viewportClassName={styles.editorArea}
             placeholder="Edit queued prompt"
             ariaLabel="Edit queued prompt"

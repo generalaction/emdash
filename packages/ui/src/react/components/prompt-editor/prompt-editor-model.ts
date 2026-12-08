@@ -157,6 +157,7 @@ export class PromptEditorModel implements PromptEditorRef {
     }
     if (!view.ready && view.viewport.contains(editor.view.dom)) {
       view.ready = true;
+      if (options.startAtEnd) editor.commands.setTextSelection(editor.state.doc.content.size);
       if (this.focusRequested) this.focus();
       view.viewport.scrollTop = this.scrollTop;
       view.viewport.scrollLeft = this.scrollLeft;

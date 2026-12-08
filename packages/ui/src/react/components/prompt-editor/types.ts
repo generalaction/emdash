@@ -121,6 +121,8 @@ export interface PromptEditorProps {
    * change the document through model commands, not a controlled-value echo.
    */
   value?: string;
+  /** Place the caret after the last character when the editor view first mounts. */
+  startAtEnd?: boolean;
   /** Controlled placeholder text when the editor is empty. */
   placeholder?: string;
   /** Accessible name of the editable text field. */

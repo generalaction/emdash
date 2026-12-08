@@ -427,6 +427,8 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await expect.element(visibleEditor).toHaveTextContent(original.text);
     expect(parent.querySelector('textarea')).toBeNull();
     expect(save.element().querySelector('svg.lucide-check')).not.toBeNull();
+    await act(async () => userEvent.keyboard('!'));
+    expect(visibleEditor.element().textContent).toBe(`${original.text}!`);
     await editText('Discard this');
     await act(async () => userEvent.keyboard('{Escape}'));
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
