@@ -21,7 +21,7 @@ import { TaskStore } from '@core/features/tasks/api/browser/stores/task-store';
 import { mapTaskRowToTask } from '@core/features/tasks/api/node/utils/utils';
 import type { ConversationEvent } from '@core/primitives/conversations/api';
 import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
-import { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
+import { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { tasks as taskRows } from '@core/services/app-db/node/schema';
 import { conversationWireEvents } from './event-host';
 import { getConversationsForTask } from './getConversationsForTask';
@@ -107,7 +107,7 @@ function testWire() {
 }
 let wire: ReturnType<typeof testWire>;
 const tasks: TaskStore[] = [];
-const panes: PaneStore[] = [];
+const layouts: PaneLayoutStore[] = [];
 const events: ConversationEvent[] = [];
 let offEvents: () => void;
 const a = { projectId: 'p', taskId: 'a' };
@@ -131,7 +131,7 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
-  for (const pane of panes.splice(0)) pane.dispose();
+  for (const layout of layouts.splice(0)) layout.dispose();
   for (const task of tasks.splice(0)) {
     releaseConversationSessionManager(task.data.id);
     releaseAcpChatResourceManager(task.data.id);
@@ -168,13 +168,13 @@ async function openTask(owner: typeof a, visible = false) {
   store.transitionToProvisioned(task, '/repo', `workspace-${task.id}`);
   const manager = conversationRegistry.get(task.id)!;
   await manager.list.load();
-  const pane = new PaneStore(
+  const layout = new PaneLayoutStore(
     createTabRegistry([acpChatTabProvider, acpSubagentTabProvider, conversationTabProvider]),
-    { viewId: task.id, ...owner },
-    { isViewActive: () => visible }
+    { viewId: task.id, ...owner }
   );
-  panes.push(pane);
-  return { manager, pane, stats: () => taskConversationStats(store) };
+  layouts.push(layout);
+  layout.setViewActive(visible);
+  return { manager, layout, pane: layout.focusedPane, stats: () => taskConversationStats(store) };
 }
 
 describe('device-local task membership over Wire', () => {
@@ -237,6 +237,33 @@ describe('device-local task membership over Wire', () => {
     expect(from.pane.tabOrder).toHaveLength(1);
     await link(b);
     await vi.waitFor(() => expect(from.pane.tabOrder).toEqual([]));
+  });
+
+  describe.each(['splitRight', 'moveTab'] as const)('after %s', (transfer) => {
+    it.each(['acp-chat', 'conversation', 'acp-subagent'] as const)(
+      'closes the %s tab in its current pane on a conversation move',
+      async (kind) => {
+        seed(a, kind === 'conversation' ? 'pty' : 'acp');
+        seed(a, 'acp', 'keep');
+        const { layout, pane, manager } = await openTask(a);
+        layout.open('acp-chat', { conversationId: 'keep' });
+        const keep = pane.activeTabId!;
+        layout.open(kind, { conversationId: 'chat', sessionId: 'child' });
+        const moved = pane.activeTabId!;
+        if (transfer === 'splitRight') layout.splitRight();
+        else {
+          const origin = layout.activePaneId;
+          layout.moveTab(moved, origin, layout.insertPane(origin, 'right')!);
+        }
+        const owner = layout.focusedPane;
+        expect(owner).not.toBe(pane);
+        expect(owner.tabOrder).toEqual([moved]);
+        await link(b);
+        await vi.waitFor(() => expect(manager.conversations.has('chat')).toBe(false));
+        expect(owner.tabOrder).toEqual([]);
+        expect(layout.groups.map((group) => group.pane.tabOrder)).toEqual([[keep]]);
+      }
+    );
   });
 
   it('retiring a moved chat does not revoke commands from a manually opened destination tab', async () => {
