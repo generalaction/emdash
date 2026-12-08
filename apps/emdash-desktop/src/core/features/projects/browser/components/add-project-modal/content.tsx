@@ -20,7 +20,7 @@ export function PickExistingPanel({
   onInitializeChange,
   getProjectsClient,
   inspectionError,
-  initializationError,
+  pickError,
   untrustedRepositoryNotice,
 }: {
   strategy: Strategy;
@@ -30,7 +30,7 @@ export function PickExistingPanel({
   onInitializeChange(value: boolean): void;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
   inspectionError?: string;
-  initializationError?: string;
+  pickError?: string;
   /** Replaces the inspection error when Git refused the repository for its ownership. */
   untrustedRepositoryNotice?: ReactNode;
 }) {
@@ -58,8 +58,8 @@ export function PickExistingPanel({
           <p className="p-2 text-xs text-foreground-muted">{inspectionError}</p>
         </div>
       )}
-      {(enclosing || target.existingProject) && (
-        <Alert.Root status="info" className="break-words">
+      {(enclosing || target.existingProject || pickError) && (
+        <Alert.Root status={pickError ? 'destructive' : 'info'} className="break-words">
           {enclosing && target.canInitialize ? (
             <>
               <Alert.Title>
@@ -81,15 +81,13 @@ export function PickExistingPanel({
                     ' Files already tracked by the enclosing repository will stay tracked there.'}
                 </Alert.Description>
               )}
-              {target.initGitRepository && initializationError && (
-                <Alert.Description>Could not add project: {initializationError}</Alert.Description>
-              )}
             </>
-          ) : (
+          ) : target.existingProject ? (
             <Alert.Title>
-              This folder is already a project: {target.existingProject?.name}.
+              This folder is already a project: {target.existingProject.name}.
             </Alert.Title>
-          )}
+          ) : null}
+          {pickError && <Alert.Description>Could not add project: {pickError}</Alert.Description>}
         </Alert.Root>
       )}
       {target.canInitialize && (

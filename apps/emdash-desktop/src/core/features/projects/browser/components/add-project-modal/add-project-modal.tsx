@@ -174,9 +174,9 @@ export const AddProjectModal = observer(function AddProjectModal({
 
   const [pickedPath, setPickedPath] = useState(initialPath);
   const [initializeOverride, setInitializeOverride] = useState<boolean>();
-  const [initializationError, setInitializationError] = useState<string>();
+  const [pickError, setPickError] = useState<string>();
   const changeInitialization = (value?: boolean) => {
-    setInitializationError(undefined);
+    setPickError(undefined);
     setInitializeOverride(value);
   };
   const createRepositoryState = useCreateRepositoryMode(
@@ -325,11 +325,10 @@ export const AddProjectModal = observer(function AddProjectModal({
     }
 
     const manager = getProjectManagerStore();
-    const initializingPick = mode === 'pick' && target.enclosing && target.initGitRepository;
-    setInitializationError(undefined);
+    setPickError(undefined);
     try {
       const result = await manager.startProjectCreation(projectType, data, { id });
-      if (initializingPick && result.kind === 'creating') {
+      if (mode === 'pick' && result.kind === 'creating') {
         const completion = await result.completion;
         if (!completion.success) {
           throw new Error(
@@ -364,14 +363,16 @@ export const AddProjectModal = observer(function AddProjectModal({
       navigate(projectViewDef({ projectId: result.projectId }));
     } catch (error) {
       log.error(error);
-      modal.setCloseGuard(false);
-      setSubmitState('idle');
-      if (initializingPick) {
+      if (mode === 'pick') {
         manager.removeUnregisteredProject(id);
-        setInitializationError(error instanceof Error ? error.message : String(error));
+        setPickError(error instanceof Error ? error.message : String(error));
+        setInitializeOverride(undefined);
+        await pickPathStatusQuery.refetch();
       } else {
         toast.error('Failed to check project', { description: String(error) });
       }
+      modal.setCloseGuard(false);
+      setSubmitState('idle');
     }
   };
 
@@ -483,7 +484,7 @@ export const AddProjectModal = observer(function AddProjectModal({
               }}
               target={target}
               onInitializeChange={changeInitialization}
-              initializationError={initializationError}
+              pickError={pickError}
               getProjectsClient={getProjectsClient}
               inspectionError={
                 pickPathInspectionError?.message ?? pickPathStatusQuery.error?.message

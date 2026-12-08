@@ -503,11 +503,11 @@ describe('AddProjectModal', () => {
     }
   );
 
-  it('keeps a failed nested initialization in the dialog and lets the user open the parent instead', async () => {
+  it('returns to the inspected default and keeps the error when nested initialization itself fails', async () => {
     mocks.inspectProjectPath.mockResolvedValue({
       isDirectory: true,
       isGitRepo: true,
-      enclosingRepository: { path: '/repo', hasTrackedFiles: false },
+      enclosingRepository: { path: '/repo', hasTrackedFiles: true },
     });
     mocks.startProjectCreation.mockImplementation(async (_type, _data, { id }) => ({
       kind: 'creating',
@@ -522,6 +522,7 @@ describe('AddProjectModal', () => {
       await view.render();
       const create = page.getByRole('button', { name: /^Create(?! Repository)/ });
       await expect.element(create).toBeEnabled();
+      await act(async () => page.getByText('Initialize git repository', { exact: true }).click());
       await act(async () => create.click());
       await expect
         .element(page.getByRole('alert'))
@@ -531,13 +532,83 @@ describe('AddProjectModal', () => {
       );
       expect(mocks.modalDismiss).not.toHaveBeenCalled();
       expect(mocks.navigate).not.toHaveBeenCalled();
-      await act(async () => page.getByText('Initialize git repository', { exact: true }).click());
-      await expect.element(page.getByRole('alert')).not.toHaveTextContent('permission denied');
+      await expect.element(page.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+      await expect.element(page.getByRole('button', { name: '/repo', exact: true })).toBeVisible();
+      expect(mocks.inspectProjectPath).toHaveBeenCalledTimes(2);
       await expect.element(create).toBeEnabled();
     } finally {
       await view.unmount();
     }
   });
+
+  it.each(['repository root', 'deleted folder', 'claimed project'])(
+    'refreshes the picked folder after registration fails: %s',
+    async (outcome) => {
+      const path = '/repo/sub';
+      mocks.inspectProjectPath
+        .mockResolvedValueOnce({
+          isDirectory: true,
+          isGitRepo: true,
+          enclosingRepository: { path: '/repo', hasTrackedFiles: false },
+        })
+        .mockResolvedValue({
+          isDirectory: outcome !== 'deleted folder',
+          isGitRepo: outcome !== 'deleted folder',
+          existingProject:
+            outcome === 'claimed project' ? { id: 'existing', name: 'Other project' } : undefined,
+        });
+      mocks.startProjectCreation
+        .mockResolvedValueOnce({
+          kind: 'creating',
+          projectId: 'attempt',
+          completion: Promise.resolve({
+            success: false,
+            error: { type: 'registration-failed', message: 'Could not save this project.' },
+          }),
+        })
+        .mockResolvedValue({ kind: 'existing', projectId: 'saved' });
+      const view = mount(<AddProjectModal initialPath={path} />);
+      try {
+        await view.render();
+        const create = page.getByRole('button', { name: /^Create(?! Repository)/ });
+        await expect.element(create).toBeEnabled();
+        await act(async () => create.click());
+        await expect
+          .element(page.getByRole('alert'))
+          .toHaveTextContent('Could not save this project.');
+        expect(mocks.inspectProjectPath.mock.calls).toEqual(
+          Array(2).fill([{ type: 'local', path, includeTrackedFiles: true }])
+        );
+        await expect
+          .element(page.getByRole('alert'))
+          .not.toHaveTextContent('inside the Git repository');
+        expect(page.getByRole('switch').query()).toBeNull();
+        await expect.element(page.getByRole('button', { name: path, exact: true })).toBeVisible();
+        if (outcome === 'deleted folder') {
+          await expect.element(create).toBeDisabled();
+        } else if (outcome === 'claimed project') {
+          await act(async () => page.getByRole('button', { name: 'Go to project' }).click());
+          expect(mocks.navigate).toHaveBeenCalledWith(
+            expect.objectContaining({ params: { projectId: 'existing' } })
+          );
+          expect(mocks.startProjectCreation).toHaveBeenCalledOnce();
+        } else {
+          await act(async () => create.click());
+          expect(
+            mocks.startProjectCreation.mock.calls.map(([, data]) => [
+              data.path,
+              data.initGitRepository,
+            ])
+          ).toEqual([
+            [path, true],
+            [path, false],
+          ]);
+        }
+      } finally {
+        await view.unmount();
+      }
+    }
+  );
 
   it('identifies an existing enclosing project on the selected machine and goes to it without creating', async () => {
     const hosts = createMockHostsRuntime({ 'box-1': { kind: 'ready', generation: 1 } });
