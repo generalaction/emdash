@@ -489,6 +489,7 @@ export function ChatRoot(props: ChatRootProps) {
     expanded: (_id: string) => false,
     active,
     compactActivity: props.compactActivity,
+    providerId: state().providerId,
     plan: () => state().session.state.plan,
     pendingToolCallIds: () => state().session.state.pendingToolCallIds,
     terminalOutput: (terminalId: string) => state().session.state.terminalOutput(terminalId),

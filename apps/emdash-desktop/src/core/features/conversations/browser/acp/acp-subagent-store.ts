@@ -12,6 +12,7 @@ import { action, makeObservable, observable, runInAction } from 'mobx';
 import { getChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
 import { getSharedChatContext } from '@core/features/conversations/api/browser/chat/shared-chat-context';
 import { getConversationsClient } from '@core/features/conversations/api/browser/client';
+import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { log } from '@core/primitives/logging/browser/logger';
 import { asValueSource, replicaValueState } from './acp-live-session';
 
@@ -48,9 +49,11 @@ export class AcpSubagentStore {
     readonly projectId: string,
     readonly taskId: string
   ) {
+    const conversation = conversationRegistry.get(taskId)?.conversations.get(conversationId)?.data;
     this.scope = createScope({ label: `acp-subagent:${conversationId}:${sessionId}` });
     this.chatState = getChatUiRuntime().createChatState(this.chatContext, {
       uri: `${conversationId}#subagent:${sessionId}`,
+      providerId: conversation?.providerId,
     });
     makeObservable(this, {
       loading: observable,
