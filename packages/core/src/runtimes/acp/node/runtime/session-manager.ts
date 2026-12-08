@@ -655,12 +655,13 @@ export class SessionManager {
     limit = 50,
     subagentSessionId?: string
   ): HistoryPage {
-    const record = this.readyRecord(conversationId);
-    if (!record || record.cell.sessionState.transcript === null) return { kind: 'unavailable' };
+    const entry = this.retained.get(conversationId);
+    const record = entry?.readyRecord();
+    if (record?.cell.sessionState.transcript === null) return { kind: 'unavailable' };
     const transcript =
       subagentSessionId === undefined
-        ? record.cell.transcript
-        : record.cell.subagents.get(subagentSessionId);
+        ? (record?.cell.finalHistory ?? record?.cell.transcript ?? entry?.suspendedHistory)
+        : record?.cell.subagents.get(subagentSessionId);
     if (!transcript) return { kind: 'unavailable' };
     const turns = transcript.history;
     const filtered = before === undefined ? turns : turns.filter((turn) => turn.seq < before);

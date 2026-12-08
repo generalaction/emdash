@@ -85,7 +85,7 @@ export class SessionCell {
   private agentOutputCount = 0;
   /** Evidence for this prompt, not a notification or a late update to an older tool. */
   private promptReactedTo = false;
-  private missingSession = false;
+  private finalHistoryValue: Pick<AcpTranscriptParser, 'history' | 'position'> | null = null;
   private lastRunningAgentCount = 0;
   private readonly effectDriver: MachineEffectDriver<Effect>;
   private preparedPromptEffects: Effect[] | null = null;
@@ -132,7 +132,11 @@ export class SessionCell {
   }
 
   get sessionGone(): boolean {
-    return this.missingSession;
+    return this.finalHistoryValue !== null;
+  }
+
+  get finalHistory() {
+    return this.finalHistoryValue;
   }
 
   setAcpSessionId(sessionId: string): void {
@@ -145,7 +149,11 @@ export class SessionCell {
     return {
       ...state,
       // Partial replay is never an authoritative transcript position.
-      transcript: state.lifecycle === 'replaying' ? null : this.transcript.snapshot,
+      transcript: this.finalHistory
+        ? { ...this.finalHistory.position, activeTurn: null }
+        : state.lifecycle === 'replaying'
+          ? null
+          : this.transcript.snapshot,
     };
   }
 
@@ -267,7 +275,11 @@ export class SessionCell {
 
   push(event: NormalizedEvent): void {
     if (event.kind === 'ignored') return;
-    if (!this.promptReactedTo && this.transcript.advancesForeground(event))
+    if (
+      !this.promptReactedTo &&
+      !(event.kind === 'message' && event.role === 'user') &&
+      this.transcript.advancesForeground(event)
+    )
       this.promptReactedTo = true;
     if (this.isTranscriptEvent(event) && !(event.kind === 'message' && event.role === 'user')) {
       this.agentOutputCount += 1;
@@ -691,6 +703,7 @@ export class SessionCell {
           }
         : {}),
     });
+    const optimisticSeq = this.transcript.activeTurn!.seq;
     this.emitTranscriptChanged();
 
     let outcome: TranscriptTurnOutcome;
@@ -750,9 +763,22 @@ export class SessionCell {
         requestedSessionId &&
         isSessionNotFound(e, requestedSessionId, this.deps.isSessionNotFound)
       ) {
-        this.missingSession = true;
+        if (this.promptReactedTo) this.transcript.settleTurn(outcome);
+        // A provider echo can give the optimistic user message another id and move it
+        // into history. Retract the whole unanswered suffix, never a previous turn.
+        const history = this.promptReactedTo
+          ? this.transcript.history
+          : this.transcript.history.filter((turn) => turn.seq < optimisticSeq);
+        this.finalHistoryValue = {
+          history,
+          position: {
+            ...this.transcript.position,
+            historyRevision: this.transcript.historyRevision + 1,
+            lastCommittedTurnSeq: history.at(-1)?.seq ?? null,
+          },
+        };
+        this.emitTranscriptChanged();
         if (!this.promptReactedTo) this.keepUnsent(prompt);
-        else if (!this.disposed) this.transcript.settleTurn(outcome);
         // Never TurnEnded here: that would commit a refused user turn and send the queue
         // head. Closing just this cell drains permissions and children; the adapter lives.
         if (!this.disposed) this.processClosed(null);

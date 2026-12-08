@@ -173,6 +173,14 @@ describe('the adapter lives but the CLI session is gone', () => {
       expect(state(rt)?.returnedPrompts).toEqual(queued);
       expect(seen).toEqual([['A', 'B edited']]);
       expect(sentTexts(h)).toEqual(['first', 'A']);
+      expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+        data: {
+          kind: 'available',
+          turns: [
+            { items: [{ text: 'first' }], outcome: { kind: 'error', reason: 'prompt_failed' } },
+          ],
+        },
+      });
       expect(h.agent.loadSession).not.toHaveBeenCalled();
       expect(h.lastChild.kill).not.toHaveBeenCalled();
       for (const prompt of queued) rt.deleteQueuedPrompt(CONVERSATION, prompt.id);
@@ -256,6 +264,23 @@ describe('the adapter lives but the CLI session is gone', () => {
     }
   });
 
+  it('retracts a refusal that settles after the adapter-exit hand-back window', async () => {
+    const { rt, h, handed } = await handedSilently();
+    try {
+      h.lastChild.emitExit(1);
+      await vi.waitFor(() => expect(state(rt)?.suspended).toBe(true), { timeout: 3000 });
+      expect(returnedTexts(rt)).toEqual(['queued two']);
+      handed.reject(missingSession);
+      await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued one', 'queued two']));
+      expect(state(rt)?.transcript).toMatchObject({ activeTurn: null, lastCommittedTurnSeq: 0 });
+      expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+        data: { kind: 'available', turns: [{ items: [{ text: 'first' }] }] },
+      });
+    } finally {
+      await rt.dispose();
+    }
+  });
+
   it('does not return a dequeued prompt the provider answered before losing the session', async () => {
     const { rt, h, handed } = await handedSilently();
     try {
@@ -269,13 +294,68 @@ describe('the adapter lives but the CLI session is gone', () => {
       handed.reject(missingSession);
       await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued two']));
       expect(sentTexts(h)).toEqual(['first', 'queued one']);
+      expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+        data: {
+          kind: 'available',
+          turns: [
+            { items: [{ text: 'first' }] },
+            {
+              items: [{ text: 'queued one' }, { text: 'Started' }],
+              outcome: { kind: 'error', reason: 'prompt_failed' },
+            },
+          ],
+        },
+      });
     } finally {
       await rt.dispose();
     }
   });
 
+  it.each([false, true])(
+    'retracts a first refusal (provider echoed: %s) and can replace the unused session',
+    async (echo) => {
+      const h = makeAcpHarness();
+      const rt = new AcpRuntime(h.deps);
+      const turn = deferred<{ stopReason: 'end_turn' }>();
+      try {
+        await rt.startSession(makeStartInput({ conversationId: CONVERSATION }), 'resume');
+        h.agent.prompt.mockReturnValueOnce(turn.promise);
+        await rt.sendPrompt(CONVERSATION, { text: 'first manual' });
+        expect(state(rt)?.transcript?.activeTurn?.items[0]).toMatchObject({ text: 'first manual' });
+        if (echo)
+          await h.client().sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              messageId: 'provider-echo',
+              content: { type: 'text', text: 'first manual' },
+            },
+          });
+        turn.reject(missingSession);
+        await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['first manual']));
+        expect
+          .soft(state(rt)?.transcript)
+          .toMatchObject({ lastCommittedTurnSeq: null, activeTurn: null });
+        expect
+          .soft(await rt.loadHistory(CONVERSATION))
+          .toMatchObject({ data: { kind: 'available', turns: [] } });
+        h.agent.loadSession.mockRejectedValueOnce(missingSession);
+        h.agent.newSession.mockResolvedValueOnce({ sessionId: 'replacement' });
+        expect(await rt.sendPrompt(CONVERSATION, { text: 'try again' })).toMatchObject({
+          success: true,
+        });
+        expect(h.agent.prompt.mock.calls.at(-1)?.[0].sessionId).toBe('replacement');
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
+
   it.each([
     { code: -32002, data: { uri: '/missing/file' } },
+    { code: -32002, data: { uri: 'file:///missing.ts', sessionId: 'session-1' } },
+    { code: -32002, data: { uri: 'mcp://docs/resource', sessionId: 'session-1' } },
+    { code: -32002, data: { uri: 'other-session', sessionId: 'session-1' } },
     { code: -32002, data: { sessionId: 'other' } },
     { code: -32002, message: 'Resource not found' },
     { code: -32603, data: { sessionId: 'session-1' } },

@@ -603,9 +603,11 @@ export class AcpChatStore {
         saved = true;
         return true;
       }
-      this._toastError('Failed to edit queued prompt', result.error);
+      // The editor owns its inline retry state. A hand-back can recover this edit
+      // on either side of the RPC reply; don't leave a stale global error behind.
+      if (!edit) this._toastError('Failed to edit queued prompt', result.error);
     } catch (error) {
-      this._toastError('Failed to edit queued prompt', error);
+      if (!edit) this._toastError('Failed to edit queued prompt', error);
     } finally {
       runInAction(() => {
         if (edit && this.queuedPromptEdit === edit) {

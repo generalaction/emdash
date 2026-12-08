@@ -16,8 +16,7 @@ export function isSessionNotFound(
       error.code === -32002 &&
       data &&
       typeof data === 'object' &&
-      (('sessionId' in data && data.sessionId === sessionId) ||
-        ('uri' in data && data.uri === sessionId))
+      ('uri' in data ? data.uri === sessionId : 'sessionId' in data && data.sessionId === sessionId)
     )
       return true;
     error = 'cause' in error ? error.cause : undefined;
