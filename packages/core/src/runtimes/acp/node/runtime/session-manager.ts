@@ -446,7 +446,8 @@ export class SessionManager {
       return acpErr.conversationNotFound(conversationId);
     }
     const record = this.readyRecord(conversationId);
-    return record ? record.cell.reorderQueue(ids) : ok();
+    if (record) return record.cell.reorderQueue(ids);
+    return ids.length === 0 ? ok() : acpErr.invalidState('Prompt is no longer queued');
   }
 
   async cancel(
@@ -454,7 +455,9 @@ export class SessionManager {
     expectedTurnId?: string | null
   ): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
-    if (!record) return ok();
+    if (!record) {
+      return expectedTurnId === undefined ? ok() : acpErr.invalidState('Chat session is not ready');
+    }
     if (expectedTurnId !== undefined) {
       const current = record.cell.sessionState;
       if (!current.canCancel || current.activeTurnId !== expectedTurnId) return ok();

@@ -13,6 +13,7 @@ import '@emdash/chat-ui/style.css';
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { ChatComposer, type PromptEditorModel } from '@emdash/ui/react/components';
+import { toast } from '@emdash/ui/react/primitives';
 import '@emdash/ui/style.css';
 import {
   client,
@@ -187,6 +188,59 @@ it('ellipsizes the empty composer on one line at narrow widths', async () => {
     parent.remove();
   }
 });
+
+it.each(['closed', 'unusable', 'detached during reorder'])(
+  'explains why Send now cannot finish (%s)',
+  async (reason) => {
+    installChatUiRuntime(chatUi);
+    const context = chatUi.createChatContext();
+    fixture.context = context;
+    const store = new AcpChatStore('startup-diagnostic', 'project-1', 'task-1');
+    const notice = vi.spyOn(toast, 'error');
+    const reorder = vi.fn(async () => {
+      runInAction(() => {
+        store.session = null;
+      });
+      return ok(undefined);
+    });
+    const cancelTurn = vi.fn();
+    try {
+      runInAction(() => {
+        store.session = {
+          usable: reason !== 'unusable',
+          config: { current: () => ({}) },
+          sessionState: {
+            current: () =>
+              reason === 'detached during reorder'
+                ? {
+                    lifecycle: 'working',
+                    activeTurnId: 'old',
+                    canCancel: true,
+                    queuedPrompts: [{ id: 'selected' }],
+                  }
+                : { lifecycle: 'closed', suspended: true, queuedPrompts: [] },
+          },
+          changeQueuePromptOrder: reorder,
+          cancelTurn,
+          dispose: () => {},
+        } as unknown as AcpLiveSession;
+      });
+      store.sendQueuedPromptNow('selected');
+      await vi.waitFor(() =>
+        expect(notice).toHaveBeenCalledWith('Failed to send queued prompt', {
+          description: 'Chat session is not ready',
+        })
+      );
+      expect(reorder).toHaveBeenCalledTimes(reason === 'detached during reorder' ? 1 : 0);
+      expect(cancelTurn).not.toHaveBeenCalled();
+    } finally {
+      notice.mockRestore();
+      store.dispose();
+      context.dispose();
+      fixture.context = undefined;
+    }
+  }
+);
 
 it('edits and sends queued prompts from explicit row actions without disturbing the current draft', async () => {
   await page.viewport(1100, 800);

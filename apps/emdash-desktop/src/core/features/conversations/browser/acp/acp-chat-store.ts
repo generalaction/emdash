@@ -633,7 +633,7 @@ export class AcpChatStore {
   }
 
   sendQueuedPromptNow(id: string): void {
-    if (!this.liveActionsEnabled || this._sendingQueuedPromptNow) return;
+    if (this._sendingQueuedPromptNow) return;
     this._sendingQueuedPromptNow = true;
     void this._sendQueuedPromptNow(id)
       .catch((error: unknown) => this._toastError('Failed to send queued prompt', error))
@@ -885,8 +885,19 @@ export class AcpChatStore {
 
   private async _sendQueuedPromptNow(id: string): Promise<void> {
     const session = this.session;
-    if (!session) return;
-    const { activeTurnId, canCancel, queuedPrompts } = session.sessionState.current();
+    const state = session?.sessionState.current();
+    if (
+      !session ||
+      !this.liveActionsEnabled ||
+      !state ||
+      state.suspended ||
+      state.lifecycle === 'closed' ||
+      state.lifecycle === 'starting'
+    ) {
+      this._toastError('Failed to send queued prompt', new Error('Chat session is not ready'));
+      return;
+    }
+    const { activeTurnId, canCancel, queuedPrompts } = state;
     if (!queuedPrompts.some((prompt) => prompt.id === id)) return;
 
     const ids = [
@@ -899,7 +910,11 @@ export class AcpChatStore {
       return;
     }
 
-    if (this.session !== session || this._disposed) return;
+    if (this._disposed) return;
+    if (this.session !== session || !this.liveActionsEnabled) {
+      this._toastError('Failed to send queued prompt', new Error('Chat session is not ready'));
+      return;
+    }
     if (!canCancel) return;
     const cancelResult = await session.cancelTurn(activeTurnId);
     if (!cancelResult.success) {

@@ -552,6 +552,14 @@ describe('AcpRuntime session manager', () => {
     });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
+    expect(rt.changeQueuePromptOrder(input.conversationId, ['selected'])).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    await expect(rt.cancelTurn(input.conversationId, null)).resolves.toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
     await expect(rt.cancelTurn(input.conversationId)).resolves.toEqual(ok());
     expect(rt.exportParsedTranscript(input.conversationId)).toMatchObject({
@@ -657,6 +665,14 @@ describe('AcpRuntime session manager', () => {
     });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
+    expect(rt.changeQueuePromptOrder(input.conversationId, ['selected'])).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    await expect(rt.cancelTurn(input.conversationId, 'observed-turn')).resolves.toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
     await expect(rt.cancelTurn(input.conversationId)).resolves.toEqual(ok());
     expect(h.agent.loadSession).not.toHaveBeenCalled();
