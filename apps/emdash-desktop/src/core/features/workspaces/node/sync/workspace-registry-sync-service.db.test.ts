@@ -44,11 +44,15 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
   let wire: TestWire<typeof workspaceRegistryContract>;
   let service: WorkspaceRegistrySyncService;
   let onError: ReturnType<typeof vi.fn<(context: string, error: unknown) => void>>;
+  let readFails: boolean;
 
   beforeEach(async () => {
     fixture = await openFixture('empty');
+    readFails = false;
     hostRecords = cell<WorkspaceRecords>({}, { name: 'test-workspace-records' });
-    recordsHost = expose(workspaceRegistryContract.records, { list: () => hostRecords });
+    recordsHost = expose(workspaceRegistryContract.records, {
+      list: () => (readFails ? Promise.reject(new Error('host read failed')) : hostRecords),
+    });
     projectConfigHost = expose(workspaceRegistryContract.projectConfig, {
       current: () => cell({} as never),
     });
@@ -139,6 +143,12 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
     );
 
     service.detachHost(LOCAL_HOST_REF);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
+  });
+
+  it('records no snapshot when the first host read fails', async () => {
+    readFails = true;
+    await service.attachHost(LOCAL_HOST_REF);
     expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
   });
 });

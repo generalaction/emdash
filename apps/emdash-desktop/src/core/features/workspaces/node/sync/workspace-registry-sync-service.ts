@@ -67,6 +67,9 @@ export class WorkspaceRegistrySyncService {
       list,
       (snapshot) => {
         if (snapshot.status === 'loading' || identityFailed) return;
+        // Only a live delivery confirms which ids the host holds. A failed or stale read
+        // has no value or an old one, so it must not count as a snapshot for cleanup.
+        const confirmed = snapshot.status === 'live';
         const parsed = workspaceRecordsSchema.parse(snapshot.value ?? {});
         chain = chain
           .then(async () => {
@@ -76,10 +79,14 @@ export class WorkspaceRegistrySyncService {
               records: parsed,
             });
             if (this.attachments.get(key) === scope) {
-              this.snapshots.record(
-                host,
-                Object.values(parsed).map((record) => record.id)
-              );
+              if (confirmed) {
+                this.snapshots.record(
+                  host,
+                  Object.values(parsed).map((record) => record.id)
+                );
+              } else {
+                this.snapshots.forget(host);
+              }
             }
           })
           .catch((error) => {
