@@ -10,8 +10,13 @@ import { observable, runInAction } from 'mobx';
 import { expect, it, vi } from 'vitest';
 import { installChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
+import { AcpChatStateCache } from '@core/features/conversations/browser/acp/acp-chat-state-cache';
 import { AcpChatStore } from '@core/features/conversations/browser/acp/acp-chat-store';
 import { AcpLiveSession } from '@core/features/conversations/browser/acp/acp-live-session';
+import {
+  clearPrefetchedAcpHistory,
+  prefetchAcpCachedHistory,
+} from '@core/features/conversations/browser/acp/acp-transcript-prefetch';
 import type { ProjectHostAccessState } from '@core/features/projects/api/browser/stores/project-context';
 import { availableHistory, transcriptSnapshot } from './acp-transcript-fixtures';
 const fixture = vi.hoisted(() => ({
@@ -571,6 +576,118 @@ it('wakes a suspended lazy chat on demand for export and surfaces auth_required 
   } finally {
     fixture.getCachedHistory.mockResolvedValue(null);
     store?.dispose();
+    context.dispose();
+    create.mockRestore();
+    registrySpy.mockRestore();
+  }
+});
+
+it('reuses a parked ChatState across store disposal and consumes prefetched cached history without duplicate IPC', async () => {
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext({});
+  fixture.context = context;
+  const cache = new AcpChatStateCache({ maxEntries: 4, ttlMs: 60_000 });
+
+  const entry = observable({
+    data: {
+      id: 'conv-lru',
+      taskId: 'task-lru',
+      title: 'LRU Chat',
+      providerId: 'claude',
+      sessionId: 'sess-lru' as string | null,
+      createdAt: '2026-04-01T00:00:00.000Z',
+      updatedAt: '2026-04-01T00:00:00.000Z',
+      lastInteractedAt: null,
+      isInitialConversation: false,
+      type: 'acp' as const,
+    },
+  });
+  const registrySpy = vi.spyOn(conversationRegistry, 'get').mockReturnValue({
+    conversations: new Map([['conv-lru', entry]]),
+  } as never);
+  const makeSuspendedLive = () => ({
+    sessionState: remote<SessionState>({
+      lifecycle: 'closed',
+      suspended: true,
+      activeTurnId: null,
+      transcript: null,
+      pendingPermissions: [],
+      lastStopReason: null,
+      lastTurnErrored: false,
+      queuedPrompts: [],
+      agentTurnActive: false,
+      backgroundAgentCount: 0,
+      isGenerating: false,
+      canSubmit: true,
+      canCancel: false,
+    }),
+    plan: remote(null),
+    config: remote({ availableCommands: [], options: [] }),
+    usage: remote(null),
+    terminals: remote([]),
+    mcpServers: remote([]),
+    startSession: vi.fn(async () => ok({ sessionId: 'sess-lru' })),
+    loadHistory: vi.fn(async () => ok(availableHistory([previous]))),
+    sendPrompt: vi.fn(async () => ok({ queued: false })),
+    usable: true,
+    revalidate: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  });
+  const live1 = makeSuspendedLive();
+  const live2 = makeSuspendedLive();
+  const create = vi
+    .spyOn(AcpLiveSession, 'create')
+    .mockResolvedValueOnce(live1 as unknown as AcpLiveSession)
+    .mockResolvedValueOnce(live2 as unknown as AcpLiveSession);
+
+  let store1: AcpChatStore | undefined;
+  let store2: AcpChatStore | undefined;
+  try {
+    // 1. Prefetch before store1 is constructed; bootstrap consumes it without a second IPC.
+    fixture.getCachedHistory.mockClear();
+    fixture.getCachedHistory.mockResolvedValueOnce({
+      turns: [previous],
+      nextCursor: null,
+      sessionId: 'sess-lru',
+      updatedAt: Date.now(),
+    });
+    prefetchAcpCachedHistory('conv-lru');
+    await vi.waitFor(() => expect(fixture.getCachedHistory).toHaveBeenCalledTimes(1));
+
+    store1 = new AcpChatStore('conv-lru', 'project-lru', 'task-lru', undefined, {
+      chatStateCache: cache,
+    });
+    store1.bootstrap();
+    await vi.waitFor(() => expect(store1!.historyLoading).toBe(false));
+    expect(fixture.getCachedHistory).toHaveBeenCalledTimes(1);
+    expect(live1.startSession).not.toHaveBeenCalled();
+
+    // 2. Disposing store1 tears down live Wire session but parks ChatState in the LRU cache.
+    const originalChatState = store1.chatState;
+    store1.dispose();
+    store1 = undefined;
+    expect(live1.dispose).toHaveBeenCalledOnce();
+    expect(cache.has('conv-lru')).toBe(true);
+
+    // 3. Reopening takes the warm ChatState immediately on frame 0 and skips getCachedHistory + startSession.
+    store2 = new AcpChatStore('conv-lru', 'project-lru', 'task-lru', undefined, {
+      chatStateCache: cache,
+    });
+    expect(store2.chatState).toBe(originalChatState);
+    expect(store2.historyKnown).toBe(true);
+    expect(store2.messageCount).toBe(1);
+
+    store2.bootstrap();
+    await vi.waitFor(() => expect(store2!.historyLoading).toBe(false));
+    expect(fixture.getCachedHistory).toHaveBeenCalledTimes(1);
+    expect(live2.startSession).not.toHaveBeenCalled();
+    expect(live2.loadHistory).not.toHaveBeenCalled();
+  } finally {
+    clearPrefetchedAcpHistory();
+    fixture.getCachedHistory.mockResolvedValue(null);
+    store1?.dispose();
+    store2?.dispose();
+    cache.clear();
     context.dispose();
     create.mockRestore();
     registrySpy.mockRestore();
