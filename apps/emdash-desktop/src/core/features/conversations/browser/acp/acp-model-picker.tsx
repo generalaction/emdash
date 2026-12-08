@@ -114,6 +114,7 @@ function ModelChoices({
 }) {
   const listId = useId();
   const [query, setQuery] = useState('');
+  const choices = useMemo(() => providerChoices(option), [option]);
   const groups = useMemo(() => {
     if (!option.options.some((item) => 'group' in item)) return null;
     // Base UI expects either a flat list or a list of groups. Keep each run
@@ -152,7 +153,7 @@ function ModelChoices({
     <Combobox.Root<Choice>
       inline
       open
-      items={groups ?? providerChoices(option)}
+      items={groups ?? choices}
       value={selected ?? null}
       inputValue={query}
       onInputValueChange={(value, { reason }) => {
@@ -190,7 +191,7 @@ function ModelChoices({
       <div aria-hidden="true" className="-mx-1.5 border-b border-(--em-border-subtle)" />
       <Combobox.Empty style={{ display: 'contents' }}>
         <div className="px-2 py-2 text-xs text-foreground-muted">
-          {option.options.length ? 'No matching models' : 'No models available'}
+          {choices.length ? 'No matching models' : 'No models available'}
         </div>
       </Combobox.Empty>
       <Combobox.List id={listId} aria-label={option.name} scrollChaining>

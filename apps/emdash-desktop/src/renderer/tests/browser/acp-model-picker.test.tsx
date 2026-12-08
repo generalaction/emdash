@@ -453,6 +453,13 @@ it('preserves order and filtering across mixed grouped and ungrouped choices', a
   expect(change).toHaveBeenLastCalledWith('model', 'extra');
 });
 
+it('distinguishes an empty group from a search with no matches', async () => {
+  const empty = { ...model, options: [{ group: 'main', name: 'Main', options: [] }] };
+  await act(async () => root.render(<AcpModelPicker options={[empty]} onChange={vi.fn()} />));
+  await act(async () => page.getByRole('button', { name: 'Model settings' }).click());
+  await expect.element(page.getByText('No models available')).toBeVisible();
+});
+
 it.each(['top', 'bottom'] as const)(
   'fits nested choices at the %s right edge of a narrow window',
   async (edge) => {
