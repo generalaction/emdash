@@ -219,6 +219,8 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     return ok(undefined);
   });
   const currentTurn = observable.box<string | null>('active-turn');
+  const backgroundCount = observable.box(0);
+  const replaying = observable.box(false);
   const editSaved = deferred<void>();
   const editQueuedPrompt = vi.fn<AcpLiveSession['editQueuedPrompt']>(async (id, input) => {
     await editSaved.promise;
@@ -243,9 +245,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
       sessionState: {
         current: () => ({
           canSubmit: true,
-          canCancel: true,
+          lifecycle: replaying.get() ? 'replaying' : currentTurn.get() ? 'working' : 'ready',
+          canCancel: !replaying.get(),
           activeTurnId: currentTurn.get(),
-          backgroundAgentCount: currentTurn.get() === null ? 1 : 0,
+          agentTurnActive: currentTurn.get() === null && !backgroundCount.get(),
+          backgroundAgentCount: backgroundCount.get(),
           isGenerating: true,
           pendingPermissions: [],
           queuedPrompts: queued.get(),
@@ -340,10 +344,28 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await act(async () => reordered.resolve(ok(undefined)));
     expect(cancelTurn).toHaveBeenCalledExactlyOnceWith('active-turn');
 
-    await act(async () => runInAction(() => currentTurn.set(null)));
+    await act(async () =>
+      runInAction(() => {
+        currentTurn.set(null);
+        backgroundCount.set(1);
+      })
+    );
     await act(async () => sendNow.click());
     expect(cancelTurn).toHaveBeenCalledTimes(2);
     expect(cancelTurn).toHaveBeenLastCalledWith(null);
+    await act(async () => runInAction(() => backgroundCount.set(0)));
+    await act(async () => sendNow.click());
+    expect.soft(cancelTurn).toHaveBeenCalledTimes(3);
+    expect(cancelTurn).toHaveBeenLastCalledWith(null);
+    cancelTurn.mockClear();
+    await act(async () =>
+      runInAction(() => {
+        currentTurn.set('replay-turn');
+        replaying.set(true);
+      })
+    );
+    await act(async () => sendNow.click());
+    expect(cancelTurn).not.toHaveBeenCalled();
     expect(openModal).not.toHaveBeenCalled();
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
 

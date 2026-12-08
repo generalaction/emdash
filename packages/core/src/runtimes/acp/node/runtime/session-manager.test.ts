@@ -3079,6 +3079,76 @@ describe('provider-native option persistence', () => {
       await rt.dispose();
     });
 
+    it.each(['prompted', 'unprompted', 'background', 'background-to-unprompted'] as const)(
+      'Send now interrupts %s work and dismisses its open permission',
+      async (kind) => {
+        const id = `send-now-${kind}`;
+        const { rt, client, turn, cancelled } = await enrichedRuntime(id);
+        const work = turn<'end_turn'>('first');
+        await work.started;
+        if (kind.startsWith('background')) {
+          await client.sessionUpdate(
+            call('session-1', 'agent-1', { agent: true, background: true, agentId: 'child-1' })
+          );
+          await client.sessionUpdate(subagent('child-1'));
+        }
+        const speak = () =>
+          client.sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Still working' },
+            },
+          });
+        if (kind !== 'prompted') {
+          work.done.resolve({ stopReason: 'end_turn' });
+          await work.sent;
+          if (kind === 'unprompted') await speak();
+        }
+        expect(await rt.sendPrompt(id, { text: 'selected' })).toEqual(ok({ queued: true }));
+        const clicked = rt.getSessionState(id);
+        expect(clicked.canCancel).toBe(true);
+        expect(
+          rt.changeQueuePromptOrder(
+            id,
+            clicked.queuedPrompts.map((p) => p.id)
+          )
+        ).toEqual(ok());
+        if (kind === 'background-to-unprompted') {
+          expect(clicked.backgroundAgentCount).toBe(1);
+          await speak();
+          await client.sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'agent-1',
+              status: 'completed',
+            },
+          });
+          await client.sessionUpdate(
+            subagent('child-1', { state: 'idle', stopReason: 'end_turn' })
+          );
+          expect(rt.getSessionState(id)).toMatchObject({
+            activeTurnId: null,
+            backgroundAgentCount: 0,
+            agentTurnActive: true,
+          });
+        }
+        const permission = client.requestPermission({
+          sessionId: 'session-1',
+          toolCall: { toolCallId: 'permission' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+        });
+        await vi.waitFor(() => expect(rt.getSessionState(id).pendingPermissions).toHaveLength(1));
+        await expect(rt.cancelTurn(id, clicked.activeTurnId)).resolves.toEqual(ok());
+        expect(cancelled()).toContain('session-1');
+        await expect(permission).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+        work.done.resolve({ stopReason: 'end_turn' });
+        await work.sent;
+        await rt.dispose();
+      }
+    );
+
     it('3d: a Stop of an agent-initiated turn does not cancel a child of a later one', async () => {
       const conversationId = 'conv-r2-3d';
       const { agent, rt, client } = await enrichedRuntime(conversationId);
