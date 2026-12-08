@@ -41,6 +41,7 @@ import {
 } from '../api/runtime-adapter';
 import { conversationWireEvents } from './event-host';
 import { getProviderSettingsService } from './provider-settings-service';
+import type { TranscriptCacheService } from './transcript-cache-service';
 
 type ConversationRouteTarget = Readonly<{
   conversationId: string;
@@ -83,6 +84,7 @@ export type CreateConversationsWireControllerOptions = Readonly<{
   taskSessions: Pick<TaskSessionManager, 'getTask'>;
   withCompensation: CompensationRunner;
   hostIsReachable: (hostRef: SerializedHostRef) => boolean;
+  transcriptCache?: Pick<TranscriptCacheService, 'getSnapshot' | 'saveSnapshot' | 'delete'>;
 }>;
 
 export function createConversationsWireController(
@@ -190,8 +192,10 @@ export function createConversationsWireController(
       withAttachedProject(options.projects, input.projectId, async () =>
         ok(await conversationOperations.createConversation(input))
       ),
-    deleteConversation: ({ projectId, taskId, conversationId }) =>
-      conversationOperations.deleteConversation(projectId, taskId, conversationId),
+    deleteConversation: async ({ projectId, taskId, conversationId }) => {
+      await conversationOperations.deleteConversation(projectId, taskId, conversationId);
+      options.transcriptCache?.delete(conversationId);
+    },
     hydrateConversation: ({ projectId, taskId, conversationId, initialSize }) =>
       withAttachedProject(options.projects, projectId, async () => {
         await conversationOperations.hydrateConversation(
@@ -217,10 +221,22 @@ export function createConversationsWireController(
       conversationOperations.markConversationSeen(conversationId),
     listHostConversations: (scope) => conversationOperations.listHostConversations(scope),
     linkConversationToTask: (input) => conversationOperations.linkConversationToTask(input),
-    deleteHostConversation: ({ conversationId }) =>
-      conversationOperations.deleteHostConversation(conversationId),
+    deleteHostConversation: async ({ conversationId }) => {
+      await conversationOperations.deleteHostConversation(conversationId);
+      options.transcriptCache?.delete(conversationId);
+    },
     events: conversationWireEvents,
     acp: {
+      getCachedHistory: async ({ conversationId }) => {
+        if (!options.transcriptCache) return null;
+        const [row] = await options.db
+          .select({ sessionId: conversations.providerSessionId })
+          .from(conversations)
+          .where(eq(conversations.id, conversationId))
+          .limit(1);
+        const expectedSessionId = row ? (row.sessionId ?? null) : undefined;
+        return options.transcriptCache.getSnapshot(conversationId, expectedSessionId);
+      },
       setOption: (input, meta) =>
         configurationChanges.run(
           input.conversationId,
@@ -315,6 +331,9 @@ export function createConversationsWireController(
         );
       },
       startSession: async ({ conversationId, mode }, meta) => {
+        if (mode === 'fresh') {
+          options.transcriptCache?.delete(conversationId);
+        }
         const runtimeTarget = await startTarget(conversationId);
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
@@ -326,8 +345,32 @@ export function createConversationsWireController(
           return result;
         });
       },
-      loadHistory: (input, meta) =>
-        run(input.conversationId, (client) => client.acp.loadHistory(input, callOptions(meta))),
+      loadHistory: async (input, meta) => {
+        const runtimeTarget = await target(input.conversationId);
+        const result = await withConversationRuntime(
+          options,
+          Promise.resolve(runtimeTarget),
+          (client) => client.acp.loadHistory(input, callOptions(meta))
+        );
+        if (
+          options.transcriptCache &&
+          input.before === undefined &&
+          result.success &&
+          result.data.kind === 'available'
+        ) {
+          if (result.data.turns.length > 0) {
+            options.transcriptCache.saveSnapshot({
+              conversationId: input.conversationId,
+              sessionId: runtimeTarget.sessionId,
+              turns: result.data.turns,
+              nextCursor: result.data.nextCursor,
+            });
+          } else {
+            options.transcriptCache.delete(input.conversationId);
+          }
+        }
+        return result;
+      },
       terminate: (input, meta) =>
         run(input.conversationId, (client) => client.acp.terminate(input, callOptions(meta))),
       sendPrompt: (input, meta) =>

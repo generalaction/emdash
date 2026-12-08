@@ -674,6 +674,9 @@ export class AcpChatStore {
   private async _runBootstrap(mode?: AcpSessionStartMode): Promise<void> {
     const epoch = ++this._historyEpoch;
     if (this._disposed) return;
+    if (mode !== 'fresh') {
+      void this._seedCachedHistory(epoch);
+    }
     if (this.hostAccess?.liveAction.kind === 'disabled') {
       runInAction(() => {
         this.historyLoading = false;
@@ -754,6 +757,35 @@ export class AcpChatStore {
       if (this.loadError?.kind === 'auth_required' && providerId) {
         void this._refreshAuthStatus(providerId);
       }
+    }
+  }
+
+  private async _seedCachedHistory(epoch: number): Promise<void> {
+    try {
+      const client = await getConversationsClient();
+      if (typeof client.acp?.getCachedHistory !== 'function') return;
+      const snapshot = await client.acp.getCachedHistory({
+        conversationId: this.conversationId,
+      });
+      if (
+        this._disposed ||
+        this._historyEpoch !== epoch ||
+        !snapshot ||
+        snapshot.turns.length === 0
+      ) {
+        return;
+      }
+      runInAction(() => {
+        if (this.chatState.transcript.seedCachedTurns(snapshot.turns)) {
+          this.historyKnown = true;
+          this._syncMessageCount();
+        }
+      });
+    } catch (error) {
+      log.debug('Failed to read cached ACP transcript snapshot', {
+        conversationId: this.conversationId,
+        error,
+      });
     }
   }
 
