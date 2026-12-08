@@ -123,7 +123,7 @@ vi.mock('@core/features/agents/api/browser/use-agents', () => ({
   useAgents: () => ({ data: fixture.agents }),
 }));
 vi.mock('@core/features/agents/api/browser/use-agent-metadata', () => ({
-  useAgentMetadata: () => ({ data: [] }),
+  useAgentMetadata: () => ({ data: [{ id: 'codex', name: 'Codex' }] }),
 }));
 vi.mock('@core/features/agents/contributions/browser/agent-icon', () => ({
   AgentIcon: () => null,
@@ -1087,7 +1087,7 @@ it.each([
     await act(async () => root.render(<AcpChatPanel />));
     if (cached) {
       const trigger = page.getByRole('button', { name: 'Cached model Medium' });
-      await expect.element(trigger).toHaveAttribute('aria-description', 'codex, Fast');
+      await expect.element(trigger).toHaveAttribute('aria-description', 'Codex, Fast');
       await expect
         .element(page.getByRole('combobox', { name: 'Access mode' }))
         .not.toBeInTheDocument();

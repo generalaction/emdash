@@ -15,6 +15,7 @@ import { observer, useObserver } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
+import { useAgentMetadata } from '@core/features/agents/api/browser/use-agent-metadata';
 import { useAgents } from '@core/features/agents/api/browser/use-agents';
 import { AgentIcon } from '@core/features/agents/contributions/browser/agent-icon';
 import { ChatTranscript } from '@core/features/conversations/api/browser/chat/chat-transcript';
@@ -616,7 +617,9 @@ const ComposerForStore = observer(function ComposerForStore({
                   store.canSetOptions ? (id, value) => store.setOption(id, value) : undefined
                 }
                 providerName={providerName}
-                providerIcon={providerId && <AgentIcon id={providerId} size={14} />}
+                providerIcon={
+                  providerId && <AgentIcon id={providerId} size={14} className="rounded-sm" />
+                }
                 loading={providerOptions === undefined}
               />
             )
@@ -717,6 +720,7 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
   );
   const host = useMemo(() => hostRefFromConnectionId(connectionId), [connectionId]);
   const { data: agents } = useAgents(host);
+  const { data: metadata } = useAgentMetadata();
   const providerId = conversationStore?.data.providerId ?? null;
   const agent = agents?.find((candidate) => candidate.id === providerId) ?? null;
   const cliAuthMethod =
@@ -953,7 +957,12 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
           key={store.conversationId}
           store={store}
           composerSlot={composerSlot}
-          providerName={agent?.name ?? providerId ?? undefined}
+          providerName={
+            agent?.name ??
+            metadata?.find(({ id }) => id === providerId)?.name ??
+            providerId ??
+            undefined
+          }
           onViewerOpen={handleViewerOpen}
         />
       )}
