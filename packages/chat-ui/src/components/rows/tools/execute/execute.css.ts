@@ -3,21 +3,9 @@ import { vars } from '@styles/theme.css';
 
 // ── Body ──────────────────────────────────────────────────────────────────────
 
-/** Wrapper: height + overflow set inline (depend on expanded state + bodyH). */
-export const executeBody = style({
-  position: 'relative',
-  boxSizing: 'content-box',
-  scrollbarWidth: 'thin',
-});
-
 export const compactExecuteBody = style({
   background: vars.bg2,
   borderRadius: '4px',
-});
-
-globalStyle(`${executeBody}::-webkit-scrollbar`, {
-  width: 'var(--execute-scrollbar-size)',
-  height: 'var(--execute-scrollbar-size)',
 });
 
 // ── Header ────────────────────────────────────────────────────────────────────
@@ -35,21 +23,40 @@ export const executeHeaderCommand = style({
 // ── Line ──────────────────────────────────────────────────────────────────────
 
 export const executeLine = style({
-  whiteSpace: 'pre',
   fontSize: vars.typeCodeFontSize,
   fontWeight: vars.typeCodeFontWeight,
   fontFamily: vars.typeCodeFontFamily,
+  lineHeight: vars.typeCodeLineHeight,
+});
+
+export const executeCommand = style({
   color: vars.fg,
-  // line-height is set via inline style from theme.fonts.code.lineHeight
-  // so it cannot drift from the measured value via a CSS variable.
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+});
+
+export const executeOutput = style({
+  marginTop: vars.typeCodeLineHeight,
+  boxSizing: 'border-box',
+  overflowX: 'auto',
+  // Use the same scrollbar dimensions in the view and the transcript measurement.
+  scrollbarWidth: 'auto',
+  color: vars.fgMuted,
+  whiteSpace: 'pre',
 });
 
 export const executeOutputLine = style({
-  color: vars.fgMuted,
+  minHeight: vars.typeCodeLineHeight,
 });
 
-export const executeSpacerLine = style({
-  userSelect: 'none',
+globalStyle(`${executeOutput}::-webkit-scrollbar`, {
+  width: 'var(--execute-scrollbar-size)',
+  height: 'var(--execute-scrollbar-size)',
+});
+
+globalStyle(`${executeOutput}::-webkit-scrollbar-thumb`, {
+  backgroundColor: vars.border,
+  borderRadius: '4px',
 });
 
 export const executeTruncatedLine = style({
@@ -58,10 +65,10 @@ export const executeTruncatedLine = style({
   userSelect: 'none',
 });
 
-globalStyle(`${executeLine} span`, {
+globalStyle(`${executeCommand} span`, {
   color: 'var(--shiki-light)',
 });
 
-globalStyle(`.emdark ${executeLine} span`, {
+globalStyle(`.emdark ${executeCommand} span`, {
   color: 'var(--shiki-dark)',
 });

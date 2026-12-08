@@ -7,7 +7,7 @@
  * here key WeakMap caches on that array identity so per-update work is
  * proportional to *new* lines only:
  *
- *   executeLines        — rebuilds the display array per flush but reuses the
+ *   executeOutputLines  — rebuilds the display array per flush but reuses the
  *                         previous row objects for unchanged lines, so the
  *                         renderer's keyed <For> does not recreate DOM rows.
  *   maxOutputLineWidth  — natural-width overflow tracking as a running max;
@@ -18,7 +18,7 @@
 import type { ChatExecute } from '@/model';
 
 export type ExecuteDisplayLine = {
-  kind: 'command' | 'spacer' | 'truncated' | 'output';
+  kind: 'truncated' | 'output';
   text: string;
 };
 
@@ -27,7 +27,6 @@ export const TRUNCATED_LINE_TEXT = '… earlier output truncated';
 // ── Display lines ─────────────────────────────────────────────────────────────
 
 type DisplayMemo = {
-  command: string;
   version: number | undefined;
   truncated: boolean;
   lineCount: number;
@@ -36,14 +35,13 @@ type DisplayMemo = {
 
 const displayMemo = new WeakMap<readonly string[], DisplayMemo>();
 
-export function executeLines(item: ChatExecute): ExecuteDisplayLine[] {
+export function executeOutputLines(item: ChatExecute): ExecuteDisplayLine[] {
   const output = item.outputLines;
   if (!output) return buildDisplay(item, [], undefined);
 
   const memo = displayMemo.get(output);
   if (
     memo &&
-    memo.command === item.command &&
     memo.version === item.outputVersion &&
     memo.truncated === (item.outputTruncated ?? false) &&
     memo.lineCount === output.length
@@ -53,7 +51,6 @@ export function executeLines(item: ChatExecute): ExecuteDisplayLine[] {
 
   const display = buildDisplay(item, output, memo?.display);
   displayMemo.set(output, {
-    command: item.command,
     version: item.outputVersion,
     truncated: item.outputTruncated ?? false,
     lineCount: output.length,
@@ -73,18 +70,10 @@ function buildDisplay(
     next.push(old && old.kind === kind && old.text === text ? old : { kind, text });
   };
 
-  const commandLines = (item.command || '…').split('\n');
-  for (let i = 0; i < commandLines.length; i += 1) {
-    push('command', `${i === 0 ? '$' : ' '} ${commandLines[i]}`);
-  }
-
   // A lone empty line is the store's "no output yet" shape — render nothing.
+  if (item.outputTruncated) push('truncated', TRUNCATED_LINE_TEXT);
   const hasOutput = output.length > 0 && !(output.length === 1 && output[0] === '');
-  if (hasOutput || item.outputTruncated) {
-    push('spacer', '');
-    if (item.outputTruncated) push('truncated', TRUNCATED_LINE_TEXT);
-    for (const line of output) push('output', line);
-  }
+  if (hasOutput) for (const line of output) push('output', line);
   return next;
 }
 

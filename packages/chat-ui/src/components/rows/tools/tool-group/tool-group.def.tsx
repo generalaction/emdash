@@ -35,6 +35,7 @@ import {
 } from '@components/rows/tools/subagent/subagent.def';
 import { toolUnitDef } from '@components/rows/tools/tool/tool.def';
 import type { MeasureCtx, RenderCtx } from '@core/define';
+import { withWidth } from '@core/layout/box';
 import type { UnitDef } from '@core/units';
 import { defineUnit } from '@core/units';
 import type { ItemNode } from '@state/flatten';
@@ -43,8 +44,16 @@ import { assignInlineVars } from '@vanilla-extract/dynamic';
 import type { JSX } from 'solid-js';
 import { For, Show, createMemo } from 'solid-js';
 import type { ChatItem, ChatSubagentToolCall, ChatToolCall } from '@/model';
-import { toolGroupCardVars, toolGroupRoot } from './tool-group.css';
-import { subagentChildrenOffset } from '@components/rows/tools/subagent/subagent.css';
+import {
+  ACTIVITY_SCROLLBAR_WIDTH,
+  activityDetails,
+  toolGroupCardVars,
+  toolGroupRoot,
+} from './tool-group.css';
+import {
+  SUBAGENT_CHILDREN_INSET,
+  subagentChildrenOffset,
+} from '@components/rows/tools/subagent/subagent.css';
 
 // ── Vars ──────────────────────────────────────────────────────────────────────
 
@@ -58,7 +67,7 @@ const TOOL_GROUP_VARS: ToolGroupVars = {
 };
 
 const SUBAGENT_GROUP_BOTTOM_SPACER_H = 6;
-const ACTIVITY_DETAIL_MAX_HEIGHT = 320;
+const ACTIVITY_LIST_MAX_HEIGHT = 320;
 
 // ── Child dispatch table ──────────────────────────────────────────────────────
 //
@@ -99,29 +108,56 @@ function subagentGroupBottomSpacerH(item: ChatItem): number {
  * Recursively sum the measured heights of all children in `node`.
  * Gaps between consecutive children are included.
  */
-function childrenHeight(node: ItemNode, ctx: MeasureCtx, vars: ToolGroupVars): number {
-  if (node.children.length === 0) return 0;
+function childrenHeight(
+  node: ItemNode,
+  ctx: MeasureCtx,
+  vars: ToolGroupVars,
+  estimate: boolean
+): number {
   let h = 0;
   for (let i = 0; i < node.children.length; i++) {
     if (i > 0) h += vars.childGap;
     const child = node.children[i];
     if (child.children.length > 0) {
       // Recurse: child is itself a parent.
-      h += toolGroupUnitDef.measure(child, ctx, vars);
+      h += groupLayout(child, ctx, vars, estimate).totalH;
     } else {
       const def = CHILD_DEFS[child.item.kind];
-      h += def ? def.measure(child.item, ctx, def.vars ?? {}) : ROW_H;
+      const measure = estimate ? def?.estimate : def?.measure;
+      h += measure?.(child.item, ctx, def?.vars ?? {}) ?? ROW_H;
     }
   }
   return h;
 }
 
-function toolGroupUnitH(node: ItemNode, ctx: MeasureCtx, vars: ToolGroupVars): number {
-  const hH = nodeHeaderH(node, ctx);
-  const isExpanded = ctx.expanded(node.item.id);
-  const chH = isExpanded ? childrenHeight(node, ctx, vars) : 0;
-  const bodyH = node.activityGroup ? Math.min(ACTIVITY_DETAIL_MAX_HEIGHT, chH) : chH;
-  return hH + bodyH + subagentGroupBottomSpacerH(node.item);
+function groupLayout(
+  node: ItemNode,
+  ctx: MeasureCtx,
+  vars: ToolGroupVars,
+  estimate = false
+): { totalH: number; bodyH: number; childCtx: MeasureCtx } {
+  const chromeH = nodeHeaderH(node, ctx) + subagentGroupBottomSpacerH(node.item);
+  if (!ctx.expanded(node.item.id)) return { totalH: chromeH, bodyH: 0, childCtx: ctx };
+
+  const contentCtx = isSubagentItem(node.item)
+    ? withWidth(ctx, ctx.width - SUBAGENT_CHILDREN_INSET)
+    : ctx;
+  let childCtx = contentCtx;
+  let clippedListH = 0;
+  if (node.activityGroup) {
+    const collapsed = () => false;
+    const listCtx = { ...contentCtx, expanded: collapsed, isCollapsed: collapsed };
+    if (childrenHeight(node, listCtx, vars, estimate) > ACTIVITY_LIST_MAX_HEIGHT) {
+      childCtx = withWidth(contentCtx, contentCtx.width - ACTIVITY_SCROLLBAR_WIDTH);
+      clippedListH =
+        childrenHeight(node, withWidth(listCtx, childCtx.width), vars, estimate) -
+        ACTIVITY_LIST_MAX_HEIGHT;
+    }
+  }
+  // Only the base list consumes the capped viewport budget. Each disclosure
+  // adds its measured height, including width-dependent nested content.
+  const bodyH = childrenHeight(node, childCtx, vars, estimate) - Math.max(0, clippedListH);
+  return { totalH: chromeH + bodyH, bodyH, childCtx };
 }
 
 // ── ChildStack ────────────────────────────────────────────────────────────────
@@ -158,17 +194,22 @@ function ChildItem(props: { node: ItemNode; ctx: RenderCtx; vars: ToolGroupVars 
 
 function ChildStack(props: { node: ItemNode; ctx: RenderCtx; vars: ToolGroupVars }) {
   return (
-    <For each={props.node.children}>
-      {(child, i) => (
-        <div
-          data-activity-item={child.item.id}
-          style={{
-            'margin-top': i() > 0 ? `${props.vars.childGap}px` : undefined,
-          }}
-        >
-          <ChildItem node={child} ctx={props.ctx} vars={props.vars} />
-        </div>
-      )}
+    <For each={props.node.children.map(({ item }) => `${item.kind}:${item.id}`)}>
+      {(_, i) => {
+        // Segmentation rebuilds nodes during streaming. Keep each row and its
+        // scroll pane mounted while the item's data changes.
+        const child = () => props.node.children[i()];
+        return (
+          <div
+            data-activity-item={child().item.id}
+            style={{
+              'margin-top': i() > 0 ? `${props.vars.childGap}px` : undefined,
+            }}
+          >
+            <ChildItem node={child()} ctx={props.ctx} vars={props.vars} />
+          </div>
+        );
+      }}
     </For>
   );
 }
@@ -188,10 +229,9 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
       ? subagentHeaderHFromLineHeight(theme().fonts.body.lineHeight)
       : theme().fonts.body.lineHeight + HEADER_ROW_EXTRA_H;
 
-  const totalH = createMemo(() => {
+  const layout = createMemo(() => {
     const ctx = mCtx();
-    if (!ctx) return hH();
-    return toolGroupUnitH(props.data, ctx, props.vars);
+    return ctx ? groupLayout(props.data, ctx, props.vars) : undefined;
   });
 
   const label = () => {
@@ -211,7 +251,11 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
   };
 
   // The outer row owns the clip. Nested cards measure only their own content.
-  const childContext: RenderCtx = { ...props.ctx, clipHeight: undefined };
+  const childContext: RenderCtx = {
+    ...props.ctx,
+    measureCtx: props.ctx.measureCtx ? () => layout()!.childCtx : undefined,
+    clipHeight: undefined,
+  };
   const childStack = () => (
     <Show
       when={isSubagent()}
@@ -227,7 +271,7 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
     <div
       class={toolGroupRoot}
       data-activity-group={props.data.activityGroup}
-      style={assignInlineVars(toolGroupCardVars, pxTokens({ height: totalH() }))}
+      style={assignInlineVars(toolGroupCardVars, pxTokens({ height: layout()?.totalH ?? hH() }))}
     >
       <Show
         when={isSubagent()}
@@ -257,6 +301,7 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
       <Show when={isExpanded()}>
         <Show when={props.data.activityGroup} fallback={childStack()}>
           <div
+            class={activityDetails}
             data-activity-details
             role="region"
             aria-label={
@@ -267,13 +312,10 @@ function ToolGroupRender(props: { data: ItemNode; ctx: RenderCtx; vars: ToolGrou
                   : 'Tool activity'
             }
             tabIndex={0}
-            style={{
-              'max-height': `${ACTIVITY_DETAIL_MAX_HEIGHT}px`,
-              'overflow-y': 'auto',
-              'scrollbar-width': 'thin',
-            }}
+            style={{ height: `${layout()?.bodyH ?? 0}px` }}
           >
-            {childStack()}
+            {/* Match the measured text width when overlay scrollbars take up no space. */}
+            <div style={{ 'max-width': `${layout()?.childCtx.width ?? 0}px` }}>{childStack()}</div>
           </div>
         </Show>
       </Show>
@@ -295,17 +337,12 @@ export const toolGroupUnitDef = defineUnit<ItemNode, ToolGroupVars>({
     return [node.item.id, ...node.children.flatMap(collapseIds)];
   },
 
-  estimate(node, ctx, _vars): number {
-    const hH = nodeHeaderH(node, ctx);
-    const isExpanded = ctx.expanded(node.item.id);
-    // Approximate: 32px per child.
-    const chH = isExpanded ? node.children.length * ROW_H : 0;
-    const bodyH = node.activityGroup ? Math.min(ACTIVITY_DETAIL_MAX_HEIGHT, chH) : chH;
-    return hH + bodyH + subagentGroupBottomSpacerH(node.item);
+  estimate(node, ctx, vars): number {
+    return groupLayout(node, ctx, vars, true).totalH;
   },
 
   measure(node, ctx, vars): number {
-    return toolGroupUnitH(node, ctx, vars);
+    return groupLayout(node, ctx, vars).totalH;
   },
 
   Render: ToolGroupRender,

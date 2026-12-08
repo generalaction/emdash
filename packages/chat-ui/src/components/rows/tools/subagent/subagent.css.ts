@@ -107,6 +107,8 @@ export const subagentChevronExpanded = style({
   transform: 'rotate(90deg)',
 });
 
+export const SUBAGENT_CHILDREN_INSET = 22;
+
 export const subagentChildrenOffset = style({
-  marginLeft: '22px',
+  marginLeft: `${SUBAGENT_CHILDREN_INSET}px`,
 });

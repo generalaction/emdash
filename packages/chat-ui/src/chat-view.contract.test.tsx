@@ -1423,9 +1423,9 @@ describe('compact transcript activity', () => {
       details.querySelector<HTMLElement>('[data-collapse-id="command-1"]')?.click();
       await expect.poll(() => details.textContent).toContain('Command 1 output');
       expect(details.querySelector('[data-collapse-id="command-1"]')?.textContent).toContain(
-        'Command'
+        'ls src'
       );
-      expect(details.textContent?.match(/ls src/g)).toHaveLength(1);
+      expect(details.textContent).toContain('$ ls src');
     } finally {
       view.dispose();
       state.dispose();

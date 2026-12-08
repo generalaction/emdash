@@ -1,16 +1,15 @@
+import { layout, measureNaturalWidth, prepare, prepareWithSegments } from '@chenglou/pretext';
 import { ROW_H } from '@components/engine/row-metrics';
 import { CollapseHeader } from '@components/primitives/CollapseHeader';
 import { CollapsibleCard } from '@components/primitives/CollapsibleCard';
 import { IconTerminal } from '@components/primitives/icons';
-import { measureProseNaturalWidth } from '@components/rows/markdown/prose/layout';
 import type { MeasureCtx, RenderCtx } from '@core/define';
-import type { ProseBlock } from '@core/markdown/document';
 import { defineUnit } from '@core/units';
 import { Show, createMemo } from 'solid-js';
 import type { ChatExecute } from '@/model';
 import { ExecuteBody } from './Execute';
-import { executeHeaderTitle, executeShowsBody } from './execute-layout';
-import { executeLines, maxOutputLineWidth, type ExecuteDisplayLine } from './execute-lines';
+import { executeCommandText, executeHeaderTitle, executeShowsBody } from './execute-layout';
+import { executeOutputLines, maxOutputLineWidth, TRUNCATED_LINE_TEXT } from './execute-lines';
 import { executeHeaderCommand } from './execute.css';
 
 export { executeFromItem } from './execute.presenter';
@@ -24,10 +23,8 @@ export type ExecuteVars = {
   linePadX: number;
   /** Width and height of the thin native scrollbar. */
   scrollbarSize: number;
-  /** Visual separation between command text and the horizontal scrollbar. */
-  scrollbarGap: number;
-  /** Max lines shown / scrollable in the expanded state. */
-  expandedMaxLines: number;
+  /** Maximum number of visible lines in the output pane. */
+  maxOutputLines: number;
 };
 
 const EXECUTE_VARS: ExecuteVars = {
@@ -35,8 +32,7 @@ const EXECUTE_VARS: ExecuteVars = {
   border: 1,
   linePadX: 12,
   scrollbarSize: 8,
-  scrollbarGap: 3,
-  expandedMaxLines: 16,
+  maxOutputLines: 20,
 };
 
 /**
@@ -48,96 +44,46 @@ function chromeY(item: ChatExecute, vars: ExecuteVars, showBody: boolean): numbe
   return item.compact ? 0 : (showBody ? 3 : 2) * vars.border;
 }
 
-function executeBodyH(
-  item: ChatExecute,
-  lines: ExecuteDisplayLine[],
-  codeLineH: number,
-  isExpanded: boolean,
-  vars: ExecuteVars
-): { bodyH: number; contentH: number } {
-  const contentH = lines.length * codeLineH;
-  if (!executeShowsBody(item, isExpanded)) return { bodyH: 0, contentH };
-  const cap = vars.expandedMaxLines * codeLineH;
-  const bodyH = Math.min(contentH, cap);
-  return { bodyH, contentH };
-}
-
-function measureLineWidth(text: string, ctx: MeasureCtx): number {
-  const codeFonts = { ...ctx.theme.fonts, body: ctx.theme.fonts.code };
-  const block: ProseBlock = {
-    kind: 'prose',
-    id: 'execute-width',
-    variant: 'body',
-    runs: [{ kind: 'text', text }],
-  };
-  return measureProseNaturalWidth(block, codeFonts);
-}
-
-/**
- * Max natural line width. Non-output display lines (command, truncation
- * indicator) are few and measured directly; output lines are tracked as an
- * incremental running max keyed on the live lines array, so per-update
- * measurement cost is proportional to new lines only.
- */
-function maxNaturalWidth(item: ChatExecute, lines: ExecuteDisplayLine[], ctx: MeasureCtx): number {
-  let max = 0;
-  for (const line of lines) {
-    if (line.kind === 'output') break; // output lines are contiguous at the end
-    if (line.text) max = Math.max(max, measureLineWidth(line.text, ctx));
-  }
-  if (item.outputLines) {
-    max = Math.max(
-      max,
-      maxOutputLineWidth(item.outputLines, ctx.theme.fonts, (text) => measureLineWidth(text, ctx))
-    );
-  }
-  return max;
-}
-
-function hasHorizontalOverflow(
-  item: ChatExecute,
-  lines: ExecuteDisplayLine[],
-  ctx: MeasureCtx,
-  vars: ExecuteVars,
-  verticalScrollbarW: number
-): boolean {
+function measureExecuteBody(item: ChatExecute, ctx: MeasureCtx, vars: ExecuteVars) {
+  const { font, lineHeight } = ctx.theme.fonts.code;
   const border = item.compact ? 0 : 2 * vars.border;
-  const availableWidth = ctx.width - border - 2 * vars.linePadX - verticalScrollbarW;
-  return maxNaturalWidth(item, lines, ctx) > availableWidth;
-}
+  const width = Math.max(1, ctx.width - border - 2 * vars.linePadX);
+  const command = executeCommandText(item.command);
+  const prepared = prepare(command, font, { whiteSpace: 'pre-wrap' });
+  const commandH = layout(prepared, width, lineHeight).height;
 
-function scrollbarSpace(
-  item: ChatExecute,
-  lines: ExecuteDisplayLine[],
-  ctx: MeasureCtx,
-  vars: ExecuteVars,
-  hasVerticalOverflow: boolean
-): number {
-  const verticalScrollbarW = hasVerticalOverflow ? vars.scrollbarSize : 0;
-  return hasHorizontalOverflow(item, lines, ctx, vars, verticalScrollbarW)
-    ? vars.scrollbarGap + vars.scrollbarSize
+  const outputLines = executeOutputLines(item);
+  if (outputLines.length === 0) {
+    return { command, outputLines, height: commandH, outputH: 0, scrollX: false, scrollY: false };
+  }
+
+  const scrollY = outputLines.length > vars.maxOutputLines;
+  const measureLine = (text: string) =>
+    measureNaturalWidth(prepareWithSegments(text, font, { whiteSpace: 'pre-wrap' }));
+  const outputWidth = item.outputLines
+    ? maxOutputLineWidth(item.outputLines, `${font}:${ctx.measureEpoch ?? 0}`, measureLine)
     : 0;
+  const truncationWidth = item.outputTruncated ? measureLine(TRUNCATED_LINE_TEXT) : 0;
+  const scrollX =
+    Math.max(outputWidth, truncationWidth) > width - (scrollY ? vars.scrollbarSize : 0);
+  const outputH =
+    Math.min(outputLines.length, vars.maxOutputLines) * lineHeight +
+    (scrollX ? vars.scrollbarSize : 0);
+
+  return {
+    command,
+    outputLines,
+    height: commandH + lineHeight + outputH,
+    outputH,
+    scrollX,
+    scrollY,
+  };
 }
 
 function executeUnitH(item: ChatExecute, ctx: MeasureCtx, vars: ExecuteVars): number {
-  const isExpanded = ctx.expanded(item.id);
-  const showBody = executeShowsBody(item, isExpanded);
-  if (!showBody) return vars.rowH + chromeY(item, vars, false);
-  const lines = executeLines(item);
-  const { bodyH, contentH } = executeBodyH(
-    item,
-    lines,
-    ctx.theme.fonts.code.lineHeight,
-    isExpanded,
-    vars
-  );
-  const hasVerticalOverflow = isExpanded && contentH > bodyH;
-  return (
-    vars.rowH +
-    bodyH +
-    scrollbarSpace(item, lines, ctx, vars, hasVerticalOverflow) +
-    chromeY(item, vars, true)
-  );
+  const showBody = executeShowsBody(item, ctx.expanded(item.id));
+  const bodyH = showBody ? measureExecuteBody(item, ctx, vars).height : 0;
+  return vars.rowH + chromeY(item, vars, showBody) + bodyH;
 }
 
 function ExecuteUnitRender(props: { data: ChatExecute; ctx: RenderCtx; vars: ExecuteVars }) {
@@ -148,53 +94,32 @@ function ExecuteUnitRender(props: { data: ChatExecute; ctx: RenderCtx; vars: Exe
   const showBody = () => executeShowsBody(props.data, isExpanded());
   const title = createMemo(() => executeHeaderTitle(props.data));
 
-  const lines = createMemo(() => executeLines(props.data));
-  const codeLineH = createMemo(() => mCtx()?.theme.fonts.code.lineHeight ?? 0);
-  const bodyGeometry = createMemo(() => {
-    const lineH = codeLineH();
-    if (!lineH) return { bodyH: 0, contentH: 0 };
-    return executeBodyH(props.data, lines(), lineH, isExpanded(), props.vars);
-  });
-  const showScrollbar = createMemo(() => {
+  const geometry = createMemo(() => {
     const ctx = mCtx();
-    if (!ctx || !showBody()) return false;
-    const geometry = bodyGeometry();
-    const hasVerticalOverflow = isExpanded() && geometry.contentH > geometry.bodyH;
-    const verticalScrollbarW = hasVerticalOverflow ? props.vars.scrollbarSize : 0;
-    return hasHorizontalOverflow(props.data, lines(), ctx, props.vars, verticalScrollbarW);
+    return ctx && showBody() ? measureExecuteBody(props.data, ctx, props.vars) : undefined;
   });
+  const totalH = () =>
+    props.vars.rowH + chromeY(props.data, props.vars, showBody()) + (geometry()?.height ?? 0);
 
-  const totalH = createMemo(() => {
-    const ctx = mCtx();
-    if (!ctx) return props.vars.rowH + chromeY(props.data, props.vars, showBody());
-    return executeUnitH(props.data, ctx, props.vars);
-  });
-
-  const header = () => {
-    const current = title();
-    const firstLine = props.data.command.split('\n')[0]?.trim();
-    if (props.data.compact && isExpanded() && (current.mono || current.text === firstLine)) {
-      return 'Command';
-    }
-    return (
-      <span classList={{ [executeHeaderCommand]: current.mono }} title={current.text}>
-        {current.text}
-      </span>
-    );
-  };
+  const header = () => (
+    <span classList={{ [executeHeaderCommand]: title().mono }} title={title().text}>
+      {title().text}
+    </span>
+  );
   const body = () => (
-    <Show when={showBody() && codeLineH() > 0}>
-      <ExecuteBody
-        item={props.data}
-        lines={lines()}
-        bodyH={bodyGeometry().bodyH}
-        contentH={bodyGeometry().contentH}
-        codeLineH={codeLineH()}
-        linePadX={props.vars.linePadX}
-        scrollbarH={showScrollbar() ? props.vars.scrollbarSize : 0}
-        scrollbarGap={showScrollbar() ? props.vars.scrollbarGap : 0}
-        expanded={isExpanded()}
-      />
+    <Show when={geometry()}>
+      {(bodyGeometry) => (
+        <ExecuteBody
+          compact={props.data.compact}
+          command={bodyGeometry().command}
+          outputLines={bodyGeometry().outputLines}
+          outputH={bodyGeometry().outputH}
+          scrollX={bodyGeometry().scrollX}
+          scrollY={bodyGeometry().scrollY}
+          linePadX={props.vars.linePadX}
+          scrollbarSize={props.vars.scrollbarSize}
+        />
+      )}
     </Show>
   );
   const active = () => props.data.status === 'running' && !props.data.awaitingPermission;
@@ -245,22 +170,8 @@ export const executeUnitDef = defineUnit<ChatExecute, ExecuteVars>({
   margin: { top: 2, bottom: 6 },
   vars: EXECUTE_VARS,
 
-  estimate(item, ctx, vars): number {
-    const isExpanded = ctx.expanded(item.id);
-    const showBody = executeShowsBody(item, isExpanded);
-    if (!showBody) return vars.rowH + chromeY(item, vars, false);
-    // Approximate code line height — use a fixed fallback of 20px for estimate.
-    const lines = executeLines(item);
-    const approxLineH = 20;
-    const { bodyH } = executeBodyH(item, lines, approxLineH, isExpanded, vars);
-    return (
-      vars.rowH + bodyH + scrollbarSpace(item, lines, ctx, vars, false) + chromeY(item, vars, true)
-    );
-  },
-
-  measure(item, ctx, vars): number {
-    return executeUnitH(item, ctx, vars);
-  },
+  estimate: executeUnitH,
+  measure: executeUnitH,
 
   Render: ExecuteUnitRender,
 });
