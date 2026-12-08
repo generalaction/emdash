@@ -522,6 +522,22 @@ describe('AcpRuntime session manager', () => {
       h.agent.prompt.mock.invocationCallOrder[0]!
     );
   });
+  it('ignores a cancellation addressed to a previous turn', async () => {
+    const { h, rt, conversationId } = await launchHarness();
+    const first = await startTurn(h, rt, conversationId, 'first');
+    const firstId = rt.getSessionState(conversationId).activeTurnId;
+    expect(firstId).not.toBeNull();
+    first.turn.resolve({ stopReason: 'end_turn' });
+    await first.sent;
+
+    const second = await startTurn(h, rt, conversationId, 'second');
+    await expect(rt.cancelTurn(conversationId, firstId!)).resolves.toEqual(ok());
+    await expect(rt.cancelTurn(conversationId, null)).resolves.toEqual(ok());
+    expect(h.agent.cancel).not.toHaveBeenCalled();
+    second.turn.resolve({ stopReason: 'end_turn' });
+    await second.sent;
+  });
+
   it('keeps no-wake operations suspended and activation-local', async () => {
     const h = makeAcpHarness({ lifecycle: { connectionIdleTtlMs: 0 } });
     const rt = new AcpRuntime(h.deps);
@@ -530,9 +546,20 @@ describe('AcpRuntime session manager', () => {
     await rt.stopSession(input.conversationId);
     h.agent.loadSession.mockClear();
     h.agent.newSession.mockClear();
-    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toEqual(ok());
+    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
+    expect(rt.changeQueuePromptOrder(input.conversationId, ['selected'])).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    await expect(rt.cancelTurn(input.conversationId, null)).resolves.toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
     await expect(rt.cancelTurn(input.conversationId)).resolves.toEqual(ok());
     expect(rt.exportParsedTranscript(input.conversationId)).toMatchObject({
@@ -632,9 +659,20 @@ describe('AcpRuntime session manager', () => {
     const stop = rt.stopSession(input.conversationId);
     await vi.waitFor(() => expect(h.agent.closeSession).toHaveBeenCalledTimes(1));
     h.agent.loadSession.mockClear();
-    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toEqual(ok());
+    expect(rt.editQueuedPrompt(input.conversationId, 'missing', { text: 'edit' })).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
+    expect(rt.changeQueuePromptOrder(input.conversationId, ['selected'])).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    await expect(rt.cancelTurn(input.conversationId, 'observed-turn')).resolves.toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
     await expect(rt.cancelTurn(input.conversationId)).resolves.toEqual(ok());
     expect(h.agent.loadSession).not.toHaveBeenCalled();
@@ -3048,13 +3086,84 @@ describe('provider-native option persistence', () => {
       const second = deferred<{ stopReason: 'end_turn' }>();
       agent.prompt.mockImplementationOnce(() => second.promise);
 
-      await rt.cancelTurn(conversationId);
+      expect(rt.getSessionState(conversationId).activeTurnId).toBeNull();
+      await expect(rt.cancelTurn(conversationId, null)).resolves.toEqual(ok());
       await client.sessionUpdate(subagent('child-1'));
 
       expect(cancelled()).toContain('child-1');
       second.resolve({ stopReason: 'end_turn' });
       await rt.dispose();
     });
+
+    it.each(['prompted', 'unprompted', 'background', 'background-to-unprompted'] as const)(
+      'Send now interrupts %s work and dismisses its open permission',
+      async (kind) => {
+        const id = `send-now-${kind}`;
+        const { rt, client, turn, cancelled } = await enrichedRuntime(id);
+        const work = turn<'end_turn'>('first');
+        await work.started;
+        if (kind.startsWith('background')) {
+          await client.sessionUpdate(
+            call('session-1', 'agent-1', { agent: true, background: true, agentId: 'child-1' })
+          );
+          await client.sessionUpdate(subagent('child-1'));
+        }
+        const speak = () =>
+          client.sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Still working' },
+            },
+          });
+        if (kind !== 'prompted') {
+          work.done.resolve({ stopReason: 'end_turn' });
+          await work.sent;
+          if (kind === 'unprompted') await speak();
+        }
+        expect(await rt.sendPrompt(id, { text: 'selected' })).toEqual(ok({ queued: true }));
+        const clicked = rt.getSessionState(id);
+        expect(clicked.canCancel).toBe(true);
+        expect(
+          rt.changeQueuePromptOrder(
+            id,
+            clicked.queuedPrompts.map((p) => p.id)
+          )
+        ).toEqual(ok());
+        if (kind === 'background-to-unprompted') {
+          expect(clicked.backgroundAgentCount).toBe(1);
+          await speak();
+          await client.sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'agent-1',
+              status: 'completed',
+            },
+          });
+          await client.sessionUpdate(
+            subagent('child-1', { state: 'idle', stopReason: 'end_turn' })
+          );
+          expect(rt.getSessionState(id)).toMatchObject({
+            activeTurnId: null,
+            backgroundAgentCount: 0,
+            agentTurnActive: true,
+          });
+        }
+        const permission = client.requestPermission({
+          sessionId: 'session-1',
+          toolCall: { toolCallId: 'permission' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+        });
+        await vi.waitFor(() => expect(rt.getSessionState(id).pendingPermissions).toHaveLength(1));
+        await expect(rt.cancelTurn(id, clicked.activeTurnId)).resolves.toEqual(ok());
+        expect(cancelled()).toContain('session-1');
+        await expect(permission).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+        work.done.resolve({ stopReason: 'end_turn' });
+        await work.sent;
+        await rt.dispose();
+      }
+    );
 
     it('3d: a Stop of an agent-initiated turn does not cancel a child of a later one', async () => {
       const conversationId = 'conv-r2-3d';

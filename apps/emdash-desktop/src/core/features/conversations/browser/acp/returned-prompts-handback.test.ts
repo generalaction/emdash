@@ -86,6 +86,23 @@ async function idle(w: ReturnType<typeof world>) {
 }
 
 describe('watchReturnedPrompts', () => {
+  it.each([
+    { edit: '', attachments: [], recovered: 'original' },
+    { edit: ' \n ', attachments: [], recovered: 'original' },
+    { edit: '', attachments: [image('file')], recovered: '' },
+  ])('recovers cleared edits without losing text-only prompts (%j)', async (test) => {
+    const w = world([returned('p1', 'original', test.attachments)]);
+    const clear = vi.fn();
+    w.store.queuedEdit = { read: () => ({ id: 'p1', text: test.edit }), clear };
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.saved.text).toBe(test.recovered);
+    expect(w.attachments).toEqual(test.attachments);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(w.toasts).toHaveLength(1);
+    dispose();
+  });
+
   it('appends after the draft, saves the draft text, removes each once, one notice', async () => {
     const w = world([returned('p1', 'first', [image('a1')]), returned('p2', 'second')], {
       draft: 'my draft',

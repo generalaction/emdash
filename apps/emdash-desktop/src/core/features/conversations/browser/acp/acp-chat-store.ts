@@ -3,7 +3,6 @@ import {
   sessionNotFoundErrorSchema,
   type AcpSessionStartMode,
   type PromptAttachment,
-  type PromptInput,
   type ProviderConfigOption,
   type QueuedPrompt,
   type SessionMcpServer,
@@ -15,6 +14,7 @@ import {
   PromptEditorModel,
   type CommandItem,
   type ComposerQueuedPrompt,
+  type ComposerQueuedPromptEdit,
 } from '@emdash/ui/react/components';
 import { toast } from '@emdash/ui/react/primitives';
 import type { BlobSource } from '@emdash/wire/rpc';
@@ -113,6 +113,9 @@ export class AcpChatStore {
   }
   draftAttachments: AcpPromptAttachment[] = [];
   unconfirmedPromptIds: string[] = [];
+  queuedPromptEdit: ComposerQueuedPromptEdit | null = null;
+  queuedPromptEditFailed = false;
+  savingQueuedPromptEdit = false;
 
   private _view: ChatView | null = null;
   private _bootstrapped = false;
@@ -132,6 +135,7 @@ export class AcpChatStore {
   private _historyRefreshTask: Promise<void> | null = null;
   private _historyEpoch = 0;
   private _disposed = false;
+  private _sendingQueuedPromptNow = false;
   private _attachmentRecovery: Scope | null = null;
   private _attachedHostGeneration: number | undefined;
   private _bootstrapFailed = false;
@@ -168,6 +172,9 @@ export class AcpChatStore {
       mcpServers: computed,
       permissionQueue: computed,
       queuedPrompts: computed,
+      queuedPromptEdit: observable.ref,
+      queuedPromptEditFailed: observable,
+      savingQueuedPromptEdit: observable,
       usage: computed,
       affordances: computed,
       isEmpty: computed,
@@ -177,6 +184,7 @@ export class AcpChatStore {
       configuredOptions: computed,
       setOption: action,
       resolvePermission: action,
+      setQueuedPromptEdit: action,
       editQueuedPrompt: action,
       deleteQueuedPrompt: action,
       reorderQueuedPrompts: action,
@@ -255,6 +263,13 @@ export class AcpChatStore {
             conversationId: this.conversationId,
             composer: this.composerModel,
             draftText: this._draftText,
+            queuedEdit: {
+              read: () => {
+                const edit = this.queuedPromptEdit;
+                return edit ? { id: edit.prompt.id, text: edit.text } : null;
+              },
+              clear: () => this.setQueuedPromptEdit(null),
+            },
             attachmentIds: () => this.draftAttachments.map(({ ref }) => ref.id),
             addAttachments: (added) => this.addDraftAttachments(added.map((ref) => ({ ref }))),
             draft: this._draftHandle,
@@ -297,6 +312,7 @@ export class AcpChatStore {
     return this._queuedPromptModels().map((prompt) => ({
       id: prompt.id,
       text: prompt.text,
+      hasAttachments: !!prompt.attachments?.length,
     }));
   }
 
@@ -554,21 +570,45 @@ export class AcpChatStore {
     void this.session?.resolvePermission(request.requestId, optionId);
   }
 
-  editQueuedPrompt(id: string, text: string): void {
-    if (!this.liveActionsEnabled) return;
-    const existing = this._queuedPromptModels().find((prompt) => prompt.id === id);
-    if (!existing) return;
-    const input: PromptInput = {
-      text,
-      hiddenContext: existing.hiddenContext,
-      attachments: existing.attachments,
-    };
-    void this.session
-      ?.editQueuedPrompt(id, input)
-      .then((result) => {
-        if (!result.success) this._toastError('Failed to edit queued prompt', result.error);
-      })
-      .catch((error: unknown) => this._toastError('Failed to edit queued prompt', error));
+  setQueuedPromptEdit(edit: ComposerQueuedPromptEdit | null): void {
+    if (edit && this.savingQueuedPromptEdit) return;
+    this.queuedPromptEdit = edit;
+    this.queuedPromptEditFailed = false;
+  }
+
+  async editQueuedPrompt(id: string, text: string): Promise<boolean> {
+    if (this.savingQueuedPromptEdit) return false;
+    const edit = this.queuedPromptEdit;
+    this.queuedPromptEditFailed = false;
+    this.savingQueuedPromptEdit = true;
+    let saved = false;
+    try {
+      const session = this.session;
+      if (!session || !this.liveActionsEnabled) throw new Error('Chat session is not ready');
+      const existing = this._queuedPromptModels().find((prompt) => prompt.id === id);
+      if (!existing) throw new Error('Prompt is no longer queued');
+      const result = await session.editQueuedPrompt(id, {
+        text,
+        hiddenContext: existing.hiddenContext,
+        attachments: existing.attachments,
+      });
+      if (result.success) {
+        saved = true;
+        return true;
+      }
+      this._toastError('Failed to edit queued prompt', result.error);
+    } catch (error) {
+      this._toastError('Failed to edit queued prompt', error);
+    } finally {
+      runInAction(() => {
+        if (edit && this.queuedPromptEdit === edit) {
+          if (saved) this.queuedPromptEdit = null;
+          else this.queuedPromptEditFailed = true;
+        }
+        this.savingQueuedPromptEdit = false;
+      });
+    }
+    return false;
   }
 
   deleteQueuedPrompt(id: string): void {
@@ -592,8 +632,13 @@ export class AcpChatStore {
   }
 
   sendQueuedPromptNow(id: string): void {
-    if (!this.liveActionsEnabled) return;
-    void this._sendQueuedPromptNow(id);
+    if (this._sendingQueuedPromptNow) return;
+    this._sendingQueuedPromptNow = true;
+    void this._sendQueuedPromptNow(id)
+      .catch((error: unknown) => this._toastError('Failed to send queued prompt', error))
+      .finally(() => {
+        this._sendingQueuedPromptNow = false;
+      });
   }
 
   exportTranscript(kind: 'parsed' | 'raw'): void {
@@ -838,21 +883,41 @@ export class AcpChatStore {
   }
 
   private async _sendQueuedPromptNow(id: string): Promise<void> {
-    const current = this._queuedPromptModels();
-    if (!current.some((prompt) => prompt.id === id)) return;
+    const session = this.session;
+    const state = session?.sessionState.current();
+    if (
+      !session ||
+      !this.liveActionsEnabled ||
+      !state ||
+      state.suspended ||
+      state.lifecycle === 'closed' ||
+      state.lifecycle === 'starting'
+    ) {
+      this._toastError('Failed to send queued prompt', new Error('Chat session is not ready'));
+      return;
+    }
+    const { activeTurnId, canCancel, queuedPrompts } = state;
+    if (!queuedPrompts.some((prompt) => prompt.id === id)) return;
 
-    const shouldCancelActiveTurn = this.affordances.isWorking;
-    const ids = [id, ...current.map((prompt) => prompt.id).filter((promptId) => promptId !== id)];
-    const reorderResult = await this.session?.changeQueuePromptOrder(ids);
-    if (!reorderResult?.success) {
-      this._toastError('Failed to send queued prompt', reorderResult?.error);
+    const ids = [
+      id,
+      ...queuedPrompts.map((prompt) => prompt.id).filter((promptId) => promptId !== id),
+    ];
+    const reorderResult = await session.changeQueuePromptOrder(ids);
+    if (!reorderResult.success) {
+      this._toastError('Failed to send queued prompt', reorderResult.error);
       return;
     }
 
-    if (!shouldCancelActiveTurn) return;
-    const cancelResult = await this.session?.cancelTurn();
-    if (!cancelResult?.success) {
-      this._toastError('Failed to send queued prompt', cancelResult?.error);
+    if (this._disposed) return;
+    if (this.session !== session || !this.liveActionsEnabled) {
+      this._toastError('Failed to send queued prompt', new Error('Chat session is not ready'));
+      return;
+    }
+    if (!canCancel) return;
+    const cancelResult = await session.cancelTurn(activeTurnId);
+    if (!cancelResult.success) {
+      this._toastError('Failed to send queued prompt', cancelResult.error);
     }
   }
 

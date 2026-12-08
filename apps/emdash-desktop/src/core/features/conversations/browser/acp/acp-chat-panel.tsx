@@ -227,8 +227,8 @@ const ComposerForStore = observer(function ComposerForStore({
 
   // Autofocus when the slot becomes available.
   useEffect(() => {
-    editorApiRef.current?.focus();
-  }, [composerSlot]);
+    if (!store.queuedPromptEdit) editorApiRef.current?.focus();
+  }, [composerSlot, store]);
 
   const buildHiddenIssueContext = useCallback(
     (value: string) =>
@@ -283,26 +283,6 @@ const ComposerForStore = observer(function ComposerForStore({
     (optionId: string | null) => {
       if (!optionId) return;
       store.resolvePermission(optionId);
-    },
-    [store]
-  );
-
-  const handleSendQueuedPromptNow = useCallback(
-    (id: string) => {
-      if (!store.affordances.isWorking) {
-        store.sendQueuedPromptNow(id);
-        return;
-      }
-      void openModal('confirmActionModal', {
-        title: 'Turn in progress',
-        description: 'Send this queued prompt now and cancel the active turn?',
-        confirmLabel: 'Cancel & Send',
-        variant: 'destructive',
-      }).then((outcome) => {
-        if (outcome.success) {
-          store.sendQueuedPromptNow(id);
-        }
-      });
     },
     [store]
   );
@@ -630,10 +610,16 @@ const ComposerForStore = observer(function ComposerForStore({
           permissionQueueCount={store.permissionQueue.length}
           onResolvePermission={handleResolvePermission}
           queuedPrompts={store.queuedPrompts}
+          queuedPromptEdit={{
+            value: store.queuedPromptEdit,
+            saving: store.savingQueuedPromptEdit,
+            failed: store.queuedPromptEditFailed,
+            onChange: (edit) => store.setQueuedPromptEdit(edit),
+          }}
           onEditQueuedPrompt={(id, text) => store.editQueuedPrompt(id, text)}
           onDeleteQueuedPrompt={(id) => store.deleteQueuedPrompt(id)}
           onReorderQueuedPrompts={(ids) => store.reorderQueuedPrompts(ids)}
-          onSendQueuedPromptNow={handleSendQueuedPromptNow}
+          onSendQueuedPromptNow={(id) => store.sendQueuedPromptNow(id)}
           editorApiRef={editorApiRef}
           {...providerComposerOptions(
             composerOptions,
