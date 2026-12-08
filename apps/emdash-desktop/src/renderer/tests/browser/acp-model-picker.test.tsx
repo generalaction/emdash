@@ -452,3 +452,38 @@ it('preserves order and filtering across mixed grouped and ungrouped choices', a
   await act(async () => userEvent.keyboard('{Enter}'));
   expect(change).toHaveBeenLastCalledWith('model', 'extra');
 });
+
+it.each(['top', 'bottom'] as const)(
+  'fits nested choices at the %s right edge of a narrow window',
+  async (edge) => {
+    await page.viewport(320, 560);
+    container.style.cssText = `position:fixed;right:2px;${edge}:2px`;
+    const collaboration = {
+      ...model,
+      id: 'collaboration_mode',
+      category: 'collaboration_mode',
+      name: 'Collaboration mode',
+      currentValue: 'plan',
+      options: [{ value: 'plan', name: 'Plan' }],
+    };
+    await act(async () =>
+      root.render(<AcpModelPicker options={[model, collaboration]} onChange={vi.fn()} />)
+    );
+    await act(async () => page.getByRole('button', { name: 'Default (recommended)' }).click());
+    const select = page.getByRole('combobox', { name: 'Collaboration mode' });
+    await act(async () => select.click());
+    const popup = page
+      .getByRole('option', { name: 'Plan' })
+      .element()
+      .closest('[data-slot="select-content"]')!;
+    await expect
+      .poll(() => {
+        const { left, top, right, bottom } = popup.getBoundingClientRect();
+        return left >= 0 && top >= 0 && right <= window.innerWidth && bottom <= window.innerHeight;
+      })
+      .toBe(true);
+    await act(async () => userEvent.keyboard('{Escape}'));
+    await expect.element(select).toHaveFocus();
+    await expect.element(page.getByRole('dialog')).toBeVisible();
+  }
+);

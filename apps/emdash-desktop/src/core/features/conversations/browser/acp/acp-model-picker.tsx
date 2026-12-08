@@ -16,7 +16,7 @@ import {
   ToggleGroup,
   Tooltip,
 } from '@emdash/ui/react/primitives';
-import { Check, ChevronDown, ChevronRight, Search, ShieldCheck, Workflow, Zap } from 'lucide-react';
+import { Check, ChevronDown, Search, ShieldCheck, Workflow, Zap } from 'lucide-react';
 import {
   useId,
   useMemo,
@@ -398,7 +398,6 @@ function OptionSelect({
 }) {
   const choices = providerChoices(option);
   const selected = choices.find((choice) => choice.value === value);
-  const Chevron = access ? ChevronDown : ChevronRight;
   return (
     <Select.Root
       value={selected?.value ?? null}
@@ -436,7 +435,7 @@ function OptionSelect({
             </Select.Value>
           </span>
         )}
-        <Chevron
+        <ChevronDown
           aria-hidden="true"
           className="size-3 shrink-0 text-foreground-muted"
           size={12}
@@ -445,7 +444,7 @@ function OptionSelect({
         />
       </Select.Trigger>
       <Select.Content
-        side={access ? 'top' : 'right'}
+        side={access ? 'top' : 'bottom'}
         align={access ? 'end' : 'start'}
         width="content"
       >
