@@ -73,9 +73,10 @@ async function handBack<TDraft>(
 ) {
   if (returned.length === 0) return;
   const edit = store.queuedEdit?.read();
-  const editWasReturned =
-    edit !== null && edit !== undefined && returned.some((prompt) => prompt.id === edit.id);
-  if (editWasReturned) recoveredEdits.set(edit.id, edit.text);
+  const editedPrompt = edit && returned.find((prompt) => prompt.id === edit.id);
+  if (editedPrompt && (edit.text.trim() || editedPrompt.attachments?.length)) {
+    recoveredEdits.set(edit.id, edit.text);
+  }
 
   const prompts = returned.map((prompt) => {
     const text = recoveredEdits.get(prompt.id);
@@ -89,7 +90,7 @@ async function handBack<TDraft>(
       store.draftText.set(text);
       store.addAttachments(attachments);
     }
-    if (editWasReturned) store.queuedEdit?.clear();
+    if (editedPrompt) store.queuedEdit?.clear();
   });
   if (added.length > 0) {
     store.toast.info('The agent stopped before answering your queued messages', {
