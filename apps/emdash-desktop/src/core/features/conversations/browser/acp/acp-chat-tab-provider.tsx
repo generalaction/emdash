@@ -116,13 +116,13 @@ export const acpChatTabProvider: TabProvider<
 
   initialize(
     entry: TabEntry<AcpChatState>,
-    _handle: TabHandle,
+    handle: TabHandle,
     ctx: TabViewContext
   ): AcpChatTabResource {
     const taskCtx = ctx as TaskTabContext;
     const manager = getAcpChatResourceManager(taskCtx.taskId, taskCtx.projectId);
     const store = manager.acquire(entry.state.conversationId);
-    return new AcpChatTabResource(store);
+    return new AcpChatTabResource(store, handle);
   },
 
   dispose(entry: TabEntry<AcpChatState>, _resource: AcpChatTabResource, ctx: TabViewContext): void {

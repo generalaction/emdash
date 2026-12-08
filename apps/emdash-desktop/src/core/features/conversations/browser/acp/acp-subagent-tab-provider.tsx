@@ -15,6 +15,7 @@ import {
   GenericTabDragPreview,
   GenericTabItem,
 } from '@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item';
+import { closeTabOnMembershipLoss } from '../close-tab-on-membership-loss';
 import { ConversationAgentIcon } from '../conversation-agent-icon';
 import { getAcpChatResourceManager } from './acp-chat-resource-manager';
 import type { AcpChatStore } from './acp-chat-store';
@@ -133,7 +134,7 @@ export const acpSubagentTabProvider: TabProvider<
 
   initialize(
     entry: TabEntry<AcpSubagentState>,
-    _handle: TabHandle,
+    handle: TabHandle,
     ctx: TabViewContext
   ): AcpSubagentTabResource {
     const taskCtx = ctx as TaskTabContext;
@@ -145,9 +146,12 @@ export const acpSubagentTabProvider: TabProvider<
       taskCtx.taskId
     );
     const chats = getAcpChatResourceManager(taskCtx.taskId, taskCtx.projectId);
-    return new AcpSubagentTabResource(store, entry.state.title, chats.acquire(conversationId), () =>
-      chats.release(conversationId)
-    );
+    const parent = chats.acquire(conversationId);
+    const stopWatching = closeTabOnMembershipLoss(taskCtx.taskId, conversationId, handle);
+    return new AcpSubagentTabResource(store, entry.state.title, parent, () => {
+      stopWatching();
+      chats.release(conversationId);
+    });
   },
 
   dispose(_entry, resource): void {

@@ -119,6 +119,7 @@ export class AcpChatStore {
 
   private _view: ChatView | null = null;
   private _bootstrapped = false;
+  private readonly _commandNames = () => this.commands.map((command) => command.name);
   private _unsubs: Array<() => void> = [];
   private readonly _scope: Scope;
   private readonly _lastProviderOptions = observable.box<ProviderConfigOption[] | undefined>(
@@ -155,9 +156,7 @@ export class AcpChatStore {
     });
     this._draftSpace = getMementoClient().subject(conversationSubject({ conversationId }));
     this._draftHandle = this._draftSpace.handle(acpDraftMemento);
-    registerConversationCommands(conversationId, () =>
-      this.commands.map((command) => command.name)
-    );
+    registerConversationCommands(conversationId, this._commandNames);
 
     makeObservable(this, {
       session: observable.ref,
@@ -657,7 +656,7 @@ export class AcpChatStore {
   dispose(): void {
     this._disposed = true;
     this._disposeHostReaction();
-    unregisterConversationCommands(this.conversationId);
+    unregisterConversationCommands(this.conversationId, this._commandNames);
     this._unsubs.splice(0).forEach((unsub) => unsub());
     this.session?.dispose();
     this.chatState.dispose();
