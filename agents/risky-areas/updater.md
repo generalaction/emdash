@@ -44,16 +44,29 @@ Error summaries wrap below the card description. Full sanitized diagnostics are 
 for the Details disclosure and Copy details action; summaries and updater log messages remain bounded.
 
 Regression coverage lives in `src/main/host/updates/update-service.test.ts`,
+`src/main/host/updates/install-on-quit.test.ts`,
 `src/main/host/updates/utils.test.ts`, `src/renderer/tests/update-flow.test.ts`, and the shared card's
 tests and Storybook states.
 
-## Windows Install On Restart
+## Windows Install On Restart And Quit
 
 Restart installs silently only when the running folder is the only registered NSIS copy
 (`src/main/host/updates/silent-install.ts`). With a per-user and an all-users copy, a silent NSIS run
 updates the all-users one and removes the per-user one. Over an MSI install it would add a second
 copy. From a copied folder it would update the registered one. Those cases keep the setup wizard, and
 so does any lookup that fails, is denied or takes longer than a few seconds.
+
+Quitting after a download always installs silently, so `downloadUpdate()` runs the same check and
+sets `autoInstallOnAppQuit` from it. The flag is off from the start until the check says yes.
+Restart turns it off again before its own check, and it stays off if Restart fails. With the flag off,
+quitting installs nothing. The update is offered again at the next start, and electron-updater reuses
+the downloaded file if its checksum still matches.
+
+electron-updater adds its quit handler once per app run, when a download completes with the flag on.
+A yes that arrives after the first completed download therefore does not install on quit. If an
+earlier attempt failed after adding the handler, a yes that arrives after the retry still does.
+
+macOS and Linux keep the flag on. Do not turn it off there on Restart: `MacUpdater` reads it.
 
 ## Update Feed / Publishing Strategy
 
