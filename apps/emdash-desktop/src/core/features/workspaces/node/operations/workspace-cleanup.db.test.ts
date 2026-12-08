@@ -132,6 +132,39 @@ describe('workspace cleanup', () => {
     expect(storedIds()).toEqual(['missing-listed', 'missing-task', 'repo']);
   });
 
+  it('cleans up a backlog larger than SQLite allows in one statement', () => {
+    // Above SQLite's default bound-parameter limit (32766), so one statement per verb would fail.
+    const count = 33_000;
+    addWorkspace('dead', { untracked: true });
+    addWorkspace('missing', { missing: true });
+    // Copy each template row `count` times in SQL; adopting this many rows one by one is slow.
+    const columns = (
+      fixture.sqlite.prepare(`PRAGMA table_info(workspaces)`).all() as { name: string }[]
+    ).map(({ name }) => name);
+    const copied = columns.map((name) =>
+      name === 'id' ? `id || '-' || n` : name === 'path' ? `path || '-' || n` : name
+    );
+    for (const template of ['dead', 'missing']) {
+      fixture.sqlite
+        .prepare(
+          `WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n + 1 < ?)
+           INSERT INTO workspaces (${columns.join(', ')})
+           SELECT ${copied.join(', ')} FROM workspaces, seq WHERE id = ?`
+        )
+        .run(count, template);
+    }
+    fixture.sqlite.prepare(`DELETE FROM workspaces WHERE id IN ('dead', 'missing')`).run();
+    const missingIds = Array.from({ length: count }, (_, index) => `missing-${index}`);
+    hostRecords.record(LOCAL_HOST_REF, missingIds);
+
+    const report = runWorkspaceCleanup(fixture.db, hostRecords, { compactDatabase: false });
+
+    expect(report).toMatchObject({ deletedRecords: count, missingWorktrees: count });
+    // Missing rows the host still lists stay as untracked re-adoption guards.
+    expect(storedIds()).toHaveLength(count);
+    expect(createWorkspaceRegistry(fixture.db).getLive('missing-0')).toBeUndefined();
+  });
+
   it('runs VACUUM only when asked and reports the bytes it freed', () => {
     fixture.sqlite.exec(`
       CREATE TABLE cleanup_bloat (payload TEXT);

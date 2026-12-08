@@ -238,6 +238,8 @@ export const workspaceRegistryWireContract = defineContract({
   runWorkspaceCleanup: procedure({
     input: z.object({ compactDatabase: z.boolean() }),
     output: workspaceCleanupReportSchema,
+    // VACUUM on a large database can outlast the default Wire deadline.
+    callTimeoutMs: 0,
   }),
 });
 

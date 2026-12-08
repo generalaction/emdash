@@ -123,6 +123,16 @@ export function previewWorkspaceCleanup(
   };
 }
 
+const CLEANUP_ID_CHUNK_SIZE = 500;
+
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let start = 0; start < items.length; start += size) {
+    result.push(items.slice(start, start + size));
+  }
+  return result;
+}
+
 /**
  * The user-triggered cleanup. Untracks and purges in one transaction through the
  * Registry verbs, then optionally runs `VACUUM` so the database file can shrink.
@@ -137,8 +147,13 @@ export function runWorkspaceCleanup(
   const registry = createWorkspaceRegistry(db, { now: () => now });
   const selection = db.transaction((tx) => {
     const selected = selectWorkspaceCleanup(loadCleanupInput(tx, hostRecords));
-    registry.untrack(selected.untrackIds, now, undefined, tx);
-    registry.purge(selected.purgeIds, tx);
+    // SQLite caps bound parameters per statement, and untrack and purge bind one per ID.
+    for (const ids of chunks(selected.untrackIds, CLEANUP_ID_CHUNK_SIZE)) {
+      registry.untrack(ids, now, undefined, tx);
+    }
+    for (const ids of chunks(selected.purgeIds, CLEANUP_ID_CHUNK_SIZE)) {
+      registry.purge(ids, tx);
+    }
     return selected;
   });
   if (selection.untrackIds.length > 0 || selection.purgeIds.length > 0) {
