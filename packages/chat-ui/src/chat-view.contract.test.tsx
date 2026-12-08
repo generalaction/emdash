@@ -8,6 +8,7 @@
 
 import { DEFAULT_THEME } from '@core/theme';
 import { describe, expect, it } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { createChatContext } from '@/chat-context';
 import { createChatView } from '@/chat-view';
 import { generateMockTranscript } from '@/mock-transcript';
@@ -322,6 +323,127 @@ describe('scroll range at the fit boundary', () => {
     }
     return Math.max(...positions.slice(1).map((v, i) => Math.abs(v - positions[i]!)));
   }
+
+  async function finishPinnedTurn(f: Awaited<ReturnType<typeof mount>>) {
+    f.host.style.height = '500px';
+    await nextPaint();
+    f.state.session.setPendingPrompt({ id: 'outgoing', text: 'Hello' });
+    f.view.setScrollMode(pinTopMode('outgoing'));
+    await nextPaint();
+    const active = turn(10, 'Hi!');
+    f.state.transcript.activeTurn.set({
+      ...active,
+      items: active.items.map((item) =>
+        item.kind === 'message' && item.role === 'user' ? { ...item, promptId: 'outgoing' } : item
+      ),
+    });
+    await nextPaint();
+    f.state.transcript.activeTurn.commit();
+    await nextPaint();
+    await nextPaint();
+    expect(f.state.session.state.pendingPrompt).toBeNull();
+    expect(f.state.transcript.state.activeTurnSnapshot).toBeNull();
+    expect(f.scroll.scrollTop).toBeGreaterThan(f.scroll.clientHeight);
+    expect(
+      Math.abs(f.scroll.scrollHeight - f.scroll.clientHeight - f.scroll.scrollTop)
+    ).toBeLessThan(1);
+  }
+
+  it.each([1, 1.25])(
+    'keeps the occupied range after a pinned turn finishes at %sx zoom',
+    async (zoom) => {
+      const f = await mount(Array<string>(10).fill('Hi!'), zoom);
+      try {
+        await finishPinnedTurn(f);
+        const { scroll, view } = f;
+        const bottom = scroll.scrollTop;
+        const height = scroll.scrollHeight;
+        const checkScroll = async (target: number, move: () => void) => {
+          move();
+          const applied = scroll.scrollTop; // Chromium quantizes to device pixels.
+          expect(Math.abs(target - applied)).toBeLessThanOrEqual(0.5 / zoom + 0.001);
+          for (let frame = 0; frame < 3; frame++) {
+            await nextPaint();
+            expect(scroll.scrollTop).toBe(applied);
+            expect(scroll.scrollHeight).toBe(height);
+          }
+        };
+        await checkScroll(bottom, () => view.scrollToBottom());
+        view.setScrollMode(pinTopMode('outgoing'));
+        for (const delta of [1, 47, 49]) {
+          await checkScroll(bottom - delta, () => {
+            scroll.scrollTop = bottom - delta;
+          });
+          expect(f.state.scroll.get().kind).toBe(delta <= 48 ? 'tail' : 'anchor');
+          await checkScroll(bottom, () => {
+            scroll.scrollTop = bottom;
+          });
+          // Exercise both the optimistic-id fallback and a resolved row anchor.
+          view.setScrollMode(pinTopMode('user-10'));
+        }
+        await checkScroll(bottom - 49, () => {
+          scroll.scrollTop = bottom - 49;
+        });
+        await checkScroll(bottom, () => view.scrollToBottom());
+        f.state.session.setPendingPrompt({ id: 'next', text: 'Another question' });
+        view.setScrollMode(pinTopMode('next'));
+        await nextPaint();
+        const next = f.canvas.querySelector<HTMLElement>('[data-user-card="next"]')!;
+        expect(
+          Math.abs(
+            (next.getBoundingClientRect().top - scroll.getBoundingClientRect().top) / zoom - 8
+          )
+        ).toBeLessThan(1);
+        expect(scroll.scrollTop).toBeGreaterThan(bottom);
+      } finally {
+        f.dispose();
+      }
+    }
+  );
+
+  it('keeps a finished pin through wheel, keyboard and viewport changes', async () => {
+    const f = await mount(Array<string>(10).fill('Hi!'));
+    try {
+      await finishPinnedTurn(f);
+      const { scroll } = f;
+      const bottom = scroll.scrollTop;
+      const height = scroll.scrollHeight;
+      await userEvent.wheel(scroll, { delta: { y: -47 } });
+      await expect.poll(() => scroll.scrollTop).toBe(bottom - 47);
+      expect(scroll.scrollHeight).toBe(height);
+
+      scroll.tabIndex = 0;
+      scroll.focus({ preventScroll: true });
+      await userEvent.keyboard('{PageUp}');
+      await expect.poll(() => scroll.scrollTop).toBeLessThan(bottom - 100);
+      expect(f.state.scroll.get().kind).toBe('anchor');
+      await userEvent.keyboard('{End}');
+      await expect.poll(() => scroll.scrollTop).toBe(bottom);
+      await nextPaint();
+      expect(scroll.scrollHeight).toBe(height);
+      expect(f.state.scroll.get().kind).toBe('tail');
+
+      f.view.setScrollMode(pinTopMode('user-10'));
+      f.composer.style.height = '120px';
+      await nextPaint();
+      await nextPaint();
+      expect(scroll.scrollTop).toBe(bottom);
+      expect(scroll.scrollHeight).toBe(height);
+      expect(f.state.scroll.get().kind).toBe('anchor');
+      f.host.style.height = '520px';
+      await expect
+        .poll(() => [scroll.scrollHeight, scroll.scrollTop])
+        .toEqual([height + 20, bottom]);
+      expect(f.state.scroll.get()).toEqual(pinTopMode('user-10'));
+      f.host.style.height = '600px';
+      await expect
+        .poll(() => [scroll.scrollHeight, scroll.scrollTop])
+        .toEqual([height + 100, bottom]);
+      expect(f.state.scroll.get()).toEqual(pinTopMode('user-10'));
+    } finally {
+      f.dispose();
+    }
+  });
 
   it.each([1, 1.25, 1.5])('follows fractional overflow at %sx zoom', async (zoom) => {
     const f = await mount([paragraphs(6), 'Hi!'], zoom);
