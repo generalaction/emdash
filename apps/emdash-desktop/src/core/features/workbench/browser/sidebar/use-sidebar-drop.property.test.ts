@@ -16,16 +16,18 @@ import { useSidebarDrop } from './use-sidebar-drop';
 // instead of the first; a folder whose add threw was only logged, not toasted; and adding several
 // projects was not announced.
 
-type Outcome = 'added' | 'inspect-error' | 'not-directory' | 'throws' | 'not-created';
+type Outcome = 'added' | 'choose' | 'inspect-error' | 'not-directory' | 'throws' | 'not-created';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  openAddProject: vi.fn(),
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
   inspectProjectPath: vi.fn(),
   createProject: vi.fn(),
 }));
 
 vi.mock('@emdash/ui/react/primitives', () => ({ useToast: () => ({ toast: mocks.toast }) }));
+vi.mock('@core/manifests/browser/modal-api', () => ({ useOpenModal: () => mocks.openAddProject }));
 vi.mock('@core/features/projects/api/browser/client', () => ({
   getProjectsWireClient: async () => ({ inspectProjectPath: mocks.inspectProjectPath }),
 }));
@@ -46,7 +48,7 @@ vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { error: () => 
 
 const outcome = fc.constantFrom<Outcome>(
   'added',
-  'added',
+  'choose',
   'inspect-error',
   'not-directory',
   'throws',
@@ -69,6 +71,8 @@ describe('useSidebarDrop', () => {
         fc.scheduler(),
         async (outcomes, s) => {
           mocks.navigate.mockReset();
+          mocks.openAddProject.mockClear();
+          mocks.createProject.mockClear();
           mocks.toast.mockReset();
           mocks.toast.error.mockReset();
           const outcomeByPath = new Map(outcomes.map((o, i) => [`/drop/folder-${i}`, o]));
@@ -78,7 +82,11 @@ describe('useSidebarDrop', () => {
               Promise.resolve(
                 o === 'inspect-error'
                   ? { error: { message: 'boom' } }
-                  : { isDirectory: o !== 'not-directory' }
+                  : {
+                      isDirectory: o !== 'not-directory',
+                      enclosingRepository:
+                        o === 'choose' ? { path: '/drop', hasTrackedFiles: true } : undefined,
+                    }
               ),
               `inspect ${path}`
             );
@@ -118,6 +126,16 @@ describe('useSidebarDrop', () => {
           act(() => root.unmount());
 
           const added = paths.filter((p) => outcomeByPath.get(p) === 'added');
+          const choices = paths.filter((p) => outcomeByPath.get(p) === 'choose');
+          expect(mocks.openAddProject.mock.calls).toEqual(
+            choices.map((initialPath) => [{ initialPath }])
+          );
+          for (const path of choices) {
+            expect(mocks.createProject).not.toHaveBeenCalledWith(
+              expect.anything(),
+              expect.objectContaining({ path })
+            );
+          }
           const expectedErrors = paths.flatMap((p) => {
             const name = p.slice(p.lastIndexOf('/') + 1);
             switch (outcomeByPath.get(p)) {

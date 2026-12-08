@@ -1,10 +1,22 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
+import { ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
+import { createRepositoryTestHost } from '@tooling/utils/repository-host';
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import { projects, projectSettings } from '@core/services/app-db/node/schema';
+import {
+  createProject,
+  inspectProjectPath,
+  type CreateProjectDependencies,
+} from './create-project';
+import { createPickedFolderGit } from './picked-folder-git';
 import { registerRepositoryWorkspace } from './register-repository-workspace';
 
 function hostRecord(id: string, path: string): WorkspaceRecord {
@@ -38,6 +50,84 @@ describe('registerRepositoryWorkspace', () => {
   });
 
   afterEach(() => fixture.close());
+
+  it('inspects the selected checkout and registers only the chosen folder', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'pick-project-')));
+    const root = join(dir, 'repo');
+    const host = createRepositoryTestHost();
+    const pickedFolderGit = vi.fn(
+      createPickedFolderGit(() => 'git', { getProxy: () => undefined })
+    );
+    const client = {
+      ...host.client,
+      workspaceRegistry: {
+        createWorkspace: async (input: { workspaceId: string; path: string }) =>
+          ok(hostRecord(input.workspaceId, input.path)),
+      },
+    };
+    const deps = {
+      db: fixture.db,
+      pickedFolderGit,
+      runtimes: { client: async () => ok(client) },
+    } as unknown as CreateProjectDependencies;
+    const inspect = (path: string) => inspectProjectPath(deps, { type: 'local', path });
+    const create = (path: string, name: string, initGitRepository: boolean) =>
+      createProject(deps, { type: 'local', path, name, initGitRepository });
+    try {
+      await mkdir(root);
+      const run = (...args: string[]) =>
+        execFileSync('git', ['-C', root, ...args], { stdio: 'pipe' });
+      run('init', '-b', 'main');
+      for (const leaf of ['tracked', 'ignored', 'untracked', 'nested'])
+        await mkdir(join(root, leaf));
+      await writeFile(join(root, '.gitignore'), 'ignored/\n');
+      await writeFile(join(root, 'tracked', 'file'), 'tracked');
+      run('add', '.gitignore', 'tracked/file');
+      run('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture');
+      run('-C', 'nested', 'init');
+      const linked = join(dir, 'linked');
+      run('worktree', 'add', '--detach', linked);
+      for (const path of [linked, root, join(root, 'nested')]) {
+        expect(await inspect(path)).toEqual({
+          isDirectory: true,
+          isGitRepo: true,
+          existingProject: undefined,
+        });
+      }
+      expect(await inspect(dir)).toMatchObject({ isDirectory: true, isGitRepo: false });
+      expect(pickedFolderGit).not.toHaveBeenCalled();
+      const parent = await create(root, 'Parent', false);
+      expect(parent.success).toBe(true);
+      if (!parent.success) throw new Error('test setup: parent was not registered');
+      for (const leaf of ['tracked', 'untracked', 'ignored']) {
+        expect(await inspect(join(root, leaf))).toMatchObject({
+          existingProject: undefined,
+          enclosingRepository: {
+            path: root,
+            hasTrackedFiles: leaf === 'tracked',
+            project: { id: parent.data.id, name: 'Parent' },
+          },
+        });
+      }
+      expect(pickedFolderGit).toHaveBeenCalledTimes(3);
+      const sub = join(root, 'untracked');
+      expect(await create(sub, 'Stale selection', false)).toMatchObject({
+        success: false,
+        error: { type: 'invalid-directory' },
+      });
+      expect(await create(sub, 'Own project', true)).toMatchObject({
+        success: true,
+        data: { name: 'Own project', path: sub },
+      });
+      expect(await inspect(sub)).toMatchObject({
+        existingProject: { path: sub, name: 'Own project' },
+      });
+      expect((await inspect(sub)).enclosingRepository).toBeUndefined();
+    } finally {
+      await host.dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it('atomically claims the Host record and inserts the Project with its canonical id', () => {
     const result = registerRepositoryWorkspace(fixture.db, {

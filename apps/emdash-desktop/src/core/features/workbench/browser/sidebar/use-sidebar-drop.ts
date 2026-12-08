@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import { getProjectManagerStore } from '@core/features/projects/api/browser/stores/project-selectors';
 import { projectViewDef } from '@core/features/projects/contributions/views';
+import { useOpenModal } from '@core/manifests/browser/modal-api';
 import {
   getDraggedFilePaths,
   hasDraggedFiles,
@@ -16,6 +17,7 @@ export function useSidebarDrop() {
   const dragCounter = useRef(0);
   const { navigate } = useNavigate();
   const { toast } = useToast();
+  const openAddProject = useOpenModal('addProjectModal');
 
   const onDragOver = useCallback((e: React.DragEvent) => {
     if (!hasDraggedFiles(e.dataTransfer)) return;
@@ -72,6 +74,8 @@ export function useSidebarDrop() {
               });
               return null;
             }
+            if (status.enclosingRepository || (status.isGitRepo && status.existingProject))
+              return { choose: filePath };
             const name = basenameFromAnyPath(filePath);
             return await projectManager.createProject(
               { type: 'local' },
@@ -90,10 +94,11 @@ export function useSidebarDrop() {
             return null;
           }
         })
-      ).then((results) => {
-        const projectIds = results.flatMap((r) =>
-          r.status === 'fulfilled' && r.value != null ? [r.value] : []
+      ).then(async (results) => {
+        const added = results.flatMap((r) =>
+          r.status === 'fulfilled' && r.value ? [r.value] : []
         );
+        const projectIds = added.filter((value) => typeof value === 'string');
         const firstProjectId = projectIds[0];
 
         if (firstProjectId) {
@@ -103,9 +108,12 @@ export function useSidebarDrop() {
         if (projectIds.length > 1) {
           toast('Projects added', { description: `${projectIds.length} projects added.` });
         }
+        for (const value of added) {
+          if (typeof value !== 'string') await openAddProject({ initialPath: value.choose });
+        }
       });
     },
-    [navigate, toast]
+    [navigate, toast, openAddProject]
   );
 
   return { isDragOver, onDragOver, onDragEnter, onDragLeave, onDrop };

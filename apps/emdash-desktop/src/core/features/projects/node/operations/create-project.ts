@@ -19,7 +19,8 @@ import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import { ensureProjectRepository } from './create-project-utils';
 import { projectFromRow } from './getProjects';
 import { getProjectByPath } from './getProjects';
-import { getProjectPathStatus } from './project-path-status';
+import type { PickedFolderGit } from './picked-folder-git';
+import { getProjectPathStatus, isPickedRoot } from './project-path-status';
 import { registerRepositoryWorkspace } from './register-repository-workspace';
 
 export type CreateProjectOnHostParams = {
@@ -33,6 +34,7 @@ export type CreateProjectOnHostParams = {
 export type CreateProjectDependencies = {
   db: AppDb;
   runtimes: Pick<RuntimeBroker, 'client'>;
+  pickedFolderGit: PickedFolderGit;
 };
 
 export async function createProject(
@@ -58,6 +60,10 @@ export async function inspectProjectPath(
     getProjectPathStatus(dependencies, host, params.path),
     getProjectByPath(dependencies.db, host, params.path),
   ]);
+  if (status.enclosingRepository) {
+    const parent = await getProjectByPath(dependencies.db, host, status.enclosingRepository.path);
+    if (parent) status.enclosingRepository.project = { id: parent.id, name: parent.name };
+  }
   return { ...status, existingProject };
 }
 
@@ -90,7 +96,13 @@ async function createProjectOnHost(
   const repositoryResult = await ensureProjectRepository(
     runtime.data.git,
     params.path,
-    params.initGitRepository
+    params.initGitRepository,
+    params.initGitRepository === undefined
+      ? undefined
+      : {
+          isRoot: (root) => isPickedRoot(runtime.data.files, params.path, root),
+          init: () => dependencies.pickedFolderGit(host, params.path, 'init'),
+        }
   );
   if (
     !repositoryResult.success &&

@@ -19,6 +19,7 @@ import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { projectsWireContract, type ProjectAttachmentState } from '@core/features/projects/api';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
+import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import type { ProjectOperationDependencies } from './controller';
 import { getProjectPathStatus } from './operations/project-path-status';
 import { createProjectsWireController } from './wire-controller';
@@ -100,6 +101,44 @@ describe('Projects Wire attachments', () => {
 });
 
 describe('Projects Wire directory listing', () => {
+  it.each(['C:\\work\\repo', '\\\\server\\share\\repo'])(
+    'compares and displays %s in the owning host’s dialect',
+    async (root) => {
+      const path = `${root}\\sub`;
+      const realPath = vi.fn(async () => ok({ path: hostPathFromNative(path) }));
+      const pickedFolderGit = vi.fn(async () => true);
+      const deps = {
+        pickedFolderGit,
+        runtimes: {
+          client: async () =>
+            ok({
+              files: { fs: { stat: async () => ok({ type: 'directory' }), realPath } },
+              git: {
+                inspectPath: async () =>
+                  ok({ kind: 'repository', rootPath: hostPathFromNative(root) }),
+              },
+            }),
+        },
+      } as unknown as ProjectOperationDependencies;
+      expect(
+        await getProjectPathStatus(
+          deps,
+          LOCAL_HOST_REF,
+          root.toLowerCase().replaceAll('\\', '/') + '/'
+        )
+      ).toEqual({ isDirectory: true, isGitRepo: true });
+      expect(realPath).not.toHaveBeenCalled();
+      expect(pickedFolderGit).not.toHaveBeenCalled();
+      expect(await getProjectPathStatus(deps, LOCAL_HOST_REF, path)).toMatchObject({
+        enclosingRepository: { path: root, hasTrackedFiles: true },
+      });
+      expect(pickedFolderGit).toHaveBeenCalledExactlyOnceWith(
+        LOCAL_HOST_REF,
+        path,
+        'has-tracked-files'
+      );
+    }
+  );
   it('browses and inspects the selected host even when the same path exists locally', async () => {
     const root: HostAbsolutePath = { root: { kind: 'posix' }, segments: ['workspace'] };
     const remoteHost = hostRef('remote', 'ssh-nixos');

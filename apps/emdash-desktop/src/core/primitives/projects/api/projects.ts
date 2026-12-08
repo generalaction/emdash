@@ -20,6 +20,12 @@ export type ProjectPathInspectFailure = {
 export type ProjectPathStatus = {
   isDirectory: boolean;
   isGitRepo: boolean;
+  /** Only for a pick below the checkout root. The tracked-file check is scoped to the pick. */
+  enclosingRepository?: {
+    path: string;
+    hasTrackedFiles: boolean;
+    project?: Pick<Project, 'id' | 'name'>;
+  };
   error?: ProjectPathInspectFailure | RuntimeResolveError;
 };
 
