@@ -85,6 +85,8 @@ export class SessionCell {
   private agentOutputCount = 0;
   /** Evidence for this prompt, not a notification or a late update to an older tool. */
   private promptReactedTo = false;
+  /** Set on session loss: retract from this seq, or keep the entire interrupted turn. */
+  private lostTurn: { retractFrom: number | null } | null = null;
   private finalHistoryValue: Pick<AcpTranscriptParser, 'history' | 'position'> | null = null;
   private lastRunningAgentCount = 0;
   private readonly effectDriver: MachineEffectDriver<Effect>;
@@ -614,6 +616,7 @@ export class SessionCell {
         }
         break;
       case 'closed':
+        this.captureLostSessionHistory();
         this.deps.callbacks?.onClosed?.(effect.exitCode);
         break;
       case 'agentEvent':
@@ -763,21 +766,10 @@ export class SessionCell {
         requestedSessionId &&
         isSessionNotFound(e, requestedSessionId, this.deps.isSessionNotFound)
       ) {
+        this.lostTurn = { retractFrom: this.promptReactedTo ? null : optimisticSeq };
         if (this.promptReactedTo) this.transcript.settleTurn(outcome);
-        // A provider echo can give the optimistic user message another id and move it
-        // into history. Retract the whole unanswered suffix, never a previous turn.
-        const history = this.promptReactedTo
-          ? this.transcript.history
-          : this.transcript.history.filter((turn) => turn.seq < optimisticSeq);
-        this.finalHistoryValue = {
-          history,
-          position: {
-            ...this.transcript.position,
-            historyRevision: this.transcript.historyRevision + 1,
-            lastCommittedTurnSeq: history.at(-1)?.seq ?? null,
-          },
-        };
-        this.emitTranscriptChanged();
+        // If process exit won the race, its cleanup has already run.
+        if (this.disposed || this.machine.lifecycle === 'closed') this.captureLostSessionHistory();
         if (!this.promptReactedTo) this.keepUnsent(prompt);
         // Never TurnEnded here: that would commit a refused user turn and send the queue
         // head. Closing just this cell drains permissions and children; the adapter lives.
@@ -801,6 +793,27 @@ export class SessionCell {
     }
     this.settleTurn(outcome);
     return result;
+  }
+
+  /** ProcessClosed settles all child rows before its closed effect notifies the host. */
+  private captureLostSessionHistory(): void {
+    if (!this.lostTurn) return;
+    const { retractFrom } = this.lostTurn;
+    this.lostTurn = null;
+    // A provider echo can move the optimistic user message into history as a separate turn.
+    const history =
+      retractFrom === null
+        ? this.transcript.history
+        : this.transcript.history.filter((turn) => turn.seq < retractFrom);
+    this.finalHistoryValue = {
+      history,
+      position: {
+        ...this.transcript.position,
+        historyRevision: this.transcript.historyRevision + 1,
+        lastCommittedTurnSeq: history.at(-1)?.seq ?? null,
+      },
+    };
+    this.emitTranscriptChanged();
   }
 
   private seedTranscriptMeta(
