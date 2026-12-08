@@ -145,6 +145,8 @@ it('keeps the picker open and follows confirmed Claude settings after a keyboard
   await expect.element(picker.getByText('No matching models')).toBeVisible();
   await act(async () => search.fill('opus'));
   await expect.element(picker.getByRole('option', { name: 'Default (recommended)' })).toBeVisible();
+  await expect.element(selectedModel.getByText('Opus 5.5')).toBeVisible();
+  await expect.element(selectedModel).toHaveAccessibleDescription('Opus 5.5');
   await act(async () => search.fill('fable'));
   await act(async () => userEvent.keyboard('{Enter}'));
   expect(change).toHaveBeenLastCalledWith('model', 'fable');

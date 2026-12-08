@@ -60,6 +60,19 @@ function choiceDescription(choice: Choice) {
   return { title: description, 'aria-description': description };
 }
 
+function ChoiceLabel({ choice, name = choice.name }: { choice: Choice; name?: string }) {
+  return (
+    <span className="flex min-w-0 flex-col text-left">
+      <span className="truncate">{name}</span>
+      {choice.description && (
+        <span className="text-xs whitespace-normal text-foreground-muted">
+          {choice.description}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function renderChoices(
   option: SelectOption,
   renderChoice: (choice: Choice) => ReactNode,
@@ -106,9 +119,10 @@ function ModelChoices({
       value={choice}
       disabled={!onChange}
       showCheck={false}
-      {...choiceDescription(choice)}
+      aria-label={choice.name}
+      aria-description={choice.description ?? undefined}
     >
-      <span className="truncate">{choice.name}</span>
+      <ChoiceLabel choice={choice} />
       {choice.value === selected?.value && (
         <span className="pointer-events-none absolute right-2 flex">
           <SelectionCheck />
