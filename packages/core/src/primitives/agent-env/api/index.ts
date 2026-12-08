@@ -242,7 +242,10 @@ export function buildAllowlistedAgentEnv(
   for (const name of options.passthroughNames ?? []) {
     if (!AGENT_ENV_NAME_PATTERN.test(name)) continue;
     if (platform === 'windows') {
-      if (name.toLowerCase() === 'shell' || getWindowsEnvKey(env, name) !== undefined) continue;
+      // Names the built-in rules own stay theirs even when they emitted no key, so a differently
+      // cased duplicate cannot bring back a value they omitted (such as an empty canonical key).
+      if (CANONICAL_WINDOWS_ENV_NAMES.has(name.toLowerCase())) continue;
+      if (getWindowsEnvKey(env, name) !== undefined) continue;
       const sourceKey = getWindowsEnvKey(sourceEnv, name);
       const value = sourceKey ? sourceEnv[sourceKey] : undefined;
       if (sourceKey && value) env[sourceKey] = value;

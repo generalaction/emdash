@@ -347,6 +347,20 @@ describe('buildAllowlistedAgentEnv passthroughNames', () => {
     expect(env.PATH).toBe('C:\\WINDOWS\\system32;C:\\WINDOWS');
     expect(Object.keys(env).filter((key) => key.toLowerCase() === 'shell')).toEqual([]);
   });
+
+  it('does not restore a Windows credential that the built-in rules omit', () => {
+    const env = buildAllowlistedAgentEnv(
+      {
+        ...WINDOWS_PROCESS_ENV,
+        ANTHROPIC_API_KEY: '',
+        anthropic_api_key: 'old-secret',
+      },
+      { platform: 'windows', passthroughNames: ['anthropic_api_key', 'Anthropic_Api_Key'] }
+    );
+
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === 'anthropic_api_key')).toEqual([]);
+    expect(Object.values(env)).not.toContain('old-secret');
+  });
 });
 
 describe('mergeAgentEnvLayers', () => {
