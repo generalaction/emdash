@@ -174,6 +174,11 @@ export const AddProjectModal = observer(function AddProjectModal({
 
   const [pickedPath, setPickedPath] = useState(initialPath);
   const [initializeOverride, setInitializeOverride] = useState<boolean>();
+  const [initializationError, setInitializationError] = useState<string>();
+  const changeInitialization = (value?: boolean) => {
+    setInitializationError(undefined);
+    setInitializeOverride(value);
+  };
   const createRepositoryState = useCreateRepositoryMode(
     defaultPath,
     repositoryProvider,
@@ -198,12 +203,17 @@ export const AddProjectModal = observer(function AddProjectModal({
             type: 'ssh',
             path: pickedPath,
             connectionId: selectedConnectionId!,
+            includeTrackedFiles: true,
           })
         : (await getProjectsWireClient()).inspectProjectPath({
             type: 'local',
             path: pickedPath,
+            includeTrackedFiles: true,
           }),
     enabled: shouldCheckPickPathStatus,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const pickPathInspectionError = mode === 'pick' ? pickPathStatusQuery.data?.error : undefined;
   const target = resolvePickTarget(pickedPath, pickPathStatusQuery.data, initializeOverride);
@@ -314,8 +324,21 @@ export const AddProjectModal = observer(function AddProjectModal({
         break;
     }
 
+    const manager = getProjectManagerStore();
+    const initializingPick = mode === 'pick' && target.enclosing && target.initGitRepository;
+    setInitializationError(undefined);
     try {
-      const result = await getProjectManagerStore().startProjectCreation(projectType, data, { id });
+      const result = await manager.startProjectCreation(projectType, data, { id });
+      if (initializingPick && result.kind === 'creating') {
+        const completion = await result.completion;
+        if (!completion.success) {
+          throw new Error(
+            completion.error.type === 'not-repository'
+              ? 'The selected folder is not a Git repository.'
+              : completion.error.message
+          );
+        }
+      }
       modal.setCloseGuard(false);
 
       if (result.kind === 'existing') {
@@ -343,7 +366,12 @@ export const AddProjectModal = observer(function AddProjectModal({
       log.error(error);
       modal.setCloseGuard(false);
       setSubmitState('idle');
-      toast.error('Failed to check project', { description: String(error) });
+      if (initializingPick) {
+        manager.removeUnregisteredProject(id);
+        setInitializationError(error instanceof Error ? error.message : String(error));
+      } else {
+        toast.error('Failed to check project', { description: String(error) });
+      }
     }
   };
 
@@ -373,7 +401,12 @@ export const AddProjectModal = observer(function AddProjectModal({
     >
       <Dialog.Body className="gap-4">
         {/* Initial-focus target: keeps the modal from auto-focusing the first input. */}
-        <div data-autofocus tabIndex={-1} className="flex flex-col gap-4 outline-none">
+        <div
+          data-autofocus
+          tabIndex={-1}
+          inert={submitState === 'creating'}
+          className="flex flex-col gap-4 outline-none"
+        >
           <div className="flex items-center gap-2">
             <Input
               bare
@@ -393,12 +426,12 @@ export const AddProjectModal = observer(function AddProjectModal({
                   : 'idle'
               }
               onSelectLocal={() => {
-                setInitializeOverride(undefined);
+                changeInitialization();
                 setStrategy('local');
                 setObservedAvailability(null);
               }}
               onSelectMachine={(nextConnectionId) => {
-                setInitializeOverride(undefined);
+                changeInitialization();
                 setStrategy('ssh');
                 setConnectionId(nextConnectionId);
               }}
@@ -446,10 +479,11 @@ export const AddProjectModal = observer(function AddProjectModal({
               connectionId={selectedConnectionId}
               onPick={(path) => {
                 setPickedPath(path);
-                setInitializeOverride(undefined);
+                changeInitialization();
               }}
               target={target}
-              onInitializeChange={setInitializeOverride}
+              onInitializeChange={changeInitialization}
+              initializationError={initializationError}
               getProjectsClient={getProjectsClient}
               inspectionError={
                 pickPathInspectionError?.message ?? pickPathStatusQuery.error?.message

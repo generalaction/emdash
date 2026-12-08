@@ -21,6 +21,7 @@ import { projectsWireContract, type ProjectAttachmentState } from '@core/feature
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import type { ProjectOperationDependencies } from './controller';
+import { createPickedFolderGit } from './operations/picked-folder-git';
 import { getProjectPathStatus } from './operations/project-path-status';
 import { createProjectsWireController } from './wire-controller';
 
@@ -129,7 +130,7 @@ describe('Projects Wire directory listing', () => {
       ).toEqual({ isDirectory: true, isGitRepo: true });
       expect(realPath).not.toHaveBeenCalled();
       expect(pickedFolderGit).not.toHaveBeenCalled();
-      expect(await getProjectPathStatus(deps, LOCAL_HOST_REF, path)).toMatchObject({
+      expect(await getProjectPathStatus(deps, LOCAL_HOST_REF, path, true)).toMatchObject({
         enclosingRepository: { path: root, hasTrackedFiles: true },
       });
       expect(pickedFolderGit).toHaveBeenCalledExactlyOnceWith(
@@ -139,6 +140,47 @@ describe('Projects Wire directory listing', () => {
       );
     }
   );
+  it('settles an unanswered SSH index probe after ten seconds without retrying or losing the root', async () => {
+    vi.useFakeTimers();
+    const root = '/home/dev';
+    const path = `${root}/project`;
+    const execScript = vi.fn(
+      (_script: string, { timeoutMs = 30_000 } = {}) =>
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('SSH command timed out')), timeoutMs)
+        )
+    );
+    const deps = {
+      pickedFolderGit: createPickedFolderGit(() => 'git', { getProxy: () => ({ execScript }) }),
+      runtimes: {
+        client: async () =>
+          ok({
+            files: {
+              fs: {
+                stat: async () => ok({ type: 'directory' }),
+                realPath: async () => ok({ path: hostPathFromNative(path) }),
+              },
+            },
+            git: {
+              inspectPath: async () =>
+                ok({ kind: 'repository', rootPath: hostPathFromNative(root) }),
+            },
+          }),
+      },
+    } as unknown as ProjectOperationDependencies;
+    try {
+      const status = getProjectPathStatus(deps, hostRef('remote', 'box'), path, true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(execScript).toHaveBeenCalledExactlyOnceWith(expect.any(String), { timeoutMs: 10_000 });
+      await expect(status).resolves.toEqual({
+        isDirectory: true,
+        isGitRepo: true,
+        enclosingRepository: { path: root, hasTrackedFiles: null },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('browses and inspects the selected host even when the same path exists locally', async () => {
     const root: HostAbsolutePath = { root: { kind: 'posix' }, segments: ['workspace'] };
     const remoteHost = hostRef('remote', 'ssh-nixos');

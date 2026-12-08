@@ -23,7 +23,8 @@ export async function isPickedRoot(files: FilesRuntimeClient, path: string, root
 export async function getProjectPathStatus(
   dependencies: { runtimes: Pick<RuntimeBroker, 'client'>; pickedFolderGit: PickedFolderGit },
   host: HostRef,
-  path: string
+  path: string,
+  includeTrackedFiles = false
 ): Promise<ProjectPathStatus> {
   try {
     const runtime = await dependencies.runtimes.client(host);
@@ -72,7 +73,9 @@ export async function getProjectPathStatus(
       isGitRepo: true,
       enclosingRepository: {
         path: root,
-        hasTrackedFiles: await dependencies.pickedFolderGit(host, path, 'has-tracked-files'),
+        hasTrackedFiles: includeTrackedFiles
+          ? await dependencies.pickedFolderGit(host, path, 'has-tracked-files').catch(() => null)
+          : null,
       },
     };
   } catch (error) {

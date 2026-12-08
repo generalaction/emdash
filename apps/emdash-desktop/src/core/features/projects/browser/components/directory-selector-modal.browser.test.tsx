@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   inspectProjectPath: vi.fn(),
   startProjectCreation: vi.fn(),
+  removeUnregisteredProject: vi.fn(),
   chooseDirectory: vi.fn(),
   getDefaultRepositoriesRoot: vi.fn(),
 }));
@@ -93,7 +94,10 @@ vi.mock('@core/primitives/desktop-host/browser/host-client', () => ({
 }));
 
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
-  getProjectManagerStore: () => ({ startProjectCreation: mocks.startProjectCreation }),
+  getProjectManagerStore: () => ({
+    startProjectCreation: mocks.startProjectCreation,
+    removeUnregisteredProject: mocks.removeUnregisteredProject,
+  }),
   getProjectSettingsStore: () => null,
 }));
 
@@ -430,6 +434,8 @@ describe('AddProjectModal', () => {
     { tracked: false, toggle: false, custom: false },
     { tracked: true, toggle: true, custom: true },
     { tracked: false, toggle: true, custom: false },
+    { tracked: null, toggle: false, custom: false },
+    { tracked: null, toggle: true, custom: false },
   ])(
     'submits the path and name shown for $tracked tracked, toggle=$toggle',
     async ({ tracked, toggle, custom }) => {
@@ -450,18 +456,19 @@ describe('AddProjectModal', () => {
           .element(page.getByRole('alert'))
           .toHaveTextContent(`The folder ${picked} is inside the Git repository at ${root}.`);
         const toggleInit = page.getByRole('switch', { name: 'Initialize git repository' });
-        await expect.element(toggleInit).toHaveAttribute('aria-checked', String(!tracked));
+        const defaultInit = tracked === false;
+        await expect.element(toggleInit).toHaveAttribute('aria-checked', String(defaultInit));
         await expect
-          .element(page.getByRole('button', { name: tracked ? root : picked, exact: true }))
+          .element(page.getByRole('button', { name: defaultInit ? picked : root, exact: true }))
           .toBeVisible();
         const name = page.getByRole('textbox');
-        await expect.element(name).toHaveAttribute('placeholder', tracked ? 'repo' : 'sub');
+        await expect.element(name).toHaveAttribute('placeholder', defaultInit ? 'sub' : 'repo');
         if (custom) await act(async () => name.fill('My project'));
         if (toggle)
           await act(async () =>
             page.getByText('Initialize git repository', { exact: true }).click()
           );
-        const init = toggle ? tracked : !tracked;
+        const init = toggle ? !defaultInit : defaultInit;
         const path = init ? picked : root;
         await expect.element(page.getByRole('button', { name: path, exact: true })).toBeVisible();
         await expect.element(name).toHaveAttribute('placeholder', init ? 'sub' : 'repo');
@@ -472,7 +479,15 @@ describe('AddProjectModal', () => {
               ? 'Create will initialize a Git repository in the selected folder and open it as a separate project.'
               : 'Create will open the enclosing repository as the project.'
           );
-        await act(async () => page.getByRole('button', { name: /^Create(?! Repository)/ }).click());
+        const warning =
+          'Files already tracked by the enclosing repository will stay tracked there.';
+        expect(page.getByRole('alert').element().textContent?.includes(warning)).toBe(
+          init && tracked === true
+        );
+        const create = page.getByRole('button', { name: /^Create(?! Repository)/ });
+        await expect.element(create).toBeEnabled();
+        expect(mocks.inspectProjectPath).toHaveBeenCalledTimes(1);
+        await act(async () => create.click());
         expect(mocks.startProjectCreation).toHaveBeenCalledExactlyOnceWith(
           { type: 'local' },
           expect.objectContaining({
@@ -487,6 +502,42 @@ describe('AddProjectModal', () => {
       }
     }
   );
+
+  it('keeps a failed nested initialization in the dialog and lets the user open the parent instead', async () => {
+    mocks.inspectProjectPath.mockResolvedValue({
+      isDirectory: true,
+      isGitRepo: true,
+      enclosingRepository: { path: '/repo', hasTrackedFiles: false },
+    });
+    mocks.startProjectCreation.mockImplementation(async (_type, _data, { id }) => ({
+      kind: 'creating',
+      projectId: id,
+      completion: Promise.resolve({
+        success: false,
+        error: { type: 'init-failed', message: 'git init: permission denied' },
+      }),
+    }));
+    const view = mount(<AddProjectModal initialPath="/repo/sub" />);
+    try {
+      await view.render();
+      const create = page.getByRole('button', { name: /^Create(?! Repository)/ });
+      await expect.element(create).toBeEnabled();
+      await act(async () => create.click());
+      await expect
+        .element(page.getByRole('alert'))
+        .toHaveTextContent('Could not add project: git init: permission denied');
+      expect(mocks.removeUnregisteredProject).toHaveBeenCalledExactlyOnceWith(
+        mocks.startProjectCreation.mock.calls[0][2].id
+      );
+      expect(mocks.modalDismiss).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      await act(async () => page.getByText('Initialize git repository', { exact: true }).click());
+      await expect.element(page.getByRole('alert')).not.toHaveTextContent('permission denied');
+      await expect.element(create).toBeEnabled();
+    } finally {
+      await view.unmount();
+    }
+  });
 
   it('identifies an existing enclosing project on the selected machine and goes to it without creating', async () => {
     const hosts = createMockHostsRuntime({ 'box-1': { kind: 'ready', generation: 1 } });
@@ -511,6 +562,7 @@ describe('AddProjectModal', () => {
         type: 'ssh',
         connectionId: 'box-1',
         path: '/srv/repo/sub',
+        includeTrackedFiles: true,
       });
       const toggle = page.getByText('Initialize git repository', { exact: true });
       await act(async () => toggle.click());

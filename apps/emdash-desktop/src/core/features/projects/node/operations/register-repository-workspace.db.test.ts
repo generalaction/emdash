@@ -70,7 +70,8 @@ describe('registerRepositoryWorkspace', () => {
       pickedFolderGit,
       runtimes: { client: async () => ok(client) },
     } as unknown as CreateProjectDependencies;
-    const inspect = (path: string) => inspectProjectPath(deps, { type: 'local', path });
+    const inspect = (path: string) =>
+      inspectProjectPath(deps, { type: 'local', path, includeTrackedFiles: true });
     const create = (path: string, name: string, initGitRepository: boolean) =>
       createProject(deps, { type: 'local', path, name, initGitRepository });
     try {
@@ -111,10 +112,28 @@ describe('registerRepositoryWorkspace', () => {
       }
       expect(pickedFolderGit).toHaveBeenCalledTimes(3);
       const sub = join(root, 'untracked');
+      expect(await inspectProjectPath(deps, { type: 'local', path: sub })).toMatchObject({
+        enclosingRepository: { path: root, hasTrackedFiles: null },
+      });
+      expect(pickedFolderGit).toHaveBeenCalledTimes(3);
+      pickedFolderGit.mockRejectedValueOnce(new Error('git: command not found'));
+      expect(await inspect(sub)).toMatchObject({
+        isDirectory: true,
+        isGitRepo: true,
+        enclosingRepository: { path: root, hasTrackedFiles: null, project: { id: parent.data.id } },
+      });
+      expect(pickedFolderGit).toHaveBeenCalledTimes(4);
       expect(await create(sub, 'Stale selection', false)).toMatchObject({
         success: false,
         error: { type: 'invalid-directory' },
       });
+      const register = vi.spyOn(client.workspaceRegistry, 'createWorkspace');
+      pickedFolderGit.mockRejectedValueOnce(new Error('fatal: permission denied'));
+      expect(await create(sub, 'Own project', true)).toMatchObject({
+        success: false,
+        error: { type: 'init-failed', message: 'fatal: permission denied' },
+      });
+      expect(register).not.toHaveBeenCalled();
       expect(await create(sub, 'Own project', true)).toMatchObject({
         success: true,
         data: { name: 'Own project', path: sub },

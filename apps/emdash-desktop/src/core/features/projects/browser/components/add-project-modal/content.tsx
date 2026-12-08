@@ -20,6 +20,7 @@ export function PickExistingPanel({
   onInitializeChange,
   getProjectsClient,
   inspectionError,
+  initializationError,
   untrustedRepositoryNotice,
 }: {
   strategy: Strategy;
@@ -29,6 +30,7 @@ export function PickExistingPanel({
   onInitializeChange(value: boolean): void;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
   inspectionError?: string;
+  initializationError?: string;
   /** Replaces the inspection error when Git refused the repository for its ownership. */
   untrustedRepositoryNotice?: ReactNode;
 }) {
@@ -74,7 +76,13 @@ export function PickExistingPanel({
                   {target.initGitRepository
                     ? 'Create will initialize a Git repository in the selected folder and open it as a separate project.'
                     : 'Create will open the enclosing repository as the project.'}
+                  {target.initGitRepository &&
+                    enclosing.hasTrackedFiles &&
+                    ' Files already tracked by the enclosing repository will stay tracked there.'}
                 </Alert.Description>
+              )}
+              {target.initGitRepository && initializationError && (
+                <Alert.Description>Could not add project: {initializationError}</Alert.Description>
               )}
             </>
           ) : (

@@ -23,7 +23,8 @@ export type ProjectPathStatus = {
   /** Only for a pick below the checkout root. The tracked-file check is scoped to the pick. */
   enclosingRepository?: {
     path: string;
-    hasTrackedFiles: boolean;
+    /** Null when the optional index probe was skipped or could not answer. */
+    hasTrackedFiles: boolean | null;
     project?: Pick<Project, 'id' | 'name'>;
   };
   error?: ProjectPathInspectFailure | RuntimeResolveError;
@@ -113,7 +114,13 @@ export type InspectSshProjectPathParams = {
   connectionId: string;
 };
 
-export type InspectProjectPathParams = InspectLocalProjectPathParams | InspectSshProjectPathParams;
+export type InspectProjectPathParams = (
+  | InspectLocalProjectPathParams
+  | InspectSshProjectPathParams
+) & {
+  /** Only the picker needs this to suggest which folder to open. */
+  includeTrackedFiles?: boolean;
+};
 
 export type ProjectPathInspection = ProjectPathStatus & {
   existingProject?: Project;

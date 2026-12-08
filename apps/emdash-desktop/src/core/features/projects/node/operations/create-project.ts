@@ -57,7 +57,7 @@ export async function inspectProjectPath(
 ): Promise<ProjectPathInspection> {
   const host = params.type === 'ssh' ? hostRef('remote', params.connectionId) : LOCAL_HOST_REF;
   const [status, existingProject] = await Promise.all([
-    getProjectPathStatus(dependencies, host, params.path),
+    getProjectPathStatus(dependencies, host, params.path, params.includeTrackedFiles),
     getProjectByPath(dependencies.db, host, params.path),
   ]);
   if (status.enclosingRepository) {

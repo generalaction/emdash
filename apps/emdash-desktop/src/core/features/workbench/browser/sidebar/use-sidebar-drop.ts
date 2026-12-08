@@ -15,6 +15,7 @@ import { basenameFromAnyPath } from '@core/primitives/path-name/api';
 export function useSidebarDrop() {
   const [isDragOver, setIsDragOver] = useState(false);
   const dragCounter = useRef(0);
+  const pendingDrop = useRef(Promise.resolve());
   const { navigate } = useNavigate();
   const { toast } = useToast();
   const openAddProject = useOpenModal('addProjectModal');
@@ -53,7 +54,7 @@ export function useSidebarDrop() {
 
       const projectManager = getProjectManagerStore();
 
-      void Promise.allSettled(
+      const batch = Promise.allSettled(
         filePaths.map(async (filePath) => {
           try {
             const status = await (
@@ -74,8 +75,8 @@ export function useSidebarDrop() {
               });
               return null;
             }
-            if (status.enclosingRepository || (status.isGitRepo && status.existingProject))
-              return { choose: filePath };
+            if (status.existingProject) return status.existingProject.id;
+            if (status.enclosingRepository) return { choose: filePath };
             const name = basenameFromAnyPath(filePath);
             return await projectManager.createProject(
               { type: 'local' },
@@ -94,24 +95,29 @@ export function useSidebarDrop() {
             return null;
           }
         })
-      ).then(async (results) => {
-        const added = results.flatMap((r) =>
-          r.status === 'fulfilled' && r.value ? [r.value] : []
-        );
-        const projectIds = added.filter((value) => typeof value === 'string');
-        const firstProjectId = projectIds[0];
+      );
+      // Inspections may finish out of order. Present the results in drop order,
+      // waiting for each chooser to close before another batch can open one.
+      pendingDrop.current = pendingDrop.current
+        .then(async () => {
+          const added = (await batch).flatMap((r) =>
+            r.status === 'fulfilled' && r.value ? [r.value] : []
+          );
+          const projectIds = added.filter((value) => typeof value === 'string');
+          const firstProjectId = projectIds[0];
 
-        if (firstProjectId) {
-          navigate(projectViewDef({ projectId: firstProjectId }));
-        }
+          if (firstProjectId) {
+            navigate(projectViewDef({ projectId: firstProjectId }));
+          }
 
-        if (projectIds.length > 1) {
-          toast('Projects added', { description: `${projectIds.length} projects added.` });
-        }
-        for (const value of added) {
-          if (typeof value !== 'string') await openAddProject({ initialPath: value.choose });
-        }
-      });
+          if (projectIds.length > 1) {
+            toast('Projects added', { description: `${projectIds.length} projects added.` });
+          }
+          for (const value of added) {
+            if (typeof value !== 'string') await openAddProject({ initialPath: value.choose });
+          }
+        })
+        .catch((error) => log.error('Failed to present dropped projects:', error));
     },
     [navigate, toast, openAddProject]
   );

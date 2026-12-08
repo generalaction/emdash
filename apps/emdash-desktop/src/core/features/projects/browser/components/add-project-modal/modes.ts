@@ -16,7 +16,7 @@ export function resolvePickTarget(
     !pickedProject &&
     (!inspection.isGitRepo || !!enclosing);
   const initGitRepository =
-    canInitialize && (initializeOverride ?? (!!enclosing && !enclosing.hasTrackedFiles));
+    canInitialize && (initializeOverride ?? enclosing?.hasTrackedFiles === false);
   const parentTarget = !initGitRepository && !pickedProject ? enclosing : undefined;
   return {
     pickedPath,

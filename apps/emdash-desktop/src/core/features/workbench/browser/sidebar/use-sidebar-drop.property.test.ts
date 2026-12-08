@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { deferred } from '@emdash/shared/testing';
 import fc from 'fast-check';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,7 +17,14 @@ import { useSidebarDrop } from './use-sidebar-drop';
 // instead of the first; a folder whose add threw was only logged, not toasted; and adding several
 // projects was not announced.
 
-type Outcome = 'added' | 'choose' | 'inspect-error' | 'not-directory' | 'throws' | 'not-created';
+type Outcome =
+  | 'added'
+  | 'existing'
+  | 'choose'
+  | 'inspect-error'
+  | 'not-directory'
+  | 'throws'
+  | 'not-created';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -48,6 +56,7 @@ vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { error: () => 
 
 const outcome = fc.constantFrom<Outcome>(
   'added',
+  'existing',
   'choose',
   'inspect-error',
   'not-directory',
@@ -64,6 +73,48 @@ beforeEach(() => {
 });
 
 describe('useSidebarDrop', () => {
+  it('presents two rapid drops in order even if the second inspection finishes first', async () => {
+    const firstInspection = deferred<unknown>();
+    const firstDialog = deferred<void>();
+    const inside = { isDirectory: true, isGitRepo: true, enclosingRepository: { path: '/repo' } };
+    mocks.openAddProject.mockReset().mockReturnValueOnce(firstDialog.promise);
+    mocks.inspectProjectPath
+      .mockReset()
+      .mockReturnValueOnce(firstInspection.promise)
+      .mockResolvedValue(inside);
+    let hook!: ReturnType<typeof useSidebarDrop>;
+    function Probe() {
+      hook = useSidebarDrop();
+      return null;
+    }
+    const root = createRoot(document.createElement('div'));
+    act(() => root.render(createElement(Probe)));
+    const drop = (name: string) =>
+      hook.onDrop({
+        preventDefault() {},
+        dataTransfer: { paths: [`/repo/${name}`] },
+      } as unknown as React.DragEvent);
+    try {
+      act(() => {
+        drop('first');
+        drop('second');
+      });
+      await flushMicrotasks();
+      expect(mocks.openAddProject).not.toHaveBeenCalled();
+      firstInspection.resolve(inside);
+      await flushMicrotasks();
+      expect(mocks.openAddProject).toHaveBeenCalledExactlyOnceWith({ initialPath: '/repo/first' });
+      firstDialog.resolve();
+      await flushMicrotasks();
+      expect(mocks.openAddProject.mock.calls).toEqual([
+        [{ initialPath: '/repo/first' }],
+        [{ initialPath: '/repo/second' }],
+      ]);
+    } finally {
+      firstDialog.resolve();
+      act(() => root.unmount());
+    }
+  });
   it('navigates to the first added folder in drop order and reports every failure', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -84,6 +135,8 @@ describe('useSidebarDrop', () => {
                   ? { error: { message: 'boom' } }
                   : {
                       isDirectory: o !== 'not-directory',
+                      isGitRepo: o === 'existing' || o === 'choose',
+                      existingProject: o === 'existing' ? { id: `project-${path}` } : undefined,
                       enclosingRepository:
                         o === 'choose' ? { path: '/drop', hasTrackedFiles: true } : undefined,
                     }
@@ -125,7 +178,9 @@ describe('useSidebarDrop', () => {
           await flushMicrotasks();
           act(() => root.unmount());
 
-          const added = paths.filter((p) => outcomeByPath.get(p) === 'added');
+          const added = paths.filter(
+            (p) => outcomeByPath.get(p) === 'added' || outcomeByPath.get(p) === 'existing'
+          );
           const choices = paths.filter((p) => outcomeByPath.get(p) === 'choose');
           expect(mocks.openAddProject.mock.calls).toEqual(
             choices.map((initialPath) => [{ initialPath }])

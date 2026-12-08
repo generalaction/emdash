@@ -11,6 +11,7 @@ export function createPickedFolderGit(
 ) {
   return async (host: HostRef, path: string, operation: 'has-tracked-files' | 'init') => {
     const check = operation === 'has-tracked-files';
+    const timeoutMs = check ? 10_000 : 30_000;
     const args = ['-C', path, ...(check ? ['ls-files', '--error-unmatch', '--', '.'] : ['init'])];
     const file = executable(host.type === 'remote' ? host.id : undefined);
     try {
@@ -18,13 +19,13 @@ export function createPickedFolderGit(
         const proxy = ssh.getProxy(host.id);
         if (!proxy) throw new Error('The machine is not connected.');
         const command = formatCommandLine({ command: file, args }, 'posix');
-        const result = await proxy.execScript(`exec ${command} >/dev/null`);
+        const result = await proxy.execScript(`exec ${command} >/dev/null`, { timeoutMs });
         if (result.exitCode !== 0) {
           throw new ExecError(file, args, result.exitCode, '', result.stderr);
         }
       } else {
         await createBoundExec({ file, cwd: process.cwd() }).execStreaming(args, () => {}, {
-          timeoutMs: 30_000,
+          timeoutMs,
         });
       }
       return true;
