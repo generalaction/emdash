@@ -17,7 +17,15 @@ import {
   Tooltip,
 } from '@emdash/ui/react/primitives';
 import { Check, ChevronDown, ChevronRight, Search, ShieldCheck, Workflow, Zap } from 'lucide-react';
-import { useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { cn } from '@core/primitives/styling/browser/cn';
 
 type SelectOption = Extract<ProviderConfigOption, { type: 'select' }>;
@@ -106,9 +114,22 @@ function ModelChoices({
 }) {
   const listId = useId();
   const [query, setQuery] = useState('');
-  const groups = option.options.flatMap((item) =>
-    'group' in item ? [{ ...item, items: item.options }] : []
-  );
+  const groups = useMemo(() => {
+    if (!option.options.some((item) => 'group' in item)) return null;
+    // Base UI expects either a flat list or a list of groups. Keep each run
+    // of top-level choices in place without inventing a visible heading.
+    const result: { key: string; name?: string; items: Choice[] }[] = [];
+    for (const item of option.options) {
+      if ('group' in item) {
+        result.push({ key: `group:${item.group}`, name: item.name, items: item.options });
+      } else {
+        const last = result.at(-1);
+        if (last && last.name === undefined) last.items.push(item);
+        else result.push({ key: `choice:${item.value}`, items: [item] });
+      }
+    }
+    return result;
+  }, [option.options]);
   const renderItem = (choice: Choice) => (
     <Combobox.Item
       key={choice.value}
@@ -131,7 +152,7 @@ function ModelChoices({
     <Combobox.Root<Choice>
       inline
       open
-      items={groups.length ? groups : providerChoices(option)}
+      items={groups ?? providerChoices(option)}
       value={selected ?? null}
       inputValue={query}
       onInputValueChange={(value, { reason }) => {
@@ -173,10 +194,10 @@ function ModelChoices({
         </div>
       </Combobox.Empty>
       <Combobox.List id={listId} aria-label={option.name} scrollChaining>
-        {groups.length
+        {groups
           ? (group: (typeof groups)[number]) => (
-              <Combobox.Group key={group.group} items={group.items}>
-                <Combobox.Label>{group.name}</Combobox.Label>
+              <Combobox.Group key={group.key} items={group.items}>
+                {group.name && <Combobox.Label>{group.name}</Combobox.Label>}
                 <Combobox.Collection>{renderItem}</Combobox.Collection>
               </Combobox.Group>
             )

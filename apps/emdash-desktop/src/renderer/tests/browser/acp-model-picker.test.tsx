@@ -1,4 +1,7 @@
-import type { ProviderConfigOption } from '@emdash/core/runtimes/acp/api/client';
+import {
+  providerConfigOptionSchema,
+  type ProviderConfigOption,
+} from '@emdash/core/runtimes/acp/api/client';
 import '@emdash/ui/style.css';
 import { Zap } from 'lucide-react';
 import React, { act } from 'react';
@@ -422,4 +425,30 @@ it('allows model list wheel scrolling to continue into the picker on short scree
   const picker = page.getByRole('dialog', { name: 'Model settings' }).element();
   const pickerBody = picker.querySelector('.overflow-y-auto')!;
   expect(getComputedStyle(pickerBody).overflowY).toBe('auto');
+});
+
+it('preserves order and filtering across mixed grouped and ungrouped choices', async () => {
+  const mixed = providerConfigOptionSchema.parse({
+    ...model,
+    options: [
+      model.options[0],
+      { group: 'more', name: 'More', options: [model.options[1]] },
+      { value: 'extra', name: 'Extra' },
+    ],
+  });
+  const change = vi.fn();
+  await act(async () => root.render(<AcpModelPicker options={[mixed]} onChange={change} />));
+  await act(async () => page.getByRole('button', { name: 'Default (recommended)' }).click());
+  expect(
+    page
+      .getByRole('option')
+      .elements()
+      .map((el) => el.getAttribute('aria-label'))
+  ).toEqual(['Default (recommended)', 'Fable 5.2', 'Extra']);
+  await expect
+    .element(page.getByRole('group', { name: 'More' }).getByText('Fable 5.2'))
+    .toBeVisible();
+  await act(async () => page.getByRole('combobox', { name: 'Search models' }).fill('extra'));
+  await act(async () => userEvent.keyboard('{Enter}'));
+  expect(change).toHaveBeenLastCalledWith('model', 'extra');
 });
