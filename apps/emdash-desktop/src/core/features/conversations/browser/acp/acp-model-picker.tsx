@@ -260,7 +260,7 @@ function OptionHint({
   disabled,
   children,
 }: {
-  option: ProviderConfigOption;
+  option: Pick<ProviderConfigOption, 'name' | 'description'>;
   disabled: boolean;
   children: ReactElement;
 }) {
@@ -502,16 +502,14 @@ export function AcpModelPicker({
     </span>
   );
   if (!options.length) {
+    const description = loading ? 'Loading model settings' : 'No model settings available';
     return (
-      <Button
-        variant="ghost"
-        size="xs"
-        disabled
-        aria-description={loading ? 'Loading model settings' : 'No model settings available'}
-      >
-        {icon}
-        Model settings
-      </Button>
+      <OptionHint option={{ name: 'Model settings', description }} disabled>
+        <Button variant="ghost" size="xs" disabled aria-description={description}>
+          {icon}
+          Model settings
+        </Button>
+      </OptionHint>
     );
   }
 

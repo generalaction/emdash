@@ -460,6 +460,20 @@ it('distinguishes an empty group from a search with no matches', async () => {
   await expect.element(page.getByText('No models available')).toBeVisible();
 });
 
+it('explains empty settings on hover and enables the picker when choices arrive', async () => {
+  const render = (options: ProviderConfigOption[], loading = false) =>
+    act(async () => root.render(<AcpModelPicker options={options} loading={loading} />));
+  await render([], true);
+  const empty = page.getByRole('group', { name: 'Model settings' });
+  await act(async () => empty.hover());
+  const hint = page.getByRole('tooltip');
+  await expect.element(hint).toHaveTextContent('Loading model settings');
+  await render([]);
+  await expect.element(hint).toHaveTextContent('No model settings available');
+  await render([model]);
+  await expect.element(page.getByRole('button', { name: 'Default (recommended)' })).toBeEnabled();
+});
+
 it('truncates a long choice name without clipping the effort', async () => {
   const name = 'Anthropic/Claude Sonnet 4.5 (latest) with extended context';
   const long = { ...model, options: [{ value: 'default', name }] };
