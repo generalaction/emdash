@@ -66,7 +66,7 @@ export type FaultChannel = {
   disconnect(): void;
 };
 
-export function createFaultPeer() {
+export function createFaultPeer(appVersion = '1.0.0') {
   const observation = cell(0);
   const provider = expose(peerContract.observation, { value: observation });
   const channels: FaultChannel[] = [];
@@ -157,14 +157,14 @@ export function createFaultPeer() {
           protocolVersion: connectedProtocolVersion,
           agreedVersion: negotiated.agreedVersion,
           agreedMinor: negotiated.agreedMinor,
-          server: { daemonId: connectedDaemonId, appVersion: '1.0.0', startedAt: 0 },
+          server: { daemonId: connectedDaemonId, appVersion, startedAt: 0 },
         });
       },
       health: async () => {
         if (healthGate) await healthGate.promise;
         return {
           status: 'ok' as const,
-          version: '1.0.0',
+          version: appVersion,
           uptimeMs: 0,
           protocolVersion: connectedProtocolVersion,
         };

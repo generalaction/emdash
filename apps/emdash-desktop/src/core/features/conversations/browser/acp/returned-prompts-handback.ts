@@ -11,6 +11,10 @@ export type ReturnedPromptsStore<TDraft> = {
   composer: { getText(): string; setText(text: string): void };
   /** The draft text the draft memento saves. */
   draftText: { set(text: string): void };
+  queuedEdit?: {
+    read(): { id: string; text: string } | null;
+    clear(): void;
+  };
   attachmentIds(): string[];
   addAttachments(attachments: PromptAttachment[]): void;
   /** The draft memento, and the value it saves for the draft as it is now. */
@@ -37,12 +41,18 @@ export function watchReturnedPrompts<TDraft>(
 ): IReactionDisposer {
   let next: readonly QueuedPrompt[] | null = null;
   let running = false;
+  // Removing a prompt republishes the rest with their runtime text. Reuse
+  // any recovered edit while its prompt still appears in those snapshots.
+  const recoveredEdits = new Map<string, string>();
   const drain = async () => {
     running = true;
     while (next) {
       const returned = next;
       next = null;
-      await handBack(returned, store);
+      for (const id of recoveredEdits.keys()) {
+        if (!returned.some((prompt) => prompt.id === id)) recoveredEdits.delete(id);
+      }
+      await handBack(returned, store, recoveredEdits);
     }
     running = false;
   };
@@ -58,17 +68,31 @@ export function watchReturnedPrompts<TDraft>(
 
 async function handBack<TDraft>(
   returned: readonly QueuedPrompt[],
-  store: ReturnedPromptsStore<TDraft>
+  store: ReturnedPromptsStore<TDraft>,
+  recoveredEdits: Map<string, string>
 ) {
   if (returned.length === 0) return;
+  const edit = store.queuedEdit?.read();
+  const editedPrompt = edit && returned.find((prompt) => prompt.id === edit.id);
+  if (editedPrompt && (edit.text.trim() || editedPrompt.attachments?.length)) {
+    recoveredEdits.set(edit.id, edit.text);
+  }
+
+  const prompts = returned.map((prompt) => {
+    const text = recoveredEdits.get(prompt.id);
+    return text === undefined ? prompt : { ...prompt, text };
+  });
   const draft = { text: store.composer.getText(), attachmentIds: store.attachmentIds() };
-  const { text, attachments, added } = appendReturnedPrompts(draft, returned);
-  if (added.length > 0) {
-    runInAction(() => {
+  const { text, attachments, added } = appendReturnedPrompts(draft, prompts);
+  runInAction(() => {
+    if (added.length > 0) {
       if (text !== draft.text) store.composer.setText(text);
       store.draftText.set(text);
       store.addAttachments(attachments);
-    });
+    }
+    if (editedPrompt) store.queuedEdit?.clear();
+  });
+  if (added.length > 0) {
     store.toast.info('The agent stopped before answering your queued messages', {
       id: `returned-${store.conversationId}`,
       description: 'They are back in the message box.',

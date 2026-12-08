@@ -43,10 +43,22 @@ export function activeTurnFromPhase(phase: SessionPhase): ControlTurn | null {
   return null;
 }
 
+/**
+ * Who waits for the answer to a permission request. `unattributed`: sent on the conversation's
+ * own session while it has background agents that report no session of their own, so either
+ * the turn or one of them asked.
+ */
+export type PermissionOwner =
+  | { kind: 'turn' }
+  | { kind: 'child'; sessionId: string }
+  | { kind: 'unattributed' };
+
+export type PendingPermission = AcpPermissionRequest & { readonly owner: PermissionOwner };
+
 export interface SessionMachineState {
   readonly conversationId: string;
   readonly phase: SessionPhase;
-  readonly pendingPermissions: readonly AcpPermissionRequest[];
+  readonly pendingPermissions: readonly PendingPermission[];
   readonly lastStopReason: StopReason | null;
   readonly lastTurnErrored: boolean;
   readonly nextTurnIndex: number;
@@ -93,8 +105,9 @@ export type DomainEvent =
   | { type: 'AgentActivity'; active: boolean }
   | { type: 'AgentsChanged'; runningCount: number }
   | { type: 'CancellationRequested' }
-  | { type: 'PermissionRequested'; request: AcpPermissionRequest }
+  | { type: 'PermissionRequested'; request: AcpPermissionRequest; owner?: PermissionOwner }
   | { type: 'PermissionResolved'; requestId: string }
+  | { type: 'ChildSessionEnded'; childSessionId: string }
   | { type: 'ProcessClosed'; exitCode: number | null };
 
 export type TurnOutcome = { kind: 'stopped'; stopReason: StopReason } | { kind: 'errored' };
@@ -139,7 +152,9 @@ export function decide(
       return ok([{ type: 'CancellationRequested' }]);
 
     case 'EditQueuedPrompt':
-      if (!s.queuedPrompts.some((prompt) => prompt.id === cmd.id)) return ok([]);
+      if (!s.queuedPrompts.some((prompt) => prompt.id === cmd.id)) {
+        return acpErr.invalidState('Prompt is no longer queued');
+      }
       return ok([
         { type: 'QueuedPromptEdited', id: cmd.id, input: cmd.input, updatedAt: cmd.updatedAt },
       ]);
@@ -189,13 +204,15 @@ export function evolve(
 
     case 'ReplayEnded': {
       if (s.phase.kind !== 'replaying') return warn(s, `ReplayEnded in phase '${s.phase.kind}'`);
+      const { pendingPermissions, effects: drainEffects } = cancelEndedTurnPermissions(s);
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
         phase: { kind: 'ready' },
       });
       return {
-        state: { ...s, phase: { kind: 'ready' }, queuedPrompts },
+        state: { ...s, phase: { kind: 'ready' }, queuedPrompts, pendingPermissions },
         effects: [
+          ...drainEffects,
           { type: 'state' },
           { type: 'settleAgents', scope: 'turn', status: 'completed' },
           ...queueEffects,
@@ -276,6 +293,7 @@ export function evolve(
       const active = activeTurnFromPhase(s.phase);
       if (!active) return warn(s, `TurnEnded with no active turn (phase: '${s.phase.kind}')`);
       const stopReason = ev.outcome.kind === 'stopped' ? ev.outcome.stopReason : null;
+      const { pendingPermissions, effects: drainEffects } = cancelEndedTurnPermissions(s);
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
         phase: { kind: 'ready' },
@@ -289,8 +307,10 @@ export function evolve(
           lastTurnErrored: ev.outcome.kind === 'errored',
           queuedPrompts,
           agentTurnActive: false,
+          pendingPermissions,
         },
         effects: [
+          ...drainEffects,
           { type: 'state' },
           { type: 'agentEvent', phase: ev.outcome.kind === 'errored' ? 'error' : 'stop' },
           { type: 'settleAgents', scope: 'turn', status: 'completed' },
@@ -303,6 +323,8 @@ export function evolve(
     }
 
     case 'AgentActivity': {
+      // An agent that waits for an answer is quiet, but its turn is not over.
+      if (!ev.active && holdsAgentTurn(s)) return { state: s, effects: [] };
       const wasActive = s.agentTurnActive;
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
@@ -318,13 +340,20 @@ export function evolve(
     }
 
     case 'AgentsChanged': {
+      // With no agent left, only the agent's own turn can still wait. An unattributed request
+      // does not count as its own: if an agent asked, it would hold that turn open for good.
+      const noAgentLeft = s.phase.kind === 'ready' && ev.runningCount === 0;
+      const { pendingPermissions, effects: drainEffects } = cancelPermissions(
+        s,
+        (p) => noAgentLeft && (!s.agentTurnActive || p.owner.kind === 'unattributed')
+      );
       const { queuedPrompts, effects: queueEffects } = dequeueIfIdle({
         ...s,
         backgroundAgentCount: ev.runningCount,
       });
       return {
-        state: { ...s, backgroundAgentCount: ev.runningCount, queuedPrompts },
-        effects: [{ type: 'state' }, ...queueEffects],
+        state: { ...s, backgroundAgentCount: ev.runningCount, queuedPrompts, pendingPermissions },
+        effects: [...drainEffects, { type: 'state' }, ...queueEffects],
       };
     }
 
@@ -332,11 +361,7 @@ export function evolve(
       if (s.phase.kind !== 'working' && !s.agentTurnActive && s.backgroundAgentCount === 0) {
         return warn(s, `CancellationRequested in phase '${s.phase.kind}'`);
       }
-      const drainEffects: Effect[] = s.pendingPermissions.map((p) => ({
-        type: 'permissionResolved' as const,
-        requestId: p.requestId,
-        cancelled: true,
-      }));
+      const { effects: drainEffects } = cancelPermissions(s, () => true);
       if (s.phase.kind !== 'working') {
         // Stop ends the agent's own turn the way a cancelled prompt result ends a prompted one:
         // the queue continues. With background agents, settling them (AgentsChanged 0) does it.
@@ -360,11 +385,32 @@ export function evolve(
       };
     }
 
-    case 'PermissionRequested':
+    case 'PermissionRequested': {
+      const owner = ev.owner ?? { kind: 'turn' };
+      // In an idle session nothing would ever clear it, and Stop does nothing there. That goes
+      // for a child too: one that resumes is taken only while something else still runs.
+      if (s.phase.kind === 'closed' || isIdle(s)) {
+        return {
+          state: s,
+          effects: [
+            { type: 'permissionResolved', requestId: ev.request.requestId, cancelled: true },
+          ],
+        };
+      }
       return {
-        state: { ...s, pendingPermissions: [...s.pendingPermissions, ev.request] },
+        state: { ...s, pendingPermissions: [...s.pendingPermissions, { ...ev.request, owner }] },
         effects: [{ type: 'permissionRequest', request: ev.request }],
       };
+    }
+
+    case 'ChildSessionEnded': {
+      const { pendingPermissions, effects } = cancelPermissions(
+        s,
+        (p) => p.owner.kind === 'child' && p.owner.sessionId === ev.childSessionId
+      );
+      if (effects.length === 0) return { state: s, effects };
+      return { state: { ...s, pendingPermissions }, effects };
+    }
 
     case 'PermissionResolved':
       return {
@@ -376,11 +422,7 @@ export function evolve(
       };
 
     case 'ProcessClosed': {
-      const drainEffects: Effect[] = s.pendingPermissions.map((p) => ({
-        type: 'permissionResolved' as const,
-        requestId: p.requestId,
-        cancelled: true,
-      }));
+      const { effects: drainEffects } = cancelPermissions(s, () => true);
       return {
         state: { ...s, phase: { kind: 'closed', exitCode: ev.exitCode }, pendingPermissions: [] },
         effects: [
@@ -401,6 +443,36 @@ function warn(
   return { state: s, effects: [{ type: 'warn', message }] };
 }
 
+/** Removes the pending requests that are `gone`; each is answered as cancelled. */
+function cancelPermissions(
+  s: SessionMachineState,
+  gone: (permission: PendingPermission) => boolean
+): { pendingPermissions: readonly PendingPermission[]; effects: Effect[] } {
+  return {
+    pendingPermissions: s.pendingPermissions.filter((p) => !gone(p)),
+    effects: s.pendingPermissions
+      .filter(gone)
+      .map((p) => ({ type: 'permissionResolved', requestId: p.requestId, cancelled: true })),
+  };
+}
+
+/** A turn or replay that ends leaves only the requests that a running agent may wait on. */
+function cancelEndedTurnPermissions(s: SessionMachineState) {
+  return cancelPermissions(s, (p) => p.owner.kind === 'turn' || s.backgroundAgentCount === 0);
+}
+
+/**
+ * The agent's own turn lasts while any request is unanswered: it may be waiting for it, also
+ * for one of a child, and the request must not be left behind in an idle session.
+ */
+function holdsAgentTurn(s: SessionMachineState): boolean {
+  return s.agentTurnActive && s.pendingPermissions.length > 0;
+}
+
+function isIdle(s: SessionMachineState): boolean {
+  return s.phase.kind === 'ready' && !s.agentTurnActive && s.backgroundAgentCount === 0;
+}
+
 function makeTurn(s: SessionMachineState): ControlTurn {
   return { id: makeTurnId(s.conversationId, s.nextTurnIndex) };
 }
@@ -413,10 +485,8 @@ function dequeueIfIdle(next: SessionMachineState): {
   queuedPrompts: readonly QueuedPrompt[];
   effects: Effect[];
 } {
-  const idle =
-    next.phase.kind === 'ready' && !next.agentTurnActive && next.backgroundAgentCount === 0;
   const [head, ...rest] = next.queuedPrompts;
-  return idle && head
+  return isIdle(next) && head
     ? { queuedPrompts: rest, effects: [{ type: 'sendPrompt', prompt: head }] }
     : { queuedPrompts: next.queuedPrompts, effects: [] };
 }
@@ -434,7 +504,9 @@ export function projectSessionState(s: SessionMachineState): SessionState {
     lifecycle,
     activeTurnId: activeTurn?.id ?? null,
     transcript: null,
-    pendingPermissions: structuredClone([...s.pendingPermissions]),
+    pendingPermissions: s.pendingPermissions.map(({ owner: _, ...request }) =>
+      structuredClone(request)
+    ),
     lastStopReason: s.lastStopReason,
     lastTurnErrored: s.lastTurnErrored,
     queuedPrompts: structuredClone([...s.queuedPrompts]),
@@ -486,6 +558,9 @@ export class SessionMachine {
   }
   get agentTurnActive(): boolean {
     return this.machine.current().agentTurnActive;
+  }
+  get holdsAgentTurn(): boolean {
+    return holdsAgentTurn(this.machine.current());
   }
   get backgroundAgentCount(): number {
     return this.machine.current().backgroundAgentCount;

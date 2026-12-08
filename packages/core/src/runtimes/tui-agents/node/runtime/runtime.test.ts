@@ -1213,7 +1213,10 @@ describe('TuiAgentsRuntime', () => {
       }
     });
 
-    it('keeps nothing once a stop cancels a launch and the view detaches', async () => {
+    // The prompt step works on the launch plan, so a launch has its session while the prompt is
+    // prepared: a stop then keeps a stopped session, as at any later point, and its size goes
+    // with that session.
+    it('keeps nothing once a stop cancels a launch, the view detaches and the session is deleted', async () => {
       const spill = gatedSpill();
       const { runtime } = createRuntime({ spillPrompt: spill.spillPrompt });
       try {
@@ -1225,6 +1228,7 @@ describe('TuiAgentsRuntime', () => {
         spill.finish();
         await starting;
         detach();
+        await runtime.deleteSession('conversation-1');
 
         expect(viewSizes(runtime).has('conversation-1')).toBe(false);
       } finally {
@@ -1367,7 +1371,7 @@ describe('TuiAgentsRuntime', () => {
       }
     });
 
-    it('forgets the size when the view leaves while a stopped launch settles', async () => {
+    it('forgets the size once the view has left a stopped launch and the session is deleted', async () => {
       const spill = gatedSpill();
       const { runtime } = createRuntime({ spillPrompt: spill.spillPrompt });
       try {
@@ -1379,6 +1383,7 @@ describe('TuiAgentsRuntime', () => {
         detach();
         spill.finish();
         await starting;
+        await runtime.deleteSession('conversation-1');
 
         expect(viewSizes(runtime).has('conversation-1')).toBe(false);
       } finally {

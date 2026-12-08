@@ -9,7 +9,8 @@
  *   4. Broadcasts runtime resize calls to ALL session IDs in the pane.
  *   5. Exposes an observable `controllerDims` box so mounted terminals can call
  *      term.resize() reactively without re-measuring.
- *   6. Listens to terminal-font-changed events and recomputes when font settings change.
+ *   6. Leaves font changes to the mounted terminal: it re-measures its real cell and
+ *      calls calibrateCell(), so no estimate here can override that measurement.
  *
  * Must be called inside a PaneDimensionProvider so the sink is available.
  */
@@ -17,19 +18,8 @@
 import type { IObservableValue } from 'mobx';
 import { observable, reaction, runInAction } from 'mobx';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import {
-  getFrontendPty,
-  TERMINAL_LETTER_SPACING,
-  TERMINAL_LINE_HEIGHT,
-  TERMINAL_PADDING_PX,
-} from '@core/features/terminals/api/browser/pty/pty';
-import {
-  computeGridDimensions,
-  invalidateCellMetricsCache,
-  measureTerminalCell,
-} from '@core/features/terminals/api/browser/pty/pty-dimensions';
-import { buildTerminalFontFamily } from '@core/features/terminals/api/browser/pty/terminal-font';
-import { TERMINAL_FONT_SIZE_DEFAULT } from '@core/primitives/terminals/api';
+import { getFrontendPty, TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
+import { computeGridDimensions } from '@core/features/terminals/api/browser/pty/pty-dimensions';
 import type { PaneDimensionSink } from '@core/primitives/workbench-shell/browser/tabs/pane-dimension-provider';
 import { createResizeScheduler, type ResizeScheduler } from './resize-scheduler';
 
@@ -164,28 +154,6 @@ export function usePtyPaneResize(
       recomputeRef.current();
     }
   }, [bottomPadding]);
-
-  // ── Font-change event: invalidate standalone cache and recompute ─────────────
-  useEffect(() => {
-    const handleFontChange = (e: Event) => {
-      const detail = (e as CustomEvent<{ fontFamily?: string; fontSize?: number }>).detail;
-      const fontFamily = buildTerminalFontFamily(detail?.fontFamily ?? '');
-      const fontSize = detail?.fontSize ?? TERMINAL_FONT_SIZE_DEFAULT;
-      invalidateCellMetricsCache();
-      const newCell = measureTerminalCell(
-        fontFamily,
-        fontSize,
-        TERMINAL_LINE_HEIGHT,
-        TERMINAL_LETTER_SPACING
-      );
-      if (newCell) {
-        cellSizeRef.current = newCell;
-        recomputeRef.current();
-      }
-    };
-    window.addEventListener('terminal-font-changed', handleFontChange);
-    return () => window.removeEventListener('terminal-font-changed', handleFontChange);
-  }, []);
 
   // ── Session IDs: send current dims to newly added sessions ──────────────────
   useEffect(() => {

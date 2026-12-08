@@ -1,3 +1,4 @@
+import { formatPosixTrampoline } from '@emdash/core/primitives/exec/api';
 import { describe, expect, it } from 'vitest';
 import {
   buildRemoteEditorUrl,
@@ -77,7 +78,9 @@ describe('remoteOpenIn', () => {
         '-p',
         '2222',
         '-t',
-        "cd '/tmp/with '\\''quote'\\''' && (if command -v infocmp >/dev/null 2>&1 && [ -n \"${TERM:-}\" ] && infocmp \"${TERM}\" >/dev/null 2>&1; then :; else export TERM=xterm-256color; fi) && (exec \"${SHELL:-/bin/bash}\" || exec /bin/bash || exec /bin/sh)",
+        formatPosixTrampoline(
+          "cd '/tmp/with '\\''quote'\\''' && (if command -v infocmp >/dev/null 2>&1 && [ -n \"${TERM:-}\" ] && infocmp \"${TERM}\" >/dev/null 2>&1; then :; else export TERM=xterm-256color; fi) && (exec \"${SHELL:-/bin/bash}\" || exec /bin/bash || exec /bin/sh)"
+        ),
       ]);
     });
   });

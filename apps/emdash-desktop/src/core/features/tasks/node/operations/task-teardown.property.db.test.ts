@@ -284,6 +284,7 @@ describe('task teardown order (property)', () => {
               }) as unknown as MementosRuntimeClient,
             telemetry: { capture: () => undefined },
             evictFileSearchRoot: () => undefined,
+            forgetEditorBuffers: () => undefined,
           };
 
           let settled = false;
@@ -314,7 +315,7 @@ describe('task teardown order (property)', () => {
           if (removes && s.verb !== 'ok') {
             expect(result).toMatchObject({ success: false, error: { type: WORKTREE_NOT_REMOVED } });
           } else {
-            expect(result).toEqual({ success: true, data: undefined });
+            expect(result).toEqual({ success: true, data: { worktreeRemoved: removes } });
           }
 
           // Sessions are torn down first, while the task row is still live.

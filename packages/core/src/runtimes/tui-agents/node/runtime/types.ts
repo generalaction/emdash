@@ -30,6 +30,8 @@ export interface TuiAgentsRuntimeDeps {
     sweepIntervalMs?: number;
   };
   spillPrompt?: (prompt: string) => Promise<PromptSpillResult>;
+  /** How Windows launch planning checks for a program on PATH; tests replace it. */
+  fileExists?: (path: string) => boolean;
   logger: Logger;
 }
 

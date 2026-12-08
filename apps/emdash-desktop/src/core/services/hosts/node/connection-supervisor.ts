@@ -749,6 +749,9 @@ export class HostConnectionSupervisor {
     if (this.scope.disposed) throw this.runtimeUnavailable('Host identity disposed');
     this.explicitRequested = false;
     void this.operations.dispose(new Error('Host was disconnected'));
+    if (this.runtimePolicy.kind === 'paused' && this.runtimePolicy.reason === 'operation') {
+      this.runtimePolicy = { kind: 'active' };
+    }
     this.cancel();
     this.publish({ kind: 'stopped' });
     this.rejectWaiters(new Error('Host was disconnected'));
@@ -777,9 +780,10 @@ export class HostConnectionSupervisor {
     this.revalidate('retry');
   }
 
-  serverOperationOwner(): HostServerOperationOwner {
+  serverOperationOwner(connectionSignal: () => AbortSignal | undefined): HostServerOperationOwner {
     const scope = this.operations;
     let paused = false;
+    let ssh: AbortSignal | undefined;
     return {
       scope,
       before: async (action, signal) => {
@@ -788,6 +792,8 @@ export class HostConnectionSupervisor {
         if (!action.startsWith('refresh')) {
           this.pauseRuntime(undefined, 'operation');
           paused = true;
+          ssh = connectionSignal();
+          return ssh ? AbortSignal.any([signal, ssh]) : signal;
         }
       },
       settled: (action, result) => {
@@ -795,7 +801,24 @@ export class HostConnectionSupervisor {
         if (result.success) {
           if (action !== 'stop') this.resumeRuntime();
           else this.pauseRuntime();
+        } else if (
+          result.error instanceof SshConnectionFailure ||
+          ssh?.aborted ||
+          this.sshBlocked ||
+          !this.options.ssh.connected()
+        ) {
+          // SSH recovery owns the published state. Do not clear an authentication block or
+          // leave runtime demand paused when the next physical connection becomes usable.
+          this.runtimePolicy =
+            action === 'stop' ? { kind: 'paused', reason: 'stopped' } : { kind: 'active' };
+          if (action !== 'stop') this.options.intent.maintainRuntime();
+          this.start();
         } else {
+          this.options.logger?.warn?.('Workspace server recovery stopped', {
+            host: this.options.host,
+            action,
+            error: result.error instanceof Error ? result.error.message : String(result.error),
+          });
           this.pauseRuntime(
             translateHostPreparationError(this.options.host, 'provisioning', result.error),
             'failed'
