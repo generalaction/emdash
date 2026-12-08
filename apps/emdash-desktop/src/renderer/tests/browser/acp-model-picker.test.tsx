@@ -59,6 +59,33 @@ afterEach(async () => {
   container.remove();
 });
 
+it('selects the highlighted choice with arrows and Enter before typing', async () => {
+  const change = vi.fn();
+  await act(async () =>
+    root.render(<AcpModelPicker options={[model, effort]} onChange={change} />)
+  );
+  const trigger = page.getByRole('button', { name: 'Default (recommended) Extra High' });
+  const press = (keys: string) => act(async () => userEvent.keyboard(keys));
+  trigger.element().focus();
+  await press('{Enter}');
+  const search = page.getByRole('combobox', { name: 'Search models' });
+  await expect.element(search).toHaveFocus();
+  await press('{ArrowDown}{ArrowUp}{ArrowDown}');
+  const highlighted = page.getByRole('option', { name: 'Fable 5.2' });
+  if (!highlighted.element().hasAttribute('data-highlighted')) await press('{ArrowDown}');
+  await expect.element(highlighted).toHaveAttribute('data-highlighted');
+  await press('{Enter}');
+  expect(change).toHaveBeenLastCalledWith('model', 'fable');
+  await press('{Tab}');
+  await expect.element(page.getByRole('radio', { name: 'Extra High' })).toHaveFocus();
+  await press('{Shift>}{Tab}{/Shift}');
+  await expect.element(search).toHaveFocus();
+  await act(async () => search.fill('opus'));
+  await press('{Escape}');
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});
+
 it('keeps the picker open and follows confirmed Claude settings after a keyboard model choice', async () => {
   await page.viewport(360, 650);
   const change = vi.fn();

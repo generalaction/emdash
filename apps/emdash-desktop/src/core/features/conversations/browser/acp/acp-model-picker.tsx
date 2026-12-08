@@ -120,6 +120,7 @@ function ModelChoices({
   return (
     <Combobox.Root<Choice>
       inline
+      open
       items={groups.length ? groups : providerChoices(option)}
       value={selected ?? null}
       inputValue={query}
