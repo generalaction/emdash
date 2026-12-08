@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { ChatTranscript } from '@core/features/conversations/api/browser/chat/chat-transcript';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import type { AcpSubagentTabResource } from './acp-subagent-tab-provider';
+import type { AcpSubagentTab } from './acp-subagent-tab-provider';
 import { ACP_SUBAGENT_TAB_KIND, openSubagentTab } from './acp-subagent-tabs';
 import { useAgentIconSrc } from './agent-icon-src';
 import { SubagentFooter } from './subagent-footer';
@@ -19,8 +19,9 @@ import { createTranscriptFileCommands } from './transcript-file-commands';
 export const AcpSubagentPanel = observer(function AcpSubagentPanel() {
   const { pane } = usePaneContext();
   const activeTab = pane.resolvedTabs.find((t) => t.isActive && t.kind === ACP_SUBAGENT_TAB_KIND);
-  const resource = activeTab ? (activeTab.resource as AcpSubagentTabResource) : null;
-  const store = resource?.store ?? null;
+  const tab = activeTab?.resource as AcpSubagentTab | undefined;
+  const resource = tab?.store ? tab : null;
+  const store = resource?.store;
   const providerId = store
     ? conversationRegistry.get(store.taskId)?.conversations.get(store.conversationId)?.data
         .providerId

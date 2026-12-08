@@ -1,4 +1,5 @@
-import { ok } from '@emdash/shared';
+import { err, ok, type Result } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { defineContract } from '@emdash/wire/rpc';
 import { cell, expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
@@ -17,12 +18,18 @@ import { acpChatTabProvider } from '@core/features/conversations/browser/acp/acp
 import { acpSubagentTabProvider } from '@core/features/conversations/browser/acp/acp-subagent-tab-provider';
 import { conversationTabProvider } from '@core/features/conversations/browser/conversation-tab-provider';
 import { releaseConversationSessionManager } from '@core/features/conversations/browser/stores/conversation-session-manager';
+import { EditorViewStore } from '@core/features/editor/api/browser/task-editor/stores/editor-view-store';
+import type { GitRepositoryStore } from '@core/features/source-control/api/browser/stores/git-repository-store';
+import { PreviewServerStore } from '@core/features/tasks/api/browser/stores/preview-server-store';
 import { TaskStore } from '@core/features/tasks/api/browser/stores/task-store';
 import { mapTaskRowToTask } from '@core/features/tasks/api/node/utils/utils';
+import type { TerminalManagerStore } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
+import { TaskComposition } from '@core/features/workbench/api/browser/task-composition';
 import type { ConversationEvent } from '@core/primitives/conversations/api';
 import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { tasks as taskRows } from '@core/services/app-db/node/schema';
+import { deleteConversation } from './deleteConversation';
 import { conversationWireEvents } from './event-host';
 import { getConversationsForTask } from './getConversationsForTask';
 import { linkConversationToTask } from './link-conversation-to-task';
@@ -39,6 +46,33 @@ vi.mock('@core/manifests/browser/task-persistent-stores', () => ({
 }));
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   getProjectHostAccess: () => undefined,
+  getProjectStore: () => undefined,
+  asAvailableProject: () => undefined,
+}));
+vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
+  getNavigation: () => ({
+    currentRef: { viewId: 'machines', params: {} },
+    attachParticipant: () => () => {},
+    reportLocation() {},
+  }),
+}));
+vi.mock('@core/features/workspaces/api/browser/stores/workspace-registry', () => ({
+  workspaceRegistry: {
+    acquire: ({ path }: { path: string }) => ({
+      path,
+      get: () => ({
+        isLoading: true,
+        stagedFileChanges: [],
+        unstagedFileChanges: [],
+        bindSession() {},
+        unbindSession() {},
+      }),
+    }),
+    release() {},
+  },
+}));
+vi.mock('@core/features/source-control/api/browser/stores/task-source-control-selectors', () => ({
+  getTaskPrAssociationStore: () => ({ state: { kind: 'unknown' }, pullRequests: [] }),
 }));
 vi.mock('@core/features/editor/api/browser/open-file-in-file-editor', () => ({
   makeFileLinkHandlers: () => ({}),
@@ -56,6 +90,7 @@ vi.mock('../browser/acp/acp-subagent-store', () => ({
       readonly projectId: string,
       readonly taskId: string
     ) {}
+    bootstrap() {}
     dispose() {}
   },
 }));
@@ -70,20 +105,29 @@ vi.mock('@core/features/conversations/api/browser/chat/shared-chat-context', () 
 vi.mock('@core/features/conversations/api/browser/chat/chat-ui-runtime', () => ({
   getChatUiRuntime: () => ({ createChatState: () => ({ dispose() {} }) }),
 }));
-vi.mock('@core/primitives/mementos/browser', () => ({
+vi.mock('@core/primitives/mementos/browser', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   getMementoClient: () => ({
     subject: () => ({
       ready: Promise.resolve(),
-      handle: () => ({ autoPersist() {}, value: { text: '', attachments: [] } }),
-      release() {},
+      isHydrated: true,
+      handle: (definition: { default: unknown }) => ({
+        autoPersist: () => () => {},
+        value: definition.default,
+        ready: Promise.resolve(),
+      }),
+      release: async () => {},
     }),
   }),
 }));
 const bootstrap = vi.fn();
 const markSeen = vi.fn();
+const deleteHostRecord = vi.fn(async (): Promise<Result<void, { type: string }>> => ok(undefined));
+let listGate: Promise<void> | undefined;
 const contract = defineContract({
   events: conversationsContract.events,
   linkConversationToTask: conversationsContract.linkConversationToTask,
+  deleteConversation: conversationsContract.deleteConversation,
   getConversationsForTask: conversationsContract.getConversationsForTask,
   hydrateConversation: conversationsContract.hydrateConversation,
   dehydrateConversation: conversationsContract.dehydrateConversation,
@@ -96,8 +140,26 @@ function testWire() {
   return createTestWire(contract, {
     events: conversationWireEvents,
     linkConversationToTask: (input) => linkConversationToTask(fixture.db, input),
-    getConversationsForTask: ({ projectId, taskId }) =>
-      getConversationsForTask(fixture.db, projectId, taskId),
+    deleteConversation: ({ projectId, taskId, conversationId }) =>
+      deleteConversation(
+        fixture.db,
+        {
+          client: async () =>
+            ok({
+              acp: { terminate: async () => {} },
+              tuiAgents: { delete: async () => {} },
+              conversations: { delete: deleteHostRecord },
+            }),
+        },
+        projectId,
+        taskId,
+        conversationId,
+        { capture() {} }
+      ),
+    getConversationsForTask: async ({ projectId, taskId }) => {
+      await listGate;
+      return getConversationsForTask(fixture.db, projectId, taskId);
+    },
     hydrateConversation: () => ok(undefined),
     dehydrateConversation: () => ok(undefined),
     markConversationSeen: markSeen,
@@ -160,24 +222,64 @@ function seed(owner: typeof a | null, type: 'acp' | 'pty' = 'acp', id = 'chat') 
     agentStatusSeen: 0,
   });
 }
-async function openTask(owner: typeof a, visible = false) {
+function provisionTask(owner: typeof a, visible = false) {
   const row = fixture.db.select().from(taskRows).where(eq(taskRows.id, owner.taskId)).get()!;
   const task = mapTaskRowToTask(row);
   const store = new TaskStore(task, 'unprovisioned');
   tasks.push(store);
   store.transitionToProvisioned(task, '/repo', `workspace-${task.id}`);
   const manager = conversationRegistry.get(task.id)!;
-  await manager.list.load();
   const layout = new PaneLayoutStore(
     createTabRegistry([acpChatTabProvider, acpSubagentTabProvider, conversationTabProvider]),
     { viewId: task.id, ...owner }
   );
   layouts.push(layout);
   layout.setViewActive(visible);
-  return { manager, layout, pane: layout.focusedPane, stats: () => taskConversationStats(store) };
+  return {
+    store,
+    manager,
+    layout,
+    pane: layout.focusedPane,
+    stats: () => taskConversationStats(store),
+  };
+}
+
+async function openTask(owner: typeof a, visible = false) {
+  const task = provisionTask(owner, visible);
+  await task.manager.list.load();
+  return task;
 }
 
 describe('device-local task membership over Wire', () => {
+  it('does not open a destination tab through the hydrated task composition', async () => {
+    seed(a);
+    seed(b, 'acp', 'keep');
+    const target = await openTask(b);
+    // No provider/preview/file processes. Keep the actual composition constructor,
+    // workspace initialization, registered pane layout, and membership subscribers.
+    vi.spyOn(PreviewServerStore.prototype, 'start').mockImplementation(() => {});
+    const started = vi.spyOn(EditorViewStore.prototype, 'startFiles').mockImplementation(() => {});
+    const composition = new TaskComposition(
+      b.projectId,
+      b.taskId,
+      target.store.workspaceId!,
+      target.store,
+      { terminals: new Map() } as TerminalManagerStore,
+      target.manager,
+      {} as GitRepositoryStore
+    );
+    try {
+      await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+      composition.paneLayout.open('acp-chat', { conversationId: 'keep' });
+      const before = composition.paneLayout.snapshot;
+      await link(b);
+      await vi.waitFor(() => expect(target.manager.conversations.has('chat')).toBe(true));
+      expect(composition.paneLayout.snapshot).toEqual(before);
+    } finally {
+      composition.dispose();
+    }
+  });
+
   it.each([true, false])(
     'adds the full conversation to a provisioned task (visible: %s)',
     async (visible) => {
@@ -283,6 +385,86 @@ describe('device-local task membership over Wire', () => {
     releaseAcpChatResourceManager(a.taskId);
     expect(advertisedCommandProvider.resolve('help', 'chat')).toEqual({ name: 'help' });
   });
+
+  it.each(['acp-chat', 'acp-subagent'] as const)(
+    'does not reopen or bootstrap a moved-out %s from closed-tab history',
+    async (kind) => {
+      seed(a);
+      const { pane, layout } = await openTask(a);
+      layout.open(kind, { conversationId: 'chat', sessionId: 'child' });
+      await link(b);
+      await vi.waitFor(() => expect(pane.tabOrder).toEqual([]));
+      layout.setViewActive(true);
+      pane.reopenClosedTab();
+      await vi.waitFor(() => expect(pane.tabOrder).toEqual([]));
+      expect(bootstrap).not.toHaveBeenCalled();
+    }
+  );
+
+  it('distinguishes a cold restored chat from a non-member after the first list arrives', async () => {
+    seed(a);
+    const gate = deferred<void>();
+    listGate = gate.promise;
+    const { layout, manager } = provisionTask(a);
+    try {
+      layout.restoreSnapshot({
+        activeGroupId: 'pane',
+        groups: [
+          {
+            groupId: 'pane',
+            tabManager: {
+              tabs: ['chat', 'gone'].map((id) => ({
+                kind: 'acp-chat',
+                tabId: id,
+                isPreview: false,
+                conversationId: id,
+              })),
+              activeTabId: 'chat',
+            },
+          },
+        ],
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(manager.list.data).toBeNull();
+      expect(layout.focusedPane.tabOrder).toEqual(['chat', 'gone']);
+    } finally {
+      gate.resolve();
+      listGate = undefined;
+      await manager.list.load();
+    }
+    await vi.waitFor(() => expect(layout.focusedPane.tabOrder).toEqual(['chat']));
+  });
+
+  it.each(['success', 'failure'] as const)(
+    'closes chat and subagent optimistically without marking seen on delete %s',
+    async (outcome) => {
+      seed(a);
+      const { layout, manager, pane } = await openTask(a);
+      layout.open('acp-subagent', { conversationId: 'chat', sessionId: 'child' });
+      layout.open('acp-chat', { conversationId: 'chat' });
+      expect(pane.tabOrder).toHaveLength(2);
+      if (outcome === 'failure') deleteHostRecord.mockResolvedValueOnce(err({ type: 'rejected' }));
+      const deletion = manager.deleteConversation('chat');
+      expect(manager.conversations.has('chat')).toBe(false);
+      expect(pane.tabOrder).toEqual([]);
+      expect(deleteHostRecord).not.toHaveBeenCalled();
+      if (outcome === 'success') {
+        await deletion;
+        expect(createConversationRegistry(fixture.db).getLive('chat')).toBeUndefined();
+        pane.reopenClosedTab();
+        expect(pane.activeEntry?.kind).toBe('acp-chat');
+        await vi.waitFor(() => expect(pane.tabOrder).toEqual([]));
+      } else {
+        await expect(deletion).rejects.toThrow();
+        expect(manager.conversations.has('chat')).toBe(true);
+        expect(pane.tabOrder).toEqual([]);
+        layout.open('acp-chat', { conversationId: 'chat' });
+        expect(pane.tabOrder).toHaveLength(1);
+      }
+      expect(deleteHostRecord).toHaveBeenCalledOnce();
+      expect(markSeen).not.toHaveBeenCalled();
+    }
+  );
 
   it('does not even write on a same-owner retry', async () => {
     seed(a);

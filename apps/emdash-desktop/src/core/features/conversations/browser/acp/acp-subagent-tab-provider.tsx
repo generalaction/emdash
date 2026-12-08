@@ -15,7 +15,11 @@ import {
   GenericTabDragPreview,
   GenericTabItem,
 } from '@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item';
-import { closeTabOnMembershipLoss } from '../close-tab-on-membership-loss';
+import {
+  closeIfMissingConversation,
+  closeTabOnMembershipLoss,
+  type MissingConversationTab,
+} from '../close-tab-on-membership-loss';
 import { ConversationAgentIcon } from '../conversation-agent-icon';
 import { getAcpChatResourceManager } from './acp-chat-resource-manager';
 import type { AcpChatStore } from './acp-chat-store';
@@ -75,11 +79,14 @@ function labelOf(resource: AcpSubagentTabResource): string {
   return resource.title?.trim() || 'Subagent';
 }
 
+export type AcpSubagentTab = AcpSubagentTabResource | MissingConversationTab;
+
 const AcpSubagentTabBarItem = observer(function AcpSubagentTabBarItem({
   tab,
   host,
   ctx,
-}: TabBarItemProps<AcpSubagentTabResource>) {
+}: TabBarItemProps<AcpSubagentTab>) {
+  if (!tab.resource.store) return null;
   return (
     <GenericTabItem
       tab={tab}
@@ -100,8 +107,9 @@ const AcpSubagentTabBarItem = observer(function AcpSubagentTabBarItem({
 const AcpSubagentTabBarItemDragPreview = observer(function AcpSubagentTabBarItemDragPreview({
   tab,
 }: {
-  tab: ResolvedTab<AcpSubagentTabResource>;
+  tab: ResolvedTab<AcpSubagentTab>;
 }) {
+  if (!tab.resource.store) return null;
   return (
     <GenericTabDragPreview
       preSlot={
@@ -119,7 +127,7 @@ const AcpSubagentTabBarItemDragPreview = observer(function AcpSubagentTabBarItem
 export const acpSubagentTabProvider: TabProvider<
   typeof ACP_SUBAGENT_TAB_KIND,
   AcpSubagentState,
-  AcpSubagentTabResource,
+  AcpSubagentTab,
   AcpSubagentOpenArgs
 > = createTabProvider({
   kind: ACP_SUBAGENT_TAB_KIND,
@@ -136,9 +144,11 @@ export const acpSubagentTabProvider: TabProvider<
     entry: TabEntry<AcpSubagentState>,
     handle: TabHandle,
     ctx: TabViewContext
-  ): AcpSubagentTabResource {
+  ): AcpSubagentTab {
     const taskCtx = ctx as TaskTabContext;
     const { conversationId, sessionId } = entry.state;
+    const missing = closeIfMissingConversation(taskCtx.taskId, conversationId, handle);
+    if (missing) return missing;
     const store = new AcpSubagentStore(
       conversationId,
       sessionId,
