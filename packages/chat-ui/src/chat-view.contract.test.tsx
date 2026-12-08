@@ -298,6 +298,7 @@ describe('scroll range at the fit boundary', () => {
     await nextPaint();
     await nextPaint();
     return {
+      ctx,
       state,
       host,
       composer,
@@ -314,14 +315,24 @@ describe('scroll range at the fit boundary', () => {
   }
 
   // Sample every displayed frame, including intermediate virtual-height corrections.
-  async function movement(el: HTMLElement, change: () => void) {
+  async function movement(el: HTMLElement, change: () => void, frames = 6) {
     const positions = [el.scrollTop];
     change();
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < frames; i++) {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       positions.push(el.scrollTop);
     }
     return Math.max(...positions.slice(1).map((v, i) => Math.abs(v - positions[i]!)));
+  }
+
+  function acknowledgedTurn(): TranscriptTurn {
+    const active = turn(10, 'Hi!');
+    return {
+      ...active,
+      items: active.items.map((item) =>
+        item.kind === 'message' && item.role === 'user' ? { ...item, promptId: 'outgoing' } : item
+      ),
+    };
   }
 
   async function finishPinnedTurn(f: Awaited<ReturnType<typeof mount>>) {
@@ -330,13 +341,7 @@ describe('scroll range at the fit boundary', () => {
     f.state.session.setPendingPrompt({ id: 'outgoing', text: 'Hello' });
     f.view.setScrollMode(pinTopMode('outgoing'));
     await nextPaint();
-    const active = turn(10, 'Hi!');
-    f.state.transcript.activeTurn.set({
-      ...active,
-      items: active.items.map((item) =>
-        item.kind === 'message' && item.role === 'user' ? { ...item, promptId: 'outgoing' } : item
-      ),
-    });
+    f.state.transcript.activeTurn.set(acknowledgedTurn());
     await nextPaint();
     f.state.transcript.activeTurn.commit();
     await nextPaint();
@@ -348,6 +353,93 @@ describe('scroll range at the fit boundary', () => {
       Math.abs(f.scroll.scrollHeight - f.scroll.clientHeight - f.scroll.scrollTop)
     ).toBeLessThan(1);
   }
+
+  it('restores an occupied tail on return to a finished conversation', async () => {
+    const f = await mount(Array<string>(10).fill('Hi!'));
+    const other = createChatState(f.ctx);
+    try {
+      await finishPinnedTurn(f);
+      f.scroll.scrollTop -= 1;
+      await nextPaint();
+      expect(f.state.scroll.get().kind).toBe('tail');
+      const position = () => ({
+        top: f.scroll.scrollTop,
+        inset:
+          f.canvas.querySelector('[data-user-card="user-10"]')!.getBoundingClientRect().top -
+          f.scroll.getBoundingClientRect().top,
+      });
+      const before = position();
+      f.view.setModel(other);
+      await nextPaint();
+      expect(f.scroll.scrollTop).toBe(0);
+      f.view.setModel(f.state);
+      // Check both the initial layout and the position after the gesture settles.
+      for (let i = 0; i < 10; i++) {
+        await nextPaint();
+        expect(position()).toEqual(before);
+      }
+      // It is still a tail bookmark: follow new history that arrived while away.
+      f.view.setModel(other);
+      f.state.transcript.history.append([
+        { ...turn(11, 'Another reply'), outcome: { kind: 'done' } },
+      ]);
+      await nextPaint();
+      f.view.setModel(f.state);
+      await nextPaint();
+      await nextPaint();
+      expect(f.scroll.scrollTop).toBe(f.scroll.scrollHeight - f.scroll.clientHeight);
+    } finally {
+      f.dispose();
+      other.dispose();
+    }
+  });
+
+  it('preserves an occupied tail on direct history acknowledgment', async () => {
+    const f = await mount(Array<string>(10).fill('Hi!'));
+    try {
+      f.host.style.height = '500px';
+      await nextPaint();
+      f.state.session.setPendingPrompt({ id: 'outgoing', text: 'Hello' });
+      f.view.setScrollMode(pinTopMode('outgoing'));
+      await nextPaint();
+      await nextPaint();
+      f.scroll.scrollTop -= 1;
+      await nextPaint();
+      expect(f.state.scroll.get().kind).toBe('tail');
+      // Return the last pixel so normal tail-following contributes no movement.
+      f.scroll.scrollTop = f.scroll.scrollHeight;
+      await nextPaint();
+      const inset = (id: string) =>
+        f.canvas.querySelector(`[data-user-card="${id}"]`)!.getBoundingClientRect().top -
+        f.scroll.getBoundingClientRect().top;
+      const before = { top: f.scroll.scrollTop, inset: inset('outgoing') };
+      expect(before.inset).toBe(8);
+      const peak = await movement(
+        f.scroll,
+        () =>
+          f.state.transcript.applyPage({
+            kind: 'available',
+            turns: [
+              ...f.state.transcript.state.committedTurns,
+              {
+                ...acknowledgedTurn(),
+                outcome: { kind: 'done' },
+              },
+            ],
+            position: { generation: 'direct', historyRevision: 1, lastCommittedTurnSeq: 10 },
+            nextCursor: null,
+            coverage: { fromSeq: null, beforeSeq: null },
+          }),
+        20
+      );
+      expect(f.state.session.state.pendingPrompt).toBeNull();
+      const after = { top: f.scroll.scrollTop, inset: inset('user-10') };
+      expect(after).toEqual(before);
+      expect(peak).toBe(0);
+    } finally {
+      f.dispose();
+    }
+  });
 
   it.each([1, 1.25])(
     'keeps the occupied range after a pinned turn finishes at %sx zoom',

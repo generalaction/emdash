@@ -456,6 +456,15 @@ export function ChatRoot(props: ChatRootProps) {
   // A finished tail inherits a pin range only if this view has scrolled into it.
   let retainedPinTurn: string | undefined;
   let retainedPinEnd = 0;
+  const ownsRetainedPin = (turn: TranscriptTurn | undefined) =>
+    retainedPinTurn !== undefined &&
+    turn !== undefined &&
+    (turn.id === retainedPinTurn ||
+      turn.items.some(
+        (item) =>
+          item.kind === 'message' && item.role === 'user' && item.promptId === retainedPinTurn
+      ));
+  const naturalEnd = () => Math.max(0, totalHeight() + padTop() + padBottom() - viewHeight());
   const contentH = () => {
     const height = totalHeight() + padTop() + padBottom();
     if (!props.pinUserMessages || height <= viewHeight()) return height;
@@ -464,10 +473,7 @@ export function ChatRoot(props: ChatRootProps) {
       anchor().kind === 'tail' &&
       !transcript.activeTurnSnapshot &&
       !state().session.state.pendingPrompt;
-    if (
-      finishedTail &&
-      (!retainedPinTurn || transcript.displayTurns.at(-1)?.id !== retainedPinTurn)
-    ) {
+    if (finishedTail && !ownsRetainedPin(transcript.displayTurns.at(-1))) {
       return height;
     }
     const index = lastUserUnitIdx();
@@ -488,10 +494,10 @@ export function ChatRoot(props: ChatRootProps) {
 
   function rememberOccupiedPin(top: number, end: number) {
     if (!props.pinUserMessages) return;
-    const naturalEnd = Math.max(0, totalHeight() + padTop() + padBottom() - viewHeight());
-    if (end <= naturalEnd) {
+    const natural = naturalEnd();
+    if (end <= natural) {
       retainedPinTurn = undefined;
-    } else if (top > naturalEnd) {
+    } else if (top > natural) {
       const model = state();
       const transcript = model.transcript.state;
       retainedPinTurn =
@@ -878,13 +884,24 @@ export function ChatRoot(props: ChatRootProps) {
     if (a.kind === 'anchor' && b.kind === 'anchor') {
       return a.itemId === b.itemId && a.edge === b.edge && a.offset === b.offset;
     }
-    return true; // both 'tail'
+    return a.kind === 'tail' && b.kind === 'tail' && a.bookmark === b.bookmark;
   };
 
   // Seeded from the current model's persisted intent (may be default 'tail').
-  const [anchor, setAnchorSignal] = createSignal<ScrollMode>(untrack(state).scroll.get(), {
+  const [intent, setAnchorSignal] = createSignal<ScrollMode>(untrack(state).scroll.get(), {
     equals: sameScrollMode,
   });
+  const anchor = (): ScrollMode => {
+    const m = intent();
+    if (m.kind !== 'tail' || !m.bookmark) return m;
+    const model = state();
+    const t = model.transcript.state;
+    return !model.session.state.pendingPrompt &&
+      !t.activeTurnSnapshot &&
+      t.displayTurns.at(-1)?.id === m.bookmark.turnId
+      ? m.bookmark
+      : m;
+  };
 
   // Persist intent to ChatState and update the local signal atomically.
   const setAnchor = (m: ScrollMode) => {
@@ -936,8 +953,9 @@ export function ChatRoot(props: ChatRootProps) {
   // The ONE function that writes scrollTop. Flush canvas height first so the
   // browser never clamps scrollTop to a stale (outgoing) canvas height — this
   // is the root cause of "open at top after tab switch".
-  const projectAnchor = (m: ScrollMode) => {
+  const projectAnchor = () => {
     if (!scrollEl) return;
+    const m = anchor();
     // Synchronously update canvas height so scrollTop is never clamped.
     const height = contentH();
     if (canvasEl) canvasEl.style.height = `${height}px`;
@@ -1157,7 +1175,7 @@ export function ChatRoot(props: ChatRootProps) {
       const settled = performance.now() - lastUserScrollAt > SCROLL_SETTLE_MS;
       if (settled) {
         needsProject = false;
-        projectAnchor(anchor());
+        projectAnchor();
         // projectAnchor flushed canvas height and wrote scrollTop; re-capture
         // shadow scrollTop so computeVisible/computePin use the projected value.
         if (scrollEl) shadowScrollTop = scrollEl.scrollTop;
@@ -1461,9 +1479,7 @@ export function ChatRoot(props: ChatRootProps) {
 
   // ── Snapshot / restore helpers ────────────────────────────────────────────
   //
-  // snapshotInto: persist only the heightmap. The scroll intent (ScrollMode)
-  // is already kept current in ChatState by setAnchor() — no extra DOM reads
-  // needed here. Called by the dispose onCleanup and by the swap effect.
+  // Save measured heights on dispose or swap, before replacing the outgoing rows.
 
   function snapshotInto(target: ChatState): void {
     // Use committedUnitsArr (not live units()) so that when this is called from
@@ -1479,8 +1495,30 @@ export function ChatRoot(props: ChatRootProps) {
     }
     target.heightmap.setAll(entries);
     target.heightmap.lastWidth = w;
-    // ScrollMode is already persisted continuously by setAnchor() in readPhase
-    // and by host calls to setScrollMode(). No DOM-derived anchor write here.
+    // A plain tail can't describe a position in the finished prompt's reserve.
+    // Save that prompt and its offset in the existing per-chat scroll bookmark.
+    const mode = target.scroll.get();
+    if (mode.kind !== 'tail') return;
+    const turns = untrack(() => target.transcript.state.displayTurns);
+    const last = turns.at(-1);
+    if (last && ownsRetainedPin(last) && expectedScrollTop > untrack(naturalEnd)) {
+      const id = findLastUserMessageId(turns);
+      const index = id !== null ? committedIndexById.get(id) : undefined;
+      if (id !== null && index !== undefined) {
+        target.scroll.set({
+          kind: 'tail',
+          bookmark: {
+            kind: 'anchor',
+            itemId: id,
+            edge: 'top',
+            offset: expectedScrollTop - virt.top(index) - untrack(padTop),
+            turnId: last.id,
+          },
+        });
+        return;
+      }
+    }
+    if (mode.bookmark) target.scroll.set({ kind: 'tail' });
   }
 
   // attach: load the intent from a (possibly new) model and project it onto
@@ -1488,12 +1526,13 @@ export function ChatRoot(props: ChatRootProps) {
   // the browser never clamps to the outgoing model's stale canvas height —
   // the root cause of "open at top after tab switch".
   function attach(target: ChatState): void {
+    lastUserScrollAt = 0; // A scroll gesture in the outgoing chat must not delay restoration.
     retainedPinTurn = undefined;
     retainedPinEnd = 0;
     const m = target.scroll.get();
     // Update the local signal without persisting (it already IS the canonical value).
     setAnchorSignal(m);
-    projectAnchor(m);
+    projectAnchor();
   }
 
   // ── DOM setup ─────────────────────────────────────────────────────────────
@@ -1514,7 +1553,7 @@ export function ChatRoot(props: ChatRootProps) {
       // Declarative scroll intent: host sets intent; ChatRoot projects it.
       props.controls.setScrollMode = (m: ScrollMode) => {
         setAnchor(m);
-        projectAnchor(m);
+        projectAnchor();
       };
       // Notify the view creator that all controls are wired.
       props.controls.onMounted?.();

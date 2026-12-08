@@ -6,6 +6,8 @@
  * triggering `decode-named-character-reference` which requires a DOM.
  */
 
+type RowAnchor = { kind: 'anchor'; itemId: string; edge: 'top' | 'bottom'; offset: number };
+
 /**
  * Declarative scroll intent. Owned by ChatState.scroll and projected onto the
  * DOM's scrollTop by ChatRoot's projectAnchor() — the sole scrollTop writer.
@@ -21,9 +23,7 @@
  *             Used for user-parked positions, expand/collapse stability, and
  *             pin-to-top-on-send (edge:'top', offset:0 = replaces `pinTop`).
  */
-export type ScrollMode =
-  | { kind: 'tail' }
-  | { kind: 'anchor'; itemId: string; edge: 'top' | 'bottom'; offset: number };
+export type ScrollMode = { kind: 'tail'; bookmark?: RowAnchor & { turnId: string } } | RowAnchor;
 
 /** Construct a tail (follow-newest) scroll intent. */
 export const tailMode = (): ScrollMode => ({ kind: 'tail' });
