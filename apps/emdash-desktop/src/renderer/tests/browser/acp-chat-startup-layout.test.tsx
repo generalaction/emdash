@@ -13,6 +13,7 @@ import '@emdash/chat-ui/style.css';
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { ChatComposer, type PromptEditorModel } from '@emdash/ui/react/components';
+import { toast } from '@emdash/ui/react/primitives';
 import '@emdash/ui/style.css';
 import {
   client,
@@ -122,7 +123,7 @@ vi.mock('@core/features/agents/api/browser/use-agents', () => ({
   useAgents: () => ({ data: fixture.agents }),
 }));
 vi.mock('@core/features/agents/api/browser/use-agent-metadata', () => ({
-  useAgentMetadata: () => ({ data: [] }),
+  useAgentMetadata: () => ({ data: [{ id: 'codex', name: 'Codex' }] }),
 }));
 vi.mock('@core/features/agents/contributions/browser/agent-icon', () => ({
   AgentIcon: () => null,
@@ -188,6 +189,136 @@ it('ellipsizes the empty composer on one line at narrow widths', async () => {
   }
 });
 
+it.each(['closed', 'unusable', 'detached during reorder'])(
+  'explains why Send now cannot finish (%s)',
+  async (reason) => {
+    installChatUiRuntime(chatUi);
+    const context = chatUi.createChatContext();
+    fixture.context = context;
+    const store = new AcpChatStore('startup-diagnostic', 'project-1', 'task-1');
+    const notice = vi.spyOn(toast, 'error');
+    const reorder = vi.fn(async () => {
+      runInAction(() => {
+        store.session = null;
+      });
+      return ok(undefined);
+    });
+    const cancelTurn = vi.fn();
+    try {
+      runInAction(() => {
+        store.session = {
+          usable: reason !== 'unusable',
+          config: { current: () => ({}) },
+          sessionState: {
+            current: () =>
+              reason === 'detached during reorder'
+                ? {
+                    lifecycle: 'working',
+                    activeTurnId: 'old',
+                    canCancel: true,
+                    queuedPrompts: [{ id: 'selected' }],
+                  }
+                : { lifecycle: 'closed', suspended: true, queuedPrompts: [] },
+          },
+          changeQueuePromptOrder: reorder,
+          cancelTurn,
+          dispose: () => {},
+        } as unknown as AcpLiveSession;
+      });
+      store.sendQueuedPromptNow('selected');
+      await vi.waitFor(() =>
+        expect(notice).toHaveBeenCalledWith('Failed to send queued prompt', {
+          description: 'Chat session is not ready',
+        })
+      );
+      expect(reorder).toHaveBeenCalledTimes(reason === 'detached during reorder' ? 1 : 0);
+      expect(cancelTurn).not.toHaveBeenCalled();
+    } finally {
+      notice.mockRestore();
+      store.dispose();
+      context.dispose();
+      fixture.context = undefined;
+    }
+  }
+);
+
+it.each(['/foo', '@nomatch', '@file'])(
+  'Escape in a queued edit with %s dismisses only a visible menu first',
+  async (query) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const editor = page.getByRole('textbox', { name: 'Edit queued prompt' });
+    try {
+      await act(async () =>
+        root.render(
+          <ChatComposer
+            queuedPrompts={[{ id: 'one', text: 'original' }]}
+            onEditQueuedPrompt={vi.fn()}
+            onReorderQueuedPrompts={vi.fn()}
+            onDeleteQueuedPrompt={vi.fn()}
+            onSendQueuedPromptNow={vi.fn()}
+            onSubmit={vi.fn()}
+            queryMentions={async (q) =>
+              q === 'file'
+                ? [{ kind: 'file', id: 'file.ts', label: 'file.ts', name: 'file.ts' }]
+                : []
+            }
+          />
+        )
+      );
+      await act(async () => page.getByRole('button', { name: 'Edit queued prompt 1' }).click());
+      await act(async () => userEvent.keyboard(`{ControlOrMeta>}a{/ControlOrMeta}${query}`));
+      if (query === '@file') {
+        await expect.element(page.getByRole('option')).toBeVisible();
+        await act(async () => userEvent.keyboard('{Escape}'));
+        await expect.element(page.getByRole('option')).not.toBeInTheDocument();
+        await expect.element(editor).toHaveFocus();
+      }
+      await act(async () => userEvent.keyboard('{Escape}'));
+      expect(editor.query()).toBeNull();
+      await expect.element(page.getByRole('textbox')).toHaveFocus();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  }
+);
+
+it('returns focus to an uncontrolled queued edit after a failed save and clears its stale error on input', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const save = deferred<boolean>();
+  const editor = page.getByRole('textbox', { name: 'Edit queued prompt' });
+  try {
+    await act(async () =>
+      root.render(
+        <ChatComposer
+          queuedPrompts={[{ id: 'one', text: 'original' }]}
+          onEditQueuedPrompt={() => save.promise}
+          onReorderQueuedPrompts={vi.fn()}
+          onDeleteQueuedPrompt={vi.fn()}
+          onSendQueuedPromptNow={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      )
+    );
+    await act(async () => page.getByRole('button', { name: 'Edit queued prompt 1' }).click());
+    await act(async () => page.getByRole('button', { name: 'Save queued prompt' }).click());
+    await act(async () => save.resolve(false));
+    const error = page.getByText('Could not save changes');
+    await expect.element(error).toBeVisible();
+    expect.soft(document.activeElement === editor.element()).toBe(true);
+    await act(async () => editor.click());
+    await act(async () => userEvent.keyboard('!'));
+    expect(error.query()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 it('edits and sends queued prompts from explicit row actions without disturbing the current draft', async () => {
   await page.viewport(1100, 800);
   fixture.restored = false;
@@ -219,6 +350,8 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     return ok(undefined);
   });
   const currentTurn = observable.box<string | null>('active-turn');
+  const backgroundCount = observable.box(0);
+  const replaying = observable.box(false);
   const editSaved = deferred<void>();
   const editQueuedPrompt = vi.fn<AcpLiveSession['editQueuedPrompt']>(async (id, input) => {
     await editSaved.promise;
@@ -243,9 +376,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
       sessionState: {
         current: () => ({
           canSubmit: true,
-          canCancel: true,
+          lifecycle: replaying.get() ? 'replaying' : currentTurn.get() ? 'working' : 'ready',
+          canCancel: !replaying.get(),
           activeTurnId: currentTurn.get(),
-          backgroundAgentCount: currentTurn.get() === null ? 1 : 0,
+          agentTurnActive: currentTurn.get() === null && !backgroundCount.get(),
+          backgroundAgentCount: backgroundCount.get(),
           isGenerating: true,
           pendingPermissions: [],
           queuedPrompts: queued.get(),
@@ -292,6 +427,8 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await expect.element(visibleEditor).toHaveTextContent(original.text);
     expect(parent.querySelector('textarea')).toBeNull();
     expect(save.element().querySelector('svg.lucide-check')).not.toBeNull();
+    await act(async () => userEvent.keyboard('!'));
+    expect(visibleEditor.element().textContent).toBe(`${original.text}!`);
     await editText('Discard this');
     await act(async () => userEvent.keyboard('{Escape}'));
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
@@ -300,6 +437,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
 
     await start();
     await editText('Keep this');
+    const focusDraft = vi.spyOn(store.composerModel, 'focus');
+    await act(async () => root.render(<AcpChatPanel key="back-to-edit" />));
+    expect(focusDraft).not.toHaveBeenCalled();
+    await expect.element(visibleEditor).toHaveFocus();
+    focusDraft.mockRestore();
     await act(async () => save.click());
     expect(editQueuedPrompt).toHaveBeenCalledWith(original.id, {
       text: 'Keep this',
@@ -320,6 +462,40 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
     expect(sendPrompt).not.toHaveBeenCalled();
 
+    // A failed save belongs to the edit, even if its composer was detached at completion.
+    const failed = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await failed.promise;
+      throw new Error('Connection interrupted');
+    });
+    await start();
+    await act(async () => save.click());
+    await act(async () => root.render(null));
+    await act(async () => failed.resolve());
+    await act(async () => root.render(<AcpChatPanel key="back-after-failure" />));
+    const failure = page.getByText('Could not save changes');
+    await expect.element(failure).toBeVisible();
+    await editText('Retry this edit');
+    await expect.element(failure).not.toBeInTheDocument();
+
+    const retry = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await retry.promise;
+      throw new Error('Connection interrupted again');
+    });
+    await act(async () => save.click());
+    await act(async () => retry.resolve());
+    await expect.element(failure).toBeVisible();
+    await expect.element(queuedEditor).toHaveFocus();
+    const finalSave = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await finalSave.promise;
+      return ok(undefined);
+    });
+    await act(async () => save.click());
+    await expect.element(failure).not.toBeInTheDocument();
+    await act(async () => finalSave.resolve());
+
     await start();
     await editText('Keep my edit visible');
     await act(async () => runInAction(() => queued.set([])));
@@ -331,7 +507,7 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
 
     await act(async () => runInAction(() => queued.set(prompts)));
     vi.mocked(openModal).mockClear();
-    const sendNow = page.getByRole('button', { name: 'Send queued prompt now' }).nth(1);
+    const sendNow = page.getByRole('button', { name: 'Send queued prompt 2 now' });
     await act(async () => {
       await sendNow.click();
       await sendNow.click();
@@ -340,18 +516,54 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await act(async () => reordered.resolve(ok(undefined)));
     expect(cancelTurn).toHaveBeenCalledExactlyOnceWith('active-turn');
 
-    await act(async () => runInAction(() => currentTurn.set(null)));
+    await act(async () =>
+      runInAction(() => {
+        currentTurn.set(null);
+        backgroundCount.set(1);
+      })
+    );
     await act(async () => sendNow.click());
     expect(cancelTurn).toHaveBeenCalledTimes(2);
     expect(cancelTurn).toHaveBeenLastCalledWith(null);
+    await act(async () => runInAction(() => backgroundCount.set(0)));
+    await act(async () => sendNow.click());
+    expect.soft(cancelTurn).toHaveBeenCalledTimes(3);
+    expect(cancelTurn).toHaveBeenLastCalledWith(null);
+    cancelTurn.mockClear();
+    await act(async () =>
+      runInAction(() => {
+        currentTurn.set('replay-turn');
+        replaying.set(true);
+      })
+    );
+    await act(async () => sendNow.click());
+    expect(cancelTurn).not.toHaveBeenCalled();
     expect(openModal).not.toHaveBeenCalled();
     await expect.element(visibleEditor).toHaveTextContent('Unsent follow-up draft');
 
     await act(async () => page.getByRole('button', { name: 'Edit queued prompt 2' }).click());
     await editText('Recovered edit');
+    const lateSave = deferred<void>();
+    editQueuedPrompt.mockImplementationOnce(async () => {
+      await lateSave.promise;
+      return {
+        success: false,
+        error: { type: 'invalid_state', message: 'Prompt is no longer queued' },
+      };
+    });
+    await act(async () => save.click());
+    // The head was dispatched before the adapter refused it. A fast refusal can
+    // return even an optimistic prompt before its transcript echo reaches this view.
+    const outstanding = queued.get();
+    await act(async () => runInAction(() => queued.set(outstanding.slice(1))));
+    store.chatState.session.setPendingPrompt({
+      id: original.id,
+      text: original.text,
+      attachments: [],
+    });
     await act(async () => {
       runInAction(() => {
-        returned.set(queued.get());
+        returned.set(outstanding);
         queued.set([]);
       });
     });
@@ -363,6 +575,11 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
       'Unsent follow-up draft\n\nOriginal queued text\n\nRecovered edit'
     );
     expect(store.draftAttachments.map(({ ref }) => ref.id)).toEqual([attachment.id]);
+    expect(store.chatState.session.state.pendingPrompt).toBeNull();
+    const editError = vi.spyOn(toast, 'error');
+    await act(async () => lateSave.resolve());
+    expect(editError).not.toHaveBeenCalled();
+    editError.mockRestore();
     expect(deleteQueuedPrompt.mock.calls).toEqual([['queued-1'], ['queued-2']]);
     expect(sendPrompt).not.toHaveBeenCalled();
   } finally {
@@ -893,7 +1110,7 @@ it.each([
     await act(async () => root.render(<AcpChatPanel />));
     if (cached) {
       const trigger = page.getByRole('button', { name: 'Cached model Medium' });
-      await expect.element(trigger).toHaveAttribute('aria-description', 'codex, Fast');
+      await expect.element(trigger).toHaveAttribute('aria-description', 'Codex, Fast');
       await expect
         .element(page.getByRole('combobox', { name: 'Access mode' }))
         .not.toBeInTheDocument();

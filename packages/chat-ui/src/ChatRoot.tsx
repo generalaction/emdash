@@ -466,33 +466,20 @@ export function ChatRoot(props: ChatRootProps) {
   };
 
   // ── Geometry shadow ───────────────────────────────────────────────────────
-  //
-  // activeTurnReserve: the min-height of the active turn's response region,
-  // expressed as trailing canvas space. When the tail of content (from the last
-  // user message to the end) is shorter than the viewport, the reserve expands
-  // maxScrollTop so projectAnchor('anchor'/'top') can place the user message at the
-  // top. As the agent streams a response, tailHeight grows, reserve shrinks,
-  // and once the tail fills the viewport reserve is 0 (normal scrolling).
-  //
-  // INVARIANT: derives from virt.total() (real measured heights) and is added
-  // only in contentH — never fed back into virt — so there is no feedback loop
-  // and the heightmap is never polluted with reserve padding.
-  const activeTurnReserve = () => {
-    if (!props.pinUserMessages) return 0;
-    const index = lastUserUnitIdx();
-    if (index < 0) return 0;
-    const tailHeight = totalHeight() - virt.top(index);
-    // Subtract padBottom (composer height + TRANSCRIPT_VERTICAL_PADDING) so the
-    // reserve grants exactly enough room to bring the user message flush to the
-    // top edge, not past it. Without this, a short agent response allows the
-    // user message to over-scroll into blank space below the composer.
-    return Math.max(0, viewHeight() - padBottom() - tailHeight);
-  };
-
   const contentH = () => {
     const height = totalHeight() + padTop() + padBottom();
-    // A fitting transcript needs no scroll range, even when a new prompt is pinned.
-    return height > viewHeight() ? height + activeTurnReserve() : height;
+    if (!props.pinUserMessages || height <= viewHeight()) return height;
+    const index = lastUserUnitIdx();
+    if (index < 0) return height;
+    // Expose the pin range as the last prompt row crosses the usable bottom
+    // edge. Reply growth below a visible prompt needs only natural overflow;
+    // a fully covered prompt gets the full range, including after completion.
+    const top = virt.top(index) + padTop();
+    const size = virt.size(index);
+    const covered = top + size + padBottom() - viewHeight();
+    // Let natural overflow absorb the first pixel of fractional layout.
+    const fraction = Math.max(0, Math.min(1, (covered - 1) / Math.max(1, size - 1)));
+    return Math.max(height, viewHeight() + top * fraction);
   };
   const maxScrollTop = () => Math.max(0, contentH() - viewHeight());
 
@@ -1125,6 +1112,17 @@ export function ChatRoot(props: ChatRootProps) {
     // Capture shadow values for the write phase. These are stable for the
     // entire frame: computeVisible/computePin consume them without re-reading.
     shadowScrollTop = st;
+    if (props.pinUserMessages && lastLayout && st < expectedScrollTop - USER_SCROLL_EPSILON) {
+      // Enlarging the viewport can clamp scrollTop before ResizeObserver runs.
+      // Re-project the current intent if the browser moved us to that exact limit.
+      const viewport = el.clientHeight;
+      if (
+        viewport > Math.round(shadowViewHeight) &&
+        Math.abs(st - Math.max(0, lastLayout.canvasHeight - viewport)) <= 1
+      ) {
+        expectedScrollTop = st;
+      }
+    }
     shadowViewHeight = viewHeight();
     const userDelta = st - expectedScrollTop;
     setScrollVelocity(userDelta);
@@ -1316,12 +1314,10 @@ export function ChatRoot(props: ChatRootProps) {
     requestFrame: () => scheduler.request(),
   });
 
-  // ── Invalidation bridge — the single reactive input list ─────────────────
+  // ── Layout invalidation ──────────────────────────────────────────────────
   //
-  // One createEffect reads every layout-affecting signal and calls
-  // scheduler.request(). This replaces the per-memo dependency curation that
-  // drifted (and caused blank transcripts / stale pins). Any layout input
-  // change => one arm, never more, never fewer.
+  // Content changes wake the scheduler. Changes to the usable viewport
+  // also re-project the anchor, whether the host uses a slot or explicit padding.
   //
   // Output signals (visible, pin) are intentionally NOT in this list —
   // reading them here would create a feedback loop.
@@ -1330,14 +1326,21 @@ export function ChatRoot(props: ChatRootProps) {
     // list it here separately.
     units();
     totalHeight();
-    padTop();
-    padBottom();
-    viewHeight();
     containerWidth();
     measureEpoch();
     expandedUserId();
     scheduler.request();
   });
+  createEffect(
+    on(
+      [padTop, padBottom, viewHeight],
+      () => {
+        needsProject = true;
+        scheduler.request();
+      },
+      { defer: true }
+    )
+  );
 
   // Idle-time prefetch state — referenced by readPhase / schedulePrefetch
   let prefetchIdleId: ReturnType<typeof requestIdleCallback> | null = null;

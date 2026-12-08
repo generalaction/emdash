@@ -14,9 +14,18 @@ import {
   Switch,
   Toggle,
   ToggleGroup,
+  Tooltip,
 } from '@emdash/ui/react/primitives';
-import { Check, ChevronDown, ChevronRight, Search, ShieldCheck, Workflow, Zap } from 'lucide-react';
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Check, ChevronDown, Search, ShieldCheck, Workflow, Zap } from 'lucide-react';
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { cn } from '@core/primitives/styling/browser/cn';
 
 type SelectOption = Extract<ProviderConfigOption, { type: 'select' }>;
@@ -39,14 +48,16 @@ function isOnOffOption(option: ProviderConfigOption) {
   return choices.length === 2 && choices.every(({ value }) => value === 'on' || value === 'off');
 }
 
-function speedMarks(option: ProviderConfigOption, value: string | boolean | undefined) {
+function speedTrait(option: ProviderConfigOption, value: string | boolean | undefined) {
   const choice = providerChoices(option).find((item) => item.value === value);
   const labels = choice ? [choice.name, choice.value] : [];
   if (value === true || value === 'on') labels.push(option.name, option.id);
   const speeds = labels.map((label) => label.toLowerCase().replace(/[-_\s]/g, ''));
-  if (speeds.includes('ultrafast') || speeds.includes('ultrafastmode')) return 2;
-  if (speeds.includes('fast') || speeds.includes('fastmode')) return 1;
-  return 0;
+  if (speeds.includes('ultrafast') || speeds.includes('ultrafastmode'))
+    return { marks: 2, label: 'Ultrafast' };
+  if (speeds.includes('fast') || speeds.includes('fastmode')) return { marks: 1, label: 'Fast' };
+  if (value === true || value === 'on') return { marks: 1, label: option.name };
+  return { marks: 0, label: value !== 'off' ? choice?.name : undefined };
 }
 
 function effortName(choice: Choice) {
@@ -55,9 +66,17 @@ function effortName(choice: Choice) {
     : choice.name;
 }
 
-function choiceDescription(choice: Choice) {
-  const description = choice.description ?? undefined;
-  return { title: description, 'aria-description': description };
+function ChoiceLabel({ choice, name = choice.name }: { choice: Choice; name?: string }) {
+  return (
+    <span className="flex min-w-0 flex-col text-left">
+      <span className="truncate">{name}</span>
+      {choice.description && (
+        <span className="text-xs whitespace-normal text-foreground-muted">
+          {choice.description}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function renderChoices(
@@ -97,18 +116,33 @@ function ModelChoices({
 }) {
   const listId = useId();
   const [query, setQuery] = useState('');
-  const groups = option.options.flatMap((item) =>
-    'group' in item ? [{ ...item, items: item.options }] : []
-  );
+  const choices = useMemo(() => providerChoices(option), [option]);
+  const groups = useMemo(() => {
+    if (!option.options.some((item) => 'group' in item)) return null;
+    // Base UI expects either a flat list or a list of groups. Keep each run
+    // of top-level choices in place without inventing a visible heading.
+    const result: { key: string; name?: string; items: Choice[] }[] = [];
+    for (const item of option.options) {
+      if ('group' in item) {
+        result.push({ key: `group:${item.group}`, name: item.name, items: item.options });
+      } else {
+        const last = result.at(-1);
+        if (last && last.name === undefined) last.items.push(item);
+        else result.push({ key: `choice:${item.value}`, items: [item] });
+      }
+    }
+    return result;
+  }, [option.options]);
   const renderItem = (choice: Choice) => (
     <Combobox.Item
       key={choice.value}
       value={choice}
       disabled={!onChange}
       showCheck={false}
-      {...choiceDescription(choice)}
+      aria-label={choice.name}
+      aria-description={choice.description ?? undefined}
     >
-      <span className="truncate">{choice.name}</span>
+      <ChoiceLabel choice={choice} />
       {choice.value === selected?.value && (
         <span className="pointer-events-none absolute right-2 flex">
           <SelectionCheck />
@@ -120,7 +154,8 @@ function ModelChoices({
   return (
     <Combobox.Root<Choice>
       inline
-      items={groups.length ? groups : providerChoices(option)}
+      open
+      items={groups ?? choices}
       value={selected ?? null}
       inputValue={query}
       onInputValueChange={(value, { reason }) => {
@@ -143,9 +178,8 @@ function ModelChoices({
       }}
       autoHighlight
     >
-      <div style={{ paddingInline: 2 }}>
+      <div className="px-0.5">
         <Combobox.Input
-          className="border-b-0!"
           inputRef={inputRef}
           showTrigger={false}
           leftAddon={<Search aria-hidden="true" size={14} />}
@@ -155,17 +189,16 @@ function ModelChoices({
           placeholder="Search models…"
         />
       </div>
-      <div aria-hidden="true" className="-mx-1.5 border-b border-(--em-border-subtle)" />
       <Combobox.Empty style={{ display: 'contents' }}>
         <div className="px-2 py-2 text-xs text-foreground-muted">
-          {option.options.length ? 'No matching models' : 'No models available'}
+          {choices.length ? 'No matching models' : 'No models available'}
         </div>
       </Combobox.Empty>
       <Combobox.List id={listId} aria-label={option.name} scrollChaining>
-        {groups.length
+        {groups
           ? (group: (typeof groups)[number]) => (
-              <Combobox.Group key={group.group} items={group.items}>
-                <Combobox.Label>{group.name}</Combobox.Label>
+              <Combobox.Group key={group.key} items={group.items}>
+                {group.name && <Combobox.Label>{group.name}</Combobox.Label>}
                 <Combobox.Collection>{renderItem}</Combobox.Collection>
               </Combobox.Group>
             )
@@ -203,11 +236,11 @@ function EffortChoices({
             value={choice.value}
             nativeButton
             render={<Button variant="ghost" size="sm" className="w-full justify-between px-2" />}
-            {...choiceDescription(choice)}
+            aria-label={effortName(choice)}
+            aria-description={choice.description ?? undefined}
+            style={choice.description ? { height: 'auto' } : undefined}
           >
-            <span className="min-w-0 flex-1 truncate text-left text-foreground">
-              {effortName(choice)}
-            </span>
+            <ChoiceLabel choice={choice} name={effortName(choice)} />
             {choice.value === value && <SelectionCheck />}
           </Radio.Root>
         ),
@@ -219,6 +252,35 @@ function EffortChoices({
         )
       )}
     </RadioGroup>
+  );
+}
+
+function OptionHint({
+  option,
+  disabled,
+  children,
+}: {
+  option: Pick<ProviderConfigOption, 'name' | 'description'>;
+  disabled: boolean;
+  children: ReactElement;
+}) {
+  if (!option.description) return children;
+  return (
+    <Tooltip.Root>
+      {disabled ? (
+        <Tooltip.Trigger
+          render={<span role="group" tabIndex={0} />}
+          aria-label={option.name}
+          aria-disabled
+          aria-description={option.description}
+        >
+          {children}
+        </Tooltip.Trigger>
+      ) : (
+        <Tooltip.Trigger render={children} />
+      )}
+      <Tooltip.Content role="tooltip">{option.description}</Tooltip.Content>
+    </Tooltip.Root>
   );
 }
 
@@ -245,14 +307,17 @@ function SpeedChoices({
       {renderChoices(
         option,
         (choice) => (
-          <ToggleGroup.Item
-            key={choice.value}
-            value={choice.value}
-            size="xs"
-            {...choiceDescription(choice)}
-          >
-            {choice.name}
-          </ToggleGroup.Item>
+          <OptionHint key={choice.value} option={option} disabled={!onChange}>
+            <ToggleGroup.Item
+              value={choice.value}
+              size="xs"
+              aria-label={choice.name}
+              aria-description={choice.description ?? undefined}
+              style={choice.description ? { height: 'auto' } : undefined}
+            >
+              <ChoiceLabel choice={choice} />
+            </ToggleGroup.Item>
+          </OptionHint>
         ),
         (id, name, children) => (
           <div key={id} role="group" aria-label={name}>
@@ -277,19 +342,20 @@ function FooterToggle({
   icon: ReactNode;
 }) {
   return (
-    <Toggle
-      size="xs"
-      pressed={value === true || value === 'on'}
-      disabled={!onChange}
-      title={option.description ?? option.name}
-      aria-description={option.description ?? undefined}
-      onPressedChange={(pressed) =>
-        onChange?.(option.id, option.type === 'boolean' ? pressed : pressed ? 'on' : 'off')
-      }
-    >
-      {icon}
-      {option.name}
-    </Toggle>
+    <OptionHint option={option} disabled={!onChange}>
+      <Toggle
+        size="xs"
+        pressed={value === true || value === 'on'}
+        disabled={!onChange}
+        aria-description={option.description ?? undefined}
+        onPressedChange={(pressed) =>
+          onChange?.(option.id, option.type === 'boolean' ? pressed : pressed ? 'on' : 'off')
+        }
+      >
+        {icon}
+        {option.name}
+      </Toggle>
+    </OptionHint>
   );
 }
 
@@ -304,19 +370,18 @@ function OptionSwitch({
 }) {
   const labelId = useId();
   return (
-    <div
-      className="flex items-center justify-between gap-2 px-2 py-1 text-xs"
-      title={option.description ?? undefined}
-    >
+    <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
       <span id={labelId}>{option.name}</span>
-      <Switch
-        aria-labelledby={labelId}
-        aria-description={option.description ?? undefined}
-        size="sm"
-        checked={value === true}
-        disabled={!onChange}
-        onCheckedChange={(checked) => onChange?.(option.id, checked)}
-      />
+      <OptionHint option={option} disabled={!onChange}>
+        <Switch
+          aria-labelledby={labelId}
+          aria-description={option.description ?? undefined}
+          size="sm"
+          checked={value === true}
+          disabled={!onChange}
+          onCheckedChange={(checked) => onChange?.(option.id, checked)}
+        />
+      </OptionHint>
     </div>
   );
 }
@@ -334,7 +399,6 @@ function OptionSelect({
 }) {
   const choices = providerChoices(option);
   const selected = choices.find((choice) => choice.value === value);
-  const Chevron = access ? ChevronDown : ChevronRight;
   return (
     <Select.Root
       value={selected?.value ?? null}
@@ -372,7 +436,7 @@ function OptionSelect({
             </Select.Value>
           </span>
         )}
-        <Chevron
+        <ChevronDown
           aria-hidden="true"
           className="size-3 shrink-0 text-foreground-muted"
           size={12}
@@ -381,7 +445,7 @@ function OptionSelect({
         />
       </Select.Trigger>
       <Select.Content
-        side={access ? 'top' : 'right'}
+        side={access ? 'top' : 'bottom'}
         align={access ? 'end' : 'start'}
         width="content"
       >
@@ -391,15 +455,12 @@ function OptionSelect({
             <Select.Item
               key={choice.value}
               value={choice.value}
-              aria-label={access ? choice.name : undefined}
-              {...choiceDescription(choice)}
+              aria-label={choice.name}
+              aria-description={choice.description ?? undefined}
             >
-              {access && choice.description ? (
-                <span className="flex max-w-64 min-w-0 flex-col items-start">
-                  <span>{choice.name}</span>
-                  <span className="text-xs whitespace-normal text-foreground-muted">
-                    {choice.description}
-                  </span>
+              {choice.description ? (
+                <span className="max-w-64 min-w-0">
+                  <ChoiceLabel choice={choice} />
                 </span>
               ) : (
                 choice.name
@@ -441,16 +502,14 @@ export function AcpModelPicker({
     </span>
   );
   if (!options.length) {
+    const description = loading ? 'Loading model settings' : 'No model settings available';
     return (
-      <Button
-        variant="ghost"
-        size="xs"
-        disabled
-        aria-description={loading ? 'Loading model settings' : 'No model settings available'}
-      >
-        {icon}
-        Model settings
-      </Button>
+      <OptionHint option={{ name: 'Model settings', description }} disabled>
+        <Button variant="ghost" size="xs" disabled aria-description={description}>
+          {icon}
+          Model settings
+        </Button>
+      </OptionHint>
     );
   }
 
@@ -476,7 +535,7 @@ export function AcpModelPicker({
     if (option === ultracode) return undefined;
     if (option.type === 'boolean') return option.currentValue;
     // Older adapters expose these toggles as compatible on/off selects.
-    if (isFastOption(option) && isOnOffOption(option)) {
+    if (isSpeedOption(option) && isOnOffOption(option)) {
       return option.currentValue;
     }
     return undefined;
@@ -486,6 +545,7 @@ export function AcpModelPicker({
   const selectedModel = selectedChoice(model);
   const effortChoice = selectedChoice(effort);
   const selectedEffort = effortChoice && effortName(effortChoice);
+  const triggerLabel = selectedModel?.name ?? selectedEffort ?? 'Model settings';
   const ultracodeValue = ultracode && valueOf(ultracode);
   const ultracodeActive = ultracodeValue === true || ultracodeValue === 'on';
   const controlProps = <T extends ProviderConfigOption>(option: T) => ({
@@ -493,11 +553,15 @@ export function AcpModelPicker({
     value: valueOf(option),
     onChange,
   });
-  const marks = Math.max(0, ...speeds.map((speed) => speedMarks(speed, valueOf(speed))));
+  const speedTraits = speeds.map((speed) => speedTrait(speed, valueOf(speed)));
+  const marks = Math.max(0, ...speedTraits.map(({ marks }) => marks));
   const hasSettings = Boolean(effort || additional.length);
   const hasFooter = Boolean(ultracode || access || speeds.length);
-  const speedLabel = marks === 2 ? 'Ultrafast' : marks === 1 ? 'Fast' : undefined;
-  const activeTraits = [providerName, speedLabel, ultracodeActive ? 'Ultracode' : undefined]
+  const activeTraits = [
+    providerName,
+    ...speedTraits.map(({ label }) => label),
+    ultracodeActive ? 'Ultracode' : undefined,
+  ]
     .filter(Boolean)
     .join(', ');
   const columns = model && hasSettings;
@@ -507,13 +571,13 @@ export function AcpModelPicker({
       <Popover.Trigger
         render={<Button variant="ghost" size="xs" className="max-w-56" />}
         aria-description={activeTraits || undefined}
-        title={[providerName, selectedModel?.name ?? 'Model settings'].filter(Boolean).join(' · ')}
+        title={[providerName, triggerLabel].filter(Boolean).join(' · ')}
       >
         {icon}
-        <span className="truncate">
-          {selectedModel?.name ?? 'Model settings'}
-          {selectedEffort && <span className="text-foreground-muted"> {selectedEffort}</span>}
-        </span>
+        <span className="min-w-0 truncate">{triggerLabel}</span>
+        {selectedModel && selectedEffort && (
+          <span className="shrink-0 text-foreground-muted">{selectedEffort}</span>
+        )}
         {marks > 0 && (
           <span aria-hidden="true" className="flex shrink-0 items-center text-foreground-muted">
             <Zap size={11} className="size-[11px]" fill="currentColor" />
@@ -578,19 +642,9 @@ export function AcpModelPicker({
           </div>
         </div>
         {hasFooter && (
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              flexShrink: 0,
-              alignItems: 'center',
-              gap: '0.25rem',
-              borderTop: '1px solid var(--em-border-subtle)',
-              padding: '0.25rem 0.375rem 0.375rem',
-            }}
-          >
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-(--em-border-subtle) px-1.5 pt-1 pb-1.5">
             {speeds.map((option) =>
-              option.type === 'boolean' || (isFastOption(option) && isOnOffOption(option)) ? (
+              option.type === 'boolean' || isOnOffOption(option) ? (
                 <FooterToggle
                   key={option.id}
                   {...controlProps(option)}

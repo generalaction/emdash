@@ -320,6 +320,7 @@ export interface ChatComposerProps {
   /** A conversation can own the edit so it can recover it on agent exit. */
   queuedPromptEdit?: {
     value: ComposerQueuedPromptEdit | null;
+    failed?: boolean;
     saving: boolean;
     onChange: (edit: ComposerQueuedPromptEdit | null) => void;
   };
@@ -738,25 +739,26 @@ export function ChatComposer({
   const queuedEditText = queuedEdit?.text ?? '';
   const [savingLocalQueuedEdit, setSavingLocalQueuedEdit] = useState(false);
   const savingQueuedEdit = queuedPromptEdit?.saving ?? savingLocalQueuedEdit;
-  const [queuedEditFailed, setQueuedEditFailed] = useState(false);
+  const [localEditFailed, setLocalEditFailed] = useState(false);
+  const queuedEditFailed = queuedPromptEdit?.failed ?? localEditFailed;
   const queuedEditorRef = useRef<PromptEditorRef | null>(null);
   const queuedEditInFlight = useRef(false);
   const wasEditingQueuedPrompt = useRef(false);
 
   useEffect(() => {
     if (editingPromptId) {
-      queuedEditorRef.current?.focus();
+      if (!savingQueuedEdit) queuedEditorRef.current?.focus();
     } else if (wasEditingQueuedPrompt.current) {
       editorRef.current?.focus();
     }
     wasEditingQueuedPrompt.current = editingPromptId !== undefined;
-  }, [editingPromptId]);
+  }, [editingPromptId, savingQueuedEdit, queuedEditFailed]);
 
   const finishQueuedEdit = () => setQueuedEdit(null);
 
   const startQueuedEdit = (prompt: ComposerQueuedPrompt) => {
     if (disabled || editingPrompt || savingQueuedEdit || queuedEditInFlight.current) return;
-    setQueuedEditFailed(false);
+    setLocalEditFailed(false);
     setQueuedEdit({ prompt, text: prompt.text });
   };
 
@@ -772,15 +774,16 @@ export function ChatComposer({
       return;
     }
     queuedEditInFlight.current = true;
+    setLocalEditFailed(false);
     if (!queuedPromptEdit) setSavingLocalQueuedEdit(true);
     try {
       if ((await onEditQueuedPrompt(editingPrompt.id, text)) === false) {
-        setQueuedEditFailed(true);
+        setLocalEditFailed(true);
       } else if (!queuedPromptEdit) {
         finishQueuedEdit();
       }
     } catch {
-      setQueuedEditFailed(true);
+      setLocalEditFailed(true);
     } finally {
       queuedEditInFlight.current = false;
       if (!queuedPromptEdit) setSavingLocalQueuedEdit(false);
@@ -1079,12 +1082,16 @@ export function ChatComposer({
           <PromptEditor
             ref={queuedEditorRef}
             value={queuedEditText}
+            startAtEnd
             viewportClassName={styles.editorArea}
             placeholder="Edit queued prompt"
             ariaLabel="Edit queued prompt"
             onEscape={finishQueuedEdit}
             disabled={disabled || savingQueuedEdit}
-            onChange={(text) => setQueuedEdit({ prompt: editingPrompt, text })}
+            onChange={(text) => {
+              setLocalEditFailed(false);
+              setQueuedEdit({ prompt: editingPrompt, text });
+            }}
             onSubmit={canSaveQueuedEdit ? (text) => void saveQueuedEdit(text) : undefined}
             clearOnSubmit={false}
             allowEmptySubmit={editingPrompt.hasAttachments}

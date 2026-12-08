@@ -5,7 +5,10 @@ import { err, ok } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { waitWithSignal } from '@emdash/shared/scheduling';
 import { peek } from '@emdash/wire/state';
-import type { SshConnectionControl } from '@core/primitives/ssh/api/node/connection-control';
+import {
+  SshConnectionFailure,
+  type SshConnectionControl,
+} from '@core/primitives/ssh/api/node/connection-control';
 import type { SshConnectionManager } from '@core/primitives/ssh/api/node/ssh-connection-manager';
 import type { HostServerState } from '../api';
 import type { HostService } from '../api/node/host-service';
@@ -65,7 +68,10 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
       if (connectionId !== id) throw new Error('SSH request belongs to a different Host');
       const proxy = options.ssh.manager.getProxy(id);
       if (!proxy?.isConnected)
-        throw new Error(`SSH connection '${id}' did not provide a live proxy`);
+        throw new SshConnectionFailure(
+          'transport',
+          `SSH connection '${id}' did not provide a live proxy`
+        );
       return proxy;
     },
   };
@@ -127,8 +133,11 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
       },
     },
     runtime: {
-      prepare: (signal, { explicit }) => {
+      prepare: (deadline, { explicit }) => {
         scope.signal.throwIfAborted();
+        const link = options.ssh.manager.getProxy(id)?.connectionSignal;
+        const signal = link ? AbortSignal.any([deadline, link]) : deadline;
+        signal.throwIfAborted();
         const abort = () => {
           void provisioner.cancel();
         };
@@ -166,7 +175,10 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
   const server = new RemoteHostWorkspaceServer({
     connectionId: id,
     scope,
-    owner: () => managed.supervisor.serverOperationOwner(),
+    owner: () =>
+      managed.supervisor.serverOperationOwner(
+        () => options.ssh.manager.getProxy(id)?.connectionSignal
+      ),
     state,
     host,
     installer,

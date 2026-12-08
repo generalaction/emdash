@@ -1,7 +1,15 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import {
+  spawn as nodeSpawn,
+  spawnSync,
+  type ChildProcess,
+  type SpawnOptions,
+} from 'node:child_process';
+import { once } from 'node:events';
+import { closeSync, openSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
-import { open } from 'node:fs/promises';
+import { setImmediate } from 'node:timers/promises';
 import { err, ok, type Result } from '@emdash/shared';
+import { systemClock, waitWithSignal } from '@emdash/shared/scheduling';
 import { withFileLock } from './lock';
 import { daemonPaths, type DaemonPaths } from './paths';
 import { isProcessAlive, readPidFile, removePidFile, type ProcessSignaler } from './pid-file';
@@ -19,11 +27,7 @@ export type StartDaemonError = {
   message: string;
 };
 
-export type SpawnDaemon = (
-  command: string,
-  args: string[],
-  options: SpawnOptions
-) => Pick<ChildProcess, 'pid' | 'unref'>;
+export type SpawnDaemon = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
 export type StartDaemonOptions = {
   socketPath?: string;
@@ -39,7 +43,6 @@ export type StartDaemonOptions = {
     options?: { timeoutMs?: number }
   ) => Promise<Result<DaemonHealth, DaemonProbeError>>;
   signaler?: ProcessSignaler;
-  sleep?: (ms: number) => Promise<void>;
 };
 
 export async function startDaemon(
@@ -49,8 +52,9 @@ export async function startDaemon(
   const timeoutMs = options.timeoutMs ?? 5_000;
   const retryMs = options.retryMs ?? 50;
 
+  let boot: ReturnType<typeof spawnServe> | undefined;
   try {
-    return await withFileLock(
+    const result = await withFileLock<Result<StartDaemonResult, StartDaemonError>>(
       paths.lockPath,
       async () => {
         const existing = await probe(paths.socketPath, options);
@@ -65,44 +69,64 @@ export async function startDaemon(
         }
 
         await cleanupDeadDaemonFiles(paths, options.signaler);
-        let child: Pick<ChildProcess, 'pid' | 'unref'>;
         try {
-          child = await spawnServeProcess(paths, options);
+          boot = spawnServe(paths, options);
+          const deadline = Date.now() + timeoutMs;
+          let lastMessage: string;
+          do {
+            const result = await waitWithSignal(probe(paths.socketPath, options), boot.signal);
+            if (result.success)
+              return ok({ status: 'started', paths, health: result.data, pid: boot.child.pid });
+            lastMessage = result.error.message;
+            await systemClock.sleep(retryMs, { signal: boot.signal });
+          } while (Date.now() < deadline);
+          return err({ type: 'timeout', message: lastMessage });
         } catch (error) {
           return err({
             type: 'spawn' as const,
             message: error instanceof Error ? error.message : String(error),
           });
         }
-        const started = await waitForHealthy(paths.socketPath, timeoutMs, retryMs, options);
-        if (!started.success) return started;
-        return ok({
-          status: 'started' as const,
-          paths,
-          health: started.data,
-          pid: child.pid,
-        });
       },
       { timeoutMs: options.lockTimeoutMs ?? timeoutMs, retryMs }
     );
+    if (boot && !result.success) {
+      if (result.error.type === 'timeout') {
+        // The timer can win before libuv delivers SIGCHLD. Check after releasing the lock,
+        // and collect the actual exit status if the OS already sees a dead child.
+        await setImmediate();
+        if (!boot.signal.aborted && childHasExited(boot.child, options.signaler)) {
+          await once(boot.signal, 'abort');
+        }
+      }
+      if (boot.signal.aborted) {
+        // A slower, earlier serve may have won the socket while our child was starting.
+        const final = await probe(paths.socketPath, options);
+        if (final.success) return ok({ status: 'already-running', paths, health: final.data });
+        return err({
+          type: 'spawn',
+          message: `${boot.signal.reason.message}\nServer log: ${oneLine(paths.logPath)}`,
+        });
+      }
+    }
+    return result;
   } catch (error) {
     return err({
       type: 'lock',
       message: error instanceof Error ? error.message : String(error),
     });
+  } finally {
+    boot?.dispose();
   }
 }
 
-async function spawnServeProcess(
-  paths: DaemonPaths,
-  options: StartDaemonOptions
-): Promise<Pick<ChildProcess, 'pid' | 'unref'>> {
+function spawnServe(paths: DaemonPaths, options: StartDaemonOptions) {
   const entrypoint = options.entrypoint ?? process.argv[1];
   if (!entrypoint) {
     throw new Error('Cannot start workspace daemon without an entrypoint path');
   }
 
-  const log = await open(paths.logPath, 'a');
+  const log = openSync(paths.logPath, 'a');
   try {
     const child = (options.spawn ?? nodeSpawn)(
       options.execPath ?? process.execPath,
@@ -110,34 +134,48 @@ async function spawnServeProcess(
       {
         detached: true,
         env: options.env ?? process.env,
-        stdio: ['ignore', log.fd, log.fd],
+        stdio: ['ignore', log, log],
       }
     );
-    child.unref();
-    return child;
+    const stopped = new AbortController();
+    const onError = (error: Error) =>
+      stopped.abort(new Error(`could not spawn serve: ${oneLine(error.message)}`));
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+      stopped.abort(
+        new Error(
+          `serve child ${signal ? `killed by signal ${signal}` : `exited with code ${code}`}`
+        )
+      );
+    child.once('error', onError);
+    child.once('exit', onExit);
+    return {
+      child,
+      signal: stopped.signal,
+      dispose() {
+        child.off('error', onError);
+        child.off('exit', onExit);
+        child.unref();
+      },
+    };
   } finally {
-    await log.close();
+    closeSync(log);
   }
 }
 
-async function waitForHealthy(
-  socketPath: string,
-  timeoutMs: number,
-  retryMs: number,
-  options: StartDaemonOptions
-): Promise<Result<DaemonHealth, StartDaemonError>> {
-  const sleep = options.sleep ?? defaultSleep;
-  const deadline = Date.now() + timeoutMs;
-  let lastMessage = 'Workspace daemon did not become healthy';
+function childHasExited(child: ChildProcess, signaler?: ProcessSignaler): boolean {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return true;
+  if (!isProcessAlive(child.pid, signaler)) return true;
+  // kill(pid, 0) also succeeds for an unreaped child. isProcessAlive checks /proc on Linux;
+  // on macOS this child is still ours (not launchd's) until libuv collects its exit status.
+  if (process.platform !== 'darwin') return false;
+  const ps = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(child.pid)], { encoding: 'utf8' });
+  return ps.status === 0
+    ? ps.stdout.trimStart().startsWith('Z')
+    : !isProcessAlive(child.pid, signaler);
+}
 
-  while (Date.now() <= deadline) {
-    const result = await probe(socketPath, options);
-    if (result.success) return ok(result.data);
-    lastMessage = result.error.message;
-    await sleep(retryMs);
-  }
-
-  return err({ type: 'timeout', message: lastMessage });
+function oneLine(text: string): string {
+  return text.replace(/[\r\n\u2028\u2029]/g, ' ');
 }
 
 async function probe(socketPath: string, options: StartDaemonOptions) {
@@ -153,8 +191,4 @@ async function cleanupDeadDaemonFiles(
     await removePidFile(paths.pidPath);
   }
   await unlink(paths.socketPath).catch(() => {});
-}
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

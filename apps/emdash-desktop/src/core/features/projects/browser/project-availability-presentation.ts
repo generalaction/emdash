@@ -391,7 +391,9 @@ function issueDetail(
     return 'Automatic recovery will continue. Project data remains available.';
   }
   if (automaticExhausted) {
-    return 'Automatic recovery stopped after six attempts. Retry when access is available.';
+    return host.kind === 'local'
+      ? 'Automatic recovery stopped after six attempts. Retry when access is available.'
+      : 'Automatic recovery stopped. Retry when access is available.';
   }
   return (
     issuePresentationDescriptors[semantic].detail?.(host) ??

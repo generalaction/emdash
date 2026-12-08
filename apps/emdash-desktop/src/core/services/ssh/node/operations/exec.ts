@@ -1,5 +1,6 @@
 import type { Client, ClientChannel } from 'ssh2';
 import type { SshExecOptions, SshExecResult } from '@core/primitives/ssh/api/node/ssh-client-proxy';
+import { channelFailure, transportFailure } from './transport-error';
 
 export class SshExecTimeoutError extends Error {
   readonly name = 'SshExecTimeoutError';
@@ -54,7 +55,7 @@ export function execOnClient(
       channel?.off('data', handleStdout);
       channel?.stderr.off('data', handleStderr);
     };
-    const fail = (error: Error) => {
+    const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -62,10 +63,10 @@ export function execOnClient(
       reject(error);
     };
     const handleConnectionClose = () => {
-      fail(new Error('SSH connection closed while running command'));
+      fail(transportFailure('SSH connection closed while running command'));
     };
-    const handleConnectionError = (error: Error) => fail(error);
-    const handleChannelError = (error: Error) => fail(error);
+    const handleConnectionError = (error: Error) => fail(transportFailure(error));
+    const handleChannelError = (error: Error) => fail(channelFailure(error));
     const handleAbort = () => fail(abortError(options.signal));
     const handleStdout = (chunk: Buffer | string) => {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -115,7 +116,7 @@ export function execOnClient(
           return;
         }
         if (error) {
-          fail(error);
+          handleChannelError(error);
           return;
         }
         channel = nextChannel;
@@ -125,7 +126,7 @@ export function execOnClient(
         channel.once('close', handleChannelClose);
       });
     } catch (error) {
-      fail(error instanceof Error ? error : new Error(String(error)));
+      handleChannelError(error instanceof Error ? error : new Error(String(error)));
     }
   });
 }

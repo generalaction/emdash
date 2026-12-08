@@ -1,3 +1,4 @@
+import { Toaster } from '@emdash/ui/react/primitives';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,7 +64,11 @@ vi.mock('../components/host-settings-card', () => ({
 }));
 
 vi.mock('../components/machine-connection-card', () => ({
-  MachineConnectionRow: () => <div>System panel</div>,
+  MachineConnectionRow: ({ onConnect }: { onConnect: () => void }) => (
+    <div>
+      System panel<button onClick={onConnect}>Connect</button>
+    </div>
+  ),
 }));
 
 vi.mock('../components/machine-conversations-list', () => ({
@@ -123,6 +128,32 @@ describe('MachineDetailsPage tabs', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  it('shows the reason when Connect is refused', async () => {
+    const reason = 'A workspace server operation is in progress';
+    machineStore.connect.mockRejectedValueOnce(new Error(reason));
+    await act(async () => {
+      root.render(
+        <>
+          <MachineDetailsPage
+            path={['machine-1']}
+            detailId="machine-1"
+            openDetail={vi.fn()}
+            closeDetail={vi.fn()}
+          />
+          <Toaster />
+        </>
+      );
+    });
+    const connect = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Connect'
+    );
+    await act(async () => connect?.click());
+    expect(machineStore.connect).toHaveBeenCalledWith('machine-1');
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-sonner-toast]')?.textContent).toContain(reason)
+    );
   });
 
   it('switches machine sections and keeps the panel labelled by the active pill', async () => {

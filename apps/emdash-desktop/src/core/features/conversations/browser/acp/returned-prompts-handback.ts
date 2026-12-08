@@ -11,6 +11,7 @@ export type ReturnedPromptsStore<TDraft> = {
   composer: { getText(): string; setText(text: string): void };
   /** The draft text the draft memento saves. */
   draftText: { set(text: string): void };
+  clearPendingIfReturned?(prompts: readonly QueuedPrompt[]): void;
   queuedEdit?: {
     read(): { id: string; text: string } | null;
     clear(): void;
@@ -24,7 +25,7 @@ export type ReturnedPromptsStore<TDraft> = {
     deleteQueuedPrompt(id: string): Promise<{ success: boolean; error?: unknown }>;
   } | null;
   toast: {
-    info(title: string, options: { id: string; description: string }): unknown;
+    info(title: string, options: { id: string; description: string; duration: number }): unknown;
     error(title: string, error: unknown): void;
   };
 };
@@ -73,9 +74,10 @@ async function handBack<TDraft>(
 ) {
   if (returned.length === 0) return;
   const edit = store.queuedEdit?.read();
-  const editWasReturned =
-    edit !== null && edit !== undefined && returned.some((prompt) => prompt.id === edit.id);
-  if (editWasReturned) recoveredEdits.set(edit.id, edit.text);
+  const editedPrompt = edit && returned.find((prompt) => prompt.id === edit.id);
+  if (editedPrompt && (edit.text.trim() || editedPrompt.attachments?.length)) {
+    recoveredEdits.set(edit.id, edit.text);
+  }
 
   const prompts = returned.map((prompt) => {
     const text = recoveredEdits.get(prompt.id);
@@ -84,17 +86,20 @@ async function handBack<TDraft>(
   const draft = { text: store.composer.getText(), attachmentIds: store.attachmentIds() };
   const { text, attachments, added } = appendReturnedPrompts(draft, prompts);
   runInAction(() => {
+    store.clearPendingIfReturned?.(returned);
     if (added.length > 0) {
       if (text !== draft.text) store.composer.setText(text);
       store.draftText.set(text);
       store.addAttachments(attachments);
     }
-    if (editWasReturned) store.queuedEdit?.clear();
+    if (editedPrompt) store.queuedEdit?.clear();
   });
   if (added.length > 0) {
-    store.toast.info('The agent stopped before answering your queued messages', {
+    const single = added.length === 1;
+    store.toast.info(`The agent stopped before answering your ${single ? 'message' : 'messages'}`, {
       id: `returned-${store.conversationId}`,
-      description: 'They are back in the message box.',
+      description: single ? 'It is back in the message box.' : 'They are back in the message box.',
+      duration: 8_000,
     });
   }
   try {

@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { Octokit } from '@octokit/rest';
@@ -14,6 +14,7 @@ import {
 } from './lib/artifacts.ts';
 import { createReleaseBuildConfig, withReleaseArchConfig } from './lib/build-config.ts';
 import { GITHUB_OWNER, GITHUB_REPO, requireEnv } from './lib/config.ts';
+import { verifyDeploymentDependencies } from './lib/deployment-dependencies.ts';
 import { exec } from './lib/exec.ts';
 import { verifyLanguageServerAssets } from './lib/language-servers.ts';
 import { fail, info, step, warn } from './lib/log.ts';
@@ -108,11 +109,19 @@ if (draft.target_commitish !== ownership.sha) {
 step('Creating deployment directory with production dependencies');
 const workspaceRoot = resolve(process.cwd(), '../..');
 const deployDir = mkdtempSync(join(workspaceRoot, '.emdash-deploy-'));
-exec(`pnpm --filter @emdash/emdash-desktop deploy --legacy --prod ${deployDir}`, {
-  cwd: workspaceRoot,
-  echo: true,
-});
+// Use pnpm's dedicated, frozen deployment lock without changing workspace
+// linking for normal development. Legacy deploy ignores the lock when hoisted.
+exec(
+  `pnpm --config.inject-workspace-packages=true --filter @emdash/emdash-desktop deploy --prod "${deployDir}"`,
+  { cwd: workspaceRoot, echo: true }
+);
+// Missing shared lockfiles can make pnpm fall back to legacy deploy.
+accessSync(join(deployDir, 'pnpm-lock.yaml'));
+// The derived install manifest contains absolute file: references to the
+// build machine. Keep the same packaged metadata as the previous release.
+cpSync('package.json', join(deployDir, 'package.json'));
 
+verifyDeploymentDependencies(workspaceRoot, deployDir);
 verifyLanguageServerAssets(deployDir);
 
 step('Copying built assets into deployment directory');

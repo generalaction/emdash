@@ -1,4 +1,7 @@
-import type { ProviderConfigOption } from '@emdash/core/runtimes/acp/api/client';
+import {
+  providerConfigOptionSchema,
+  type ProviderConfigOption,
+} from '@emdash/core/runtimes/acp/api/client';
 import '@emdash/ui/style.css';
 import { Zap } from 'lucide-react';
 import React, { act } from 'react';
@@ -57,6 +60,33 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+});
+
+it('selects the highlighted choice with arrows and Enter before typing', async () => {
+  const change = vi.fn();
+  await act(async () =>
+    root.render(<AcpModelPicker options={[model, effort]} onChange={change} />)
+  );
+  const trigger = page.getByRole('button', { name: 'Default (recommended) Extra High' });
+  const press = (keys: string) => act(async () => userEvent.keyboard(keys));
+  trigger.element().focus();
+  await press('{Enter}');
+  const search = page.getByRole('combobox', { name: 'Search models' });
+  await expect.element(search).toHaveFocus();
+  await press('{ArrowDown}{ArrowUp}{ArrowDown}');
+  const highlighted = page.getByRole('option', { name: 'Fable 5.2' });
+  if (!highlighted.element().hasAttribute('data-highlighted')) await press('{ArrowDown}');
+  await expect.element(highlighted).toHaveAttribute('data-highlighted');
+  await press('{Enter}');
+  expect(change).toHaveBeenLastCalledWith('model', 'fable');
+  await press('{Tab}');
+  await expect.element(page.getByRole('radio', { name: 'Extra High' })).toHaveFocus();
+  await press('{Shift>}{Tab}{/Shift}');
+  await expect.element(search).toHaveFocus();
+  await act(async () => search.fill('opus'));
+  await press('{Escape}');
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
 });
 
 it('keeps the picker open and follows confirmed Claude settings after a keyboard model choice', async () => {
@@ -118,6 +148,8 @@ it('keeps the picker open and follows confirmed Claude settings after a keyboard
   await expect.element(picker.getByText('No matching models')).toBeVisible();
   await act(async () => search.fill('opus'));
   await expect.element(picker.getByRole('option', { name: 'Default (recommended)' })).toBeVisible();
+  await expect.element(selectedModel.getByText('Opus 5.5')).toBeVisible();
+  await expect.element(selectedModel).toHaveAccessibleDescription('Opus 5.5');
   await act(async () => search.fill('fable'));
   await act(async () => userEvent.keyboard('{Enter}'));
   expect(change).toHaveBeenLastCalledWith('model', 'fable');
@@ -175,7 +207,7 @@ it('keeps Fast and Workspace access in one footer row with direct option menus',
       currentValue: 'default',
       options: [
         { value: 'default', name: 'Default' },
-        { value: 'plan', name: 'Plan' },
+        { value: 'plan', name: 'Plan', description: 'Plan before making changes' },
       ],
     },
     {
@@ -258,7 +290,10 @@ it('keeps Fast and Workspace access in one footer row with direct option menus',
   await act(async () => page.getByRole('switch', { name: 'Detailed updates' }).click());
   expect(change).toHaveBeenLastCalledWith('other-boolean', true);
   await act(async () => page.getByRole('combobox', { name: 'Collaboration mode' }).click());
-  await act(async () => page.getByRole('option', { name: 'Plan' }).click());
+  const plan = page.getByRole('option', { name: 'Plan', exact: true });
+  await expect.element(plan.getByText('Plan before making changes')).toBeVisible();
+  await expect.element(plan).toHaveAccessibleDescription('Plan before making changes');
+  await act(async () => plan.click());
   expect(change).toHaveBeenLastCalledWith('collaboration_mode', 'plan');
   await act(async () => page.getByRole('combobox', { name: 'Execution' }).click());
   await expect
@@ -298,6 +333,21 @@ it('puts legacy on/off Ultracode in the footer and passes its original values th
   );
   await act(async () => button.click());
   expect(change).toHaveBeenLastCalledWith('ultracode', 'off');
+});
+
+it('explains unavailable speed on keyboard focus without enabling the toggle', async () => {
+  const reason = 'Fast mode is unavailable for this account';
+  const fast = { ...ultracode, id: 'fast', name: 'Fast mode', description: reason };
+  await act(async () => root.render(<AcpModelPicker options={[model, fast]} />));
+  await act(async () => page.getByRole('button', { name: 'Default (recommended)' }).click());
+  await expect.element(page.getByRole('combobox', { name: 'Search models' })).toHaveFocus();
+  await act(async () => userEvent.keyboard('{Tab}'));
+  await expect.element(page.getByRole('tooltip')).toHaveTextContent(reason);
+  expect(document.activeElement).toHaveAccessibleDescription(reason);
+  const toggle = page.getByRole('button', { name: 'Fast mode' });
+  await expect.element(toggle).toBeDisabled();
+  await act(async () => userEvent.keyboard('{Enter}'));
+  await expect.element(toggle).toHaveAttribute('aria-pressed', 'false');
 });
 
 it('renders grouped models and exactly the advertised speed choices with opaque values', async () => {
@@ -376,3 +426,167 @@ it('allows model list wheel scrolling to continue into the picker on short scree
   const pickerBody = picker.querySelector('.overflow-y-auto')!;
   expect(getComputedStyle(pickerBody).overflowY).toBe('auto');
 });
+
+it('preserves order and filtering across mixed grouped and ungrouped choices', async () => {
+  const mixed = providerConfigOptionSchema.parse({
+    ...model,
+    options: [
+      model.options[0],
+      { group: 'more', name: 'More', options: [model.options[1]] },
+      { value: 'extra', name: 'Extra' },
+    ],
+  });
+  const change = vi.fn();
+  await act(async () => root.render(<AcpModelPicker options={[mixed]} onChange={change} />));
+  await act(async () => page.getByRole('button', { name: 'Default (recommended)' }).click());
+  expect(
+    page
+      .getByRole('option')
+      .elements()
+      .map((el) => el.getAttribute('aria-label'))
+  ).toEqual(['Default (recommended)', 'Fable 5.2', 'Extra']);
+  await expect
+    .element(page.getByRole('group', { name: 'More' }).getByText('Fable 5.2'))
+    .toBeVisible();
+  await act(async () => page.getByRole('combobox', { name: 'Search models' }).fill('extra'));
+  await act(async () => userEvent.keyboard('{Enter}'));
+  expect(change).toHaveBeenLastCalledWith('model', 'extra');
+});
+
+it('distinguishes an empty group from a search with no matches', async () => {
+  const empty = { ...model, options: [{ group: 'main', name: 'Main', options: [] }] };
+  await act(async () => root.render(<AcpModelPicker options={[empty]} onChange={vi.fn()} />));
+  await act(async () => page.getByRole('button', { name: 'Model settings' }).click());
+  await expect.element(page.getByText('No models available')).toBeVisible();
+});
+
+it('explains empty settings on hover and enables the picker when choices arrive', async () => {
+  const render = (options: ProviderConfigOption[], loading = false) =>
+    act(async () => root.render(<AcpModelPicker options={options} loading={loading} />));
+  await render([], true);
+  const empty = page.getByRole('group', { name: 'Model settings' });
+  await act(async () => empty.hover());
+  const hint = page.getByRole('tooltip');
+  await expect.element(hint).toHaveTextContent('Loading model settings');
+  await render([]);
+  await expect.element(hint).toHaveTextContent('No model settings available');
+  await render([model]);
+  await expect.element(page.getByRole('button', { name: 'Default (recommended)' })).toBeEnabled();
+});
+
+it('truncates a long choice name without clipping the effort', async () => {
+  const name = 'Anthropic/Claude Sonnet 4.5 (latest) with extended context';
+  const long = { ...model, options: [{ value: 'default', name }] };
+  await act(async () => root.render(<AcpModelPicker options={[long, effort]} />));
+  const trigger = page.getByRole('button', { name: `${name} Extra High` });
+  const label = trigger.getByText(name).element();
+  expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+  const level = trigger.getByText('Extra High').element().getBoundingClientRect();
+  expect(level.left).toBeGreaterThanOrEqual(label.getBoundingClientRect().right);
+  expect(level.right).toBeLessThanOrEqual(trigger.element().getBoundingClientRect().right);
+});
+
+it('labels an effort-only picker with its current setting', async () => {
+  await act(async () => root.render(<AcpModelPicker options={[effort]} />));
+  await expect.element(page.getByRole('button', { name: 'Extra High', exact: true })).toBeVisible();
+});
+
+it('tabs through settings to Send without cycling back into the picker', async () => {
+  const collaboration = {
+    ...model,
+    id: 'collaboration_mode',
+    category: 'collaboration_mode',
+    name: 'Collaboration mode',
+  };
+  const access = { ...model, id: 'mode', category: 'mode' };
+  const fast = { ...ultracode, id: 'fast', name: 'Fast mode' };
+  await act(async () =>
+    root.render(
+      <>
+        <AcpModelPicker
+          options={[model, effort, collaboration, fast, ultracode, access]}
+          onChange={vi.fn()}
+        />
+        <button>Send</button>
+        <button>Next</button>
+      </>
+    )
+  );
+  await act(async () =>
+    page.getByRole('button', { name: 'Default (recommended) Extra High' }).click()
+  );
+  for (const control of [
+    page.getByRole('radio', { name: 'Extra High' }),
+    page.getByRole('combobox', { name: 'Collaboration mode' }),
+    page.getByRole('button', { name: 'Fast mode' }),
+    page.getByRole('button', { name: 'Ultracode' }),
+    page.getByRole('combobox', { name: 'Access mode' }),
+    page.getByRole('button', { name: 'Send' }),
+  ]) {
+    await act(async () => userEvent.keyboard('{Tab}'));
+    await expect.element(control).toHaveFocus();
+  }
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  await act(async () => userEvent.keyboard('{Tab}'));
+  await expect.element(page.getByRole('button', { name: 'Next' })).toHaveFocus();
+});
+
+it('names provider-defined speed toggles and announces opaque active tiers', async () => {
+  const speed = { ...model, id: 'performance', name: 'Priority processing', category: 'speed' };
+  const change = vi.fn();
+  const render = (currentValue: string, options: { name: string; value: string }[]) =>
+    act(async () =>
+      root.render(
+        <AcpModelPicker options={[model, { ...speed, currentValue, options }]} onChange={change} />
+      )
+    );
+  await render('on', [
+    { name: 'On', value: 'on' },
+    { name: 'Off', value: 'off' },
+  ]);
+  const trigger = page.getByRole('button', { name: 'Default (recommended)' });
+  await expect.element(trigger).toHaveAccessibleDescription('Priority processing');
+  await act(async () => trigger.click());
+  await act(async () => page.getByRole('button', { name: 'Priority processing' }).click());
+  expect(change).toHaveBeenLastCalledWith('performance', 'off');
+  await render('tier2', [
+    { name: 'Standard', value: 'tier1' },
+    { name: 'Priority', value: 'tier2' },
+  ]);
+  await expect.element(trigger).toHaveAccessibleDescription('Priority');
+});
+
+it.each(['top', 'bottom'] as const)(
+  'fits nested choices at the %s right edge of a narrow window',
+  async (edge) => {
+    await page.viewport(320, 560);
+    container.style.cssText = `position:fixed;right:2px;${edge}:2px`;
+    const collaboration = {
+      ...model,
+      id: 'collaboration_mode',
+      category: 'collaboration_mode',
+      name: 'Collaboration mode',
+      currentValue: 'plan',
+      options: [{ value: 'plan', name: 'Plan' }],
+    };
+    await act(async () =>
+      root.render(<AcpModelPicker options={[model, collaboration]} onChange={vi.fn()} />)
+    );
+    await act(async () => page.getByRole('button', { name: 'Default (recommended)' }).click());
+    const select = page.getByRole('combobox', { name: 'Collaboration mode' });
+    await act(async () => select.click());
+    const popup = page
+      .getByRole('option', { name: 'Plan' })
+      .element()
+      .closest('[data-slot="select-content"]')!;
+    await expect
+      .poll(() => {
+        const { left, top, right, bottom } = popup.getBoundingClientRect();
+        return left >= 0 && top >= 0 && right <= window.innerWidth && bottom <= window.innerHeight;
+      })
+      .toBe(true);
+    await act(async () => userEvent.keyboard('{Escape}'));
+    await expect.element(select).toHaveFocus();
+    await expect.element(page.getByRole('dialog')).toBeVisible();
+  }
+);

@@ -157,6 +157,7 @@ export class PromptEditorModel implements PromptEditorRef {
     }
     if (!view.ready && view.viewport.contains(editor.view.dom)) {
       view.ready = true;
+      if (options.startAtEnd) editor.commands.setTextSelection(editor.state.doc.content.size);
       if (this.focusRequested) this.focus();
       view.viewport.scrollTop = this.scrollTop;
       view.viewport.scrollLeft = this.scrollLeft;
@@ -460,19 +461,6 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
       attributes: {
         class: cx('prompt-editor-content', styles.promptEditorContentClass),
         'data-testid': 'prompt-editor',
-      },
-      handleKeyDown: (view, event) => {
-        const options = model.view?.options;
-        if (event.key !== 'Escape' || !options?.onEscape || options.disabled) return false;
-        // Let the suggestion plugins dismiss their menus first.
-        if (
-          mentionPluginKey.getState(view.state)?.active ||
-          slashCommandPluginKey.getState(view.state)?.active
-        ) {
-          return false;
-        }
-        options.onEscape();
-        return true;
       },
       // The prompt is plain text, so a paste is its plain text whenever the clipboard has some:
       // the HTML a browser adds turns paragraphs into adjacent lines, and loses mentions.

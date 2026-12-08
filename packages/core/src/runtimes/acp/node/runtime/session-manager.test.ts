@@ -552,6 +552,14 @@ describe('AcpRuntime session manager', () => {
     });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
+    expect(rt.changeQueuePromptOrder(input.conversationId, ['selected'])).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    await expect(rt.cancelTurn(input.conversationId, null)).resolves.toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
     await expect(rt.cancelTurn(input.conversationId)).resolves.toEqual(ok());
     expect(rt.exportParsedTranscript(input.conversationId)).toMatchObject({
@@ -657,6 +665,14 @@ describe('AcpRuntime session manager', () => {
     });
     expect(rt.deleteQueuedPrompt(input.conversationId, 'missing')).toEqual(ok());
     expect(rt.changeQueuePromptOrder(input.conversationId, [])).toEqual(ok());
+    expect(rt.changeQueuePromptOrder(input.conversationId, ['selected'])).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    await expect(rt.cancelTurn(input.conversationId, 'observed-turn')).resolves.toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
     expect(rt.resolvePermission(input.conversationId, 'stale', 'allow')).toEqual(ok());
     await expect(rt.cancelTurn(input.conversationId)).resolves.toEqual(ok());
     expect(h.agent.loadSession).not.toHaveBeenCalled();
@@ -2245,6 +2261,89 @@ describe('provider-native option persistence', () => {
     expect(h.agent.newSession).not.toHaveBeenCalled();
     await runtime.dispose();
   });
+  it.each(['omitted', 'withdrawn', 'empty'] as const)(
+    'checks a dormant choice against the completed new-session catalog (%s)',
+    async (catalog) => {
+      const h = makeAcpHarness();
+      const runtime = new AcpRuntime(h.deps);
+      const input = makeStartInput();
+      const initial = { ...effortConfigOption('low'), type: 'select' as const };
+      const onlyLow = { ...initial, options: [{ value: 'low', name: 'Low' }] };
+      h.agent.newSession.mockImplementationOnce(async () => {
+        await h.client().sessionUpdate({
+          sessionId: 'session-1',
+          update: { sessionUpdate: 'config_option_update', configOptions: [initial] },
+        });
+        return {
+          sessionId: 'session-1',
+          ...(catalog === 'omitted' ? {} : { configOptions: catalog === 'empty' ? [] : [onlyLow] }),
+        };
+      });
+      h.agent.setSessionConfigOption.mockResolvedValue({
+        configOptions: [{ ...initial, currentValue: 'high' }],
+      });
+      try {
+        expect((await runtime.attachSession(input)).success).toBe(true);
+        expect((await runtime.setOption(input.conversationId, initial.id, 'high')).success).toBe(
+          true
+        );
+        expect(h.agent.newSession).not.toHaveBeenCalled();
+        expect((await runtime.sendPrompt(input.conversationId, { text: 'wake' })).success).toBe(
+          true
+        );
+        expect(
+          h.agent.setSessionConfigOption.mock.calls.map(([r]) => [r.configId, r.value])
+        ).toEqual(catalog === 'omitted' ? [[initial.id, 'high']] : []);
+        expect(h.agent.prompt).toHaveBeenCalledOnce();
+      } finally {
+        await runtime.dispose();
+      }
+    }
+  );
+  it('revalidates stopped-session choices after loading and again after switching model', async () => {
+    const h = makeAcpHarness();
+    const runtime = new AcpRuntime(h.deps);
+    const input = makeStartInput();
+    const models = {
+      ...modelConfigOption('a'),
+      options: ['a', 'b'].map((value) => ({ value, name: value })),
+    };
+    const effort = effortConfigOption('low');
+    const sessionId = 'prior-session';
+    h.agent.newSession.mockResolvedValueOnce({
+      sessionId,
+      configOptions: [models, effort, collaborationModeConfigOption('default')],
+    });
+    h.agent.loadSession.mockResolvedValueOnce({ configOptions: [models, effort] });
+    h.agent.setSessionConfigOption.mockResolvedValue({
+      configOptions: [
+        { ...models, currentValue: 'b' },
+        { ...effort, options: [{ value: 'low', name: 'Low' }] },
+      ],
+    });
+    try {
+      expect((await runtime.startSession(input, 'resume')).success).toBe(true);
+      await runtime.stopSession(input.conversationId);
+      // All three were offered before stop. The loaded session has no collaboration
+      // mode, and choosing B withdraws High from its subsequent catalog.
+      for (const [id, value] of [
+        ['collaboration_mode', 'plan'],
+        ['reasoning_effort', 'high'],
+        ['model', 'b'],
+      ] as const) {
+        expect((await runtime.setOption(input.conversationId, id, value)).success).toBe(true);
+      }
+      expect(h.agent.setSessionConfigOption).not.toHaveBeenCalled();
+      expect((await runtime.sendPrompt(input.conversationId, { text: 'wake' })).success).toBe(true);
+      expect(h.agent.loadSession).toHaveBeenCalledOnce();
+      expect(h.agent.setSessionConfigOption.mock.calls.map(([r]) => r)).toEqual([
+        { sessionId, configId: 'model', value: 'b' },
+      ]);
+      expect(h.agent.prompt).toHaveBeenCalledOnce();
+    } finally {
+      await runtime.dispose();
+    }
+  });
   it('applies a newer selection received while the initial settings are applying', async () => {
     const h = makeAcpHarness();
     let selected = 'default-model';
@@ -3078,6 +3177,76 @@ describe('provider-native option persistence', () => {
       second.resolve({ stopReason: 'end_turn' });
       await rt.dispose();
     });
+
+    it.each(['prompted', 'unprompted', 'background', 'background-to-unprompted'] as const)(
+      'Send now interrupts %s work and dismisses its open permission',
+      async (kind) => {
+        const id = `send-now-${kind}`;
+        const { rt, client, turn, cancelled } = await enrichedRuntime(id);
+        const work = turn<'end_turn'>('first');
+        await work.started;
+        if (kind.startsWith('background')) {
+          await client.sessionUpdate(
+            call('session-1', 'agent-1', { agent: true, background: true, agentId: 'child-1' })
+          );
+          await client.sessionUpdate(subagent('child-1'));
+        }
+        const speak = () =>
+          client.sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Still working' },
+            },
+          });
+        if (kind !== 'prompted') {
+          work.done.resolve({ stopReason: 'end_turn' });
+          await work.sent;
+          if (kind === 'unprompted') await speak();
+        }
+        expect(await rt.sendPrompt(id, { text: 'selected' })).toEqual(ok({ queued: true }));
+        const clicked = rt.getSessionState(id);
+        expect(clicked.canCancel).toBe(true);
+        expect(
+          rt.changeQueuePromptOrder(
+            id,
+            clicked.queuedPrompts.map((p) => p.id)
+          )
+        ).toEqual(ok());
+        if (kind === 'background-to-unprompted') {
+          expect(clicked.backgroundAgentCount).toBe(1);
+          await speak();
+          await client.sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'agent-1',
+              status: 'completed',
+            },
+          });
+          await client.sessionUpdate(
+            subagent('child-1', { state: 'idle', stopReason: 'end_turn' })
+          );
+          expect(rt.getSessionState(id)).toMatchObject({
+            activeTurnId: null,
+            backgroundAgentCount: 0,
+            agentTurnActive: true,
+          });
+        }
+        const permission = client.requestPermission({
+          sessionId: 'session-1',
+          toolCall: { toolCallId: 'permission' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+        });
+        await vi.waitFor(() => expect(rt.getSessionState(id).pendingPermissions).toHaveLength(1));
+        await expect(rt.cancelTurn(id, clicked.activeTurnId)).resolves.toEqual(ok());
+        expect(cancelled()).toContain('session-1');
+        await expect(permission).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+        work.done.resolve({ stopReason: 'end_turn' });
+        await work.sent;
+        await rt.dispose();
+      }
+    );
 
     it('3d: a Stop of an agent-initiated turn does not cancel a child of a later one', async () => {
       const conversationId = 'conv-r2-3d';

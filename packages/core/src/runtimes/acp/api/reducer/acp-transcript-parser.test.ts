@@ -1245,7 +1245,10 @@ describe('AcpTranscriptParser – session slices', () => {
         category: 'model',
         type: 'select',
         currentValue: 'a',
-        options: [{ group: 'family', name: 'Family', options: [{ value: 'a', name: 'A' }] }],
+        options: [
+          { value: 'default', name: 'Default' },
+          { group: 'family', name: 'Family', options: [{ value: 'a', name: 'A' }] },
+        ],
       },
       { id: 'fast', name: 'Fast mode', type: 'boolean', currentValue: false },
       {
