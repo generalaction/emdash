@@ -176,6 +176,10 @@ export class SessionCell {
     return this.transcript.usage;
   }
 
+  hasHistory(): boolean {
+    return this.transcript.history.length > 0 || this.transcript.activeTurn !== null;
+  }
+
   history(): AcpChatHistory {
     return {
       committed: structuredClone([...this.transcript.history]),
@@ -305,17 +309,24 @@ export class SessionCell {
 
     const previousRunningAgentCount = this.lastRunningAgentCount;
     const previousAgents = this.transcript.agents;
+    const replaying = this.machine.phase.kind === 'replaying';
     this.transcript.pushEvent(event);
     if (event.kind === 'subagent_session') {
       this.subagents.settle(event);
-      // The child's row in this transcript changed.
-      this.deps.callbacks?.onSubagentTranscriptChanged?.(event.sessionId);
+      // The child's row in this transcript changed. While replaying, endReplay()
+      // publishes every subagent once the replay finishes.
+      if (!replaying) {
+        this.deps.callbacks?.onSubagentTranscriptChanged?.(event.sessionId);
+      }
     }
     if (event.kind === 'config') this.configCatalogState = 'ready';
     this.dispatchAgentsChangedIfNeeded(previousRunningAgentCount);
     this.endFinishedChildSessions(previousAgents, this.transcript.agents, event);
     if (idleTranscriptEvent) this.scheduleQuiesce();
-    this.emitTranscriptChanged();
+    // During replay the session transcript is hidden (null) until endReplay() flushes once.
+    if (!replaying) {
+      this.emitTranscriptChanged();
+    }
   }
 
   /** An update a subagent (ACP child session `sessionId`) sent on its own session. */
