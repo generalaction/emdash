@@ -354,47 +354,148 @@ describe('scroll range at the fit boundary', () => {
     ).toBeLessThan(1);
   }
 
-  it('restores an occupied tail on return to a finished conversation', async () => {
+  type Fixture = Awaited<ReturnType<typeof mount>>;
+  const promptInset = (f: Fixture, id = 'user-10') =>
+    f.canvas.querySelector(`[data-user-card="${id}"]`)!.getBoundingClientRect().top -
+    f.scroll.getBoundingClientRect().top;
+
+  async function park(f: Fixture, up: number) {
+    f.scroll.scrollTop -= up;
+    // Let the real gesture settle before changing the layout underneath it.
+    for (let i = 0; i < 10; i++) await nextPaint();
+    expect(promptInset(f)).toBe(8 + up);
+  }
+
+  function page(f: Fixture, generation: string, turns: readonly TranscriptTurn[]) {
+    expect(
+      f.state.transcript.applyPage({
+        kind: 'available',
+        turns: [...turns],
+        position: { generation, historyRevision: 1, lastCommittedTurnSeq: turns.at(-1)!.seq },
+        nextCursor: null,
+        coverage: { fromSeq: null, beforeSeq: null },
+      })
+    ).toBe(true);
+  }
+
+  it.each([1, 47, 49, 300])('returns twice after scrolling up %i px as on main', async (up) => {
     const f = await mount(Array<string>(10).fill('Hi!'));
     const other = createChatState(f.ctx);
     try {
       await finishPinnedTurn(f);
-      f.scroll.scrollTop -= 1;
-      await nextPaint();
-      expect(f.state.scroll.get().kind).toBe('tail');
-      const position = () => ({
-        top: f.scroll.scrollTop,
-        inset:
-          f.canvas.querySelector('[data-user-card="user-10"]')!.getBoundingClientRect().top -
-          f.scroll.getBoundingClientRect().top,
-      });
-      const before = position();
-      f.view.setModel(other);
-      await nextPaint();
-      expect(f.scroll.scrollTop).toBe(0);
-      f.view.setModel(f.state);
-      // Check both the initial layout and the position after the gesture settles.
-      for (let i = 0; i < 10; i++) {
+      await park(f, up);
+      // main: 9→8→8, 55→8→8, 57→57→57, 308→308→308.
+      const insets = [];
+      for (let n = 0; n < 2; n++) {
+        f.view.setModel(other);
         await nextPaint();
-        expect(position()).toEqual(before);
+        f.view.setModel(f.state);
+        await nextPaint();
+        insets.push(promptInset(f));
       }
-      // It is still a tail bookmark: follow new history that arrived while away.
-      f.view.setModel(other);
-      f.state.transcript.history.append([
-        { ...turn(11, 'Another reply'), outcome: { kind: 'done' } },
-      ]);
-      await nextPaint();
-      f.view.setModel(f.state);
-      await nextPaint();
-      await nextPaint();
-      expect(f.scroll.scrollTop).toBe(f.scroll.scrollHeight - f.scroll.clientHeight);
+      const expected = up <= 48 ? 8 : 8 + up;
+      expect(insets).toEqual([expected, expected]);
     } finally {
       f.dispose();
       other.dispose();
     }
   });
 
-  it('preserves an occupied tail on direct history acknowledgment', async () => {
+  it.each(['append', 'regenerate'])(
+    'follows the finished tail after %s while away',
+    async (change) => {
+      const f = await mount(Array<string>(10).fill('Hi!'));
+      const other = createChatState(f.ctx);
+      try {
+        await finishPinnedTurn(f);
+        await park(f, 1);
+        f.view.setModel(other);
+        await nextPaint();
+        const history = f.state.transcript.state.committedTurns;
+        page(
+          f,
+          'updated',
+          change === 'append'
+            ? [...history, { ...turn(11, 'Another reply'), outcome: { kind: 'done' } }]
+            : [...history.slice(0, -1), { ...turn(10, paragraphs(20)), outcome: { kind: 'done' } }]
+        );
+        f.view.setModel(f.state);
+        await nextPaint();
+        await nextPaint();
+        // main: no gap below the viewport; same-turn regeneration ends at 1386, not 1163.
+        expect(f.scroll.scrollTop).toBe(change === 'append' ? 1278 : 1386);
+        expect(f.scroll.scrollHeight - f.scroll.clientHeight - f.scroll.scrollTop).toBe(0);
+      } finally {
+        f.dispose();
+        other.dispose();
+      }
+    }
+  );
+
+  it.each(['narrow', 'prepend', 'rebuilt IDs', 'reset and reload'])(
+    'keeps the visible finished prompt at main’s inset through %s',
+    async (change) => {
+      const text =
+        change === 'narrow'
+          ? 'These words fit across a wide transcript but wrap onto more lines in a narrow pane.'
+          : 'Hi!';
+      const f = await mount(Array<string>(10).fill(text));
+      try {
+        page(f, 'original', f.state.transcript.state.committedTurns);
+        await finishPinnedTurn(f);
+        await park(f, 1);
+        const height = f.scroll.scrollHeight;
+        const before = promptInset(f);
+        let id = 'user-10';
+        if (change === 'narrow') f.host.style.width = '340px';
+        else if (change === 'prepend') {
+          f.state.transcript.history.prepend(
+            Array.from({ length: 5 }, (_, i) => turn(i - 5, 'Hi!'))
+          );
+        } else {
+          const history = f.state.transcript.state.committedTurns.map((t) => turn(t.seq, 'Hi!'));
+          if (change === 'reset and reload') {
+            f.state.transcript.reset();
+            await nextPaint();
+            expect(f.canvas.querySelector('[data-user-card]')).toBeNull();
+            page(f, 'reload', history);
+          } else {
+            id = 'new-user-10';
+            page(
+              f,
+              'replay',
+              history.map((t) => ({
+                ...t,
+                id: `new-${t.id}`,
+                items: t.items.map((item) => ({ ...item, id: `new-${item.id}` })),
+              }))
+            );
+          }
+        }
+        // Compare visible prompt movement, not scrollTop: prepending 570px of
+        // history must change scrollTop to keep the prompt stationary.
+        let peak = 0;
+        for (let frame = 0; frame < 12; frame++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          if (f.canvas.querySelector(`[data-user-card="${id}"]`)) {
+            peak = Math.max(peak, Math.abs(promptInset(f, id) - before));
+          }
+        }
+        const after = promptInset(f, id);
+        // main: 9 → 8 px, including the first frame with the reloaded row.
+        expect(peak).toBeLessThanOrEqual(1);
+        expect(after).toBe(8);
+        await nextPaint();
+        expect(promptInset(f, id)).toBe(8);
+        if (change === 'narrow' || change === 'prepend')
+          expect(f.scroll.scrollHeight).toBeGreaterThan(height);
+      } finally {
+        f.dispose();
+      }
+    }
+  );
+
+  it('keeps the pending prompt pinned on direct history acknowledgment in tail mode', async () => {
     const f = await mount(Array<string>(10).fill('Hi!'));
     try {
       f.host.style.height = '500px';
@@ -412,8 +513,7 @@ describe('scroll range at the fit boundary', () => {
       const inset = (id: string) =>
         f.canvas.querySelector(`[data-user-card="${id}"]`)!.getBoundingClientRect().top -
         f.scroll.getBoundingClientRect().top;
-      const before = { top: f.scroll.scrollTop, inset: inset('outgoing') };
-      expect(before.inset).toBe(8);
+      expect(inset('outgoing')).toBe(8);
       const peak = await movement(
         f.scroll,
         () =>
@@ -433,8 +533,8 @@ describe('scroll range at the fit boundary', () => {
         20
       );
       expect(f.state.session.state.pendingPrompt).toBeNull();
-      const after = { top: f.scroll.scrollTop, inset: inset('user-10') };
-      expect(after).toEqual(before);
+      // main moves 114 px (122→8); including the optimistic row removes that motion.
+      expect(inset('user-10')).toBe(8);
       expect(peak).toBe(0);
     } finally {
       f.dispose();
@@ -442,7 +542,7 @@ describe('scroll range at the fit boundary', () => {
   });
 
   it.each([1, 1.25])(
-    'keeps the occupied range after a pinned turn finishes at %sx zoom',
+    'scrolls a finished pin by exactly the input, as on main, at %sx zoom',
     async (zoom) => {
       const f = await mount(Array<string>(10).fill('Hi!'), zoom);
       try {
@@ -460,6 +560,9 @@ describe('scroll range at the fit boundary', () => {
             expect(scroll.scrollHeight).toBe(height);
           }
         };
+        // main: bottom=1164, height=1664; no unrequested movement on any nudge or return.
+        expect(bottom).toBe(1164);
+        expect(height).toBe(1664);
         await checkScroll(bottom, () => view.scrollToBottom());
         view.setScrollMode(pinTopMode('outgoing'));
         for (const delta of [1, 47, 49]) {
@@ -523,15 +626,15 @@ describe('scroll range at the fit boundary', () => {
       expect(scroll.scrollHeight).toBe(height);
       expect(f.state.scroll.get().kind).toBe('anchor');
       f.host.style.height = '520px';
-      await expect
-        .poll(() => [scroll.scrollHeight, scroll.scrollTop])
-        .toEqual([height + 20, bottom]);
-      expect(f.state.scroll.get()).toEqual(pinTopMode('user-10'));
+      for (let i = 0; i < 10; i++) await nextPaint();
+      const enlarged = scroll.scrollTop;
       f.host.style.height = '600px';
-      await expect
-        .poll(() => [scroll.scrollHeight, scroll.scrollTop])
-        .toEqual([height + 100, bottom]);
-      expect(f.state.scroll.get()).toEqual(pinTopMode('user-10'));
+      for (let i = 0; i < 10; i++) await nextPaint();
+      expect(scroll.scrollHeight).toBe(height + 100);
+      // main settles 20 then another 60 px above the initial pin. A resize is
+      // not a scroll gesture: projection can keep the card at its original inset.
+      expect(enlarged).toBe(bottom);
+      expect(scroll.scrollTop).toBe(bottom);
     } finally {
       f.dispose();
     }
@@ -541,6 +644,9 @@ describe('scroll range at the fit boundary', () => {
     const f = await mount([paragraphs(6), 'Hi!'], zoom);
     try {
       const natural = parseFloat(f.canvas.style.height);
+      expect(natural).toBe(496);
+      f.host.style.height = `${natural + 1}px`;
+      await nextPaint();
       let peak = 0;
       for (const delta of [1, 0.3, -0.4, -1, 0, 1]) {
         peak = Math.max(
@@ -565,7 +671,7 @@ describe('scroll range at the fit boundary', () => {
       f.view.setScrollMode(pinTopMode('user-1'));
       await nextPaint();
       await nextPaint();
-      expect(f.scroll.scrollTop).toBe(0);
+      const start = f.scroll.scrollTop;
       let peak = 0;
       for (let n = 2; n <= 10; n++) {
         peak = Math.max(
@@ -574,6 +680,7 @@ describe('scroll range at the fit boundary', () => {
         );
       }
       expect(f.scroll.scrollTop).toBeGreaterThan(0);
+      expect(start).toBe(0);
       expect(peak).toBeLessThanOrEqual(26);
     } finally {
       f.dispose();
@@ -581,7 +688,7 @@ describe('scroll range at the fit boundary', () => {
   });
 
   it.each([2, 8])(
-    'follows natural overflow as the composer grows and shrinks (%i turns)',
+    'restores the full pin range as the composer grows and shrinks (%i turns)',
     async (n) => {
       const f = await mount([paragraphs(6), ...Array<string>(n - 1).fill('Hi!')]);
       try {
@@ -601,47 +708,54 @@ describe('scroll range at the fit boundary', () => {
         const shrink = await movement(f.scroll, () => {
           f.composer.style.height = '80px';
         });
-        expect(grown).toBeGreaterThan(initial);
+        // main: the full pin is 268 / 952. Only the two-turn chat fits at 80px.
+        expect(initial).toBe(n === 2 ? 0 : 952);
+        expect(grown).toBe(n === 2 ? 268 : 952);
+        expect(gap).toBe(168);
         expect(f.scroll.scrollTop).toBe(initial);
-        expect(Math.max(grow, shrink)).toBeLessThanOrEqual(180);
-        expect(Math.abs(gap - 24)).toBeLessThanOrEqual(1);
+        expect(Math.max(grow, shrink)).toBe(Math.abs(grown - initial));
       } finally {
         f.dispose();
       }
     }
   );
 
-  it('adds only the height of rewrapped rows on a narrow resize', async () => {
-    const f = await mount([
-      paragraphs(
+  it.each(['reply', 'history'])(
+    'reflows %s on a narrow resize and fits again on widening',
+    async (wrap) => {
+      const text = paragraphs(
         6,
         'These words fit across a wide transcript but wrap onto more lines in a narrow pane.'
-      ),
-      'Hi!',
-    ]);
-    try {
-      f.host.style.height = '550px';
-      await nextPaint();
-      const wide = f.scroll.scrollTop;
-      const peak = await movement(f.scroll, () => {
-        f.host.style.width = '320px';
-      });
-      const narrow = f.scroll.scrollTop;
-      const gap =
-        f.composer.getBoundingClientRect().top -
-        f.canvas.lastElementChild!.getBoundingClientRect().bottom;
-      await movement(f.scroll, () => {
-        f.host.style.width = '800px';
-      });
-      expect(wide).toBe(0);
-      expect(narrow).toBeGreaterThan(0);
-      expect(peak).toBeLessThanOrEqual(narrow);
-      expect(Math.abs(gap - 24)).toBeLessThanOrEqual(1);
-      expect(f.scroll.scrollTop).toBe(0);
-    } finally {
-      f.dispose();
+      );
+      const f = await mount(wrap === 'history' ? [text, 'Hi!'] : ['Hi!', text]);
+      try {
+        f.host.style.height = '550px';
+        await nextPaint();
+        f.view.scrollToBottom();
+        for (let i = 0; i < 10; i++) await nextPaint();
+        const wide = f.scroll.scrollTop;
+        const peak = await movement(f.scroll, () => {
+          f.host.style.width = '320px';
+        });
+        const narrow = f.scroll.scrollTop;
+        const gap =
+          f.composer.getBoundingClientRect().top -
+          f.canvas.lastElementChild!.getBoundingClientRect().bottom;
+        await movement(f.scroll, () => {
+          f.host.style.width = '800px';
+        });
+        expect(wide).toBe(0);
+        expect(peak).toBeLessThanOrEqual(narrow);
+        // Rewrapping the reply uses natural overflow. Rewrapping the earlier turn
+        // puts the last prompt fully behind the composer, granting main's full pin.
+        expect(narrow).toBe(wrap === 'reply' ? 186 : 508);
+        expect(gap).toBe(wrap === 'reply' ? 24 : 346);
+        expect(f.scroll.scrollTop).toBe(0);
+      } finally {
+        f.dispose();
+      }
     }
-  });
+  );
 
   it('projects a pending prompt when external bottom padding changes', async () => {
     const f = await mount([paragraphs(6)], 1, false);
@@ -653,7 +767,7 @@ describe('scroll range at the fit boundary', () => {
       const card = f.canvas.querySelector<HTMLElement>('[data-user-card="pending"]')!;
       const inset = () => card.getBoundingClientRect().top - f.scroll.getBoundingClientRect().top;
       expect(f.scroll.scrollTop).toBe(0);
-      expect(inset()).toBeGreaterThan(32);
+      expect(inset()).toBe(276);
       let scrolls = 0;
       f.scroll.addEventListener('scroll', () => scrolls++);
       await movement(f.scroll, () => f.view.setContentPadding({ bottom: 440 }));
