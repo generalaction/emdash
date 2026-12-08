@@ -25,7 +25,7 @@ export type ReturnedPromptsStore<TDraft> = {
     deleteQueuedPrompt(id: string): Promise<{ success: boolean; error?: unknown }>;
   } | null;
   toast: {
-    info(title: string, options: { id: string; description: string }): unknown;
+    info(title: string, options: { id: string; description: string; duration: number }): unknown;
     error(title: string, error: unknown): void;
   };
 };
@@ -95,9 +95,11 @@ async function handBack<TDraft>(
     if (editedPrompt) store.queuedEdit?.clear();
   });
   if (added.length > 0) {
-    store.toast.info('The agent stopped before answering your queued messages', {
+    const single = added.length === 1;
+    store.toast.info(`The agent stopped before answering your ${single ? 'message' : 'messages'}`, {
       id: `returned-${store.conversationId}`,
-      description: 'They are back in the message box.',
+      description: single ? 'It is back in the message box.' : 'They are back in the message box.',
+      duration: 8_000,
     });
   }
   try {

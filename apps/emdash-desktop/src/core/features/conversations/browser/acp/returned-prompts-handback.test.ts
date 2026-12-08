@@ -40,7 +40,7 @@ function world(
     }),
   };
   const attachments: PromptAttachment[] = [];
-  const toasts: Array<{ title: string; id: string }> = [];
+  const toasts: Array<{ title: string; id: string; description: string; duration?: number }> = [];
   const errors: unknown[] = [];
   const deleteQueuedPrompt = vi.fn(async (id: string) => {
     runInAction(() => published.set((published.get() ?? []).filter((prompt) => prompt.id !== id)));
@@ -61,7 +61,7 @@ function world(
     draftValue: () => draftText.get(),
     session: () => (options.session === false ? null : { deleteQueuedPrompt }),
     toast: {
-      info: (title, toastOptions) => toasts.push({ title, id: toastOptions.id }),
+      info: (title, toastOptions) => toasts.push({ title, ...toastOptions }),
       error: (_title, error) => errors.push(error),
     },
   };
@@ -103,6 +103,21 @@ describe('watchReturnedPrompts', () => {
     dispose();
   });
 
+  it('explains a single refused send without implying it was queued', async () => {
+    const w = world([returned('p1', 'direct message')]);
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await idle(w);
+    expect(w.toasts).toEqual([
+      {
+        title: 'The agent stopped before answering your message',
+        description: 'It is back in the message box.',
+        id: 'returned-conv-1',
+        duration: 8_000,
+      },
+    ]);
+    dispose();
+  });
+
   it('appends after the draft, saves the draft text, removes each once, one notice', async () => {
     const w = world([returned('p1', 'first', [image('a1')]), returned('p2', 'second')], {
       draft: 'my draft',
@@ -113,7 +128,12 @@ describe('watchReturnedPrompts', () => {
     expect(w.attachments.map((attachment) => attachment.id)).toEqual(['a1']);
     expect(w.deleteQueuedPrompt.mock.calls.map(([id]) => id)).toEqual(['p1', 'p2']);
     expect(w.toasts).toEqual([
-      { title: 'The agent stopped before answering your queued messages', id: 'returned-conv-1' },
+      {
+        title: 'The agent stopped before answering your messages',
+        description: 'They are back in the message box.',
+        id: 'returned-conv-1',
+        duration: 8_000,
+      },
     ]);
     dispose();
   });
