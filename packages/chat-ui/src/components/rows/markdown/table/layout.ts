@@ -1,8 +1,8 @@
-/** Pure geometry for a Markdown table with wrapping cells. */
+/** Geometry for a Markdown table with wrapping cells. */
 
 import { layoutWithLines, measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import type { FontConfig } from '@core/config';
-import type { TableLaidOut } from '@core/layout/layout-types';
+import type { TableCellLayout, TableLaidOut } from '@core/layout/layout-types';
 import { reserveHeight } from '@core/layout/reserve-height';
 import type { TableBlock } from '@core/markdown/document';
 import {
@@ -12,6 +12,19 @@ import {
   TABLE_MIN_COL_W,
   TABLE_SCROLLBAR_SIZE,
 } from './geometry';
+
+type PreparedCell = { cell: ReturnType<typeof prepareWithSegments>; text: string };
+type RowLayout = { cells: TableCellLayout[]; height: number };
+type StreamingTableLayout = {
+  available: number;
+  fonts: FontConfig;
+  epoch: number | undefined;
+  colWidths: number[];
+  header: RowLayout;
+  rows: RowLayout[];
+};
+
+const streamingLayouts = new WeakMap<object, StreamingTableLayout>();
 
 function fitColumnWidths(preferred: number[], available: number): number[] {
   const preferredWidth = preferred.reduce((sum, width) => sum + width, 0);
@@ -42,11 +55,26 @@ function fitColumnWidths(preferred: number[], available: number): number[] {
   });
 }
 
+function preferredWidths(rows: PreparedCell[][], cellChrome: number[], minWidth: number): number[] {
+  return cellChrome.map((chrome, index) => {
+    let width = minWidth;
+    for (const row of rows) {
+      width = Math.max(width, Math.ceil(measureNaturalWidth(row[index].cell)) + chrome);
+    }
+    return width;
+  });
+}
+
+function rowMatches(row: RowLayout, text: string[]): boolean {
+  return row.cells.every((cell, index) => cell.text === (text[index] ?? ''));
+}
+
 export function layoutTable(
   block: TableBlock,
   blockTop: number,
   contentWidth: number,
-  fonts: FontConfig
+  fonts: FontConfig,
+  epoch?: number
 ): TableLaidOut {
   const available = Math.max(1, Math.floor(contentWidth - 2 * TABLE_BORDER));
   const columnCount = Math.max(1, block.header.length);
@@ -54,23 +82,41 @@ export function layoutTable(
     { length: columnCount },
     (_, index) => 2 * TABLE_CELL_PAD_X + (index < columnCount - 1 ? TABLE_BORDER : 0)
   );
-  const preferred = [...cellChrome];
-  const rows = [block.header, ...block.rows].map((row, rowIndex) => {
-    const { font } = rowIndex === 0 ? fonts.bold : fonts.body;
-    return cellChrome.map((chrome, index) => {
+  const previous = block.streamKey ? streamingLayouts.get(block.streamKey) : undefined;
+  const reusable =
+    previous?.available === available &&
+    previous.fonts === fonts &&
+    previous.epoch === epoch &&
+    previous.colWidths.length === columnCount &&
+    rowMatches(previous.header, block.header)
+      ? previous
+      : undefined;
+  const prepareRow = (row: string[], font: string): PreparedCell[] =>
+    cellChrome.map((_, index) => {
       const text = row[index] ?? '';
-      const cell = prepareWithSegments(text, font);
-      preferred[index] = Math.max(preferred[index], Math.ceil(measureNaturalWidth(cell)) + chrome);
-      return { cell, text };
+      return { text, cell: prepareWithSegments(text, font) };
     });
-  });
 
-  const colWidths = fitColumnWidths(preferred, available);
+  const preparedHeader = reusable ? [] : prepareRow(block.header, fonts.bold.font);
+  // Header-based widths stay stable as cells arrive. Once the parser closes the
+  // table, fit the columns to all its content.
+  const preparedBody = block.streamKey
+    ? []
+    : block.rows.map((row) => prepareRow(row, fonts.body.font));
+  const colWidths =
+    reusable?.colWidths ??
+    fitColumnWidths(
+      preferredWidths(
+        [preparedHeader, ...preparedBody],
+        cellChrome,
+        block.streamKey ? TABLE_MIN_COL_W : 0
+      ),
+      available
+    );
   const tableWidth = colWidths.reduce((sum, width) => sum + width, 0);
   const { lineHeight } = fonts.body;
-  let content = 0;
   // Render the measured line breaks so the cells cannot outgrow the reserved height.
-  const [header, ...body] = rows.map((row) => {
+  const layoutRow = (row: PreparedCell[]): RowLayout => {
     let rowHeight = lineHeight;
     const cells = row.map(({ cell, text }, index) => {
       const width = Math.max(1, colWidths[index] - cellChrome[index]);
@@ -78,11 +124,21 @@ export function layoutTable(
       rowHeight = Math.max(rowHeight, height);
       return { text, lines: lines.map((line) => line.text) };
     });
-    content += rowHeight + 2 * TABLE_CELL_PAD_Y;
-    return cells;
+    return { cells, height: rowHeight + 2 * TABLE_CELL_PAD_Y };
+  };
+  const header = reusable?.header ?? layoutRow(preparedHeader);
+  const rows = block.rows.map((row, index) => {
+    const cached = reusable?.rows[index];
+    return cached && rowMatches(cached, row)
+      ? cached
+      : layoutRow(preparedBody[index] ?? prepareRow(row, fonts.body.font));
   });
+  if (block.streamKey) {
+    streamingLayouts.set(block.streamKey, { available, fonts, epoch, colWidths, header, rows });
+  }
+  const content = rows.reduce((sum, row) => sum + row.height, header.height);
   const height =
-    reserveHeight({ content, border: TABLE_BORDER, borderLines: rows.length + 1 }) +
+    reserveHeight({ content, border: TABLE_BORDER, borderLines: rows.length + 2 }) +
     (tableWidth > available ? TABLE_SCROLLBAR_SIZE : 0);
 
   return {
@@ -93,7 +149,7 @@ export function layoutTable(
     contentWidth: tableWidth,
     colWidths,
     tableWidth,
-    header,
-    rows: body,
+    header: header.cells,
+    rows: rows.map((row) => row.cells),
   };
 }

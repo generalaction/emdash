@@ -14,6 +14,7 @@ import { DEFAULT_THEME } from '@core/theme';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createChatContext } from '@/chat-context';
 import { createChatView } from '@/chat-view';
+import type { TranscriptTurn } from '@/model';
 import { createChatState } from '@/state/chat-state';
 
 const nextPaint = (): Promise<void> =>
@@ -79,6 +80,64 @@ async function waitForFontMeasurement(
 }
 
 describe('Markdown table overflow', () => {
+  it('keeps the table and fitted widths steady while rows stream, then fits the finished content', async () => {
+    const context = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(context);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:440px;height:520px;';
+    document.body.appendChild(host);
+    const view = createChatView({ context, state, parent: host, compactActivity: true });
+    cleanups.push(() => {
+      view.dispose();
+      state.dispose();
+      context.dispose();
+      host.remove();
+    });
+
+    const stream = (text: string) => {
+      const turn: TranscriptTurn = {
+        id: 'streaming-table',
+        seq: 0,
+        initiator: 'agent',
+        items: [{ kind: 'message', id: 'table-reply', seq: 0, role: 'assistant', text }],
+      };
+      state.transcript.activeTurn.set(turn);
+    };
+    const widths = (table: HTMLTableElement) =>
+      Array.from(table.querySelectorAll('col'), (column) => column.style.width);
+    const firstChunk = '| Option | Evaluation |\n| --- | --- |\n| Standard | Basic |\n| Extended |';
+    const fullTable =
+      firstChunk +
+      ' Adds reporting, audit exports, and fine-grained permissions for every workspace |' +
+      '\n| Enterprise | Includes all controls |';
+
+    stream(firstChunk);
+    await waitForFontMeasurement(context);
+    const table = host.querySelector('table')!;
+    const originalWidths = widths(table);
+    const firstRow = table.tBodies[0].rows[0];
+    const changingCell = table.tBodies[0].rows[1].cells[1];
+
+    stream(fullTable);
+    await expect.poll(() => host.querySelector('table')?.rows.length).toBe(4);
+    expect(host.querySelector('table')).toBe(table);
+    expect(table.tBodies[0].rows[0]).toBe(firstRow);
+    expect(table.tBodies[0].rows[1].cells[1]).toBe(changingCell);
+    expect(changingCell.title).toContain('fine-grained permissions');
+    expect(widths(table)).toEqual(originalWidths);
+    expect(table.parentElement!.offsetHeight).toBe(table.offsetHeight + 2 * TABLE_BORDER);
+
+    host.style.width = '500px';
+    await expect.poll(() => widths(table)).not.toEqual(originalWidths);
+    const resizedWidths = widths(table);
+
+    stream(fullTable + '\n\nThe table is complete.');
+    await expect.poll(() => widths(table)).not.toEqual(resizedWidths);
+    expect(host.querySelector('table')).toBe(table);
+    expect(table.tBodies[0].rows[0]).toBe(firstRow);
+    expect(table.parentElement!.offsetHeight).toBe(table.offsetHeight + 2 * TABLE_BORDER);
+  });
+
   it('fills the message width without a scrollbar when the content fits', async () => {
     const { host, context } = mountTable(
       ['| Name | Type |', '| --- | --- |', '| fontSize | number |', '| theme | string |'].join('\n')

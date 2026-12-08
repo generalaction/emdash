@@ -41,7 +41,7 @@ import {
   type HighlightResult,
 } from './highlight/highlighter';
 import type { CommandProvider } from './markdown/command-provider';
-import type { Block } from './markdown/document';
+import type { Block, TableBlock } from './markdown/document';
 import type { MentionProvider } from './markdown/mention-provider';
 import { parseMarkdownToBlocks } from './markdown/parse';
 
@@ -66,6 +66,8 @@ type StreamingRecord = {
   stableBlocks: Block[];
   /** Next block counter value = stableBlocks.length. */
   counter: number;
+  /** Let layout and rendering reuse the growing table from this exact chunk. */
+  growingTable?: { text: string; blocks: Block[]; table: TableBlock };
 };
 
 /**
@@ -397,6 +399,7 @@ export function createParseCaches(
       if (!markdown.trim()) return [];
 
       let rec = streamCache.get(id);
+      if (rec?.growingTable?.text === markdown) return rec.growingTable.blocks;
 
       // If the text is not an append (edit/replay), reset and treat all content
       // as a fresh growing tail with no stable prefix.
@@ -441,7 +444,17 @@ export function createParseCaches(
           )
         : [];
 
-      return growingBlocks.length > 0 ? [...rec.stableBlocks, ...growingBlocks] : rec.stableBlocks;
+      const blocks =
+        growingBlocks.length > 0 ? [...rec.stableBlocks, ...growingBlocks] : rec.stableBlocks;
+      const table = growingBlocks.at(-1);
+      if (table?.kind === 'table') {
+        const previous = rec.growingTable?.table;
+        table.streamKey = (previous?.id === table.id ? previous.streamKey : undefined) ?? {};
+        rec.growingTable = { text: markdown, blocks, table };
+      } else {
+        rec.growingTable = undefined;
+      }
+      return blocks;
     },
 
     settledBlockCount(id) {

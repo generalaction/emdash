@@ -71,7 +71,7 @@ export type CodeLaidOut = {
   lang?: string;
 };
 
-/** Table block: formula-measured, single-line cells with horizontal overflow. */
+/** A cell and its measured line breaks. */
 export type TableCellLayout = {
   text: string;
   lines: string[];

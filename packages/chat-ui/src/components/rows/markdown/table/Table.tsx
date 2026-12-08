@@ -16,7 +16,7 @@
 
 import { BlockFrame } from '@components/engine/block-frame';
 import type { TableLaidOut } from '@core/layout/layout-types';
-import { For } from 'solid-js';
+import { For, Index } from 'solid-js';
 import { tableScroll, tdCell, tdCellLastRow, thCell } from './table-visual.css';
 import { pchatTable, tableCellLine } from './table.css';
 
@@ -33,40 +33,42 @@ export function Table(props: TableProps) {
           style={{ width: `${props.block.tableWidth}px`, 'table-layout': 'fixed' }}
         >
           <colgroup>
-            <For each={props.block.colWidths}>{(w) => <col style={{ width: `${w}px` }} />}</For>
+            <Index each={props.block.colWidths}>
+              {(width) => <col style={{ width: `${width()}px` }} />}
+            </Index>
           </colgroup>
           <thead>
             <tr>
-              <For each={props.block.header}>
+              <Index each={props.block.header}>
                 {(cell) => (
-                  <th scope="col" class={thCell} title={cell.text}>
-                    <For each={cell.lines}>
+                  <th scope="col" class={thCell} title={cell().text}>
+                    <For each={cell().lines}>
                       {(line) => <span class={tableCellLine}>{line}</span>}
                     </For>
                   </th>
                 )}
-              </For>
+              </Index>
             </tr>
           </thead>
           <tbody>
-            <For each={props.block.rows}>
+            <Index each={props.block.rows}>
               {(row, i) => (
                 <tr>
-                  <For each={row}>
+                  <Index each={row()}>
                     {(cell) => (
                       <td
-                        class={`${tdCell}${i() === props.block.rows.length - 1 ? ` ${tdCellLastRow}` : ''}`}
-                        title={cell.text}
+                        class={`${tdCell}${i === props.block.rows.length - 1 ? ` ${tdCellLastRow}` : ''}`}
+                        title={cell().text}
                       >
-                        <For each={cell.lines}>
+                        <For each={cell().lines}>
                           {(line) => <span class={tableCellLine}>{line}</span>}
                         </For>
                       </td>
                     )}
-                  </For>
+                  </Index>
                 </tr>
               )}
-            </For>
+            </Index>
           </tbody>
         </table>
       </div>
