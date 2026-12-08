@@ -547,6 +547,7 @@ export function AcpModelPicker({
   const selectedModel = selectedChoice(model);
   const effortChoice = selectedChoice(effort);
   const selectedEffort = effortChoice && effortName(effortChoice);
+  const triggerLabel = selectedModel?.name ?? selectedEffort ?? 'Model settings';
   const ultracodeValue = ultracode && valueOf(ultracode);
   const ultracodeActive = ultracodeValue === true || ultracodeValue === 'on';
   const controlProps = <T extends ProviderConfigOption>(option: T) => ({
@@ -568,11 +569,13 @@ export function AcpModelPicker({
       <Popover.Trigger
         render={<Button variant="ghost" size="xs" className="max-w-56" />}
         aria-description={activeTraits || undefined}
-        title={[providerName, selectedModel?.name ?? 'Model settings'].filter(Boolean).join(' · ')}
+        title={[providerName, triggerLabel].filter(Boolean).join(' · ')}
       >
         {icon}
-        <span className="min-w-0 truncate">{selectedModel?.name ?? 'Model settings'}</span>
-        {selectedEffort && <span className="shrink-0 text-foreground-muted">{selectedEffort}</span>}
+        <span className="min-w-0 truncate">{triggerLabel}</span>
+        {selectedModel && selectedEffort && (
+          <span className="shrink-0 text-foreground-muted">{selectedEffort}</span>
+        )}
         {marks > 0 && (
           <span aria-hidden="true" className="flex shrink-0 items-center text-foreground-muted">
             <Zap size={11} className="size-[11px]" fill="currentColor" />

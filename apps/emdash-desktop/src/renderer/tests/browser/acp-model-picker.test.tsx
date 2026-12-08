@@ -472,6 +472,11 @@ it('truncates a long choice name without clipping the effort', async () => {
   expect(level.right).toBeLessThanOrEqual(trigger.element().getBoundingClientRect().right);
 });
 
+it('labels an effort-only picker with its current setting', async () => {
+  await act(async () => root.render(<AcpModelPicker options={[effort]} />));
+  await expect.element(page.getByRole('button', { name: 'Extra High', exact: true })).toBeVisible();
+});
+
 it.each(['top', 'bottom'] as const)(
   'fits nested choices at the %s right edge of a narrow window',
   async (edge) => {
