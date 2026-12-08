@@ -96,6 +96,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
   private readonly _layoutOpener:
     | ((kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void)
     | null;
+  private readonly _paneForTab: (id: string) => PaneStore<R> | undefined;
   private readonly _closedTabHistory: Array<{
     desc: TabDescriptor;
     index: number;
@@ -115,12 +116,14 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     ctx: TabViewContext,
     opts?: {
       layoutOpener?: (kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void;
+      paneForTab?: (id: string) => PaneStore<R> | undefined;
       isViewActive?: () => boolean;
     }
   ) {
     this.registry = registry;
     this._ctx = ctx;
     this._layoutOpener = opts?.layoutOpener ?? null;
+    this._paneForTab = opts?.paneForTab ?? (() => this);
     this._isViewActive = opts?.isViewActive ?? (() => false);
 
     makeObservable(this, {
@@ -656,26 +659,30 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
         entry.isPreview = false;
       }),
       close: (opts?: { force?: boolean }): Promise<boolean> => {
+        // A split or drag transfers the resource, not its handle. Resolve the owner
+        // again on removal: the tab can also move while an async veto is pending.
+        const remove = () => this._paneForTab(entry.tabId)?._removeTab(entry.tabId);
         if (opts?.force) {
-          runInAction(() => this._removeTab(entry.tabId));
+          runInAction(remove);
           return Promise.resolve(true);
         }
         // User-style close: run onBeforeClose veto.
-        const entryRef = this.entries.get(entry.tabId);
-        if (!entryRef) return Promise.resolve(false);
-        const resource = this._resources.get(entry.tabId);
-        if (resource && this.registry.has(entryRef.kind)) {
-          const def = this.registry.get(entryRef.kind);
+        const pane = this._paneForTab(entry.tabId);
+        const entryRef = pane?.entries.get(entry.tabId);
+        if (!pane || !entryRef) return Promise.resolve(false);
+        const resource = pane._resources.get(entry.tabId);
+        if (resource && pane.registry.has(entryRef.kind)) {
+          const def = pane.registry.get(entryRef.kind);
           if (def.onBeforeClose) {
             return Promise.resolve(
-              def.onBeforeClose(entryRef as never, resource as never, this._ctx)
+              def.onBeforeClose(entryRef as never, resource as never, pane._ctx)
             ).then((proceed) => {
-              if (proceed) runInAction(() => this._removeTab(entry.tabId));
+              if (proceed) runInAction(remove);
               return proceed;
             });
           }
         }
-        runInAction(() => this._removeTab(entry.tabId));
+        runInAction(remove);
         return Promise.resolve(true);
       },
       open: (
