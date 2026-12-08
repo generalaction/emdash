@@ -48,14 +48,16 @@ function isOnOffOption(option: ProviderConfigOption) {
   return choices.length === 2 && choices.every(({ value }) => value === 'on' || value === 'off');
 }
 
-function speedMarks(option: ProviderConfigOption, value: string | boolean | undefined) {
+function speedTrait(option: ProviderConfigOption, value: string | boolean | undefined) {
   const choice = providerChoices(option).find((item) => item.value === value);
   const labels = choice ? [choice.name, choice.value] : [];
   if (value === true || value === 'on') labels.push(option.name, option.id);
   const speeds = labels.map((label) => label.toLowerCase().replace(/[-_\s]/g, ''));
-  if (speeds.includes('ultrafast') || speeds.includes('ultrafastmode')) return 2;
-  if (speeds.includes('fast') || speeds.includes('fastmode')) return 1;
-  return 0;
+  if (speeds.includes('ultrafast') || speeds.includes('ultrafastmode'))
+    return { marks: 2, label: 'Ultrafast' };
+  if (speeds.includes('fast') || speeds.includes('fastmode')) return { marks: 1, label: 'Fast' };
+  if (value === true || value === 'on') return { marks: 1, label: option.name };
+  return { marks: 0, label: value !== 'off' ? choice?.name : undefined };
 }
 
 function effortName(choice: Choice) {
@@ -537,7 +539,7 @@ export function AcpModelPicker({
     if (option === ultracode) return undefined;
     if (option.type === 'boolean') return option.currentValue;
     // Older adapters expose these toggles as compatible on/off selects.
-    if (isFastOption(option) && isOnOffOption(option)) {
+    if (isSpeedOption(option) && isOnOffOption(option)) {
       return option.currentValue;
     }
     return undefined;
@@ -555,11 +557,15 @@ export function AcpModelPicker({
     value: valueOf(option),
     onChange,
   });
-  const marks = Math.max(0, ...speeds.map((speed) => speedMarks(speed, valueOf(speed))));
+  const speedTraits = speeds.map((speed) => speedTrait(speed, valueOf(speed)));
+  const marks = Math.max(0, ...speedTraits.map(({ marks }) => marks));
   const hasSettings = Boolean(effort || additional.length);
   const hasFooter = Boolean(ultracode || access || speeds.length);
-  const speedLabel = marks === 2 ? 'Ultrafast' : marks === 1 ? 'Fast' : undefined;
-  const activeTraits = [providerName, speedLabel, ultracodeActive ? 'Ultracode' : undefined]
+  const activeTraits = [
+    providerName,
+    ...speedTraits.map(({ label }) => label),
+    ultracodeActive ? 'Ultracode' : undefined,
+  ]
     .filter(Boolean)
     .join(', ');
   const columns = model && hasSettings;
@@ -652,7 +658,7 @@ export function AcpModelPicker({
             }}
           >
             {speeds.map((option) =>
-              option.type === 'boolean' || (isFastOption(option) && isOnOffOption(option)) ? (
+              option.type === 'boolean' || isOnOffOption(option) ? (
                 <FooterToggle
                   key={option.id}
                   {...controlProps(option)}

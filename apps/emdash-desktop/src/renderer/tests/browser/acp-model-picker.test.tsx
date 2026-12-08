@@ -477,6 +477,31 @@ it('labels an effort-only picker with its current setting', async () => {
   await expect.element(page.getByRole('button', { name: 'Extra High', exact: true })).toBeVisible();
 });
 
+it('names provider-defined speed toggles and announces opaque active tiers', async () => {
+  const speed = { ...model, id: 'performance', name: 'Priority processing', category: 'speed' };
+  const change = vi.fn();
+  const render = (currentValue: string, options: { name: string; value: string }[]) =>
+    act(async () =>
+      root.render(
+        <AcpModelPicker options={[model, { ...speed, currentValue, options }]} onChange={change} />
+      )
+    );
+  await render('on', [
+    { name: 'On', value: 'on' },
+    { name: 'Off', value: 'off' },
+  ]);
+  const trigger = page.getByRole('button', { name: 'Default (recommended)' });
+  await expect.element(trigger).toHaveAccessibleDescription('Priority processing');
+  await act(async () => trigger.click());
+  await act(async () => page.getByRole('button', { name: 'Priority processing' }).click());
+  expect(change).toHaveBeenLastCalledWith('performance', 'off');
+  await render('tier2', [
+    { name: 'Standard', value: 'tier1' },
+    { name: 'Priority', value: 'tier2' },
+  ]);
+  await expect.element(trigger).toHaveAccessibleDescription('Priority');
+});
+
 it.each(['top', 'bottom'] as const)(
   'fits nested choices at the %s right edge of a narrow window',
   async (edge) => {
