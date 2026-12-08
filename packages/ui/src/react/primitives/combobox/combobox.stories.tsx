@@ -10,18 +10,25 @@ const meta: Meta = {
 };
 
 export default meta;
-type Story = StoryObj;
+type Story = StoryObj<{ scrollChaining?: boolean }>;
 
 const FRUITS = ['Apple', 'Banana', 'Cherry', 'Grape', 'Mango', 'Orange', 'Peach', 'Plum'];
 const VEGGIES = ['Carrot', 'Celery', 'Pea', 'Spinach', 'Tomato', 'Zucchini'];
 
 export const Default: Story = {
-  render: () => (
+  args: { scrollChaining: false },
+  argTypes: {
+    scrollChaining: {
+      control: 'boolean',
+      description: 'Let wheel scrolling continue into the surrounding page.',
+    },
+  },
+  render: ({ scrollChaining }) => (
     <Box className={s.w64}>
       <Combobox.Root>
         <Combobox.Input placeholder="Search fruits…" showTrigger showClear />
         <Combobox.Content>
-          <Combobox.List>
+          <Combobox.List scrollChaining={scrollChaining}>
             {FRUITS.map((fruit) => (
               <Combobox.Item key={fruit} value={fruit}>
                 {fruit}
