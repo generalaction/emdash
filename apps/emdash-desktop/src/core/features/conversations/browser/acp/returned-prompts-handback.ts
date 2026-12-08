@@ -11,6 +11,7 @@ export type ReturnedPromptsStore<TDraft> = {
   composer: { getText(): string; setText(text: string): void };
   /** The draft text the draft memento saves. */
   draftText: { set(text: string): void };
+  clearPendingIfReturned?(prompts: readonly QueuedPrompt[]): void;
   queuedEdit?: {
     read(): { id: string; text: string } | null;
     clear(): void;
@@ -85,6 +86,7 @@ async function handBack<TDraft>(
   const draft = { text: store.composer.getText(), attachmentIds: store.attachmentIds() };
   const { text, attachments, added } = appendReturnedPrompts(draft, prompts);
   runInAction(() => {
+    store.clearPendingIfReturned?.(returned);
     if (added.length > 0) {
       if (text !== draft.text) store.composer.setText(text);
       store.draftText.set(text);

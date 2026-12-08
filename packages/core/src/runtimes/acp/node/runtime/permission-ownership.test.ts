@@ -5,6 +5,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
+import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
 import { FakeAcpAgent, makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
@@ -110,7 +111,7 @@ async function workingChat() {
     turn.resolve({ stopReason: 'end_turn' });
     await vi.waitFor(() => expect(c.state().activeTurnId).toBeNull());
   };
-  return { ...c, endTurn };
+  return { ...c, endTurn, turn };
 }
 
 async function workingChatWithChild() {
@@ -120,6 +121,26 @@ async function workingChatWithChild() {
 }
 
 describe('permission requests and the session that owns them', () => {
+  it('a lost session cancels its open permissions and children without returning work already started', async () => {
+    const { rt, agent, ask, pending, state, turn } = await workingChatWithChild();
+    const parent = ask('session-1');
+    const child = ask('child-1');
+    try {
+      await vi.waitFor(() => expect(pending()).toHaveLength(2));
+      await rt.sendPrompt('conv-a', { text: 'not sent' });
+      turn.reject({ code: -32002, data: { sessionId: 'session-1' } });
+      await vi.waitFor(() => expect(state().suspended).toBe(true));
+      expect(await Promise.all([parent, child])).toEqual([CANCELLED, CANCELLED]);
+      expect(pending()).toEqual([]);
+      expect(agent.cancel).toHaveBeenCalledWith({ sessionId: 'child-1' });
+      const returned = peek(rt.sessionLiveModels('conv-a')!.states.state)?.returnedPrompts;
+      expect(returned?.map((p) => p.text)).toEqual(['not sent']);
+      expect(agent.prompt).toHaveBeenCalledOnce();
+    } finally {
+      await rt.dispose();
+    }
+  });
+
   it('a running background subagent’s request stays answerable after the parent turn', async () => {
     const { rt, ask, pending, endTurn } = await workingChatWithChild();
     const own = ask('session-1');

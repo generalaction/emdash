@@ -263,6 +263,13 @@ export class AcpChatStore {
             conversationId: this.conversationId,
             composer: this.composerModel,
             draftText: this._draftText,
+            clearPendingIfReturned: (prompts) => {
+              const pending = this.chatState.session.state.pendingPrompt;
+              if (pending && prompts.some((p) => p.id === pending.id)) {
+                this.chatState.session.setPendingPrompt(null);
+                this._syncMessageCount();
+              }
+            },
             queuedEdit: {
               read: () => {
                 const edit = this.queuedPromptEdit;

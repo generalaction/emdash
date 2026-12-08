@@ -15,6 +15,7 @@ import {
 } from '#runtimes/acp/node/connection/source';
 import { SessionCell } from '#runtimes/acp/node/session/cell';
 import type { SessionCellCallbacks } from '#runtimes/acp/node/session/cell-deps';
+import { isSessionNotFound } from '#runtimes/acp/node/session/session-not-found';
 import type { IAcpBehavior } from '#services/agent-plugins/api/plugins';
 import type { ConversationHandle } from './conversation-handle';
 import type { ConnectionLeaseState, SessionRecord } from './conversation-types';
@@ -113,6 +114,7 @@ export class SessionMaterializer {
           input,
           connection,
           connectionLeaseState,
+          binding.behavior,
           input.sessionId,
           epoch,
           scope
@@ -206,6 +208,7 @@ export class SessionMaterializer {
           input,
           connection,
           connectionLeaseState,
+          binding.behavior,
           response.sessionId,
           epoch,
           scope
@@ -289,6 +292,7 @@ export class SessionMaterializer {
     input: AcpStartInput,
     connection: AcpConnectionEntry,
     connectionLeaseState: ConnectionLeaseState,
+    behavior: IAcpBehavior,
     acpSessionId: string,
     epoch: number,
     scope: Scope
@@ -317,6 +321,7 @@ export class SessionMaterializer {
       providerId: input.providerId,
       acpSessionId,
       agent: connection.agent,
+      isSessionNotFound: behavior.isSessionNotFound,
       resolveAttachment: this.deps.resolveAttachment,
       logger: this.deps.logger,
       childTranscriptRoute: (sessionId) =>
@@ -480,30 +485,4 @@ function providerErrorDetails(error: unknown): { code?: number; providerMessage?
     ...(code !== undefined && { code }),
     ...(message !== undefined && { providerMessage: redactSecrets(message).slice(0, 2_000) }),
   };
-}
-
-function isSessionNotFound(
-  error: unknown,
-  sessionId: string,
-  providerCheck?: (error: unknown, sessionId: string) => boolean
-): boolean {
-  const seen = new Set<object>();
-  while (error && typeof error === 'object' && !seen.has(error)) {
-    seen.add(error);
-    if (providerCheck?.(error, sessionId)) return true;
-    const data = 'data' in error ? error.data : undefined;
-    // ACP "resource not found" names the session as `sessionId` (SDK 2.x adapters) or as
-    // the resource `uri` (older adapters).
-    if (
-      'code' in error &&
-      error.code === -32002 &&
-      data &&
-      typeof data === 'object' &&
-      (('sessionId' in data && data.sessionId === sessionId) ||
-        ('uri' in data && data.uri === sessionId))
-    )
-      return true;
-    error = 'cause' in error ? error.cause : undefined;
-  }
-  return false;
 }
