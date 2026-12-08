@@ -379,3 +379,200 @@ it('renders cached turns immediately while session startup is pending and reconc
     registrySpy.mockRestore();
   }
 });
+
+it('defers startSession on cached suspended chats until prompt submit, then reconciles history', async () => {
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext({});
+  fixture.context = context;
+  fixture.getCachedHistory.mockResolvedValueOnce({
+    turns: [previous],
+    nextCursor: null,
+    sessionId: 'sess-lazy',
+    updatedAt: Date.now(),
+  });
+
+  const entry = observable({
+    data: {
+      id: 'conv-lazy',
+      taskId: 'task-lazy',
+      title: 'Lazy',
+      providerId: 'claude',
+      sessionId: 'sess-lazy' as string | null,
+      createdAt: '2026-04-01T00:00:00.000Z',
+      updatedAt: '2026-04-01T00:00:00.000Z',
+      lastInteractedAt: null,
+      isInitialConversation: false,
+      type: 'acp' as const,
+    },
+  });
+  const registrySpy = vi.spyOn(conversationRegistry, 'get').mockReturnValue({
+    conversations: new Map([['conv-lazy', entry]]),
+  } as never);
+  const live = {
+    sessionState: remote<SessionState>({
+      lifecycle: 'closed',
+      suspended: true,
+      activeTurnId: null,
+      transcript: null,
+      pendingPermissions: [],
+      lastStopReason: null,
+      lastTurnErrored: false,
+      queuedPrompts: [],
+      agentTurnActive: false,
+      backgroundAgentCount: 0,
+      isGenerating: false,
+      canSubmit: true,
+      canCancel: false,
+    }),
+    plan: remote(null),
+    config: remote({ availableCommands: [], options: [] }),
+    usage: remote(null),
+    terminals: remote([]),
+    mcpServers: remote([]),
+    startSession: vi.fn(async () => ok({ sessionId: 'sess-lazy' })),
+    loadHistory: vi.fn(async () => ok(availableHistory([previous, current], 2))),
+    sendPrompt: vi.fn(async () => {
+      // Simulate runtime waking during sendPrompt and publishing live transcript snapshot.
+      live.sessionState.set({
+        ...live.sessionState.current(),
+        lifecycle: 'ready',
+        suspended: undefined,
+        transcript: transcriptSnapshot(null, 2, 1),
+      });
+      return ok({ queued: false });
+    }),
+    exportTranscript: vi.fn(async () => ok('{}')),
+    usable: true,
+    revalidate: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  };
+  const create = vi
+    .spyOn(AcpLiveSession, 'create')
+    .mockResolvedValue(live as unknown as AcpLiveSession);
+
+  let store: AcpChatStore | undefined;
+  try {
+    store = new AcpChatStore('conv-lazy', 'project-lazy', 'task-lazy');
+    store.bootstrap();
+
+    await vi.waitFor(() => expect(store!.historyLoading).toBe(false));
+    expect(live.startSession).not.toHaveBeenCalled();
+    expect(live.loadHistory).not.toHaveBeenCalled();
+    expect(store.historyKnown).toBe(true);
+    expect(store.isEmpty).toBe(false);
+    expect(store.affordances.canSubmit).toBe(true);
+    expect(store.chatState.transcript.isCached).toBe(true);
+    expect(store.chatState.transcript.state.displayTurns.map((t) => t.id)).toEqual(['previous']);
+
+    // Submitting a prompt wakes via sendPrompt and reconciles cached turns with authoritative history.
+    store.submitPrompt('Follow up');
+    await vi.waitFor(() => expect(live.sendPrompt).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(live.loadHistory).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(store!.chatState.transcript.isCached).toBe(false));
+    expect(store.chatState.transcript.state.displayTurns.map((t) => t.id)).toEqual([
+      'previous',
+      'current',
+    ]);
+  } finally {
+    fixture.getCachedHistory.mockResolvedValue(null);
+    store?.dispose();
+    context.dispose();
+    create.mockRestore();
+    registrySpy.mockRestore();
+  }
+});
+
+it('wakes a suspended lazy chat on demand for export and surfaces auth_required on failed submit', async () => {
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext({});
+  fixture.context = context;
+  fixture.getCachedHistory.mockResolvedValueOnce({
+    turns: [previous],
+    nextCursor: null,
+    sessionId: 'sess-lazy-err',
+    updatedAt: Date.now(),
+  });
+
+  const entry = observable({
+    data: {
+      id: 'conv-lazy-err',
+      taskId: 'task-lazy-err',
+      title: 'Lazy Err',
+      providerId: 'claude',
+      sessionId: 'sess-lazy-err' as string | null,
+      createdAt: '2026-04-01T00:00:00.000Z',
+      updatedAt: '2026-04-01T00:00:00.000Z',
+      lastInteractedAt: null,
+      isInitialConversation: false,
+      type: 'acp' as const,
+    },
+  });
+  const registrySpy = vi.spyOn(conversationRegistry, 'get').mockReturnValue({
+    conversations: new Map([['conv-lazy-err', entry]]),
+  } as never);
+  const live = {
+    sessionState: remote<SessionState>({
+      lifecycle: 'closed',
+      suspended: true,
+      activeTurnId: null,
+      transcript: null,
+      pendingPermissions: [],
+      lastStopReason: null,
+      lastTurnErrored: false,
+      queuedPrompts: [],
+      agentTurnActive: false,
+      backgroundAgentCount: 0,
+      isGenerating: false,
+      canSubmit: true,
+      canCancel: false,
+    }),
+    plan: remote(null),
+    config: remote({ availableCommands: [], options: [] }),
+    usage: remote(null),
+    terminals: remote([]),
+    mcpServers: remote([]),
+    startSession: vi.fn(async () => ({
+      success: false as const,
+      error: { type: 'invalid_state' as const, message: 'export wake stopped' },
+    })),
+    loadHistory: vi.fn(async () => ok(availableHistory([previous]))),
+    sendPrompt: vi.fn(async () => ({
+      success: false as const,
+      error: {
+        type: 'auth_required' as const,
+        cause: { name: 'AuthError', message: 'Sign in required' },
+      },
+    })),
+    exportTranscript: vi.fn(async () => ok('{}')),
+    usable: true,
+    revalidate: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  };
+  const create = vi
+    .spyOn(AcpLiveSession, 'create')
+    .mockResolvedValue(live as unknown as AcpLiveSession);
+
+  let store: AcpChatStore | undefined;
+  try {
+    store = new AcpChatStore('conv-lazy-err', 'project-lazy-err', 'task-lazy-err');
+    store.bootstrap();
+    await vi.waitFor(() => expect(store!.historyLoading).toBe(false));
+    expect(live.startSession).not.toHaveBeenCalled();
+
+    // Export wakes the suspended session on demand.
+    store.exportTranscript('parsed');
+    await vi.waitFor(() => expect(live.startSession).toHaveBeenCalledOnce());
+    expect(live.exportTranscript).not.toHaveBeenCalled();
+
+    // Failed wake on submit surfaces auth_required and restores the unsent prompt.
+    store.submitPrompt('Needs auth');
+    await vi.waitFor(() => expect(store!.loadError?.kind).toBe('auth_required'));
+    expect(store.draftText).toBe('Needs auth');
+  } finally {
+    fixture.getCachedHistory.mockResolvedValue(null);
+    store?.dispose();
+    context.dispose();
+    create.mockRestore();
+    registrySpy.mockRestore();
+  }
+});
