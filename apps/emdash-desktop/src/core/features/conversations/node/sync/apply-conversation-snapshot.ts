@@ -10,10 +10,11 @@ import {
   liveConversations,
   type ConversationRegistry,
 } from '@core/features/conversations/api/node/registry';
-import type { ConversationConfig } from '@core/primitives/conversations/api';
+import type { ConversationConfig, ConversationEvent } from '@core/primitives/conversations/api';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import type { ConversationRow } from '@core/services/app-db/node/schema';
+import { conversationWireEvents } from '../event-host';
 
 export type ConversationHostIdentity = Readonly<{
   location: 'local' | 'remote';
@@ -50,19 +51,24 @@ export async function applyConversationSnapshot(
 ): Promise<ApplyConversationSnapshotResult> {
   const now = new Date().toISOString();
   const registry = createConversationRegistry(input.db, { now: () => now });
-  const result = input.db.transaction((tx) =>
+  const { result, changedEvents } = input.db.transaction((tx) =>
     applyConversationSnapshotTx(tx, input, registry, now)
   );
   appDbPokes.conversations.poke({});
+  for (const event of changedEvents) {
+    conversationWireEvents.emit(undefined, event);
+  }
   return result;
 }
+
+type ChangedConversationEvent = Extract<ConversationEvent, { type: 'changed' }>;
 
 function applyConversationSnapshotTx(
   tx: DrizzleTx,
   input: ApplyConversationSnapshotInput,
   registry: ConversationRegistry,
   now: string
-): ApplyConversationSnapshotResult {
+): { result: ApplyConversationSnapshotResult; changedEvents: ChangedConversationEvent[] } {
   const observedAt = input.observedAt ?? now;
   const hostRows = loadLiveHostRows(tx, input.host);
   const counts: ApplyConversationSnapshotResult = {
@@ -72,6 +78,7 @@ function applyConversationSnapshotTx(
     untracked: 0,
     purgedTombstones: 0,
   };
+  const changedEvents: ChangedConversationEvent[] = [];
 
   const seen = new Set<string>();
   for (const record of Object.values(input.records)) {
@@ -80,11 +87,12 @@ function applyConversationSnapshotTx(
     // A row cached from another host converges here too: source host is a refreshable
     // field, and the last-observed host wins on duplicated ids (spec §5).
     const existing = registry.getLive(record.conversationId, tx);
+    const observation = observationFor(record, input.host, observedAt);
     if (existing === undefined) {
       registry.adopt(
         {
           id: record.conversationId,
-          ...observationFor(record, input.host, observedAt),
+          ...observation,
           createdAt: isoFromMs(record.createdAt),
         },
         tx
@@ -92,8 +100,10 @@ function applyConversationSnapshotTx(
       counts.adopted += 1;
       continue;
     }
-    registry.refresh(record.conversationId, observationFor(record, input.host, observedAt), tx);
+    registry.refresh(record.conversationId, observation, tx);
     counts.refreshed += 1;
+    const event = diffTaskLinkedConversation(existing, observation);
+    if (event) changedEvents.push(event);
   }
 
   for (const row of hostRows) {
@@ -118,7 +128,54 @@ function applyConversationSnapshotTx(
     }
   }
 
-  return counts;
+  return { result: counts, changedEvents };
+}
+
+function diffTaskLinkedConversation(
+  existing: ConversationRow,
+  next: ReturnType<typeof observationFor>
+): ChangedConversationEvent | null {
+  if (existing.taskId === null || existing.projectId === null) return null;
+  const changes: ChangedConversationEvent['changes'] = {};
+  if (existing.title !== next.title) changes.title = next.title;
+  if (existing.providerSessionId !== next.providerSessionId) {
+    changes.sessionId = next.providerSessionId ?? undefined;
+  }
+  if (existing.lastSessionActivityAt !== next.lastSessionActivityAt) {
+    changes.lastInteractedAt = next.lastSessionActivityAt;
+  }
+  const prevOptions = existing.config?.type === 'acp' ? existing.config.options : undefined;
+  const nextOptions = next.config?.type === 'acp' ? next.config.options : undefined;
+  if (!sameOptions(prevOptions, nextOptions)) {
+    changes.options = nextOptions;
+  }
+  const prevModel = existing.config?.type === 'pty' ? existing.config.model : undefined;
+  const nextModel = next.config?.type === 'pty' ? next.config.model : undefined;
+  if (prevModel !== nextModel) changes.model = nextModel;
+  const prevAutoApprove = existing.config?.type === 'pty' ? existing.config.autoApprove : undefined;
+  const nextAutoApprove = next.config?.type === 'pty' ? next.config.autoApprove : undefined;
+  if (prevAutoApprove !== nextAutoApprove) changes.autoApprove = nextAutoApprove;
+
+  if (Object.keys(changes).length === 0) return null;
+  return {
+    type: 'changed',
+    conversationId: existing.id,
+    taskId: existing.taskId,
+    projectId: existing.projectId,
+    changes,
+  };
+}
+
+function sameOptions(
+  left: Record<string, string | boolean> | undefined,
+  right: Record<string, string | boolean> | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key) => left[key] === right[key]);
 }
 
 function loadLiveHostRows(tx: DrizzleTx, host: ConversationHostIdentity): ConversationRow[] {

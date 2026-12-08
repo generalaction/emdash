@@ -1,7 +1,8 @@
 import type { ConversationRecord } from '@emdash/core/runtimes/conversations/api';
 import { openFixture } from '@tooling/utils/db';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
+import { conversationWireEvents } from '../event-host';
 import { applyConversationSnapshot } from './apply-conversation-snapshot';
 
 const LOCAL_HOST = { location: 'local', sshConnectionId: null } as const;
@@ -352,5 +353,74 @@ describe('applyConversationSnapshot', () => {
       location: 'local',
       sshConnectionId: null,
     });
+  });
+
+  it('emits changed wire events when host snapshots update task-linked conversation fields', async () => {
+    seedTask('project-1', 'task-1');
+    const registry = createConversationRegistry(fixture.db);
+    registry.register({
+      id: 'conv-1',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      title: 'New chat',
+      provider: 'claude',
+      type: 'acp',
+      config: { version: '1', type: 'acp' },
+      location: 'local',
+    });
+
+    const emitSpy = vi.spyOn(conversationWireEvents, 'emit');
+    try {
+      await applyConversationSnapshot({
+        db: fixture.db,
+        host: LOCAL_HOST,
+        records: {
+          'conv-1': hostRecord({
+            conversationId: 'conv-1',
+            title: 'Named chat',
+            providerSessionId: 'provider-session-1',
+            lastSessionActivityAt: Date.parse('2026-01-05T00:00:00.000Z'),
+            config: { version: '1', type: 'acp', options: { model: 'opus' } },
+          }),
+          'unlinked-1': hostRecord({
+            conversationId: 'unlinked-1',
+            providerSessionId: 'provider-session-unlinked',
+          }),
+        },
+      });
+
+      expect(emitSpy).toHaveBeenCalledTimes(1);
+      expect(emitSpy).toHaveBeenCalledWith(undefined, {
+        type: 'changed',
+        conversationId: 'conv-1',
+        taskId: 'task-1',
+        projectId: 'project-1',
+        changes: {
+          title: 'Named chat',
+          sessionId: 'provider-session-1',
+          lastInteractedAt: '2026-01-05T00:00:00.000Z',
+          options: { model: 'opus' },
+        },
+      });
+
+      // Identical replay emits no duplicate change event.
+      emitSpy.mockClear();
+      await applyConversationSnapshot({
+        db: fixture.db,
+        host: LOCAL_HOST,
+        records: {
+          'conv-1': hostRecord({
+            conversationId: 'conv-1',
+            title: 'Named chat',
+            providerSessionId: 'provider-session-1',
+            lastSessionActivityAt: Date.parse('2026-01-05T00:00:00.000Z'),
+            config: { version: '1', type: 'acp', options: { model: 'opus' } },
+          }),
+        },
+      });
+      expect(emitSpy).not.toHaveBeenCalled();
+    } finally {
+      emitSpy.mockRestore();
+    }
   });
 });

@@ -749,6 +749,102 @@ describe('createConversationsWireController', () => {
     await lease?.release();
     expect(resolvedHosts).toEqual([]);
   });
+
+  it('skips provider env and launch context resolution for loadHistory, control RPCs, and live models', async () => {
+    const getProviderEnv = vi.fn(async () => ({ SHOULD_NOT_RUN: '1' }));
+    const resolveLaunchContext = vi.fn(async () =>
+      ok({
+        workspace: {
+          workspaceId: 'workspace-1',
+          projectId: target.projectId,
+          host: LOCAL_HOST_REF,
+          path: target.workspacePath,
+        },
+        tmux: false,
+        env: {},
+      })
+    );
+    const db = {
+      select: vi.fn(() => ({
+        from: () => ({
+          leftJoin: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  projectId: target.projectId,
+                  taskId: target.taskId,
+                  providerId: target.providerId,
+                  sessionId: 'session-1',
+                  config: { version: '1', type: 'acp' },
+                  type: 'acp',
+                  workspaceId: 'workspace-1',
+                },
+              ],
+            }),
+          }),
+        }),
+      })),
+    };
+    const fakeSource: LiveSource = {
+      snapshot: async () => ({ generation: 1, sequence: 0, timestamp: 0, data: {} }),
+      subscribe: () => () => {},
+    };
+    const loadHistory = vi.fn(async () =>
+      ok({
+        kind: 'available' as const,
+        turns: [],
+        nextCursor: null,
+        position: { generation: 'g', historyRevision: 0, lastCommittedTurnSeq: null },
+        coverage: { fromSeq: null, beforeSeq: null },
+      })
+    );
+    const cancelTurn = vi.fn(async () => ok());
+    const attach = vi.fn(async () => ok({ sessionId: 'session-1' }));
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () =>
+          ok({
+            acp: {
+              attach,
+              loadHistory,
+              cancelTurn,
+              session: {
+                state: () => ({ asLiveSource: () => fakeSource }),
+              },
+            },
+          }),
+      } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => ({ host: LOCAL_HOST_REF, path: target.workspacePath })),
+      },
+      getProviderEnv,
+      sessionLaunchContexts: { resolve: resolveLaunchContext },
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+    });
+
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    await controller.call('acp.cancelTurn', { conversationId: target.conversationId });
+    const topic = encodeTopic(conversationsContract.acp.session.states.state.id, {
+      conversationId: target.conversationId,
+    });
+    const lease = controller.acquireLive(topic);
+    await lease?.ready();
+    await lease?.release();
+
+    expect(getProviderEnv).not.toHaveBeenCalled();
+    expect(resolveLaunchContext).not.toHaveBeenCalled();
+
+    await controller.call('acp.attach', { conversationId: target.conversationId });
+    expect(getProviderEnv).toHaveBeenCalledTimes(1);
+    expect(resolveLaunchContext).toHaveBeenCalledTimes(1);
+  });
 });
 
 function setupController(options: {
