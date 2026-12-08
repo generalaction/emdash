@@ -1,28 +1,34 @@
 import { useState } from 'react';
 import { repositoryNameError } from '@core/features/repository/api/browser/repository-name';
 import { useRepositoryOwnerSelect } from '@core/features/repository/api/browser/use-repository-owner-select';
+import type { ProjectPathInspection } from '@core/primitives/projects/api';
 
-export function usePickMode() {
-  const [path, setPath] = useState('');
-  const [initGitRepository, setinitGitRepository] = useState<boolean>(false);
-
-  const handlePathChange = (newPath: string) => {
-    setPath(newPath);
-    setinitGitRepository(false);
-  };
-
-  const isValid = path.trim().length > 0;
-
+export function resolvePickTarget(
+  pickedPath: string,
+  inspection: ProjectPathInspection | undefined,
+  initializeOverride: boolean | undefined
+) {
+  const enclosing = inspection?.enclosingRepository;
+  const pickedProject = inspection?.isGitRepo ? inspection.existingProject : undefined;
+  const canInitialize =
+    !!inspection?.isDirectory &&
+    !inspection.error &&
+    !pickedProject &&
+    (!inspection.isGitRepo || !!enclosing);
+  const initGitRepository =
+    canInitialize && (initializeOverride ?? enclosing?.hasTrackedFiles === false);
+  const parentTarget = !initGitRepository && !pickedProject ? enclosing : undefined;
   return {
-    path,
+    pickedPath,
+    enclosing,
+    path: parentTarget?.path ?? pickedPath,
     initGitRepository,
-    setinitGitRepository,
-    handlePathChange,
-    isValid,
+    canInitialize,
+    existingProject: pickedProject ?? parentTarget?.project,
   };
 }
 
-export type PickModeState = ReturnType<typeof usePickMode>;
+export type PickTarget = ReturnType<typeof resolvePickTarget>;
 export type CreateRepositoryModeState = ReturnType<typeof useCreateRepositoryMode>;
 export type CloneModeState = ReturnType<typeof useCloneMode>;
 

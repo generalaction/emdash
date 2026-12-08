@@ -1,5 +1,5 @@
 import { SettingsRow } from '@emdash/ui/react/patterns';
-import { Field, Input, Select, Separator, Switch } from '@emdash/ui/react/primitives';
+import { Alert, Field, Input, Select, Separator, Switch } from '@emdash/ui/react/primitives';
 import { Github, Gitlab } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { ProviderIdentityStrip } from '@core/features/integrations/contributions/browser/provider-identity-strip';
@@ -8,28 +8,33 @@ import type { Resolved } from '@core/primitives/project-settings/api';
 import type { ProviderAccountSummary } from '@core/primitives/provider-accounts/api';
 import { type Strategy } from './add-project-modal';
 import { DirectoryField } from './local-directory-selector';
-import { type CloneModeState, type CreateRepositoryModeState, type PickModeState } from './modes';
+import { type CloneModeState, type CreateRepositoryModeState, type PickTarget } from './modes';
 import { OwnerSelector } from './owner-selector';
 import { type ProjectDirectoryPickerClient } from './project-directory-picker';
 
 export function PickExistingPanel({
   strategy,
   connectionId,
-  state,
+  onPick,
+  target,
+  onInitializeChange,
   getProjectsClient,
   inspectionError,
+  pickError,
   untrustedRepositoryNotice,
-  showInitializeGitPrompt,
 }: {
   strategy: Strategy;
   connectionId?: string;
-  state: PickModeState;
+  onPick(path: string): void;
+  target: PickTarget;
+  onInitializeChange(value: boolean): void;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
   inspectionError?: string;
+  pickError?: string;
   /** Replaces the inspection error when Git refused the repository for its ownership. */
   untrustedRepositoryNotice?: ReactNode;
-  showInitializeGitPrompt: boolean;
 }) {
+  const { enclosing } = target;
   return (
     <Field.Group>
       <Field.Root>
@@ -37,8 +42,8 @@ export function PickExistingPanel({
         <DirectoryField
           strategy={strategy}
           connectionId={connectionId}
-          path={state.path}
-          onPathChange={state.handlePathChange}
+          path={target.path}
+          onPathChange={onPick}
           getProjectsClient={getProjectsClient}
           title="Select a local project"
           message="Select a project directory to open"
@@ -53,22 +58,55 @@ export function PickExistingPanel({
           <p className="p-2 text-xs text-foreground-muted">{inspectionError}</p>
         </div>
       )}
-      {showInitializeGitPrompt && (
+      {(enclosing || target.existingProject || pickError) && (
+        <Alert.Root status={pickError ? 'destructive' : 'info'} className="break-words">
+          {enclosing && target.canInitialize ? (
+            <>
+              <Alert.Title>
+                The folder {target.pickedPath} is inside the Git repository at {enclosing.path}.
+              </Alert.Title>
+              {enclosing.project && (
+                <Alert.Description>
+                  The enclosing repository is already a project: {enclosing.project.name}.
+                  {target.initGitRepository && ' Turn off initialization to go to it.'}
+                </Alert.Description>
+              )}
+              {!target.existingProject && (
+                <Alert.Description>
+                  {target.initGitRepository
+                    ? 'Create will initialize a Git repository in the selected folder and open it as a separate project.'
+                    : 'Create will open the enclosing repository as the project.'}
+                  {target.initGitRepository &&
+                    enclosing.hasTrackedFiles &&
+                    ' Files already tracked by the enclosing repository will stay tracked there.'}
+                </Alert.Description>
+              )}
+            </>
+          ) : target.existingProject ? (
+            <Alert.Title>
+              This folder is already a project: {target.existingProject.name}.
+            </Alert.Title>
+          ) : null}
+          {pickError && <Alert.Description>Could not add project: {pickError}</Alert.Description>}
+        </Alert.Root>
+      )}
+      {target.canInitialize && (
         <div className="overflow-hidden rounded-md border border-border">
-          <p className="border-b border-border bg-background-1 px-2 py-1 text-xs text-foreground-muted">
-            This directory is not a git repository.
-          </p>
+          {!enclosing && (
+            <p className="border-b border-border bg-background-1 px-2 py-1 text-xs text-foreground-muted">
+              This directory is not a git repository.
+            </p>
+          )}
           <div className="p-2">
             <Field.Root orientation="horizontal">
-              <Switch
-                checked={state.initGitRepository}
-                onCheckedChange={state.setinitGitRepository}
-              />
+              <Switch checked={target.initGitRepository} onCheckedChange={onInitializeChange} />
               <Field.Label>Initialize git repository</Field.Label>
             </Field.Root>
-            <p className="mt-1.5 text-xs text-foreground-muted">
-              You can also open this folder now and initialize Git later from the changes view.
-            </p>
+            {!enclosing && (
+              <p className="mt-1.5 text-xs text-foreground-muted">
+                You can also open this folder now and initialize Git later from the changes view.
+              </p>
+            )}
           </div>
         </div>
       )}
