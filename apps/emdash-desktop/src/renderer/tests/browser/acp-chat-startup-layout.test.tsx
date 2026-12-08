@@ -242,6 +242,49 @@ it.each(['closed', 'unusable', 'detached during reorder'])(
   }
 );
 
+it.each(['/foo', '@nomatch', '@file'])(
+  'Escape in a queued edit with %s dismisses only a visible menu first',
+  async (query) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const editor = page.getByRole('textbox', { name: 'Edit queued prompt' });
+    try {
+      await act(async () =>
+        root.render(
+          <ChatComposer
+            queuedPrompts={[{ id: 'one', text: 'original' }]}
+            onEditQueuedPrompt={vi.fn()}
+            onReorderQueuedPrompts={vi.fn()}
+            onDeleteQueuedPrompt={vi.fn()}
+            onSendQueuedPromptNow={vi.fn()}
+            onSubmit={vi.fn()}
+            queryMentions={async (q) =>
+              q === 'file'
+                ? [{ kind: 'file', id: 'file.ts', label: 'file.ts', name: 'file.ts' }]
+                : []
+            }
+          />
+        )
+      );
+      await act(async () => page.getByRole('button', { name: 'Edit queued prompt 1' }).click());
+      await act(async () => userEvent.keyboard(`{ControlOrMeta>}a{/ControlOrMeta}${query}`));
+      if (query === '@file') {
+        await expect.element(page.getByRole('option')).toBeVisible();
+        await act(async () => userEvent.keyboard('{Escape}'));
+        await expect.element(page.getByRole('option')).not.toBeInTheDocument();
+        await expect.element(editor).toHaveFocus();
+      }
+      await act(async () => userEvent.keyboard('{Escape}'));
+      expect(editor.query()).toBeNull();
+      await expect.element(page.getByRole('textbox')).toHaveFocus();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  }
+);
+
 it('edits and sends queued prompts from explicit row actions without disturbing the current draft', async () => {
   await page.viewport(1100, 800);
   fixture.restored = false;
