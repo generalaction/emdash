@@ -57,10 +57,16 @@ copy. From a copied folder it would update the registered one. Those cases keep 
 so does any lookup that fails, is denied or takes longer than a few seconds.
 
 Quitting after a download always installs silently, so `downloadUpdate()` runs the same check and
-sets `autoInstallOnAppQuit` from it. The flag is off until the check says yes. When it stays off, or
-the check ends after the download, quitting installs nothing. The update is offered again at the next
-start, and electron-updater reuses the downloaded file if its checksum still matches. macOS and Linux
-keep the flag on.
+sets `autoInstallOnAppQuit` from it. The flag is off from the start until the check says yes.
+Restart turns it off again before its own check, and it stays off if Restart fails. With the flag off,
+quitting installs nothing. The update is offered again at the next start, and electron-updater reuses
+the downloaded file if its checksum still matches.
+
+electron-updater adds its quit handler once per app run, when a download completes with the flag on.
+A yes that arrives after the first completed download therefore does not install on quit. If an
+earlier attempt failed after adding the handler, a yes that arrives after the retry still does.
+
+macOS and Linux keep the flag on. Do not turn it off there on Restart: `MacUpdater` reads it.
 
 ## Update Feed / Publishing Strategy
 

@@ -112,7 +112,7 @@ export class UpdateService implements Disposable {
   private setupAutoUpdater(): void {
     const autoUpdater = getAutoUpdater();
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoInstallOnAppQuit = process.platform !== 'win32';
     autoUpdater.autoRunAppAfterInstall = true;
     autoUpdater.allowPrerelease = ALLOW_PRERELEASE;
     autoUpdater.allowDowngrade = ALLOW_DOWNGRADE;
@@ -257,18 +257,23 @@ export class UpdateService implements Disposable {
 
   /**
    * Quitting after a download always installs silently, so on Windows it stays off until the check
-   * allows it. electron-updater adds its quit handler when the download finishes, and only if the
+   * allows it. electron-updater adds its quit handler when a download finishes, and only if the
    * flag is on by then. The download does not wait for the check.
    */
   private decideInstallOnQuit(): void {
     if (process.platform !== 'win32') return;
-    const autoUpdater = getAutoUpdater();
-    autoUpdater.autoInstallOnAppQuit = false;
-    const check = ++this.installOnQuitCheck;
+    this.disableInstallOnQuit();
+    const check = this.installOnQuitCheck;
     void shouldInstallSilently().then((silent) => {
-      // A retried download starts a new check, and only the newest one counts.
-      if (check === this.installOnQuitCheck) autoUpdater.autoInstallOnAppQuit = silent;
+      if (check === this.installOnQuitCheck) getAutoUpdater().autoInstallOnAppQuit = silent;
     });
+  }
+
+  /** Also drops a running check. Windows only: the macOS updater reads the flag on Restart. */
+  private disableInstallOnQuit(): void {
+    if (process.platform !== 'win32') return;
+    this.installOnQuitCheck++;
+    getAutoUpdater().autoInstallOnAppQuit = false;
   }
 
   private get hasPendingUpdate(): boolean {
@@ -319,6 +324,8 @@ export class UpdateService implements Disposable {
       );
     }
 
+    // A quit while Restart is still checking must not install silently.
+    this.disableInstallOnQuit();
     this.installRequested = true;
     this.updateState.status = 'installing';
     updateEvents.emit(undefined, { type: 'installing' });

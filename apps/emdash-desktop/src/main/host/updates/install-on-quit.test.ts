@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { UpdateInfo } from 'electron-updater';
 import type { AppAdapter } from 'electron-updater/out/AppAdapter';
 import { NsisUpdater } from 'electron-updater/out/NsisUpdater';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpdateService } from './update-service';
 
 const mocks = vi.hoisted(() => ({ getUpdater: vi.fn(), canInstallSilently: vi.fn() }));
@@ -81,6 +81,7 @@ async function launch() {
   await service.checkForUpdates();
   return {
     service,
+    updater,
     spawn,
     download: async () => {
       service.downloadUpdate();
@@ -90,6 +91,10 @@ async function launch() {
   };
 }
 
+// The first import is slow on a cold cache and should not count against a test's time limit.
+beforeAll(async () => {
+  await import('./update-service');
+}, 60_000);
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.stubEnv('DEV', false);
@@ -134,5 +139,29 @@ describe('quitting after a download on Windows', () => {
     });
     await next.download();
     expect(transfer).toHaveBeenCalledOnce();
+  });
+
+  it('installs after a retry whose check ends last, if the failed attempt added the quit handler', async () => {
+    let allow = (_: boolean) => {};
+    mocks.canInstallSilently
+      .mockResolvedValueOnce(true)
+      .mockReturnValueOnce(new Promise<boolean>((resolve) => (allow = resolve)));
+    // electron-updater adds the handler, then fails to copy the blockmap because it is a folder.
+    const blockmap = join(dir, 'updater', 'pending', 'current.blockmap');
+    transfer.mockImplementationOnce(async (_url, destination) => {
+      await writeFile(destination, INSTALLER);
+      await mkdir(join(dirname(destination), 'current.blockmap'));
+    });
+    const app = await launch();
+    app.service.downloadUpdate();
+    await vi.waitFor(() => expect(app.service.getState().status).toBe('error'), 5_000);
+    await rm(blockmap, { recursive: true });
+
+    await app.download();
+    expect(app.updater.autoInstallOnAppQuit).toBe(false);
+    allow(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    app.quit();
+    expect(app.spawn).toHaveBeenCalledOnce();
   });
 });
