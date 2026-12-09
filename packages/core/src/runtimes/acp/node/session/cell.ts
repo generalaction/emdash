@@ -762,15 +762,19 @@ export class SessionCell {
       });
       outcome = { kind: 'error', reason: 'prompt_failed' };
       result = acpErr.promptFailed(toSerializedError(e));
+      const terminated = requestedSessionId && this.deps.isPromptSessionTerminated?.(e);
       if (
         requestedSessionId &&
-        isSessionNotFound(e, requestedSessionId, this.deps.isSessionNotFound)
+        (terminated || isSessionNotFound(e, requestedSessionId, this.deps.isSessionNotFound))
       ) {
-        this.lostTurn = { retractFrom: this.promptReactedTo ? null : optimisticSeq };
-        if (this.promptReactedTo) this.transcript.settleTurn(outcome);
+        // A CLI can die after taking the prompt but before emitting any output.
+        // Only a missing-session refusal with no reaction is safe to hand back.
+        const refused = !terminated && !this.promptReactedTo;
+        this.lostTurn = { retractFrom: refused ? optimisticSeq : null };
+        if (!refused) this.transcript.settleTurn(outcome);
         // If process exit won the race, its cleanup has already run.
         if (this.disposed || this.machine.lifecycle === 'closed') this.captureLostSessionHistory();
-        if (!this.promptReactedTo) this.keepUnsent(prompt);
+        if (refused) this.keepUnsent(prompt);
         // Never TurnEnded here: that would commit a refused user turn and send the queue
         // head. Closing just this cell drains permissions and children; the adapter lives.
         if (!this.disposed) this.processClosed(null);
