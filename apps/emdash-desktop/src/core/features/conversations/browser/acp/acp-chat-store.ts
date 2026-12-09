@@ -1154,6 +1154,7 @@ export class AcpChatStore {
     }
 
     try {
+      let woke = false;
       if (session.sessionState.current().suspended) {
         const started = await session.startSession();
         if (!started.success) {
@@ -1161,9 +1162,28 @@ export class AcpChatStore {
           return;
         }
         if (this._disposed || this.session !== session) return;
+        woke = true;
       }
-      const result =
-        kind === 'raw' ? await session.exportRawAcpLog() : await session.exportTranscript();
+      const runExport = () =>
+        kind === 'raw' ? session.exportRawAcpLog() : session.exportTranscript();
+      let result = await runExport();
+      if (
+        !result.success &&
+        !woke &&
+        typeof result.error === 'object' &&
+        result.error !== null &&
+        (result.error as { type?: unknown }).type === 'conversation_not_found'
+      ) {
+        // The session may have idle-suspended right after the renderer read its state;
+        // wake once and retry the export transparently.
+        const started = await session.startSession();
+        if (!started.success) {
+          this._toastError('Failed to export transcript', started.error);
+          return;
+        }
+        if (this._disposed || this.session !== session) return;
+        result = await runExport();
+      }
       if (!result.success) {
         this._toastError('Failed to export transcript', result.error);
         return;

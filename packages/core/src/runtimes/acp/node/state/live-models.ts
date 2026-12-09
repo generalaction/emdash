@@ -10,6 +10,7 @@ import {
   type Readable,
 } from '@emdash/wire/state';
 import {
+  acceptsProviderValue,
   acpApiContract,
   initialSessionConfigState,
   type AgentState,
@@ -263,7 +264,7 @@ function createProjection(): SessionLiveModels {
       ),
       config: retainedSlice(
         (current) => current.config,
-        retainedConfig,
+        suspendedConfig,
         initialSessionConfigState,
         'acp-session-config'
       ),
@@ -319,6 +320,33 @@ export function retainedConfig(retained: RetainedPresentation): SessionConfigSta
     ...lastKnownCapabilities,
     configuredOptions: configured.options,
   };
+}
+
+/**
+ * Suspended projection overlays accepted `configured.options` onto retained
+ * provider catalog entries so option changes made while suspended appear
+ * immediately in the picker before the provider wakes.
+ */
+function suspendedConfig(retained: RetainedPresentation): SessionConfigState {
+  const base = retainedConfig(retained);
+  const configured = retained.configured.options;
+  if (!configured || !base.options) return base;
+  let changed = false;
+  const options = base.options.map((option) => {
+    const desired = configured[option.id];
+    if (
+      desired === undefined ||
+      desired === option.currentValue ||
+      !acceptsProviderValue(option, desired)
+    ) {
+      return option;
+    }
+    changed = true;
+    return option.type === 'boolean'
+      ? { ...option, currentValue: desired as boolean }
+      : { ...option, currentValue: desired as string };
+  });
+  return changed ? { ...base, options } : base;
 }
 
 function asMutable<T>(value: readonly T[]): T[] {

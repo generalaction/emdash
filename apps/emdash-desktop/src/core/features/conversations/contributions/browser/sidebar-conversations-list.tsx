@@ -2,7 +2,6 @@ import { AgentStatus, ListPopoverCard } from '@emdash/ui/react/components';
 import { createListView, defineSelection, ListView } from '@emdash/ui/react/patterns';
 import {
   Button,
-  Checkbox,
   ContextMenu,
   MicroLabel,
   RelativeTime,
@@ -54,7 +53,6 @@ import { MAX_CONVERSATION_TITLE_LENGTH } from '@core/primitives/conversations/ap
 import { cn } from '@core/primitives/styling/browser/cn';
 
 const ROW_HEIGHT = 32;
-const SECTION_HEADER_HEIGHT = 32;
 
 function lastInteractionTimestamp(conversation: ConversationStore): number {
   return conversation.data.lastInteractedAt
@@ -71,11 +69,6 @@ function createConversationListView(conversations: ConversationManagerStore) {
         Array.from(conversations.conversations.values()).sort(
           (left, right) => lastInteractionTimestamp(right) - lastInteractionTimestamp(left)
         ),
-    },
-    sections: {
-      by: (conversation) =>
-        conversations.isSessionActive(conversation.data.id) ? 'Active' : 'Inactive',
-      order: ['Active', 'Inactive'],
     },
     selection: defineSelection({ kind: 'multi' }),
   });
@@ -317,7 +310,7 @@ const ConversationRow = observer(function ConversationRow({
             </ContextMenu.Item>
           </>
         )}
-        {isSessionActive && (
+        {conversation.data.type !== 'acp' && isSessionActive && (
           <>
             <ContextMenu.Separator />
             <ContextMenu.Item
@@ -338,53 +331,6 @@ const ConversationRow = observer(function ConversationRow({
         </ContextMenu.Item>
       </ContextMenu.Content>
     </ContextMenu.Root>
-  );
-});
-
-const ConversationSectionHeader = observer(function ConversationSectionHeader({
-  view,
-  deleting,
-}: {
-  view: ConversationListView;
-  deleting: boolean;
-}) {
-  const section = view.useSection();
-  const selection = view.useSelection();
-  const selectedCount = section.items.filter((conversation) =>
-    selection.isSelected(conversation.data.id)
-  ).length;
-  const allSelected = selectedCount === section.count;
-  const partiallySelected = selectedCount > 0 && !allSelected;
-
-  const toggleSection = () => {
-    const shouldSelect = !allSelected;
-    for (const conversation of section.items) {
-      const conversationId = conversation.data.id;
-      if (selection.isSelected(conversationId) !== shouldSelect) {
-        selection.toggle(conversationId);
-      }
-    }
-  };
-
-  return (
-    <div className="group/section flex h-8 items-end justify-between pb-1 pl-2">
-      <MicroLabel className="text-foreground-passive">{section.key}</MicroLabel>
-      <span
-        className={cn(
-          'flex h-7 w-7 items-center justify-center transition-opacity',
-          'opacity-0 group-hover/section:opacity-100 group-focus-within/section:opacity-100',
-          selectedCount > 0 && 'opacity-100'
-        )}
-      >
-        <Checkbox
-          checked={allSelected}
-          indeterminate={partiallySelected}
-          disabled={deleting}
-          onCheckedChange={toggleSection}
-          aria-label={`Select all ${section.key.toLowerCase()} conversations`}
-        />
-      </span>
-    </div>
   );
 });
 
@@ -503,7 +449,9 @@ const SidebarConversationsListContent = observer(function SidebarConversationsLi
       if (targets.length === 0) return;
 
       const activeCount = targets.filter((conversation) =>
-        conversations.isSessionActive(conversation.data.id)
+        conversation.data.type === 'acp'
+          ? conversation.indicatorStatus === 'working'
+          : conversations.isSessionActive(conversation.data.id)
       ).length;
       const singleTarget = targets.length === 1 ? targets[0] : undefined;
       const singleTitle = singleTarget
@@ -571,11 +519,9 @@ const SidebarConversationsListContent = observer(function SidebarConversationsLi
           className={cn('px-2', selection.count > 0 && 'pb-14')}
           virtualization={{
             estimateSize: ROW_HEIGHT,
-            estimateHeaderSize: SECTION_HEADER_HEIGHT,
             overscan: 5,
             measure: false,
           }}
-          renderSection={() => <ConversationSectionHeader view={view} deleting={deleting} />}
           renderItem={(conversation) => (
             <ConversationRow
               conversationId={conversation.data.id}
