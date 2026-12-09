@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveLocalPtySpawn } from '#services/pty/api';
 import { NodePtySpawner } from './node-pty-spawner';
@@ -88,23 +89,17 @@ describe('NodePtySpawner', () => {
     );
   });
 
-  it('terminates Windows PTY descendants with taskkill tree semantics', async () => {
-    let exitHandler:
-      | ((event: { exitCode: number | null; signal?: string | null }) => void)
-      | undefined;
-    const proc = {
-      pid: 4321,
-      write: vi.fn(),
-      resize: vi.fn(),
+  async function spawnWindows(pid = 0) {
+    const proc = Object.assign(new EventEmitter(), {
+      pid,
       kill: vi.fn(),
-      onData: vi.fn(),
-      onExit: vi.fn((handler) => {
-        exitHandler = handler;
-      }),
-    };
+      onExit: (handler: (info: { exitCode: number }) => void): void => {
+        proc.on('exit', (exitCode: number) => handler({ exitCode }));
+      },
+    });
     spawnMock.mockReturnValue(proc);
     const taskkill = vi.fn(async () => {
-      exitHandler?.({ exitCode: null, signal: 'SIGTERM' });
+      proc.emit('exit', 1);
     });
     const spawned = await new NodePtySpawner({ platform: 'win32', taskkill }).spawn({
       invocation: { kind: 'argv', executable: 'agent.cmd', argv: [] },
@@ -113,13 +108,56 @@ describe('NodePtySpawner', () => {
       cols: 80,
       rows: 24,
     });
-    spawned.onExit(vi.fn());
+    const onExit = vi.fn();
+    spawned.onExit(onExit);
+    return { spawned, proc, taskkill, onExit };
+  }
 
+  it('reports a synchronous Windows executable preflight failure', async () => {
+    spawnMock.mockImplementationOnce(() => {
+      throw new Error('File not found: missing.exe');
+    });
+    await expect(spawnWindows()).rejects.toThrow(
+      'Failed to spawn PTY: File not found: missing.exe'
+    );
+  });
+
+  it.each([4321, 0])('uses the connected PID for taskkill (initial PID %i)', async (initial) => {
+    const { spawned, proc, taskkill } = await spawnWindows(initial);
+    expect(spawned.getPid?.()).toBe(initial);
+    proc.pid = 4321;
     spawned.kill();
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(proc.kill).toHaveBeenCalledOnce());
 
     expect(taskkill).toHaveBeenCalledWith(['/PID', '4321', '/T']);
-    expect(proc.kill).toHaveBeenCalledOnce();
+    expect(taskkill).toHaveBeenCalledBefore(proc.kill);
   });
+
+  it('closes a silent Windows process as soon as its PID arrives', async () => {
+    const { spawned, proc, taskkill } = await spawnWindows();
+    spawned.kill();
+    spawned.kill();
+    expect(taskkill).not.toHaveBeenCalled();
+    expect(proc.kill).not.toHaveBeenCalled();
+    expect(proc.listenerCount('ready_datapipe')).toBe(1);
+
+    proc.pid = 4321;
+    proc.emit('ready_datapipe');
+    await vi.waitFor(() => expect(proc.kill).toHaveBeenCalledOnce());
+    expect(taskkill).toHaveBeenCalledExactlyOnceWith(['/PID', '4321', '/T']);
+    expect(taskkill).toHaveBeenCalledBefore(proc.kill);
+  });
+
+  it.each([2, -1])(
+    'forwards a Windows connect failure (%i) and cancels a pending close',
+    async (code) => {
+      const { spawned, proc, taskkill, onExit } = await spawnWindows();
+      spawned.kill();
+      proc.emit('exit', code);
+      expect(onExit).toHaveBeenCalledExactlyOnceWith({ exitCode: code, signal: null });
+      expect(proc.listenerCount('ready_datapipe')).toBe(0);
+      expect(taskkill).not.toHaveBeenCalled();
+      expect(proc.kill).not.toHaveBeenCalled();
+    }
+  );
 });

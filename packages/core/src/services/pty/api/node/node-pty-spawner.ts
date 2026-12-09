@@ -23,6 +23,8 @@ type NodePtyLike = {
     handler: (event: { exitCode: number | null; signal?: number | string | null }) => void
   ): void;
   on?: (event: 'error', handler: (error: NodeJS.ErrnoException) => void) => void;
+  once?: (event: 'ready_datapipe' | 'exit', handler: () => void) => void;
+  removeListener?: (event: 'ready_datapipe', handler: () => void) => void;
 };
 
 export class NodePtySpawner implements PtySpawner {
@@ -75,7 +77,9 @@ class NodePtyProcess implements PtyProcess {
   ) {
     this.windowsTerminator = new ProcessTreeTerminator(
       {
-        pid: proc.pid,
+        get pid() {
+          return proc.pid;
+        },
         isExited: () => this.exited,
         kill: () => this.killPty(),
       },
@@ -104,6 +108,18 @@ class NodePtyProcess implements PtyProcess {
     this.killed = true;
 
     const pid = this.proc.pid;
+    if (this.platform === 'win32' && pid === 0 && this.proc.once) {
+      if (this.exited) return;
+      // node-pty publishes the PID on ready_datapipe, but defers its own kill until
+      // the first output byte. A silent child may never produce one.
+      const terminate = () => void this.windowsTerminator.terminate();
+      this.proc.once('ready_datapipe', terminate);
+      this.proc.once('exit', () => {
+        this.exited = true;
+        this.proc.removeListener?.('ready_datapipe', terminate);
+      });
+      return;
+    }
     if (!Number.isInteger(pid) || pid <= 0) {
       this.killPty();
       return;
