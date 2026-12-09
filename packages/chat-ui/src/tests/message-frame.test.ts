@@ -173,6 +173,48 @@ const tool = () => ({
   locations: [],
 });
 
+it('remounts the same row id when a read tool gains a location and changes kind', () => {
+  const { state, host, frame, dispose } = mount();
+  const read = tool();
+  const turn = { id: 'turn', seq: 1, initiator: 'agent' } as const;
+  const row = () => host.querySelector('[data-index="1"]');
+  try {
+    state.transcript.activeTurn.set({ ...turn, items: [read] });
+    frame();
+    const generic = row();
+    expect(generic).not.toBeNull();
+    // Both segmenters produce read#self; only the kind changes (tool → file-op).
+    state.transcript.activeTurn.set({
+      ...turn,
+      items: [{ ...read, locations: [{ path: '/src/example.ts' }] }],
+    });
+    frame();
+    expect(row()?.textContent).toContain('example.ts');
+    expect(row()).not.toBe(generic);
+  } finally {
+    dispose();
+  }
+});
+
+it('reparses the same streaming row at the same index when its owner changes', () => {
+  const { state, replacement, view, host, send, frame, dispose } = mount();
+  state.transcript.history.seed([]); // answer#self is index 0 in both live models.
+  const block = () => host.querySelector('[data-index="0"] [data-block-id="answer#0"]');
+  try {
+    send('same prefix');
+    frame();
+    expect(block()?.textContent).toBe('same prefix');
+    send('same prefix', replacement);
+    calls.length = 0;
+    view.setModel(replacement);
+    frame();
+    expect(block()?.textContent).toBe('same prefix');
+    expect(calls).toEqual(['same prefix']); // Cannot reuse the outgoing owner's parsed tail.
+  } finally {
+    dispose();
+  }
+});
+
 it('reuses the index after a user prompt for Working → message → Working', () => {
   const { state, host, frame, painted, dispose } = mount();
   const deliver = (text?: string) =>
