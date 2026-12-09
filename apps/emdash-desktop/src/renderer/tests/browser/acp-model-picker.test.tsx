@@ -148,8 +148,9 @@ it('keeps the picker open and follows confirmed Claude settings after a keyboard
   await expect.element(picker.getByText('No matching models')).toBeVisible();
   await act(async () => search.fill('opus'));
   await expect.element(picker.getByRole('option', { name: 'Default (recommended)' })).toBeVisible();
-  await expect.element(selectedModel.getByText('Opus 5.5')).toBeVisible();
+  await expect.element(selectedModel).toHaveAttribute('title', 'Opus 5.5');
   await expect.element(selectedModel).toHaveAccessibleDescription('Opus 5.5');
+  expect(selectedModel.element().textContent).toBe('Default (recommended)');
   await act(async () => search.fill('fable'));
   await act(async () => userEvent.keyboard('{Enter}'));
   expect(change).toHaveBeenLastCalledWith('model', 'fable');
@@ -291,8 +292,9 @@ it('keeps Fast and Workspace access in one footer row with direct option menus',
   expect(change).toHaveBeenLastCalledWith('other-boolean', true);
   await act(async () => page.getByRole('combobox', { name: 'Collaboration mode' }).click());
   const plan = page.getByRole('option', { name: 'Plan', exact: true });
-  await expect.element(plan.getByText('Plan before making changes')).toBeVisible();
+  await expect.element(plan).toHaveAttribute('title', 'Plan before making changes');
   await expect.element(plan).toHaveAccessibleDescription('Plan before making changes');
+  expect(plan.element().textContent).toBe('Plan');
   await act(async () => plan.click());
   expect(change).toHaveBeenLastCalledWith('collaboration_mode', 'plan');
   await act(async () => page.getByRole('combobox', { name: 'Execution' }).click());
@@ -590,3 +592,38 @@ it.each(['top', 'bottom'] as const)(
     await expect.element(page.getByRole('dialog')).toBeVisible();
   }
 );
+
+it('keeps effort rows left-aligned and avoids rendering long descriptions inline outside Access mode', async () => {
+  const longAgentDescription =
+    'Use this agent when a major project step has been completed. Examples: <example>Context: huge prompt text</example>';
+  const agentOption: ProviderConfigOption = {
+    id: 'agent',
+    name: 'Agent',
+    type: 'select',
+    currentValue: 'default',
+    options: [
+      { value: 'default', name: 'Default' },
+      { value: 'reviewer', name: 'superpowers:code-reviewer', description: longAgentDescription },
+    ],
+  };
+  await act(async () =>
+    root.render(<AcpModelPicker options={[model, effort, agentOption]} onChange={vi.fn()} />)
+  );
+  await act(async () =>
+    page.getByRole('button', { name: 'Default (recommended) Extra High' }).click()
+  );
+
+  // Effort labels without descriptions must remain left-aligned (not centered inside ghost buttons).
+  const effortRow = page.getByRole('radio', { name: 'High', exact: true }).element();
+  const effortLabel = effortRow.querySelector('span')!;
+  expect(
+    effortLabel.getBoundingClientRect().left - effortRow.getBoundingClientRect().left
+  ).toBeLessThan(20);
+
+  // Nested non-access select options expose long descriptions via title/aria-description, not inline text.
+  await act(async () => page.getByRole('combobox', { name: 'Agent' }).click());
+  const reviewer = page.getByRole('option', { name: 'superpowers:code-reviewer' });
+  await expect.element(reviewer).toHaveAttribute('title', longAgentDescription);
+  await expect.element(reviewer).toHaveAccessibleDescription(longAgentDescription);
+  expect(reviewer.element().textContent).toBe('superpowers:code-reviewer');
+});
