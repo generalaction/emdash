@@ -7,7 +7,7 @@ import { createScope } from '@emdash/shared/concurrency';
 import { deferred } from '@emdash/shared/testing';
 import { observe, peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
-import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
+import { FakeAcpAgent, makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
 import { AcpRuntime } from './runtime';
 
 const CONVERSATION = 'conv-returned';
@@ -154,6 +154,47 @@ describe('kept: returned once, in order, when the agent exits', () => {
 const missingSession = { code: -32002, data: { sessionId: 'session-1' } };
 
 describe('the adapter lives but the CLI session is gone', () => {
+  it.each([{ queue: [] }, { queue: ['queued'] }])(
+    'delivers the first follow-up after the provider reports its session exited (queue: $queue)',
+    async ({ queue }) => {
+      const agent = new FakeAcpAgent();
+      const exited = new Error('session process died');
+      const h = makeAcpHarness({
+        acpBehavior: {
+          buildSpawn: () => ({ command: '/fake/adapter', args: [] }),
+          connect: agent.behavior.connect,
+          isPromptSessionTerminated: (error) => error === exited,
+        },
+      });
+      const rt = new AcpRuntime(h.deps);
+      const turn = deferred<{ stopReason: 'end_turn' }>();
+      const delivered: string[] = [];
+      agent.prompt.mockReturnValueOnce(turn.promise).mockImplementation(async (request) => {
+        if (!agent.loadSession.mock.calls.length) throw missingSession;
+        delivered.push(request.prompt[0].text);
+        return { stopReason: 'end_turn' };
+      });
+      try {
+        await rt.startSession(makeStartInput({ conversationId: CONVERSATION }), 'resume');
+        await rt.sendPrompt(CONVERSATION, { text: 'first' });
+        for (const text of queue) await rt.sendPrompt(CONVERSATION, { text });
+        turn.reject(exited);
+        await vi.waitFor(() => expect(state(rt)?.isGenerating).toBe(false));
+        expect(agent.loadSession).not.toHaveBeenCalled();
+        expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+          data: { turns: [{ items: [{ text: 'first' }], outcome: { reason: 'prompt_failed' } }] },
+        });
+        await rt.sendPrompt(CONVERSATION, { text: 'follow-up' });
+        await vi.waitFor(() => expect(delivered).toEqual(['follow-up']));
+        expect(returnedTexts(rt)).toEqual(queue);
+        expect(agent.prompt).toHaveBeenCalledTimes(2);
+        expect(agent.loadSession).toHaveBeenCalledOnce();
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
+
   it('returns the refused head and the rest in order, then resumes only on the next send', async () => {
     const { rt, h, turn } = await workingWithTwoQueued();
     const [head, tail] = state(rt)!.queuedPrompts;

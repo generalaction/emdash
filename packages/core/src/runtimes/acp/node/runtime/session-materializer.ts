@@ -322,6 +322,7 @@ export class SessionMaterializer {
       acpSessionId,
       agent: connection.agent,
       isSessionNotFound: behavior.isSessionNotFound,
+      isPromptSessionTerminated: behavior.isPromptSessionTerminated,
       resolveAttachment: this.deps.resolveAttachment,
       logger: this.deps.logger,
       childTranscriptRoute: (sessionId) =>

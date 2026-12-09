@@ -29,6 +29,7 @@ export interface SessionCellDeps {
   acpSessionId: string;
   agent: AcpAgentApi;
   isSessionNotFound?: IAcpBehavior['isSessionNotFound'];
+  isPromptSessionTerminated?: IAcpBehavior['isPromptSessionTerminated'];
   resolveAttachment: ResolvePromptAttachment;
   logger: Logger;
   childTranscriptRoute?: (sessionId: string) => SubagentTranscriptRoute | undefined;
