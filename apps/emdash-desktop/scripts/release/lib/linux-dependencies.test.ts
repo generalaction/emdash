@@ -57,6 +57,13 @@ describe('findUndeclaredLibraries', () => {
   ]);
   const bundled = new Set(['libffmpeg.so']);
 
+  it('declares libutil for the Linux node-pty prebuild', () => {
+    const needed = new Map([['node-pty/prebuilds/linux-x64/pty.node', ['libutil.so.1']]]);
+    expect(findUndeclaredLibraries('deb', needed, bundled, new Set(['libc6']))).toEqual([]);
+    expect(findUndeclaredLibraries('rpm', needed, bundled, new Set(RPM_DEPENDS))).toEqual([]);
+    expect(RPM_DEPENDS).toContain('libutil.so.1()(64bit)');
+  });
+
   it('accepts libraries that are bundled or provided by a declared dependency', () => {
     expect(
       findUndeclaredLibraries(
