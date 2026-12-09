@@ -22,6 +22,7 @@
  *
  * Phases:
  *   read     — read DOM geometry once per frame into signals (shadow).
+ *   present  — publish pending row content so its new measurements are available.
  *   animate  — advance all active tweens; return true while any remain active.
  *   write    — flush coalesced height total and apply at most one scroll write;
  *              return true if more write work was queued this tick.
@@ -44,6 +45,9 @@ export type FrameSchedulerPhases = {
 export type FrameScheduler = {
   /** Arm the loop for the next frame (idempotent if already requested). */
   request: () => void;
+  /** Publish row content after the scroll read and before geometry is committed.
+   * A row first mounted by the current frame must already be drawable in it. */
+  present: (publish: () => void, mounting: boolean) => () => void;
   /**
    * Force-dirty + arm. Call on view (re)attach or visibility regain to
    * self-heal any stale DOM state from missed wakes while hidden/inert.
@@ -55,15 +59,21 @@ export type FrameScheduler = {
 };
 
 export function createFrameScheduler(phases: FrameSchedulerPhases): FrameScheduler {
-  let rafId: number | null = null;
+  let cancelTick: (() => void) | undefined;
+  const pending = new Set<() => void>();
+  let presenting = false;
   let consecutiveWrites = 0;
 
   const tick = () => {
-    rafId = null;
+    cancelTick = undefined;
     let moreAnimate = false;
     let moreWrite = false;
     try {
       phases.read();
+      presenting = true;
+      // Reentrant deliveries to already-mounted rows belong to the next tick.
+      // A publication can also remove another row from this batch.
+      for (const publish of [...pending]) if (pending.delete(publish)) publish();
       moreAnimate = phases.animate();
       moreWrite = phases.write();
     } catch (err) {
@@ -71,6 +81,7 @@ export function createFrameScheduler(phases: FrameSchedulerPhases): FrameSchedul
         console.error('[chat-ui] frame scheduler phase error', err);
       }
     } finally {
+      presenting = false;
       let halted = false;
       if (moreWrite) {
         consecutiveWrites++;
@@ -91,7 +102,25 @@ export function createFrameScheduler(phases: FrameSchedulerPhases): FrameSchedul
   };
 
   const request = () => {
-    if (rafId === null) rafId = requestAnimationFrame(tick);
+    if (cancelTick) return;
+    if (typeof requestAnimationFrame === 'function') {
+      const id = requestAnimationFrame(tick);
+      cancelTick = () => cancelAnimationFrame(id);
+    } else {
+      const id = setTimeout(tick, 16);
+      cancelTick = () => clearTimeout(id);
+    }
+  };
+
+  const present = (publish: () => void, mounting: boolean) => {
+    if (presenting && mounting) publish();
+    else {
+      pending.add(publish);
+      request();
+    }
+    return () => {
+      pending.delete(publish);
+    };
   };
 
   const forceReconcile = (onForce?: () => void) => {
@@ -100,11 +129,10 @@ export function createFrameScheduler(phases: FrameSchedulerPhases): FrameSchedul
   };
 
   const dispose = () => {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    pending.clear();
+    cancelTick?.();
+    cancelTick = undefined;
   };
 
-  return { request, forceReconcile, dispose };
+  return { request, present, forceReconcile, dispose };
 }

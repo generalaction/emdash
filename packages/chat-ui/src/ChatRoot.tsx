@@ -52,6 +52,7 @@ import { createTweenRegistry } from './components/engine/tween-registry';
 import { SEGMENTERS, UNIT_REGISTRY } from './components/engine/unit-registry';
 import { UnitRow } from './components/engine/UnitRow';
 import { PinnedUserMessage } from './components/rows/message/PinnedUserMessage';
+import { createPresentedRow } from './components/rows/message/stream-presentation';
 import type { ChatCaches } from './core/caches';
 import type { ThemeVarKey } from './core/config';
 import type { MeasureCtx } from './core/define';
@@ -603,7 +604,7 @@ export function ChatRoot(props: ChatRootProps) {
 
   // ── Write-phase-owned geometry output signals ─────────────────────────────
   // These are the ONLY write targets for the visible-row set and the pin
-  // overlay. They are written exclusively by commit() in the write phase, using
+  // overlay. They are written exclusively in the write phase, using
   // sameRange / samePin equality guards so JSX reconciles only on actual changes.
   const [visible, setVisible] = createSignal<number[]>([], { equals: sameRange });
   const [pin, setPin] = createSignal<PinSnapshot | null>(null, { equals: samePin });
@@ -719,8 +720,7 @@ export function ChatRoot(props: ChatRootProps) {
    * Computes the list of unit indices that should be rendered, using the
    * direction-aware asymmetric overscan and the current shadow scroll geometry.
    */
-  function computeVisible(): number[] {
-    const st = shadowScrollTop;
+  function computeVisible(st: number): number[] {
     const vh = shadowViewHeight;
     const v = scrollVelocity();
     let before: number;
@@ -899,14 +899,7 @@ export function ChatRoot(props: ChatRootProps) {
     return firstUnitIndexOf(id);
   }
 
-  // The ONE function that writes scrollTop. Flush canvas height first so the
-  // browser never clamps scrollTop to a stale (outgoing) canvas height — this
-  // is the root cause of "open at top after tab switch".
-  const projectAnchor = (m: ScrollMode) => {
-    if (!scrollEl) return;
-    // Synchronously update canvas height so scrollTop is never clamped.
-    if (canvasEl) canvasEl.style.height = `${contentH()}px`;
-
+  const anchorTarget = (m: ScrollMode): number | undefined => {
     if (m.kind === 'anchor') {
       const i = unitIndexOf(m.itemId);
       if (i >= 0) {
@@ -921,15 +914,20 @@ export function ChatRoot(props: ChatRootProps) {
         // reading scrollEl.scrollTop to preserve the no-DOM-read-in-write-phase
         // invariant established by Option B.
         if (Math.abs(next - expectedScrollTop) < 1) return;
-        writeScrollTop(next);
-        return;
+        return next;
       }
       // Anchor item not found (transcript not yet loaded); fall through to tail.
     }
     // tail mode (or anchor item not found yet): re-pin to end.
-    if (props.stickToBottom !== false) {
-      writeScrollTop(maxScrollTop());
-    }
+    if (props.stickToBottom !== false) return maxScrollTop();
+  };
+
+  const projectAnchor = (m: ScrollMode) => {
+    if (!scrollEl) return;
+    // Flush canvas height first so the browser never clamps the projected scroll.
+    if (canvasEl) canvasEl.style.height = `${contentH()}px`;
+    const target = anchorTarget(m);
+    if (target !== undefined) writeScrollTop(target);
   };
 
   // ── Per-frame height coalescing ───────────────────────────────────────────
@@ -1080,9 +1078,6 @@ export function ChatRoot(props: ChatRootProps) {
       if (canvasEl) canvasEl.style.height = `${next.canvasHeight}px`;
     }
 
-    // Visible set — setVisible uses sameRange so <For> reconciles on changes only.
-    setVisible(nextVisible);
-
     // Row positions — only write transforms that actually changed.
     const pt = padTop();
     for (const idx of nextVisible) {
@@ -1100,11 +1095,22 @@ export function ChatRoot(props: ChatRootProps) {
     lastLayout = next;
   }
 
-  const writePhase = (): boolean => {
+  const flushTotal = () => {
     if (totalDirty) {
       totalDirty = false;
       setTotalHeight(virt.total());
     }
+  };
+  const writePhase = (): boolean => {
+    flushTotal();
+    const settled = performance.now() - lastUserScrollAt > SCROLL_SETTLE_MS;
+    // Mount the projected range *before* committing its geometry. A row first
+    // seen in this frame can replace its estimate with its exact size now,
+    // without a second scroll write or waiting for the following frame.
+    const target = needsProject && settled ? anchorTarget(anchor()) : undefined;
+    const nextVisible = computeVisible(target ?? shadowScrollTop);
+    setVisible(nextVisible);
+    flushTotal();
     // Projection is coalesced: at most one projectAnchor per frame (not per row).
     // This is the fix for the per-row layout-thrash perf regression.
     //
@@ -1118,7 +1124,6 @@ export function ChatRoot(props: ChatRootProps) {
     // request() does not increment the converge counter, so it cannot trip
     // the MAX_CONVERGE halt in the frame scheduler.
     if (needsProject) {
-      const settled = performance.now() - lastUserScrollAt > SCROLL_SETTLE_MS;
       if (settled) {
         needsProject = false;
         projectAnchor(anchor());
@@ -1129,7 +1134,6 @@ export function ChatRoot(props: ChatRootProps) {
         scheduler.request();
       }
     }
-    const nextVisible = computeVisible();
     const pt = padTop();
     const nextPin = computePin(shadowScrollTop, pt);
     const next: LayoutSnapshot = {
@@ -1669,42 +1673,44 @@ export function ChatRoot(props: ChatRootProps) {
                   >
                     <For each={visible()}>
                       {(unitIndex) => {
-                        const u = () => units().at(unitIndex);
-                        const isActiveTurn = () => {
-                          const unit = u();
-                          return unit ? activeTurnItemIds().has(unit.itemId) : false;
-                        };
+                        const row = createPresentedRow(
+                          () => units().at(unitIndex),
+                          caches,
+                          scheduler
+                        );
 
                         return (
-                          <Show when={u()}>
-                            <div
-                              class={unitRowWrapper}
-                              ref={(el) => {
-                                rowEls.set(unitIndex, el);
-                                // Seed initial transform; commit() reconciles on each frame.
-                                el.style.transform = `translateY(${virt.top(unitIndex) + padTop()}px)`;
-                                onCleanup(() => {
-                                  rowEls.delete(unitIndex);
-                                  appliedTop.delete(unitIndex);
-                                });
-                              }}
-                              data-index={String(unitIndex)}
-                            >
-                              <UnitRow
-                                unit={u()!}
-                                index={unitIndex}
-                                rowWidth={containerWidth()}
-                                theme={theme()}
-                                viewState={viewState()}
-                                virt={virt}
-                                onHeightChanged={onHeightChanged}
-                                tweenRegistry={tweenRegistry}
-                                isActiveTurn={isActiveTurn()}
-                                caches={caches()}
-                                measureEpoch={measureEpoch()}
-                                expandedId={expandedUserId()}
-                              />
-                            </div>
+                          <Show when={row()} keyed>
+                            {(u) => (
+                              <div
+                                class={unitRowWrapper}
+                                ref={(el) => {
+                                  rowEls.set(unitIndex, el);
+                                  // Seed initial transform; commit() reconciles on each frame.
+                                  el.style.transform = `translateY(${virt.top(unitIndex) + padTop()}px)`;
+                                  onCleanup(() => {
+                                    rowEls.delete(unitIndex);
+                                    appliedTop.delete(unitIndex);
+                                  });
+                                }}
+                                data-index={String(unitIndex)}
+                              >
+                                <UnitRow
+                                  unit={u()}
+                                  index={unitIndex}
+                                  rowWidth={containerWidth()}
+                                  theme={theme()}
+                                  viewState={viewState()}
+                                  virt={virt}
+                                  onHeightChanged={onHeightChanged}
+                                  tweenRegistry={tweenRegistry}
+                                  isActiveTurn={activeTurnItemIds().has(u().itemId)}
+                                  caches={caches()}
+                                  measureEpoch={measureEpoch()}
+                                  expandedId={expandedUserId()}
+                                />
+                              </div>
+                            )}
                           </Show>
                         );
                       }}

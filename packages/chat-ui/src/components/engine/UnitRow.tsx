@@ -269,6 +269,8 @@ export function UnitRow(props: UnitRowProps) {
     if (animating()) {
       // Clip immediately when a tween starts (no lag on entering clipped state).
       setClipReleased(false);
+    } else if (typeof requestAnimationFrame === 'undefined') {
+      setClipReleased(true);
     } else {
       // Tween settled — keep the clip for one more frame, then release.
       const rafId = requestAnimationFrame(() => setClipReleased(true));
