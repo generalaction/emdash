@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`streaming block snapshots > crlf 1`] = `"6340009e387ddf1e54a9d7c0662e01f1d6e779f66d08826eac214a82b9192359"`;
+
+exports[`streaming block snapshots > fences 1`] = `"0f3d96c6a01b47d8018a347a4bf928ba0c9a292c076060ecbc68f749b2262ddc"`;
+
+exports[`streaming block snapshots > longLine 1`] = `"3be58e406cfa4e1d552da89c5267124d9b23f300e5fcfbfc37289c7b07a1afda"`;
+
+exports[`streaming block snapshots > mixed 1`] = `"a5e1d407b5bbb05ffc986ceeed1a3993a66ef59b2d305ce6698812057c572126"`;
+
+exports[`streaming block snapshots > paragraph 1`] = `"60ab456cb5e90faf713315f310249e664eb0cbe47cbca89bb729d15ef2b2ba1b"`;
+
+exports[`streaming block snapshots > surrogate 1`] = `"756f38ba2265cbea4f2c78cf0faf3ff5beeb1bc82c801e72dd48023ce4292612"`;
+
+exports[`streaming block snapshots > syntax 1`] = `"4456bc19379d428d09e6e32d56e3bcde6f4665a56160d201d1912b6abf1c82a3"`;
+
+exports[`streaming block snapshots > table 1`] = `"1f724b3f1159ab6d2fbf132b481df8850dae216a2559f0cfb5516a1a218b2261"`;

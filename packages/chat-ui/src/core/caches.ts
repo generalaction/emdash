@@ -68,6 +68,23 @@ type StreamingRecord = {
   counter: number;
 };
 
+// The public parse API is eager. The mounted row can take a snapshot instead:
+// ingest boundaries in delivery order, but only parse the tail of a displayed
+// snapshot. A private symbol survives the shared + per-state cache spread.
+type StreamSnapshot = { read: () => Block[]; settled: number };
+const capture = Symbol('captureStreamSnapshot');
+type SnapshotCache = { [capture](id: string, text: string): StreamSnapshot };
+export function captureStreamSnapshot(
+  caches: ParseCaches,
+  id: string,
+  text: string
+): StreamSnapshot {
+  if (capture in caches) return (caches as ParseCaches & SnapshotCache)[capture](id, text);
+  // Custom cache implementations only promise the eager public API.
+  const blocks = caches.parseBlocksStreaming(id, text);
+  return { read: () => blocks, settled: caches.settledBlockCount(id) };
+}
+
 /**
  * Returns true if `text` ends inside an open code fence (a line starting with
  * 3+ backticks or tildes). Used to avoid treating blank lines inside code blocks
@@ -382,7 +399,7 @@ export function createParseCaches(
   // parseBlocks path is taken (i.e. on turn freeze).
   const streamCache = new Map<string, StreamingRecord>();
 
-  return {
+  const cache: ParseCaches & SnapshotCache = {
     parseBlocks(id, markdown) {
       // Clear any streaming record — this path is taken after turn freeze.
       streamCache.delete(id);
@@ -394,7 +411,11 @@ export function createParseCaches(
     },
 
     parseBlocksStreaming(id, markdown) {
-      if (!markdown.trim()) return [];
+      return cache[capture](id, markdown).read();
+    },
+
+    [capture](id, markdown) {
+      if (!markdown.trim()) return { read: () => [], settled: streamCache.get(id)?.counter ?? 0 };
 
       let rec = streamCache.get(id);
 
@@ -428,20 +449,25 @@ export function createParseCaches(
         rec.counter += newBlocks.length;
       }
 
-      // Re-parse the still-growing tail (small; only content after boundary).
+      // Capture immutable inputs, NOT rec: the next delivery may advance it
+      // before this snapshot is read. No older growing tail is kept in streamCache.
+      const { stableBlocks, counter } = rec;
       const growingChunk = tail.slice(boundary);
-      const growingBlocks = growingChunk.trim()
-        ? parseMarkdownToBlocks(
+      return {
+        settled: counter,
+        read() {
+          if (!growingChunk.trim()) return stableBlocks;
+          const growingBlocks = parseMarkdownToBlocks(
             id,
             growingChunk,
             mentionProvider,
             commandProvider,
-            rec.counter,
+            counter,
             uri
-          )
-        : [];
-
-      return growingBlocks.length > 0 ? [...rec.stableBlocks, ...growingBlocks] : rec.stableBlocks;
+          );
+          return growingBlocks.length ? [...stableBlocks, ...growingBlocks] : stableBlocks;
+        },
+      };
     },
 
     settledBlockCount(id) {
@@ -458,6 +484,7 @@ export function createParseCaches(
       streamCache.clear();
     },
   };
+  return cache;
 }
 
 // ── createChatCaches ──────────────────────────────────────────────────────────
