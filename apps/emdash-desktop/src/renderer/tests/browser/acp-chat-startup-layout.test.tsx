@@ -22,6 +22,7 @@ import {
   createWireSessionHub,
   defineContract,
   memoryTransportPair,
+  WireError,
 } from '@emdash/wire/rpc';
 import { cell, expose, flushStateTurn, peek } from '@emdash/wire/state';
 import { observable, runInAction } from 'mobx';
@@ -487,6 +488,18 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await act(async () => retry.resolve());
     await expect.element(failure).toBeVisible();
     await expect.element(queuedEditor).toHaveFocus();
+    const updateHint = vi.spyOn(toast, 'info');
+    const updateRequired = new WireError(
+      'CONTRACT_MISMATCH',
+      'Update this machine’s workspace server.',
+      {
+        delivery: 'not-sent',
+      }
+    );
+    editQueuedPrompt.mockRejectedValueOnce(updateRequired);
+    await act(async () => save.click());
+    expect(updateHint).toHaveBeenCalledWith(updateRequired.message);
+    await expect.element(queuedEditor).toHaveTextContent('Retry this edit');
     const finalSave = deferred<void>();
     editQueuedPrompt.mockImplementationOnce(async () => {
       await finalSave.promise;
@@ -529,6 +542,12 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
     await act(async () => sendNow.click());
     expect.soft(cancelTurn).toHaveBeenCalledTimes(3);
     expect(cancelTurn).toHaveBeenLastCalledWith(null);
+    cancelTurn.mockRejectedValueOnce(updateRequired);
+    updateHint.mockClear();
+    await act(async () => sendNow.click());
+    expect(updateHint).toHaveBeenCalledWith(updateRequired.message);
+    expect(sendPrompt).not.toHaveBeenCalled();
+    updateHint.mockRestore();
     cancelTurn.mockClear();
     await act(async () =>
       runInAction(() => {

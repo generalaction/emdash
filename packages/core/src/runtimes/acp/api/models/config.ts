@@ -20,15 +20,34 @@ const providerOptionBase = z.object({
   description: z.string().nullish(),
   category: z.string().nullish(),
 });
+const selectOption = providerOptionBase.extend({
+  type: z.literal('select'),
+  currentValue: z.string(),
+  options: z.array(z.union([providerChoiceSchema, providerGroupSchema])),
+});
+const booleanOption = providerOptionBase.extend({
+  type: z.literal('boolean'),
+  currentValue: z.boolean(),
+});
+export const agentConfigOptionSchema = z.discriminatedUnion('type', [selectOption, booleanOption]);
 export const providerConfigOptionSchema = z.discriminatedUnion('type', [
-  providerOptionBase.extend({
-    type: z.literal('select'),
-    currentValue: z.string(),
-    options: z.array(z.union([providerChoiceSchema, providerGroupSchema])),
+  // Host-owned presentation, never taken from a provider's extension fields.
+  selectOption.extend({
+    options: z.array(
+      z.union([
+        providerChoiceSchema,
+        providerGroupSchema.extend({ ungrouped: z.literal(true).optional() }),
+      ])
+    ),
   }),
-  providerOptionBase.extend({ type: z.literal('boolean'), currentValue: z.boolean() }),
+  booleanOption,
 ]);
 export type ProviderConfigOption = z.infer<typeof providerConfigOptionSchema>;
+export function providerChoiceItems(option: Extract<ProviderConfigOption, { type: 'select' }>) {
+  return option.options.flatMap<(typeof option.options)[number]>((item) =>
+    'group' in item && item.ungrouped ? item.options : [item]
+  );
+}
 export function providerChoices(option: ProviderConfigOption) {
   return option.type === 'select'
     ? option.options.flatMap((item) => ('group' in item ? item.options : [item]))

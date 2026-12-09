@@ -155,7 +155,7 @@ The wire contract is versioned with a single [semver](https://semver.org) string
 [`packages/core/src/workspace-server/versions/index.ts`](../../packages/core/src/workspace-server/versions/index.ts):
 
 ```ts
-export const PROTOCOL_VERSION = '13.3.0';
+export const PROTOCOL_VERSION = '13.4.0';
 ```
 
 ### What each component means
@@ -307,6 +307,10 @@ Minors in protocol 13, and what each introduced:
   `refreshMcpServers` and `invalidateAuthStatus` procedures. A settings change only invalidates
   auth status; it never runs the agent CLI. Only the desktop main process fills these fields, from
   Settings; the renderer-facing `agents` and `mcp` contracts have no such fields.
+- **13.4**: ACP cancel can require a matching turn ID, and queue edits acknowledge only a
+  still-queued prompt. The desktop checks the current channel before either operation. A mixed
+  select catalog is sent as groups for 13.3 readers. The picker unwraps only groups marked
+  `ungrouped: true`, leaving provider groups, order and choice values intact.
 
 A server below 13.3 ignores the optional environment fields and cannot serve the two 13.3
 procedures; against it the Settings → MCP list fails to load. The first release with protocol 13
