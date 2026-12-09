@@ -227,32 +227,40 @@ export type {
 function wireConfig(source: Readable<SessionConfigState | undefined>) {
   return derived(() => {
     const config = snapshot(source).value;
-    if (!config?.options) return config;
-    let mixed = false;
-    const options = config.options.map((option) => {
-      if (
-        option.type !== 'select' ||
-        !option.options.some((item) => 'group' in item) ||
-        !option.options.some((item) => 'value' in item)
-      )
-        return option;
-      mixed = true;
-      const groupIds = new Set(
-        option.options.flatMap((item) => ('group' in item ? [item.group] : []))
-      );
-      return {
-        ...option,
-        options: option.options.map((item) => {
-          if ('group' in item) return item;
-          let group = `choice:${item.value}`;
-          while (groupIds.has(group)) group = `:${group}`;
-          groupIds.add(group);
-          return { group, name: '', ungrouped: true as const, options: [item] };
-        }),
-      };
-    });
-    return mixed ? { ...config, options } : config;
+    return config && compatibleConfig(config);
   });
+}
+
+export function persistedPresentation(retained: RetainedPresentation): RetainedPresentation {
+  return { ...retained, lastKnownCapabilities: compatibleConfig(retained.lastKnownCapabilities) };
+}
+
+function compatibleConfig(config: SessionConfigState): SessionConfigState {
+  if (!config.options) return config;
+  let mixed = false;
+  const options = config.options.map((option) => {
+    if (
+      option.type !== 'select' ||
+      !option.options.some((item) => 'group' in item) ||
+      !option.options.some((item) => 'value' in item)
+    )
+      return option;
+    mixed = true;
+    const groupIds = new Set(
+      option.options.flatMap((item) => ('group' in item ? [item.group] : []))
+    );
+    return {
+      ...option,
+      options: option.options.map((item) => {
+        if ('group' in item) return item;
+        let group = `choice:${item.value}`;
+        while (groupIds.has(group)) group = `:${group}`;
+        groupIds.add(group);
+        return { group, name: '', ungrouped: true as const, options: [item] };
+      }),
+    };
+  });
+  return mixed ? { ...config, options } : config;
 }
 
 function createProjection(): SessionLiveModels {
