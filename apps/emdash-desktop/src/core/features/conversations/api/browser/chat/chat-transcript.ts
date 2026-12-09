@@ -30,7 +30,7 @@ import {
   type ChatViewOptions,
   type TranscriptTurn,
 } from '@emdash/chat-ui';
-import { createElement, useEffect, useRef } from 'react';
+import { createElement, useEffect, useLayoutEffect, useRef } from 'react';
 import { getChatUiRuntime } from './chat-ui-runtime';
 
 export type ChatTranscriptProps = Pick<
@@ -73,7 +73,7 @@ export function ChatTranscript(props: ChatTranscriptProps): React.ReactElement {
 
   const viewRef = useRef<ChatView | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ref.current) return;
     const p = propsRef.current;
     const view = getChatUiRuntime().createChatView({
@@ -111,12 +111,12 @@ export function ChatTranscript(props: ChatTranscriptProps): React.ReactElement {
 
   // Swap the underlying ChatState when props.state identity changes (setModel path).
   // The view handle, composer slot, and commands remain stable across swaps.
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current?.setModel(props.state);
   }, [props.state]);
 
   // Push top padding updates reactively.
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current?.setContentPadding({ top: props.padTop });
   }, [props.padTop]);
 

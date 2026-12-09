@@ -1,15 +1,16 @@
 import type { ChatState } from '@emdash/chat-ui';
 import { deferred } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AcpChatStateCache } from './acp-chat-state-cache';
 import {
   clearPrefetchedAcpHistory,
   consumePrefetchedAcpHistory,
+  consumeResolvedPrefetchedAcpHistory,
   invalidatePrefetchedAcpHistory,
   PREFETCH_TTL_MS,
   prefetchAcpCachedHistory,
   type PrefetchedCachedHistory,
-} from './acp-transcript-prefetch';
+} from '@core/features/conversations/api/browser/acp-transcript-prefetch';
+import { AcpChatStateCache } from './acp-chat-state-cache';
 
 const getCachedHistory = vi.hoisted(() => vi.fn());
 vi.mock('@core/features/conversations/api/browser/client', () => ({
@@ -197,5 +198,38 @@ describe('acp-transcript-prefetch', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(consumePrefetchedAcpHistory('conv-miss', 4_100)).toBeNull();
+  });
+
+  it('synchronously consumes resolved prefetches on frame 0 while leaving pending prefetches intact', async () => {
+    const gate = deferred<PrefetchedCachedHistory>();
+    getCachedHistory.mockReturnValueOnce(gate.promise);
+    prefetchAcpCachedHistory('conv-pending', 1_000);
+
+    // Pending prefetch is untouched by consumeResolvedPrefetchedAcpHistory.
+    expect(consumeResolvedPrefetchedAcpHistory('conv-pending', 's1', 1_050)).toBeNull();
+    expect(consumePrefetchedAcpHistory('conv-pending', 1_050)?.kind).toBe('pending');
+
+    const snapshot: PrefetchedCachedHistory = {
+      turns: [],
+      nextCursor: null,
+      sessionId: 's1',
+      updatedAt: 1_000,
+    };
+    getCachedHistory.mockResolvedValueOnce(snapshot);
+    prefetchAcpCachedHistory('conv-ready', 2_000);
+    await vi.waitFor(() => expect(getCachedHistory).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(consumeResolvedPrefetchedAcpHistory('conv-ready', 's1', 2_100)).toEqual(snapshot);
+    expect(consumeResolvedPrefetchedAcpHistory('conv-ready', 's1', 2_100)).toBeNull();
+
+    // Session mismatch discards the prefetched snapshot.
+    getCachedHistory.mockResolvedValueOnce(snapshot);
+    prefetchAcpCachedHistory('conv-mismatch', 3_000);
+    await vi.waitFor(() => expect(getCachedHistory).toHaveBeenCalledTimes(3));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(consumeResolvedPrefetchedAcpHistory('conv-mismatch', 's-other', 3_100)).toBeNull();
   });
 });

@@ -45,7 +45,8 @@ export function prefetchAcpCachedHistory(conversationId: string, now = Date.now(
   }
 
   const expiresAt = now + PREFETCH_TTL_MS;
-  const promise: Promise<PrefetchedCachedHistory> = getConversationsClient()
+  const promise: Promise<PrefetchedCachedHistory> = Promise.resolve()
+    .then(() => getConversationsClient())
     .then((client) => {
       if (typeof client.acp?.getCachedHistory !== 'function') return null;
       return client.acp.getCachedHistory({ conversationId });
@@ -78,6 +79,39 @@ export function prefetchAcpCachedHistory(conversationId: string, now = Date.now(
     );
 
   entries.set(conversationId, { kind: 'pending', promise, expiresAt });
+}
+
+function isSessionCompatible(
+  cachedSessionId: string | null,
+  expectedSessionId?: string | null
+): boolean {
+  if (expectedSessionId === null && cachedSessionId !== null) return false;
+  if (
+    typeof expectedSessionId === 'string' &&
+    cachedSessionId !== null &&
+    cachedSessionId !== expectedSessionId
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Synchronous one-shot consumption of an already-resolved prefetched snapshot
+ * for frame-0 store construction. Leaves in-flight (`pending`) entries intact
+ * so async bootstrap can still join them without duplicating the Wire RPC.
+ */
+export function consumeResolvedPrefetchedAcpHistory(
+  conversationId: string,
+  expectedSessionId?: string | null,
+  now = Date.now()
+): NonNullable<PrefetchedCachedHistory> | null {
+  const entry = entries.get(conversationId);
+  if (!entry || entry.kind !== 'resolved') return null;
+  entries.delete(conversationId);
+  if (entry.expiresAt <= now || !entry.snapshot) return null;
+  if (!isSessionCompatible(entry.snapshot.sessionId, expectedSessionId)) return null;
+  return entry.snapshot;
 }
 
 /**

@@ -22,6 +22,11 @@ import type { BlobSource } from '@emdash/wire/rpc';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { getAgentsClient, hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import {
+  consumePrefetchedAcpHistory,
+  consumeResolvedPrefetchedAcpHistory,
+  invalidatePrefetchedAcpHistory,
+} from '@core/features/conversations/api/browser/acp-transcript-prefetch';
+import {
   registerConversationCommands,
   unregisterConversationCommands,
 } from '@core/features/conversations/api/browser/chat/advertised-command-provider';
@@ -55,10 +60,6 @@ import {
   asValueSource,
 } from './acp-live-session';
 import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
-import {
-  consumePrefetchedAcpHistory,
-  invalidatePrefetchedAcpHistory,
-} from './acp-transcript-prefetch';
 import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
@@ -161,16 +162,28 @@ export class AcpChatStore {
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
     const expectedSessionId = conversation ? (conversation.sessionId ?? null) : undefined;
     const retainedChatState = this._chatStateCache?.take(conversationId, expectedSessionId);
-    const knownEmpty =
+    let knownEmpty =
       retainedChatState === undefined &&
       (this._chatStateCache?.isKnownEmpty(conversationId, expectedSessionId) ?? false);
-    this._knownEmptyFromCache = knownEmpty;
     this.chatState =
       retainedChatState ??
       getChatUiRuntime().createChatState(this.chatContext, {
         uri: conversationId,
         providerId: conversation?.providerId,
       });
+    // Consume an already-resolved hover/pointerdown prefetch synchronously so
+    // cached turns (or verified-empty state) are present on frame 0 before mount.
+    if (retainedChatState === undefined && !knownEmpty) {
+      const prefetched = consumeResolvedPrefetchedAcpHistory(conversationId, expectedSessionId);
+      if (prefetched) {
+        if (prefetched.turns.length === 0) {
+          knownEmpty = true;
+        } else {
+          this.chatState.transcript.seedCachedTurns(prefetched.turns);
+        }
+      }
+    }
+    this._knownEmptyFromCache = knownEmpty;
     const hasRetainedTurns = this.chatState.transcript.state.displayTurns.length > 0;
     this.historyKnown =
       hasRetainedTurns ||

@@ -21,6 +21,10 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import {
+  HOVER_PREFETCH_DELAY_MS,
+  prefetchAcpCachedHistory,
+} from '@core/features/conversations/api/browser/acp-transcript-prefetch';
 import type {
   ConversationManagerStore,
   ConversationStore,
@@ -33,10 +37,6 @@ import {
 } from '@core/features/conversations/browser/acp/acp-chat-resource-manager';
 import { acpChatStateCache } from '@core/features/conversations/browser/acp/acp-chat-state-cache';
 import { closeSubagentTabsIn } from '@core/features/conversations/browser/acp/acp-subagent-tabs';
-import {
-  HOVER_PREFETCH_DELAY_MS,
-  prefetchAcpCachedHistory,
-} from '@core/features/conversations/browser/acp/acp-transcript-prefetch';
 import { ConversationAgentIcon } from '@core/features/conversations/browser/conversation-agent-icon';
 import { ConversationSelectionControl } from '@core/features/conversations/browser/conversation-selection-control';
 import { deleteConversationBatch } from '@core/features/conversations/browser/delete-conversation-batch';

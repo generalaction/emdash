@@ -1,7 +1,7 @@
+import { invalidatePrefetchedAcpHistory } from '@core/features/conversations/api/browser/acp-transcript-prefetch';
 import { getProjectHostAccess } from '@core/features/projects/api/browser/stores/project-selectors';
 import { acpChatStateCache, type AcpChatStateCache } from './acp-chat-state-cache';
 import { AcpChatStore } from './acp-chat-store';
-import { invalidatePrefetchedAcpHistory } from './acp-transcript-prefetch';
 
 const GRACE_MS = 5_000;
 

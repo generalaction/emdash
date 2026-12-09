@@ -1,6 +1,7 @@
 import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api';
 import { computed, makeAutoObservable, observable, reaction, runInAction, when } from 'mobx';
+import { prefetchAcpCachedHistory } from '@core/features/conversations/api/browser/acp-transcript-prefetch';
 import type { ConversationManagerStore } from '@core/features/conversations/api/browser/conversation-manager';
 import { EditorViewStore } from '@core/features/editor/api/browser/task-editor/stores/editor-view-store';
 import type { FileTabResource } from '@core/features/editor/api/browser/task-editor/stores/file-tab-resource';
@@ -35,6 +36,7 @@ import {
   taskTerminalSelectionMemento,
   type TaskDiffPreferencesState,
   type TaskDiffSelectionState,
+  type TaskPaneLayoutState,
   type TaskTerminalSelectionState,
   type TerminalDrawerActiveItem,
 } from '@core/features/tasks/contributions/mementos';
@@ -47,6 +49,7 @@ import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/t
 import { taskTabView } from '@core/features/workbench/api/browser/task-tab-registry';
 import {
   deleteSplitPaneLayoutEntries,
+  findActiveAcpConversationId,
   resolvePaneLayoutFilePaths,
   sanitizeDiffSelection,
   sanitizePaneLayoutConversations,
@@ -109,6 +112,7 @@ export class TaskComposition {
   private readonly _terminalSelectionHandle: MementoHandle<TaskTerminalSelectionState>;
   private readonly _diffPreferencesHandle: MementoHandle<TaskDiffPreferencesState>;
   private readonly _diffSelectionHandle: MementoHandle<TaskDiffSelectionState>;
+  private readonly _rawPaneLayoutHandle: MementoHandle<TaskPaneLayoutState>;
 
   constructor(
     readonly projectId: string,
@@ -134,8 +138,10 @@ export class TaskComposition {
 
     const taskRef = taskViewDef({ projectId, taskId });
     const getWorkspacePath = () => this._workspace?.path;
+    const rawPaneLayoutHandle = this.space.handle(taskPaneLayoutMemento);
+    this._rawPaneLayoutHandle = rawPaneLayoutHandle;
     const paneLayoutMemento = sanitizedMemento(
-      sanitizedMemento(this.space.handle(taskPaneLayoutMemento), {
+      sanitizedMemento(rawPaneLayoutHandle, {
         deps: () =>
           this._conversations.list.data
             ? new Set(this._conversations.conversations.keys())
@@ -197,7 +203,10 @@ export class TaskComposition {
 
     makeAutoObservable<
       TaskComposition,
-      '_diffPreferencesHandle' | '_diffSelectionHandle' | '_terminalSelectionHandle'
+      | '_diffPreferencesHandle'
+      | '_diffSelectionHandle'
+      | '_terminalSelectionHandle'
+      | '_rawPaneLayoutHandle'
     >(this, {
       paneLayout: false,
       terminalTabs: false,
@@ -209,6 +218,7 @@ export class TaskComposition {
       _terminalSelectionHandle: false,
       _diffPreferencesHandle: false,
       _diffSelectionHandle: false,
+      _rawPaneLayoutHandle: false,
     });
 
     this._disposers.push(
@@ -294,12 +304,15 @@ export class TaskComposition {
 
   private async hydrateAndSeedPaneLayout(): Promise<void> {
     if (this._paneHydrated) return;
-    await this._conversations.list.load();
-    // Persisted pane state must be loaded before hydrate() reads it; the
-    // conversations-list await above is not a reliable ordering guarantee.
-    // hydrate() also awaits the memento's own ready internally, so restore
-    // can never silently skip on slow hydration.
-    await this.space.ready;
+    // Load the conversation list and persisted task memento in parallel. As soon as
+    // the saved pane layout arrives, prefetch its active ACP chat's cached transcript
+    // while the conversation list finishes loading.
+    const spacePrefetch = this.space.ready.then(() => {
+      const rawLayout = this._rawPaneLayoutHandle?.value;
+      const activeAcpId = rawLayout ? findActiveAcpConversationId(rawLayout) : null;
+      if (activeAcpId) prefetchAcpCachedHistory(activeAcpId);
+    });
+    await Promise.all([this._conversations.list.load(), spacePrefetch]);
     await this.paneLayout.hydrate();
     this._paneHydrated = true;
 
@@ -308,6 +321,7 @@ export class TaskComposition {
       for (const [id, store] of this._conversations.conversations) {
         if (!store.isInitialConversation) continue;
         if (store.data.type === 'acp') {
+          prefetchAcpCachedHistory(id);
           this.paneLayout.open('acp-chat', { conversationId: id }, { preview: false });
         } else {
           this.paneLayout.open('conversation', { conversationId: id }, { preview: false });
