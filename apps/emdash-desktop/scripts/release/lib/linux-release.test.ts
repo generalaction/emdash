@@ -151,6 +151,46 @@ describe('selectLinuxNativeModules', () => {
     });
   });
 
+  describe('node-pty', () => {
+    const root = '/payload/resources/app.asar.unpacked/node_modules/node-pty';
+    const others = [
+      '/payload/resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+      '/payload/resources/app.asar.unpacked/node_modules/@parcel/watcher-linux-arm64-glibc/watcher.node',
+    ];
+    // node-pty 1.2 ships these prebuilds; only linux-<arch> loads on Linux.
+    const prebuilds = [
+      'darwin-arm64',
+      'darwin-x64',
+      'linux-arm64',
+      'linux-x64',
+      'win32-arm64',
+      'win32-x64',
+    ].map((target) => `${root}/prebuilds/${target}/pty.node`);
+
+    it('selects the prebuild for the architecture when nothing was compiled', () => {
+      const selection = selectLinuxNativeModules([...prebuilds, ...others], 'arm64');
+
+      expect(selection.selected[1]).toBe(`${root}/prebuilds/linux-arm64/pty.node`);
+      expect(selection.missing).toEqual([]);
+      expect(selection.duplicates).toEqual([]);
+    });
+
+    it('selects a compiled binary over the prebuild, as the module loader does', () => {
+      const compiled = `${root}/build/Release/pty.node`;
+
+      expect(
+        selectLinuxNativeModules([...prebuilds, compiled, ...others], 'arm64').selected[1]
+      ).toBe(compiled);
+    });
+
+    it('reports the module missing when only foreign prebuilds are present', () => {
+      const foreign = prebuilds.filter((file) => !file.includes('/linux-arm64/'));
+      const selection = selectLinuxNativeModules([...foreign, ...others], 'arm64');
+
+      expect(selection.missing.map(({ moduleName }) => moduleName)).toEqual(['node-pty']);
+    });
+  });
+
   it('reports missing and duplicate active modules', () => {
     const duplicate = common[0].replace('/payload/', '/other-payload/');
     const selection = selectLinuxNativeModules([...common, duplicate], 'arm64');
