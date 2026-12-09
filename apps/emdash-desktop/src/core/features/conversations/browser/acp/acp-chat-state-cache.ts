@@ -9,6 +9,28 @@ type ParkedChatState = {
   timer: ReturnType<typeof setTimeout>;
 };
 
+type KnownEmptyEntry = {
+  sessionId: string | null;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const KNOWN_EMPTY_MAX_ENTRIES = 64;
+
+function sessionIdsCompatible(
+  cachedSessionId: string | null,
+  expectedSessionId?: string | null
+): boolean {
+  if (expectedSessionId === null && cachedSessionId !== null) return false;
+  if (
+    typeof expectedSessionId === 'string' &&
+    cachedSessionId !== null &&
+    cachedSessionId !== expectedSessionId
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Bounded LRU cache of detached `ChatState` instances (transcript + parseCaches +
  * heightmap + scroll + viewState), decoupled from the 5s Wire live-session grace
@@ -18,9 +40,14 @@ type ParkedChatState = {
  * tears down its Wire subscriptions after 5s but parks its warm `ChatState` here
  * for up to 5 minutes (capped at 16 conversations across tasks), making switches
  * back instant with preserved scroll position and syntax-highlight caches.
+ *
+ * Verified empty conversations are tracked separately in a lightweight bounded
+ * set so switching back to an empty chat sets `historyKnown = true` synchronously
+ * on frame 0 without occupying a heavy `ChatState` slot.
  */
 export class AcpChatStateCache {
   private readonly _entries = new Map<string, ParkedChatState>();
+  private readonly _knownEmpty = new Map<string, KnownEmptyEntry>();
   private readonly _maxEntries: number;
   private readonly _ttlMs: number;
 
@@ -37,6 +64,42 @@ export class AcpChatStateCache {
     return this._entries.has(conversationId);
   }
 
+  markKnownEmpty(conversationId: string, sessionId: string | null): void {
+    this.evict(conversationId);
+    const existing = this._knownEmpty.get(conversationId);
+    if (existing) {
+      clearTimeout(existing.timer);
+      this._knownEmpty.delete(conversationId);
+    }
+    const timer = setTimeout(() => {
+      this.clearKnownEmpty(conversationId);
+    }, this._ttlMs);
+    this._knownEmpty.set(conversationId, { sessionId, timer });
+
+    while (this._knownEmpty.size > KNOWN_EMPTY_MAX_ENTRIES) {
+      const oldestKey = this._knownEmpty.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.clearKnownEmpty(oldestKey);
+    }
+  }
+
+  isKnownEmpty(conversationId: string, expectedSessionId?: string | null): boolean {
+    const entry = this._knownEmpty.get(conversationId);
+    if (!entry) return false;
+    if (!sessionIdsCompatible(entry.sessionId, expectedSessionId)) {
+      this.clearKnownEmpty(conversationId);
+      return false;
+    }
+    return true;
+  }
+
+  clearKnownEmpty(conversationId: string): void {
+    const entry = this._knownEmpty.get(conversationId);
+    if (!entry) return;
+    this._knownEmpty.delete(conversationId);
+    clearTimeout(entry.timer);
+  }
+
   /**
    * Take ownership of a parked `ChatState`, removing it from the LRU pool and
    * cancelling its TTL timer. Returns `undefined` on miss or session mismatch
@@ -48,15 +111,7 @@ export class AcpChatStateCache {
     this._entries.delete(conversationId);
     clearTimeout(entry.timer);
 
-    if (expectedSessionId === null && entry.sessionId !== null) {
-      entry.state.dispose();
-      return undefined;
-    }
-    if (
-      typeof expectedSessionId === 'string' &&
-      entry.sessionId !== null &&
-      entry.sessionId !== expectedSessionId
-    ) {
+    if (!sessionIdsCompatible(entry.sessionId, expectedSessionId)) {
       entry.state.dispose();
       return undefined;
     }
@@ -72,6 +127,7 @@ export class AcpChatStateCache {
       state.dispose();
       return;
     }
+    this.clearKnownEmpty(conversationId);
 
     // Detach ephemeral live-session UI state and mark the transcript unavailable
     // so the next live `observe(snapshot)` reconciles any turns committed while parked.
@@ -99,6 +155,7 @@ export class AcpChatStateCache {
   }
 
   evict(conversationId: string): void {
+    this.clearKnownEmpty(conversationId);
     const entry = this._entries.get(conversationId);
     if (!entry) return;
     this._entries.delete(conversationId);
@@ -112,6 +169,10 @@ export class AcpChatStateCache {
       entry.state.dispose();
     }
     this._entries.clear();
+    for (const entry of this._knownEmpty.values()) {
+      clearTimeout(entry.timer);
+    }
+    this._knownEmpty.clear();
   }
 }
 

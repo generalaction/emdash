@@ -54,11 +54,17 @@ export function prefetchAcpCachedHistory(conversationId: string, now = Date.now(
       (snapshot) => {
         const current = entries.get(conversationId);
         if (current?.kind === 'pending' && current.promise === promise) {
-          entries.set(conversationId, {
-            kind: 'resolved',
-            snapshot,
-            expiresAt,
-          });
+          if (snapshot === null) {
+            // Never cache a miss for 30s: a snapshot written right after hover
+            // must be visible on the subsequent click.
+            entries.delete(conversationId);
+          } else {
+            entries.set(conversationId, {
+              kind: 'resolved',
+              snapshot,
+              expiresAt,
+            });
+          }
         }
         return snapshot;
       },

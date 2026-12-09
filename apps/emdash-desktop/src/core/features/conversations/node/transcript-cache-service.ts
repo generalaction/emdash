@@ -30,6 +30,8 @@ const schemaSql = `
   CREATE TABLE transcript_snapshots (
     conversation_id TEXT PRIMARY KEY,
     session_id TEXT,
+    generation TEXT,
+    history_revision INTEGER,
     turns_json TEXT NOT NULL,
     turn_count INTEGER NOT NULL,
     last_turn_seq INTEGER,
@@ -72,6 +74,8 @@ export type SaveTranscriptSnapshotInput = {
   sessionId: string | null;
   turns: readonly TranscriptTurn[];
   nextCursor: number | null;
+  generation?: string | null;
+  historyRevision?: number | null;
   updatedAt?: number;
 };
 
@@ -161,18 +165,18 @@ export class TranscriptCacheService {
   }
 
   /**
-   * Persists the latest committed turns for a conversation. Empty turns delete any
-   * stale cached entry so an empty session never serves old turns.
+   * Persists the latest committed turns (including verified empty transcripts)
+   * for a conversation. Writes for the same `(session_id, generation)` are fenced
+   * by `history_revision` so a late older response cannot overwrite a newer page.
    */
   saveSnapshot(input: SaveTranscriptSnapshotInput): void {
     const handle = this.deps.handle;
     if (!handle) return;
-    if (input.turns.length === 0) {
-      this.delete(input.conversationId);
-      return;
-    }
 
-    const bounded = fitTurnsToByteLimit(input.turns, input.nextCursor, this.maxPayloadBytes);
+    const bounded =
+      input.turns.length === 0
+        ? { turns: [] as readonly TranscriptTurn[], turnsJson: '[]', nextCursor: null }
+        : fitTurnsToByteLimit(input.turns, input.nextCursor, this.maxPayloadBytes);
     if (!bounded) {
       this.delete(input.conversationId);
       return;
@@ -180,27 +184,44 @@ export class TranscriptCacheService {
 
     const lastTurnSeq = bounded.turns.at(-1)?.seq ?? null;
     const updatedAt = input.updatedAt ?? Date.now();
+    const generation = input.generation ?? null;
+    const historyRevision = input.historyRevision ?? null;
     try {
       handle.connection.run(
         `INSERT INTO transcript_snapshots (
            conversation_id,
            session_id,
+           generation,
+           history_revision,
            turns_json,
            turn_count,
            last_turn_seq,
            next_cursor,
            updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (conversation_id) DO UPDATE SET
            session_id = excluded.session_id,
+           generation = excluded.generation,
+           history_revision = excluded.history_revision,
            turns_json = excluded.turns_json,
            turn_count = excluded.turn_count,
            last_turn_seq = excluded.last_turn_seq,
            next_cursor = excluded.next_cursor,
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at
+         WHERE NOT (
+           transcript_snapshots.session_id IS excluded.session_id
+           AND transcript_snapshots.generation IS NOT NULL
+           AND excluded.generation IS NOT NULL
+           AND transcript_snapshots.generation = excluded.generation
+           AND transcript_snapshots.history_revision IS NOT NULL
+           AND excluded.history_revision IS NOT NULL
+           AND transcript_snapshots.history_revision > excluded.history_revision
+         )`,
         [
           input.conversationId,
           input.sessionId,
+          generation,
+          historyRevision,
           bounded.turnsJson,
           bounded.turns.length,
           lastTurnSeq,

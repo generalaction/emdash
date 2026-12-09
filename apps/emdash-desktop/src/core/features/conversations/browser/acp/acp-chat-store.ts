@@ -145,6 +145,7 @@ export class AcpChatStore {
   private _attachmentRecovery: Scope | null = null;
   private _attachedHostGeneration: number | undefined;
   private _bootstrapFailed = false;
+  private _knownEmptyFromCache = false;
   private readonly _chatStateCache?: AcpChatStateCache;
 
   constructor(
@@ -158,10 +159,12 @@ export class AcpChatStore {
     this._chatStateCache = options?.chatStateCache;
     this.chatContext = getSharedChatContext();
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
-    const retainedChatState = this._chatStateCache?.take(
-      conversationId,
-      conversation ? (conversation.sessionId ?? null) : undefined
-    );
+    const expectedSessionId = conversation ? (conversation.sessionId ?? null) : undefined;
+    const retainedChatState = this._chatStateCache?.take(conversationId, expectedSessionId);
+    const knownEmpty =
+      retainedChatState === undefined &&
+      (this._chatStateCache?.isKnownEmpty(conversationId, expectedSessionId) ?? false);
+    this._knownEmptyFromCache = knownEmpty;
     this.chatState =
       retainedChatState ??
       getChatUiRuntime().createChatState(this.chatContext, {
@@ -171,6 +174,7 @@ export class AcpChatStore {
     const hasRetainedTurns = this.chatState.transcript.state.displayTurns.length > 0;
     this.historyKnown =
       hasRetainedTurns ||
+      knownEmpty ||
       (conversation !== undefined && !conversation.sessionId && !conversation.initialQueue?.length);
     if (hasRetainedTurns) {
       this._syncMessageCount();
@@ -483,6 +487,9 @@ export class AcpChatStore {
     const promptAttachments = attachments.map((attachment) => attachment.ref);
     const submissionSequence = ++this._submissionSequence;
     const promptId = crypto.randomUUID();
+    this._knownEmptyFromCache = false;
+    this._chatStateCache?.clearKnownEmpty(this.conversationId);
+    invalidatePrefetchedAcpHistory(this.conversationId);
     let optimisticId: string | undefined;
     this.composerModel.clear();
     this.draftAttachments = [];
@@ -686,11 +693,18 @@ export class AcpChatStore {
       .get(this.taskId)
       ?.conversations.get(this.conversationId)?.data;
     if (this._chatStateCache && conversation) {
-      this._chatStateCache.park(
-        this.conversationId,
-        this.chatState,
-        conversation.sessionId ?? null
-      );
+      if (this.chatState.transcript.state.displayTurns.length > 0) {
+        this._chatStateCache.park(
+          this.conversationId,
+          this.chatState,
+          conversation.sessionId ?? null
+        );
+      } else {
+        if (this.historyKnown && this.messageCount === 0 && !this.loadError) {
+          this._chatStateCache.markKnownEmpty(this.conversationId, conversation.sessionId ?? null);
+        }
+        this.chatState.dispose();
+      }
     } else {
       this.chatState.dispose();
     }
@@ -706,10 +720,12 @@ export class AcpChatStore {
     const epoch = ++this._historyEpoch;
     if (this._disposed) return;
     if (mode === 'fresh') {
+      this._knownEmptyFromCache = false;
       invalidatePrefetchedAcpHistory(this.conversationId);
       this._chatStateCache?.evict(this.conversationId);
     }
-    const cachePromise = mode === 'fresh' ? Promise.resolve(false) : this._seedCachedHistory(epoch);
+    const cachePromise: Promise<'turns' | 'empty' | 'miss'> =
+      mode === 'fresh' ? Promise.resolve('miss') : this._seedCachedHistory(epoch);
     if (this.hostAccess?.liveAction.kind === 'disabled') {
       runInAction(() => {
         this.historyLoading = false;
@@ -724,10 +740,9 @@ export class AcpChatStore {
       .get(this.taskId)
       ?.conversations.get(this.conversationId)?.data;
     const providerId = conversation?.providerId;
-    const hasInitialQueue = Boolean(conversation?.initialQueue?.length);
     let clientSession: AcpLiveSession | null = null;
     try {
-      const [attachedSession, seededFromCache] = await Promise.all([
+      const [attachedSession, seedResult] = await Promise.all([
         AcpLiveSession.create(this.conversationId),
         cachePromise,
       ]);
@@ -744,16 +759,25 @@ export class AcpChatStore {
       });
 
       const initialState = attachedSession.sessionState.current();
+      const hasInitialQueue =
+        attachedSession.hasPendingInitialQueue ?? Boolean(conversation?.initialQueue?.length);
       const hasWarmTranscript =
-        seededFromCache ||
+        seedResult === 'turns' ||
         this.chatState.transcript.isCached ||
         this.chatState.transcript.state.displayTurns.length > 0;
+      const isKnownEmpty =
+        seedResult === 'empty' ||
+        this._knownEmptyFromCache ||
+        (attachedSession.unstarted && attachedSession.hasProviderSession);
+      if (isKnownEmpty && !hasWarmTranscript) {
+        this._knownEmptyFromCache = true;
+      }
       const canDeferStart =
         mode !== 'fresh' &&
-        hasWarmTranscript &&
         !hasInitialQueue &&
         initialState.suspended === true &&
-        initialState.transcript === null;
+        initialState.transcript === null &&
+        (hasWarmTranscript || isKnownEmpty);
 
       if (canDeferStart) {
         runInAction(() => {
@@ -767,22 +791,44 @@ export class AcpChatStore {
         return;
       }
 
-      const started = await attachedSession.startSession(mode);
-      if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
-        return;
-      if (!started.success) throw new AcpStartError(started.error);
-      if (started.data.sessionId) {
-        const entry = conversationRegistry.get(this.taskId)?.conversations.get(this.conversationId);
-        if (entry && entry.data.sessionId !== started.data.sessionId) {
-          runInAction(() => {
-            entry.data.sessionId = started.data.sessionId;
-          });
+      let history: Awaited<ReturnType<AcpLiveSession['loadHistory']>> | null = null;
+      if (
+        mode !== 'fresh' &&
+        !hasInitialQueue &&
+        initialState.suspended === true &&
+        initialState.transcript !== null
+      ) {
+        this._historyRefreshRequested = false;
+        const suspendedHistory = await attachedSession.loadHistory(undefined, 100);
+        if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
+          return;
+        if (!suspendedHistory.success) throw new AcpStartError(suspendedHistory.error);
+        if (suspendedHistory.data.kind === 'available') {
+          history = suspendedHistory;
         }
       }
-      const history = await attachedSession.loadHistory(undefined, 100);
-      if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
-        return;
-      if (!history.success) throw new AcpStartError(history.error);
+
+      if (!history) {
+        const started = await attachedSession.startSession(mode);
+        if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
+          return;
+        if (!started.success) throw new AcpStartError(started.error);
+        if (started.data.sessionId) {
+          const entry = conversationRegistry
+            .get(this.taskId)
+            ?.conversations.get(this.conversationId);
+          if (entry && entry.data.sessionId !== started.data.sessionId) {
+            runInAction(() => {
+              entry.data.sessionId = started.data.sessionId;
+            });
+          }
+        }
+        this._historyRefreshRequested = false;
+        history = await attachedSession.loadHistory(undefined, 100);
+        if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
+          return;
+        if (!history.success) throw new AcpStartError(history.error);
+      }
       if (history.data.kind === 'unavailable' && !this.historyKnown && this.messageCount === 0) {
         this._failBootstrap({
           kind: 'history_unavailable',
@@ -793,9 +839,14 @@ export class AcpChatStore {
 
       if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
         return;
+      const resolvedHistory = history.data;
       runInAction(() => {
-        const applied = this.chatState.transcript.applyPage(history.data);
-        if (applied) this.historyKnown = true;
+        const applied = this.chatState.transcript.applyPage(resolvedHistory);
+        if (applied) {
+          this.historyKnown = true;
+          this._knownEmptyFromCache =
+            resolvedHistory.kind === 'available' && resolvedHistory.turns.length === 0;
+        }
         this.historyLoading = false;
         this.loadError = null;
         this._bootstrapFailed = false;
@@ -823,30 +874,37 @@ export class AcpChatStore {
     }
   }
 
-  private async _seedCachedHistory(epoch: number): Promise<boolean> {
+  private async _seedCachedHistory(epoch: number): Promise<'turns' | 'empty' | 'miss'> {
     if (this.chatState.transcript.state.displayTurns.length > 0) {
-      return true;
+      return 'turns';
+    }
+    if (this._knownEmptyFromCache) {
+      return 'empty';
     }
     const applySnapshot = (
       snapshot: Awaited<ReturnType<ConversationsClient['acp']['getCachedHistory']>>
-    ): boolean => {
-      if (
-        this._disposed ||
-        this._historyEpoch !== epoch ||
-        !snapshot ||
-        snapshot.turns.length === 0
-      ) {
-        return false;
+    ): 'turns' | 'empty' | 'miss' => {
+      if (this._disposed || this._historyEpoch !== epoch || !snapshot) {
+        return 'miss';
+      }
+      if (snapshot.turns.length === 0) {
+        runInAction(() => {
+          this._knownEmptyFromCache = true;
+          this.historyKnown = true;
+          this._syncMessageCount();
+        });
+        return 'empty';
       }
       let seeded = false;
       runInAction(() => {
         seeded = this.chatState.transcript.seedCachedTurns(snapshot.turns);
         if (seeded) {
+          this._knownEmptyFromCache = false;
           this.historyKnown = true;
           this._syncMessageCount();
         }
       });
-      return seeded;
+      return seeded ? 'turns' : 'miss';
     };
 
     try {
@@ -858,7 +916,7 @@ export class AcpChatStore {
         return applySnapshot(await prefetched.promise);
       }
       const client = await getConversationsClient();
-      if (typeof client.acp?.getCachedHistory !== 'function') return false;
+      if (typeof client.acp?.getCachedHistory !== 'function') return 'miss';
       return applySnapshot(
         await client.acp.getCachedHistory({ conversationId: this.conversationId })
       );
@@ -867,7 +925,7 @@ export class AcpChatStore {
         conversationId: this.conversationId,
         error,
       });
-      return false;
+      return 'miss';
     }
   }
 
@@ -908,7 +966,9 @@ export class AcpChatStore {
             } else if (
               this.loadError === null &&
               (this.chatState.transcript.isCached ||
-                this.chatState.transcript.state.displayTurns.length > 0) &&
+                this.chatState.transcript.state.displayTurns.length > 0 ||
+                this._knownEmptyFromCache ||
+                (session.unstarted && session.hasProviderSession)) &&
               session.sessionState.current().suspended === true &&
               session.sessionState.current().transcript === null
             ) {
@@ -1250,6 +1310,10 @@ export class AcpChatStore {
           applied = transcript.applyPage(history.data);
           if (!applied) return;
           this.historyKnown = true;
+          this._knownEmptyFromCache =
+            history.data.kind === 'available' &&
+            history.data.turns.length === 0 &&
+            transcript.state.displayTurns.length === 0;
           this.loadError = null;
           this._bootstrapFailed = false;
           this._syncMessageCount();

@@ -366,6 +366,8 @@ describe('createConversationsWireController', () => {
       sessionId: 'sess-1',
       turns: [cachedTurn],
       nextCursor: null,
+      generation: 'g1',
+      historyRevision: 1,
     });
 
     // Older paginated loadHistory does NOT overwrite the latest-page cache.
@@ -932,6 +934,95 @@ describe('createConversationsWireController', () => {
     await controller.call('acp.attach', { conversationId: target.conversationId });
     expect(getProviderEnv).toHaveBeenCalledTimes(1);
     expect(resolveLaunchContext).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores subagent loadHistory for parent transcript cache, persists empty parent pages with revision, and seeds empty on unstarted attach', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => null),
+      saveSnapshot: vi.fn(),
+      delete: vi.fn(),
+    };
+    const loadHistory = vi.fn(async (input: { subagentSessionId?: string }) =>
+      ok({
+        kind: 'available' as const,
+        turns: input.subagentSessionId
+          ? [
+              {
+                id: 'child-turn',
+                seq: 0,
+                initiator: 'user' as const,
+                items: [
+                  {
+                    kind: 'message' as const,
+                    id: 'child-msg',
+                    seq: 0,
+                    role: 'user' as const,
+                    text: 'child',
+                  },
+                ],
+              },
+            ]
+          : [],
+        nextCursor: null,
+        position: { generation: 'gen-42', historyRevision: 7, lastCommittedTurnSeq: null },
+        coverage: { fromSeq: null, beforeSeq: null },
+      })
+    );
+    const attach = vi.fn(async () =>
+      ok({ sessionId: 'sess-unstarted', unstarted: true, hasPendingInitialQueue: false })
+    );
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {} as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: async () => ok({ acp: { loadHistory, attach } }) } as never,
+      workspaceIdentity: {} as never,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+      resolveTarget: async () => ({
+        ...target,
+        sessionId: 'sess-unstarted',
+      }),
+    });
+
+    // Subagent loadHistory must never overwrite or delete the parent transcript cache.
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      subagentSessionId: 'subagent-1',
+      limit: 50,
+    });
+    expect(transcriptCache.saveSnapshot).not.toHaveBeenCalled();
+    expect(transcriptCache.delete).not.toHaveBeenCalled();
+
+    // Parent empty loadHistory persists an empty snapshot with generation + historyRevision.
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    expect(transcriptCache.delete).not.toHaveBeenCalled();
+    expect(transcriptCache.saveSnapshot).toHaveBeenCalledWith({
+      conversationId: target.conversationId,
+      sessionId: 'sess-unstarted',
+      turns: [],
+      nextCursor: null,
+      generation: 'gen-42',
+      historyRevision: 7,
+    });
+
+    // Unstarted attach without pending initialQueue seeds an empty snapshot when missing.
+    transcriptCache.saveSnapshot.mockClear();
+    await controller.call('acp.attach', { conversationId: target.conversationId });
+    expect(transcriptCache.saveSnapshot).toHaveBeenCalledWith({
+      conversationId: target.conversationId,
+      sessionId: 'sess-unstarted',
+      turns: [],
+      nextCursor: null,
+    });
   });
 });
 
