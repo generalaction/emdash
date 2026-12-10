@@ -1,3 +1,4 @@
+import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import type { LiveSource } from '@emdash/wire/rpc';
 import { flushStateTurn } from '@emdash/wire/state';
@@ -495,6 +496,7 @@ describe('HostDependenciesRuntime snapshot query', () => {
           fullProbeStarted.resolve();
           return staleProbe.promise;
         }
+        if (call > 3) throw new Error('Timed out after 5000ms');
         return '/usr/local/bin/fake-agent';
       },
     });
@@ -511,11 +513,15 @@ describe('HostDependenciesRuntime snapshot query', () => {
       'available'
     );
 
-    staleProbe.resolve(null);
+    staleProbe.reject(Object.assign(new Error('not found'), { exitCode: 1 }));
     await fullRefresh;
     flushStateTurn();
 
     expect((await snapshotOf(source)).dependencies['fake-agent']?.status).toBe('available');
+    expect(await runtime.resolve('fake-agent')).toMatchObject({
+      success: true,
+      data: { path: '/usr/local/bin/fake-agent' },
+    });
 
     await lease.release();
     runtime.dispose();
@@ -554,6 +560,186 @@ describe('HostDependenciesRuntime snapshot query', () => {
 });
 
 describe('HostDependenciesRuntime.refresh', () => {
+  it('retains a shared-target alias when the first name is missing and the alias times out', async () => {
+    const { exec } = createFakeExec({});
+    const runtime = createRuntime(exec, [{ ...definition, binaryNames: ['primary', 'alias'] }]);
+    const miss = Object.assign(new Error('not found'), { exitCode: 1 });
+    const timeout = new Error('Timed out after 5000ms');
+    const failures = new Map<string, Error>();
+    vi.mocked(exec.exec).mockImplementation(async (cmd, args = []) => {
+      if (cmd === 'id') return { stdout: '0', stderr: '' };
+      const failure = failures.get(args.at(-1)!);
+      if (failure) throw failure;
+      return { stdout: process.execPath, stderr: '' };
+    });
+    const refresh = async () => {
+      const result = await runtime.refresh();
+      return result.success && result.data.dependencies[definition.id];
+    };
+    try {
+      expect(await refresh()).toMatchObject({ candidates: [{ command: 'primary' }] });
+      failures.set('primary', miss).set('alias', timeout);
+      expect(await refresh()).toMatchObject({
+        status: 'available',
+        candidates: [{ command: 'alias', path: process.execPath, isPathDefault: true }],
+        resolved: { command: 'alias', path: process.execPath },
+      });
+      failures.set('alias', miss);
+      expect(await refresh()).toMatchObject({ status: 'missing', candidates: [] });
+      failures.set('primary', timeout).set('alias', timeout);
+      expect(await refresh()).toMatchObject({ status: 'missing', candidates: [] });
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('keeps previous PATH answers on lookup failures, but clears them on exit 1', async () => {
+    const { exec } = createFakeExec({});
+    const warn = vi.fn();
+    const defs = ['warm', 'cold', 'working'].map((id) => ({
+      ...definition,
+      id,
+      binaryNames: [id],
+    }));
+    const runtime = new HostDependenciesRuntime({
+      hostId: 'test',
+      definitions: defs,
+      exec,
+      store: createMemoryKeyValueStore(),
+      logger: { ...noopLogger, warn },
+    });
+    let failure = new Error('Timed out after 5000ms');
+    let warmInstalled = true;
+    vi.mocked(exec.exec).mockImplementation(async (cmd, args = []) => {
+      const name = args.at(-1);
+      if (cmd === 'id') return { stdout: '0', stderr: '' };
+      if (name === 'cold' || (name === 'warm' && !warmInstalled)) throw failure;
+      return { stdout: process.execPath, stderr: '' };
+    });
+    try {
+      await runtime.refresh();
+      warmInstalled = false;
+      for (failure of [
+        failure,
+        new Error('spawn failed'),
+        new DOMException('quit', 'AbortError'),
+      ]) {
+        warn.mockClear();
+        const snapshot = await runtime.refresh();
+        expect(snapshot.success && snapshot.data.dependencies).toMatchObject({
+          warm: { status: 'available', resolved: { path: process.execPath } },
+          cold: { status: 'missing', resolved: null },
+          working: { status: 'available' },
+        });
+        expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+          count: 2,
+          commands: ['warm', 'cold'],
+          longestMs: expect.any(Number),
+        });
+      }
+      failure = Object.assign(new Error('not found'), { exitCode: 1 });
+      warn.mockClear();
+      const miss = await runtime.refresh();
+      expect(miss.success && miss.data.dependencies.warm?.status).toBe('missing');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('starts four sweep probes, agents first; launch and override save bypass all four', async () => {
+    vi.useFakeTimers();
+    const { exec } = createFakeExec({});
+    const names = ['tool', 'a', 'b', 'c', 'd', 'e'];
+    const runtime = createRuntime(
+      exec,
+      names.map((id) => ({
+        ...definition,
+        id,
+        binaryNames: [id],
+        category: id === 'tool' ? 'core' : 'agent',
+      }))
+    );
+    const release = deferred<void>();
+    const started: string[] = [];
+    let active = 0,
+      peak = 0;
+    vi.mocked(exec.exec).mockImplementation(async (cmd, args = [], options) => {
+      if (options?.signal) {
+        started.push(args.at(-1) ?? cmd);
+        peak = Math.max(peak, ++active);
+        await release.promise;
+        active--;
+      }
+      return { stdout: cmd === 'id' ? '0' : process.execPath, stderr: '' };
+    });
+    try {
+      const sweep = runtime.refresh();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toEqual(['a', 'b', 'c', 'd']);
+      expect((await runtime.resolve('e')).success).toBe(true);
+      const selection = { kind: 'path' as const, path: process.execPath };
+      expect((await runtime.setSelection('tool', selection)).success).toBe(true);
+      release.resolve();
+      const result = await sweep;
+      expect(peak).toBe(4);
+      expect(result.success && result.data.dependencies.tool?.selection).toEqual(selection);
+    } finally {
+      release.resolve();
+      runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends a stuck sweep at 12s, including its queue; quit is silent', async () => {
+    vi.useFakeTimers();
+    const { exec } = createFakeExec({});
+    const warn = vi.fn();
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    const runtime = new HostDependenciesRuntime({
+      hostId: 'test',
+      definitions: names.map((id) => ({ ...definition, id, binaryNames: [id] })),
+      exec,
+      store: createMemoryKeyValueStore(),
+      logger: { ...noopLogger, warn },
+    });
+    const drain = deferred<{ stdout: string; stderr: string }>();
+    try {
+      vi.mocked(exec.exec).mockResolvedValue({ stdout: process.execPath, stderr: '' });
+      expect((await runtime.resolve('a')).success).toBe(true);
+      vi.mocked(exec.exec).mockClear().mockReturnValue(drain.promise); // Slow native cleanup.
+      const first = vi.fn();
+      void runtime.refresh().then(first);
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(first).not.toHaveBeenCalled();
+      const queued = runtime.refresh();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        count: 5,
+        commands: expect.arrayContaining(names),
+        longestMs: 12_000,
+      });
+      await vi.advanceTimersByTimeAsync(12_000);
+      const result = await queued;
+      expect(result.success && result.data.dependencies).toMatchObject({
+        a: { status: 'available' },
+        e: { status: 'missing' },
+      });
+      expect(exec.exec).toHaveBeenCalledTimes(4);
+      warn.mockClear();
+      const quitting = runtime.refresh();
+      await vi.advanceTimersByTimeAsync(0);
+      runtime.dispose();
+      await quitting;
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      drain.resolve({ stdout: '', stderr: '' });
+      runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['root', 'root'],
     ['passwordless-sudo', 'passwordless-sudo'],

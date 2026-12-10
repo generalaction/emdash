@@ -1,6 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
-import { probeHostElevation } from './probe';
+import { probeCommandPaths, probeHostElevation, resolveAllCommandPaths } from './probe';
+
+describe('PATH lookups', () => {
+  it.each([
+    ['windows', 'where', ['claude']],
+    ['macos', 'which', ['-a', 'claude']],
+    ['linux', 'which', ['-a', 'claude']],
+  ] as const)('treats exit 1 as a completed miss on %s', async (platform, file, args) => {
+    const ctx = createExec();
+    vi.mocked(ctx.exec).mockRejectedValue(Object.assign(new Error('not found'), { exitCode: 1 }));
+    expect(await probeCommandPaths('claude', ctx, platform)).toEqual({ success: true, data: [] });
+    expect(ctx.exec).toHaveBeenCalledExactlyOnceWith(file, args, { timeout: 5000 });
+  });
+
+  it('preserves the best-effort resolver contract on timeout', async () => {
+    const ctx = createExec();
+    vi.mocked(ctx.exec).mockRejectedValue(
+      Object.assign(new Error('Timed out after 5000ms'), { exitCode: null })
+    );
+    expect(await resolveAllCommandPaths('claude', ctx, 'windows')).toEqual([]);
+    expect(ctx.exec).toHaveBeenCalledOnce();
+  });
+});
 
 describe('probeHostElevation', () => {
   it('returns null on windows without probing', async () => {

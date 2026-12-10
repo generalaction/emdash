@@ -34,7 +34,7 @@ describe.skipIf(process.platform === 'win32')('host executable overrides', () =>
         if (command === 'which' && args.includes('claude')) {
           return { stdout: `${process.execPath}\n`, stderr: '' };
         }
-        throw new Error('not found');
+        throw Object.assign(new Error('not found'), { exitCode: 1 });
       }),
       execStreaming: vi.fn(),
       dispose: vi.fn(),
@@ -81,6 +81,40 @@ describe.skipIf(process.platform === 'win32')('host executable overrides', () =>
       data: { path: wrapper },
     });
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('keeps only a matching verified CLI override when its PATH check times out', async () => {
+    const { runtime, store, exec } = setup();
+    const selection = { kind: 'cli' as const, command: 'custom-agent' };
+    const lookup = exec.exec.getMockImplementation()!;
+    let checks = 0;
+    exec.exec.mockImplementation((cmd, args = []) => {
+      if (args.includes('custom-agent') && ++checks > 1) throw new Error('lookup timed out');
+      return lookup(cmd, args);
+    });
+    // Saving validates first, then builds a view. A timeout on that second lookup is not a miss.
+    expect(await runtime.setSelection('claude', selection)).toMatchObject({
+      success: true,
+      data: { status: 'available' },
+    });
+    const reload = setup(store);
+    for (const ctx of [exec, reload.exec]) {
+      ctx.exec.mockRejectedValue(
+        Object.assign(new Error('Timed out after 5000ms'), { exitCode: null })
+      );
+    }
+    const warm = await runtime.refresh();
+    expect(warm.success && warm.data.dependencies.claude).toMatchObject({
+      status: 'available',
+      resolved: { path: wrapper, source: selection },
+    });
+    const cold = await reload.runtime.refresh();
+    expect(cold.success && cold.data.dependencies.claude).toMatchObject({
+      status: 'error',
+      resolved: null,
+      error: { type: 'invalid-selection' },
+      selection,
+    });
   });
 
   it('accepts an absolute executable in the CLI field', async () => {

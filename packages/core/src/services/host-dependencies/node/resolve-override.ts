@@ -7,13 +7,13 @@ import type {
   HostDependencyResolveResult,
   InstallOverride,
 } from '#primitives/host-dependencies/api';
-import { resolveCommandPath } from '#services/host-dependencies/api/runtime/probe';
+import { probeCommandPaths } from '#services/host-dependencies/api/runtime/probe';
 
 /** Runs on the owning host, alongside its filesystem and shell environment. */
 export async function resolveOverride(
   id: string,
   selection: InstallOverride,
-  exec: IExecutionContext
+  exec: Pick<IExecutionContext, 'exec'>
 ): Promise<HostDependencyResolveResult> {
   const invalid = (message: string) => err({ type: 'invalid-selection' as const, id, message });
   let path: string;
@@ -27,9 +27,11 @@ export async function resolveOverride(
         'Enter a command name on PATH. For commands with arguments, use an executable wrapper script.'
       );
     }
-    const resolved = await resolveCommandPath(selection.command, exec);
-    if (!resolved)
-      return invalid(`Command "${selection.command}" was not found on this host's PATH.`);
+    const lookup = await probeCommandPaths(selection.command, exec, undefined, true);
+    const missing = `Command "${selection.command}" was not found on this host's PATH.`;
+    if (!lookup.success) return err({ type: 'io', message: missing });
+    const resolved = lookup.data[0];
+    if (!resolved) return invalid(missing);
     path = resolved;
   }
   if (!isAbsolute(path) || path.includes('\0')) {
@@ -49,8 +51,10 @@ export async function resolveOverride(
       source: selection,
     });
   } catch (error) {
-    return invalid(
-      `Cannot use "${path}": ${error instanceof Error ? error.message : String(error)}`
-    );
+    const code = (error as NodeJS.ErrnoException)?.code ?? '';
+    const message = `Cannot use "${path}": ${error instanceof Error ? error.message : String(error)}`;
+    return ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(code)
+      ? invalid(message)
+      : err({ type: 'io', message });
   }
 }
