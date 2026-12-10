@@ -17,6 +17,11 @@ export class PaginationSlice<T> {
   accumulatedItems: T[] = [];
   isFetchingMore = false;
   hasMore = true;
+  /**
+   * True after the last page request failed. Plain `loadMore()` calls (such as
+   * the end-of-list trigger) skip the page until a retry, reset, or reload.
+   */
+  failed = false;
   private cursor: string | null = null;
   private controller: AbortController | null = null;
 
@@ -28,6 +33,7 @@ export class PaginationSlice<T> {
       accumulatedItems: observable.ref,
       isFetchingMore: observable,
       hasMore: observable,
+      failed: observable,
       reset: action,
     });
   }
@@ -42,15 +48,19 @@ export class PaginationSlice<T> {
     this.accumulatedItems = [];
     this.isFetchingMore = false;
     this.hasMore = true;
+    this.failed = false;
     this.cursor = null;
   }
 
   /**
    * Loads the next page and appends to `accumulatedItems`.
-   * No-ops when already fetching or there are no more pages.
+   * No-ops when already fetching or there are no more pages. After a failed
+   * request it also no-ops unless `retry` is set, so the end-of-list trigger
+   * does not re-request the failing page in a loop.
    */
-  async loadMore(): Promise<void> {
+  async loadMore(options?: { retry?: boolean }): Promise<void> {
     if (this.isFetchingMore || !this.hasMore) return;
+    if (this.failed && !options?.retry) return;
 
     this.controller?.abort();
     const controller = new AbortController();
@@ -58,6 +68,7 @@ export class PaginationSlice<T> {
 
     runInAction(() => {
       this.isFetchingMore = true;
+      this.failed = false;
     });
     this.lifecycle.onStart?.(this.accumulatedItems.length === 0);
 
@@ -75,6 +86,7 @@ export class PaginationSlice<T> {
       if (controller.signal.aborted) return;
       runInAction(() => {
         this.isFetchingMore = false;
+        this.failed = true;
       });
       this.lifecycle.onError?.(error);
     }

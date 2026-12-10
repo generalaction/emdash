@@ -396,7 +396,8 @@ export function createListView<const S extends ListViewSpec<any>>(
     const store = useListViewCtx() as ListViewStore<T, S>;
     const sl = store.pagination!;
     return {
-      loadMore: () => void sl.loadMore(),
+      // Caller-driven, so it also retries a page that failed.
+      loadMore: () => void sl.loadMore({ retry: true }),
       reload: () => void sl.reload(),
       isFetchingMore: sl.isFetchingMore,
       hasMore: sl.hasMore,

@@ -240,6 +240,35 @@ describe('ListViewStore — reload', () => {
     store.dispose();
   });
 
+  it('does not re-request a failed page until an explicit retry or reload', async () => {
+    const loadMore = vi.fn(async (cursor: string | null) => {
+      if (cursor === null) return { items: [AGENTS[0]!], nextCursor: 'p2' };
+      throw new Error('Unable to load page 2');
+    });
+    const spec: ListViewSpec<Agent> = { ...baseSpec, pagination: { kind: 'infinite', loadMore } };
+    const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
+    const cursors = () => loadMore.mock.calls.map(([cursor]) => cursor);
+    store.initialize();
+    await vi.waitFor(() => expect(store.visibleItems).toEqual([AGENTS[0]]));
+
+    await store.pagination!.loadMore();
+    expect(store.status).toBe('error');
+    expect(store.pagination!.hasMore).toBe(true);
+
+    // Automatic end-of-list calls must not hammer the failing page.
+    await store.pagination!.loadMore();
+    expect(cursors()).toEqual([null, 'p2']);
+
+    await store.pagination!.loadMore({ retry: true });
+    expect(cursors()).toEqual([null, 'p2', 'p2']);
+
+    await store.reload();
+    await store.pagination!.loadMore();
+    expect(cursors()).toEqual([null, 'p2', 'p2', null, 'p2']);
+    expect(store.visibleItems).toEqual([AGENTS[0]]);
+    store.dispose();
+  });
+
   it('aborts replaced async sources and resolves after the pipeline completes', async () => {
     const requests: Array<{
       signal: AbortSignal;

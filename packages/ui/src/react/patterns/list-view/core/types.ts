@@ -188,6 +188,7 @@ export interface SortApi<K extends string> {
 }
 
 export interface PaginationApi {
+  /** Loads the next page; also retries it when the previous request failed. */
   loadMore: () => void;
   reload: () => void;
   isFetchingMore: boolean;
