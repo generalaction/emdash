@@ -530,7 +530,7 @@ export class TerminalsRuntime {
         status: session.exited ? 'exited' : 'running',
         startCount: this.startCounts.get(key) ?? existing?.startCount ?? 1,
         tmux: this.interactiveConfigs.get(key)?.spec.tmux,
-        pid: session.getPid(),
+        pid: session.getPid() || undefined, // ConPTY reports 0 until connected.
         cols: session.spec.cols,
         rows: session.spec.rows,
         startedAt: session.startedAt,

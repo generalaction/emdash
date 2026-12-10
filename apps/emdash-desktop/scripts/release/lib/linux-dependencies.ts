@@ -67,6 +67,7 @@ const SYSTEM_LIBRARIES: Readonly<Record<string, string>> = {
   'libsmime3.so': 'libnss3',
   'libstdc++.so.6': 'libstdc++6',
   'libudev.so.1': 'libudev1',
+  'libutil.so.1': 'libc6',
   'libX11.so.6': 'libx11-6',
   'libxcb.so.1': 'libxcb1',
   'libXcomposite.so.1': 'libxcomposite1',
