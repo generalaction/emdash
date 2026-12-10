@@ -67,14 +67,22 @@ export function groupTurnActivity(turn: TranscriptTurn, active: boolean): Activi
     kind: ActivityGroupItem['groupType'],
     members: ActivityItem[],
     live = false
-  ): ActivityGroupItem => ({
-    kind: 'activity-group',
-    id: `${turn.id}:${kind === 'turn' ? 'work' : kind}:${members[0].id}`,
-    groupType: kind,
-    ...(kind === 'turn' ? { durationMs: turn.durationMs } : {}),
-    items: members,
-    active: live,
-  });
+  ): ActivityGroupItem => {
+    // Anchor work groups on the first non-message member so absorbing a leading
+    // assistant progress update on completion keeps the disclosure ID (and open state) stable.
+    const anchor =
+      kind === 'subagents'
+        ? members[0]
+        : (members.find((member) => member.kind !== 'message') ?? members[0]);
+    return {
+      kind: 'activity-group',
+      id: `${turn.id}:${kind === 'turn' ? 'work' : kind}:${anchor.id}`,
+      groupType: kind,
+      ...(kind === 'turn' ? { durationMs: turn.durationMs } : {}),
+      items: members,
+      active: live,
+    };
+  };
   const flushWork = (withinTurn = false, live = false) => {
     if (work.length === 0) return;
     if (foldTurn && withinTurn) {

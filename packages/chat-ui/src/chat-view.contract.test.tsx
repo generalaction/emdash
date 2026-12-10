@@ -1658,4 +1658,81 @@ describe('compact transcript activity', () => {
       host.remove();
     }
   });
+
+  it('keeps an open streaming activity section open on completion after a leading progress message', async () => {
+    const context = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(context);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:840px;height:720px;';
+    document.body.append(host);
+    const view = createChatView({ context, state, parent: host, compactActivity: true });
+    const progress = {
+      kind: 'message' as const,
+      id: 'progress-msg',
+      seq: 1,
+      role: 'assistant' as const,
+      text: 'Let me check the files.',
+    };
+    const tools = [
+      {
+        kind: 'execute-tool-call' as const,
+        id: 'exec-1',
+        seq: 2,
+        toolCallId: 'call-exec-1',
+        title: 'Run tests',
+        command: 'pnpm test',
+        output: 'all green',
+        status: 'done' as const,
+      },
+      {
+        kind: 'read-tool-call' as const,
+        id: 'read-1',
+        seq: 3,
+        toolCallId: 'call-read-1',
+        title: 'Read file',
+        path: 'src/index.ts',
+        status: 'done' as const,
+      },
+    ];
+    const streamingTurn: TranscriptTurn = {
+      id: 'progress-turn',
+      seq: 0,
+      initiator: 'user',
+      items: [
+        { kind: 'message', id: 'u1', seq: 0, role: 'user', text: 'Check tests' },
+        progress,
+        ...tools,
+      ],
+    };
+    try {
+      state.transcript.activeTurn.set(streamingTurn);
+      const header = await waitFor(() =>
+        host.querySelector<HTMLElement>('[data-activity-group="work"] > [data-collapse-id]')
+      );
+      header?.click();
+      await expect.poll(() => host.textContent).toContain('pnpm test');
+
+      state.transcript.activeTurn.set(null);
+      state.transcript.history.seed([
+        {
+          ...streamingTurn,
+          items: [...streamingTurn.items, assistantReply],
+          outcome: { kind: 'done' },
+        },
+      ]);
+      await expect
+        .poll(() =>
+          host
+            .querySelector<HTMLElement>('[data-activity-group="turn"] > [data-collapse-id]')
+            ?.getAttribute('aria-expanded')
+        )
+        .toBe('true');
+      expect(host.textContent).toContain('pnpm test');
+    } finally {
+      view.dispose();
+      state.dispose();
+      context.dispose();
+      host.remove();
+    }
+  });
 });
