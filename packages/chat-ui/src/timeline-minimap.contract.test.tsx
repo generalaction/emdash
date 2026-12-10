@@ -107,4 +107,74 @@ describe('chat timeline minimap', () => {
       host.remove();
     }
   });
+
+  it('advances Next to a visible upcoming prompt instead of skipping it', async () => {
+    const context = createChatContext({ theme: DEFAULT_THEME });
+    const state = createChatState(context);
+    state.transcript.history.seed([
+      {
+        id: 't0',
+        seq: 0,
+        initiator: 'user',
+        items: [
+          { kind: 'message', id: 'p0', seq: 0, role: 'user', text: 'Prompt 1' },
+          { kind: 'message', id: 'r0', seq: 1, role: 'assistant', text: 'Reply 1. '.repeat(40) },
+        ],
+        outcome: { kind: 'done' },
+      },
+      {
+        id: 't1',
+        seq: 1,
+        initiator: 'user',
+        items: [
+          { kind: 'message', id: 'p1', seq: 0, role: 'user', text: 'Prompt 2' },
+          { kind: 'message', id: 'r1', seq: 1, role: 'assistant', text: 'Reply 2. '.repeat(300) },
+        ],
+        outcome: { kind: 'done' },
+      },
+    ]);
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;top:0;left:0;width:840px;height:360px;';
+    document.body.append(host);
+    const view = createChatView({ context, state, parent: host });
+    const scroll = host.querySelector<HTMLElement>('[data-chat-scroll]')!;
+    try {
+      view.scrollToTop();
+      const minimap = await expect
+        .poll(() => host.querySelector('[data-timeline-minimap]'))
+        .toBeTruthy()
+        .then(() => host.querySelector('[data-timeline-minimap]')!);
+      const next = minimap.querySelector<HTMLButtonElement>('[data-direction="next"]')!;
+      // Scroll slightly into Reply 1 so Prompt 2 is visible lower in the viewport but not at the inset.
+      scroll.scrollTop = 90;
+      scroll.dispatchEvent(new Event('scroll'));
+      await expect
+        .poll(() => {
+          const p2 = host.querySelector<HTMLElement>('[data-user-card="p1"]');
+          if (!p2) return false;
+          const rect = p2.getBoundingClientRect();
+          const sRect = scroll.getBoundingClientRect();
+          return rect.top > sRect.top + 40 && rect.top < sRect.bottom;
+        })
+        .toBe(true);
+      await expect.poll(() => next.disabled).toBe(false);
+      next.click();
+      await expect
+        .poll(() => {
+          const row = host
+            .querySelector<HTMLElement>('[data-user-card="p1"]')
+            ?.closest<HTMLElement>('[data-index]');
+          if (!row) return Number.POSITIVE_INFINITY;
+          return Math.abs(
+            row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 24
+          );
+        })
+        .toBeLessThan(2);
+    } finally {
+      view.dispose();
+      state.dispose();
+      context.dispose();
+      host.remove();
+    }
+  });
 });

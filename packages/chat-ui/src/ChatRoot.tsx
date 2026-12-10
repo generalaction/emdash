@@ -1210,7 +1210,7 @@ export function ChatRoot(props: ChatRootProps) {
         const next =
           maxScrollTop() - shadowScrollTop <= 1
             ? null
-            : rows[nextPrompt] <= end
+            : rows[nextPrompt] === insetRow
               ? nextPrompt + 1
               : nextPrompt;
         setMinimapViewport({ start, end, current, next });

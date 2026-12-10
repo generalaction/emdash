@@ -269,4 +269,21 @@ describe('Markdown table overflow', () => {
       viewport.getBoundingClientRect().right
     );
   });
+
+  it('preserves full line height for rows with only empty cells', async () => {
+    const { host, context } = mountTable(
+      ['| A | B |', '| --- | --- |', '| a | b |', '| | |', '| x | y |'].join('\n'),
+      480
+    );
+    await waitForFontMeasurement(context);
+
+    const table = host.querySelector('table')!;
+    const filledRow = table.rows[1];
+    const emptyRow = table.rows[2];
+    expect(emptyRow.getBoundingClientRect().height).toBeCloseTo(
+      filledRow.getBoundingClientRect().height,
+      1
+    );
+    expect(table.parentElement!.clientHeight).toBeGreaterThanOrEqual(table.offsetHeight);
+  });
 });

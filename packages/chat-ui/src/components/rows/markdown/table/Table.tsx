@@ -42,7 +42,10 @@ export function Table(props: TableProps) {
               <Index each={props.block.header}>
                 {(cell) => (
                   <th scope="col" class={thCell} title={cell().text}>
-                    <For each={cell().lines}>
+                    <For
+                      each={cell().lines}
+                      fallback={<span class={tableCellLine} aria-hidden="true" />}
+                    >
                       {(line) => <span class={tableCellLine}>{line}</span>}
                     </For>
                   </th>
@@ -60,7 +63,10 @@ export function Table(props: TableProps) {
                         class={`${tdCell}${i === props.block.rows.length - 1 ? ` ${tdCellLastRow}` : ''}`}
                         title={cell().text}
                       >
-                        <For each={cell().lines}>
+                        <For
+                          each={cell().lines}
+                          fallback={<span class={tableCellLine} aria-hidden="true" />}
+                        >
                           {(line) => <span class={tableCellLine}>{line}</span>}
                         </For>
                       </td>

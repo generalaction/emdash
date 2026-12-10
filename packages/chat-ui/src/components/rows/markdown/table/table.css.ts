@@ -34,5 +34,6 @@ globalStyle(`${pchatTable} th`, {
 
 export const tableCellLine = style({
   display: 'block',
+  minHeight: vars.typeBodyLineHeight,
   whiteSpace: 'pre',
 });
