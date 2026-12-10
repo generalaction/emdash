@@ -197,7 +197,7 @@ export class AcpChatStore {
           } else {
             knownEmpty = true;
           }
-        } else {
+        } else if (this.chatState.transcript?.seedCachedTurns) {
           this.chatState.transcript.seedCachedTurns(prefetched.turns);
           if (stale) {
             this._cachedTranscriptStale = true;
@@ -206,7 +206,7 @@ export class AcpChatStore {
       }
     }
     this._knownEmptyFromCache = knownEmpty;
-    const hasRetainedTurns = this.chatState.transcript.state.displayTurns.length > 0;
+    const hasRetainedTurns = (this.chatState.transcript?.state?.displayTurns.length ?? 0) > 0;
     this.historyKnown =
       hasRetainedTurns ||
       knownEmpty ||
@@ -730,7 +730,7 @@ export class AcpChatStore {
       currentSessionState?.agentTurnActive ||
       (currentSessionState?.queuedPrompts.length ?? 0) > 0 ||
       this.unconfirmedPromptIds.length > 0 ||
-      this.chatState.session.state.pendingPrompt !== null
+      this.chatState.session?.state?.pendingPrompt != null
     );
     const canPark =
       !wasWorking &&
@@ -746,7 +746,7 @@ export class AcpChatStore {
     if (this._chatStateCache && conversation && canPark) {
       const lastActivityMs = parseTimestampMs(conversation.lastInteractedAt);
       const parkedAt = lastActivityMs !== null ? Math.max(Date.now(), lastActivityMs) : Date.now();
-      if (this.chatState.transcript.state.displayTurns.length > 0) {
+      if ((this.chatState.transcript?.state?.displayTurns.length ?? 0) > 0) {
         this._chatStateCache.park(
           this.conversationId,
           this.chatState,
