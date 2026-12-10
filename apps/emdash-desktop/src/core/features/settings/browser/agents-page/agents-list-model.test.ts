@@ -23,7 +23,7 @@ function externalSource<T extends AgentListItem>(items: () => T[]): ExternalList
 }
 
 describe('createAgentsListView', () => {
-  it('sorts by name and groups installed and missing agents in order', () => {
+  it('sorts by name and groups into the three fixed sections in order', () => {
     const view = createAgentsListView(externalSource(() => agents));
 
     expect(view.store.sections?.map((section) => section.key)).toEqual([
@@ -36,13 +36,6 @@ describe('createAgentsListView', () => {
       ['Codex', 'Pi'],
       ['Auggie', 'Qwen'],
     ]);
-  });
-
-  it('does not group an unverified installation with missing agents', () => {
-    const view = createAgentsListView(
-      externalSource(() => [{ id: 'claude', name: 'Claude', status: 'error' }])
-    );
-    expect(view.store.sections?.map((section) => section.key)).toEqual(['Installation unverified']);
   });
 
   it('drops sections with no agents', () => {

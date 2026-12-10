@@ -129,11 +129,9 @@ you select an OrcaRouter model from the OpenCode model picker.
   update argv). Runtimes receive only the narrow resolver contract and must not infer package
   managers, fetch latest versions, or keep a second executable cache.
 - Agent list/status reads observe the demand-driven dependency snapshot; they must not force a
-  full refresh. Each host shares one sweep with four slots, agents first. Refresh waits up to 8 s
-  for results; unfinished entries keep a known installation or show as unverified. After the first
-  pass, failed lookups get one later pass within the sweep's 90 s total budget. Results stream
-  through the host snapshot. A completed `where` / `which -a` miss clears stale candidates without
-  retrying. An inconclusive override check can retain only the same previously validated selection.
+  full refresh. Overlapping desktop refreshes share one request. A sweep queues agents first, runs
+  at most four subprocesses at once, and stops after 12 s. Inconclusive lookups keep the last
+  answer; interactive checks bypass the sweep queue. Observed snapshots re-probe after 60 s.
 - Install command metadata stays sudo-free and declares an elevation policy. Commands that always
   require elevation are wrapped by the host-dependency runtime, while npm-style `on-failure`
   commands first run with user privileges and may be explicitly retried with passwordless sudo

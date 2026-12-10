@@ -56,24 +56,6 @@ describe('Windows executable overrides', () => {
     ).toMatchObject({ success: false, error: { type: 'invalid-selection' } });
   });
 
-  it('distinguishes a timed-out filesystem check of a path override from a missing file', async () => {
-    const selection = { kind: 'path' as const, path: 'C:\\Tools\\claude.exe' };
-    vi.mocked(stat).mockRejectedValueOnce(
-      Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })
-    );
-    expect(await resolveOverride('claude', selection, exec)).toMatchObject({
-      success: false,
-      error: { type: 'io' },
-    });
-    vi.mocked(stat).mockRejectedValueOnce(
-      Object.assign(new Error('not found'), { code: 'ENOENT' })
-    );
-    expect(await resolveOverride('claude', selection, exec)).toMatchObject({
-      success: false,
-      error: { type: 'invalid-selection' },
-    });
-  });
-
   it('retains a verified path on filesystem timeout but clears it on a completed missing-file check', async () => {
     const selection = { kind: 'path' as const, path: 'C:\\Tools\\claude.exe' };
     exec.exec.mockResolvedValue({ stdout: '', stderr: '' });

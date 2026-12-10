@@ -7,7 +7,7 @@ import { resolveActiveInstallation, sourceKey } from '@core/primitives/agents/ap
 import { InstalledBadge, RecommendedBadge, UsedBadge } from './agent-status-badge';
 import { buildSourceRows, provenanceLabel } from './installation-sources';
 
-export type InstallationState = 'found' | 'not-found' | 'uninstalled' | 'checking' | 'unknown';
+export type InstallationState = 'found' | 'not-found' | 'uninstalled' | 'checking';
 
 export type DependencyInstallationStatusCardProps = {
   vm: HostDependencyInstallation;
@@ -97,11 +97,6 @@ export const DependencyInstallationStatusCard = observer(function DependencyInst
             </>
           )}
           {state === 'checking' && <span className="text-foreground-muted">Checking…</span>}
-          {state === 'unknown' && (
-            <span className="text-foreground-muted">
-              Could not check installation. Try Refresh.
-            </span>
-          )}
           {state === 'not-found' && (
             <span className="text-foreground-muted">Not found — install below</span>
           )}

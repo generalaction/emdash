@@ -55,7 +55,7 @@ function seedSource(
 ): SelectedSource {
   const liveRef = refFromUsed(used);
   if (liveRef.kind !== 'auto') return liveRef;
-  if (status === 'missing') {
+  if (status !== 'available') {
     const recommended = installOptions.find((o) => o.recommended);
     if (recommended) return { kind: 'method', method: recommended.method as InstallMethod };
   }
@@ -164,7 +164,6 @@ const LocalInstallSection = observer(function LocalInstallSection({
     if (isChecking || vm.isInstalling) return 'checking';
     if (selectedInstall?.status === 'available') return 'found';
     if (isOverrideRef(selectedSource) && isOverrideEmpty) return 'uninstalled';
-    if (vm.status === 'error' && selectedSource.kind !== 'method') return 'unknown';
     return 'not-found';
   })();
 
@@ -230,7 +229,7 @@ const LocalInstallSection = observer(function LocalInstallSection({
         />
       )}
 
-      {state !== 'found' && state !== 'unknown' && !isOverrideRef(selectedSource) && (
+      {state !== 'found' && !isOverrideRef(selectedSource) && (
         <InstallDependencyCard
           vm={vm}
           installOptions={effectiveInstallOptions}

@@ -35,23 +35,6 @@ const agents = [
 const agent = asAgentProviderId;
 
 describe('buildAgentGroups', () => {
-  it('does not offer to install an agent whose PATH lookup failed', () => {
-    const groups = buildAgentGroups(
-      agents,
-      ['codex'],
-      [],
-      new Set(),
-      undefined,
-      new Set(['claude'])
-    );
-    expect(groups.find((group) => group.value === 'unverified')?.items).toEqual([
-      expect.objectContaining({ agentId: 'claude', disabled: true, canInstall: false }),
-    ]);
-    expect(groups.find((group) => group.value === 'not-installed')?.items).toEqual([
-      expect.objectContaining({ agentId: 'qwen', canInstall: true }),
-    ]);
-  });
-
   it('marks installed agents selectable and uninstalled agents disabled', () => {
     const groups = buildAgentGroups(agents, ['codex']);
 

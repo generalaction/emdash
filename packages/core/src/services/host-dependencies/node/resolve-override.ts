@@ -28,10 +28,10 @@ export async function resolveOverride(
       );
     }
     const lookup = await probeCommandPaths(selection.command, exec, undefined, true);
-    if (!lookup.success) return err({ type: 'io', message: lookup.error });
+    const missing = `Command "${selection.command}" was not found on this host's PATH.`;
+    if (!lookup.success) return err({ type: 'io', message: missing });
     const resolved = lookup.data[0];
-    if (!resolved)
-      return invalid(`Command "${selection.command}" was not found on this host's PATH.`);
+    if (!resolved) return invalid(missing);
     path = resolved;
   }
   if (!isAbsolute(path) || path.includes('\0')) {
@@ -51,8 +51,8 @@ export async function resolveOverride(
       source: selection,
     });
   } catch (error) {
-    const message = `Cannot use "${path}": ${error instanceof Error ? error.message : String(error)}`;
     const code = (error as NodeJS.ErrnoException)?.code ?? '';
+    const message = `Cannot use "${path}": ${error instanceof Error ? error.message : String(error)}`;
     return ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(code)
       ? invalid(message)
       : err({ type: 'io', message });

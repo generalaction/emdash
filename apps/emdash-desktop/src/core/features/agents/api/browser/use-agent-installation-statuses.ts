@@ -53,7 +53,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
   const installFailureMap = useDependencyOperationFailures();
   const updateFailureMap = useDependencyOperationFailures();
   const key = statusQueryKey(host);
-  const { data: agents, generation } = useAgents(host);
+  const { data: agents } = useAgents(host);
   const agentNameMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const agent of agents ?? []) map.set(agent.id, agent.name);
@@ -62,7 +62,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
   const nameOf = useCallback((id: string) => agentNameMap.get(id) ?? id, [agentNameMap]);
 
   const query = useQuery<AgentInstallationStatus[], RuntimeResolveError>({
-    queryKey: generation === undefined ? key : [...key, generation],
+    queryKey: key,
     queryFn: async () =>
       unwrapAgentsResult((await getAgentsClient()).listAgentInstallationStatus({ host })),
     staleTime: 30_000,
@@ -160,11 +160,6 @@ export function useAgentInstallationStatuses(host: HostRef) {
     onSuccess: invalidate,
   });
 
-  const invalidateInstallations = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: key }),
-      queryClient.invalidateQueries({ queryKey: [...AGENTS_METADATA_QUERY_KEY, hostRefKey(host)] }),
-    ]);
   const setUsedMutation = useMutation<
     void,
     RuntimeResolveError | HostDependencyError,
@@ -172,7 +167,14 @@ export function useAgentInstallationStatuses(host: HostRef) {
   >({
     mutationFn: async ({ id, selection }) =>
       unwrapAgentsResult((await getAgentsClient()).setUsedInstallation({ host, id, selection })),
-    onSuccess: invalidateInstallations,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: key }),
+        queryClient.invalidateQueries({
+          queryKey: [...AGENTS_METADATA_QUERY_KEY, hostRefKey(host)],
+        }),
+      ]);
+    },
   });
 
   const refreshLatestMutation = useMutation<void, RuntimeResolveError, string>({
@@ -183,7 +185,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
 
   const probeAllMutation = useMutation<void, RuntimeResolveError, void>({
     mutationFn: async () => unwrapAgentsResult((await getAgentsClient()).probeAll({ host })),
-    onSuccess: invalidateInstallations,
+    onSuccess: invalidate,
   });
 
   return {
@@ -286,7 +288,7 @@ export function useAgentInstallationStatus(
   }, [statusEntry, agentPayload]);
 
   const used: SelectedSource | undefined = statusEntry?.used ?? agentPayload?.used;
-  const status: DependencyStatus = statusEntry?.status ?? agentPayload?.status ?? 'error';
+  const status: DependencyStatus = statusEntry?.status ?? agentPayload?.status ?? 'missing';
 
   const install = useCallback(
     (method: InstallMethod, elevate?: boolean) =>

@@ -86,7 +86,17 @@ describe.skipIf(process.platform === 'win32')('host executable overrides', () =>
   it('keeps only a matching verified CLI override when its PATH check times out', async () => {
     const { runtime, store, exec } = setup();
     const selection = { kind: 'cli' as const, command: 'custom-agent' };
-    expect(await runtime.setSelection('claude', selection)).toMatchObject({ success: true });
+    const lookup = exec.exec.getMockImplementation()!;
+    let checks = 0;
+    exec.exec.mockImplementation((cmd, args = []) => {
+      if (args.includes('custom-agent') && ++checks > 1) throw new Error('lookup timed out');
+      return lookup(cmd, args);
+    });
+    // Saving validates first, then builds a view. A timeout on that second lookup is not a miss.
+    expect(await runtime.setSelection('claude', selection)).toMatchObject({
+      success: true,
+      data: { status: 'available' },
+    });
     const reload = setup(store);
     for (const ctx of [exec, reload.exec]) {
       ctx.exec.mockRejectedValue(
@@ -102,7 +112,7 @@ describe.skipIf(process.platform === 'win32')('host executable overrides', () =>
     expect(cold.success && cold.data.dependencies.claude).toMatchObject({
       status: 'error',
       resolved: null,
-      error: { type: 'io' },
+      error: { type: 'invalid-selection' },
       selection,
     });
   });

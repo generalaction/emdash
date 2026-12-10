@@ -46,13 +46,13 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     getDisabledReason,
     installable = true,
     autoFocus = false,
-    placeholder,
+    placeholder = 'No agent installed',
     trailingControl,
   }) => {
     const [open, setOpen] = useState(false);
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
     const hoverCard = useAgentHoverCard();
-    const { groups, checking } = useAgentAvailability({
+    const { groups } = useAgentAvailability({
       connectionId,
       getDisabledReason,
       value,
@@ -60,11 +60,6 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     const allOptions = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 
     const selectedOption = value ? allOptions.find((o) => o.value === value) : null;
-    const emptyLabel = checking
-      ? 'Checking installed agents…'
-      : groups.some((group) => group.value === 'unverified')
-        ? 'Agent installation unverified'
-        : 'No agent installed';
 
     function handleOpenChange(next: boolean, eventDetails: ComboboxRootChangeEventDetails) {
       if (disabled) return;
@@ -118,9 +113,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
                 <span className="flex-1 truncate text-left">{selectedOption?.label ?? value}</span>
               </>
             ) : (
-              <span className="flex-1 truncate text-foreground-muted">
-                {placeholder ?? emptyLabel}
-              </span>
+              <span className="flex-1 truncate text-foreground-muted">{placeholder}</span>
             )}
             <ChevronDown className="size-3.5 shrink-0 text-foreground-muted" />
           </Combobox.Trigger>

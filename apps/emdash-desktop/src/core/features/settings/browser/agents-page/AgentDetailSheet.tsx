@@ -59,9 +59,7 @@ const AgentDetailSheetContent = observer(function AgentDetailSheetContent({
   return (
     <>
       <Sheet.Header>
-        <MicroLabel>
-          {agentPayload?.status === 'missing' ? 'Install Agent' : 'Agent Settings'}
-        </MicroLabel>
+        <MicroLabel>{isInstalled ? 'Agent Settings' : 'Install Agent'}</MicroLabel>
       </Sheet.Header>
       <div className="overflow-y-auto px-4">
         {agentPayload && (
