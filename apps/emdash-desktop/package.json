@@ -74,7 +74,7 @@
     "ignore": "^5.3.1",
     "jsonc-parser": "^3.3.1",
     "nbranch": "^0.1.1",
-    "node-pty": "1.2.0-beta.19",
+    "node-pty": "1.1.0",
     "pidusage": "^4.0.1",
     "pyright": "1.1.414",
     "smol-toml": "^1.9.1",

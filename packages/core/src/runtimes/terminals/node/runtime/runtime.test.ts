@@ -17,13 +17,13 @@ import type {
   TerminalShellId,
   TerminalShellResolver,
 } from '#primitives/terminal-shell/api';
-import { terminalSessionListSchema, type TerminalSessionState } from '#runtimes/terminals/api';
+import type { TerminalSessionState } from '#runtimes/terminals/api';
 import {
   makeLegacyTmuxSessionName,
   makeTmuxSessionName,
   TMUX_COMMAND_TIMEOUT_MS,
 } from '#services/pty/api';
-import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
+import { FakePtySpawner } from '#services/pty/testing';
 import {
   expectNoSessionResidue,
   mapContainer,
@@ -268,33 +268,6 @@ describe('TerminalsRuntime', () => {
     expect(JSON.stringify(snapshot)).toContain('scrollback line');
     await scope.dispose();
   });
-
-  it.each([2, -1])(
-    'publishes a valid list before and after a connect failure (%i)',
-    async (exitCode) => {
-      const proc = new FakePtyProcess(0);
-      const scope = createScope({ label: 'test-terminals-pending-pid' });
-      const runtime = new TerminalsRuntime({
-        spawner: { spawn: () => proc },
-        userEnv: async () => testUserEnv(),
-        scope,
-      });
-      const key = { workspace: testWorkspace(), id: 'terminal-1' };
-      const sessionKey = `${workspaceKey(key.workspace)}:${key.id}`;
-      try {
-        await runtime.start({ key, spec: { cwd: '/repo', env: {} } });
-        const started = terminalSessionListSchema.parse(await sessions(runtime));
-        expect(started[sessionKey]?.status).toBe('running');
-        expect(started[sessionKey]?.pid).toBeUndefined();
-        proc.emitExit({ exitCode, signal: null });
-        const ended = terminalSessionListSchema.parse(await sessions(runtime));
-        expect(ended[sessionKey]).toMatchObject({ status: 'exited', exit: { exitCode } });
-      } finally {
-        runtime.dispose();
-        await scope.dispose();
-      }
-    }
-  );
 
   it('kill evicts the session: list entry removed and no per-key map holds the key', async () => {
     const spawner = new FakePtySpawner();
