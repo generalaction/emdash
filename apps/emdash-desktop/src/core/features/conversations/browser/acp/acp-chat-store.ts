@@ -47,6 +47,7 @@ import {
   type MementoHandle,
   type SubjectSpace,
 } from '@core/primitives/mementos/browser';
+import type { AcpChatStateCache } from './acp-chat-state-cache';
 import {
   AcpLiveSession,
   AcpPromptDeliveryUnknownError,
@@ -54,6 +55,10 @@ import {
   asValueSource,
 } from './acp-live-session';
 import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
+import {
+  consumePrefetchedAcpHistory,
+  invalidatePrefetchedAcpHistory,
+} from './acp-transcript-prefetch';
 import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
@@ -141,21 +146,35 @@ export class AcpChatStore {
   private _attachmentRecovery: Scope | null = null;
   private _attachedHostGeneration: number | undefined;
   private _bootstrapFailed = false;
+  private readonly _chatStateCache?: AcpChatStateCache;
 
   constructor(
     readonly conversationId: string,
     readonly projectId: string,
     readonly taskId: string,
-    readonly hostAccess?: ProjectHostAccess
+    readonly hostAccess?: ProjectHostAccess,
+    options?: { chatStateCache?: AcpChatStateCache }
   ) {
     const conversation = conversationRegistry.get(taskId)?.conversations.get(conversationId)?.data;
-    this.historyKnown =
-      conversation !== undefined && !conversation.sessionId && !conversation.initialQueue?.length;
+    this._chatStateCache = options?.chatStateCache;
     this.chatContext = getSharedChatContext();
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
-    this.chatState = getChatUiRuntime().createChatState(this.chatContext, {
-      uri: conversationId,
-    });
+    const retainedChatState = this._chatStateCache?.take(
+      conversationId,
+      conversation ? (conversation.sessionId ?? null) : undefined
+    );
+    this.chatState =
+      retainedChatState ??
+      getChatUiRuntime().createChatState(this.chatContext, {
+        uri: conversationId,
+      });
+    const hasRetainedTurns = this.chatState.transcript.state.displayTurns.length > 0;
+    this.historyKnown =
+      hasRetainedTurns ||
+      (conversation !== undefined && !conversation.sessionId && !conversation.initialQueue?.length);
+    if (hasRetainedTurns) {
+      this._syncMessageCount();
+    }
     this._draftSpace = getMementoClient().subject(conversationSubject({ conversationId }));
     this._draftHandle = this._draftSpace.handle(acpDraftMemento);
     registerConversationCommands(conversationId, this._commandNames);
@@ -665,7 +684,18 @@ export class AcpChatStore {
     unregisterConversationCommands(this.conversationId, this._commandNames);
     this._unsubs.splice(0).forEach((unsub) => unsub());
     this.session?.dispose();
-    this.chatState.dispose();
+    const conversation = conversationRegistry
+      .get(this.taskId)
+      ?.conversations.get(this.conversationId)?.data;
+    if (this._chatStateCache && conversation) {
+      this._chatStateCache.park(
+        this.conversationId,
+        this.chatState,
+        conversation.sessionId ?? null
+      );
+    } else {
+      this.chatState.dispose();
+    }
     this._disposeComposerSubscription();
     this.composerModel.dispose();
     void this._scope
@@ -677,6 +707,10 @@ export class AcpChatStore {
   private async _runBootstrap(mode?: AcpSessionStartMode): Promise<void> {
     const epoch = ++this._historyEpoch;
     if (this._disposed) return;
+    if (mode === 'fresh') {
+      invalidatePrefetchedAcpHistory(this.conversationId);
+      this._chatStateCache?.evict(this.conversationId);
+    }
     const cachePromise = mode === 'fresh' ? Promise.resolve(false) : this._seedCachedHistory(epoch);
     if (this.hostAccess?.liveAction.kind === 'disabled') {
       runInAction(() => {
@@ -712,10 +746,13 @@ export class AcpChatStore {
       });
 
       const initialState = attachedSession.sessionState.current();
-      const hasCachedTranscript = seededFromCache || this.chatState.transcript.isCached;
+      const hasWarmTranscript =
+        seededFromCache ||
+        this.chatState.transcript.isCached ||
+        this.chatState.transcript.state.displayTurns.length > 0;
       const canDeferStart =
         mode !== 'fresh' &&
-        hasCachedTranscript &&
+        hasWarmTranscript &&
         !hasInitialQueue &&
         initialState.suspended === true &&
         initialState.transcript === null;
@@ -789,12 +826,12 @@ export class AcpChatStore {
   }
 
   private async _seedCachedHistory(epoch: number): Promise<boolean> {
-    try {
-      const client = await getConversationsClient();
-      if (typeof client.acp?.getCachedHistory !== 'function') return false;
-      const snapshot = await client.acp.getCachedHistory({
-        conversationId: this.conversationId,
-      });
+    if (this.chatState.transcript.state.displayTurns.length > 0) {
+      return true;
+    }
+    const applySnapshot = (
+      snapshot: Awaited<ReturnType<ConversationsClient['acp']['getCachedHistory']>>
+    ): boolean => {
       if (
         this._disposed ||
         this._historyEpoch !== epoch ||
@@ -812,6 +849,21 @@ export class AcpChatStore {
         }
       });
       return seeded;
+    };
+
+    try {
+      const prefetched = consumePrefetchedAcpHistory(this.conversationId);
+      if (prefetched?.kind === 'resolved') {
+        return applySnapshot(prefetched.snapshot);
+      }
+      if (prefetched?.kind === 'pending') {
+        return applySnapshot(await prefetched.promise);
+      }
+      const client = await getConversationsClient();
+      if (typeof client.acp?.getCachedHistory !== 'function') return false;
+      return applySnapshot(
+        await client.acp.getCachedHistory({ conversationId: this.conversationId })
+      );
     } catch (error) {
       log.debug('Failed to read cached ACP transcript snapshot', {
         conversationId: this.conversationId,
@@ -857,7 +909,8 @@ export class AcpChatStore {
               await this._runBootstrap();
             } else if (
               this.loadError === null &&
-              this.chatState.transcript.isCached &&
+              (this.chatState.transcript.isCached ||
+                this.chatState.transcript.state.displayTurns.length > 0) &&
               session.sessionState.current().suspended === true &&
               session.sessionState.current().transcript === null
             ) {

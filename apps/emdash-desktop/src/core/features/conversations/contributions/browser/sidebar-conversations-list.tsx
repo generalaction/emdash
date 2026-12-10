@@ -13,11 +13,13 @@ import { Download, Pencil, Plus, Square, Trash2, X } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type {
   ConversationManagerStore,
@@ -25,8 +27,16 @@ import type {
 } from '@core/features/conversations/api/browser/conversation-manager';
 import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import { formatConversationTitleForDisplay } from '@core/features/conversations/api/browser/conversation-title-utils';
-import { getAcpChatResourceManager } from '@core/features/conversations/browser/acp/acp-chat-resource-manager';
+import {
+  evictAcpChatState,
+  getAcpChatResourceManager,
+} from '@core/features/conversations/browser/acp/acp-chat-resource-manager';
+import { acpChatStateCache } from '@core/features/conversations/browser/acp/acp-chat-state-cache';
 import { closeSubagentTabsIn } from '@core/features/conversations/browser/acp/acp-subagent-tabs';
+import {
+  HOVER_PREFETCH_DELAY_MS,
+  prefetchAcpCachedHistory,
+} from '@core/features/conversations/browser/acp/acp-transcript-prefetch';
 import { ConversationAgentIcon } from '@core/features/conversations/browser/conversation-agent-icon';
 import { ConversationSelectionControl } from '@core/features/conversations/browser/conversation-selection-control';
 import { deleteConversationBatch } from '@core/features/conversations/browser/delete-conversation-batch';
@@ -88,6 +98,7 @@ const ConversationRow = observer(function ConversationRow({
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const committedRef = useRef(false);
+  const hoverPrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conversations = useConversations();
   const { projectId, taskId } = useTaskViewContext();
   const liveActionDisabledReason = projectAvailabilityUi.getLiveActionDisabledReason(projectId);
@@ -95,6 +106,15 @@ const ConversationRow = observer(function ConversationRow({
   const openConfirm = useOpenModal('confirmActionModal');
   const selection = view.useSelection();
   const isSelected = selection.isSelected(conversationId);
+
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      clearTimeout(hoverPrefetchTimerRef.current);
+      hoverPrefetchTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch]);
 
   const handleRenameInputRef = useCallback((input: HTMLInputElement | null) => {
     input?.focus();
@@ -183,12 +203,37 @@ const ConversationRow = observer(function ConversationRow({
     store.exportTranscript(kind);
   };
 
+  const triggerPrefetch = () => {
+    if (conversation.data.type !== 'acp' || isActive) return;
+    if (getAcpChatResourceManager(taskId, projectId).get(conversationId)) return;
+    if (acpChatStateCache.has(conversationId)) return;
+    prefetchAcpCachedHistory(conversationId);
+  };
+
+  const handlePointerEnter = () => {
+    cancelHoverPrefetch();
+    hoverPrefetchTimerRef.current = setTimeout(() => {
+      hoverPrefetchTimerRef.current = null;
+      triggerPrefetch();
+    }, HOVER_PREFETCH_DELAY_MS);
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    cancelHoverPrefetch();
+    triggerPrefetch();
+  };
+
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger>
         <div
           role="button"
           tabIndex={0}
+          onPointerEnter={handlePointerEnter}
+          onPointerLeave={cancelHoverPrefetch}
+          onPointerDown={handlePointerDown}
+          onFocus={triggerPrefetch}
           onClick={() => openConversation({ conversationId }, { preview: true })}
           onDoubleClick={handleDoubleClick}
           onKeyDown={(e) => {
@@ -486,6 +531,7 @@ const SidebarConversationsListContent = observer(function SidebarConversationsLi
         );
         for (const conversationId of result.succeededIds) {
           closeConversationTabs(conversationId);
+          evictAcpChatState(conversationId);
           if (selection.isSelected(conversationId)) selection.toggle(conversationId);
         }
 
