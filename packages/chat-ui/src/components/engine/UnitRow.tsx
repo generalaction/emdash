@@ -346,14 +346,13 @@ export function UnitRow(props: UnitRowProps) {
     >
       <Show when={def()}>
         {(d) => {
-          const c = chrome();
           return (
             <div
               style={{
                 'padding-top': `${props.unit.gapBefore}px`,
                 'padding-bottom': '0px',
-                'padding-left': `${c ? (c.insetX ?? 0) : 0}px`,
-                'padding-right': `${c ? (c.insetX ?? 0) : 0}px`,
+                'padding-left': `${insetX()}px`,
+                'padding-right': `${insetX()}px`,
               }}
             >
               {/* Clip wrapper — active while animating or during one-frame hold */}
