@@ -94,6 +94,10 @@ export function createConversationsWireController(
     options.resolveTarget ??
     ((conversationId: string) =>
       resolveConversationRouteTarget(conversationId, options.workspaceIdentity, options.db));
+  const resolveAttachTarget =
+    options.resolveTarget ??
+    ((conversationId: string) =>
+      resolveConversationAttachTarget(conversationId, options.workspaceIdentity, options.db));
   const resolveStartTarget =
     options.resolveTarget ??
     ((conversationId: string) =>
@@ -104,6 +108,21 @@ export function createConversationsWireController(
         options.getProviderEnv,
         options.sessionLaunchContexts
       ));
+  // Conversations attached via the lightweight path (without resolving provider env /
+  // task launch context) hydrate their full descriptor on demand before the first
+  // materializing sendPrompt or startSession.
+  type AcpAttachError =
+    Awaited<ReturnType<ConversationsHostRuntimesClient['acp']['attach']>> extends Result<
+      unknown,
+      infer E
+    >
+      ? E
+      : never;
+  const attachedWithoutEnv = new Set<string>();
+  const pendingEnvHydration = new Map<
+    string,
+    Promise<Result<void, AcpAttachError | RuntimeResolveError | ProjectAttachmentError>>
+  >();
   const hooks = options.hooks ?? createDefaultRuntimeHooks(options);
   const configurationChanges = createKeyedLanes();
   const conversationOperations = createConversationOperations({
@@ -116,6 +135,7 @@ export function createConversationsWireController(
     workspaceIdentity: options.workspaceIdentity,
   });
   const target = (conversationId: string) => resolveRoute(conversationId);
+  const attachTarget = (conversationId: string) => resolveAttachTarget(conversationId);
   const startTarget = (conversationId: string) => resolveStartTarget(conversationId);
   const run = <T, E>(
     conversationId: string,
@@ -194,6 +214,7 @@ export function createConversationsWireController(
       ),
     deleteConversation: async ({ projectId, taskId, conversationId }) => {
       await conversationOperations.deleteConversation(projectId, taskId, conversationId);
+      attachedWithoutEnv.delete(conversationId);
       options.transcriptCache?.delete(conversationId);
     },
     hydrateConversation: ({ projectId, taskId, conversationId, initialSize }) =>
@@ -223,6 +244,7 @@ export function createConversationsWireController(
     linkConversationToTask: (input) => conversationOperations.linkConversationToTask(input),
     deleteHostConversation: async ({ conversationId }) => {
       await conversationOperations.deleteHostConversation(conversationId);
+      attachedWithoutEnv.delete(conversationId);
       options.transcriptCache?.delete(conversationId);
     },
     events: conversationWireEvents,
@@ -323,7 +345,7 @@ export function createConversationsWireController(
           }
         ),
       attach: async ({ conversationId }, meta) => {
-        const runtimeTarget = await startTarget(conversationId);
+        const runtimeTarget = await attachTarget(conversationId);
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
         const result = await withConversationRuntime(
@@ -331,19 +353,23 @@ export function createConversationsWireController(
           Promise.resolve(runtimeTarget),
           (client) => client.acp.attach(input, callOptions(meta))
         );
-        if (
-          options.transcriptCache &&
-          result.success &&
-          result.data.unstarted === true &&
-          !result.data.hasPendingInitialQueue &&
-          !options.transcriptCache.getSnapshot(conversationId, result.data.sessionId)
-        ) {
-          options.transcriptCache.saveSnapshot({
-            conversationId,
-            sessionId: result.data.sessionId,
-            turns: [],
-            nextCursor: null,
-          });
+        if (result.success) {
+          if (!options.resolveTarget) {
+            attachedWithoutEnv.add(conversationId);
+          }
+          if (
+            options.transcriptCache &&
+            result.data.unstarted === true &&
+            !result.data.hasPendingInitialQueue &&
+            !options.transcriptCache.getSnapshot(conversationId, result.data.sessionId)
+          ) {
+            options.transcriptCache.saveSnapshot({
+              conversationId,
+              sessionId: result.data.sessionId,
+              turns: [],
+              nextCursor: null,
+            });
+          }
         }
         return result;
       },
@@ -359,6 +385,9 @@ export function createConversationsWireController(
             { ...input, mode },
             { ...callOptions(meta), timeoutMs: 0 }
           );
+          if (result.success) {
+            attachedWithoutEnv.delete(conversationId);
+          }
           return result;
         });
       },
@@ -392,12 +421,46 @@ export function createConversationsWireController(
         }
         return result;
       },
-      terminate: (input, meta) =>
-        run(input.conversationId, (client) => client.acp.terminate(input, callOptions(meta))),
-      sendPrompt: (input, meta) =>
-        run(input.conversationId, (client) =>
+      terminate: (input, meta) => {
+        attachedWithoutEnv.delete(input.conversationId);
+        return run(input.conversationId, (client) =>
+          client.acp.terminate(input, callOptions(meta))
+        );
+      },
+      sendPrompt: async (input, meta) => {
+        if (attachedWithoutEnv.has(input.conversationId)) {
+          const conversationId = input.conversationId;
+          let hydration = pendingEnvHydration.get(conversationId);
+          if (!hydration) {
+            const next: Promise<
+              Result<void, AcpAttachError | RuntimeResolveError | ProjectAttachmentError>
+            > = (async () => {
+              const runtimeTarget = await startTarget(conversationId);
+              const fullInput = runtimeTarget.acpInput;
+              if (!fullInput) throw missingAcpInputError(runtimeTarget);
+              const refreshed = await withConversationRuntime(
+                options,
+                Promise.resolve(runtimeTarget),
+                (client) => client.acp.attach(fullInput, callOptions(meta))
+              );
+              if (!refreshed.success) return refreshed;
+              attachedWithoutEnv.delete(conversationId);
+              return ok<void>();
+            })().finally(() => {
+              if (pendingEnvHydration.get(conversationId) === next) {
+                pendingEnvHydration.delete(conversationId);
+              }
+            });
+            pendingEnvHydration.set(conversationId, next);
+            hydration = next;
+          }
+          const hydrated = await hydration;
+          if (!hydrated.success) return hydrated;
+        }
+        return run(input.conversationId, (client) =>
           client.acp.sendPrompt(input, { ...callOptions(meta), timeoutMs: 0 })
-        ),
+        );
+      },
       editQueuedPrompt: (input, meta) =>
         run(input.conversationId, (client) =>
           client.acp.editQueuedPrompt(input, callOptions(meta))
@@ -533,6 +596,33 @@ async function resolveConversationRouteTarget(
     workspacePath: identity?.path,
     config: row.config,
     host: identity?.host ?? LOCAL_HOST_REF,
+  };
+}
+
+async function resolveConversationAttachTarget(
+  conversationId: string,
+  workspaceIdentity: WorkspaceIdentityResolver,
+  db: AppDb
+): Promise<ConversationRuntimeTarget> {
+  const route = await resolveConversationRouteTarget(conversationId, workspaceIdentity, db);
+  const acpConfig = route.config?.type === 'acp' ? route.config : undefined;
+  // The runtime owns consumption. A provider pointer alone does not prove dispatch.
+  const initialQueue = acpConfig?.initialQueue?.length ? acpConfig.initialQueue : undefined;
+  const acpInput =
+    route.conversationType === 'acp' && route.workspacePath && route.providerId
+      ? {
+          conversationId,
+          providerId: route.providerId,
+          cwd: route.workspacePath,
+          sessionId: route.sessionId,
+          options: acpConfig?.options,
+          ...(initialQueue && { initialQueue }),
+        }
+      : undefined;
+
+  return {
+    ...route,
+    acpInput,
   };
 }
 

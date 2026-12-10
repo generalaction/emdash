@@ -8,15 +8,15 @@ import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { observable, runInAction } from 'mobx';
 import { expect, it, vi } from 'vitest';
+import {
+  clearPrefetchedAcpHistory,
+  prefetchAcpCachedHistory,
+} from '@core/features/conversations/api/browser/acp-transcript-prefetch';
 import { installChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { AcpChatStateCache } from '@core/features/conversations/browser/acp/acp-chat-state-cache';
 import { AcpChatStore } from '@core/features/conversations/browser/acp/acp-chat-store';
 import { AcpLiveSession } from '@core/features/conversations/browser/acp/acp-live-session';
-import {
-  clearPrefetchedAcpHistory,
-  prefetchAcpCachedHistory,
-} from '@core/features/conversations/browser/acp/acp-transcript-prefetch';
 import type { ProjectHostAccessState } from '@core/features/projects/api/browser/stores/project-context';
 import { availableHistory, transcriptSnapshot } from './acp-transcript-fixtures';
 const fixture = vi.hoisted(() => ({
@@ -657,6 +657,9 @@ it('reuses a parked ChatState across store disposal and consumes prefetched cach
     store1 = new AcpChatStore('conv-lru', 'project-lru', 'task-lru', undefined, {
       chatStateCache: cache,
     });
+    // Resolved hover/pointerdown prefetch seeds synchronously on frame 0 before bootstrap().
+    expect(store1.historyKnown).toBe(true);
+    expect(store1.messageCount).toBe(1);
     store1.bootstrap();
     await vi.waitFor(() => expect(store1!.historyLoading).toBe(false));
     expect(fixture.getCachedHistory).toHaveBeenCalledTimes(1);

@@ -494,6 +494,11 @@ export class ConversationHandle {
     this.descriptor = {
       ...descriptor,
       options,
+      // A lightweight attach omits env; keep any already-hydrated env on the handle
+      // until an explicit launch-context resolution supplies fresh env.
+      ...(descriptor.env === undefined && this.descriptor.env !== undefined
+        ? { env: this.descriptor.env }
+        : {}),
       // The runtime can observe a replacement session id before the host report converges. A
       // stale host value must not discard that newer runtime fact on the next activation.
       sessionId:
