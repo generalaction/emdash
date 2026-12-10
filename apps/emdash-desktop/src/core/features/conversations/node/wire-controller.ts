@@ -42,24 +42,30 @@ import {
 import { conversationWireEvents } from './event-host';
 import { getProviderSettingsService } from './provider-settings-service';
 
-type ConversationRuntimeTarget = Readonly<{
+type ConversationRouteTarget = Readonly<{
   conversationId: string;
   projectId: string;
   taskId: string;
   conversationType: 'pty' | 'acp';
   providerId: string | null;
   sessionId: string | null;
+  workspaceId?: string;
   workspacePath?: string;
+  config?: typeof conversations.$inferSelect.config;
   host: HostRef;
-  acpInput?: ConversationsAcpStartInput;
 }>;
+
+type ConversationRuntimeTarget = ConversationRouteTarget &
+  Readonly<{
+    acpInput?: ConversationsAcpStartInput;
+  }>;
 
 type WorkspaceIdentityResolver = Readonly<{
   resolve(workspaceId: string): Promise<{ host: HostRef; path: string } | null>;
 }>;
 
 type ConversationRuntimeHooks = Readonly<{
-  recordTuiInput(target: ConversationRuntimeTarget): Promise<void>;
+  recordTuiInput(target: ConversationRouteTarget): Promise<void>;
 }>;
 
 export type CreateConversationsWireControllerOptions = Readonly<{
@@ -82,10 +88,14 @@ export type CreateConversationsWireControllerOptions = Readonly<{
 export function createConversationsWireController(
   options: CreateConversationsWireControllerOptions
 ): Controller {
-  const resolveTarget =
+  const resolveRoute =
     options.resolveTarget ??
-    ((conversationId) =>
-      resolveConversationRuntimeTarget(
+    ((conversationId: string) =>
+      resolveConversationRouteTarget(conversationId, options.workspaceIdentity, options.db));
+  const resolveStartTarget =
+    options.resolveTarget ??
+    ((conversationId: string) =>
+      resolveConversationStartTarget(
         conversationId,
         options.workspaceIdentity,
         options.db,
@@ -103,12 +113,13 @@ export function createConversationsWireController(
     hostIsReachable: options.hostIsReachable,
     workspaceIdentity: options.workspaceIdentity,
   });
-  const target = (conversationId: string) => resolveTarget(conversationId);
+  const target = (conversationId: string) => resolveRoute(conversationId);
+  const startTarget = (conversationId: string) => resolveStartTarget(conversationId);
   const run = <T, E>(
     conversationId: string,
     work: (
       client: ConversationsHostRuntimesClient,
-      target: ConversationRuntimeTarget
+      target: ConversationRouteTarget
     ) => Promise<Result<T, E>>
   ) => withConversationRuntime(options, target(conversationId), work);
 
@@ -296,7 +307,7 @@ export function createConversationsWireController(
           }
         ),
       attach: async ({ conversationId }, meta) => {
-        const runtimeTarget = await target(conversationId);
+        const runtimeTarget = await startTarget(conversationId);
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
         return withConversationRuntime(options, Promise.resolve(runtimeTarget), (client) =>
@@ -304,7 +315,7 @@ export function createConversationsWireController(
         );
       },
       startSession: async ({ conversationId, mode }, meta) => {
-        const runtimeTarget = await target(conversationId);
+        const runtimeTarget = await startTarget(conversationId);
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
         return withConversationRuntime(options, Promise.resolve(runtimeTarget), async (client) => {
@@ -418,13 +429,11 @@ function missingAcpInputError(target: ConversationRuntimeTarget): Error {
   return new Error(`Conversation '${target.conversationId}' is not an ACP conversation`);
 }
 
-async function resolveConversationRuntimeTarget(
+async function resolveConversationRouteTarget(
   conversationId: string,
   workspaceIdentity: WorkspaceIdentityResolver,
-  db: AppDb,
-  getProviderEnv: ((providerId: string) => Promise<Record<string, string> | undefined>) | undefined,
-  sessionLaunchContexts: Pick<TaskSessionLaunchContextResolver, 'resolve'>
-): Promise<ConversationRuntimeTarget> {
+  db: AppDb
+): Promise<ConversationRouteTarget> {
   const [row] = await db
     .select({
       projectId: conversations.projectId,
@@ -449,19 +458,40 @@ async function resolveConversationRuntimeTarget(
   }
 
   const identity = row.workspaceId ? await workspaceIdentity.resolve(row.workspaceId) : null;
-  const acpConfig = row.config?.type === 'acp' ? row.config : undefined;
+  return {
+    conversationId,
+    projectId: row.projectId,
+    taskId: row.taskId,
+    conversationType: row.type === 'acp' ? 'acp' : 'pty',
+    providerId: row.providerId,
+    sessionId: row.sessionId,
+    workspaceId: row.workspaceId ?? undefined,
+    workspacePath: identity?.path,
+    config: row.config,
+    host: identity?.host ?? LOCAL_HOST_REF,
+  };
+}
+
+async function resolveConversationStartTarget(
+  conversationId: string,
+  workspaceIdentity: WorkspaceIdentityResolver,
+  db: AppDb,
+  getProviderEnv: ((providerId: string) => Promise<Record<string, string> | undefined>) | undefined,
+  sessionLaunchContexts: Pick<TaskSessionLaunchContextResolver, 'resolve'>
+): Promise<ConversationRuntimeTarget> {
+  const route = await resolveConversationRouteTarget(conversationId, workspaceIdentity, db);
+  const acpConfig = route.config?.type === 'acp' ? route.config : undefined;
   // The runtime owns consumption. A provider pointer alone does not prove dispatch.
   const initialQueue = acpConfig?.initialQueue?.length ? acpConfig.initialQueue : undefined;
-  const workspacePath = identity?.path;
   // Resolve the ACP agent environment in main from provider and project/task settings. The
   // renderer supplies only a conversation id and cannot inject spawn variables.
   const [providerEnv, launchContext] = await Promise.all([
-    row.providerId && getProviderEnv ? getProviderEnv(row.providerId) : undefined,
-    row.type === 'acp' && workspacePath
+    route.providerId && getProviderEnv ? getProviderEnv(route.providerId) : undefined,
+    route.conversationType === 'acp' && route.workspacePath
       ? sessionLaunchContexts.resolve({
-          projectId: row.projectId,
-          taskId: row.taskId,
-          ...(row.workspaceId ? { workspaceId: row.workspaceId } : {}),
+          projectId: route.projectId,
+          taskId: route.taskId,
+          ...(route.workspaceId ? { workspaceId: route.workspaceId } : {}),
         })
       : undefined,
   ]);
@@ -473,12 +503,12 @@ async function resolveConversationRuntimeTarget(
     ...(launchContext?.success ? launchContext.data.env : {}),
   };
   const acpInput =
-    row.type === 'acp' && workspacePath && row.providerId
+    route.conversationType === 'acp' && route.workspacePath && route.providerId
       ? {
           conversationId,
-          providerId: row.providerId,
-          cwd: workspacePath,
-          sessionId: row.sessionId,
+          providerId: route.providerId,
+          cwd: route.workspacePath,
+          sessionId: route.sessionId,
           options: acpConfig?.options,
           ...(initialQueue && { initialQueue }),
           ...(Object.keys(processEnv).length > 0 ? { env: processEnv } : {}),
@@ -486,25 +516,15 @@ async function resolveConversationRuntimeTarget(
       : undefined;
 
   return {
-    conversationId,
-    projectId: row.projectId,
-    taskId: row.taskId,
-    conversationType: row.type === 'acp' ? 'acp' : 'pty',
-    providerId: row.providerId,
-    sessionId: row.sessionId,
-    workspacePath,
-    host: identity?.host ?? LOCAL_HOST_REF,
+    ...route,
     acpInput,
   };
 }
 
-async function withConversationRuntime<T, E>(
+async function withConversationRuntime<T, E, TTarget extends ConversationRouteTarget>(
   options: Pick<CreateConversationsWireControllerOptions, 'projects' | 'runtimes'>,
-  targetPromise: Promise<ConversationRuntimeTarget>,
-  work: (
-    client: ConversationsHostRuntimesClient,
-    target: ConversationRuntimeTarget
-  ) => Promise<Result<T, E>>
+  targetPromise: Promise<TTarget>,
+  work: (client: ConversationsHostRuntimesClient, target: TTarget) => Promise<Result<T, E>>
 ): Promise<Result<T, E | RuntimeResolveError | ProjectAttachmentError>> {
   const target = await targetPromise;
   return withAttachedProject(options.projects, target.projectId, async () => {
@@ -520,7 +540,7 @@ function callOptions(meta: CallMeta): { signal?: AbortSignal } {
 
 async function resolveConversationRuntimeSource(
   options: Pick<CreateConversationsWireControllerOptions, 'projects' | 'runtimes'>,
-  targetPromise: Promise<ConversationRuntimeTarget>,
+  targetPromise: Promise<ConversationRouteTarget>,
   source: (client: ConversationsHostRuntimesClient) => LiveSource
 ): Promise<LiveSource> {
   const target = await targetPromise;
@@ -554,7 +574,7 @@ async function resolveRuntimeSource(
 
 async function openAttachmentDownload(
   options: Pick<CreateConversationsWireControllerOptions, 'projects' | 'runtimes'>,
-  targetPromise: Promise<ConversationRuntimeTarget>,
+  targetPromise: Promise<ConversationRouteTarget>,
   attachmentId: string,
   call: { signal?: AbortSignal }
 ) {

@@ -9,6 +9,7 @@ import { deferred } from '@emdash/shared/testing';
 import { observable, runInAction } from 'mobx';
 import { expect, it, vi } from 'vitest';
 import { installChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
+import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { AcpChatStore } from '@core/features/conversations/browser/acp/acp-chat-store';
 import { AcpLiveSession } from '@core/features/conversations/browser/acp/acp-live-session';
 import type { ProjectHostAccessState } from '@core/features/projects/api/browser/stores/project-context';
@@ -182,3 +183,92 @@ it.each(['live', 'submitted', 'disposed', 'unavailable', 'reattached'] as const)
     }
   }
 );
+
+it('records started sessionId in conversationRegistry so reopening does not flash empty composer', async () => {
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext();
+  fixture.context = context;
+  const entry = observable({
+    data: {
+      id: 'conv-reopen',
+      projectId: 'project-reopen',
+      taskId: 'task-reopen',
+      providerId: 'claude',
+      title: 'New chat',
+      sessionId: undefined as string | undefined,
+      initialQueue: undefined as Array<{ text: string }> | undefined,
+      lastInteractedAt: null,
+      isInitialConversation: false,
+      type: 'acp' as const,
+    },
+  });
+  const registrySpy = vi.spyOn(conversationRegistry, 'get').mockReturnValue({
+    conversations: new Map([['conv-reopen', entry]]),
+  } as never);
+  const live = {
+    sessionState: remote<SessionState>({
+      lifecycle: 'ready',
+      activeTurnId: null,
+      transcript: transcriptSnapshot(null),
+      pendingPermissions: [],
+      lastStopReason: null,
+      lastTurnErrored: false,
+      queuedPrompts: [],
+      agentTurnActive: false,
+      backgroundAgentCount: 0,
+      isGenerating: false,
+      canSubmit: true,
+      canCancel: false,
+    }),
+    plan: remote(null),
+    config: remote({ availableCommands: [], options: [] }),
+    usage: remote(null),
+    terminals: remote([]),
+    mcpServers: remote([]),
+    startSession: vi.fn(async () => ok({ sessionId: 'provider-sess-42' })),
+    loadHistory: vi.fn(async () => ok(availableHistory([previous]))),
+    sendPrompt: vi.fn(async () => ok({ queued: false })),
+    usable: true,
+    revalidate: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  };
+  const create = vi
+    .spyOn(AcpLiveSession, 'create')
+    .mockResolvedValue(live as unknown as AcpLiveSession);
+
+  let firstStore: AcpChatStore | undefined;
+  let queuedStore: AcpChatStore | undefined;
+  let reopenedStore: AcpChatStore | undefined;
+  try {
+    // Unstarted conversation with initialQueue must not assume empty history.
+    runInAction(() => {
+      entry.data.initialQueue = [{ text: 'First queued prompt' }];
+    });
+    queuedStore = new AcpChatStore('conv-reopen', 'project-reopen', 'task-reopen');
+    expect(queuedStore.historyKnown).toBe(false);
+    queuedStore.dispose();
+
+    // Brand-new conversation without initialQueue starts empty, then records sessionId on start.
+    runInAction(() => {
+      entry.data.initialQueue = undefined;
+    });
+    firstStore = new AcpChatStore('conv-reopen', 'project-reopen', 'task-reopen');
+    expect(firstStore.historyKnown).toBe(true);
+    firstStore.bootstrap();
+    await vi.waitFor(() => expect(firstStore!.historyLoading).toBe(false));
+    expect(entry.data.sessionId).toBe('provider-sess-42');
+    firstStore.dispose();
+
+    // Reopening after grace disposal sees sessionId and waits for history instead of flashing empty.
+    reopenedStore = new AcpChatStore('conv-reopen', 'project-reopen', 'task-reopen');
+    expect(reopenedStore.historyKnown).toBe(false);
+    expect(reopenedStore.isEmpty).toBe(false);
+  } finally {
+    firstStore?.dispose();
+    queuedStore?.dispose();
+    reopenedStore?.dispose();
+    context.dispose();
+    create.mockRestore();
+    registrySpy.mockRestore();
+  }
+});

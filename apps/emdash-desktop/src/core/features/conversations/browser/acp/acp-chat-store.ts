@@ -148,7 +148,8 @@ export class AcpChatStore {
     readonly hostAccess?: ProjectHostAccess
   ) {
     const conversation = conversationRegistry.get(taskId)?.conversations.get(conversationId)?.data;
-    this.historyKnown = conversation !== undefined && !conversation.sessionId;
+    this.historyKnown =
+      conversation !== undefined && !conversation.sessionId && !conversation.initialQueue?.length;
     this.chatContext = getSharedChatContext();
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
     this.chatState = getChatUiRuntime().createChatState(this.chatContext, {
@@ -706,6 +707,14 @@ export class AcpChatStore {
       if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
         return;
       if (!started.success) throw new AcpStartError(started.error);
+      if (started.data.sessionId) {
+        const entry = conversationRegistry.get(this.taskId)?.conversations.get(this.conversationId);
+        if (entry && entry.data.sessionId !== started.data.sessionId) {
+          runInAction(() => {
+            entry.data.sessionId = started.data.sessionId;
+          });
+        }
+      }
       const history = await attachedSession.loadHistory(undefined, 100);
       if (this._disposed || this._historyEpoch !== epoch || this.session !== attachedSession)
         return;

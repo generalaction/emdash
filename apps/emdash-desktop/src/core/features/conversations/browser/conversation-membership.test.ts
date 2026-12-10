@@ -247,6 +247,36 @@ describe('conversation membership and task attention', () => {
     expect(manager.conversations.has('conversation-2')).toBe(false);
     expect(manager.sessions.has('conversation-2')).toBe(false);
   });
+
+  it('refreshes existing conversation metadata on reload and protects concurrent changed events', async () => {
+    const manager = await createManager();
+    expect(manager.conversations.get('conversation-1')?.data.sessionId).toBeUndefined();
+
+    // Reload updates mutable fields on existing stores instead of skipping them.
+    client.getConversationsForTask.mockResolvedValue([
+      { ...conversation(), sessionId: 'session-from-reload', title: 'Updated title' },
+    ]);
+    await manager.list.load();
+    expect(manager.conversations.get('conversation-1')?.data).toMatchObject({
+      sessionId: 'session-from-reload',
+      title: 'Updated title',
+    });
+
+    // A changed event arriving while an older reload is in flight wins over the stale reload.
+    const staleReload = deferred<Conversation[]>();
+    client.getConversationsForTask.mockReturnValueOnce(staleReload.promise);
+    const loading = manager.list.load();
+    emit({
+      type: 'changed',
+      conversationId: 'conversation-1',
+      projectId: 'project-1',
+      taskId: 'task-1',
+      changes: { sessionId: 'newer-session' },
+    });
+    staleReload.resolve([{ ...conversation(), sessionId: undefined }]);
+    await loading;
+    expect(manager.conversations.get('conversation-1')?.data.sessionId).toBe('newer-session');
+  });
 });
 
 function deferred<T>() {
