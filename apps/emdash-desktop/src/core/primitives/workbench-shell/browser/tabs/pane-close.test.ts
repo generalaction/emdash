@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TabHandle } from './core/tab-provider';
+import type { TabEntry, TabHandle } from './core/tab-provider';
 import { createTabRegistry } from './core/tab-provider-registry';
+import { PaneLayoutStore } from './pane-layout-store';
 import { PaneStore } from './pane-store';
 
 const panes: PaneStore[] = [];
+const layouts: PaneLayoutStore[] = [];
 
 afterEach(() => {
   for (const pane of panes.splice(0)) pane.dispose();
+  for (const layout of layouts.splice(0)) layout.dispose();
 });
 
 function setup(onBeforeClose?: () => boolean | Promise<boolean>) {
@@ -97,4 +100,99 @@ describe('user close lifecycle', () => {
       expect(resources[0].dispose).toHaveBeenCalledOnce();
     }
   );
+});
+
+describe('reopen closed tab', () => {
+  function fileRegistry() {
+    const init = vi.fn<(path: string) => void>();
+    const registry = createTabRegistry([
+      {
+        kind: 'file',
+        mount: 'single',
+        resourceKey: (state: { path: string }) => state.path,
+        initialize: (entry: TabEntry<{ path: string }>) => {
+          init(entry.state.path);
+          return { dispose: vi.fn() };
+        },
+        dispose() {},
+        TabBarItem: () => null,
+        TabBarItemDragPreview: () => null,
+        TabContent: () => null,
+      },
+    ]);
+    return { registry, init };
+  }
+
+  function pathsOf(pane: PaneStore): string[] {
+    return pane.entriesOfKind<TabEntry<{ path: string }>>('file').map((entry) => entry.state.path);
+  }
+
+  function initCount(init: ReturnType<typeof fileRegistry>['init'], path: string): number {
+    return init.mock.calls.filter(([p]) => p === path).length;
+  }
+
+  it('skips a single-mount tab that was opened again in the same pane', () => {
+    const { registry, init } = fileRegistry();
+    const pane = new PaneStore(registry, { viewId: 'test-view' });
+    panes.push(pane);
+    pane.open('file', { path: '/w/a.ts' });
+    pane.closeActiveTab();
+    pane.open('file', { path: '/w/a.ts' });
+    const openId = pane.activeTabId;
+    pane.reopenClosedTab();
+    expect(pathsOf(pane)).toEqual(['/w/a.ts']);
+    expect(pane.activeTabId).toBe(openId);
+    expect(initCount(init, '/w/a.ts')).toBe(2);
+  });
+
+  it('moves on to the next closed tab when the latest one is already open', () => {
+    const { registry } = fileRegistry();
+    const pane = new PaneStore(registry, { viewId: 'test-view' });
+    panes.push(pane);
+    pane.open('file', { path: '/w/a.ts' });
+    pane.open('file', { path: '/w/b.ts' });
+    pane.open('file', { path: '/w/c.ts' });
+    const [a, b, c] = pane.tabOrder;
+    pane.requestCloseTab(c);
+    pane.requestCloseTab(a);
+    pane.requestCloseTab(b);
+    pane.open('file', { path: '/w/b.ts' });
+    pane.reopenClosedTab();
+    expect(pathsOf(pane)).toEqual(['/w/a.ts', '/w/b.ts']);
+    expect(pane.activeTabId).toBe(a);
+    pane.reopenClosedTab();
+    expect(pathsOf(pane)).toEqual(['/w/a.ts', '/w/b.ts', '/w/c.ts']);
+    expect(pane.activeTabId).toBe(c);
+  });
+
+  it('skips a single-mount tab that is now open in another pane', () => {
+    const { registry, init } = fileRegistry();
+    const layout = new PaneLayoutStore(registry, { viewId: 'test-view' });
+    layouts.push(layout);
+    layout.open('file', { path: '/w/a.ts' });
+    layout.open('file', { path: '/w/b.ts' });
+    const paneA = layout.focusedPane;
+    const aTabId = paneA.tabOrder[0];
+    paneA.requestCloseTab(aTabId);
+    const paneBId = layout.insertPane(layout.activePaneId, 'right');
+    if (!paneBId) throw new Error('Missing second pane');
+    layout.open('file', { path: '/w/a.ts' }, { target: { paneId: paneBId } });
+    paneA.reopenClosedTab();
+    const allPaths = layout.groups.flatMap((group) => pathsOf(group.pane));
+    expect(allPaths.filter((path) => path === '/w/a.ts')).toHaveLength(1);
+    expect(pathsOf(paneA)).toEqual(['/w/b.ts']);
+    expect(initCount(init, '/w/a.ts')).toBe(2);
+  });
+
+  it('still reopens a closed single-mount tab that is not open anywhere', () => {
+    const { registry } = fileRegistry();
+    const pane = new PaneStore(registry, { viewId: 'test-view' });
+    panes.push(pane);
+    pane.open('file', { path: '/w/a.ts' });
+    const tabId = pane.activeTabId;
+    pane.closeActiveTab();
+    pane.reopenClosedTab();
+    expect(pathsOf(pane)).toEqual(['/w/a.ts']);
+    expect(pane.activeTabId).toBe(tabId);
+  });
 });
