@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROBE_FAST_INTERVAL_MS,
   PROBE_STEADY_INTERVAL_MS,
+  URL_SETTLE_MS,
   wireTerminalUrlDetector,
   type DetectedPreviewUrl,
   type PreviewSourceClosed,
@@ -45,10 +46,10 @@ describe('wireTerminalUrlDetector', () => {
     });
 
     pty.emitData(
-      '\x1b[32mready\x1b[0m http://localhost:3000/app?tab=1#top and http://0.0.0.0:5173/'
+      '\x1b[32mready\x1b[0m http://localhost:3000/app?tab=1#top and http://0.0.0.0:5173/\n'
     );
-    pty.emitData('duplicate http://localhost:3000/ignored');
-    pty.emitData('later https://127.0.0.1:8443/admin and http://[::1]:4173/ipv6');
+    pty.emitData('duplicate http://localhost:3000/ignored\n');
+    pty.emitData('later https://127.0.0.1:8443/admin and http://[::1]:4173/ipv6\n');
     pty.emitExit();
 
     expect(detected).toEqual([
@@ -92,8 +93,8 @@ describe('wireTerminalUrlDetector', () => {
       },
     });
 
-    pty.emitData('loopback http://[0:0:0:0:0:0:0:1]:5173/');
-    pty.emitData('not loopback http://[2001:db8::1]:5173/');
+    pty.emitData('loopback http://[0:0:0:0:0:0:0:1]:5173/\n');
+    pty.emitData('not loopback http://[2001:db8::1]:5173/\n');
 
     expect(detected).toEqual([
       {
@@ -118,7 +119,7 @@ describe('wireTerminalUrlDetector', () => {
       onDetected: () => {},
     });
 
-    pty.emitData('ready http://[::1]:5173/');
+    pty.emitData('ready http://[::1]:5173/\n');
     await vi.waitFor(() => expect(probes).toEqual([{ host: '::1', port: 5173 }]));
     stop();
   });
@@ -135,9 +136,9 @@ describe('wireTerminalUrlDetector', () => {
       },
     });
 
-    pty.emitData('Local: (http://localhost:3000/)');
-    pty.emitData('Balanced path: http://localhost:3001/foo(bar)');
-    pty.emitData('Extra closing path: http://localhost:3002/foo(bar))');
+    pty.emitData('Local: (http://localhost:3000/)\n');
+    pty.emitData('Balanced path: http://localhost:3001/foo(bar)\n');
+    pty.emitData('Extra closing path: http://localhost:3002/foo(bar))\n');
 
     expect(detected).toEqual([
       {
@@ -159,6 +160,85 @@ describe('wireTerminalUrlDetector', () => {
         urlPath: '/foo(bar)',
       },
     ]);
+  });
+});
+
+describe('URLs split across output chunks', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function detectorHarness() {
+    const pty = fakePty();
+    const detected: DetectedPreviewUrl[] = [];
+    const stop = wireTerminalUrlDetector({
+      pty,
+      probeLocalPorts: false,
+      onDetected: (server) => {
+        detected.push(server);
+      },
+    });
+    return { pty, detected, stop };
+  }
+
+  it('does not report a phantom port when a colored URL is split inside an escape', () => {
+    const { pty, detected } = detectorHarness();
+
+    pty.emitData('  ➜  Local:   http://localhost:\x1b[1');
+    pty.emitData('m5173\x1b[22m/\n');
+    vi.advanceTimersByTime(1_000);
+
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' }]);
+  });
+
+  it('does not report a partial port or path', () => {
+    const { pty, detected } = detectorHarness();
+
+    pty.emitData('ready http://localhost:30');
+    pty.emitData('00/ap');
+    pty.emitData('p\n');
+    vi.advanceTimersByTime(1_000);
+
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/app' },
+    ]);
+  });
+
+  it('does not report a host whose port has not arrived yet', () => {
+    const { pty, detected } = detectorHarness();
+
+    pty.emitData('ready http://127.0.0.1');
+    pty.emitData(':8000/ done\n');
+    vi.advanceTimersByTime(1_000);
+
+    expect(detected).toEqual([{ protocol: 'http:', host: '127.0.0.1', port: 8000, urlPath: '/' }]);
+  });
+
+  it('reports a URL at the end of the output once the output goes idle', () => {
+    const { pty, detected } = detectorHarness();
+
+    pty.emitData('ready http://localhost:30');
+    vi.advanceTimersByTime(URL_SETTLE_MS - 1);
+    pty.emitData('00/');
+    vi.advanceTimersByTime(URL_SETTLE_MS - 1);
+    expect(detected).toEqual([]);
+
+    vi.advanceTimersByTime(1);
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+  });
+
+  it('drops a URL still waiting for more output when stopped', () => {
+    const { pty, detected, stop } = detectorHarness();
+
+    pty.emitData('ready http://localhost:3000/');
+    stop();
+    vi.advanceTimersByTime(URL_SETTLE_MS);
+
+    expect(detected).toEqual([]);
   });
 });
 
@@ -189,7 +269,7 @@ describe('adaptive probe cadence', () => {
       },
     });
 
-    pty.emitData('ready http://localhost:3000/');
+    pty.emitData('ready http://localhost:3000/\n');
     return { pty, closed, probeTimes, stop };
   }
 
@@ -280,7 +360,7 @@ describe('adaptive probe cadence', () => {
       },
     });
 
-    pty.emitData('ready http://localhost:3000/');
+    pty.emitData('ready http://localhost:3000/\n');
     await vi.advanceTimersByTimeAsync(PROBE_FAST_INTERVAL_MS);
     expect(detected).toHaveLength(1);
     expect(closed).toEqual([
@@ -293,7 +373,7 @@ describe('adaptive probe cadence', () => {
     pty.emitData('$ ');
     expect(detected).toHaveLength(1);
 
-    pty.emitData('ready http://localhost:3000/');
+    pty.emitData('ready http://localhost:3000/\n');
     expect(detected).toHaveLength(2);
     stop();
   });

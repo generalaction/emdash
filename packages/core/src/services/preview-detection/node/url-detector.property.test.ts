@@ -1,6 +1,7 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  URL_SETTLE_MS,
   wireTerminalUrlDetector,
   type DetectedPreviewUrl,
   type TerminalOutputSource,
@@ -11,12 +12,15 @@ import {
  * https; localhost, 127.0.0.1, 0.0.0.0 or [::1]; any port; a path whose brackets are balanced;
  * an optional query) printed with text before it and followed by any run of sentence
  * punctuation and unmatched closing brackets (`.`, `,`, `)`, `]`, quotes, ...), the detector
- * reports exactly one server: u's protocol, host and port, and u's own path and query.
+ * reports exactly one server: u's protocol, host and port, and u's own path and query. This
+ * holds however the output is split into chunks.
  *
  * Guards:
  * - f9b5135bf9 (#2544) the detector built the preview URL from the raw match, so a URL followed
  *   by punctuation in terminal output, such as `(see http://localhost:3000/foo)` or
  *   `http://localhost:3000/.`, was reported with the punctuation in its path.
+ * - a URL split across two PTY reads was reported from its first part as a second server, e.g.
+ *   `http://localhost:30` as port 30 next to port 3000, or `http://localhost` as port 80.
  */
 
 const word = fc.stringMatching(/^[A-Za-z0-9_~-]{1,6}$/);
@@ -58,23 +62,39 @@ function fakePty(): TerminalOutputSource & { emit(data: string): void } {
   };
 }
 
+function detectChunks(chunks: string[]): DetectedPreviewUrl[] {
+  const pty = fakePty();
+  const detected: DetectedPreviewUrl[] = [];
+  const stop = wireTerminalUrlDetector({
+    pty,
+    probeLocalPorts: false,
+    onDetected: (server) => {
+      detected.push(server);
+    },
+  });
+
+  for (const chunk of chunks) pty.emit(chunk);
+  vi.advanceTimersByTime(URL_SETTLE_MS);
+  stop();
+  return detected;
+}
+
 describe('terminal preview URL detection properties', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('reports a URL followed by punctuation with the URL’s own path', () => {
     fc.assert(
       fc.property(url, punctuation, prefix, suffix, (u, trailing, before, after) => {
         const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
         const expected = new URL(text);
-        const pty = fakePty();
-        const detected: DetectedPreviewUrl[] = [];
-        wireTerminalUrlDetector({
-          pty,
-          probeLocalPorts: false,
-          onDetected: (server) => {
-            detected.push(server);
-          },
-        });
 
-        pty.emit(`${before}${text}${trailing}${after}`);
+        const detected = detectChunks([`${before}${text}${trailing}${after}`]);
 
         expect(detected).toEqual([
           {
@@ -85,6 +105,35 @@ describe('terminal preview URL detection properties', () => {
           },
         ]);
       })
+    );
+  });
+
+  it('reports a URL split across two chunks once, with its full port and path', () => {
+    fc.assert(
+      fc.property(
+        url,
+        punctuation,
+        prefix,
+        suffix,
+        fc.nat(),
+        (u, trailing, before, after, splitSeed) => {
+          const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
+          const expected = new URL(text);
+          const output = `${before}${text}${trailing}${after}`;
+          const split = splitSeed % (output.length + 1);
+
+          const detected = detectChunks([output.slice(0, split), output.slice(split)]);
+
+          expect(detected).toEqual([
+            {
+              protocol: `${u.scheme}:`,
+              host: u.host.reported,
+              port: u.port,
+              urlPath: `${expected.pathname}${expected.search}`,
+            },
+          ]);
+        }
+      )
     );
   });
 });
