@@ -118,6 +118,7 @@ export type SegmentCtx = {
   expanded: (id: string) => boolean;
   active: boolean;
   compactActivity?: boolean;
+  providerId?: string;
   plan: () => PlanState | null;
   pendingToolCallIds: () => Set<string>;
   terminalOutput: (terminalId: string) => TerminalOutputSnapshot | null;
