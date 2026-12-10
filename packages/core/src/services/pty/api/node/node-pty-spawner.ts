@@ -1,4 +1,3 @@
-import { statSync } from 'node:fs';
 import { recordSpawn } from '@emdash/shared/perf';
 import * as nodePty from 'node-pty';
 import { ProcessTreeTerminator, type TaskkillRunner } from '#primitives/exec/node';
@@ -24,8 +23,6 @@ type NodePtyLike = {
     handler: (event: { exitCode: number | null; signal?: number | string | null }) => void
   ): void;
   on?: (event: 'error', handler: (error: NodeJS.ErrnoException) => void) => void;
-  once?: (event: 'ready_datapipe' | 'exit', handler: () => void) => void;
-  removeListener?: (event: 'ready_datapipe', handler: () => void) => void;
 };
 
 export class NodePtySpawner implements PtySpawner {
@@ -39,15 +36,6 @@ export class NodePtySpawner implements PtySpawner {
   async spawn(spec: PtySpawnSpec): Promise<PtyProcess> {
     try {
       const { invocation } = spec;
-      const platform = this.options.platform ?? process.platform;
-      // ConPTY reports a bad cwd only after spawn returns, too late to reject the start.
-      if (
-        platform === 'win32' &&
-        spec.cwd &&
-        !statSync(spec.cwd, { throwIfNoEntry: false })?.isDirectory()
-      ) {
-        throw new Error(`Working directory does not exist or is not a directory: ${spec.cwd}`);
-      }
       recordSpawn('pty', invocation.executable);
       const args = invocation.kind === 'argv' ? [...invocation.argv] : invocation.rawArguments;
       const proc = nodePty.spawn(invocation.executable, args, {
@@ -57,8 +45,13 @@ export class NodePtySpawner implements PtySpawner {
         cwd: spec.cwd,
         env: spec.env,
       });
-      if (platform === 'win32') observeWindowsPtyErrors(proc);
-      return new NodePtyProcess(proc, new PosixPtyTerminator(), platform, this.options.taskkill);
+      suppressExpectedNodePtyErrors(proc);
+      return new NodePtyProcess(
+        proc,
+        new PosixPtyTerminator(),
+        this.options.platform ?? process.platform,
+        this.options.taskkill
+      );
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : String(e);
       throw new Error(`Failed to spawn PTY: ${message}`);
@@ -82,9 +75,7 @@ class NodePtyProcess implements PtyProcess {
   ) {
     this.windowsTerminator = new ProcessTreeTerminator(
       {
-        get pid() {
-          return proc.pid;
-        },
+        pid: proc.pid,
         isExited: () => this.exited,
         kill: () => this.killPty(),
       },
@@ -113,19 +104,6 @@ class NodePtyProcess implements PtyProcess {
     this.killed = true;
 
     const pid = this.proc.pid;
-    if (this.platform === 'win32' && pid === 0 && this.proc.once) {
-      if (this.exited) return;
-      // node-pty publishes the PID on ready_datapipe, but defers its own kill until
-      // the first output byte. A silent child may never produce one.
-      const terminate = () => void this.windowsTerminator.terminate();
-      // The installed node-pty event contract is checked in node-pty-spawner.test.ts.
-      this.proc.once('ready_datapipe', terminate);
-      this.proc.once('exit', () => {
-        this.exited = true;
-        this.proc.removeListener?.('ready_datapipe', terminate);
-      });
-      return;
-    }
     if (!Number.isInteger(pid) || pid <= 0) {
       this.killPty();
       return;
@@ -161,14 +139,11 @@ class NodePtyProcess implements PtyProcess {
   }
 }
 
-function observeWindowsPtyErrors(proc: NodePtyLike): void {
-  proc.onExit(({ exitCode }) => {
-    if (proc.pid === 0) {
-      process.stderr.write(
-        `node-pty: Windows PTY exited before publishing a PID (exit code ${exitCode})\n`
-      );
-    }
-  });
+function suppressExpectedNodePtyErrors(
+  proc: NodePtyLike,
+  platform: NodeJS.Platform = process.platform
+): void {
+  if (platform !== 'win32') return;
   proc.on?.('error', (error) => {
     if (error.code === 'EPIPE' || error.code === 'EIO') return;
     process.stderr.write(`node-pty: unexpected PTY error: ${error.message}\n`);
