@@ -610,6 +610,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
     "active": null,
     "committed": [
       {
+        "durationMs": 132,
         "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a:turn:0",
         "initiator": "agent",
         "items": [
@@ -672,6 +673,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
           },
         ],
         "seq": 0,
+        "startedAt": 1044,
       },
     ],
     "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-5f0c-7f11-b986-fa2042a93a3a",
@@ -680,6 +682,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
     "active": null,
     "committed": [
       {
+        "durationMs": 82,
         "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f:turn:0",
         "initiator": "agent",
         "items": [
@@ -708,6 +711,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
           },
         ],
         "seq": 0,
+        "startedAt": 1351,
       },
     ],
     "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-a893-7f61-8a7f-e5d704e1913f",
@@ -716,6 +720,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
     "active": null,
     "committed": [
       {
+        "durationMs": 99,
         "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1:turn:0",
         "initiator": "agent",
         "items": [
@@ -744,6 +749,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
           },
         ],
         "seq": 0,
+        "startedAt": 1392,
       },
     ],
     "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-b1e4-7f13-8c92-d3328f88bec1",
@@ -752,6 +758,7 @@ exports[`Codex ACP fixture parsing > subagents 1`] = `
     "active": null,
     "committed": [
       {
+        "durationMs": 172,
         "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567:turn:0",
         "initiator": "agent",
         "items": [
@@ -801,6 +808,7 @@ rg --hidden -g '"'!.git'"' --count-matches 'stopReason' | awk -F: '{n+="'$NF} EN
           },
         ],
         "seq": 0,
+        "startedAt": 1603,
       },
     ],
     "sessionId": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:subagent:01a22882-e384-7c71-b88a-a6eef9b63567",
@@ -815,6 +823,7 @@ exports[`Codex ACP fixture parsing > transcript 1`] = `
   "active": null,
   "committed": [
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:0",
       "initiator": "user",
       "items": [
@@ -834,8 +843,10 @@ exports[`Codex ACP fixture parsing > transcript 1`] = `
         },
       ],
       "seq": 0,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:1",
       "initiator": "user",
       "items": [
@@ -873,8 +884,10 @@ exports[`Codex ACP fixture parsing > transcript 1`] = `
         },
       ],
       "seq": 1,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:2",
       "initiator": "user",
       "items": [
@@ -945,8 +958,10 @@ git grep -n -F 'toAgentUpdate' -- '*.ts' '*.tsx'"",
         },
       ],
       "seq": 2,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:3",
       "initiator": "user",
       "items": [
@@ -1063,8 +1078,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 3,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:4",
       "initiator": "user",
       "items": [
@@ -1091,8 +1108,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 4,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:5",
       "initiator": "user",
       "items": [
@@ -1119,8 +1138,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 5,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:6",
       "initiator": "user",
       "items": [
@@ -1156,8 +1177,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 6,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:7",
       "initiator": "user",
       "items": [
@@ -1192,8 +1215,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 7,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:8",
       "initiator": "user",
       "items": [
@@ -1229,8 +1254,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 8,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:9",
       "initiator": "user",
       "items": [
@@ -1266,8 +1293,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 9,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:10",
       "initiator": "user",
       "items": [
@@ -1303,8 +1332,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 10,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:11",
       "initiator": "user",
       "items": [
@@ -1360,8 +1391,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 11,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:12",
       "initiator": "user",
       "items": [
@@ -1441,8 +1474,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 12,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:13",
       "initiator": "user",
       "items": [
@@ -1489,8 +1524,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 13,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:14",
       "initiator": "user",
       "items": [
@@ -1517,8 +1554,10 @@ git show aa73026cd:packages/core/src/acp/acp-session-runtime.ts | sed -n '744,75
         },
       ],
       "seq": 14,
+      "startedAt": 1577836800000,
     },
     {
+      "durationMs": 0,
       "id": "01a22881-25d1-7011-bbc5-38b1d8e2cd5c:turn:15",
       "initiator": "user",
       "items": [
@@ -1619,6 +1658,7 @@ ready       -- ProcessClosed(exitCode=0)                  --> closed
         },
       ],
       "seq": 15,
+      "startedAt": 1577836800000,
     },
   ],
 }

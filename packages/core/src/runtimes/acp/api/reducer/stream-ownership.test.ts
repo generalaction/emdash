@@ -342,6 +342,8 @@ describe('content ownership across asynchronous events', () => {
     updates.forEach((event, at) => p.push(event, at));
     p.endTurn(updates.length);
     const replay = AcpTranscriptParser.replay(updates, { conversationId: 'stream' });
-    expect(replay.committed).toEqual(p.history);
+    expect(replay.committed).toEqual(
+      p.history.map((turn) => ({ ...turn, startedAt: undefined, durationMs: undefined }))
+    );
   });
 });

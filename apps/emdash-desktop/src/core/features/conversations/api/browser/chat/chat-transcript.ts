@@ -85,6 +85,7 @@ export function ChatTranscript(props: ChatTranscriptProps): React.ReactElement {
       contentOverlay: p.contentOverlay,
       stickToBottom: p.stickToBottom,
       pinUserMessages: p.pinUserMessages,
+      compactActivity: true,
       class: p.class,
       contentClass: p.contentClass,
       commands: p.commands ?? {},

@@ -23,6 +23,7 @@ import { For, Show, createEffect, onCleanup } from 'solid-js';
 import type { ChatExecute } from '@/model';
 import type { ExecuteDisplayLine } from './execute-lines';
 import {
+  compactExecuteBody,
   executeBody,
   executeLine,
   executeOutputLine,
@@ -89,6 +90,7 @@ export function ExecuteBody(props: ExecuteBodyProps) {
   return (
     <div
       class={executeBody}
+      classList={{ [compactExecuteBody]: !!props.item.compact }}
       style={{
         height: `${props.bodyH}px`,
         'padding-bottom': `${props.scrollbarH + props.scrollbarGap}px`,

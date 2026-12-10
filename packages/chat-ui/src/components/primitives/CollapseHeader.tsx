@@ -20,6 +20,9 @@ import {
   chevron,
   chevronExpanded,
   collapseHeader,
+  compactHeader,
+  headerIcon,
+  truncateLabel,
   collapseStatusError,
   collapseStatusPermission,
 } from './collapse-header.css';
@@ -34,6 +37,8 @@ export type CollapseHeaderProps = {
    * When true, applies `text-shimmer` to the label (streaming / running state).
    */
   active?: boolean;
+  truncate?: boolean;
+  icon?: JSX.Element;
   /** When true, renders the error icon pinned to the far right. */
   error?: boolean;
   /** Native tooltip shown when hovering the error icon. */
@@ -49,12 +54,26 @@ export function CollapseHeader(props: CollapseHeaderProps) {
   return (
     <div
       class={collapseHeader}
+      classList={{ [compactHeader]: !!props.icon }}
       style={{ height: `${props.height}px` }}
       role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.currentTarget.click();
+      }}
       aria-expanded={props.expanded ? 'true' : 'false'}
       data-collapse-id={props.id}
     >
-      <span classList={{ [textShimmer]: !!props.active }}>{props.children}</span>
+      <Show when={props.icon}>
+        <span class={headerIcon} aria-hidden="true">
+          {props.icon}
+        </span>
+      </Show>
+      <span classList={{ [textShimmer]: !!props.active, [truncateLabel]: !!props.truncate }}>
+        {props.children}
+      </span>
       <span class={chevron} classList={{ [chevronExpanded]: props.expanded }} aria-hidden="true">
         ›
       </span>

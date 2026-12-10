@@ -1,4 +1,5 @@
 import { ROW_H } from '@components/engine/row-metrics';
+import { CollapseHeader } from '@components/primitives/CollapseHeader';
 import { CollapsibleCard } from '@components/primitives/CollapsibleCard';
 import { IconTerminal } from '@components/primitives/icons';
 import { measureProseNaturalWidth } from '@components/rows/markdown/prose/layout';
@@ -43,8 +44,8 @@ const EXECUTE_VARS: ExecuteVars = {
  * edge. Header-only: the header's own separator is clipped by the card shell,
  * so only the two card edges count.
  */
-function chromeY(vars: ExecuteVars, showBody: boolean): number {
-  return (showBody ? 3 : 2) * vars.border;
+function chromeY(item: ChatExecute, vars: ExecuteVars, showBody: boolean): number {
+  return item.compact ? 0 : (showBody ? 3 : 2) * vars.border;
 }
 
 function executeBodyH(
@@ -100,7 +101,8 @@ function hasHorizontalOverflow(
   vars: ExecuteVars,
   verticalScrollbarW: number
 ): boolean {
-  const availableWidth = ctx.width - 2 * vars.border - 2 * vars.linePadX - verticalScrollbarW;
+  const border = item.compact ? 0 : 2 * vars.border;
+  const availableWidth = ctx.width - border - 2 * vars.linePadX - verticalScrollbarW;
   return maxNaturalWidth(item, lines, ctx) > availableWidth;
 }
 
@@ -120,7 +122,7 @@ function scrollbarSpace(
 function executeUnitH(item: ChatExecute, ctx: MeasureCtx, vars: ExecuteVars): number {
   const isExpanded = ctx.expanded(item.id);
   const showBody = executeShowsBody(item, isExpanded);
-  if (!showBody) return vars.rowH + chromeY(vars, false);
+  if (!showBody) return vars.rowH + chromeY(item, vars, false);
   const lines = executeLines(item);
   const { bodyH, contentH } = executeBodyH(
     item,
@@ -134,7 +136,7 @@ function executeUnitH(item: ChatExecute, ctx: MeasureCtx, vars: ExecuteVars): nu
     vars.rowH +
     bodyH +
     scrollbarSpace(item, lines, ctx, vars, hasVerticalOverflow) +
-    chromeY(vars, true)
+    chromeY(item, vars, true)
   );
 }
 
@@ -164,43 +166,77 @@ function ExecuteUnitRender(props: { data: ChatExecute; ctx: RenderCtx; vars: Exe
 
   const totalH = createMemo(() => {
     const ctx = mCtx();
-    if (!ctx) return props.vars.rowH + chromeY(props.vars, showBody());
+    if (!ctx) return props.vars.rowH + chromeY(props.data, props.vars, showBody());
     return executeUnitH(props.data, ctx, props.vars);
   });
 
+  const header = () => {
+    const current = title();
+    const firstLine = props.data.command.split('\n')[0]?.trim();
+    if (props.data.compact && isExpanded() && (current.mono || current.text === firstLine)) {
+      return 'Command';
+    }
+    return (
+      <span classList={{ [executeHeaderCommand]: current.mono }} title={current.text}>
+        {current.text}
+      </span>
+    );
+  };
+  const body = () => (
+    <Show when={showBody() && codeLineH() > 0}>
+      <ExecuteBody
+        item={props.data}
+        lines={lines()}
+        bodyH={bodyGeometry().bodyH}
+        contentH={bodyGeometry().contentH}
+        codeLineH={codeLineH()}
+        linePadX={props.vars.linePadX}
+        scrollbarH={showScrollbar() ? props.vars.scrollbarSize : 0}
+        scrollbarGap={showScrollbar() ? props.vars.scrollbarGap : 0}
+        expanded={isExpanded()}
+      />
+    </Show>
+  );
+  const active = () => props.data.status === 'running' && !props.data.awaitingPermission;
+  const failed = () => props.data.status === 'error';
+
   return (
-    <CollapsibleCard
-      id={props.data.id}
-      ctx={props.ctx}
-      height={totalH()}
-      headerH={props.vars.rowH}
-      expanded={isExpanded()}
-      bodyVisible={showBody()}
-      active={props.data.status === 'running' && !props.data.awaitingPermission}
-      error={props.data.status === 'error'}
-      errorTitle={props.data.error}
-      awaitingPermission={props.data.awaitingPermission}
-      icon={<IconTerminal />}
-      header={
-        <span classList={{ [executeHeaderCommand]: title().mono }} title={title().text}>
-          {title().text}
-        </span>
+    <Show
+      when={props.data.compact}
+      fallback={
+        <CollapsibleCard
+          id={props.data.id}
+          ctx={props.ctx}
+          height={totalH()}
+          headerH={props.vars.rowH}
+          expanded={isExpanded()}
+          bodyVisible={showBody()}
+          active={active()}
+          error={failed()}
+          errorTitle={props.data.error}
+          awaitingPermission={props.data.awaitingPermission}
+          icon={<IconTerminal />}
+          header={header()}
+        >
+          {body()}
+        </CollapsibleCard>
       }
     >
-      <Show when={showBody() && codeLineH() > 0}>
-        <ExecuteBody
-          item={props.data}
-          lines={lines()}
-          bodyH={bodyGeometry().bodyH}
-          contentH={bodyGeometry().contentH}
-          codeLineH={codeLineH()}
-          linePadX={props.vars.linePadX}
-          scrollbarH={showScrollbar() ? props.vars.scrollbarSize : 0}
-          scrollbarGap={showScrollbar() ? props.vars.scrollbarGap : 0}
-          expanded={isExpanded()}
-        />
-      </Show>
-    </CollapsibleCard>
+      <CollapseHeader
+        id={props.data.id}
+        height={props.vars.rowH}
+        truncate
+        expanded={isExpanded()}
+        active={active()}
+        error={failed()}
+        errorTitle={props.data.error}
+        awaitingPermission={props.data.awaitingPermission}
+        icon={<IconTerminal />}
+      >
+        {header()}
+      </CollapseHeader>
+      {body()}
+    </Show>
   );
 }
 
@@ -212,12 +248,14 @@ export const executeUnitDef = defineUnit<ChatExecute, ExecuteVars>({
   estimate(item, ctx, vars): number {
     const isExpanded = ctx.expanded(item.id);
     const showBody = executeShowsBody(item, isExpanded);
-    if (!showBody) return vars.rowH + chromeY(vars, false);
+    if (!showBody) return vars.rowH + chromeY(item, vars, false);
     // Approximate code line height — use a fixed fallback of 20px for estimate.
     const lines = executeLines(item);
     const approxLineH = 20;
     const { bodyH } = executeBodyH(item, lines, approxLineH, isExpanded, vars);
-    return vars.rowH + bodyH + scrollbarSpace(item, lines, ctx, vars, false) + chromeY(vars, true);
+    return (
+      vars.rowH + bodyH + scrollbarSpace(item, lines, ctx, vars, false) + chromeY(item, vars, true)
+    );
   },
 
   measure(item, ctx, vars): number {

@@ -10,6 +10,11 @@ export const executeBody = style({
   scrollbarWidth: 'thin',
 });
 
+export const compactExecuteBody = style({
+  background: vars.bg2,
+  borderRadius: '4px',
+});
+
 globalStyle(`${executeBody}::-webkit-scrollbar`, {
   width: 'var(--execute-scrollbar-size)',
   height: 'var(--execute-scrollbar-size)',
