@@ -8,13 +8,6 @@ import { daemonPaths } from './paths';
 import { isProcessAlive, writePidFile } from './pid-file';
 import { stopDaemon } from './stop';
 
-const health = {
-  status: 'ok' as const,
-  version: '1.2.3',
-  uptimeMs: 10,
-  protocolVersion: '1.0.0',
-};
-
 // A process that has exited but whose parent has not collected it yet (a zombie) still answers
 // signal 0. That happens when the daemon's adoptive parent reaps late or never, such as a
 // container whose first process is not an init. Telling a zombie apart needs /proc, so these
@@ -103,13 +96,13 @@ describe.skipIf(process.platform !== 'linux')('a daemon whose parent does not re
     await writePidFile(daemonPaths(socketPath).pidPath, pid);
 
     const started = performance.now();
-    // A live daemon's socket answers health; once the process has exited nothing listens.
+    // The test child stands in for serve; keep the OS liveness and signal paths real.
     const result = await stopDaemon({
       socketPath,
-      probe: async () =>
-        state(pid) === 'Z'
-          ? { success: false, error: { type: 'not-running' as const, message: 'connect ENOENT' } }
-          : { success: true, data: health },
+      readCommand: async () => ({
+        separator: '\0',
+        text: [process.execPath, process.argv[1], 'serve', '--socket', socketPath].join('\0'),
+      }),
     });
 
     expect(result).toMatchObject({ success: true, data: { status: 'stopped', pid } });
