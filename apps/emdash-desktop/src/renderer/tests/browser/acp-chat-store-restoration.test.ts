@@ -873,3 +873,93 @@ it('loads suspended finalHistory directly without calling startSession', async (
     registrySpy.mockRestore();
   }
 });
+
+it('paints stale cached turns immediately and still wakes to fetch newer completed replies', async () => {
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext();
+  fixture.context = context;
+  const cachedUpdatedAt = Date.parse('2026-04-01T10:00:00.000Z');
+  fixture.getCachedHistory.mockResolvedValue({
+    turns: [previous],
+    nextCursor: null,
+    sessionId: 'sess-stale-bg',
+    updatedAt: cachedUpdatedAt,
+    stale: true,
+  });
+  const entry = observable({
+    data: {
+      id: 'conv-stale-bg',
+      taskId: 'task-stale-bg',
+      title: 'Background completed chat',
+      providerId: 'claude',
+      sessionId: 'sess-stale-bg',
+      isMain: true,
+      displayOrder: 0,
+      createdAt: '2026-04-01T09:00:00.000Z',
+      updatedAt: '2026-04-01T10:05:00.000Z',
+      lastInteractedAt: '2026-04-01T10:05:00.000Z',
+      isInitialConversation: false,
+      type: 'acp' as const,
+    },
+  });
+  const registrySpy = vi.spyOn(conversationRegistry, 'get').mockReturnValue({
+    conversations: new Map([['conv-stale-bg', entry]]),
+  } as never);
+  const completedHistory = deferred<HistoryPage>();
+  const live = {
+    sessionState: remote<SessionState>({
+      lifecycle: 'closed',
+      suspended: true,
+      activeTurnId: null,
+      transcript: null,
+      pendingPermissions: [],
+      lastStopReason: null,
+      lastTurnErrored: false,
+      queuedPrompts: [],
+      agentTurnActive: false,
+      backgroundAgentCount: 0,
+      isGenerating: false,
+      canSubmit: true,
+      canCancel: false,
+    }),
+    plan: remote(null),
+    config: remote({ availableCommands: [], options: [] }),
+    usage: remote(null),
+    terminals: remote([]),
+    mcpServers: remote([]),
+    unstarted: false,
+    hasProviderSession: true,
+    hasPendingInitialQueue: false,
+    startSession: vi.fn(async () => ok({ sessionId: 'sess-stale-bg' })),
+    loadHistory: vi.fn(async () => ok(await completedHistory.promise)),
+    sendPrompt: vi.fn(async () => ok({ queued: false })),
+    usable: true,
+    revalidate: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  };
+  const create = vi
+    .spyOn(AcpLiveSession, 'create')
+    .mockResolvedValue(live as unknown as AcpLiveSession);
+
+  let store: AcpChatStore | undefined;
+  try {
+    store = new AcpChatStore('conv-stale-bg', 'project-stale-bg', 'task-stale-bg');
+    store.bootstrap();
+    // Cached turn paints immediately while wake + authoritative loadHistory runs.
+    await vi.waitFor(() =>
+      expect(store!.chatState.transcript.state.displayTurns).toEqual([previous])
+    );
+    await vi.waitFor(() => expect(live.startSession).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(live.loadHistory).toHaveBeenCalledOnce());
+
+    completedHistory.resolve(availableHistory([previous, current]));
+    await vi.waitFor(() => expect(store!.historyLoading).toBe(false));
+    expect(store.chatState.transcript.state.committedTurns).toEqual([previous, current]);
+  } finally {
+    fixture.getCachedHistory.mockResolvedValue(null);
+    store?.dispose();
+    context.dispose();
+    create.mockRestore();
+    registrySpy.mockRestore();
+  }
+});

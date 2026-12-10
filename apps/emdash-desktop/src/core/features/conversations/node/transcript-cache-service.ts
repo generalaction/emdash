@@ -187,48 +187,60 @@ export class TranscriptCacheService {
     const generation = input.generation ?? null;
     const historyRevision = input.historyRevision ?? null;
     try {
-      handle.connection.run(
-        `INSERT INTO transcript_snapshots (
-           conversation_id,
-           session_id,
-           generation,
-           history_revision,
-           turns_json,
-           turn_count,
-           last_turn_seq,
-           next_cursor,
-           updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (conversation_id) DO UPDATE SET
-           session_id = excluded.session_id,
-           generation = excluded.generation,
-           history_revision = excluded.history_revision,
-           turns_json = excluded.turns_json,
-           turn_count = excluded.turn_count,
-           last_turn_seq = excluded.last_turn_seq,
-           next_cursor = excluded.next_cursor,
-           updated_at = excluded.updated_at
-         WHERE NOT (
-           transcript_snapshots.session_id IS excluded.session_id
-           AND transcript_snapshots.generation IS NOT NULL
-           AND excluded.generation IS NOT NULL
-           AND transcript_snapshots.generation = excluded.generation
-           AND transcript_snapshots.history_revision IS NOT NULL
-           AND excluded.history_revision IS NOT NULL
-           AND transcript_snapshots.history_revision > excluded.history_revision
-         )`,
-        [
-          input.conversationId,
-          input.sessionId,
-          generation,
-          historyRevision,
-          bounded.turnsJson,
-          bounded.turns.length,
-          lastTurnSeq,
-          bounded.nextCursor,
-          updatedAt,
-        ]
-      );
+      handle.transaction(() => {
+        handle.connection.run(
+          `INSERT INTO transcript_snapshots (
+             conversation_id,
+             session_id,
+             generation,
+             history_revision,
+             turns_json,
+             turn_count,
+             last_turn_seq,
+             next_cursor,
+             updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (conversation_id) DO UPDATE SET
+             session_id = excluded.session_id,
+             generation = excluded.generation,
+             history_revision = excluded.history_revision,
+             turns_json = excluded.turns_json,
+             turn_count = excluded.turn_count,
+             last_turn_seq = excluded.last_turn_seq,
+             next_cursor = excluded.next_cursor,
+             updated_at = excluded.updated_at
+           WHERE NOT (
+             transcript_snapshots.session_id IS excluded.session_id
+             AND transcript_snapshots.generation IS NOT NULL
+             AND excluded.generation IS NOT NULL
+             AND transcript_snapshots.generation = excluded.generation
+             AND transcript_snapshots.history_revision IS NOT NULL
+             AND excluded.history_revision IS NOT NULL
+             AND transcript_snapshots.history_revision > excluded.history_revision
+           )`,
+          [
+            input.conversationId,
+            input.sessionId,
+            generation,
+            historyRevision,
+            bounded.turnsJson,
+            bounded.turns.length,
+            lastTurnSeq,
+            bounded.nextCursor,
+            updatedAt,
+          ]
+        );
+        handle.connection.run(
+          `DELETE FROM transcript_snapshots
+            WHERE conversation_id NOT IN (
+              SELECT conversation_id
+                FROM transcript_snapshots
+               ORDER BY updated_at DESC, rowid DESC
+               LIMIT ?
+            )`,
+          [this.maxEntries]
+        );
+      });
     } catch (error) {
       this.noteFailure(error);
     }
@@ -258,7 +270,7 @@ export class TranscriptCacheService {
             WHERE conversation_id NOT IN (
               SELECT conversation_id
                 FROM transcript_snapshots
-               ORDER BY updated_at DESC
+               ORDER BY updated_at DESC, rowid DESC
                LIMIT ?
             )`,
           [this.maxEntries]

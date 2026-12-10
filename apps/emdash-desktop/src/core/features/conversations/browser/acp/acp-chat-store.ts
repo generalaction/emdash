@@ -148,6 +148,7 @@ export class AcpChatStore {
   private _attachedHostGeneration: number | undefined;
   private _bootstrapFailed = false;
   private _knownEmptyFromCache = false;
+  private _cachedTranscriptStale = false;
   private readonly _chatStateCache?: AcpChatStateCache;
 
   constructor(
@@ -176,10 +177,16 @@ export class AcpChatStore {
     if (retainedChatState === undefined && !knownEmpty) {
       const prefetched = consumeResolvedPrefetchedAcpHistory(conversationId, expectedSessionId);
       if (prefetched) {
+        const stale = isCachedSnapshotStale(prefetched, conversation?.lastInteractedAt);
         if (prefetched.turns.length === 0) {
-          knownEmpty = true;
+          if (!stale) {
+            knownEmpty = true;
+          }
         } else {
           this.chatState.transcript.seedCachedTurns(prefetched.turns);
+          if (stale) {
+            this._cachedTranscriptStale = true;
+          }
         }
       }
     }
@@ -702,12 +709,16 @@ export class AcpChatStore {
     this._disposed = true;
     this._disposeHostReaction();
     unregisterConversationCommands(this.conversationId, this._commandNames);
+    const currentSessionState = this.session?.sessionState.current();
+    const wasWorking = Boolean(
+      currentSessionState?.isGenerating || currentSessionState?.agentTurnActive
+    );
     this._unsubs.splice(0).forEach((unsub) => unsub());
     this.session?.dispose();
     const conversation = conversationRegistry
       .get(this.taskId)
       ?.conversations.get(this.conversationId)?.data;
-    if (this._chatStateCache && conversation) {
+    if (this._chatStateCache && conversation && !wasWorking) {
       if (this.chatState.transcript.state.displayTurns.length > 0) {
         this._chatStateCache.park(
           this.conversationId,
@@ -721,6 +732,7 @@ export class AcpChatStore {
         this.chatState.dispose();
       }
     } else {
+      this._chatStateCache?.evict(this.conversationId);
       this.chatState.dispose();
     }
     this._disposeComposerSubscription();
@@ -736,10 +748,11 @@ export class AcpChatStore {
     if (this._disposed) return;
     if (mode === 'fresh') {
       this._knownEmptyFromCache = false;
+      this._cachedTranscriptStale = false;
       invalidatePrefetchedAcpHistory(this.conversationId);
       this._chatStateCache?.evict(this.conversationId);
     }
-    const cachePromise: Promise<'turns' | 'empty' | 'miss'> =
+    const cachePromise: Promise<'turns' | 'stale-turns' | 'empty' | 'miss'> =
       mode === 'fresh' ? Promise.resolve('miss') : this._seedCachedHistory(epoch);
     if (this.hostAccess?.liveAction.kind === 'disabled') {
       runInAction(() => {
@@ -787,9 +800,11 @@ export class AcpChatStore {
       if (isKnownEmpty && !hasWarmTranscript) {
         this._knownEmptyFromCache = true;
       }
+      const cacheIsStale = this._cachedTranscriptStale || seedResult === 'stale-turns';
       const canDeferStart =
         mode !== 'fresh' &&
         !hasInitialQueue &&
+        !cacheIsStale &&
         initialState.suspended === true &&
         initialState.transcript === null &&
         (hasWarmTranscript || isKnownEmpty);
@@ -858,6 +873,7 @@ export class AcpChatStore {
       runInAction(() => {
         const applied = this.chatState.transcript.applyPage(resolvedHistory);
         if (applied) {
+          this._cachedTranscriptStale = false;
           this.historyKnown = true;
           this._knownEmptyFromCache =
             resolvedHistory.kind === 'available' && resolvedHistory.turns.length === 0;
@@ -889,20 +905,29 @@ export class AcpChatStore {
     }
   }
 
-  private async _seedCachedHistory(epoch: number): Promise<'turns' | 'empty' | 'miss'> {
+  private async _seedCachedHistory(
+    epoch: number
+  ): Promise<'turns' | 'stale-turns' | 'empty' | 'miss'> {
     if (this.chatState.transcript.state.displayTurns.length > 0) {
-      return 'turns';
+      return this._cachedTranscriptStale ? 'stale-turns' : 'turns';
     }
     if (this._knownEmptyFromCache) {
       return 'empty';
     }
+    const conversation = conversationRegistry
+      .get(this.taskId)
+      ?.conversations.get(this.conversationId)?.data;
     const applySnapshot = (
       snapshot: Awaited<ReturnType<ConversationsClient['acp']['getCachedHistory']>>
-    ): 'turns' | 'empty' | 'miss' => {
+    ): 'turns' | 'stale-turns' | 'empty' | 'miss' => {
       if (this._disposed || this._historyEpoch !== epoch || !snapshot) {
         return 'miss';
       }
+      const stale = isCachedSnapshotStale(snapshot, conversation?.lastInteractedAt);
       if (snapshot.turns.length === 0) {
+        if (stale) {
+          return 'miss';
+        }
         runInAction(() => {
           this._knownEmptyFromCache = true;
           this.historyKnown = true;
@@ -916,10 +941,14 @@ export class AcpChatStore {
         if (seeded) {
           this._knownEmptyFromCache = false;
           this.historyKnown = true;
+          if (stale) {
+            this._cachedTranscriptStale = true;
+          }
           this._syncMessageCount();
         }
       });
-      return seeded ? 'turns' : 'miss';
+      if (!seeded) return 'miss';
+      return stale ? 'stale-turns' : 'turns';
     };
 
     try {
@@ -1465,6 +1494,16 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
   }
   return btoa(binary);
+}
+
+function isCachedSnapshotStale(
+  snapshot: { updatedAt: number; stale?: boolean },
+  lastInteractedAt: string | null | undefined
+): boolean {
+  if (snapshot.stale === true) return true;
+  if (!lastInteractedAt) return false;
+  const lastActivityMs = Date.parse(lastInteractedAt);
+  return Number.isFinite(lastActivityMs) && lastActivityMs > snapshot.updatedAt;
 }
 
 function toLoadError(error: unknown): AcpLoadError {

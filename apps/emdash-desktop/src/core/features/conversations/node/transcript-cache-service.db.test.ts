@@ -278,4 +278,37 @@ describe('TranscriptCacheService', () => {
     expect(service.getSnapshot('newer-1')).not.toBeNull();
     expect(service.getSnapshot('newer-2')).not.toBeNull();
   });
+
+  it('enforces maxEntries immediately during saveSnapshot without waiting for pruneStale', () => {
+    const dbPath = tempDbPath();
+    const handle = transcriptCacheSqliteStore.open(dbPath);
+    const service = new TranscriptCacheService({ handle, maxEntries: 2 });
+    services.push(service);
+
+    service.saveSnapshot({
+      conversationId: 'c1',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 1_000,
+    });
+    service.saveSnapshot({
+      conversationId: 'c2',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 2_000,
+    });
+    service.saveSnapshot({
+      conversationId: 'c3',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 3_000,
+    });
+
+    expect(service.getSnapshot('c1')).toBeNull();
+    expect(service.getSnapshot('c2')).not.toBeNull();
+    expect(service.getSnapshot('c3')).not.toBeNull();
+  });
 });

@@ -106,6 +106,7 @@ const cachedTranscriptSnapshotSchema = z.object({
   nextCursor: z.number().nullable(),
   sessionId: z.string().nullable(),
   updatedAt: z.number(),
+  stale: z.boolean().optional(),
 });
 
 const conversationsAcpContract = defineContract({

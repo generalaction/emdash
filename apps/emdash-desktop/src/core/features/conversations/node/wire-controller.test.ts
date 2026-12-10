@@ -256,7 +256,8 @@ describe('createConversationsWireController', () => {
         expect(attach.mock.calls[0]?.[0]).toHaveProperty('initialQueue', expectedQueue);
       else expect(attach.mock.calls[0]?.[0]).not.toHaveProperty('initialQueue');
 
-      // Materializing startSession resolves trusted provider + project env and initialQueue.
+      // Materializing startSession hydrates the lightweight handle's env via attach first,
+      // then starts the session with trusted provider + project env and initialQueue.
       await expect(
         controller.call('acp.startSession', {
           conversationId: target.conversationId,
@@ -264,6 +265,17 @@ describe('createConversationsWireController', () => {
         })
       ).resolves.toEqual(ok({ sessionId: 'started' }));
 
+      expect(attach).toHaveBeenCalledTimes(2);
+      expect(attach.mock.calls[1]?.[0]).toEqual(
+        expect.objectContaining({
+          sessionId,
+          env: {
+            CLAUDE_CONFIG_DIR: '/project/config',
+            PROVIDER_ONLY: 'provider',
+            PROJECT_ONLY: 'project',
+          },
+        })
+      );
       expect(startSession).toHaveBeenCalledWith(
         expect.objectContaining({
           sessionId,
@@ -1058,6 +1070,55 @@ describe('createConversationsWireController', () => {
       sessionId: 'sess-unstarted',
       turns: [],
       nextCursor: null,
+    });
+  });
+
+  it('marks cached snapshots stale when lastSessionActivityAt is newer than snapshot updatedAt', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => ({
+        turns: [],
+        nextCursor: null,
+        sessionId: 'sess-stale',
+        updatedAt: Date.parse('2026-04-01T10:00:00.000Z'),
+      })),
+      saveSnapshot: vi.fn(),
+      delete: vi.fn(),
+    };
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                sessionId: 'sess-stale',
+                lastSessionActivityAt: '2026-04-01T10:05:00.000Z',
+              },
+            ],
+          }),
+        }),
+      }),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: async () => ok({}) } as never,
+      workspaceIdentity: {} as never,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+
+    const cached = await controller.call('acp.getCachedHistory', {
+      conversationId: target.conversationId,
+    });
+    expect(cached).toMatchObject({
+      sessionId: 'sess-stale',
+      stale: true,
     });
   });
 });

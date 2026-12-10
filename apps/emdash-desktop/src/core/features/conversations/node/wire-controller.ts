@@ -252,12 +252,21 @@ export function createConversationsWireController(
       getCachedHistory: async ({ conversationId }) => {
         if (!options.transcriptCache) return null;
         const [row] = await options.db
-          .select({ sessionId: conversations.providerSessionId })
+          .select({
+            sessionId: conversations.providerSessionId,
+            lastSessionActivityAt: conversations.lastSessionActivityAt,
+          })
           .from(conversations)
           .where(eq(conversations.id, conversationId))
           .limit(1);
         const expectedSessionId = row ? (row.sessionId ?? null) : undefined;
-        return options.transcriptCache.getSnapshot(conversationId, expectedSessionId);
+        const snapshot = options.transcriptCache.getSnapshot(conversationId, expectedSessionId);
+        if (!snapshot) return null;
+        const lastActivityMs = parseTimestampMs(row?.lastSessionActivityAt);
+        if (lastActivityMs !== null && lastActivityMs > snapshot.updatedAt) {
+          return { ...snapshot, stale: true };
+        }
+        return snapshot;
       },
       setOption: (input, meta) =>
         configurationChanges.run(
@@ -363,11 +372,20 @@ export function createConversationsWireController(
             !result.data.hasPendingInitialQueue &&
             !options.transcriptCache.getSnapshot(conversationId, result.data.sessionId)
           ) {
+            const currentMeta = await readCurrentConversationMeta(
+              options,
+              conversationId,
+              result.data.sessionId
+            );
+            const lastActivityMs = parseTimestampMs(currentMeta.lastSessionActivityAt);
             options.transcriptCache.saveSnapshot({
               conversationId,
               sessionId: result.data.sessionId,
               turns: [],
               nextCursor: null,
+              ...(lastActivityMs !== null
+                ? { updatedAt: Math.max(Date.now(), lastActivityMs) }
+                : {}),
             });
           }
         }
@@ -381,14 +399,15 @@ export function createConversationsWireController(
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
         return withConversationRuntime(options, Promise.resolve(runtimeTarget), async (client) => {
-          const result = await client.acp.startSession(
+          if (attachedWithoutEnv.has(conversationId)) {
+            const refreshed = await client.acp.attach(input, callOptions(meta));
+            if (!refreshed.success) return refreshed;
+            attachedWithoutEnv.delete(conversationId);
+          }
+          return client.acp.startSession(
             { ...input, mode },
             { ...callOptions(meta), timeoutMs: 0 }
           );
-          if (result.success) {
-            attachedWithoutEnv.delete(conversationId);
-          }
-          return result;
         });
       },
       loadHistory: async (input, meta) => {
@@ -405,18 +424,20 @@ export function createConversationsWireController(
           result.success &&
           result.data.kind === 'available'
         ) {
-          const currentSessionId = await readCurrentConversationSessionId(
+          const currentMeta = await readCurrentConversationMeta(
             options,
             input.conversationId,
             runtimeTarget.sessionId
           );
+          const lastActivityMs = parseTimestampMs(currentMeta.lastSessionActivityAt);
           options.transcriptCache.saveSnapshot({
             conversationId: input.conversationId,
-            sessionId: currentSessionId,
+            sessionId: currentMeta.sessionId,
             turns: result.data.turns,
             nextCursor: result.data.nextCursor,
             generation: result.data.position.generation,
             historyRevision: result.data.position.historyRevision,
+            ...(lastActivityMs !== null ? { updatedAt: Math.max(Date.now(), lastActivityMs) } : {}),
           });
         }
         return result;
@@ -748,20 +769,36 @@ async function openAttachmentDownload(
   });
 }
 
-async function readCurrentConversationSessionId(
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+async function readCurrentConversationMeta(
   options: Pick<CreateConversationsWireControllerOptions, 'db' | 'resolveTarget'>,
   conversationId: string,
-  fallback: string | null
-): Promise<string | null> {
-  if (options.resolveTarget) return fallback;
+  fallbackSessionId: string | null
+): Promise<{ sessionId: string | null; lastSessionActivityAt: string | null }> {
+  if (options.resolveTarget) {
+    return { sessionId: fallbackSessionId, lastSessionActivityAt: null };
+  }
   try {
     const [row] = await options.db
-      .select({ providerSessionId: conversations.providerSessionId })
+      .select({
+        providerSessionId: conversations.providerSessionId,
+        lastSessionActivityAt: conversations.lastSessionActivityAt,
+      })
       .from(conversations)
       .where(eq(conversations.id, conversationId))
       .limit(1);
-    return row ? row.providerSessionId : fallback;
+    return row
+      ? {
+          sessionId: row.providerSessionId,
+          lastSessionActivityAt: row.lastSessionActivityAt ?? null,
+        }
+      : { sessionId: fallbackSessionId, lastSessionActivityAt: null };
   } catch {
-    return fallback;
+    return { sessionId: fallbackSessionId, lastSessionActivityAt: null };
   }
 }
