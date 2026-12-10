@@ -106,6 +106,12 @@ export class HostDependenciesRuntime {
   private readonly installMutex = new KeyedMutex();
   private readonly selectionMutex = new KeyedMutex();
   private readonly sweepSlots = createConcurrencyLimiter(4);
+  // Keep raw PATH answers by name: multiple aliases can project to one candidate.
+  private readonly pathAnswers = new Map<
+    string,
+    { order: number; paths: Pick<PathCandidate, 'path' | 'realpath'>[] }
+  >();
+  private enumerationOrder = 0;
   // Query.settle cannot write through until the first full snapshot exists.
   private readonly coldViews = new Map<string, HostDependencyView>();
   private selections: Record<string, HostDependencySelection> | null = null;
@@ -683,6 +689,7 @@ export class HostDependenciesRuntime {
     definition: HostDependencyDefinition,
     probe?: SweepProbe
   ): Promise<PathCandidate[]> {
+    const order = ++this.enumerationOrder;
     const candidates: PathCandidate[] = [];
     const seen = new Set<string>();
     for (const command of definition.binaryNames) {
@@ -695,10 +702,13 @@ export class HostDependenciesRuntime {
           found.push({ path, realpath: await resolveRealpath(path, exec) });
         return found;
       }, probe);
+      const previous = this.pathAnswers.get(command);
       if (!paths) {
         probe?.failed(command, Date.now() - start);
-        paths =
-          this.previousView(definition.id)?.candidates.filter((c) => c.command === command) ?? [];
+        paths = previous?.paths ?? [];
+      } else if (!previous || previous.order < order) {
+        // A slow sweep must not overwrite a newer interactive lookup's answer.
+        this.pathAnswers.set(command, { order, paths });
       }
       for (const { path, realpath } of paths) {
         const identity = executablePathIdentityKey(realpath);

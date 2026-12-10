@@ -496,6 +496,7 @@ describe('HostDependenciesRuntime snapshot query', () => {
           fullProbeStarted.resolve();
           return staleProbe.promise;
         }
+        if (call > 3) throw new Error('Timed out after 5000ms');
         return '/usr/local/bin/fake-agent';
       },
     });
@@ -512,11 +513,15 @@ describe('HostDependenciesRuntime snapshot query', () => {
       'available'
     );
 
-    staleProbe.resolve(null);
+    staleProbe.reject(Object.assign(new Error('not found'), { exitCode: 1 }));
     await fullRefresh;
     flushStateTurn();
 
     expect((await snapshotOf(source)).dependencies['fake-agent']?.status).toBe('available');
+    expect(await runtime.resolve('fake-agent')).toMatchObject({
+      success: true,
+      data: { path: '/usr/local/bin/fake-agent' },
+    });
 
     await lease.release();
     runtime.dispose();
@@ -555,6 +560,39 @@ describe('HostDependenciesRuntime snapshot query', () => {
 });
 
 describe('HostDependenciesRuntime.refresh', () => {
+  it('retains a shared-target alias when the first name is missing and the alias times out', async () => {
+    const { exec } = createFakeExec({});
+    const runtime = createRuntime(exec, [{ ...definition, binaryNames: ['primary', 'alias'] }]);
+    const miss = Object.assign(new Error('not found'), { exitCode: 1 });
+    const timeout = new Error('Timed out after 5000ms');
+    const failures = new Map<string, Error>();
+    vi.mocked(exec.exec).mockImplementation(async (cmd, args = []) => {
+      if (cmd === 'id') return { stdout: '0', stderr: '' };
+      const failure = failures.get(args.at(-1)!);
+      if (failure) throw failure;
+      return { stdout: process.execPath, stderr: '' };
+    });
+    const refresh = async () => {
+      const result = await runtime.refresh();
+      return result.success && result.data.dependencies[definition.id];
+    };
+    try {
+      expect(await refresh()).toMatchObject({ candidates: [{ command: 'primary' }] });
+      failures.set('primary', miss).set('alias', timeout);
+      expect(await refresh()).toMatchObject({
+        status: 'available',
+        candidates: [{ command: 'alias', path: process.execPath, isPathDefault: true }],
+        resolved: { command: 'alias', path: process.execPath },
+      });
+      failures.set('alias', miss);
+      expect(await refresh()).toMatchObject({ status: 'missing', candidates: [] });
+      failures.set('primary', timeout).set('alias', timeout);
+      expect(await refresh()).toMatchObject({ status: 'missing', candidates: [] });
+    } finally {
+      runtime.dispose();
+    }
+  });
+
   it('keeps previous PATH answers on lookup failures, but clears them on exit 1', async () => {
     const { exec } = createFakeExec({});
     const warn = vi.fn();
