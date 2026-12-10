@@ -126,6 +126,10 @@ export function createConversationsWireController(
     string,
     Promise<Result<void, AcpAttachError | RuntimeResolveError | ProjectAttachmentError>>
   >();
+  // Tracks prompt dispatches per conversation so an overlapping or mid-turn
+  // `loadHistory` write-through cannot clear `stale` before the new turn commits.
+  const promptEpoch = new Map<string, number>();
+  const inFlightPrompts = new Map<string, number>();
   const hooks = options.hooks ?? createDefaultRuntimeHooks(options);
   const configurationChanges = createKeyedLanes();
   const conversationOperations = createConversationOperations({
@@ -218,6 +222,7 @@ export function createConversationsWireController(
     deleteConversation: async ({ projectId, taskId, conversationId }) => {
       await conversationOperations.deleteConversation(projectId, taskId, conversationId);
       attachedWithoutEnv.delete(conversationId);
+      promptEpoch.delete(conversationId);
       options.transcriptCache?.delete(conversationId);
     },
     hydrateConversation: ({ projectId, taskId, conversationId, initialSize }) =>
@@ -248,6 +253,7 @@ export function createConversationsWireController(
     deleteHostConversation: async ({ conversationId }) => {
       await conversationOperations.deleteHostConversation(conversationId);
       attachedWithoutEnv.delete(conversationId);
+      promptEpoch.delete(conversationId);
       options.transcriptCache?.delete(conversationId);
     },
     events: conversationWireEvents,
@@ -360,6 +366,7 @@ export function createConversationsWireController(
           }
         ),
       attach: async ({ conversationId }, meta) => {
+        const startPromptEpoch = promptEpoch.get(conversationId) ?? 0;
         const runtimeTarget = await attachTarget(conversationId);
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
@@ -376,6 +383,8 @@ export function createConversationsWireController(
             options.transcriptCache &&
             result.data.unstarted === true &&
             !result.data.hasPendingInitialQueue &&
+            (inFlightPrompts.get(conversationId) ?? 0) === 0 &&
+            (promptEpoch.get(conversationId) ?? 0) === startPromptEpoch &&
             !options.transcriptCache.getSnapshot(conversationId, result.data.sessionId)
           ) {
             const currentMeta = await readCurrentConversationMeta(
@@ -384,11 +393,15 @@ export function createConversationsWireController(
               result.data.sessionId
             );
             const lastActivityMs = parseTimestampMs(currentMeta.lastSessionActivityAt);
+            const racedWithPrompt =
+              (inFlightPrompts.get(conversationId) ?? 0) > 0 ||
+              (promptEpoch.get(conversationId) ?? 0) !== startPromptEpoch;
             options.transcriptCache.saveSnapshot({
               conversationId,
               sessionId: result.data.sessionId,
               turns: [],
               nextCursor: null,
+              ...(racedWithPrompt ? { stale: true } : {}),
               ...(lastActivityMs !== null
                 ? { updatedAt: Math.max(Date.now(), lastActivityMs) }
                 : {}),
@@ -417,11 +430,42 @@ export function createConversationsWireController(
         });
       },
       loadHistory: async (input, meta) => {
+        const startPromptEpoch = promptEpoch.get(input.conversationId) ?? 0;
         const runtimeTarget = await target(input.conversationId);
+        let sessionWorking = false;
         const result = await withConversationRuntime(
           options,
           Promise.resolve(runtimeTarget),
-          (client) => client.acp.loadHistory(input, callOptions(meta))
+          async (client) => {
+            const loaded = await client.acp.loadHistory(input, callOptions(meta));
+            if (
+              options.transcriptCache &&
+              input.before === undefined &&
+              input.subagentSessionId === undefined &&
+              loaded.success &&
+              loaded.data.kind === 'available' &&
+              typeof client.acp.session?.state === 'function'
+            ) {
+              try {
+                const sessionSnapshot = await client.acp.session
+                  .state({ conversationId: input.conversationId }, 'state')
+                  .snapshot();
+                const state = sessionSnapshot.data;
+                sessionWorking = Boolean(
+                  state.isGenerating ||
+                  state.agentTurnActive ||
+                  state.queuedPrompts.length > 0 ||
+                  state.backgroundAgentCount > 0 ||
+                  state.transcript?.activeTurn != null
+                );
+              } catch {
+                // Fail safe: if live state cannot be read, keep the cached snapshot
+                // marked stale so reopening refreshes authoritative history.
+                sessionWorking = true;
+              }
+            }
+            return loaded;
+          }
         );
         if (
           options.transcriptCache &&
@@ -436,6 +480,10 @@ export function createConversationsWireController(
             runtimeTarget.sessionId
           );
           const lastActivityMs = parseTimestampMs(currentMeta.lastSessionActivityAt);
+          const racedWithPrompt =
+            (inFlightPrompts.get(input.conversationId) ?? 0) > 0 ||
+            (promptEpoch.get(input.conversationId) ?? 0) !== startPromptEpoch;
+          const stale = sessionWorking || racedWithPrompt;
           options.transcriptCache.saveSnapshot({
             conversationId: input.conversationId,
             sessionId: currentMeta.sessionId,
@@ -443,6 +491,7 @@ export function createConversationsWireController(
             nextCursor: result.data.nextCursor,
             generation: result.data.position.generation,
             historyRevision: result.data.position.historyRevision,
+            ...(stale ? { stale: true } : {}),
             ...(lastActivityMs !== null ? { updatedAt: Math.max(Date.now(), lastActivityMs) } : {}),
           });
         }
@@ -455,39 +504,50 @@ export function createConversationsWireController(
         );
       },
       sendPrompt: async (input, meta) => {
-        if (attachedWithoutEnv.has(input.conversationId)) {
-          const conversationId = input.conversationId;
-          let hydration = pendingEnvHydration.get(conversationId);
-          if (!hydration) {
-            const next: Promise<
-              Result<void, AcpAttachError | RuntimeResolveError | ProjectAttachmentError>
-            > = (async () => {
-              const runtimeTarget = await startTarget(conversationId);
-              const fullInput = runtimeTarget.acpInput;
-              if (!fullInput) throw missingAcpInputError(runtimeTarget);
-              const refreshed = await withConversationRuntime(
-                options,
-                Promise.resolve(runtimeTarget),
-                (client) => client.acp.attach(fullInput, callOptions(meta))
-              );
-              if (!refreshed.success) return refreshed;
-              attachedWithoutEnv.delete(conversationId);
-              return ok<void>();
-            })().finally(() => {
-              if (pendingEnvHydration.get(conversationId) === next) {
-                pendingEnvHydration.delete(conversationId);
-              }
-            });
-            pendingEnvHydration.set(conversationId, next);
-            hydration = next;
+        const conversationId = input.conversationId;
+        promptEpoch.set(conversationId, (promptEpoch.get(conversationId) ?? 0) + 1);
+        inFlightPrompts.set(conversationId, (inFlightPrompts.get(conversationId) ?? 0) + 1);
+        options.transcriptCache?.markStale(conversationId);
+        try {
+          if (attachedWithoutEnv.has(conversationId)) {
+            let hydration = pendingEnvHydration.get(conversationId);
+            if (!hydration) {
+              const next: Promise<
+                Result<void, AcpAttachError | RuntimeResolveError | ProjectAttachmentError>
+              > = (async () => {
+                const runtimeTarget = await startTarget(conversationId);
+                const fullInput = runtimeTarget.acpInput;
+                if (!fullInput) throw missingAcpInputError(runtimeTarget);
+                const refreshed = await withConversationRuntime(
+                  options,
+                  Promise.resolve(runtimeTarget),
+                  (client) => client.acp.attach(fullInput, callOptions(meta))
+                );
+                if (!refreshed.success) return refreshed;
+                attachedWithoutEnv.delete(conversationId);
+                return ok<void>();
+              })().finally(() => {
+                if (pendingEnvHydration.get(conversationId) === next) {
+                  pendingEnvHydration.delete(conversationId);
+                }
+              });
+              pendingEnvHydration.set(conversationId, next);
+              hydration = next;
+            }
+            const hydrated = await hydration;
+            if (!hydrated.success) return hydrated;
           }
-          const hydrated = await hydration;
-          if (!hydrated.success) return hydrated;
+          return await run(conversationId, (client) =>
+            client.acp.sendPrompt(input, { ...callOptions(meta), timeoutMs: 0 })
+          );
+        } finally {
+          const remaining = (inFlightPrompts.get(conversationId) ?? 1) - 1;
+          if (remaining <= 0) {
+            inFlightPrompts.delete(conversationId);
+          } else {
+            inFlightPrompts.set(conversationId, remaining);
+          }
         }
-        options.transcriptCache?.markStale(input.conversationId);
-        return run(input.conversationId, (client) =>
-          client.acp.sendPrompt(input, { ...callOptions(meta), timeoutMs: 0 })
-        );
       },
       editQueuedPrompt: (input, meta) =>
         run(input.conversationId, (client) =>

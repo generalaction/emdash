@@ -729,6 +729,8 @@ export class AcpChatStore {
       currentSessionState?.isGenerating ||
       currentSessionState?.agentTurnActive ||
       (currentSessionState?.queuedPrompts.length ?? 0) > 0 ||
+      (currentSessionState?.backgroundAgentCount ?? 0) > 0 ||
+      currentSessionState?.transcript?.activeTurn != null ||
       this.unconfirmedPromptIds.length > 0 ||
       this.chatState.session?.state?.pendingPrompt != null
     );

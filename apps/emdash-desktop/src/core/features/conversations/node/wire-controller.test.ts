@@ -1183,6 +1183,107 @@ describe('createConversationsWireController', () => {
       stale: true,
     });
   });
+
+  it('keeps cached snapshots marked stale when loadHistory runs while working or racing with sendPrompt', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => null),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const page = {
+      kind: 'available' as const,
+      turns: [],
+      nextCursor: null,
+      position: { generation: 'g1', historyRevision: 1, lastCommittedTurnSeq: null },
+      coverage: { fromSeq: null, beforeSeq: null },
+    };
+    let resolveLoadHistory!: (value: ReturnType<typeof ok<typeof page>>) => void;
+    const loadHistory = vi
+      .fn()
+      .mockResolvedValueOnce(ok(page))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLoadHistory = resolve;
+          })
+      );
+    const sendPrompt = vi.fn(async () => ok({ queued: false }));
+    let isGenerating = true;
+    const session = {
+      state: () => ({
+        snapshot: async () => ({
+          data: {
+            isGenerating,
+            agentTurnActive: false,
+            queuedPrompts: [],
+            backgroundAgentCount: 0,
+            transcript: null,
+          },
+        }),
+      }),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  sessionId: 'sess-race',
+                  lastSessionActivityAt: null,
+                },
+              ],
+            }),
+          }),
+        }),
+      } as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () => ok({ acp: { loadHistory, sendPrompt, session } }),
+      } as never,
+      workspaceIdentity: {} as never,
+      resolveTarget: async () => target,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+
+    // 1. Mid-turn loadHistory persists turns with stale: true while the agent is generating.
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
+
+    // 2. Even when session.state looks idle, an overlapping sendPrompt keeps stale: true.
+    isGenerating = false;
+    const inFlightLoad = controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    await vi.waitFor(() => expect(loadHistory).toHaveBeenCalledTimes(2));
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000004',
+      prompt: { text: 'overlapping prompt' },
+    });
+    resolveLoadHistory(ok(page));
+    await inFlightLoad;
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
+  });
 });
 
 function setupController(options: {

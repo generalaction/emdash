@@ -79,6 +79,7 @@ export type SaveTranscriptSnapshotInput = {
   generation?: string | null;
   historyRevision?: number | null;
   updatedAt?: number;
+  stale?: boolean;
 };
 
 export type TranscriptCacheServiceDeps = {
@@ -191,6 +192,7 @@ export class TranscriptCacheService {
     const updatedAt = input.updatedAt ?? Date.now();
     const generation = input.generation ?? null;
     const historyRevision = input.historyRevision ?? null;
+    const stale = input.stale ? 1 : 0;
     try {
       handle.transaction(() => {
         handle.connection.run(
@@ -205,7 +207,7 @@ export class TranscriptCacheService {
              next_cursor,
              updated_at,
              stale
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (conversation_id) DO UPDATE SET
              session_id = excluded.session_id,
              generation = excluded.generation,
@@ -215,7 +217,7 @@ export class TranscriptCacheService {
              last_turn_seq = excluded.last_turn_seq,
              next_cursor = excluded.next_cursor,
              updated_at = excluded.updated_at,
-             stale = 0
+             stale = excluded.stale
            WHERE NOT (
              transcript_snapshots.session_id IS excluded.session_id
              AND transcript_snapshots.generation IS NOT NULL
@@ -235,6 +237,7 @@ export class TranscriptCacheService {
             lastTurnSeq,
             bounded.nextCursor,
             updatedAt,
+            stale,
           ]
         );
         handle.connection.run(

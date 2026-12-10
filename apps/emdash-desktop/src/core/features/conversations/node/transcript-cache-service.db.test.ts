@@ -344,5 +344,15 @@ describe('TranscriptCacheService', () => {
     const freshSnapshot = service.getSnapshot('conv-stale', 'sess-1');
     expect(freshSnapshot?.turns).toEqual(refreshed);
     expect(freshSnapshot?.stale).toBeUndefined();
+
+    service.saveSnapshot({
+      conversationId: 'conv-stale',
+      sessionId: 'sess-1',
+      turns: refreshed,
+      nextCursor: null,
+      updatedAt: 25_000,
+      stale: true,
+    });
+    expect(service.getSnapshot('conv-stale', 'sess-1')?.stale).toBe(true);
   });
 });
