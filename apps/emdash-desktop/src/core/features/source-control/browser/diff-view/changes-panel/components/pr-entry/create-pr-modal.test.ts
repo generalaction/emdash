@@ -12,6 +12,12 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(async () => ({ success: true })),
   create: vi.fn(async () => ({ success: true })),
   complete: vi.fn(),
+  checkout: {
+    isPublished: true,
+    aheadCount: 0,
+    push: vi.fn(),
+    publishCurrentBranch: vi.fn(),
+  },
 }));
 
 vi.mock('@core/features/integrations/api/browser/use-project-account', () => ({
@@ -70,7 +76,7 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
   },
 }));
 vi.mock('@core/features/workspaces/api/browser/stores/workspace-registry', () => ({
-  workspaceRegistry: { get: () => ({ get: () => ({ isPublished: true, aheadCount: 0 }) }) },
+  workspaceRegistry: { get: () => ({ get: () => mocks.checkout }) },
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useModalController: () => ({ complete: mocks.complete }),
@@ -123,6 +129,10 @@ describe('CreatePrModal provider routing', () => {
     mocks.enabled = true;
     mocks.accountAvailable = true;
     mocks.save.mockResolvedValue({ success: true });
+    mocks.checkout.isPublished = true;
+    mocks.checkout.aheadCount = 0;
+    mocks.checkout.push.mockResolvedValue({ success: true, data: undefined });
+    mocks.checkout.publishCurrentBranch.mockResolvedValue({ success: true, data: undefined });
     dom = new JSDOM('<div id="root"></div>');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('window', dom.window);
@@ -211,6 +221,47 @@ describe('CreatePrModal provider routing', () => {
     await act(async () => button('Choose GitLab account').click());
     expect(container.textContent).toContain('before creating the MR');
     expect(button('Create MR').disabled).toBe(true);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('publishes an unpublished branch before creating the PR', async () => {
+    mocks.checkout.isPublished = false;
+    // A plain push on a branch without an upstream fails like git does.
+    mocks.checkout.push.mockResolvedValue({
+      success: false,
+      error: { type: 'no_upstream', message: 'The current branch feature has no upstream branch.' },
+    });
+    await render('github');
+    await act(async () => button('Push & Create PR').click());
+    expect(mocks.checkout.publishCurrentBranch).toHaveBeenCalledTimes(1);
+    expect(mocks.checkout.push).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('No upstream branch is configured.');
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ head: 'feature', base: 'main' })
+    );
+    expect(mocks.complete).toHaveBeenCalled();
+  });
+
+  it('pushes a published branch that is ahead before creating the PR', async () => {
+    mocks.checkout.aheadCount = 2;
+    await render('github');
+    await act(async () => button('Push & Create PR').click());
+    expect(mocks.checkout.push).toHaveBeenCalledTimes(1);
+    expect(mocks.checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ head: 'feature', base: 'main' })
+    );
+  });
+
+  it('shows the publish error and skips creation when publishing fails', async () => {
+    mocks.checkout.isPublished = false;
+    mocks.checkout.publishCurrentBranch.mockResolvedValue({
+      success: false,
+      error: { type: 'no_remote', message: 'This repository has no git remotes.' },
+    });
+    await render('github');
+    await act(async () => button('Push & Create PR').click());
+    expect(container.textContent).toContain('No Git remote is configured.');
     expect(mocks.create).not.toHaveBeenCalled();
   });
 });

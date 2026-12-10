@@ -106,7 +106,7 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     setPhase('committed');
     await new Promise((r) => setTimeout(r, 1000));
     setPhase('pushing');
-    const pushResult = await git.push();
+    const pushResult = git.isPublished ? await git.push() : await git.publishCurrentBranch();
     if (!pushResult.success) {
       toast.error(`Failed to push: ${formatPushErrorDetail(pushResult.error)}`);
       setPhase('idle');

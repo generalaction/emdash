@@ -161,7 +161,11 @@ export const CreatePrModal = observer(function CreatePrModal({
       if (push) {
         const workspace = workspaceRegistry.get(workspaceId);
         if (!workspace) throw new Error('Workspace is unavailable');
-        const pushResult = await workspace.get(gitCheckoutStoreToken).push();
+        const checkoutStore = workspace.get(gitCheckoutStoreToken);
+        // A branch without an upstream must be published; a plain push would fail.
+        const pushResult = checkoutStore.isPublished
+          ? await checkoutStore.push()
+          : await checkoutStore.publishCurrentBranch();
         if (!pushResult.success) {
           log.error('Failed to push branch:', pushResult.error);
           setError(formatPushErrorDetail(pushResult.error));
