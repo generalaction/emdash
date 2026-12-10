@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 
 import type { GitRemote } from '@emdash/core/runtimes/git/api';
-import { ok } from '@emdash/shared';
+import { ok, type Result } from '@emdash/shared';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProjectSettingsDomains } from '../../../api/project-settings-page';
+import type {
+  ProjectSettingsDomainPatch,
+  ProjectSettingsDomains,
+  ProjectSettingsError,
+  ProjectSettingsPage,
+} from '../../../api/project-settings-page';
 import { useProjectSettingsForm } from './use-project-settings-form';
 
 vi.mock('@emdash/ui/react/primitives', () => ({
@@ -64,6 +69,35 @@ function domains(setup: string): ProjectSettingsDomains {
   };
 }
 
+function page(saved: ProjectSettingsDomains): ProjectSettingsPage {
+  return {
+    durable: {
+      gitIdentity: saved.gitIdentity,
+      integrationAccounts: saved.integrationAccounts,
+      placement: { stored: saved.placement.stored },
+    },
+    host: {
+      kind: 'observed',
+      observedAt: 1,
+      value: {
+        domains: {
+          lifecycle: saved.lifecycle,
+          fileHandling: saved.fileHandling,
+          environment: saved.environment,
+          placement: {
+            layers: saved.placement.layers,
+            resolved: saved.placement.resolved,
+          },
+        },
+        configMigrations: [],
+        shouldPromptConfigMigration: false,
+      },
+    },
+  };
+}
+
+type SaveResult = Result<ProjectSettingsPage, ProjectSettingsError>;
+
 beforeAll(() => {
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -85,36 +119,10 @@ describe('useProjectSettingsForm', () => {
     host.remove();
   });
 
-  it('does not roll back a concurrent lifecycle update when saving a touched git field', async () => {
-    const saved = domains('setup C');
-    const save = vi.fn(async () =>
-      ok({
-        durable: {
-          gitIdentity: saved.gitIdentity,
-          integrationAccounts: saved.integrationAccounts,
-          placement: { stored: saved.placement.stored },
-        },
-        host: {
-          kind: 'observed' as const,
-          observedAt: 1,
-          value: {
-            domains: {
-              lifecycle: saved.lifecycle,
-              fileHandling: saved.fileHandling,
-              environment: saved.environment,
-              placement: {
-                layers: saved.placement.layers,
-                resolved: saved.placement.resolved,
-              },
-            },
-            configMigrations: [],
-            shouldPromptConfigMigration: false,
-          },
-        },
-      })
-    );
-    let current: ReturnType<typeof useProjectSettingsForm> | undefined;
-    const Harness = ({ value }: { value: ProjectSettingsDomains }) => {
+  let current: ReturnType<typeof useProjectSettingsForm> | undefined;
+
+  function createHarness(save: (patch: ProjectSettingsDomainPatch) => Promise<SaveResult>) {
+    return ({ value }: { value: ProjectSettingsDomains }) => {
       current = useProjectSettingsForm({
         domains: value,
         remotes: [origin],
@@ -126,6 +134,11 @@ describe('useProjectSettingsForm', () => {
       });
       return null;
     };
+  }
+
+  it('does not roll back a concurrent lifecycle update when saving a touched git field', async () => {
+    const save = vi.fn(async (_patch: ProjectSettingsDomainPatch) => ok(page(domains('setup C'))));
+    const Harness = createHarness(save);
 
     await act(async () => root.render(createElement(Harness, { value: domains('setup A') })));
     act(() => current?.updateGitIdentity('baseRemote', 'origin'));
@@ -134,6 +147,77 @@ describe('useProjectSettingsForm', () => {
 
     expect(save).toHaveBeenCalledWith({
       gitIdentity: { stored: { baseRemote: 'origin' } },
+    });
+  });
+
+  it('rebases onto the saved page when nothing is edited during the save', async () => {
+    let resolveSave: (result: SaveResult) => void = () => {};
+    const save = vi.fn(
+      (_patch: ProjectSettingsDomainPatch) =>
+        new Promise<SaveResult>((resolve) => {
+          resolveSave = resolve;
+        })
+    );
+    const Harness = createHarness(save);
+
+    await act(async () => root.render(createElement(Harness, { value: domains('setup A') })));
+    act(() => current?.updateLifecycle('scriptSetup', 'setup B'));
+    let saving: Promise<void> | undefined;
+    act(() => {
+      saving = current?.handleSave();
+    });
+    expect(current?.saveStatus).toBe('saving');
+
+    await act(async () => root.render(createElement(Harness, { value: domains('setup B') })));
+    await act(async () => {
+      resolveSave(ok(page(domains('setup B'))));
+      await saving;
+    });
+
+    expect(current?.form.lifecycle.scriptSetup).toBe('setup B');
+    expect(current?.dirty).toBe(false);
+    expect(current?.saveStatus).toBe('saved');
+  });
+
+  it('keeps edits made while a save is in flight', async () => {
+    let resolveSave: (result: SaveResult) => void = () => {};
+    const save = vi.fn(
+      (_patch: ProjectSettingsDomainPatch) =>
+        new Promise<SaveResult>((resolve) => {
+          resolveSave = resolve;
+        })
+    );
+    const Harness = createHarness(save);
+
+    await act(async () => root.render(createElement(Harness, { value: domains('setup A') })));
+    act(() => current?.updateLifecycle('scriptSetup', 'setup B'));
+    let saving: Promise<void> | undefined;
+    act(() => {
+      saving = current?.handleSave();
+    });
+    expect(current?.saveStatus).toBe('saving');
+
+    act(() => current?.updateLifecycle('scriptRun', 'pnpm dev'));
+    await act(async () => root.render(createElement(Harness, { value: domains('setup B') })));
+    await act(async () => {
+      resolveSave(ok(page(domains('setup B'))));
+      await saving;
+    });
+
+    expect(current?.form.lifecycle.scriptSetup).toBe('setup B');
+    expect(current?.form.lifecycle.scriptRun).toBe('pnpm dev');
+    expect(current?.dirty).toBe(true);
+
+    act(() => {
+      saving = current?.handleSave();
+    });
+    await act(async () => {
+      resolveSave(ok(page(domains('setup B'))));
+      await saving;
+    });
+
+    expect(save).toHaveBeenLastCalledWith({
+      lifecycle: { personal: { scripts: { run: 'pnpm dev' } } },
     });
   });
 });

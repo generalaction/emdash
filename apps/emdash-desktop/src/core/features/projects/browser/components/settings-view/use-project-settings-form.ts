@@ -67,6 +67,41 @@ function resolveFormSnapshot(snapshot: FormSnapshot, baseline: FormState): FormS
   return { baseline, form: baseline, savedForm: baseline, touchedFields: new Set() };
 }
 
+function splitFormFieldPath(path: FormFieldPath): [FormSection, string] {
+  const dot = path.indexOf('.');
+  return [path.slice(0, dot) as FormSection, path.slice(dot + 1)];
+}
+
+function readFormField(form: FormState, path: FormFieldPath): unknown {
+  const [section, key] = splitFormFieldPath(path);
+  return (form[section] as Record<string, unknown>)[key];
+}
+
+function writeFormField(form: FormState, path: FormFieldPath, value: unknown): FormState {
+  const [section, key] = splitFormFieldPath(path);
+  return { ...form, [section]: { ...form[section], [key]: value } };
+}
+
+/**
+ * Rebases the form onto the saved page while keeping fields the user edited after the
+ * save was submitted. Updates replace field values, so a value that differs from the
+ * submitted form was edited while the save was in flight.
+ */
+function rebaseAfterSave(
+  current: FormSnapshot,
+  submitted: FormState,
+  saved: FormState
+): FormSnapshot {
+  const editedDuringSave = [...current.touchedFields].filter(
+    (path) => readFormField(current.form, path) !== readFormField(submitted, path)
+  );
+  const form = editedDuringSave.reduce(
+    (next, path) => writeFormField(next, path, readFormField(current.form, path)),
+    saved
+  );
+  return { baseline: saved, form, savedForm: saved, touchedFields: new Set(editedDuringSave) };
+}
+
 export function useProjectSettingsForm({
   domains,
   remotes,
@@ -182,8 +217,9 @@ export function useProjectSettingsForm({
   const handleSave = useCallback(async () => {
     setSaveStatus('saving');
 
+    const submittedForm = form;
     const result = await save(
-      formToProjectSettingsDomainPatch(form, resolvedSnapshot.touchedFields)
+      formToProjectSettingsDomainPatch(submittedForm, resolvedSnapshot.touchedFields)
     ).catch(() => err({ type: 'error' }));
 
     if (result.success) {
@@ -192,12 +228,7 @@ export function useProjectSettingsForm({
         remotes
       );
       setWorktreeDirectoryError(null);
-      setFormSnapshot({
-        baseline: canonicalForm,
-        form: canonicalForm,
-        savedForm: canonicalForm,
-        touchedFields: new Set(),
-      });
+      setFormSnapshot((current) => rebaseAfterSave(current, submittedForm, canonicalForm));
       setSaveStatus('saved');
       onSuccess();
       return;
