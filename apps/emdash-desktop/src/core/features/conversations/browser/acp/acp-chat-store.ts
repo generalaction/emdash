@@ -276,7 +276,7 @@ export class AcpChatStore {
           const changed = state.hostGeneration !== this._attachedHostGeneration;
           const session = this.session;
           if (session && (changed || !session.usable)) {
-            this._recoverAttachment(session, state.hostGeneration);
+            this._recoverAttachment(session, state.hostGeneration, changed);
           }
         } else {
           void this._attachmentRecovery?.dispose();
@@ -729,6 +729,7 @@ export class AcpChatStore {
       currentSessionState?.isGenerating ||
       currentSessionState?.agentTurnActive ||
       (currentSessionState?.queuedPrompts.length ?? 0) > 0 ||
+      (currentSessionState?.pendingPermissions.length ?? 0) > 0 ||
       (currentSessionState?.backgroundAgentCount ?? 0) > 0 ||
       currentSessionState?.transcript?.activeTurn != null ||
       this.unconfirmedPromptIds.length > 0 ||
@@ -1023,7 +1024,11 @@ export class AcpChatStore {
     });
   }
 
-  private _recoverAttachment(session: AcpLiveSession, generation: number | undefined): void {
+  private _recoverAttachment(
+    session: AcpLiveSession,
+    generation: number | undefined,
+    hostChanged = false
+  ): void {
     this._historyEpoch++;
     void this._attachmentRecovery?.dispose();
     const scope = this._scope.child('attachment-recovery');
@@ -1044,6 +1049,8 @@ export class AcpChatStore {
               });
               await this._runBootstrap();
             } else if (
+              !hostChanged &&
+              !this._cachedTranscriptStale &&
               this.loadError === null &&
               (this.chatState.transcript.isCached ||
                 this.chatState.transcript.state.displayTurns.length > 0 ||
@@ -1532,9 +1539,12 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const SQLITE_UTC_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
 function parseTimestampMs(value: string | null | undefined): number | null {
   if (!value) return null;
-  const parsed = Date.parse(value);
+  const normalized = SQLITE_UTC_TIMESTAMP_RE.test(value) ? `${value.replace(' ', 'T')}Z` : value;
+  const parsed = Date.parse(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 

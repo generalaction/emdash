@@ -1202,14 +1202,17 @@ describe('createConversationsWireController', () => {
     const loadHistory = vi
       .fn()
       .mockResolvedValueOnce(ok(page))
+      .mockResolvedValueOnce(ok(page))
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             resolveLoadHistory = resolve;
           })
-      );
+      )
+      .mockResolvedValueOnce(ok(page));
     const sendPrompt = vi.fn(async () => ok({ queued: false }));
     let isGenerating = true;
+    let historyRevision = 1;
     const session = {
       state: () => ({
         snapshot: async () => ({
@@ -1217,8 +1220,14 @@ describe('createConversationsWireController', () => {
             isGenerating,
             agentTurnActive: false,
             queuedPrompts: [],
+            pendingPermissions: [],
             backgroundAgentCount: 0,
-            transcript: null,
+            transcript: {
+              generation: 'g1',
+              historyRevision,
+              lastCommittedTurnSeq: null,
+              activeTurn: null,
+            },
           },
         }),
       }),
@@ -1263,13 +1272,24 @@ describe('createConversationsWireController', () => {
       })
     );
 
-    // 2. Even when session.state looks idle, an overlapping sendPrompt keeps stale: true.
+    // 2. Revision drift between loadHistory and live session.state keeps stale: true even if idle.
     isGenerating = false;
+    historyRevision = 2;
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
+
+    // 3. Even when session.state is idle with matching revision, an overlapping sendPrompt keeps stale: true.
+    historyRevision = 1;
     const inFlightLoad = controller.call('acp.loadHistory', {
       conversationId: target.conversationId,
       limit: 100,
     });
-    await vi.waitFor(() => expect(loadHistory).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(loadHistory).toHaveBeenCalledTimes(3));
     await controller.call('acp.sendPrompt', {
       conversationId: target.conversationId,
       promptId: '00000000-0000-4000-8000-000000000004',
@@ -1282,6 +1302,12 @@ describe('createConversationsWireController', () => {
         conversationId: target.conversationId,
         stale: true,
       })
+    );
+
+    // 4. An idle, revision-matched loadHistory with no racing prompts clears stale.
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ stale: true })
     );
   });
 });

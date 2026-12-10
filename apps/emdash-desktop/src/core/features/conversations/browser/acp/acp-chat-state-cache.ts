@@ -23,12 +23,17 @@ export type RetainedChatStateEntry = {
 
 const KNOWN_EMPTY_MAX_ENTRIES = 64;
 
+const SQLITE_UTC_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
 function isActivityNewerThan(
   lastInteractedAt: string | null | undefined,
   parkedAt: number
 ): boolean {
   if (!lastInteractedAt) return false;
-  const activityMs = Date.parse(lastInteractedAt);
+  const normalized = SQLITE_UTC_TIMESTAMP_RE.test(lastInteractedAt)
+    ? `${lastInteractedAt.replace(' ', 'T')}Z`
+    : lastInteractedAt;
+  const activityMs = Date.parse(normalized);
   return Number.isFinite(activityMs) && activityMs > parkedAt;
 }
 

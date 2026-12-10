@@ -411,8 +411,11 @@ export function createConversationsWireController(
         return result;
       },
       startSession: async ({ conversationId, mode }, meta) => {
+        promptEpoch.set(conversationId, (promptEpoch.get(conversationId) ?? 0) + 1);
         if (mode === 'fresh') {
           options.transcriptCache?.delete(conversationId);
+        } else {
+          options.transcriptCache?.markStale(conversationId);
         }
         const runtimeTarget = await startTarget(conversationId);
         const input = runtimeTarget.acpInput;
@@ -451,12 +454,18 @@ export function createConversationsWireController(
                   .state({ conversationId: input.conversationId }, 'state')
                   .snapshot();
                 const state = sessionSnapshot.data;
+                const transcriptMatches =
+                  state.transcript !== null &&
+                  state.transcript.generation === loaded.data.position.generation &&
+                  state.transcript.historyRevision === loaded.data.position.historyRevision &&
+                  state.transcript.activeTurn === null;
                 sessionWorking = Boolean(
+                  !transcriptMatches ||
                   state.isGenerating ||
                   state.agentTurnActive ||
                   state.queuedPrompts.length > 0 ||
-                  state.backgroundAgentCount > 0 ||
-                  state.transcript?.activeTurn != null
+                  state.pendingPermissions.length > 0 ||
+                  state.backgroundAgentCount > 0
                 );
               } catch {
                 // Fail safe: if live state cannot be read, keep the cached snapshot
@@ -836,9 +845,12 @@ async function openAttachmentDownload(
   });
 }
 
+const SQLITE_UTC_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
+
 function parseTimestampMs(value: string | null | undefined): number | null {
   if (!value) return null;
-  const parsed = Date.parse(value);
+  const normalized = SQLITE_UTC_TIMESTAMP_RE.test(value) ? `${value.replace(' ', 'T')}Z` : value;
+  const parsed = Date.parse(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
