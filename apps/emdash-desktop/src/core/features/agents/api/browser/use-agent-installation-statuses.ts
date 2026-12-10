@@ -160,6 +160,11 @@ export function useAgentInstallationStatuses(host: HostRef) {
     onSuccess: invalidate,
   });
 
+  const invalidateInstallations = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: key }),
+      queryClient.invalidateQueries({ queryKey: [...AGENTS_METADATA_QUERY_KEY, hostRefKey(host)] }),
+    ]);
   const setUsedMutation = useMutation<
     void,
     RuntimeResolveError | HostDependencyError,
@@ -167,14 +172,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
   >({
     mutationFn: async ({ id, selection }) =>
       unwrapAgentsResult((await getAgentsClient()).setUsedInstallation({ host, id, selection })),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: key }),
-        queryClient.invalidateQueries({
-          queryKey: [...AGENTS_METADATA_QUERY_KEY, hostRefKey(host)],
-        }),
-      ]);
-    },
+    onSuccess: invalidateInstallations,
   });
 
   const refreshLatestMutation = useMutation<void, RuntimeResolveError, string>({
@@ -185,7 +183,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
 
   const probeAllMutation = useMutation<void, RuntimeResolveError, void>({
     mutationFn: async () => unwrapAgentsResult((await getAgentsClient()).probeAll({ host })),
-    onSuccess: invalidate,
+    onSuccess: invalidateInstallations,
   });
 
   return {

@@ -1,6 +1,7 @@
 import type { IExecutionContext } from '@emdash/core/primitives/exec/api';
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { createMemoryKeyValueStore } from '@emdash/core/primitives/kv/api';
+import { ExecError } from '@emdash/core/services/exec/api';
 import {
   createHostDependenciesController,
   hostDependenciesContract,
@@ -20,13 +21,18 @@ it('serves concurrent agent reads during slow Windows discovery within the Wire 
   const platform = process.platform;
   Object.defineProperty(process, 'platform', { value: 'win32' });
   vi.useFakeTimers();
+  let running = 0;
+  let peak = 0;
   const exec = {
     root: '',
     supportsLocalSpawn: true,
     exec: vi.fn(async (command: string, args: string[] = []) => {
       expect(command).toBe('where');
+      peak = Math.max(peak, ++running);
       await new Promise((resolve) => setTimeout(resolve, 400));
-      return { stdout: args[0] === 'claude' ? 'C:\\Tools\\claude.exe\r\n' : '', stderr: '' };
+      running--;
+      if (args[0] !== 'claude') throw new ExecError(command, args, 1, '', 'not found');
+      return { stdout: 'C:\\Tools\\claude.exe\r\n', stderr: '' };
     }),
     execStreaming: vi.fn(),
     dispose: vi.fn(),
@@ -73,7 +79,9 @@ it('serves concurrent agent reads during slow Windows discovery within the Wire 
         outcome = { error };
       }
     );
-    await vi.advanceTimersByTimeAsync(3_000);
+    // Four slots at 400ms/lookup should finish well before the 30s Wire deadline.
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(peak).toBe(4);
     expect(outcome).toMatchObject({
       value: [
         { success: true },
@@ -92,6 +100,7 @@ it('serves concurrent agent reads during slow Windows discovery within the Wire 
     });
 
     const probes = exec.exec.mock.calls.length;
+    expect(exec.exec.mock.calls.filter(([, args]) => args?.[0] === 'codex')).toHaveLength(1);
     const reads = Promise.all([
       agents.client.list({ host: LOCAL_HOST_REF }),
       agents.client.get({ host: LOCAL_HOST_REF, id: 'claude' }),

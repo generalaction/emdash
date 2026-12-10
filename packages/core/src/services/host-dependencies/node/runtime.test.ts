@@ -1,3 +1,4 @@
+import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import type { LiveSource } from '@emdash/wire/rpc';
 import { flushStateTurn } from '@emdash/wire/state';
@@ -409,6 +410,90 @@ describe('HostDependenciesRuntime.runInstallBatch', () => {
 });
 
 describe('HostDependenciesRuntime snapshot query', () => {
+  const timeout = () => Object.assign(new Error('Timed out after 5000ms'), { exitCode: null });
+
+  it('retries an inconclusive lookup without losing other results and logs each timeout once', async () => {
+    const warn = vi.fn();
+    const { exec } = createFakeExec({
+      dependencyProbe: ({ call }) => {
+        if (call === 1) throw timeout();
+        return '/bin/fake-agent';
+      },
+    });
+    const siblingPath = '/usr/bin/sibling';
+    const execNormally = exec.exec;
+    exec.exec = (file, args, opts) =>
+      (file === 'which' && args?.[1] === 'sibling') ||
+      (file === 'realpath' && args?.[0] === siblingPath)
+        ? Promise.resolve({ stdout: siblingPath, stderr: '' })
+        : execNormally(file, args, opts);
+    const runtime = createRuntime(
+      exec,
+      [definition, { ...definition, id: 'sibling', binaryNames: ['sibling'] }],
+      { ...noopLogger, warn }
+    );
+    const snapshot = await runtime.refresh();
+    expect(snapshot.success && snapshot.data.dependencies).toMatchObject({
+      'fake-agent': { status: 'available', resolved: { path: '/bin/fake-agent' } },
+      sibling: { status: 'available', resolved: { path: siblingPath } },
+    });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.any(String), {
+      command: 'which -a fake-agent',
+      durationMs: expect.any(Number),
+      message: expect.stringContaining('Timed out after 5000ms'),
+    });
+    runtime.dispose();
+  });
+
+  it('keeps a cold lookup failure distinct from absence, including after install', async () => {
+    const { exec } = createFakeExec({
+      dependencyProbe: () => {
+        throw new Error('spawn EAGAIN');
+      },
+    });
+    const runtime = createRuntime(exec);
+    const snapshot = await runtime.refresh();
+    expect(snapshot.success && snapshot.data.dependencies['fake-agent']).toMatchObject({
+      status: 'error',
+      resolved: null,
+      error: { type: 'io', message: 'spawn EAGAIN' },
+    });
+    expect(await runtime.runInstallCommand('fake-agent', 'npm', jobContext())).toMatchObject({
+      success: false,
+      error: { type: 'io' },
+    });
+    runtime.dispose();
+  });
+
+  it('keeps a success across full and targeted timeouts, then clears it on a completed miss without retry', async () => {
+    let outcome: 'found' | 'timeout' | 'missing' = 'found';
+    const probe = vi.fn(() => {
+      if (outcome === 'timeout') throw timeout();
+      return outcome === 'found' ? '/bin/fake-agent' : null;
+    });
+    const { exec } = createFakeExec({ dependencyProbe: probe });
+    const runtime = createRuntime(exec);
+    const first = await runtime.refresh();
+    expect(first.success && first.data.dependencies['fake-agent']?.resolved?.path).toBe(
+      '/bin/fake-agent'
+    );
+    outcome = 'timeout';
+    for (const id of [undefined, 'fake-agent']) {
+      const refreshed = await runtime.refresh(id);
+      expect(refreshed.success && refreshed.data.dependencies['fake-agent']).toMatchObject({
+        status: 'available',
+        resolved: { path: '/bin/fake-agent' },
+      });
+    }
+    outcome = 'missing';
+    probe.mockClear();
+    const missing = await runtime.refresh();
+    expect(missing.success && missing.data.dependencies['fake-agent']?.status).toBe('missing');
+    expect(probe).toHaveBeenCalledOnce();
+    runtime.dispose();
+  });
+
   it('probes on first observation, not on construction', async () => {
     const { exec } = createFakeExec({ initiallyInstalled: true });
     const runtime = createRuntime(exec);
@@ -597,11 +682,13 @@ async function snapshotOf(source: LiveSource): Promise<HostDependencySnapshot> {
 
 function createRuntime(
   exec: IExecutionContext,
-  definitions: HostDependencyDefinition[] = [definition]
+  definitions: HostDependencyDefinition[] = [definition],
+  logger = noopLogger
 ): HostDependenciesRuntime {
   return new HostDependenciesRuntime({
     hostId: 'test-host',
     definitions,
+    logger,
     store: createMemoryKeyValueStore(),
     exec,
   });
@@ -651,10 +738,10 @@ function createFakeExec(options: {
             call: ++dependencyProbeCall,
             installed,
           });
-          if (!path) throw new Error('not found');
+          if (!path) throw Object.assign(new Error('not found'), { exitCode: 1 });
           return { stdout: `${path}\n`, stderr: '' };
         }
-        if (!installed) throw new Error('not found');
+        if (!installed) throw Object.assign(new Error('not found'), { exitCode: 1 });
         return { stdout: `${resolvedPath}\n`, stderr: '' };
       }
       if (command === 'realpath' && args[0] === resolvedPath) {

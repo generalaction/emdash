@@ -53,7 +53,8 @@ export function useAgentAvailability({
     installedAgents,
     assumedInstalledAgents,
     installingAgents,
-    getDisabledReason
+    getDisabledReason,
+    new Set((statuses ?? []).filter((s) => s.status === 'error').map((s) => s.id))
   );
 
   async function installAgent(agentId: AgentProviderId): Promise<void> {

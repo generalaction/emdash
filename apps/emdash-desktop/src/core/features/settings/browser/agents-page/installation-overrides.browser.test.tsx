@@ -206,6 +206,19 @@ describe('installation override settings', () => {
     await expect.element(page.getByText('npm install -g test-agent')).toBeVisible();
   });
 
+  it('keeps Refresh available without offering an install after a failed auto lookup', async () => {
+    vm.status = 'error';
+    vm.installations = [];
+    await render({ installOptions: platformInstallOptions });
+    await expect
+      .element(page.getByText('Could not check installation. Try Refresh.'))
+      .toBeVisible();
+    expect(host.textContent).not.toContain('Not found');
+    expect(host.textContent).not.toContain('npm install');
+    await page.getByRole('button', { name: 'Installation options' }).click();
+    await expect.element(page.getByRole('menuitem', { name: 'Refresh' })).toBeVisible();
+  });
+
   it('keeps an explicitly selected install source scoped to that method', async () => {
     vm.status = 'missing';
     vm.used = { kind: 'auto' };

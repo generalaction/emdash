@@ -27,7 +27,8 @@ export function buildAgentGroups(
   installedAgents: string[],
   assumedInstalledAgents: string[] = [],
   installingAgents: ReadonlySet<AgentProviderId> = new Set(),
-  getDisabledReason?: AgentDisableReason
+  getDisabledReason?: AgentDisableReason,
+  unverified: ReadonlySet<string> = new Set()
 ): AgentGroup[] {
   const allAgentIds = agents.map((agent) => agent.id as AgentProviderId);
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
@@ -63,20 +64,29 @@ export function buildAgentGroups(
       };
     });
 
-  const notInstalledOptions: AgentOption[] = allAgentIds
+  const unavailableOptions: AgentOption[] = allAgentIds
     .filter((id) => !installedSet.has(id) || installingAgents.has(id))
     .map((id) => ({
       value: id,
       label: resolveName(id),
       agentId: id,
       disabled: true,
-      canInstall: true,
+      canInstall: !unverified.has(id),
       supportsAcp: supportsAcp(id),
     }));
 
   return [
     { value: 'installed', label: 'Installed', items: installedOptions },
-    { value: 'not-installed', label: 'Not installed', items: notInstalledOptions },
+    {
+      value: 'not-installed',
+      label: 'Not installed',
+      items: unavailableOptions.filter((o) => o.canInstall),
+    },
+    {
+      value: 'unverified',
+      label: 'Installation unverified',
+      items: unavailableOptions.filter((o) => !o.canInstall),
+    },
   ].filter((group) => group.items.length > 0);
 }
 

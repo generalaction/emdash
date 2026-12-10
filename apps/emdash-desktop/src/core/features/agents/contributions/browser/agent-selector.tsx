@@ -46,7 +46,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     getDisabledReason,
     installable = true,
     autoFocus = false,
-    placeholder = 'No agent installed',
+    placeholder,
     trailingControl,
   }) => {
     const [open, setOpen] = useState(false);
@@ -60,6 +60,9 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     const allOptions = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 
     const selectedOption = value ? allOptions.find((o) => o.value === value) : null;
+    const emptyLabel = groups.some((group) => group.value === 'unverified')
+      ? 'Agent installation unverified'
+      : 'No agent installed';
 
     function handleOpenChange(next: boolean, eventDetails: ComboboxRootChangeEventDetails) {
       if (disabled) return;
@@ -113,7 +116,9 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
                 <span className="flex-1 truncate text-left">{selectedOption?.label ?? value}</span>
               </>
             ) : (
-              <span className="flex-1 truncate text-foreground-muted">{placeholder}</span>
+              <span className="flex-1 truncate text-foreground-muted">
+                {placeholder ?? emptyLabel}
+              </span>
             )}
             <ChevronDown className="size-3.5 shrink-0 text-foreground-muted" />
           </Combobox.Trigger>

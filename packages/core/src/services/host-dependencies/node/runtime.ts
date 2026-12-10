@@ -1,6 +1,10 @@
 import { err, isDeepEqual, ok, type Result, type Serializable } from '@emdash/shared';
-import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { KeyedMutex } from '@emdash/shared/concurrency';
+import {
+  createConcurrencyLimiter,
+  createScope,
+  KeyedMutex,
+  type Scope,
+} from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import { type LeasedLiveModelProvider } from '@emdash/wire/rpc';
 import { expose, peek, query, revisionOf, type Query } from '@emdash/wire/state';
@@ -32,8 +36,8 @@ import {
   aptInstallPackagesCommand,
 } from '#services/host-dependencies/api/apt-commands';
 import {
+  probeCommandPaths,
   probeHostElevation,
-  resolveAllCommandPaths,
   resolveRealpath,
 } from '#services/host-dependencies/api/runtime/probe';
 import {
@@ -93,6 +97,7 @@ export class HostDependenciesRuntime {
   private readonly host: HostDependenciesLiveHost;
   private readonly current: Query<HostDependencySnapshot>;
   private readonly stateScope: Scope;
+  private readonly probeSlots = createConcurrencyLimiter(4);
   private readonly installMutex = new KeyedMutex();
   private readonly selectionMutex = new KeyedMutex();
   private selections: Record<string, HostDependencySelection> | null = null;
@@ -164,8 +169,11 @@ export class HostDependenciesRuntime {
   ): Promise<HostDependencyResolveResult> {
     const definition = this.definitions.get(id);
     if (!definition) return err({ type: 'unknown-dependency', id });
-    if (selection) return resolveOverride(id, selection, this.deps.exec);
-    return resolveAutoSelection(id, await this.enumerate(definition));
+    return this.probeSlots.run(this.stateScope.signal, async () =>
+      selection
+        ? resolveOverride(id, selection, this.deps.exec)
+        : (await this.enumerate(definition)).resolved
+    );
   }
 
   async setSelection(
@@ -498,6 +506,7 @@ export class HostDependenciesRuntime {
     const view = await this.settleView(id);
     if (!view.success) return view;
     if (view.data.status !== 'available') {
+      if (view.data.error?.type === 'io') return err(view.data.error);
       return err({ type: 'not-detected-after-install', id, output });
     }
     return view;
@@ -506,7 +515,7 @@ export class HostDependenciesRuntime {
   private async computeSnapshot(): Promise<HostDependencySnapshot> {
     const dependencies: Record<string, HostDependencyView> = {};
     const [hostElevation] = await Promise.all([
-      probeHostElevation(this.deps.exec),
+      this.probeSlots.run(this.stateScope.signal, () => probeHostElevation(this.deps.exec)),
       Promise.all(
         [...this.definitions.keys()].map(async (id) => {
           const view = await this.buildView(id);
@@ -545,13 +554,16 @@ export class HostDependenciesRuntime {
   private async buildView(id: DependencyId): Promise<HostDependencyViewResult> {
     const definition = this.definitions.get(id);
     if (!definition) return err({ type: 'unknown-dependency', id });
+    return this.probeSlots.run(this.stateScope.signal, () => this.probeView(definition));
+  }
+
+  private async probeView(definition: HostDependencyDefinition): Promise<HostDependencyViewResult> {
+    const id = definition.id;
     const selections = await this.loadSelections();
     if (!selections.success) return err(selections.error);
-    const candidates = await this.enumerate(definition);
+    const { candidates, resolved: auto } = await this.enumerate(definition);
     const selection = selections.data[id] ?? null;
-    const resolved = selection
-      ? await resolveOverride(id, selection, this.deps.exec)
-      : resolveAutoSelection(id, candidates);
+    const resolved = selection ? await resolveOverride(id, selection, this.deps.exec) : auto;
     const view: HostDependencyView = {
       hostId: this.deps.hostId,
       definition,
@@ -570,11 +582,22 @@ export class HostDependenciesRuntime {
     return ok(view);
   }
 
-  private async enumerate(definition: HostDependencyDefinition): Promise<PathCandidate[]> {
+  private async enumerate(definition: HostDependencyDefinition) {
     const candidates: PathCandidate[] = [];
     const seen = new Set<string>();
+    let lookupError: string | undefined;
     for (const command of definition.binaryNames) {
-      const paths = await resolveAllCommandPaths(command, this.deps.exec);
+      const lookup = () => probeCommandPaths(command, this.deps.exec, undefined, this.deps.logger);
+      let result = await lookup();
+      if (!result.success && !this.disposed) result = await lookup();
+      // Reuse only this binary's known paths on an inconclusive probe. A completed
+      // miss must clear them, and a PATH failure must never resurrect an override.
+      if (!result.success) lookupError = result.error;
+      const paths = result.success
+        ? result.data
+        : (peek(this.current)?.dependencies[definition.id]?.candidates ?? [])
+            .filter((candidate) => candidate.command === command)
+            .map((candidate) => candidate.path);
       for (const path of paths) {
         const realpath = await resolveRealpath(path, this.deps.exec);
         const identity = executablePathIdentityKey(realpath);
@@ -588,7 +611,11 @@ export class HostDependenciesRuntime {
         });
       }
     }
-    return candidates;
+    const resolved: HostDependencyResolveResult =
+      !candidates.length && lookupError !== undefined
+        ? err({ type: 'io', message: lookupError })
+        : resolveAutoSelection(definition.id, candidates);
+    return { candidates, resolved };
   }
 
   private async loadSelections(): Promise<
