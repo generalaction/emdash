@@ -124,4 +124,61 @@ describe('ACP live models', () => {
     });
     await host.dispose();
   });
+
+  it('overlays accepted configured options onto retained catalog currentValue while suspended', async () => {
+    const host = createAcpSessionLiveHost();
+    const projection = host.models('conversation-suspended-options');
+    projection.source.set({
+      kind: 'suspended',
+      retained: {
+        configured: {
+          options: {
+            model: 'opus',
+            fast: true,
+            mode: 'invalid-mode',
+          },
+        },
+        lastKnownCapabilities: {
+          availableCommands: [],
+          options: [
+            {
+              category: 'model',
+              name: 'Model',
+              type: 'select',
+              id: 'model',
+              currentValue: 'sonnet',
+              options: [
+                { value: 'sonnet', name: 'Sonnet' },
+                { value: 'opus', name: 'Opus' },
+              ],
+            },
+            {
+              name: 'Fast mode',
+              type: 'boolean',
+              id: 'fast',
+              currentValue: false,
+            },
+            {
+              category: 'mode',
+              name: 'Mode',
+              type: 'select',
+              id: 'mode',
+              currentValue: 'ask',
+              options: [{ value: 'ask', name: 'Ask' }],
+            },
+          ],
+        },
+        lastKnownMcpServers: [],
+        lastKnownUsage: null,
+        observedAt: 123,
+      },
+    });
+    flushStateTurn();
+    expect(peek(projection.states.config)?.options).toMatchObject([
+      { id: 'model', currentValue: 'opus' },
+      { id: 'fast', currentValue: true },
+      { id: 'mode', currentValue: 'ask' },
+    ]);
+    await host.dispose();
+  });
 });
