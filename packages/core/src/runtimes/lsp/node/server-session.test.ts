@@ -1,4 +1,4 @@
-import { deferred } from '@emdash/shared/testing';
+import { createStubLogger, deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { ServerCapabilities } from 'vscode-languageserver-protocol';
 import { LanguageServerSession, type LanguageServerTransport } from './server-session';
@@ -46,15 +46,19 @@ const document = {
   text: 'export const value = 1;\n',
 };
 
-function fixture() {
+function fixture(platform: NodeJS.Platform = process.platform) {
   const servers: TestServer[] = [];
   const connect = vi.fn(async () => {
     const server = new TestServer();
     servers.push(server);
     return server;
   });
-  const session = new LanguageServerSession({ rootUri: 'file:///workspace', connect });
-  return { session, servers, connect };
+  const { logger, calls } = createStubLogger({ serverId: 'typescript' });
+  const session = new LanguageServerSession(
+    { rootUri: 'file:///workspace', connect, logger },
+    platform === 'win32'
+  );
+  return { session, servers, connect, calls };
 }
 
 describe('language server session', () => {
@@ -300,33 +304,53 @@ describe('language server session', () => {
     }
   });
 
-  it('clears diagnostics when documents close and ignores diagnostics for older versions', async () => {
-    const { session, servers } = fixture();
-    try {
-      await session.setDocumentSnapshot({ ...document, version: 2 });
-      const diagnostic = {
-        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
-        message: 'error',
-      };
-      servers[0].emit('textDocument/publishDiagnostics', {
-        uri: document.uri,
-        version: 2,
-        diagnostics: [diagnostic],
-      });
-      expect(session.current.diagnostics).toHaveLength(1);
-      servers[0].emit('textDocument/publishDiagnostics', {
-        uri: document.uri,
-        version: 1,
-        diagnostics: [],
-      });
-      expect(session.current.diagnostics[0].diagnostics).toHaveLength(1);
-      await session.closeDocument(document.uri);
-      expect(session.current.diagnostics).toEqual([]);
-      expect(servers[0].messages.at(-1)?.method).toBe('textDocument/didClose');
-    } finally {
-      await session.dispose();
+  it.each([
+    ['linux', document.uri, document.uri],
+    ['win32', 'file:///C:/work/main.ts', 'file:///c%3A/work/main.ts'],
+    ['linux', 'file:///app/(group)/@scope/main.ts', 'file:///app/%28group%29/%40scope/main.ts'],
+  ] as const)(
+    'delivers diagnostics for %s under the open URI %s',
+    async (platform, uri, serverUri) => {
+      const { session, servers, calls } = fixture(platform);
+      try {
+        await session.setDocumentSnapshot({ ...document, uri, version: 2 });
+        const diagnostic = {
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+          message: 'error',
+        };
+        servers[0].emit('textDocument/publishDiagnostics', {
+          uri: serverUri,
+          version: 2,
+          diagnostics: [diagnostic],
+        });
+        expect(session.current.diagnostics).toEqual([
+          { uri, version: 2, diagnostics: [diagnostic] },
+        ]);
+        servers[0].emit('textDocument/publishDiagnostics', {
+          uri: serverUri,
+          version: 1,
+          diagnostics: [],
+        });
+        expect(session.current.diagnostics[0].diagnostics).toHaveLength(1);
+        servers[0].emit('textDocument/publishDiagnostics', { uri: serverUri, diagnostics: [] });
+        expect(session.current.diagnostics).toEqual([{ uri, diagnostics: [] }]);
+        await session.closeDocument(uri);
+        expect(session.current.diagnostics).toEqual([]);
+        expect(servers[0].messages.at(-1)?.method).toBe('textDocument/didClose');
+        expect(calls).toEqual([]);
+        servers[0].emit('textDocument/publishDiagnostics', { uri: serverUri, diagnostics: [] });
+        expect(session.current.diagnostics).toEqual([]);
+        expect(calls).toEqual([
+          expect.objectContaining({
+            level: 'debug',
+            fields: { uri: serverUri, serverId: 'typescript' },
+          }),
+        ]);
+      } finally {
+        await session.dispose();
+      }
     }
-  });
+  );
 
   it('reopens unsaved documents in a fresh generation after a crash', async () => {
     const { session, servers } = fixture();

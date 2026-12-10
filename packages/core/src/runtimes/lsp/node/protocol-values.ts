@@ -10,6 +10,22 @@ export function documentUri(value: HostAbsolutePath): string {
   return pathToFileURL(formatAbsolute(value)).href;
 }
 
+/** Comparison key only; keep sending the URI used in didOpen. */
+export function documentUriKey(uri: string, windows: boolean): string {
+  const file = /^file:\/\/([^/?#\\]*)(\/[^?#\\]*)$/i.exec(uri);
+  if (!file) return uri;
+  const [, authority, path] = file;
+  try {
+    // Work segment by segment so an escaped slash never becomes a path separator.
+    const segments = path.split('/').map((s) => encodeURIComponent(decodeURIComponent(s)));
+    if (windows && !authority && /^[a-z]%3A$/i.test(segments[1]))
+      segments[1] = segments[1].toUpperCase();
+    return `file://${authority.toLowerCase()}${segments.join('/')}`;
+  } catch {
+    return uri;
+  }
+}
+
 function documentPath(uri: string): HostAbsolutePath {
   const parsed = parseNativeAbsolute(fileURLToPath(uri));
   if (!parsed.success) throw new Error('Language server returned an invalid file path');
