@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { parseNativeAbsolute } from '@emdash/core/primitives/path/api';
 import type { TerminalShellResolver } from '@emdash/core/primitives/terminal-shell/api';
-import type { AcpApiContract } from '@emdash/core/runtimes/acp/api';
+import { acpApiContract, type AcpApiContract } from '@emdash/core/runtimes/acp/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files/node';
 import { gitContract } from '@emdash/core/runtimes/git/api';
@@ -78,6 +78,88 @@ describe('createWorkspaceWireController', () => {
     );
 
     expect(acp.sendPrompt).toHaveBeenCalledWith(input, { signal, timeoutMs: 0 });
+  });
+
+  it('disables the worker deadline while starting the ACP session', async () => {
+    const acp = createFakeAcpClient();
+    const controller = createTestWorkspaceWireController({ acp });
+    const signal = new AbortController().signal;
+
+    await expect(controller.call('acp.startSession', acpStartInput, { signal })).resolves.toEqual(
+      ok({ sessionId: 'acp-session-1' })
+    );
+
+    expect(acp.startSession).toHaveBeenCalledWith(acpStartInput, { signal, timeoutMs: 0 });
+  });
+
+  describe('ACP session start forwarding', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('waits for startSession past the worker call deadline', async () => {
+      const { workspace, acpWorker, finish } = forwardedAcpStart();
+      try {
+        let settled = false;
+        const pending = workspace.client.acp
+          .startSession(acpStartInput, { timeoutMs: 0 })
+          .finally(() => {
+            settled = true;
+          });
+
+        // Fetching the ACP adapter on first use, or loading a session with a long transcript.
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(settled).toBe(false);
+
+        finish();
+        await expect(pending).resolves.toEqual(ok({ sessionId: 'acp-session-1' }));
+      } finally {
+        await workspace.dispose();
+        await acpWorker.dispose();
+      }
+    });
+
+    it('still cancels startSession on the worker when the caller aborts', async () => {
+      const { workspace, acpWorker, workerSignal } = forwardedAcpStart();
+      try {
+        const abort = new AbortController();
+        const pending = workspace.client.acp
+          .startSession(acpStartInput, { timeoutMs: 0, signal: abort.signal })
+          .catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(workerSignal()?.aborted).toBe(false);
+
+        abort.abort();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(await pending).toMatchObject({ code: 'CANCELLED' });
+        expect(workerSignal()?.aborted).toBe(true);
+      } finally {
+        await workspace.dispose();
+        await acpWorker.dispose();
+      }
+    });
+
+    it('still fails startSession when the ACP worker connection drops', async () => {
+      const { workspace, acpWorker } = forwardedAcpStart();
+      try {
+        const pending = workspace.client.acp
+          .startSession(acpStartInput, { timeoutMs: 0 })
+          .catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        acpWorker.pair.disconnect();
+
+        expect(await pending).toMatchObject({ code: 'DISCONNECTED' });
+      } finally {
+        await workspace.dispose();
+        await acpWorker.dispose();
+      }
+    });
   });
 
   describe('workspace registry forwarding', () => {
@@ -243,6 +325,44 @@ function callRegistry(
 ): Promise<unknown> {
   const invoke = registry[verb] as (input: unknown) => Promise<unknown>;
   return invoke(longRunningRegistryVerbs[verb].input);
+}
+
+const acpStartInput = {
+  mode: 'fresh' as const,
+  conversationId: 'conversation-1',
+  providerId: 'codex',
+  cwd: '/tmp/project',
+  sessionId: null,
+};
+
+/**
+ * The workspace server in front of an ACP worker whose startSession settles only when the
+ * test finishes it; the desktop starts sessions with no deadline, so only the server's hop
+ * to the worker is under test.
+ */
+function forwardedAcpStart() {
+  let finish = () => {};
+  let workerSignal: AbortSignal | undefined;
+  const acpWorker = createTestWire(defineContract({ startSession: acpApiContract.startSession }), {
+    startSession: (_input, meta) => {
+      workerSignal = meta.signal;
+      return new Promise((resolve) => {
+        finish = () => resolve(ok({ sessionId: 'acp-session-1' }));
+      });
+    },
+  });
+  const workspace = createTestWire(
+    workspaceWireContract,
+    createTestWorkspaceWireController({
+      acp: { ...createTestRuntimeClients().acp, ...acpWorker.client },
+    })
+  );
+  return {
+    workspace,
+    acpWorker,
+    finish: () => finish(),
+    workerSignal: () => workerSignal,
+  };
 }
 
 function createFakeAcpClient(): ContractClient<AcpApiContract> {

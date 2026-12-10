@@ -56,6 +56,10 @@ export function createWorkspaceWireController(deps: WorkspaceWireControllerDeps)
     },
     acp: {
       ...forwardContractImpl(workspaceWireContract.acp, deps.runtimes.acp),
+      // Starting a session spawns the agent and creates or loads its session with no fixed
+      // bound; the desktop calls it with no deadline, so the hop to the worker has none either.
+      startSession: (input, meta) =>
+        deps.runtimes.acp.startSession(input, { signal: meta.signal, timeoutMs: 0 }),
       sendPrompt: (input, meta) =>
         deps.runtimes.acp.sendPrompt(input, { signal: meta.signal, timeoutMs: 0 }),
     },
