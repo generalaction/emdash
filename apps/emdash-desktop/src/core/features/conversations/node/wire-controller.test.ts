@@ -353,7 +353,26 @@ describe('createConversationsWireController', () => {
     };
     const loadHistory = vi.fn(async () => ok(page));
     const startSession = vi.fn(async () => ok({ sessionId: 'sess-fresh' }));
-    const runtimeClient = vi.fn(async () => ok({ acp: { loadHistory, startSession } }));
+    const session = {
+      state: () => ({
+        snapshot: async () => ({
+          data: {
+            isGenerating: false,
+            agentTurnActive: false,
+            queuedPrompts: [],
+            pendingPermissions: [],
+            backgroundAgentCount: 0,
+            transcript: {
+              generation: 'g1',
+              historyRevision: 1,
+              lastCommittedTurnSeq: 0,
+              activeTurn: null,
+            },
+          },
+        }),
+      }),
+    };
+    const runtimeClient = vi.fn(async () => ok({ acp: { loadHistory, startSession, session } }));
     const db = {
       select: vi.fn(() => ({
         from: () => ({
@@ -1021,11 +1040,30 @@ describe('createConversationsWireController', () => {
     const attach = vi.fn(async () =>
       ok({ sessionId: 'sess-unstarted', unstarted: true, hasPendingInitialQueue: false })
     );
+    const session = {
+      state: () => ({
+        snapshot: async () => ({
+          data: {
+            isGenerating: false,
+            agentTurnActive: false,
+            queuedPrompts: [],
+            pendingPermissions: [],
+            backgroundAgentCount: 0,
+            transcript: {
+              generation: 'gen-42',
+              historyRevision: 7,
+              lastCommittedTurnSeq: null,
+              activeTurn: null,
+            },
+          },
+        }),
+      }),
+    };
     const controller = createConversationsWireController({
       terminalFileSources: { prepare: vi.fn() },
       db: {} as never,
       logger: { warn: vi.fn() } as never,
-      runtimes: { client: async () => ok({ acp: { loadHistory, attach } }) } as never,
+      runtimes: { client: async () => ok({ acp: { loadHistory, attach, session } }) } as never,
       workspaceIdentity: {} as never,
       sessionLaunchContexts: {} as never,
       telemetry: { capture: vi.fn() } as never,
@@ -1308,6 +1346,35 @@ describe('createConversationsWireController', () => {
     await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
     expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ stale: true })
+    );
+
+    // 5. Fails closed (stale: true) when live session state cannot be inspected.
+    const unverifiedController = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {} as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () => ok({ acp: { loadHistory: vi.fn(async () => ok(page)) } }),
+      } as never,
+      workspaceIdentity: {} as never,
+      resolveTarget: async () => target,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+    await unverifiedController.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
     );
   });
 });

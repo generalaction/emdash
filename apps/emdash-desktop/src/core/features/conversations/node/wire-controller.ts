@@ -435,7 +435,9 @@ export function createConversationsWireController(
       loadHistory: async (input, meta) => {
         const startPromptEpoch = promptEpoch.get(input.conversationId) ?? 0;
         const runtimeTarget = await target(input.conversationId);
-        let sessionWorking = false;
+        // Fail closed: only mark a cached snapshot fresh when live session state
+        // positively confirms an idle session at the exact loaded revision.
+        let sessionVerifiedIdle = false;
         const result = await withConversationRuntime(
           options,
           Promise.resolve(runtimeTarget),
@@ -459,18 +461,15 @@ export function createConversationsWireController(
                   state.transcript.generation === loaded.data.position.generation &&
                   state.transcript.historyRevision === loaded.data.position.historyRevision &&
                   state.transcript.activeTurn === null;
-                sessionWorking = Boolean(
-                  !transcriptMatches ||
-                  state.isGenerating ||
-                  state.agentTurnActive ||
-                  state.queuedPrompts.length > 0 ||
-                  state.pendingPermissions.length > 0 ||
-                  state.backgroundAgentCount > 0
-                );
+                sessionVerifiedIdle =
+                  transcriptMatches &&
+                  !state.isGenerating &&
+                  !state.agentTurnActive &&
+                  state.queuedPrompts.length === 0 &&
+                  state.pendingPermissions.length === 0 &&
+                  state.backgroundAgentCount === 0;
               } catch {
-                // Fail safe: if live state cannot be read, keep the cached snapshot
-                // marked stale so reopening refreshes authoritative history.
-                sessionWorking = true;
+                sessionVerifiedIdle = false;
               }
             }
             return loaded;
@@ -492,7 +491,7 @@ export function createConversationsWireController(
           const racedWithPrompt =
             (inFlightPrompts.get(input.conversationId) ?? 0) > 0 ||
             (promptEpoch.get(input.conversationId) ?? 0) !== startPromptEpoch;
-          const stale = sessionWorking || racedWithPrompt;
+          const stale = !sessionVerifiedIdle || racedWithPrompt;
           options.transcriptCache.saveSnapshot({
             conversationId: input.conversationId,
             sessionId: currentMeta.sessionId,
