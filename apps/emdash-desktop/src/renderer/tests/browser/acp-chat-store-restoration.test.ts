@@ -4,7 +4,7 @@ import type {
   SessionState,
   TranscriptTurn,
 } from '@emdash/core/runtimes/acp/api/client';
-import { ok } from '@emdash/shared';
+import { ok, type Result } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { observable, runInAction } from 'mobx';
 import { expect, it, vi } from 'vitest';
@@ -958,6 +958,136 @@ it('paints stale cached turns immediately and still wakes to fetch newer complet
   } finally {
     fixture.getCachedHistory.mockResolvedValue(null);
     store?.dispose();
+    context.dispose();
+    create.mockRestore();
+    registrySpy.mockRestore();
+  }
+});
+
+it('preserves stale refresh requirement across close and reopen before refresh completes or after parked activity', async () => {
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext();
+  fixture.context = context;
+  const cache = new AcpChatStateCache({ maxEntries: 4, ttlMs: 60_000 });
+  const cachedUpdatedAt = Date.parse('2026-04-01T10:00:00.000Z');
+  fixture.getCachedHistory.mockResolvedValue({
+    turns: [previous],
+    nextCursor: null,
+    sessionId: 'sess-reopen-stale',
+    updatedAt: cachedUpdatedAt,
+    stale: true,
+  });
+  const entry = observable({
+    data: {
+      id: 'conv-reopen-stale',
+      taskId: 'task-reopen-stale',
+      title: 'Stale reopen chat',
+      providerId: 'claude',
+      sessionId: 'sess-reopen-stale',
+      isMain: true,
+      displayOrder: 0,
+      createdAt: '2026-04-01T09:00:00.000Z',
+      updatedAt: '2026-04-01T10:05:00.000Z',
+      lastInteractedAt: '2026-04-01T10:05:00.000Z',
+      isInitialConversation: false,
+      type: 'acp' as const,
+    },
+  });
+  const registrySpy = vi.spyOn(conversationRegistry, 'get').mockReturnValue({
+    conversations: new Map([['conv-reopen-stale', entry]]),
+  } as never);
+
+  const makeSuspendedLive = (loadHistoryImpl: () => Promise<Result<HistoryPage, never>>) => ({
+    sessionState: remote<SessionState>({
+      lifecycle: 'closed',
+      suspended: true,
+      activeTurnId: null,
+      transcript: null,
+      pendingPermissions: [],
+      lastStopReason: null,
+      lastTurnErrored: false,
+      queuedPrompts: [],
+      agentTurnActive: false,
+      backgroundAgentCount: 0,
+      isGenerating: false,
+      canSubmit: true,
+      canCancel: false,
+    }),
+    plan: remote(null),
+    config: remote({ availableCommands: [], options: [] }),
+    usage: remote(null),
+    terminals: remote([]),
+    mcpServers: remote([]),
+    unstarted: false,
+    hasProviderSession: true,
+    hasPendingInitialQueue: false,
+    startSession: vi.fn(async () => ok({ sessionId: 'sess-reopen-stale' })),
+    loadHistory: vi.fn(loadHistoryImpl),
+    sendPrompt: vi.fn(async () => ok({ queued: false })),
+    usable: true,
+    revalidate: vi.fn(async () => {}),
+    dispose: vi.fn(),
+  });
+
+  const neverFinishes = deferred<HistoryPage>();
+  const live1 = makeSuspendedLive(async () => ok(await neverFinishes.promise));
+  const live2 = makeSuspendedLive(async () => ok(availableHistory([previous, current])));
+  const live3 = makeSuspendedLive(async () => ok(availableHistory([previous, current])));
+  const create = vi
+    .spyOn(AcpLiveSession, 'create')
+    .mockResolvedValueOnce(live1 as unknown as AcpLiveSession)
+    .mockResolvedValueOnce(live2 as unknown as AcpLiveSession)
+    .mockResolvedValueOnce(live3 as unknown as AcpLiveSession);
+
+  let store1: AcpChatStore | undefined;
+  let store2: AcpChatStore | undefined;
+  let store3: AcpChatStore | undefined;
+  try {
+    // 1. Open with stale cached turns, then close BEFORE loadHistory finishes.
+    store1 = new AcpChatStore('conv-reopen-stale', 'project-rs', 'task-reopen-stale', undefined, {
+      chatStateCache: cache,
+    });
+    store1.bootstrap();
+    await vi.waitFor(() =>
+      expect(store1!.chatState.transcript.state.displayTurns).toEqual([previous])
+    );
+    await vi.waitFor(() => expect(live1.loadHistory).toHaveBeenCalledOnce());
+    store1.dispose();
+    store1 = undefined;
+    // Unrefreshed stale ChatState must NOT be parked as fresh.
+    expect(cache.has('conv-reopen-stale')).toBe(false);
+
+    // 2. Reopen: still paints cached turns and still refreshes authoritative history.
+    store2 = new AcpChatStore('conv-reopen-stale', 'project-rs', 'task-reopen-stale', undefined, {
+      chatStateCache: cache,
+    });
+    store2.bootstrap();
+    await vi.waitFor(() => expect(store2!.historyLoading).toBe(false));
+    expect(live2.startSession).toHaveBeenCalledOnce();
+    expect(live2.loadHistory).toHaveBeenCalledOnce();
+    expect(store2.chatState.transcript.state.committedTurns).toEqual([previous, current]);
+
+    // 3. Close cleanly now that history is fresh -> parked in LRU cache.
+    store2.dispose();
+    store2 = undefined;
+    expect(cache.has('conv-reopen-stale')).toBe(true);
+
+    // 4. Advance lastInteractedAt while parked -> reopen paints immediately AND forces refresh.
+    entry.data.lastInteractedAt = new Date(Date.now() + 60_000).toISOString();
+    store3 = new AcpChatStore('conv-reopen-stale', 'project-rs', 'task-reopen-stale', undefined, {
+      chatStateCache: cache,
+    });
+    expect(store3.chatState.transcript.state.displayTurns).toEqual([previous, current]);
+    store3.bootstrap();
+    await vi.waitFor(() => expect(store3!.historyLoading).toBe(false));
+    expect(live3.startSession).toHaveBeenCalledOnce();
+    expect(live3.loadHistory).toHaveBeenCalledOnce();
+  } finally {
+    fixture.getCachedHistory.mockResolvedValue(null);
+    store1?.dispose();
+    store2?.dispose();
+    store3?.dispose();
+    cache.clear();
     context.dispose();
     create.mockRestore();
     registrySpy.mockRestore();

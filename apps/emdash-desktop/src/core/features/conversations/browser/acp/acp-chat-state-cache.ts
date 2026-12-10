@@ -6,15 +6,31 @@ export const CHAT_STATE_LRU_TTL_MS = 5 * 60 * 1000; // 5 minutes
 type ParkedChatState = {
   state: ChatState;
   sessionId: string | null;
+  parkedAt: number;
   timer: ReturnType<typeof setTimeout>;
 };
 
 type KnownEmptyEntry = {
   sessionId: string | null;
+  parkedAt: number;
   timer: ReturnType<typeof setTimeout>;
 };
 
+export type RetainedChatStateEntry = {
+  state: ChatState;
+  stale: boolean;
+};
+
 const KNOWN_EMPTY_MAX_ENTRIES = 64;
+
+function isActivityNewerThan(
+  lastInteractedAt: string | null | undefined,
+  parkedAt: number
+): boolean {
+  if (!lastInteractedAt) return false;
+  const activityMs = Date.parse(lastInteractedAt);
+  return Number.isFinite(activityMs) && activityMs > parkedAt;
+}
 
 function sessionIdsCompatible(
   cachedSessionId: string | null,
@@ -64,7 +80,7 @@ export class AcpChatStateCache {
     return this._entries.has(conversationId);
   }
 
-  markKnownEmpty(conversationId: string, sessionId: string | null): void {
+  markKnownEmpty(conversationId: string, sessionId: string | null, parkedAt = Date.now()): void {
     this.evict(conversationId);
     const existing = this._knownEmpty.get(conversationId);
     if (existing) {
@@ -74,7 +90,7 @@ export class AcpChatStateCache {
     const timer = setTimeout(() => {
       this.clearKnownEmpty(conversationId);
     }, this._ttlMs);
-    this._knownEmpty.set(conversationId, { sessionId, timer });
+    this._knownEmpty.set(conversationId, { sessionId, parkedAt, timer });
 
     while (this._knownEmpty.size > KNOWN_EMPTY_MAX_ENTRIES) {
       const oldestKey = this._knownEmpty.keys().next().value;
@@ -83,10 +99,17 @@ export class AcpChatStateCache {
     }
   }
 
-  isKnownEmpty(conversationId: string, expectedSessionId?: string | null): boolean {
+  isKnownEmpty(
+    conversationId: string,
+    expectedSessionId?: string | null,
+    lastInteractedAt?: string | null
+  ): boolean {
     const entry = this._knownEmpty.get(conversationId);
     if (!entry) return false;
-    if (!sessionIdsCompatible(entry.sessionId, expectedSessionId)) {
+    if (
+      !sessionIdsCompatible(entry.sessionId, expectedSessionId) ||
+      isActivityNewerThan(lastInteractedAt, entry.parkedAt)
+    ) {
       this.clearKnownEmpty(conversationId);
       return false;
     }
@@ -103,9 +126,15 @@ export class AcpChatStateCache {
   /**
    * Take ownership of a parked `ChatState`, removing it from the LRU pool and
    * cancelling its TTL timer. Returns `undefined` on miss or session mismatch
-   * (disposing any mismatched state).
+   * (disposing any mismatched state). When `lastInteractedAt` is newer than the
+   * parked timestamp, `stale` is `true` so callers paint immediately while
+   * refreshing authoritative history.
    */
-  take(conversationId: string, expectedSessionId?: string | null): ChatState | undefined {
+  takeEntry(
+    conversationId: string,
+    expectedSessionId?: string | null,
+    lastInteractedAt?: string | null
+  ): RetainedChatStateEntry | undefined {
     const entry = this._entries.get(conversationId);
     if (!entry) return undefined;
     this._entries.delete(conversationId);
@@ -115,14 +144,26 @@ export class AcpChatStateCache {
       entry.state.dispose();
       return undefined;
     }
-    return entry.state;
+    return {
+      state: entry.state,
+      stale: isActivityNewerThan(lastInteractedAt, entry.parkedAt),
+    };
+  }
+
+  take(conversationId: string, expectedSessionId?: string | null): ChatState | undefined {
+    return this.takeEntry(conversationId, expectedSessionId)?.state;
   }
 
   /**
    * Park an unowned `ChatState` in the LRU pool. Empty transcripts are disposed
    * immediately instead of occupying an LRU slot.
    */
-  park(conversationId: string, state: ChatState, sessionId: string | null): void {
+  park(
+    conversationId: string,
+    state: ChatState,
+    sessionId: string | null,
+    parkedAt = Date.now()
+  ): void {
     if (this._maxEntries <= 0 || state.transcript.state.displayTurns.length === 0) {
       state.dispose();
       return;
@@ -145,7 +186,7 @@ export class AcpChatStateCache {
     const timer = setTimeout(() => {
       this.evict(conversationId);
     }, this._ttlMs);
-    this._entries.set(conversationId, { state, sessionId, timer });
+    this._entries.set(conversationId, { state, sessionId, parkedAt, timer });
 
     while (this._entries.size > this._maxEntries) {
       const oldestKey = this._entries.keys().next().value;

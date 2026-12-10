@@ -84,7 +84,10 @@ export type CreateConversationsWireControllerOptions = Readonly<{
   taskSessions: Pick<TaskSessionManager, 'getTask'>;
   withCompensation: CompensationRunner;
   hostIsReachable: (hostRef: SerializedHostRef) => boolean;
-  transcriptCache?: Pick<TranscriptCacheService, 'getSnapshot' | 'saveSnapshot' | 'delete'>;
+  transcriptCache?: Pick<
+    TranscriptCacheService,
+    'getSnapshot' | 'saveSnapshot' | 'markStale' | 'delete'
+  >;
 }>;
 
 export function createConversationsWireController(
@@ -263,7 +266,10 @@ export function createConversationsWireController(
         const snapshot = options.transcriptCache.getSnapshot(conversationId, expectedSessionId);
         if (!snapshot) return null;
         const lastActivityMs = parseTimestampMs(row?.lastSessionActivityAt);
-        if (lastActivityMs !== null && lastActivityMs > snapshot.updatedAt) {
+        if (
+          snapshot.stale === true ||
+          (lastActivityMs !== null && lastActivityMs > snapshot.updatedAt)
+        ) {
           return { ...snapshot, stale: true };
         }
         return snapshot;
@@ -478,6 +484,7 @@ export function createConversationsWireController(
           const hydrated = await hydration;
           if (!hydrated.success) return hydrated;
         }
+        options.transcriptCache?.markStale(input.conversationId);
         return run(input.conversationId, (client) =>
           client.acp.sendPrompt(input, { ...callOptions(meta), timeoutMs: 0 })
         );

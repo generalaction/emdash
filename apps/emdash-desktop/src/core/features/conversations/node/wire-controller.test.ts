@@ -341,6 +341,7 @@ describe('createConversationsWireController', () => {
     const transcriptCache = {
       getSnapshot: vi.fn(() => cachedSnapshot),
       saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
       delete: vi.fn(),
     };
     const page = {
@@ -988,6 +989,7 @@ describe('createConversationsWireController', () => {
     const transcriptCache = {
       getSnapshot: vi.fn(() => null),
       saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
       delete: vi.fn(),
     };
     const loadHistory = vi.fn(async (input: { subagentSessionId?: string }) =>
@@ -1082,6 +1084,7 @@ describe('createConversationsWireController', () => {
         updatedAt: Date.parse('2026-04-01T10:00:00.000Z'),
       })),
       saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
       delete: vi.fn(),
     };
     const db = {
@@ -1118,6 +1121,65 @@ describe('createConversationsWireController', () => {
     });
     expect(cached).toMatchObject({
       sessionId: 'sess-stale',
+      stale: true,
+    });
+  });
+
+  it('marks cached snapshots stale when sendPrompt dispatches a new turn', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => ({
+        turns: [],
+        nextCursor: null,
+        sessionId: 'sess-send',
+        updatedAt: Date.parse('2026-04-01T10:00:00.000Z'),
+        stale: true,
+      })),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const sendPrompt = vi.fn(async () => ok({ queued: false }));
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  sessionId: 'sess-send',
+                  lastSessionActivityAt: '2026-04-01T10:00:00.000Z',
+                },
+              ],
+            }),
+          }),
+        }),
+      } as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: async () => ok({ acp: { sendPrompt } }) } as never,
+      workspaceIdentity: {} as never,
+      resolveTarget: async () => target,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000003',
+      prompt: { text: 'Hello' },
+    });
+    expect(transcriptCache.markStale).toHaveBeenCalledWith(target.conversationId);
+
+    const cached = await controller.call('acp.getCachedHistory', {
+      conversationId: target.conversationId,
+    });
+    expect(cached).toMatchObject({
+      sessionId: 'sess-send',
       stale: true,
     });
   });

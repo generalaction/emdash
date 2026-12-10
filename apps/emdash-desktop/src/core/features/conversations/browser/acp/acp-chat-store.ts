@@ -163,10 +163,23 @@ export class AcpChatStore {
     this.chatContext = getSharedChatContext();
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
     const expectedSessionId = conversation ? (conversation.sessionId ?? null) : undefined;
-    const retainedChatState = this._chatStateCache?.take(conversationId, expectedSessionId);
+    const retained = this._chatStateCache?.takeEntry(
+      conversationId,
+      expectedSessionId,
+      conversation?.lastInteractedAt
+    );
+    const retainedChatState = retained?.state;
+    if (retained?.stale) {
+      this._cachedTranscriptStale = true;
+    }
     let knownEmpty =
       retainedChatState === undefined &&
-      (this._chatStateCache?.isKnownEmpty(conversationId, expectedSessionId) ?? false);
+      (this._chatStateCache?.isKnownEmpty(
+        conversationId,
+        expectedSessionId,
+        conversation?.lastInteractedAt
+      ) ??
+        false);
     this.chatState =
       retainedChatState ??
       getChatUiRuntime().createChatState(this.chatContext, {
@@ -179,7 +192,9 @@ export class AcpChatStore {
       if (prefetched) {
         const stale = isCachedSnapshotStale(prefetched, conversation?.lastInteractedAt);
         if (prefetched.turns.length === 0) {
-          if (!stale) {
+          if (stale) {
+            this._cachedTranscriptStale = true;
+          } else {
             knownEmpty = true;
           }
         } else {
@@ -711,28 +726,46 @@ export class AcpChatStore {
     unregisterConversationCommands(this.conversationId, this._commandNames);
     const currentSessionState = this.session?.sessionState.current();
     const wasWorking = Boolean(
-      currentSessionState?.isGenerating || currentSessionState?.agentTurnActive
+      currentSessionState?.isGenerating ||
+      currentSessionState?.agentTurnActive ||
+      (currentSessionState?.queuedPrompts.length ?? 0) > 0 ||
+      this.unconfirmedPromptIds.length > 0 ||
+      this.chatState.session.state.pendingPrompt !== null
     );
+    const canPark =
+      !wasWorking &&
+      !this._cachedTranscriptStale &&
+      !this.historyLoading &&
+      !this._bootstrapFailed &&
+      this.loadError === null;
     this._unsubs.splice(0).forEach((unsub) => unsub());
     this.session?.dispose();
     const conversation = conversationRegistry
       .get(this.taskId)
       ?.conversations.get(this.conversationId)?.data;
-    if (this._chatStateCache && conversation && !wasWorking) {
+    if (this._chatStateCache && conversation && canPark) {
+      const lastActivityMs = parseTimestampMs(conversation.lastInteractedAt);
+      const parkedAt = lastActivityMs !== null ? Math.max(Date.now(), lastActivityMs) : Date.now();
       if (this.chatState.transcript.state.displayTurns.length > 0) {
         this._chatStateCache.park(
           this.conversationId,
           this.chatState,
-          conversation.sessionId ?? null
+          conversation.sessionId ?? null,
+          parkedAt
         );
       } else {
         if (this.historyKnown && this.messageCount === 0 && !this.loadError) {
-          this._chatStateCache.markKnownEmpty(this.conversationId, conversation.sessionId ?? null);
+          this._chatStateCache.markKnownEmpty(
+            this.conversationId,
+            conversation.sessionId ?? null,
+            parkedAt
+          );
         }
         this.chatState.dispose();
       }
     } else {
       this._chatStateCache?.evict(this.conversationId);
+      invalidatePrefetchedAcpHistory(this.conversationId);
       this.chatState.dispose();
     }
     this._disposeComposerSubscription();
@@ -926,6 +959,7 @@ export class AcpChatStore {
       const stale = isCachedSnapshotStale(snapshot, conversation?.lastInteractedAt);
       if (snapshot.turns.length === 0) {
         if (stale) {
+          this._cachedTranscriptStale = true;
           return 'miss';
         }
         runInAction(() => {
@@ -1496,14 +1530,19 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function isCachedSnapshotStale(
   snapshot: { updatedAt: number; stale?: boolean },
   lastInteractedAt: string | null | undefined
 ): boolean {
   if (snapshot.stale === true) return true;
-  if (!lastInteractedAt) return false;
-  const lastActivityMs = Date.parse(lastInteractedAt);
-  return Number.isFinite(lastActivityMs) && lastActivityMs > snapshot.updatedAt;
+  const lastActivityMs = parseTimestampMs(lastInteractedAt);
+  return lastActivityMs !== null && lastActivityMs > snapshot.updatedAt;
 }
 
 function toLoadError(error: unknown): AcpLoadError {

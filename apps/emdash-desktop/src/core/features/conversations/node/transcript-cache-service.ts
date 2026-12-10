@@ -36,7 +36,8 @@ const schemaSql = `
     turn_count INTEGER NOT NULL,
     last_turn_seq INTEGER,
     next_cursor INTEGER,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    stale INTEGER NOT NULL DEFAULT 0
   ) STRICT;
   CREATE INDEX idx_transcript_snapshots_updated_at
     ON transcript_snapshots (updated_at);
@@ -67,6 +68,7 @@ export type CachedTranscriptSnapshot = {
   nextCursor: number | null;
   sessionId: string | null;
   updatedAt: number;
+  stale?: boolean;
 };
 
 export type SaveTranscriptSnapshotInput = {
@@ -95,6 +97,7 @@ type SnapshotRow = {
   turnsJson: string;
   nextCursor: number | null;
   updatedAt: number;
+  stale: number;
 };
 
 export class TranscriptCacheService {
@@ -125,7 +128,8 @@ export class TranscriptCacheService {
         `SELECT session_id AS sessionId,
                 turns_json AS turnsJson,
                 next_cursor AS nextCursor,
-                updated_at AS updatedAt
+                updated_at AS updatedAt,
+                stale AS stale
            FROM transcript_snapshots
           WHERE conversation_id = ?`,
         [conversationId]
@@ -161,6 +165,7 @@ export class TranscriptCacheService {
       nextCursor: row.nextCursor,
       sessionId: row.sessionId,
       updatedAt: row.updatedAt,
+      ...(row.stale === 1 ? { stale: true } : {}),
     };
   }
 
@@ -198,8 +203,9 @@ export class TranscriptCacheService {
              turn_count,
              last_turn_seq,
              next_cursor,
-             updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             updated_at,
+             stale
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
            ON CONFLICT (conversation_id) DO UPDATE SET
              session_id = excluded.session_id,
              generation = excluded.generation,
@@ -208,7 +214,8 @@ export class TranscriptCacheService {
              turn_count = excluded.turn_count,
              last_turn_seq = excluded.last_turn_seq,
              next_cursor = excluded.next_cursor,
-             updated_at = excluded.updated_at
+             updated_at = excluded.updated_at,
+             stale = 0
            WHERE NOT (
              transcript_snapshots.session_id IS excluded.session_id
              AND transcript_snapshots.generation IS NOT NULL
@@ -241,6 +248,21 @@ export class TranscriptCacheService {
           [this.maxEntries]
         );
       });
+    } catch (error) {
+      this.noteFailure(error);
+    }
+  }
+
+  markStale(conversationId: string): void {
+    const handle = this.deps.handle;
+    if (!handle) return;
+    try {
+      handle.connection.run(
+        `UPDATE transcript_snapshots
+            SET stale = 1
+          WHERE conversation_id = ?`,
+        [conversationId]
+      );
     } catch (error) {
       this.noteFailure(error);
     }

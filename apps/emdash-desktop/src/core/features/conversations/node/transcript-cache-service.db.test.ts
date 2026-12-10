@@ -311,4 +311,38 @@ describe('TranscriptCacheService', () => {
     expect(service.getSnapshot('c2')).not.toBeNull();
     expect(service.getSnapshot('c3')).not.toBeNull();
   });
+
+  it('marks cached snapshots stale without dropping turns and clears stale on saveSnapshot', () => {
+    const dbPath = tempDbPath();
+    const handle = transcriptCacheSqliteStore.open(dbPath);
+    const service = new TranscriptCacheService({ handle });
+    services.push(service);
+
+    const turns = [makeTurn(0, 'turn 0')];
+    service.saveSnapshot({
+      conversationId: 'conv-stale',
+      sessionId: 'sess-1',
+      turns,
+      nextCursor: null,
+      updatedAt: 10_000,
+    });
+    expect(service.getSnapshot('conv-stale', 'sess-1')?.stale).toBeUndefined();
+
+    service.markStale('conv-stale');
+    const staleSnapshot = service.getSnapshot('conv-stale', 'sess-1');
+    expect(staleSnapshot?.turns).toEqual(turns);
+    expect(staleSnapshot?.stale).toBe(true);
+
+    const refreshed = [makeTurn(0, 'turn 0'), makeTurn(1, 'turn 1')];
+    service.saveSnapshot({
+      conversationId: 'conv-stale',
+      sessionId: 'sess-1',
+      turns: refreshed,
+      nextCursor: null,
+      updatedAt: 20_000,
+    });
+    const freshSnapshot = service.getSnapshot('conv-stale', 'sess-1');
+    expect(freshSnapshot?.turns).toEqual(refreshed);
+    expect(freshSnapshot?.stale).toBeUndefined();
+  });
 });
