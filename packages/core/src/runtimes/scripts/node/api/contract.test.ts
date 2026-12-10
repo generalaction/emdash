@@ -253,6 +253,69 @@ describe('scripts runtime contract', () => {
     }
   });
 
+  it('settles an older run as replaced when it became active before the newer start spawned', async () => {
+    const env = { HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' };
+    const newerEnv = deferred<Record<string, string>>();
+    const fake = new FakePtySpawner();
+    let calls = 0;
+    const overlapping = new ScriptsRuntime({
+      spawner: fake,
+      // The older start's env resolves first, so it spawns and becomes active while the newer
+      // start, which already passed the in-flight guard, still waits for its env.
+      userEnv: async () => {
+        calls += 1;
+        return calls === 1 ? env : newerEnv.promise;
+      },
+      portProbe: async () => true,
+    });
+    const input = {
+      workspacePath: WORKSPACE,
+      script: 'setup' as const,
+      provenance: 'activation' as const,
+      facts: FACTS,
+      command: 'pnpm install',
+      shellSetup: '',
+      timeoutMs: 300_000,
+    };
+    try {
+      const first = overlapping.start(input);
+      const second = overlapping.start({ ...input, provenance: 'manual' });
+      const older = await first;
+      expect(older).toMatchObject({ success: true, data: { status: 'running' } });
+      const olderRunId = older.success ? older.data.runId : '';
+      fake.processes[0]!.emitData('installing\n');
+      const waited = overlapping.wait({
+        workspacePath: WORKSPACE,
+        script: 'setup',
+        runId: olderRunId,
+      });
+
+      newerEnv.resolve(env);
+      const newer = await second;
+
+      expect(newer).toMatchObject({ success: true, data: { status: 'running' } });
+      expect(fake.processes.map((process) => process.killCount)).toEqual([1, 0]);
+      const pending = new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 50));
+      await expect(Promise.race([waited, pending])).resolves.toMatchObject({
+        success: true,
+        data: {
+          runId: olderRunId,
+          status: 'cancelled',
+          message: 'Replaced by a newer run',
+          outputTail: 'installing\n',
+        },
+      });
+      const waitedNewer = overlapping.wait({ workspacePath: WORKSPACE, script: 'setup' });
+      fake.processes[1]!.emitExit({ exitCode: 0, signal: null });
+      await expect(waitedNewer).resolves.toMatchObject({
+        success: true,
+        data: { runId: newer.success ? newer.data.runId : '', status: 'succeeded' },
+      });
+    } finally {
+      overlapping.dispose();
+    }
+  });
+
   it('reports a start cancelled by shutdown as such, not as replaced', async () => {
     const release = deferred<void>();
     const spawning = deferred<void>();
