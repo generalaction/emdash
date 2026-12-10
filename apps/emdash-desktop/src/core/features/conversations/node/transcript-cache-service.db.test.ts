@@ -1,0 +1,213 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { TranscriptTurn } from '@emdash/core/runtimes/acp/api/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createTranscriptCacheService,
+  transcriptCacheDatabasePath,
+  transcriptCacheSqliteStore,
+  TranscriptCacheService,
+} from './transcript-cache-service';
+
+function makeTurn(seq: number, text = `turn-${seq}`): TranscriptTurn {
+  return {
+    id: `conv:t${seq}`,
+    seq,
+    initiator: 'user',
+    items: [
+      {
+        kind: 'message',
+        id: `conv:t${seq}:u0`,
+        seq: 0,
+        role: 'user',
+        text,
+      },
+    ],
+  };
+}
+
+describe('TranscriptCacheService', () => {
+  const dirs: string[] = [];
+  const services: TranscriptCacheService[] = [];
+
+  function tempDbPath(name = 'app.db'): string {
+    const dir = mkdtempSync(join(tmpdir(), 'emdash-transcript-cache-'));
+    dirs.push(dir);
+    return transcriptCacheDatabasePath(join(dir, name));
+  }
+
+  afterEach(() => {
+    for (const service of services.splice(0)) service.dispose();
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('derives a sibling database path alongside the app DB', () => {
+    expect(transcriptCacheDatabasePath('/tmp/emdash.db')).toBe('/tmp/emdash-transcript-cache.db');
+    expect(transcriptCacheDatabasePath('/tmp/emdash')).toBe('/tmp/emdash-transcript-cache.db');
+  });
+
+  it('persists and reads back transcript snapshots with session mismatch protection', () => {
+    const dbPath = tempDbPath();
+    const service = createTranscriptCacheService({ databasePath: dbPath });
+    services.push(service);
+
+    const turns = [makeTurn(0, 'hello'), makeTurn(1, 'world')];
+    service.saveSnapshot({
+      conversationId: 'conv-1',
+      sessionId: 'sess-1',
+      turns,
+      nextCursor: null,
+      updatedAt: 10_000,
+    });
+
+    expect(service.getSnapshot('conv-1', 'sess-1')).toEqual({
+      turns,
+      nextCursor: null,
+      sessionId: 'sess-1',
+      updatedAt: 10_000,
+    });
+    // Different provider session id or brand-new unstarted conversation must miss.
+    expect(service.getSnapshot('conv-1', 'sess-2')).toBeNull();
+    expect(service.getSnapshot('conv-1', null)).toBeNull();
+
+    // Snapshot saved before sessionId propagated still matches once sessionId is assigned.
+    service.saveSnapshot({
+      conversationId: 'conv-2',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 10_001,
+    });
+    expect(service.getSnapshot('conv-2', 'sess-new')?.turns).toHaveLength(1);
+  });
+
+  it('deletes stale cache rows when empty turns are saved or deleted explicitly', () => {
+    const dbPath = tempDbPath();
+    const service = createTranscriptCacheService({ databasePath: dbPath });
+    services.push(service);
+
+    service.saveSnapshot({
+      conversationId: 'conv-1',
+      sessionId: 'sess-1',
+      turns: [makeTurn(0)],
+      nextCursor: null,
+    });
+    expect(service.getSnapshot('conv-1', 'sess-1')).not.toBeNull();
+
+    service.saveSnapshot({
+      conversationId: 'conv-1',
+      sessionId: 'sess-1',
+      turns: [],
+      nextCursor: null,
+    });
+    expect(service.getSnapshot('conv-1', 'sess-1')).toBeNull();
+
+    service.saveSnapshot({
+      conversationId: 'conv-2',
+      sessionId: 'sess-2',
+      turns: [makeTurn(0)],
+      nextCursor: null,
+    });
+    service.delete('conv-2');
+    expect(service.getSnapshot('conv-2', 'sess-2')).toBeNull();
+  });
+
+  it('trims oldest turns and updates nextCursor when a snapshot exceeds maxPayloadBytes', () => {
+    const dbPath = tempDbPath();
+    const handle = transcriptCacheSqliteStore.open(dbPath);
+    const service = new TranscriptCacheService({ handle, maxPayloadBytes: 500 });
+    services.push(service);
+
+    const turns = [
+      makeTurn(0, 'a'.repeat(180)),
+      makeTurn(1, 'b'.repeat(180)),
+      makeTurn(2, 'c'.repeat(180)),
+    ];
+    service.saveSnapshot({
+      conversationId: 'conv-big',
+      sessionId: 'sess-big',
+      turns,
+      nextCursor: null,
+    });
+
+    const cached = service.getSnapshot('conv-big', 'sess-big');
+    expect(cached).not.toBeNull();
+    expect(cached!.turns.length).toBeGreaterThan(0);
+    expect(cached!.turns.length).toBeLessThan(turns.length);
+    expect(cached!.turns.at(-1)?.seq).toBe(2);
+    expect(cached!.nextCursor).toBe(cached!.turns[0]!.seq);
+  });
+
+  it('self-heals corrupt JSON rows and recreates corrupt database files on open', () => {
+    const dbPath = tempDbPath();
+    writeFileSync(dbPath, 'this is definitely not a sqlite database');
+    const logger = { error: vi.fn() };
+    const service = createTranscriptCacheService({ databasePath: dbPath, logger });
+    services.push(service);
+    expect(logger.error).toHaveBeenCalledOnce();
+
+    service.saveSnapshot({
+      conversationId: 'conv-ok',
+      sessionId: 'sess-ok',
+      turns: [makeTurn(0)],
+      nextCursor: null,
+    });
+    expect(service.getSnapshot('conv-ok', 'sess-ok')?.turns).toHaveLength(1);
+
+    // Corrupt a single row's JSON directly and verify getSnapshot returns null and deletes it.
+    const handle = transcriptCacheSqliteStore.open(dbPath);
+    try {
+      handle.connection.run(
+        `UPDATE transcript_snapshots SET turns_json = '{bad json' WHERE conversation_id = ?`,
+        ['conv-ok']
+      );
+    } finally {
+      handle.close();
+    }
+    expect(service.getSnapshot('conv-ok', 'sess-ok')).toBeNull();
+  });
+
+  it('prunes expired rows and enforces the maximum entry cap', () => {
+    const dbPath = tempDbPath();
+    const handle = transcriptCacheSqliteStore.open(dbPath);
+    const service = new TranscriptCacheService({ handle, maxEntries: 2, staleMs: 1_000 });
+    services.push(service);
+
+    service.saveSnapshot({
+      conversationId: 'expired',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 1_000,
+    });
+    service.saveSnapshot({
+      conversationId: 'older-valid',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 5_000,
+    });
+    service.saveSnapshot({
+      conversationId: 'newer-1',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 5_500,
+    });
+    service.saveSnapshot({
+      conversationId: 'newer-2',
+      sessionId: null,
+      turns: [makeTurn(0)],
+      nextCursor: null,
+      updatedAt: 5_800,
+    });
+
+    service.pruneStale(5_900);
+
+    expect(service.getSnapshot('expired')).toBeNull();
+    expect(service.getSnapshot('older-valid')).toBeNull();
+    expect(service.getSnapshot('newer-1')).not.toBeNull();
+    expect(service.getSnapshot('newer-2')).not.toBeNull();
+  });
+});

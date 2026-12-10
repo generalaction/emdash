@@ -2,6 +2,11 @@ import type Database from 'better-sqlite3';
 import { resetStaleAcpAgentStatuses } from '@core/features/conversations/node/reset-stale-acp-agent-statuses';
 import { resetStaleTuiAgentStatuses } from '@core/features/conversations/node/reset-stale-tui-agent-statuses';
 import {
+  createTranscriptCacheService,
+  transcriptCacheDatabasePath,
+  type TranscriptCacheService,
+} from '@core/features/conversations/node/transcript-cache-service';
+import {
   createEditorBufferService,
   editorBufferDatabasePath,
   type EditorBufferService,
@@ -28,6 +33,7 @@ export type DatabaseBundle = {
   readonly db: AppDb;
   readonly editorBuffer: EditorBufferService;
   readonly sqlite: Database.Database;
+  readonly transcriptCache: TranscriptCacheService;
   readonly workspaceIdentity: WorkspaceIdentityService;
 };
 
@@ -39,15 +45,22 @@ export async function bootDatabase(config: AppConfig): Promise<DatabaseBundle> {
   const client = createDrizzleClient();
   let published = false;
   let editorBuffer: EditorBufferService | undefined;
+  let transcriptCache: TranscriptCacheService | undefined;
   try {
     await step('db-initialize', () => initializeDatabase(client.sqlite));
     setAppDb(client);
     published = true;
     const workspaceIdentity = createWorkspaceIdentityService({ db: client.db });
+    const appDbPath = resolveDatabasePath();
     // Crash-recovery buffers live in their own derived SQLite store beside the
     // app database; it is opened here but never touches the Drizzle migrations.
     editorBuffer = createEditorBufferService({
-      databasePath: editorBufferDatabasePath(resolveDatabasePath()),
+      databasePath: editorBufferDatabasePath(appDbPath),
+      logger: log,
+    });
+    // Disposable ACP transcript snapshots live in a sibling derived SQLite store.
+    transcriptCache = createTranscriptCacheService({
+      databasePath: transcriptCacheDatabasePath(appDbPath),
       logger: log,
     });
     const appSettings = createAppSettingsService({
@@ -56,17 +69,20 @@ export async function bootDatabase(config: AppConfig): Promise<DatabaseBundle> {
     });
     setWorkspaceIdentityService(workspaceIdentity);
     const buffer = editorBuffer;
-    await step('db-startup-repairs', () => runStartupRepairs(client.db, buffer));
+    const cache = transcriptCache;
+    await step('db-startup-repairs', () => runStartupRepairs(client.db, buffer, cache));
     return {
       appSettings,
       db: client.db,
       editorBuffer,
       sqlite: client.sqlite,
+      transcriptCache,
       workspaceIdentity,
     };
   } catch (error) {
     try {
       editorBuffer?.dispose();
+      transcriptCache?.dispose();
     } finally {
       if (published) closeAppDb();
       else client.close();
@@ -75,7 +91,11 @@ export async function bootDatabase(config: AppConfig): Promise<DatabaseBundle> {
   }
 }
 
-async function runStartupRepairs(db: AppDb, editorBuffer: EditorBufferService): Promise<void> {
+async function runStartupRepairs(
+  db: AppDb,
+  editorBuffer: EditorBufferService,
+  transcriptCache: TranscriptCacheService
+): Promise<void> {
   await resetStaleAcpAgentStatuses(db);
   await resetStaleTuiAgentStatuses(db);
 
@@ -92,6 +112,9 @@ async function runStartupRepairs(db: AppDb, editorBuffer: EditorBufferService): 
 
   runInBackground('editor-buffer-prune', () => editorBuffer.pruneStale(), {
     onError: (error) => log.warn('Failed to prune stale editor buffers', { error }),
+  });
+  runInBackground('transcript-cache-prune', () => transcriptCache.pruneStale(), {
+    onError: (error) => log.warn('Failed to prune stale transcript snapshots', { error }),
   });
   runInBackground('browser-partition-cleanup', cleanupLegacyBrowserPartitions, {
     onError: (error) => log.warn('Failed to clean legacy browser partitions', { error }),

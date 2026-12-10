@@ -9,6 +9,7 @@ import {
   acpSetOptionErrorSchema,
   sessionSummarySchema,
   setOptionResultSchema,
+  transcriptTurnSchema,
 } from '@emdash/core/runtimes/acp/api/client';
 import { tuiAgentsContract, tuiSessionListSchema } from '@emdash/core/runtimes/tui-agents/api';
 import { attachmentErrorSchema } from '@emdash/core/services/attachments/api';
@@ -100,7 +101,18 @@ const desktopTuiSessions = liveModel({
   },
 });
 
+const cachedTranscriptSnapshotSchema = z.object({
+  turns: z.array(transcriptTurnSchema),
+  nextCursor: z.number().nullable(),
+  sessionId: z.string().nullable(),
+  updatedAt: z.number(),
+});
+
 const conversationsAcpContract = defineContract({
+  getCachedHistory: procedure({
+    input: conversationKey,
+    output: cachedTranscriptSnapshotSchema.nullable(),
+  }),
   attach: runtimeFallibleProcedure(conversationKey, acpApiContract.attach.output),
   startSession: runtimeFallibleProcedure(
     conversationKey.extend({ mode: acpSessionStartModeSchema }),

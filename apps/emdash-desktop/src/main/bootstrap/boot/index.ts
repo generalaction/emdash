@@ -41,6 +41,7 @@ export async function finishBoot(config: AppConfig): Promise<void> {
       projects: services.projects,
       pullRequests: services.pullRequestsRegistration,
       runtimes,
+      transcriptCache: databaseBundle.transcriptCache,
     });
     configureShutdownRuntimeClients(runtimes.broker, () =>
       services.hostAttachments.attachedHosts()
@@ -57,6 +58,7 @@ export async function finishBoot(config: AppConfig): Promise<void> {
       if (database) {
         closeAppDb();
         database.editorBuffer.dispose();
+        database.transcriptCache?.dispose();
       }
     }
     throw error;

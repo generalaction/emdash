@@ -297,6 +297,94 @@ describe('createConversationsWireController', () => {
     );
   });
 
+  it('serves cached history directly from main and writes through latest loadHistory pages', async () => {
+    const cachedTurn = {
+      id: 'conv:t0',
+      seq: 0,
+      initiator: 'user' as const,
+      items: [{ kind: 'message' as const, id: 'm0', seq: 0, role: 'user' as const, text: 'hi' }],
+    };
+    const cachedSnapshot = {
+      turns: [cachedTurn],
+      nextCursor: null,
+      sessionId: 'sess-1',
+      updatedAt: 1234,
+    };
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => cachedSnapshot),
+      saveSnapshot: vi.fn(),
+      delete: vi.fn(),
+    };
+    const page = {
+      kind: 'available' as const,
+      turns: [cachedTurn],
+      nextCursor: null,
+      position: { generation: 'g1', historyRevision: 1, lastCommittedTurnSeq: 0 },
+      coverage: { fromSeq: null, beforeSeq: null },
+    };
+    const loadHistory = vi.fn(async () => ok(page));
+    const startSession = vi.fn(async () => ok({ sessionId: 'sess-fresh' }));
+    const runtimeClient = vi.fn(async () => ok({ acp: { loadHistory, startSession } }));
+    const db = {
+      select: vi.fn(() => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ sessionId: 'sess-1' }],
+          }),
+        }),
+      })),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: runtimeClient } as never,
+      workspaceIdentity: {} as never,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+      resolveTarget: async () => ({ ...target, sessionId: 'sess-1' }),
+    });
+
+    await expect(
+      controller.call('acp.getCachedHistory', { conversationId: target.conversationId })
+    ).resolves.toEqual(cachedSnapshot);
+    expect(runtimeClient).not.toHaveBeenCalled();
+    expect(transcriptCache.getSnapshot).toHaveBeenCalledWith(target.conversationId, 'sess-1');
+
+    // Latest-page loadHistory writes through.
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    expect(transcriptCache.saveSnapshot).toHaveBeenCalledWith({
+      conversationId: target.conversationId,
+      sessionId: 'sess-1',
+      turns: [cachedTurn],
+      nextCursor: null,
+    });
+
+    // Older paginated loadHistory does NOT overwrite the latest-page cache.
+    transcriptCache.saveSnapshot.mockClear();
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      before: 10,
+      limit: 100,
+    });
+    expect(transcriptCache.saveSnapshot).not.toHaveBeenCalled();
+
+    // Fresh session start invalidates stale cache.
+    await controller.call('acp.startSession', {
+      conversationId: target.conversationId,
+      mode: 'fresh',
+    });
+    expect(transcriptCache.delete).toHaveBeenCalledWith(target.conversationId);
+  });
+
   it('waits for host config persistence before contacting the provider', async () => {
     const saved = deferred<ReturnType<typeof ok<{ skippedKeys: string[] }>>>();
     const patchConfig = vi.fn(() => saved.promise);
