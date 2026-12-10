@@ -139,6 +139,9 @@ export interface IAcpBehavior {
   /** Recognize provider-specific proof that session/load's requested session is missing. */
   isSessionNotFound?(error: unknown, sessionId: string): boolean;
 
+  /** The running prompt failed because its session ended, not because the prompt was refused. */
+  isPromptSessionTerminated?(error: unknown): boolean;
+
   /** Adapt provider terminal semantics; omitted means literal executable + argv. */
   terminalCommand?(request: Pick<CreateTerminalRequest, 'command' | 'args'>): CommandSpec;
 }

@@ -472,6 +472,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   private _createPaneStore(_paneId: string): PaneStore<R> {
     return new PaneStore<R>(this._registry, this._ctx, {
       layoutOpener: (kind, args, config) => this.open(kind, args, config),
+      paneForTab: (id) => this.groups.find((group) => group.pane.entries.has(id))?.pane,
       isViewActive: () => this._isViewActiveBox.get(),
     });
   }

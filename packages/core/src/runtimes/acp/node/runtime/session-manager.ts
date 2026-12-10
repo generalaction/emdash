@@ -45,6 +45,7 @@ import {
   createAcpSessionLiveHost,
   createAcpSessionsLiveHost,
   createAcpSubagentLiveHost,
+  persistedPresentation,
   subagentModelKey,
   type SubagentSnapshot,
   suspendedSessionState,
@@ -1220,7 +1221,7 @@ function persistedIntentPayload(
     unstarted,
     initialQueueConsumed,
     configured: retained.configured,
-    presentation: retained,
+    presentation: persistedPresentation(retained),
   } as unknown as Serializable;
 }
 

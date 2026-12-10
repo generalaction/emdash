@@ -2,7 +2,7 @@ import type {
   ConversationRecord,
   ConversationRecords,
 } from '@emdash/core/runtimes/conversations/api';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import {
   conversationRegistryTable as conversations,
   createConversationRegistry,
@@ -70,7 +70,23 @@ function applyConversationSnapshotTx(
   now: string
 ): { result: ApplyConversationSnapshotResult; changedEvents: ChangedConversationEvent[] } {
   const observedAt = input.observedAt ?? now;
-  const hostRows = loadLiveHostRows(tx, input.host);
+  const hostFilter = and(
+    eq(conversations.location, input.host.location),
+    input.host.sshConnectionId === null
+      ? isNull(conversations.sshConnectionId)
+      : eq(conversations.sshConnectionId, input.host.sshConnectionId)
+  )!;
+  // Compare config as stored. Decoding the versioned column may upgrade it or strip
+  // unknown fields, hiding a difference that the old unconditional refresh repaired.
+  const rows = tx.all<HostRow>(sql`
+    SELECT id, task_id AS taskId, title, provider, type, config, cwd,
+           workspace_path AS workspacePath, provider_session_id AS providerSessionId,
+           id_regime AS idRegime, last_session_activity_at AS lastSessionActivityAt,
+           created_at AS createdAt, updated_at AS updatedAt, observed_status AS observedStatus,
+           last_observed_at AS lastObservedAt, deletion_tombstone AS deletionTombstone
+    FROM ${conversations} WHERE ${and(liveConversations(), hostFilter)}`);
+  const remaining = new Map(rows.map((row) => [row.id, row]));
+  let needsStamp = false;
   const counts: ApplyConversationSnapshotResult = {
     adopted: 0,
     refreshed: 0,
@@ -80,20 +96,23 @@ function applyConversationSnapshotTx(
   };
   const changedEvents: ChangedConversationEvent[] = [];
 
-  const seen = new Set<string>();
   for (const record of Object.values(input.records)) {
-    seen.add(record.conversationId);
-    // Matching is a primary-key lookup on the emdash conversation id — no path matching.
-    // A row cached from another host converges here too: source host is a refreshable
-    // field, and the last-observed host wins on duplicated ids (spec §5).
-    const existing = registry.getLive(record.conversationId, tx);
+    const row = remaining.get(record.conversationId);
+    remaining.delete(record.conversationId);
     const observation = observationFor(record, input.host, observedAt);
+    if (row && sameObservation(row, observation)) {
+      needsStamp ||= row.lastObservedAt !== observedAt;
+      counts.refreshed++;
+      continue;
+    }
+    // Unknown in this host, changed, or duplicate within the delivery: read the decoded
+    // live row so diffTaskLinkedConversation sees projectId and decoded config.
+    const existing = registry.getLive(record.conversationId, tx);
     if (existing === undefined) {
       registry.adopt(
         {
           id: record.conversationId,
           ...observation,
-          createdAt: isoFromMs(record.createdAt),
         },
         tx
       );
@@ -106,20 +125,26 @@ function applyConversationSnapshotTx(
     if (event) changedEvents.push(event);
   }
 
-  for (const row of hostRows) {
-    if (seen.has(row.id)) continue;
+  for (const row of remaining.values()) {
     // Purge-on-mirror-confirmed-gone (ADR 0006): the delivery is the host's full
     // index, so a live tombstoned row absent from it has converged — the pending
     // deletion completed (or the record never existed). The untrack is the purge;
     // annotation never keeps a row the user already deleted visible as missing.
-    if (row.deletionTombstone !== null) {
+    if (
+      row.deletionTombstone !== null &&
+      conversations.deletionTombstone.mapFromDriverValue(row.deletionTombstone) !== null
+    ) {
       registry.untrack([row.id], now, tx);
       counts.purgedTombstones += 1;
       continue;
     }
     if (isAnnotatedConversation(row)) {
       // Task-linked records stay visible in their task as missing until the user acts.
-      registry.refresh(row.id, { observedStatus: 'missing', lastObservedAt: observedAt }, tx);
+      if (row.observedStatus !== 'missing') {
+        registry.refresh(row.id, { observedStatus: 'missing', lastObservedAt: observedAt }, tx);
+      } else {
+        needsStamp ||= row.lastObservedAt !== observedAt;
+      }
       counts.markedMissing += 1;
     } else {
       // Pure mirror entries follow the mirror.
@@ -128,6 +153,7 @@ function applyConversationSnapshotTx(
     }
   }
 
+  if (needsStamp) registry.stampObservations(hostFilter, observedAt, tx);
   return { result: counts, changedEvents };
 }
 
@@ -178,16 +204,27 @@ function sameOptions(
   return leftKeys.every((key) => left[key] === right[key]);
 }
 
-function loadLiveHostRows(tx: DrizzleTx, host: ConversationHostIdentity): ConversationRow[] {
-  const hostIdentity =
-    host.sshConnectionId === null
-      ? isNull(conversations.sshConnectionId)
-      : eq(conversations.sshConnectionId, host.sshConnectionId);
-  return tx
-    .select()
-    .from(conversations)
-    .where(and(liveConversations(), eq(conversations.location, host.location), hostIdentity))
-    .all();
+type Observation = ReturnType<typeof observationFor>;
+type HostRow = Pick<
+  ConversationRow,
+  Exclude<keyof Observation, 'location' | 'sshConnectionId' | 'config'> | 'id' | 'taskId'
+> & { config: string | null; deletionTombstone: string | null };
+
+function sameObservation(row: HostRow, next: Observation): boolean {
+  return (
+    row.observedStatus === 'present' &&
+    row.title === next.title &&
+    row.updatedAt === next.updatedAt &&
+    row.provider === next.provider &&
+    row.type === next.type &&
+    row.createdAt === next.createdAt &&
+    row.cwd === next.cwd &&
+    row.workspacePath === next.workspacePath &&
+    row.providerSessionId === next.providerSessionId &&
+    row.idRegime === next.idRegime &&
+    row.lastSessionActivityAt === next.lastSessionActivityAt &&
+    row.config === conversations.config.mapToDriverValue(next.config)
+  );
 }
 
 function observationFor(

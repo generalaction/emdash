@@ -58,7 +58,7 @@ import { linkedIssueMentionName, type LinkedIssue } from '@core/primitives/linke
 import { log } from '@core/primitives/logging/browser/logger';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
 import type { AcpChatStore, AcpPromptAttachment } from './acp-chat-store';
-import type { AcpChatTabResource } from './acp-chat-tab-resource';
+import type { AcpChatTab } from './acp-chat-tab-provider';
 import { chatViewCommandForShortcut, executeChatViewCommand } from './acp-chat-view-commands';
 import {
   shouldUseAcpImageAttachment,
@@ -659,7 +659,7 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
   const { pane } = usePaneContext();
 
   const activeTab = pane.resolvedTabs.find((t) => t.isActive && t.kind === 'acp-chat');
-  const store = activeTab ? (activeTab.resource as AcpChatTabResource).store : null;
+  const store = activeTab ? (activeTab.resource as AcpChatTab).store : null;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ChatView | null>(null);

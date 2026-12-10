@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { provider } from './index';
 
+it('recognizes only the adapter diagnostic for an exited CLI', () => {
+  const terminated = provider.behavior.acp?.isPromptSessionTerminated;
+  const message =
+    'Internal error: The Claude Agent process exited unexpectedly. Please start a new session.';
+  expect(terminated?.(Object.assign(new Error(message), { code: -32603 }))).toBe(true);
+  expect(terminated?.(Object.assign(new Error(message), { code: -32002 }))).toBe(false);
+  expect(terminated?.(Object.assign(new Error('Internal error'), { code: -32603 }))).toBe(false);
+});
+
 describe('Claude Code host dependency', () => {
   const windows = provider.capabilities.hostDependency.installCommands?.windows ?? [];
 

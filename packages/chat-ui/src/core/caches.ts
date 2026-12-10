@@ -70,6 +70,23 @@ type StreamingRecord = {
   growingTable?: { text: string; blocks: Block[]; table: TableBlock };
 };
 
+// The public parse API is eager. The mounted row can take a snapshot instead:
+// ingest boundaries in delivery order, but only parse the tail of a displayed
+// snapshot. A private symbol survives the shared + per-state cache spread.
+type StreamSnapshot = { read: () => Block[]; settled: number };
+const capture = Symbol('captureStreamSnapshot');
+type SnapshotCache = { [capture](id: string, text: string): StreamSnapshot };
+export function captureStreamSnapshot(
+  caches: ParseCaches,
+  id: string,
+  text: string
+): StreamSnapshot {
+  if (capture in caches) return (caches as ParseCaches & SnapshotCache)[capture](id, text);
+  // Custom cache implementations only promise the eager public API.
+  const blocks = caches.parseBlocksStreaming(id, text);
+  return { read: () => blocks, settled: caches.settledBlockCount(id) };
+}
+
 /**
  * Returns true if `text` ends inside an open code fence (a line starting with
  * 3+ backticks or tildes). Used to avoid treating blank lines inside code blocks
@@ -384,7 +401,7 @@ export function createParseCaches(
   // parseBlocks path is taken (i.e. on turn freeze).
   const streamCache = new Map<string, StreamingRecord>();
 
-  return {
+  const cache: ParseCaches & SnapshotCache = {
     parseBlocks(id, markdown) {
       // Clear any streaming record — this path is taken after turn freeze.
       streamCache.delete(id);
@@ -396,10 +413,17 @@ export function createParseCaches(
     },
 
     parseBlocksStreaming(id, markdown) {
-      if (!markdown.trim()) return [];
+      return cache[capture](id, markdown).read();
+    },
+
+    [capture](id, markdown) {
+      if (!markdown.trim()) return { read: () => [], settled: streamCache.get(id)?.counter ?? 0 };
 
       let rec = streamCache.get(id);
-      if (rec?.growingTable?.text === markdown) return rec.growingTable.blocks;
+      if (rec?.growingTable?.text === markdown) {
+        const cachedBlocks = rec.growingTable.blocks;
+        return { settled: rec.counter, read: () => cachedBlocks };
+      }
 
       // If the text is not an append (edit/replay), reset and treat all content
       // as a fresh growing tail with no stable prefix.
@@ -431,30 +455,43 @@ export function createParseCaches(
         rec.counter += newBlocks.length;
       }
 
-      // Re-parse the still-growing tail (small; only content after boundary).
+      // Capture immutable inputs, NOT rec: the next delivery may advance it
+      // before this snapshot is read. No older growing tail is kept in streamCache.
+      const currentRec = rec;
+      const { stableBlocks, counter } = currentRec;
       const growingChunk = tail.slice(boundary);
-      const growingBlocks = growingChunk.trim()
-        ? parseMarkdownToBlocks(
+      let cached: Block[] | undefined;
+      return {
+        settled: counter,
+        read() {
+          if (cached) return cached;
+          if (!growingChunk.trim()) {
+            cached = stableBlocks;
+            return cached;
+          }
+          const growingBlocks = parseMarkdownToBlocks(
             id,
             growingChunk,
             mentionProvider,
             commandProvider,
-            rec.counter,
+            counter,
             uri
-          )
-        : [];
-
-      const blocks =
-        growingBlocks.length > 0 ? [...rec.stableBlocks, ...growingBlocks] : rec.stableBlocks;
-      const table = growingBlocks.at(-1);
-      if (table?.kind === 'table') {
-        const previous = rec.growingTable?.table;
-        table.streamKey = (previous?.id === table.id ? previous.streamKey : undefined) ?? {};
-        rec.growingTable = { text: markdown, blocks, table };
-      } else {
-        rec.growingTable = undefined;
-      }
-      return blocks;
+          );
+          const blocks = growingBlocks.length ? [...stableBlocks, ...growingBlocks] : stableBlocks;
+          const table = growingBlocks.at(-1);
+          if (table?.kind === 'table') {
+            const previous = currentRec.growingTable?.table;
+            const streamKey = (previous?.id === table.id ? previous.streamKey : undefined) ?? {};
+            // Keep streamKey non-enumerable so serialized block snapshots stay identical.
+            Object.defineProperty(table, 'streamKey', { value: streamKey, configurable: true });
+            currentRec.growingTable = { text: markdown, blocks, table };
+          } else {
+            currentRec.growingTable = undefined;
+          }
+          cached = blocks;
+          return blocks;
+        },
+      };
     },
 
     settledBlockCount(id) {
@@ -471,6 +508,7 @@ export function createParseCaches(
       streamCache.clear();
     },
   };
+  return cache;
 }
 
 // ── createChatCaches ──────────────────────────────────────────────────────────

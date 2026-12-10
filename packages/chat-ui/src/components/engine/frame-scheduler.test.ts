@@ -101,6 +101,33 @@ describe('createFrameScheduler — demand-driven', () => {
 });
 
 describe('createFrameScheduler — read runs before write', () => {
+  it('presents before geometry; a mount can draw now, but a reentrant update waits', () => {
+    const raf = makeFakeRaf();
+    withFakeRaf(raf, () => {
+      const order: string[] = [];
+      const scheduler = createFrameScheduler({
+        read: () => {
+          order.push('read');
+        },
+        animate: () => false,
+        write: () => {
+          order.push('write');
+          if (order.length === 3) scheduler.present(() => order.push('mount'), true);
+          return false;
+        },
+      });
+      scheduler.present(() => {
+        order.push('publish');
+        scheduler.present(() => order.push('update'), false);
+      }, false);
+      raf.flush();
+      expect(order).toEqual(['read', 'publish', 'write', 'mount']);
+      raf.flush();
+      expect(order.slice(4)).toEqual(['read', 'update', 'write']);
+      expect(raf.queueLength()).toBe(0);
+    });
+  });
+
   it('calls read, then animate, then write in each tick', () => {
     const raf = makeFakeRaf();
     withFakeRaf(raf, () => {

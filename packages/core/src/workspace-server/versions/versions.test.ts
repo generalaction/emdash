@@ -75,11 +75,11 @@ describe('negotiateProtocol', () => {
   describe('uses PROTOCOL_VERSION default for serverProtocolVersion', () => {
     it('accepts the current protocol version without a second argument', () => {
       const result = negotiateProtocol(PROTOCOL_VERSION);
-      expect(result).toEqual({ compatible: true, agreedVersion: '13.3.0', agreedMinor: 3 });
+      expect(result).toEqual({ compatible: true, agreedVersion: '13.4.0', agreedMinor: 4 });
     });
 
     it('rejects the previous protocol major with upgrade-client', () => {
-      expect(PROTOCOL_VERSION).toBe('13.3.0');
+      expect(PROTOCOL_VERSION).toBe('13.4.0');
       expect(negotiateProtocol('12.4.0')).toEqual({
         compatible: false,
         action: 'upgrade-client',
@@ -108,6 +108,15 @@ describe('negotiateProtocol', () => {
         serverProtocolVersion: PROTOCOL_VERSION,
       });
     });
+  });
+
+  it.each([
+    ['13.3.0', '13.3.0', 3],
+    ['13.3.0', PROTOCOL_VERSION, 3],
+    [PROTOCOL_VERSION, '13.3.0', 3],
+    [PROTOCOL_VERSION, PROTOCOL_VERSION, 4],
+  ] as const)('negotiates the queue feature level for %s / %s', (desktop, server, agreedMinor) => {
+    expect(negotiateProtocol(desktop, server)).toMatchObject({ compatible: true, agreedMinor });
   });
 });
 

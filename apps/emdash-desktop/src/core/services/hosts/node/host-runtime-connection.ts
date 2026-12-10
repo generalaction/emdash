@@ -6,6 +6,7 @@ import {
   client,
   connect,
   replaceableTransport,
+  WireError,
   type Connection,
   type ContractClient,
   type WireTransport,
@@ -69,7 +70,7 @@ export class HostRuntimeConnection {
 
   constructor(private readonly options: HostRuntimeConnectionOptions) {
     this.scope = options.scope.child('host-runtime-connection');
-    this.connection = connect(this.transport, {
+    const connection = connect(this.transport, {
       clock: options.clock,
       maxHeldCalls: 0,
       instrumentation: {
@@ -81,6 +82,41 @@ export class HostRuntimeConnection {
         },
       },
     });
+    this.connection = {
+      ...connection,
+      call: (path, input, options) => {
+        // Check the installed channel immediately before dispatch, including on broker
+        // rebind. A handshake cached in a chat tab can outlive the daemon it described.
+        const peer = this.currentHandshake;
+        if (peer && peer.agreedMinor < 4) {
+          if (
+            path === 'acp.cancelTurn' &&
+            input &&
+            typeof input === 'object' &&
+            'expectedTurnId' in input &&
+            input.expectedTurnId !== undefined
+          ) {
+            return Promise.reject(
+              new WireError(
+                'CONTRACT_MISMATCH',
+                'The current turn will finish first. Update this machine’s workspace server to use Send now.',
+                { delivery: 'not-sent' }
+              )
+            );
+          }
+          if (path === 'acp.editQueuedPrompt') {
+            return Promise.reject(
+              new WireError(
+                'CONTRACT_MISMATCH',
+                'Update this machine’s workspace server to save queued prompt edits. Your edit has been kept.',
+                { delivery: 'not-sent' }
+              )
+            );
+          }
+        }
+        return connection.call(path, input, options);
+      },
+    };
     this.client = client(workspaceWireContract, this.connection);
     this.scope.add(
       this.transport.onDisconnect(() => {

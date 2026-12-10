@@ -23,7 +23,7 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk';
  *   CLOSE (implicit): next new user message while a turn is active → closeActive + open.
  */
 import type { AgentState, AgentStatus } from '../models/agents';
-import { providerConfigOptionSchema } from '../models/config';
+import { agentConfigOptionSchema } from '../models/config';
 import type { SessionCommand, SessionConfigState, SessionUsage } from '../models/config';
 import { initialSessionConfigState } from '../models/config';
 import { SESSION_PLAN_ID, type PlanState } from '../models/plan';
@@ -676,7 +676,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
     }
     case 'config': {
       const options = event.options.flatMap((option) => {
-        const parsed = providerConfigOptionSchema.safeParse(option);
+        const parsed = agentConfigOptionSchema.safeParse(option);
         return parsed.success ? [parsed.data] : [];
       });
       return { ...s, config: { ...s.config, options } };
