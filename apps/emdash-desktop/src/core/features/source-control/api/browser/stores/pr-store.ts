@@ -193,6 +193,11 @@ export class PrStore {
     return this.associationStore.pullRequests;
   }
 
+  /** False until the task's PR association is first derived; `pullRequests` is empty until then. */
+  get associationKnown(): boolean {
+    return this.associationStore.state.kind !== 'unknown';
+  }
+
   get pullRequestsObservation(): ProjectHostObservation<readonly PullRequest[]> {
     const association = this.associationStore.state;
     return this.gitRepositoryStore.observeHost(
