@@ -18,33 +18,31 @@ export type BlockStackViewProps = {
 
 export function BlockStackView(props: BlockStackViewProps) {
   const placed = () => props.node.layout.placed;
+  // Tables read layout reactively. Prose and code can snapshot it on mount,
+  // so they need to remount when their layout changes.
+  const keys = () =>
+    placed().map((entry) =>
+      (entry.child.layout as BlockLeafLayout).kind === 'table' ? entry.id : entry
+    );
   return (
     <div style={{ position: 'relative', height: `${props.node.height}px`, width: '100%' }}>
-      {/*
-       * Key by reference. stack() rebuilds placed[] with fresh wrapper objects
-       * every layout pass, so <For> recreates each row on every streaming chunk.
-       * That remount is intentional: block defs snapshot props.node.layout at
-       * mount (e.g. `const l = props.node.layout` in code.def / prose.def), so a
-       * growing block's content only stays in sync if its row is recreated when
-       * the layout changes. (A persistent-row optimization keyed by block id was
-       * tried and reverted — it left growing blocks frozen at their first layout
-       * while the reserved height kept growing, producing one-line code blocks
-       * surrounded by blank space until the turn committed.)
-       */}
-      <For each={placed()}>
-        {(p) => (
-          <div
-            style={{
-              position: 'absolute',
-              top: `${p.top}px`,
-              left: 0,
-              right: 0,
-              height: `${p.child.height}px`,
-            }}
-          >
-            <BlockLeafRender node={p.child as Measured<BlockLeafLayout>} />
-          </div>
-        )}
+      <For each={keys()}>
+        {(key, index) => {
+          const entry = () => (typeof key === 'string' ? placed()[index()] : key);
+          return (
+            <div
+              style={{
+                position: 'absolute',
+                top: `${entry().top}px`,
+                left: 0,
+                right: 0,
+                height: `${entry().child.height}px`,
+              }}
+            >
+              <BlockLeafRender node={entry().child as Measured<BlockLeafLayout>} />
+            </div>
+          );
+        }}
       </For>
     </div>
   );
