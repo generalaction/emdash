@@ -1263,6 +1263,70 @@ describe('ProjectManagerStore project creation', () => {
     }
   });
 
+  it('keeps a failed creation placeholder when the project list changes', async () => {
+    const other = localProject({ id: 'other-project', name: 'Other', path: '/other' });
+    projectListState.set({ projects: [other] });
+    const store = new ProjectManagerStore();
+    await store.load();
+    mocks.createProject.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'not-repository', path: '/project' },
+    });
+
+    const result = await store.startProjectCreation(
+      { type: 'local' },
+      { mode: 'pick', name: 'Project', path: '/project' },
+      { id: 'optimistic-project' }
+    );
+    if (result.kind === 'creating') await result.completion;
+    expect(store.projects.get('optimistic-project')?.creation?.kind).toBe('failed');
+
+    projectListState.set({ projects: [{ ...other, name: 'Renamed' }] });
+    await vi.waitFor(() => expect(store.projects.get(other.id)?.name).toBe('Renamed'));
+
+    expect(store.projects.get('optimistic-project')?.creation?.kind).toBe('failed');
+
+    store.removeUnregisteredProject('optimistic-project');
+    expect(store.projects.has('optimistic-project')).toBe(false);
+  });
+
+  it('keeps a placeholder whose destination could not be resolved when the project list changes', async () => {
+    const other = localProject({ id: 'other-project', name: 'Other', path: '/other' });
+    projectListState.set({ projects: [other] });
+    const store = new ProjectManagerStore();
+    await store.load();
+    mocks.resolveRepositoryDestination.mockResolvedValueOnce({
+      success: false,
+      error: {
+        type: 'filesystem-unavailable',
+        path: '/parent',
+        message: 'Destination is unavailable',
+      },
+    });
+
+    const result = await store.startProjectCreation(
+      { type: 'local' },
+      {
+        mode: 'clone',
+        name: 'child-project',
+        path: '/parent',
+        repositoryUrl: 'https://github.com/acme/child-project.git',
+      },
+      { id: 'optimistic-project' }
+    );
+    if (result.kind === 'creating') await result.completion;
+    expect(store.projects.get('optimistic-project')?.creation?.kind).toBe('failed');
+
+    projectListState.set({ projects: [{ ...other, name: 'Renamed' }] });
+    await vi.waitFor(() => expect(store.projects.get(other.id)?.name).toBe('Renamed'));
+
+    expect(store.projects.get('optimistic-project')?.creation).toEqual({
+      kind: 'failed',
+      stage: 'cloning',
+      message: 'Destination is unavailable',
+    });
+  });
+
   it('includes initial account preferences when registering a newly initialized folder', async () => {
     mocks.createProject.mockResolvedValueOnce(
       okProject(localProject({ id: 'optimistic-project' }))

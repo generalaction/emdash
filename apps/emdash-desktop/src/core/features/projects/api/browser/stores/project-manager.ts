@@ -144,7 +144,15 @@ export class ProjectManagerStore {
     }
     runInAction(() => {
       for (const [projectId, project] of this.projects) {
-        if (seen.has(projectId) || this.pendingCreationIds.has(projectId)) continue;
+        // Client-only creation placeholders never have a server row. A failed one stays
+        // until the user dismisses it (removeUnregisteredProject) or register() replaces it.
+        if (
+          seen.has(projectId) ||
+          this.pendingCreationIds.has(projectId) ||
+          isUnregisteredProject(project)
+        ) {
+          continue;
+        }
         this.projects.delete(projectId);
         this._projectContextHydrations.delete(projectId);
         if (project.context?.kind === 'available') void project.context.context.dispose();
