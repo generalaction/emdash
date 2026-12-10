@@ -1,3 +1,4 @@
+import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import {
   GIT_DEPENDENCY_DESCRIPTOR,
   type HostDependencySnapshot,
@@ -13,9 +14,11 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAgentInstallationStatuses } from '@core/features/agents/api/browser/use-agent-installation-statuses';
+import { useAgents } from '@core/features/agents/api/browser/use-agents';
 import { machinesContract } from '../api';
+import { resetSystemDependenciesRemoteForTests } from '../api/browser/use-system-dependency-snapshot';
 import { useSystemDependencies } from './use-system-dependencies';
-import { resetSystemDependenciesRemoteForTests } from './use-system-dependency-snapshot';
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -26,6 +29,20 @@ let activeFixture: ReturnType<typeof createMachinesWire> | undefined;
 vi.mock('@core/features/machines/api/browser/client', () => ({
   getMachinesClient: async () => activeFixture!.wire.client,
 }));
+
+vi.mock('@core/features/agents/api/browser/client', async (importOriginal) => {
+  const list = async () =>
+    ok([
+      {
+        id: 'claude',
+        status: peek(activeFixture!.snapshot)?.dependencies.claude?.status ?? 'error',
+      },
+    ]);
+  return {
+    ...(await importOriginal<typeof import('@core/features/agents/api/browser/client')>()),
+    getAgentsClient: async () => ({ list, listAgentInstallationStatus: list }),
+  };
+});
 
 vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -108,6 +125,41 @@ describe('useSystemDependencies', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="generation"]')?.textContent).toBe('2');
     });
+  });
+
+  it('updates both cached agent lists after a background discovery result without Refresh', async () => {
+    const fixture = createMachinesWire();
+    activeFixture = fixture;
+    function AgentProbe() {
+      const { data: agents } = useAgents(LOCAL_HOST_REF);
+      const { data: statuses } = useAgentInstallationStatuses(LOCAL_HOST_REF);
+      return React.createElement('span', {}, `${agents?.[0]?.status}/${statuses?.[0]?.status}`);
+    }
+    fixture.resolveFirstProbe(hostDependencySnapshot([]));
+    await act(async () =>
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(AgentProbe)
+        )
+      )
+    );
+    await vi.waitFor(() => expect(container.textContent).toBe('error/error'));
+    fixture.snapshot.settle(
+      hostDependencySnapshot(
+        [
+          hostDependencyView(
+            { ...GIT_DEPENDENCY_DESCRIPTOR, id: 'claude', category: 'agent' },
+            { resolvedPath: '/bin/claude' }
+          ),
+        ],
+        2
+      )
+    );
+    flushStateTurn();
+    await vi.waitFor(() => expect(container.textContent).toBe('available/available'));
+    expect(fixture.refresh).not.toHaveBeenCalled();
   });
 });
 

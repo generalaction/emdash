@@ -52,7 +52,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     const [open, setOpen] = useState(false);
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
     const hoverCard = useAgentHoverCard();
-    const { groups } = useAgentAvailability({
+    const { groups, checking } = useAgentAvailability({
       connectionId,
       getDisabledReason,
       value,
@@ -60,9 +60,11 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     const allOptions = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 
     const selectedOption = value ? allOptions.find((o) => o.value === value) : null;
-    const emptyLabel = groups.some((group) => group.value === 'unverified')
-      ? 'Agent installation unverified'
-      : 'No agent installed';
+    const emptyLabel = checking
+      ? 'Checking installed agents…'
+      : groups.some((group) => group.value === 'unverified')
+        ? 'Agent installation unverified'
+        : 'No agent installed';
 
     function handleOpenChange(next: boolean, eventDetails: ComboboxRootChangeEventDetails) {
       if (disabled) return;

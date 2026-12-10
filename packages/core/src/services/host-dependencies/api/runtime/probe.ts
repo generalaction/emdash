@@ -1,5 +1,4 @@
 import { err, ok, type Result } from '@emdash/shared';
-import type { Logger } from '@emdash/shared/logger';
 import type { IExecutionContext } from '#primitives/exec/api';
 import type { HostElevation, Platform, ProbeResult } from '#primitives/host-dependencies/api';
 
@@ -34,14 +33,13 @@ export async function resolveAllCommandPaths(
 /** Unlike the best-effort resolver, distinguish a completed miss from a failed lookup. */
 export async function probeCommandPaths(
   command: string,
-  ctx: IExecutionContext,
+  ctx: Pick<IExecutionContext, 'exec'>,
   platform?: Platform,
-  logger?: Logger
+  firstOnly = false
 ): Promise<Result<string[], string>> {
   const windows = targetPlatform(platform) === 'windows';
   const file = windows ? 'where' : 'which';
-  const args = windows ? [command] : ['-a', command];
-  const started = Date.now();
+  const args = windows || firstOnly ? [command] : ['-a', command];
   try {
     const { stdout } = await ctx.exec(file, args, { timeout: WHICH_TIMEOUT_MS });
     return ok(
@@ -53,13 +51,7 @@ export async function probeCommandPaths(
     );
   } catch (error) {
     if (error instanceof Error && 'exitCode' in error && error.exitCode === 1) return ok([]);
-    const message = error instanceof Error ? error.message : String(error);
-    logger?.warn('Host dependency PATH lookup failed', {
-      command: [file, ...args].join(' '),
-      durationMs: Date.now() - started,
-      message,
-    });
-    return err(message);
+    return err(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -70,7 +62,7 @@ export async function probeCommandPaths(
  */
 export async function resolveCommandPath(
   command: string,
-  ctx: IExecutionContext,
+  ctx: Pick<IExecutionContext, 'exec'>,
   platform?: Platform
 ): Promise<string | null> {
   const resolveCmd = targetPlatform(platform) === 'windows' ? 'where' : 'which';
@@ -90,7 +82,7 @@ export async function resolveCommandPath(
  */
 export async function resolveRealpath(
   resolvedPath: string,
-  ctx: IExecutionContext,
+  ctx: Pick<IExecutionContext, 'exec'>,
   platform?: Platform
 ): Promise<string> {
   if (targetPlatform(platform) === 'windows') return resolvedPath;
@@ -140,7 +132,7 @@ export async function runVersionProbe(
  * - POSIX: distinguishes root from passwordless sudo and unavailable elevation.
  */
 export async function probeHostElevation(
-  exec: IExecutionContext,
+  exec: Pick<IExecutionContext, 'exec'>,
   platform: NodeJS.Platform = process.platform
 ): Promise<HostElevation | null> {
   if (platform === 'win32') return null;

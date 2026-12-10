@@ -6,6 +6,7 @@ import {
   type Scope,
 } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
+import { runWithTimeout, TimeoutError } from '@emdash/shared/scheduling';
 import { type LeasedLiveModelProvider } from '@emdash/wire/rpc';
 import { expose, peek, query, revisionOf, type Query } from '@emdash/wire/state';
 import { z } from 'zod';
@@ -40,6 +41,7 @@ import {
   probeHostElevation,
   resolveRealpath,
 } from '#services/host-dependencies/api/runtime/probe';
+import { DiscoverySweep, REFRESH_WAIT_MS, type ProbeExec } from './discovery-sweep';
 import {
   aptBatchElevation,
   aptBatchPackages,
@@ -98,6 +100,7 @@ export class HostDependenciesRuntime {
   private readonly current: Query<HostDependencySnapshot>;
   private readonly stateScope: Scope;
   private readonly probeSlots = createConcurrencyLimiter(4);
+  private sweep?: DiscoverySweep;
   private readonly installMutex = new KeyedMutex();
   private readonly selectionMutex = new KeyedMutex();
   private selections: Record<string, HostDependencySelection> | null = null;
@@ -108,7 +111,7 @@ export class HostDependenciesRuntime {
     this.definitions = new Map(deps.definitions.map((definition) => [definition.id, definition]));
     this.stateScope = createScope({ label: `host-dependencies:${deps.hostId}` });
     this.current = query<HostDependencySnapshot>({
-      fetch: () => this.computeSnapshot(),
+      fetch: () => this.readSweep(),
       equals: snapshotEquals,
       revalidateEveryMs: SNAPSHOT_REVALIDATE_MS,
       name: `host-dependencies:${deps.hostId}`,
@@ -205,19 +208,23 @@ export class HostDependenciesRuntime {
   ): Promise<Result<HostDependencySnapshot, HostDependencyError>> {
     if (id && !this.definitions.has(id)) return err({ type: 'unknown-dependency', id });
 
-    if (id && peek(this.current) !== undefined) {
-      const view = await this.settleView(id, options.mutationIds);
-      if (!view.success) return view;
-      const settled = peek(this.current);
-      if (settled) return ok(settled);
-    }
-
     try {
-      await this.current.refresh({ mutationIds: options.mutationIds });
-      const snapshot = peek(this.current);
-      if (!snapshot)
-        return err({ type: 'io', message: 'Dependency snapshot refresh did not settle' });
-      return ok(snapshot);
+      if (id && !this.sweep && peek(this.current) !== undefined) {
+        try {
+          const view = await runWithTimeout(
+            (signal) => this.settleView(id, options.mutationIds, signal),
+            { timeoutMs: REFRESH_WAIT_MS, signal: this.stateScope.signal }
+          );
+          if (!view.success) return view;
+        } catch (error) {
+          if (!(error instanceof TimeoutError)) throw error;
+          const definition = this.definitions.get(id)!;
+          this.settleDependency(id, this.pendingView(definition), options.mutationIds);
+        }
+      } else {
+        return ok(await this.readSweep(options.mutationIds));
+      }
+      return ok(peek(this.current)!);
     } catch (error) {
       return err({
         type: 'io',
@@ -512,58 +519,131 @@ export class HostDependenciesRuntime {
     return view;
   }
 
-  private async computeSnapshot(): Promise<HostDependencySnapshot> {
-    const dependencies: Record<string, HostDependencyView> = {};
-    const [hostElevation] = await Promise.all([
-      this.probeSlots.run(this.stateScope.signal, () => probeHostElevation(this.deps.exec)),
-      Promise.all(
-        [...this.definitions.keys()].map(async (id) => {
-          const view = await this.buildView(id);
-          if (view.success) dependencies[id] = view.data;
+  private async readSweep(mutationIds?: readonly string[]): Promise<HostDependencySnapshot> {
+    const sweep = this.sweep ?? new DiscoverySweep();
+    if (!this.sweep) {
+      this.sweep = sweep;
+      void sweep
+        .run({
+          definitions: [...this.definitions.values()].sort(
+            (a, b) => Number(b.category === 'agent') - Number(a.category === 'agent')
+          ),
+          exec: this.deps.exec,
+          signal: this.stateScope.signal,
+          logger: this.deps.logger,
+          elevation: (exec, signal) => this.probeSlots.run(signal, () => probeHostElevation(exec)),
+          probe: (def, exec, signal, retry) =>
+            this.probeSlots.run(signal, () => this.probeView(def, exec, retry)),
+          publish: () => this.current.settle(this.sweepSnapshot(sweep)),
         })
-      ),
-    ]);
+        .catch((error: unknown) => {
+          if (!this.disposed) this.deps.logger?.warn('Host dependency sweep failed', { error });
+        })
+        .finally(() => {
+          this.sweep = undefined;
+        });
+    }
+    await sweep.ready;
+    // Merge against the latest targeted writes and acknowledge this caller in the
+    // same turn; never write a snapshot back across an await.
+    const snapshot = this.sweep === sweep ? this.sweepSnapshot(sweep) : peek(this.current)!;
+    this.current.settle(snapshot, { mutationIds });
+    return peek(this.current)!;
+  }
+
+  private pendingView(definition: HostDependencyDefinition): HostDependencyView {
+    const previous = peek(this.current)?.dependencies[definition.id];
+    const selection = this.selections?.[definition.id] ?? null;
+    if (previous?.status === 'available' && isDeepEqual(previous.selection, selection))
+      return previous;
     return {
       hostId: this.deps.hostId,
-      generation: (peek(this.current)?.generation ?? 0) + 1,
-      hostElevation,
+      definition,
+      installOptions: installOptionsForPlatform(definition),
+      selection,
+      candidates: [],
+      resolved: null,
+      status: 'error',
+      checkedAt: Date.now(),
+      error: { type: 'io', message: 'Installation check has not completed' },
+    };
+  }
+
+  private sweepSnapshot(sweep?: DiscoverySweep): HostDependencySnapshot {
+    const previous = peek(this.current);
+    const dependencies: Record<string, HostDependencyView> = {};
+    for (const def of this.definitions.values()) {
+      const result = sweep?.views.get(def.id);
+      dependencies[def.id] =
+        (sweep?.superseded.has(def.id) && previous?.dependencies[def.id]) ||
+        (result?.success ? result.data : this.pendingView(def));
+    }
+    return {
+      hostId: this.deps.hostId,
+      generation: (previous?.generation ?? 0) + 1,
+      hostElevation:
+        sweep?.elevation === undefined ? (previous?.hostElevation ?? null) : sweep.elevation,
       dependencies,
     };
   }
 
   private async settleView(
     id: DependencyId,
-    mutationIds?: readonly string[]
+    mutationIds?: readonly string[],
+    signal = this.stateScope.signal
   ): Promise<HostDependencyViewResult> {
-    const view = await this.buildView(id);
+    const definition = this.definitions.get(id);
+    if (!definition) return err({ type: 'unknown-dependency', id });
+    const exec: ProbeExec = {
+      exec: (file, args, opts) => this.deps.exec.exec(file, args, { ...opts, signal }),
+    };
+    const view = await this.probeSlots.run(signal, () => this.probeView(definition, exec));
     if (!view.success) return view;
-    if (!this.disposed) {
-      this.current.settle(
-        (previous) => ({
-          hostId: this.deps.hostId,
-          generation: (previous?.generation ?? 0) + 1,
-          hostElevation: previous?.hostElevation ?? null,
-          dependencies: { ...previous?.dependencies, [id]: view.data },
-        }),
-        { mutationIds }
-      );
-    }
+    if (!this.disposed && !signal.aborted) this.settleDependency(id, view.data, mutationIds);
     return view;
   }
 
-  private async buildView(id: DependencyId): Promise<HostDependencyViewResult> {
-    const definition = this.definitions.get(id);
-    if (!definition) return err({ type: 'unknown-dependency', id });
-    return this.probeSlots.run(this.stateScope.signal, () => this.probeView(definition));
+  private settleDependency(
+    id: string,
+    view: HostDependencyView,
+    mutationIds?: readonly string[]
+  ): void {
+    const previous = peek(this.current);
+    const snapshot = previous ?? this.sweepSnapshot();
+    this.current.settle(
+      {
+        ...snapshot,
+        generation: (previous?.generation ?? 0) + 1,
+        dependencies: { ...snapshot.dependencies, [id]: view },
+      },
+      { mutationIds }
+    );
+    this.sweep?.superseded.add(id);
+    if (!previous) this.current.invalidate();
   }
 
-  private async probeView(definition: HostDependencyDefinition): Promise<HostDependencyViewResult> {
+  private async probeView(
+    definition: HostDependencyDefinition,
+    exec: ProbeExec,
+    retry?: () => void
+  ): Promise<HostDependencyViewResult> {
     const id = definition.id;
     const selections = await this.loadSelections();
     if (!selections.success) return err(selections.error);
-    const { candidates, resolved: auto } = await this.enumerate(definition);
+    const { candidates, resolved: auto } = await this.enumerate(definition, exec);
     const selection = selections.data[id] ?? null;
-    const resolved = selection ? await resolveOverride(id, selection, this.deps.exec) : auto;
+    const resolved = selection ? await resolveOverride(id, selection, exec) : auto;
+    if (selection && !resolved.success && resolved.error.type === 'io') retry?.();
+    const previous = peek(this.current)?.dependencies[id];
+    if (
+      selection &&
+      !resolved.success &&
+      resolved.error.type === 'io' &&
+      previous?.status === 'available' &&
+      isDeepEqual(previous.selection, selection)
+    ) {
+      return ok({ ...previous, candidates });
+    }
     const view: HostDependencyView = {
       hostId: this.deps.hostId,
       definition,
@@ -582,14 +662,12 @@ export class HostDependenciesRuntime {
     return ok(view);
   }
 
-  private async enumerate(definition: HostDependencyDefinition) {
+  private async enumerate(definition: HostDependencyDefinition, exec: ProbeExec = this.deps.exec) {
     const candidates: PathCandidate[] = [];
     const seen = new Set<string>();
     let lookupError: string | undefined;
     for (const command of definition.binaryNames) {
-      const lookup = () => probeCommandPaths(command, this.deps.exec, undefined, this.deps.logger);
-      let result = await lookup();
-      if (!result.success && !this.disposed) result = await lookup();
+      const result = await probeCommandPaths(command, exec);
       // Reuse only this binary's known paths on an inconclusive probe. A completed
       // miss must clear them, and a PATH failure must never resurrect an override.
       if (!result.success) lookupError = result.error;
@@ -599,7 +677,7 @@ export class HostDependenciesRuntime {
             .filter((candidate) => candidate.command === command)
             .map((candidate) => candidate.path);
       for (const path of paths) {
-        const realpath = await resolveRealpath(path, this.deps.exec);
+        const realpath = await resolveRealpath(path, exec);
         const identity = executablePathIdentityKey(realpath);
         if (seen.has(identity)) continue;
         seen.add(identity);

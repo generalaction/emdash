@@ -48,7 +48,7 @@ export function MachineSystemDependenciesCard({
   const installableMissingDependencies = useMemo(
     () =>
       dependencies.filter(
-        (dependency) => dependency.status !== 'available' && dependency.installOptions.length > 0
+        (dependency) => dependency.status === 'missing' && dependency.installOptions.length > 0
       ),
     [dependencies]
   );
@@ -172,7 +172,7 @@ function SystemDependencyRow({
   onDismissFailure: () => void;
 }) {
   const available = dependency.status === 'available';
-  const canInstall = !available && dependency.installOptions.length > 0;
+  const canInstall = dependency.status === 'missing' && dependency.installOptions.length > 0;
 
   return (
     <div className="space-y-2 py-1.5">
@@ -193,7 +193,9 @@ function SystemDependencyRow({
             {installing ? <Loader2 className="size-3.5 animate-spin" /> : 'Install'}
           </Button>
         ) : (
-          <span className="shrink-0 text-xs text-foreground-muted">Not found</span>
+          <span className="shrink-0 text-xs text-foreground-muted">
+            {dependency.status === 'error' ? 'Unverified' : 'Not found'}
+          </span>
         )}
       </div>
       {failure ? (

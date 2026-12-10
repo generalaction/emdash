@@ -10,8 +10,8 @@ import type {
 } from '@core/features/machines/api';
 import { getHostDependencyErrorMessage } from '@core/primitives/host-dependencies/browser/error-message';
 import { useDependencyOperationFailures } from '@core/primitives/host-dependencies/browser/use-dependency-operation-failures';
+import { useSystemDependencySnapshot } from '../api/browser/use-system-dependency-snapshot';
 import type { SystemDependenciesStore } from './machines-store';
-import { useSystemDependencySnapshot } from './use-system-dependency-snapshot';
 
 const systemDependencyInstallKey = (machineId: string | undefined) =>
   ['machines', machineId, 'system-dependencies', 'install'] as const;

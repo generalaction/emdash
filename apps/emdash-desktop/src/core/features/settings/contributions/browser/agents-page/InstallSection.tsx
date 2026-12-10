@@ -163,8 +163,8 @@ const LocalInstallSection = observer(function LocalInstallSection({
   const state: InstallationState = (() => {
     if (isChecking || vm.isInstalling) return 'checking';
     if (selectedInstall?.status === 'available') return 'found';
-    if (vm.status === 'error' && selectedSource.kind === 'auto') return 'unknown';
     if (isOverrideRef(selectedSource) && isOverrideEmpty) return 'uninstalled';
+    if (vm.status === 'error' && selectedSource.kind !== 'method') return 'unknown';
     return 'not-found';
   })();
 

@@ -54,7 +54,11 @@ export function useAgentAvailability({
     assumedInstalledAgents,
     installingAgents,
     getDisabledReason,
-    new Set((statuses ?? []).filter((s) => s.status === 'error').map((s) => s.id))
+    new Set(
+      statuses
+        ? statuses.filter((s) => s.status === 'error').map((s) => s.id)
+        : agents?.map((a) => a.id)
+    )
   );
 
   async function installAgent(agentId: AgentProviderId): Promise<void> {
@@ -65,6 +69,7 @@ export function useAgentAvailability({
 
   return {
     groups,
+    checking: !statuses,
     dependencyData,
     installingAgents,
     installAgent,

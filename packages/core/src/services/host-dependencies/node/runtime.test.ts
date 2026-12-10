@@ -410,9 +410,147 @@ describe('HostDependenciesRuntime.runInstallBatch', () => {
 });
 
 describe('HostDependenciesRuntime snapshot query', () => {
+  it('shares one four-slot sweep across reads and Refresh, including after its 8s foreground budget', async () => {
+    vi.useFakeTimers();
+    const definitions = Array.from({ length: 12 }, (_, i) => ({
+      ...definition,
+      id: `agent-${i}`,
+      binaryNames: [`agent-${i}`],
+    }));
+    const { exec } = createFakeExec({});
+    const attempts = new Map<string, number>();
+    let active = 0;
+    let peak = 0;
+    exec.exec = vi.fn(async (file, args = []) => {
+      if (file === 'id') return { stdout: '0', stderr: '' };
+      if (file === 'realpath') return { stdout: args[0]!, stderr: '' };
+      const name = args[1]!;
+      const call = (attempts.get(name) ?? 0) + 1;
+      attempts.set(name, call);
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      active--;
+      if (name === 'agent-1') throw Object.assign(new Error('missing'), { exitCode: 1 });
+      if (name !== 'agent-0' && call === 1) throw timeout();
+      return { stdout: `/bin/${name}`, stderr: '' };
+    });
+    const warn = vi.fn();
+    const runtime = createRuntime(exec, definitions, { ...noopLogger, warn });
+    try {
+      const reads = Promise.all([runtime.refresh(), runtime.refresh()]);
+      const mutation = runtime
+        .liveHost()
+        .runMutation('refresh', { key: undefined, input: {}, mutationId: 'refresh-while-busy' });
+      const lease = runtime.liveHost().acquireState(undefined, 'current');
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(await mutation).toMatchObject({
+        success: true,
+        data: { data: { dependencies: { 'agent-11': { status: 'error' } } } },
+      });
+      for (const result of await reads) {
+        expect(result.success && result.data.dependencies).toMatchObject({
+          'agent-0': { status: 'available' },
+          'agent-1': { status: 'missing' },
+          'agent-2': { status: 'error' },
+          'agent-11': { status: 'error' },
+        });
+      }
+      const source = await lease.ready();
+      await runtime.refresh();
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect([...attempts.values()]).toEqual(Array(12).fill(1));
+      await runtime.refresh();
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(peak).toBe(4);
+      expect((await snapshotOf(source)).dependencies['agent-11']?.status).toBe('available');
+      expect([...attempts.values()]).toEqual([1, 1, ...Array(10).fill(2)]);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        count: 10,
+        commands: expect.arrayContaining(['which -a agent-11']),
+        longestDurationMs: 5_000,
+      });
+      await lease.release();
+    } finally {
+      runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['deadline', 'quit'])(
+    'cancels outstanding work on %s without logging aborted probes',
+    async (stop) => {
+      vi.useFakeTimers();
+      const { exec } = createFakeExec({});
+      const signals: AbortSignal[] = [];
+      exec.exec = vi.fn(async (_file, _args, opts) => {
+        const signal = opts!.signal!;
+        signals.push(signal);
+        return new Promise<never>((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason))
+        );
+      });
+      const warn = vi.fn();
+      const runtime = createRuntime(
+        exec,
+        Array.from({ length: 8 }, (_, i) => ({ ...definition, id: `agent-${i}` })),
+        { ...noopLogger, warn }
+      );
+      try {
+        const read = runtime.refresh();
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect((await read).success).toBe(true);
+        if (stop === 'quit') runtime.dispose();
+        else await vi.advanceTimersByTimeAsync(82_000);
+        expect(signals).toHaveLength(4);
+        expect(signals.every((signal) => signal.aborted)).toBe(true);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        runtime.dispose();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   const timeout = () => Object.assign(new Error('Timed out after 5000ms'), { exitCode: null });
 
-  it('retries an inconclusive lookup without losing other results and logs each timeout once', async () => {
+  it('cuts off a retry at 90s and joins the same sweep while the cancelled child drains', async () => {
+    vi.useFakeTimers();
+    const cleanup = deferred<string>();
+    const { exec } = createFakeExec({
+      hostElevation: 'root',
+      dependencyProbe: ({ call }) => {
+        if (call === 1) throw timeout();
+        return cleanup.promise;
+      },
+    });
+    const warn = vi.fn();
+    const runtime = createRuntime(exec, [definition], { ...noopLogger, warn });
+    try {
+      const lease = runtime.liveHost().acquireState(undefined, 'current');
+      await vi.advanceTimersByTimeAsync(0);
+      const source = await lease.ready();
+      await vi.advanceTimersByTimeAsync(90_000);
+      const joined = await runtime.refresh();
+      expect(joined.success && joined.data.dependencies['fake-agent']?.status).toBe('error');
+      const lookups = vi
+        .mocked(exec.exec)
+        .mock.calls.filter(([file, args]) => file === 'which' && args?.[0] === '-a');
+      expect(lookups).toHaveLength(2);
+      expect(lookups[1]?.[2]?.signal?.aborted).toBe(true);
+      expect(warn).toHaveBeenCalledOnce();
+      cleanup.resolve('/late');
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await snapshotOf(source)).dependencies['fake-agent']?.resolved).toBeNull();
+      expect(warn).toHaveBeenCalledOnce();
+      await lease.release();
+    } finally {
+      runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('publishes the first pass, retries only failed lookups later and logs one summary', async () => {
+    vi.useFakeTimers();
     const warn = vi.fn();
     const { exec } = createFakeExec({
       dependencyProbe: ({ call }) => {
@@ -429,21 +567,42 @@ describe('HostDependenciesRuntime snapshot query', () => {
         : execNormally(file, args, opts);
     const runtime = createRuntime(
       exec,
-      [definition, { ...definition, id: 'sibling', binaryNames: ['sibling'] }],
+      [
+        { ...definition, binaryNames: ['fake-agent', 'sibling'] },
+        { ...definition, id: 'sibling', binaryNames: ['sibling'] },
+      ],
       { ...noopLogger, warn }
     );
-    const snapshot = await runtime.refresh();
-    expect(snapshot.success && snapshot.data.dependencies).toMatchObject({
-      'fake-agent': { status: 'available', resolved: { path: '/bin/fake-agent' } },
-      sibling: { status: 'available', resolved: { path: siblingPath } },
-    });
-    expect(warn).toHaveBeenCalledOnce();
-    expect(warn).toHaveBeenCalledWith(expect.any(String), {
-      command: 'which -a fake-agent',
-      durationMs: expect.any(Number),
-      message: expect.stringContaining('Timed out after 5000ms'),
-    });
-    runtime.dispose();
+    try {
+      exec.exec = vi.fn(exec.exec);
+      const lease = runtime.liveHost().acquireState(undefined, 'current');
+      await vi.advanceTimersByTimeAsync(0);
+      const source = await lease.ready();
+      expect((await snapshotOf(source)).dependencies['fake-agent']?.resolved?.path).toBe(
+        siblingPath
+      );
+      await runtime.refresh();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await snapshotOf(source)).dependencies['fake-agent']?.resolved?.path).toBe(
+        '/bin/fake-agent'
+      );
+      expect(
+        vi
+          .mocked(exec.exec)
+          .mock.calls.filter(([file, args]) => file === 'which' && args?.includes('sibling'))
+      ).toHaveLength(2);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+        count: 1,
+        commands: ['which -a fake-agent'],
+        longestDurationMs: expect.any(Number),
+      });
+      await lease.release();
+    } finally {
+      runtime.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it('keeps a cold lookup failure distinct from absence, including after install', async () => {
@@ -479,7 +638,7 @@ describe('HostDependenciesRuntime snapshot query', () => {
       '/bin/fake-agent'
     );
     outcome = 'timeout';
-    for (const id of [undefined, 'fake-agent']) {
+    for (const id of ['fake-agent', undefined]) {
       const refreshed = await runtime.refresh(id);
       expect(refreshed.success && refreshed.data.dependencies['fake-agent']).toMatchObject({
         status: 'available',
@@ -488,8 +647,8 @@ describe('HostDependenciesRuntime snapshot query', () => {
     }
     outcome = 'missing';
     probe.mockClear();
-    const missing = await runtime.refresh();
-    expect(missing.success && missing.data.dependencies['fake-agent']?.status).toBe('missing');
+    const missing = await runtime.resolve('fake-agent');
+    expect(missing).toMatchObject({ success: false, error: { type: 'missing' } });
     expect(probe).toHaveBeenCalledOnce();
     runtime.dispose();
   });
@@ -591,10 +750,8 @@ describe('HostDependenciesRuntime snapshot query', () => {
     const fullRefresh = runtime.refresh();
     await fullProbeStarted.promise;
 
-    const partialRefresh = await runtime.refresh('fake-agent');
-    expect(partialRefresh.success && partialRefresh.data.dependencies['fake-agent']?.status).toBe(
-      'available'
-    );
+    const resolved = await runtime.resolve('fake-agent');
+    expect(resolved.success).toBe(true);
 
     staleProbe.resolve(null);
     await fullRefresh;
