@@ -7,16 +7,17 @@ home=$(mktemp -d)
 export HOME="$home"
 socket="$home/test socket"
 server() { node "$entry" "$1" --socket "$socket"; }
-start() {
-  server start
+wait_for_pid() {
   for ((i=0; i<100; i++)); do
     if read -r daemon 2>/dev/null < "$socket.pid" && [[ $daemon =~ ^[1-9][0-9]*$ ]]; then return; fi
     sleep .05
   done
   return 1
 }
+start() { server start && wait_for_pid; }
 cleanup() {
   server stop >/dev/null 2>&1 || true
+  if [[ -n ${foreground:-} ]]; then kill "$foreground" 2>/dev/null || true; wait "$foreground" || true; fi
   if [[ -n ${sleeper:-} ]]; then kill "$sleeper" 2>/dev/null || true; wait "$sleeper" || true; fi
   rm -rf "$home"
 }
@@ -57,3 +58,17 @@ for state in 'listening' 'unlinked'; do
   [[ -z $status || $status == Z* ]]
   echo "PASS: $state: $result"
 done
+
+ln -s "$(dirname "$entry")" "$home/dist link"
+(cd "$home" && exec node --enable-source-maps 'dist link/index.mjs' serve --socket "$socket") >"$home/serve.log" 2>&1 &
+foreground=$!
+wait_for_pid
+[[ $daemon == "$foreground" ]]
+result=$(server stop)
+[[ $result == "workspace-server daemon stopped at $socket" ]]
+exit_code=0
+wait "$foreground" || exit_code=$?
+unset foreground
+[[ $exit_code == 143 ]]
+test ! -e "$socket.pid"
+echo "PASS: --enable-source-maps with symlinked entry: $result; foreground daemon exited 143"

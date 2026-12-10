@@ -177,10 +177,13 @@ consumption is added.
 3. Check the process owner and command line (`/proc/<pid>/cmdline` on Linux,
    `/bin/ps` on macOS). `start` always passes the Node executable, workspace-server
    entrypoint, `serve --socket`, and the selected socket path. Older installed
-   versions are recognized even after the installer switches `current`.
-   A different user, program, or socket means a stale pid: remove the file and
-   report `not-running`. If inspection is unavailable, keep the file and report
-   the pid for manual inspection. Foreground servers should pass an explicit
+   versions are recognized even after the installer switches `current`. The check
+   accounts for symlinks and foreground Node options such as `--enable-source-maps`
+   and the `--require`/`--import` hooks used by tsx.
+   A confirmed different user, program, or socket means a stale pid: remove the
+   file and report `not-running`. If inspection is denied or a `serve --socket`
+   invocation has an unrecognized launcher, keep the pid file, do not signal, and
+   report the pid for manual inspection. Foreground servers should pass an explicit
    socket path: a path supplied only by configuration is not visible in argv.
 4. Send `SIGTERM` to the verified process, even if its socket was deleted or
    stopped answering. If the process has just exited (`ESRCH`), remove the pid

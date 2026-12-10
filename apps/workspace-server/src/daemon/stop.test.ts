@@ -85,7 +85,7 @@ describe('stopDaemon', () => {
   it.each([
     ['another program', { text: '/bin/sleep\u0000300', separator: '\0' as const }],
     ['another socket', serve('/other.sock')],
-    ['an inaccessible process', null],
+    ['a gone or other-user process', null],
   ] as const)('does not signal %s even with a healthy listener', async (_name, command) => {
     const socketPath = await tempSocketPath();
     const paths = daemonPaths(socketPath);
@@ -107,7 +107,7 @@ describe('stopDaemon', () => {
     await expect(readFile(paths.pidPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('keeps the pid when identity inspection is unavailable', async () => {
+  it.each(['denied', 'unknown launcher'])('keeps the pid for %s', async (reason) => {
     const socketPath = await tempSocketPath();
     const paths = daemonPaths(socketPath);
     await writePidFile(paths.pidPath, NO_SUCH_PID);
@@ -116,7 +116,8 @@ describe('stopDaemon', () => {
       socketPath,
       signaler,
       readCommand: async () => {
-        throw new Error('ps unavailable');
+        if (reason === 'denied') throw new Error('ps unavailable');
+        return { separator: '\0', text: ['wrapper', 'serve', '--socket', socketPath].join('\0') };
       },
     });
     expect(signaler.mock.calls).toEqual([[NO_SUCH_PID, 0]]);

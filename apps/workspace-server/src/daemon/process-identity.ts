@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createBoundExec, ExecError } from '@emdash/core/services/exec/api';
@@ -17,8 +17,10 @@ async function readCommand(pid: number, timeoutMs: number): Promise<Command | nu
         separator: '\0',
         cwd: () => readlinkSync(`/proc/${pid}/cwd`),
       };
-    } catch {
-      // Gone or inaccessible target vs. a host without a working procfs.
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code !== 'ENOENT' && code !== 'ESRCH') throw error;
+      // Distinguish a gone target from a host without a working procfs.
       readFileSync('/proc/self/cmdline');
       return null;
     }
@@ -42,78 +44,104 @@ export async function isDaemonForSocket(
   pid: number,
   socketPath: string,
   read: ReadDaemonCommand = readCommand,
-  timeoutMs = 500
+  timeoutMs = 500,
+  realpath: (path: string) => string = realpathSync
 ): Promise<Result<boolean, { type: 'identity'; message: string }>> {
   try {
     const command = await read(pid, Math.max(1, Math.min(500, timeoutMs)));
     if (!command) return ok(false);
-    const { separator } = command;
-    let { text } = command;
-    // A foreground `node dist/index.mjs serve ...` keeps a relative script in argv.
-    // start's detached child always has an absolute script, including on older releases.
-    const [node, script] = text.split(separator, 2);
-    if (
-      (node === 'node' || node === process.execPath) &&
-      script &&
-      !isAbsolute(script) &&
-      basename(script) === basename(process.argv[1] ?? '')
-    ) {
-      if (!command.cwd) throw new Error('Unknown foreground server cwd');
-      const entry = realpathSync(`${command.cwd()}/${script}`);
-      text = node + separator + entry + text.slice(node.length + separator.length + script.length);
-    }
-    // start uses process.execPath and process.argv[1] for both source and extracted builds.
-    const launchers = [
-      [process.execPath, process.argv[1]],
-      ['node', process.argv[1]],
-    ];
-    const root = join(homedir(), '.emdash/workspace-server/');
-    // The bundled node resolves symlinks (including HOME); argv[1] may still name "current".
-    const installed = /^([^\0]+?\/)(versions\/\d+\.\d+\.\d+[\w.+-]*|current)\/node/.exec(text);
-    if (
-      installed &&
-      (installed[1] === root || (existsSync(root) && installed[1] === `${realpathSync(root)}/`))
-    ) {
-      for (const scriptRoot of [root, installed[1]]) {
-        for (const dir of [installed[2], 'current']) {
-          launchers.push([installed[0], `${scriptRoot}${dir}/dist/index.mjs`]);
-        }
-      }
-    }
-    for (const launcher of launchers) {
-      const program = launcher.join(separator);
-      if (text === program) throw new Error('Socket path is implicit');
-      const prefix = program + separator;
-      if (!text.startsWith(prefix)) continue;
-      const args = text.slice(prefix.length);
-      if (args === 'serve') throw new Error('Socket path is implicit');
-      // ps flattens argv. Match complete known prefixes; splitting on spaces breaks paths.
-      const match = new RegExp(
-        `^(?:serve${separator})?--socket(?:-path)?(?:[=${separator}]([^\\0]+))?$`,
-        's'
-      ).exec(args);
-      if (!match) return ok(false);
-      let path = match[1];
-      if (!path) throw new Error('Socket path is implicit');
-      if (!isAbsolute(path)) {
-        if (!command.cwd) throw new Error('Unknown daemon cwd');
-        path = `${command.cwd()}/${path}`;
-      }
-      if (path === socketPath) return ok(true);
-      // The socket itself may have been unlinked. Compare its directories, not its inode.
-      if (basename(path) !== basename(socketPath)) return ok(false);
+    const { text, separator: sep } = command;
+    if (!text) throw new Error('Empty command line');
+    const physical = (path: string) => {
       try {
-        return ok(realpathSync(dirname(path)) === realpathSync(dirname(socketPath)));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ok(false);
-        throw error;
+        return realpath(path);
+      } catch {
+        return path;
       }
+    };
+    const same = (a: string, b: string) => a === b || physical(a) === physical(b);
+    const absolute = (path: string) => {
+      if (isAbsolute(path)) return path;
+      if (!command.cwd) throw new Error('Unknown foreground server cwd');
+      return `${command.cwd()}/${path}`;
+    };
+    // Work back from the socket option so a space inside a ps path isn't an argv boundary.
+    const tail = new RegExp(
+      `(?:${sep}serve)?${sep}--socket(?:-path)?(?:[=${sep}]([^\\0]+))?$`,
+      's'
+    ).exec(text);
+    const launch = tail ? text.slice(0, tail.index) : text.replace(new RegExp(`${sep}serve$`), '');
+    const node =
+      (sep === ' ' && /^(\/.*?\/node)(?= )/.exec(launch)?.[1]) || launch.split(sep, 1)[0]!;
+    const executable = isAbsolute(node)
+      ? node
+      : command.cwd && node.includes('/')
+        ? absolute(node)
+        : undefined;
+    const entries: string[] = [];
+    if ((node === 'node' || (executable && same(executable, process.execPath))) && process.argv[1])
+      entries.push(process.argv[1]);
+    // current can already point at the new release while the old bundled Node is still alive.
+    const root = join(homedir(), '.emdash/workspace-server');
+    const installed = /^(.*)\/(versions\/\d+\.\d+\.\d+[\w.+-]*|current)\/node$/.exec(
+      executable ? physical(executable) : ''
+    );
+    if (installed && same(installed[1]!, root)) {
+      entries.push(
+        join(root, installed[2]!, 'dist/index.mjs'),
+        join(root, 'current/dist/index.mjs')
+      );
     }
-    return ok(false);
+    const script = nodeEntrypoint(launch.slice(node.length + 1), sep);
+    const recognized =
+      script &&
+      !script.includes('\0') &&
+      (isAbsolute(script) || command.cwd) &&
+      entries.some((entry) => same(entry, absolute(script)));
+    if (!recognized) {
+      // An opaque launcher may be ours. A lifecycle subcommand is never the daemon.
+      if (
+        new RegExp(`${sep}serve(?:${sep}--socket(?:-path)?(?:[=${sep}]|$)|$)`).test(text) ||
+        (tail && entries.length && !new RegExp(`${sep}(?:start|stop|status)$`).test(launch))
+      )
+        throw new Error('Unrecognized serve launcher');
+      return ok(false);
+    }
+    if (!tail?.[1]) throw new Error('Socket path is implicit');
+    const path = absolute(tail[1]);
+    // For an unlinked socket we can still resolve the containing directory.
+    return ok(
+      same(path, socketPath) ||
+        (basename(path) === basename(socketPath) && same(dirname(path), dirname(socketPath)))
+    );
   } catch (error) {
     return err({
       type: 'identity',
       message: `Cannot verify workspace daemon pid ${pid}; check the process before continuing: ${error instanceof Error ? error.message : String(error)}`,
     });
   }
+}
+
+// Only consume Node options with known arity, never an intervening script or an eval command.
+// Unknown options leave the launcher unverified. In particular --require/--import need a value.
+function nodeEntrypoint(args: string, sep: string): string {
+  const toggle =
+    /^--(?:enable-source-maps|trace-warnings|trace-uncaught|no-warnings|inspect(?:-brk)?(?:=.*)?)$/;
+  const withValue =
+    /^(?:--(?:require|import|loader|experimental-loader|conditions|max-old-space-size)|-r|-C)(?:=.*)?$/;
+  while (args.startsWith('-')) {
+    const end = args.indexOf(sep);
+    if (end < 0) return '';
+    const flag = args.slice(0, end);
+    args = args.slice(end + 1);
+    if (flag === '--') break;
+    if (toggle.test(flag)) continue;
+    if (!withValue.test(flag)) return '';
+    if (!flag.includes('=')) {
+      const valueEnd = args.indexOf(sep);
+      if (valueEnd < 0) return '';
+      args = args.slice(valueEnd + 1);
+    }
+  }
+  return args;
 }
