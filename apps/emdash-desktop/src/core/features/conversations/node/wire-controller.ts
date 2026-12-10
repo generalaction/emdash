@@ -465,9 +465,9 @@ export function createConversationsWireController(
                   transcriptMatches &&
                   !state.isGenerating &&
                   !state.agentTurnActive &&
-                  state.queuedPrompts.length === 0 &&
-                  state.pendingPermissions.length === 0 &&
-                  state.backgroundAgentCount === 0;
+                  (state.queuedPrompts?.length ?? 0) === 0 &&
+                  (state.pendingPermissions?.length ?? 0) === 0 &&
+                  (state.backgroundAgentCount ?? 0) === 0;
               } catch {
                 sessionVerifiedIdle = false;
               }

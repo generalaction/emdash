@@ -728,8 +728,8 @@ export class AcpChatStore {
     const wasWorking = Boolean(
       currentSessionState?.isGenerating ||
       currentSessionState?.agentTurnActive ||
-      (currentSessionState?.queuedPrompts.length ?? 0) > 0 ||
-      (currentSessionState?.pendingPermissions.length ?? 0) > 0 ||
+      (currentSessionState?.queuedPrompts?.length ?? 0) > 0 ||
+      (currentSessionState?.pendingPermissions?.length ?? 0) > 0 ||
       (currentSessionState?.backgroundAgentCount ?? 0) > 0 ||
       currentSessionState?.transcript?.activeTurn != null ||
       this.unconfirmedPromptIds.length > 0 ||
