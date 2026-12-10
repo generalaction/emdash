@@ -43,6 +43,18 @@ export async function stopDaemon(
     return ok({ status: 'not-running' as const, paths, pid: pid.data });
   }
 
+  // serve writes the pid file only once its socket listens, and removes it before closing the
+  // socket. A pid file with no listener was left by a daemon that died uncleanly, and its pid may
+  // now belong to an unrelated process: drop the file without signalling. A daemon whose socket
+  // accepts but does not answer health is wedged, and still gets SIGTERM.
+  const health = await (options.probe ?? probeDaemon)(paths.socketPath, {
+    timeoutMs: Math.min(1_000, options.timeoutMs ?? 5_000),
+  });
+  if (!health.success && health.error.type === 'not-running') {
+    await removePidFile(paths.pidPath);
+    return ok({ status: 'not-running' as const, paths, pid: pid.data });
+  }
+
   try {
     signaler(pid.data, 'SIGTERM');
   } catch (error) {

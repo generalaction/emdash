@@ -1,9 +1,12 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { daemonPaths } from './paths';
-import { writePidFile } from './pid-file';
+import { writePidFile, type ProcessSignal } from './pid-file';
 import { stopDaemon } from './stop';
 
 const health = {
@@ -67,6 +70,56 @@ describe('stopDaemon', () => {
         pid: NO_SUCH_PID,
       },
     });
+    await expect(readFile(paths.pidPath, 'utf8')).rejects.toThrow();
+  });
+
+  it('does not signal a live process from a pid file whose socket has no listener', async () => {
+    const socketPath = await tempSocketPath();
+    const paths = daemonPaths(socketPath);
+    // A same-user process that took over the pid of a daemon that died without cleaning up.
+    const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: 'ignore',
+    });
+    try {
+      await once(unrelated, 'spawn');
+      const pid = unrelated.pid!;
+      await writePidFile(paths.pidPath, pid);
+
+      const result = await stopDaemon({ socketPath, timeoutMs: 500 });
+      // Had the child been signalled, Node would have collected it by now and recorded the signal.
+      await delay(300);
+
+      expect(unrelated.signalCode).toBeNull();
+      expect(unrelated.exitCode).toBeNull();
+      expect(result).toMatchObject({ success: true, data: { status: 'not-running', pid } });
+      await expect(readFile(paths.pidPath, 'utf8')).rejects.toThrow();
+    } finally {
+      unrelated.kill('SIGKILL');
+    }
+  });
+
+  it('still sends SIGTERM to a live daemon whose socket does not answer health', async () => {
+    const socketPath = await tempSocketPath();
+    const paths = daemonPaths(socketPath);
+    await writePidFile(paths.pidPath, NO_SUCH_PID);
+    const signals: ProcessSignal[] = [];
+
+    const result = await stopDaemon({
+      socketPath,
+      sleep: async () => {},
+      signaler: (_pid, signal = 'SIGTERM') => {
+        if (signal === 0 && signals.includes('SIGTERM')) throw new Error('dead');
+        signals.push(signal);
+        return true;
+      },
+      probe: async () => ({
+        success: false,
+        error: { type: 'unhealthy' as const, message: 'health timed out' },
+      }),
+    });
+
+    expect(signals).toContain('SIGTERM');
+    expect(result).toMatchObject({ success: true, data: { status: 'stopped', pid: NO_SUCH_PID } });
     await expect(readFile(paths.pidPath, 'utf8')).rejects.toThrow();
   });
 });

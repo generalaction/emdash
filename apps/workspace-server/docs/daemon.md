@@ -172,9 +172,13 @@ consumption is added.
 1. Read `<socketPath>.pid`.
 2. If the pid file is missing or the process is already gone, remove the stale pid
    file and report `not-running`.
-3. Send `SIGTERM` to the recorded pid.
-4. Poll until the process is gone and the socket no longer answers `health`.
-5. Remove the pid file.
+3. Probe the socket. If nothing listens on it, the pid file was left by a daemon
+   that died uncleanly and its pid may now belong to another process: remove the
+   pid file and report `not-running` without sending a signal. A socket that
+   accepts but does not answer `health` still counts as a running daemon.
+4. Send `SIGTERM` to the recorded pid.
+5. Poll until the process is gone and the socket no longer answers `health`.
+6. Remove the pid file.
 
 There is no automatic `SIGKILL` escalation. A stuck process should be surfaced to
 the caller rather than hidden.
