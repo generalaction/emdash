@@ -35,3 +35,7 @@ export function executeHeaderTitle(item: ChatExecute): ExecuteHeaderTitle {
   if (firstLine) return { text: firstLine, mono: true };
   return { text: 'Execute', mono: false };
 }
+
+export function executeCommandText(command: string): string {
+  return `$ ${(command || '…').replace(/\r?\n/g, '\n  ')}`;
+}
