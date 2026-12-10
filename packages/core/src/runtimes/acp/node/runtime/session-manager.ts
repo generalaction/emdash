@@ -207,7 +207,14 @@ export class SessionManager {
     });
   }
 
-  async attach(input: AcpStartInput): Promise<Result<{ sessionId: string | null }, AcpStartError>> {
+  async attach(
+    input: AcpStartInput
+  ): Promise<
+    Result<
+      { sessionId: string | null; unstarted: boolean; hasPendingInitialQueue: boolean },
+      AcpStartError
+    >
+  > {
     await this.retained.get(input.conversationId)?.waitForEviction();
     const existing = this.getOrRestoreHandle(input.conversationId);
     const entry =
@@ -219,7 +226,12 @@ export class SessionManager {
       });
     if (existing) entry.refreshDescriptor(input);
     entry.saveIntent();
-    return ok({ sessionId: entry.descriptor.sessionId });
+    return ok({
+      sessionId: entry.descriptor.sessionId,
+      unstarted: entry.canStartFresh,
+      hasPendingInitialQueue:
+        !entry.initialQueueConsumed && Boolean(entry.descriptor.initialQueue?.length),
+    });
   }
 
   async startSession(

@@ -111,7 +111,10 @@ export class AcpLiveSession {
   private constructor(
     readonly conversationId: string,
     private readonly client: ConversationsClient['acp'],
-    private startMode: AcpSessionStartMode
+    private startMode: AcpSessionStartMode,
+    private unstartedValue: boolean,
+    private hasProviderSessionValue: boolean,
+    private hasPendingInitialQueueValue: boolean | undefined
   ) {
     const key = { conversationId };
     // Subscribe to individual states: remote(model) waits for *every* state acquisition
@@ -165,6 +168,18 @@ export class AcpLiveSession {
     };
   }
 
+  get unstarted(): boolean {
+    return this.unstartedValue;
+  }
+
+  get hasProviderSession(): boolean {
+    return this.hasProviderSessionValue;
+  }
+
+  get hasPendingInitialQueue(): boolean | undefined {
+    return this.hasPendingInitialQueueValue;
+  }
+
   static async create(conversationId: string): Promise<AcpLiveSession> {
     const client = (await getConversationsClient()).acp;
     const result = await withTimeout(
@@ -177,7 +192,10 @@ export class AcpLiveSession {
     const session = new AcpLiveSession(
       conversationId,
       client,
-      result.data.sessionId ? 'resume' : 'fresh'
+      result.data.sessionId ? 'resume' : 'fresh',
+      result.data.unstarted ?? false,
+      result.data.sessionId !== null,
+      result.data.hasPendingInitialQueue
     );
     try {
       await withTimeout(session.sessionState.ready, 'Timed out connecting ACP live models');
@@ -202,6 +220,9 @@ export class AcpLiveSession {
       if (validation !== this.validation || this.disposed) return;
       if (!result.success) throw new AcpStartError(result.error);
       this.startMode = result.data.sessionId ? 'resume' : 'fresh';
+      this.unstartedValue = result.data.unstarted ?? false;
+      this.hasProviderSessionValue = result.data.sessionId !== null;
+      this.hasPendingInitialQueueValue = result.data.hasPendingInitialQueue;
       await withTimeout(this.refreshStates(), 'Timed out refreshing ACP session', 10_000, signal);
       if (!this.disposed && !signal.aborted && validation === this.validation)
         runInAction(() => this.usableState.set(true));
@@ -215,7 +236,10 @@ export class AcpLiveSession {
       { conversationId: this.conversationId, mode },
       { timeoutMs: 0 }
     );
-    if (result.success) this.startMode = 'resume';
+    if (result.success) {
+      this.startMode = 'resume';
+      this.hasProviderSessionValue = true;
+    }
     return result;
   }
 
@@ -243,10 +267,15 @@ export class AcpLiveSession {
     promptId: string = crypto.randomUUID()
   ): Promise<Result<{ queued: boolean }, unknown>> {
     try {
-      return await this.client.sendPrompt(
+      const result = await this.client.sendPrompt(
         { conversationId: this.conversationId, promptId, prompt, placement },
         { timeoutMs: 0 }
       );
+      if (result.success) {
+        this.unstartedValue = false;
+        this.hasPendingInitialQueueValue = false;
+      }
+      return result;
     } catch (error) {
       if (error instanceof WireError && error.delivery === 'not-sent') throw error;
       throw new AcpPromptDeliveryUnknownError(promptId, error);

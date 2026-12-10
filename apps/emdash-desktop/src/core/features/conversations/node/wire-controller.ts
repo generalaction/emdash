@@ -326,9 +326,26 @@ export function createConversationsWireController(
         const runtimeTarget = await startTarget(conversationId);
         const input = runtimeTarget.acpInput;
         if (!input) throw missingAcpInputError(runtimeTarget);
-        return withConversationRuntime(options, Promise.resolve(runtimeTarget), (client) =>
-          client.acp.attach(input, callOptions(meta))
+        const result = await withConversationRuntime(
+          options,
+          Promise.resolve(runtimeTarget),
+          (client) => client.acp.attach(input, callOptions(meta))
         );
+        if (
+          options.transcriptCache &&
+          result.success &&
+          result.data.unstarted === true &&
+          !result.data.hasPendingInitialQueue &&
+          !options.transcriptCache.getSnapshot(conversationId, result.data.sessionId)
+        ) {
+          options.transcriptCache.saveSnapshot({
+            conversationId,
+            sessionId: result.data.sessionId,
+            turns: [],
+            nextCursor: null,
+          });
+        }
+        return result;
       },
       startSession: async ({ conversationId, mode }, meta) => {
         if (mode === 'fresh') {
@@ -355,19 +372,23 @@ export function createConversationsWireController(
         if (
           options.transcriptCache &&
           input.before === undefined &&
+          input.subagentSessionId === undefined &&
           result.success &&
           result.data.kind === 'available'
         ) {
-          if (result.data.turns.length > 0) {
-            options.transcriptCache.saveSnapshot({
-              conversationId: input.conversationId,
-              sessionId: runtimeTarget.sessionId,
-              turns: result.data.turns,
-              nextCursor: result.data.nextCursor,
-            });
-          } else {
-            options.transcriptCache.delete(input.conversationId);
-          }
+          const currentSessionId = await readCurrentConversationSessionId(
+            options,
+            input.conversationId,
+            runtimeTarget.sessionId
+          );
+          options.transcriptCache.saveSnapshot({
+            conversationId: input.conversationId,
+            sessionId: currentSessionId,
+            turns: result.data.turns,
+            nextCursor: result.data.nextCursor,
+            generation: result.data.position.generation,
+            historyRevision: result.data.position.historyRevision,
+          });
         }
         return result;
       },
@@ -635,4 +656,22 @@ async function openAttachmentDownload(
       data: { meta: result.data.meta, source: result.data.chunks() },
     };
   });
+}
+
+async function readCurrentConversationSessionId(
+  options: Pick<CreateConversationsWireControllerOptions, 'db' | 'resolveTarget'>,
+  conversationId: string,
+  fallback: string | null
+): Promise<string | null> {
+  if (options.resolveTarget) return fallback;
+  try {
+    const [row] = await options.db
+      .select({ providerSessionId: conversations.providerSessionId })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .limit(1);
+    return row ? row.providerSessionId : fallback;
+  } catch {
+    return fallback;
+  }
 }

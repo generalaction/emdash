@@ -110,6 +110,28 @@ describe('AcpChatStateCache', () => {
     expect(cache.take('conv-2', null)).toBeUndefined();
     expect(warm2.dispose).toHaveBeenCalledOnce();
   });
+
+  it('tracks verified-empty conversations with session mismatch, park clearing, and TTL expiry', () => {
+    vi.useFakeTimers();
+    const cache = new AcpChatStateCache({ maxEntries: 4, ttlMs: 5_000 });
+
+    cache.markKnownEmpty('conv-empty', 'sess-1');
+    expect(cache.size).toBe(0);
+    expect(cache.isKnownEmpty('conv-empty', 'sess-1')).toBe(true);
+    expect(cache.isKnownEmpty('conv-empty', 'sess-other')).toBe(false);
+    // Mismatch clears the stale knownEmpty marker.
+    expect(cache.isKnownEmpty('conv-empty', 'sess-1')).toBe(false);
+
+    cache.markKnownEmpty('conv-empty', 'sess-2');
+    const populated = fakeChatState(1);
+    cache.park('conv-empty', populated.state, 'sess-2');
+    expect(cache.isKnownEmpty('conv-empty', 'sess-2')).toBe(false);
+
+    cache.markKnownEmpty('conv-expire', 'sess-3');
+    vi.advanceTimersByTime(5_000);
+    expect(cache.isKnownEmpty('conv-expire', 'sess-3')).toBe(false);
+    cache.clear();
+  });
 });
 
 describe('acp-transcript-prefetch', () => {
@@ -167,5 +189,13 @@ describe('acp-transcript-prefetch', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(consumePrefetchedAcpHistory('conv-fail', 3_100)).toBeNull();
+
+    // Null cache misses must not be cached for 30s so a subsequent snapshot write is seen.
+    getCachedHistory.mockResolvedValueOnce(null);
+    prefetchAcpCachedHistory('conv-miss', 4_000);
+    await vi.waitFor(() => expect(getCachedHistory).toHaveBeenCalledTimes(4));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(consumePrefetchedAcpHistory('conv-miss', 4_100)).toBeNull();
   });
 });

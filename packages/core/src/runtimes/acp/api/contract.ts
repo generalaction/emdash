@@ -54,7 +54,11 @@ const terminalOutputKeySchema = z.object({ terminalId: z.string() });
 export const acpApiContract = defineContract({
   attach: fallible({
     input: acpStartInputSchema,
-    data: z.object({ sessionId: z.string().nullable() }),
+    data: z.object({
+      sessionId: z.string().nullable(),
+      unstarted: z.boolean().optional(),
+      hasPendingInitialQueue: z.boolean().optional(),
+    }),
     error: acpStartErrorSchema,
   }),
   startSession: fallible({

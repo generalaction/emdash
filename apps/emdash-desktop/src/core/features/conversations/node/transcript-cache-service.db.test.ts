@@ -82,7 +82,7 @@ describe('TranscriptCacheService', () => {
     expect(service.getSnapshot('conv-2', 'sess-new')?.turns).toHaveLength(1);
   });
 
-  it('deletes stale cache rows when empty turns are saved or deleted explicitly', () => {
+  it('persists verified empty snapshots and deletes rows only on explicit delete', () => {
     const dbPath = tempDbPath();
     const service = createTranscriptCacheService({ databasePath: dbPath });
     services.push(service);
@@ -92,16 +92,28 @@ describe('TranscriptCacheService', () => {
       sessionId: 'sess-1',
       turns: [makeTurn(0)],
       nextCursor: null,
+      generation: 'gen-1',
+      historyRevision: 1,
+      updatedAt: 10_000,
     });
-    expect(service.getSnapshot('conv-1', 'sess-1')).not.toBeNull();
+    expect(service.getSnapshot('conv-1', 'sess-1')?.turns).toHaveLength(1);
 
+    // Verified empty snapshot overwrites stale turns and remains readable as an empty cache hit.
     service.saveSnapshot({
       conversationId: 'conv-1',
       sessionId: 'sess-1',
       turns: [],
       nextCursor: null,
+      generation: 'gen-2',
+      historyRevision: 0,
+      updatedAt: 10_005,
     });
-    expect(service.getSnapshot('conv-1', 'sess-1')).toBeNull();
+    expect(service.getSnapshot('conv-1', 'sess-1')).toEqual({
+      turns: [],
+      nextCursor: null,
+      sessionId: 'sess-1',
+      updatedAt: 10_005,
+    });
 
     service.saveSnapshot({
       conversationId: 'conv-2',
@@ -111,6 +123,62 @@ describe('TranscriptCacheService', () => {
     });
     service.delete('conv-2');
     expect(service.getSnapshot('conv-2', 'sess-2')).toBeNull();
+  });
+
+  it('fences stale older historyRevision writes on the same session and generation', () => {
+    const dbPath = tempDbPath();
+    const service = createTranscriptCacheService({ databasePath: dbPath });
+    services.push(service);
+
+    const newer = [makeTurn(0, 'first'), makeTurn(1, 'second')];
+    const older = [makeTurn(0, 'first')];
+
+    service.saveSnapshot({
+      conversationId: 'conv-fence',
+      sessionId: 'sess-1',
+      turns: newer,
+      nextCursor: null,
+      generation: 'gen-1',
+      historyRevision: 5,
+      updatedAt: 20_000,
+    });
+
+    // Late out-of-order response from the same session + generation with lower revision is ignored.
+    service.saveSnapshot({
+      conversationId: 'conv-fence',
+      sessionId: 'sess-1',
+      turns: older,
+      nextCursor: null,
+      generation: 'gen-1',
+      historyRevision: 3,
+      updatedAt: 20_500,
+    });
+    expect(service.getSnapshot('conv-fence', 'sess-1')?.turns).toEqual(newer);
+
+    // Higher revision on same generation updates cleanly.
+    const newest = [...newer, makeTurn(2, 'third')];
+    service.saveSnapshot({
+      conversationId: 'conv-fence',
+      sessionId: 'sess-1',
+      turns: newest,
+      nextCursor: null,
+      generation: 'gen-1',
+      historyRevision: 6,
+      updatedAt: 21_000,
+    });
+    expect(service.getSnapshot('conv-fence', 'sess-1')?.turns).toEqual(newest);
+
+    // Different generation (new activation) resets revision counter and updates cleanly.
+    service.saveSnapshot({
+      conversationId: 'conv-fence',
+      sessionId: 'sess-1',
+      turns: older,
+      nextCursor: null,
+      generation: 'gen-2',
+      historyRevision: 1,
+      updatedAt: 22_000,
+    });
+    expect(service.getSnapshot('conv-fence', 'sess-1')?.turns).toEqual(older);
   });
 
   it('trims oldest turns and updates nextCursor when a snapshot exceeds maxPayloadBytes', () => {
