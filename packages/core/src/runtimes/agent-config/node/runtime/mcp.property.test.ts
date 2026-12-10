@@ -7,6 +7,8 @@
  *    runnable (has a command or a url) whenever any of those providers' entries is.
  * 2. Isolation: `saveServer(S)` leaves every other server in every provider's file as it was,
  *    puts S in exactly the selected providers' files, and removes it from the others.
+ * 3. Untouched: `saveServer(S)` does not write, create or reformat the file of a provider that
+ *    is not selected and does not hold S, even when the adapter cannot parse that file.
  *
  * Guards:
  * - 33871c7258 fix(mcp): prefer runnable server entries (#2641): a provider entry with many
@@ -219,5 +221,39 @@ describe('AgentMcpConfigManager', () => {
         }
       )
     );
+  });
+
+  it('leaves the files of unselected providers without the server untouched', async () => {
+    const fs = memoryFs();
+    const codexToml = '# my codex settings\nmodel = "o3" # preferred\n';
+    const opencodeJsonc = '{\n  // c\n  "mcp": {}\n}\n';
+    fs.files.set('beta.toml', codexToml);
+    fs.files.set('gamma.json', opencodeJsonc);
+
+    const result = await makeManager(fs).saveServer({
+      name: 'docs',
+      transport: 'stdio',
+      command: 'npx',
+      providers: ['alpha'],
+    });
+
+    expect(result).toEqual({ success: true, data: undefined });
+    expect(fs.files.get('beta.toml')).toBe(codexToml);
+    expect(fs.files.get('gamma.json')).toBe(opencodeJsonc);
+    expect(storedNative(fs, 'alpha', 'docs')).toEqual({ transport: 'stdio', command: 'npx' });
+  });
+
+  it('creates no config file for an unselected provider', async () => {
+    const fs = memoryFs();
+
+    const result = await makeManager(fs).saveServer({
+      name: 'docs',
+      transport: 'stdio',
+      command: 'npx',
+      providers: ['alpha'],
+    });
+
+    expect(result.success).toBe(true);
+    expect([...fs.files.keys()]).toEqual(['alpha.json']);
   });
 });
