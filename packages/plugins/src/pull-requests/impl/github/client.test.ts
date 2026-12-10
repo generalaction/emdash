@@ -26,8 +26,8 @@ afterEach(async () => {
   await Promise.all(scopes.splice(0).map(async (scope) => await scope.dispose()));
   vi.useRealTimers();
 });
-async function repository(provider: GitHubPullRequestClient) {
-  const result = await provider.openRepository(repositoryUrl, new AbortController().signal);
+async function repository(provider: GitHubPullRequestClient, url = repositoryUrl) {
+  const result = await provider.openRepository(url, new AbortController().signal);
   if (!result.success) throw new Error(result.error.type);
   return result.data;
 }
@@ -317,6 +317,56 @@ describe('GitHub pull request provider (without persistence)', () => {
     expect(
       await (await repository(provider)).fetchChecks(42, new AbortController().signal)
     ).toMatchObject({ success: false });
+  });
+  it.each([
+    ['a mixed-case', 'https://github.com/Emdash/Emdash'],
+    ['a renamed', 'https://github.com/old-owner/old-name'],
+  ])('describes PRs by %s remote URL, not by GitHub canonical URLs', async (_label, openedUrl) => {
+    // GitHub answers with its canonical `emdash/emdash` spelling for every URL.
+    const forkUrl = 'https://github.com/contrib/emdash';
+    const samePr = gqlPullRequest();
+    const forkPr = { ...gqlPullRequest({ number: 43 }), headRepository: { url: forkUrl } };
+    const graphql = vi.fn(async (query: string) => {
+      if (query.includes('getPrCheckRunsByUrl')) return checkResponse('head');
+      if (query.includes('openPullRequests')) {
+        return {
+          repository: {
+            pullRequests: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [samePr, forkPr],
+            },
+          },
+        };
+      }
+      return { repository: { pullRequest: samePr } };
+    });
+    const { logger } = createStubLogger();
+    const provider = createProvider({
+      githubAuth: fakeGitHubAuth(),
+      logger,
+      createOctokit: () => fakeOctokit(graphql),
+    });
+    const context = await repository(provider, openedUrl);
+    expect(context.repositoryUrl).toBe(openedUrl);
+    const sameRepository = {
+      url: `${openedUrl}/pull/42`,
+      repositoryUrl: openedUrl,
+      headRepositoryUrl: openedUrl,
+    };
+    const page = await context.fetchOpenPage(null, new AbortController().signal);
+    if (!page.success) throw new Error(page.error.type);
+    expect(page.data.data.prs).toMatchObject([
+      sameRepository,
+      { url: `${openedUrl}/pull/43`, repositoryUrl: openedUrl, headRepositoryUrl: forkUrl },
+    ]);
+    const pr = await context.fetchPullRequest(42, new AbortController().signal);
+    if (!pr.success) throw new Error(pr.error.type);
+    expect(pr.data.data).toMatchObject(sameRepository);
+    const checks = await context.fetchChecks(42, new AbortController().signal);
+    if (!checks.success) throw new Error(checks.error.type);
+    expect(checks.data.data.checks.map((check) => check.pullRequestUrl)).toEqual([
+      pr.data.data.url,
+    ]);
   });
   it('schedules background sync pages with retry through one account lane', async () => {
     const graphql = vi
