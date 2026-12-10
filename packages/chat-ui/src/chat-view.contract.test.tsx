@@ -1557,7 +1557,7 @@ describe('compact transcript activity', () => {
         .poll(() => state.scroll.get())
         .toMatchObject({
           kind: 'anchor',
-          itemId: 'anchor-turn:work:progress',
+          itemId: 'anchor-turn:work:read-config',
         });
       const top = fold()!.getBoundingClientRect().top;
       expect(top).toBeGreaterThanOrEqual(-1);
