@@ -727,7 +727,6 @@ export class SessionManager {
     });
     this.applyRawMeta(record.cell, params.update);
     record.cell.push(event);
-    record.conversation.syncRecord(record);
   }
 
   private handleChildSessionUpdate(
