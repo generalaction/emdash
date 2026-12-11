@@ -65,6 +65,8 @@ type ActiveRun = {
   stopRequested: boolean;
   timedOut: boolean;
   kill: () => void;
+  /** Settles the run as cancelled when a newer start replaces its session. */
+  settleReplaced: () => void;
 };
 
 /**
@@ -174,64 +176,60 @@ export class ScriptsRuntime {
           ...buildScriptEnv(input.workspacePath, input.facts),
         },
       });
-      session = await this.registry.create(
-        runKey,
-        spawnSpec({
-          command: input.command,
-          shellSetup: input.shellSetup,
-          shellProfile,
-          cwd: input.workspacePath,
-          env,
-          cols: input.cols ?? DEFAULT_COLS,
-          rows: input.rows ?? DEFAULT_ROWS,
-          platform: this.platform,
-          logger: this.logger,
-        }),
-        {
-          output: log,
-          onData: (chunk) => {
-            outputTail = appendOutputTail(outputTail, chunk);
-            this.updateRun(input, runId, (run) => ({ ...run, outputTail }));
-            this.previewSourceFor(input).emitData(chunk);
-          },
-          onExit: (info) => {
-            this.closePreviewSource(runKey);
-            const run = this.active.get(runKey);
-            if (run?.runId === runId) {
-              if (run.timer) clearTimeout(run.timer);
-              this.active.delete(runKey);
-            }
-            const finishedAt = this.now();
-            this.updateRun(input, runId, (current) => {
-              const next: ScriptRunState = {
-                ...current,
-                status: run?.stopRequested
-                  ? 'cancelled'
-                  : run?.timedOut
-                    ? 'timed-out'
-                    : info.exitCode === 0 && info.signal === null
-                      ? 'succeeded'
-                      : 'failed',
-                finishedAt,
-                exitCode: info.exitCode,
-                signal: info.signal,
-                outputTail,
-                message: run?.stopRequested
-                  ? 'Stopped'
-                  : run?.timedOut
-                    ? `Timed out after ${input.timeoutMs}ms`
-                    : info.exitCode === 0 && info.signal === null
-                      ? undefined
-                      : info.signal !== null
-                        ? `Exited with signal ${info.signal}`
-                        : `Exited with code ${info.exitCode ?? 'unknown'}`,
-              };
-              resolveSettled(next);
-              return next;
-            });
-          },
-        }
-      );
+      const spec = spawnSpec({
+        command: input.command,
+        shellSetup: input.shellSetup,
+        shellProfile,
+        cwd: input.workspacePath,
+        env,
+        cols: input.cols ?? DEFAULT_COLS,
+        rows: input.rows ?? DEFAULT_ROWS,
+        platform: this.platform,
+        logger: this.logger,
+      });
+      // An older start of this script may have become active while this one resolved its env.
+      // The create below disposes that run's session, which suppresses its exit, so settle the
+      // run here; nothing is awaited between this and the create.
+      const replaced = this.active.get(runKey);
+      if (replaced) {
+        this.active.delete(runKey);
+        replaced.settleReplaced();
+      }
+      session = await this.registry.create(runKey, spec, {
+        output: log,
+        onData: (chunk) => {
+          outputTail = appendOutputTail(outputTail, chunk);
+          this.updateRun(input, runId, (run) => ({ ...run, outputTail }));
+          this.previewSourceFor(input).emitData(chunk);
+        },
+        onExit: (info) => {
+          this.closePreviewSource(runKey);
+          const run = this.active.get(runKey);
+          if (run?.runId !== runId) return;
+          if (run.timer) clearTimeout(run.timer);
+          this.active.delete(runKey);
+          settle({
+            status: run.stopRequested
+              ? 'cancelled'
+              : run.timedOut
+                ? 'timed-out'
+                : info.exitCode === 0 && info.signal === null
+                  ? 'succeeded'
+                  : 'failed',
+            exitCode: info.exitCode,
+            signal: info.signal,
+            message: run.stopRequested
+              ? 'Stopped'
+              : run.timedOut
+                ? `Timed out after ${input.timeoutMs}ms`
+                : info.exitCode === 0 && info.signal === null
+                  ? undefined
+                  : info.signal !== null
+                    ? `Exited with signal ${info.signal}`
+                    : `Exited with code ${info.exitCode ?? 'unknown'}`,
+          });
+        },
+      });
     } catch (error) {
       if (error instanceof PtyCreateCancelledError && error.reason === 'replaced') {
         return cancelled('Replaced by a newer run');
@@ -246,6 +244,25 @@ export class ScriptsRuntime {
     }
     if (this.disposed) return cancelled(shutdownMessage);
 
+    const initial: ScriptRunState = {
+      runId,
+      script: input.script,
+      provenance: input.provenance,
+      status: 'running',
+      startedAt: this.now(),
+      pid: session.getPid(),
+      outputTail: '',
+    };
+    const identity = { workspacePath: this.workspaceStateKey(input.workspacePath) };
+    const releaseState = this.runStates.retain(identity);
+    const settle = (
+      outcome: Pick<ScriptRunState, 'status' | 'exitCode' | 'signal' | 'message'>
+    ) => {
+      const next = { ...initial, ...outcome, finishedAt: this.now(), outputTail };
+      this.updateRun(input, runId, () => next);
+      resolveSettled(next);
+      releaseState();
+    };
     const activeRun: ActiveRun = {
       runId,
       settled,
@@ -253,6 +270,11 @@ export class ScriptsRuntime {
       stopRequested: false,
       timedOut: false,
       kill: () => session.kill(),
+      settleReplaced: () => {
+        if (activeRun.timer) clearTimeout(activeRun.timer);
+        this.closePreviewSource(runKey);
+        settle({ status: 'cancelled', message: 'Replaced by a newer run' });
+      },
     };
     if (input.timeoutMs !== undefined) {
       activeRun.timer = setTimeout(() => {
@@ -265,22 +287,7 @@ export class ScriptsRuntime {
       }, input.timeoutMs);
     }
     this.active.set(runKey, activeRun);
-
-    const initial: ScriptRunState = {
-      runId,
-      script: input.script,
-      provenance: input.provenance,
-      status: 'running',
-      startedAt: this.now(),
-      pid: session.getPid(),
-      outputTail: '',
-    };
-    this.runStates({ workspacePath: this.workspaceStateKey(input.workspacePath) }).update(
-      (previous) => ({
-        ...previous,
-        [input.script]: initial,
-      })
-    );
+    this.runStates(identity).update((previous) => ({ ...previous, [input.script]: initial }));
     return ok(initial);
   }
 
