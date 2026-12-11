@@ -7,7 +7,6 @@ import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import { noopLogger } from '@emdash/shared/logger';
-import { deferred } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpServer } from '#primitives/mcp/api';
 import type {
@@ -446,23 +445,6 @@ describe('AgentConfigRuntime', () => {
     await vi.waitFor(() =>
       expect(auth()).toEqual({ status: { kind: 'authenticated' }, login: null })
     );
-  });
-
-  it('does not publish a previous login probe into a new login', async ({ onTestFinished }) => {
-    const probe = deferred<AgentAuthStatus>();
-    const authCheckStatus = vi.fn(() => probe.promise);
-    const ptySpawner = makePtySpawner();
-    const { runtime } = makeRuntime({ authCheckStatus, ptySpawner });
-    onTestFinished(() => runtime.dispose());
-    await runtime.startLogin('claude', 'login');
-    ptySpawner.processes[0]!.emitExit({ exitCode: 0, signal: null });
-    await vi.waitFor(() => expect(authCheckStatus).toHaveBeenCalledOnce());
-
-    await runtime.startLogin('claude', 'login');
-    const current = runtime.install.getAuth('claude');
-    probe.resolve({ kind: 'authenticated' });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(runtime.install.getAuth('claude')).toBe(current);
   });
 
   it('deduplicates concurrent auth status refreshes', async () => {

@@ -68,7 +68,7 @@ export class AgentAuthManager {
   private readonly scope: Scope;
   private readonly statusCache: AsyncCache<StatusKey, AgentAuthStatus>;
   private readonly statusGenerations = new Map<string, number>();
-  /** A probe cannot be reused across invalidation or the start of another login. */
+  /** Bumped by `invalidateStatus`, so a probe started before it is never reused after it. */
   private readonly statusEpochs = new Map<string, number>();
   /** Per provider, the status cache entries this manager created and how many reads await each. */
   private readonly statusEntries = new Map<
@@ -249,9 +249,10 @@ export class AgentAuthManager {
     }
     const startedAt = Date.now();
     const seenUrls = new Set<string>();
-    // Keep a same-env status, but never let a previous login's probe finish this login.
-    this.statusEpochs.set(providerId, (this.statusEpochs.get(providerId) ?? 0) + 1);
-    this.enterEnv(providerId, key.env);
+    // A login under another env must not inherit that env's status (e.g. `authenticated`).
+    if (this.publishedEnvs.get(providerId) !== agentEnvFingerprint(key.env)) {
+      this.enterEnv(providerId, key.env);
+    }
     this.publish(providerId, (current) => ({
       ...current,
       login: {
@@ -302,10 +303,9 @@ export class AgentAuthManager {
     env: AgentEnv | undefined
   ): Promise<void> {
     if (!this.isCurrentLogin(providerId, generation)) return;
-    const epoch = this.statusEpochs.get(providerId);
     this.publishLoginExit(providerId, generation, info);
     await this.releaseLogin(providerId, generation);
-    if (this.scope.disposed || this.statusEpochs.get(providerId) !== epoch) return;
+    if (this.scope.disposed) return;
     await this.getStatus(providerId, { refresh: true, env }).catch((error) => {
       this.deps.logger.warn('AgentAuthManager: failed to refresh auth after login exit', {
         providerId,
