@@ -19,8 +19,10 @@ const PROBE_FAILURES_TO_CLOSE = 2;
  * beyond two intervals from the first match.
  */
 export const URL_SETTLE_MS = 100;
+// The host must end where the loopback name does and any port must be complete, so
+// `localhost.example.com`, `127.0.0.10` or `:123456` never become a server on the default port.
 const URL_PATTERN =
-  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])(?::\d{2,5})?(?:\/[^\s\x1b]*)?/gi;
+  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])(?![\w@-]|\.[\w-])(?::\d{1,5}(?!\d)|(?!:))(?:\/[^\s\x1b]*)?/gi;
 const MAX_BUFFER = 4096;
 
 export type PreviewServerProtocol = 'http:' | 'https:';
