@@ -14,6 +14,9 @@ import { observeReadableInAction } from '@core/primitives/wire/browser/mobx-read
 type AuthStatusHandle = {
   readonly ready: Promise<void>;
   current(): AuthStatusModelState;
+  /** True once the login started after `trackLogin` has ended successfully while signed in. */
+  loginSucceeded(): boolean;
+  trackLogin(): void;
   dispose(): Promise<void>;
 };
 
@@ -56,6 +59,19 @@ export class AcpAuthLoginBinding {
           .cancelLogin({ host: args.host, providerId: args.providerId })
           .then(() => undefined);
       });
+      const key = { host: args.host, providerId: args.providerId };
+      const auth = remote(agentsContract.auth, client.auth, {
+        scope,
+        lingerMs: 15_000,
+      });
+      const status = createAuthStatusHandle(
+        args.providerId,
+        auth({ host: args.host }).states.list,
+        scope
+      );
+      // Watch status before the login starts, so a login that ends before anyone renders is seen.
+      await scope.run('attach-status', () => status.ready).value();
+      status.trackLogin();
       const result = await client.startLogin(
         {
           host: args.host,
@@ -67,26 +83,12 @@ export class AcpAuthLoginBinding {
       );
       if (!result.success) throw new Error(errorMessage(result));
 
-      const key = { host: args.host, providerId: args.providerId };
-      const auth = remote(agentsContract.auth, client.auth, {
-        scope,
-        lingerMs: 15_000,
-      });
-      const status = createAuthStatusHandle(
-        args.providerId,
-        auth({ host: args.host }).states.list,
-        scope
-      );
       const output = new ReplicaLog(client.loginOutput.handle(key), {
         store: createXtermLogSink(args.terminal),
       });
       scope.add(() => output.dispose());
 
-      await scope
-        .run('attach-replicas', async () => {
-          await Promise.all([status.ready, output.ready]);
-        })
-        .value();
+      await scope.run('attach-output', () => output.ready).value();
 
       return new AcpAuthLoginBinding(
         scope,
@@ -149,12 +151,53 @@ function createAuthStatusHandle(
 ): AuthStatusHandle {
   const scope = parentScope.child(`auth-status:${providerId}`);
   const current = observable.box<AgentConfigList>({}, { deep: false });
-  observeReadableInAction(agents, (snapshot) => current.set(snapshot.value ?? {}), { scope });
+  const read = () => current.get()[providerId]?.auth ?? UNKNOWN_AUTH;
+  let login: LoginTracking | undefined;
+  observeReadableInAction(
+    agents,
+    (snapshot) => {
+      const next = snapshot.value?.[providerId]?.auth ?? UNKNOWN_AUTH;
+      if (login) trackLoginOutcome(login, next);
+      current.set(snapshot.value ?? {});
+    },
+    { scope }
+  );
   return {
     ready: whenReady(agents, { scope }).then(() => undefined),
-    current: () => current.get()[providerId]?.auth ?? UNKNOWN_AUTH,
+    current: read,
+    loginSucceeded: () => login?.succeeded ?? false,
+    trackLogin: () => {
+      const previous = read();
+      login = { before: previous.login?.startedAt, previous, succeeded: false };
+    },
     dispose: () => scope.dispose(),
   };
+}
+
+type LoginTracking = {
+  /** A login already running before ours started; it is never ours. */
+  readonly before: number | undefined;
+  startedAt?: number;
+  previous: AuthStatusModelState;
+  succeeded: boolean;
+};
+
+function trackLoginOutcome(login: LoginTracking, state: AuthStatusModelState): void {
+  const previous = login.previous;
+  login.previous = state;
+  if (login.succeeded) return;
+  // Ours is the first login to appear after `trackLogin`; a later one belongs to someone else.
+  if (login.startedAt === undefined && state.login && state.login.startedAt !== login.before) {
+    login.startedAt = state.login.startedAt;
+  }
+  if (login.startedAt === undefined || state.status.kind !== 'authenticated') return;
+  // The host publishes the PTY exit first, then clears login on an authenticated refresh.
+  const exit = previous.login?.exit;
+  login.succeeded =
+    (state.login ?? previous.login)?.startedAt === login.startedAt &&
+    (exit
+      ? exit.exitCode === 0 && exit.signal === null && state.login === null
+      : previous.status.kind !== 'authenticated');
 }
 
 function errorMessage(result: Result<unknown, { type: string; message?: string }>): string {

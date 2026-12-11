@@ -58,9 +58,18 @@ beforeEach(() => {
   mocks.confirm.mockReturnValue(mocks.dismissConfirm);
 });
 
-async function mount(initial: AuthStatusModelState = signingIn()) {
+/**
+ * Like the host, `startLogin` publishes the login record (`initial`) before it resolves; `early`
+ * states follow, each on its own macrotask, also before the dialog's reaction can be installed.
+ */
+async function mount(
+  initial: AuthStatusModelState = signingIn(),
+  early: AuthStatusModelState[] = []
+) {
   const observed = vi.fn();
-  const list = cell(agents(initial), { onObservedChange: observed });
+  const list = cell(agents({ status: initial.status, login: null }), {
+    onObservedChange: observed,
+  });
   const auth = expose(agentsContract.auth, { list }, { lingerMs: 0 });
   const output = new LiveLogSource();
   const contract = defineContract({
@@ -72,7 +81,13 @@ async function mount(initial: AuthStatusModelState = signingIn()) {
   const markUrlHandled = vi.fn(async () => ok());
   mocks.client.mockResolvedValue({
     ...wire.client,
-    startLogin: async () => ok(),
+    startLogin: async () => {
+      for (const state of [initial, ...early]) {
+        list.set(agents(state));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      return ok();
+    },
     resizeLogin: async () => ok(),
     cancelLogin,
     markUrlHandled,
@@ -258,4 +273,45 @@ it('closes an open link confirmation on unmount', async () => {
   await mount(signingIn(first));
   await cleanup();
   expect(mocks.dismissConfirm).toHaveBeenCalledOnce();
+});
+
+it.each([signingIn(), reauth])(
+  'completes once when its login succeeded before the dialog started watching ($status.kind)',
+  async (initial) => {
+    const { cancelLogin, publish } = await mount(initial, [exited(initial, 0), authenticated]);
+    await vi.waitFor(() => expect(mocks.complete).toHaveBeenCalledOnce());
+    await publish(authenticated);
+    expect(mocks.complete).toHaveBeenCalledOnce();
+    expect(cancelLogin).not.toHaveBeenCalled();
+  }
+);
+
+const cancelled = (initial: typeof reauth) => ({ status: initial.status, login: null });
+const otherLogin = { ...signingIn(), login: { ...signingIn().login, startedAt: 2 } };
+it.each([
+  { name: 'exit 1, not signed in', initial: signingIn(), early: [exited(signingIn(), 1)] },
+  { name: 'exit 1, still signed in', initial: reauth, early: [exited(reauth, 1)] },
+  { name: 'killed', initial: reauth, early: [exited(reauth, 0, 'SIGTERM')] },
+  { name: 'cancelled, not signed in', initial: signingIn(), early: [cancelled(signingIn())] },
+  { name: 'cancelled, still signed in', initial: reauth, early: [cancelled(reauth)] },
+  {
+    name: 'superseded by another login',
+    initial: signingIn(),
+    early: [otherLogin, exited(otherLogin, 0)],
+  },
+])(
+  'does not complete after an early end that is not a success ($name)',
+  async ({ initial, early }) => {
+    const { publish } = await mount(initial, [...early, authenticated]);
+    await publish(authenticated);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.complete).not.toHaveBeenCalled();
+  }
+);
+
+it('does not complete for an agent already signed in while its own login has no result yet', async () => {
+  const { publish } = await mount(reauth, [reauth]);
+  await publish(reauth);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(mocks.complete).not.toHaveBeenCalled();
 });

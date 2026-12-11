@@ -93,8 +93,8 @@ async function renderModals() {
   );
 }
 
-async function openSignIn() {
-  const list = cell(agents(signingIn()));
+async function openSignIn(early: AuthStatusModelState[] = []) {
+  const list = cell(agents({ status: { kind: 'unauthenticated' }, login: null }));
   const auth = expose(agentsContract.auth, { list }, { lingerMs: 0 });
   const output = new LiveLogSource();
   const contract = defineContract({
@@ -104,7 +104,14 @@ async function openSignIn() {
   const wire = createTestWire(contract, { auth, loginOutput: () => output }, { validate: 'full' });
   mocks.client.mockResolvedValue({
     ...wire.client,
-    startLogin: async () => ok(),
+    // Like the host: the login record is published before `startLogin` resolves.
+    startLogin: async () => {
+      for (const state of [signingIn(), ...early]) {
+        list.set(agents(state));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      return ok();
+    },
     resizeLogin: async () => ok(),
     cancelLogin: async () => ok(),
     markUrlHandled: async () => ok(),
@@ -115,16 +122,21 @@ async function openSignIn() {
     await auth.dispose();
   });
   const view = await renderModals();
-  void modalStore.open('agentSignInModal', {
-    providerId: 'codex',
-    methodId: 'cli-login',
-    providerName: 'Codex',
-    host: LOCAL_HOST_REF,
-  });
+  const settled = vi.fn();
+  void modalStore
+    .open('agentSignInModal', {
+      providerId: 'codex',
+      methodId: 'cli-login',
+      providerName: 'Codex',
+      host: LOCAL_HOST_REF,
+    })
+    .then(settled);
+  if (early.length > 0) return { view, settled, publishLink: async () => {} };
   await expect.element(view.getByText('Sign in to Codex')).toBeInTheDocument();
   await expect.element(view.getByText('Starting sign-in terminal...')).not.toBeInTheDocument();
   return {
     view,
+    settled,
     async publishLink() {
       list.set(agents(signingIn(link)));
       await new Promise(requestAnimationFrame);
@@ -186,4 +198,15 @@ it('closes a confirmation dismissed after it finished opening', async () => {
   dismiss();
   expect(modalStore.stack.map((entry) => entry.closing)).toEqual([true]);
   await expectSettled();
+});
+
+it('completes sign-in once when its login succeeded before the dialog started watching', async () => {
+  const { settled } = await openSignIn([
+    { ...signingIn(), login: { ...signingIn().login!, exit: { exitCode: 0, signal: null } } },
+    { status: { kind: 'authenticated' }, login: null },
+  ]);
+  await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce(), { timeout: 2000 });
+  expect(settled).toHaveBeenCalledWith({ success: true, data: undefined });
+  await expectSettled();
+  expect(settled).toHaveBeenCalledOnce();
 });

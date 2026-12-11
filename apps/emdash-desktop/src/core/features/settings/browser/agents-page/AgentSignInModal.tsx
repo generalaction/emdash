@@ -178,22 +178,14 @@ export function AgentSignInModal({
   useEffect(() => {
     const binding = bindingRef.current;
     if (!binding || !ready) return;
-    const startedAt = binding.status.current().login?.startedAt;
     return reaction(
       () => binding.status.current(),
-      (state, previous) => {
+      (state) => {
         // Escape or an outside press closes the dialog without going through `close`.
         if (closedRef.current || isClosingRef.current()) return;
-        // The host publishes the PTY exit first, then clears login on an authenticated refresh.
-        const exit = previous?.login?.exit;
-        if (
-          previous &&
-          state.status.kind === 'authenticated' &&
-          (state.login ?? previous.login)?.startedAt === startedAt &&
-          (exit
-            ? exit.exitCode === 0 && exit.signal === null && state.login === null
-            : previous.status.kind !== 'authenticated')
-        ) {
+        // The binding judges this dialog's own login from every snapshot since before it started,
+        // so a login that ended before this reaction was installed still completes the dialog.
+        if (binding.status.loginSucceeded()) {
           closedRef.current = true;
           closeConfirms();
           void binding.dispose(false);
