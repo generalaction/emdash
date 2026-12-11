@@ -190,7 +190,7 @@ describe('URLs split across output chunks', () => {
     `  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m${port}\x1b[22m/\x1b[39m\n`;
   const link = (end: string) =>
     `\x1b]8;;http://localhost:9000/hidden${end}http://localhost:5173/app\x1b]8;;${end}\n`;
-  describe.each([
+  const inlineColors: [string, string, string][] = [
     ['cyan port', 'Local: http://localhost:\x1b[36m5173\x1b[0m/\n', '5173/'],
     [
       'compound SGR',
@@ -222,6 +222,29 @@ describe('URLs split across output chunks', () => {
       'underlined origin and dim path',
       'Local: \x1b[4mhttp://localhost:3000\x1b[24m\x1b[2m/api\x1b[22m\n',
       '3000/api',
+    ],
+  ];
+  describe.each([
+    ...inlineColors,
+    ...inlineColors.map(([name, banner, address]) => [
+      `${name} with charset after each reset`,
+      banner.replace(/\x1b\[(?:0(?:;\d+)*|22|24|39)?m/g, '$&\x1b(B'),
+      address,
+    ]),
+    // Raw tmux PTY reads, including the bytes outside the URL.
+    [
+      'captured local Vite',
+      '\x1b[1;10r\x1b[1;1H\x1b[2;10r\x1b[9S\x1b[1;1H\x1b[K\r\n' +
+        '  \x1b[32m\x1b[1mVITE\x1b(B\x1b[m\x1b[32m v7.3.8\x1b[39m  \x1b[2mready in \x1b(B\x1b[m\x1b[1m202\x1b(B\x1b[m ms' +
+        '\x1b[1;11r\x1b[4;1H  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b(B\x1b[m:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b(B\x1b[m\x1b[36m/app/\r\n\x1b(B\x1b[m',
+      '5173/app/',
+    ],
+    [
+      'captured remote Vite',
+      '  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b(B\x1b[m:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b(B\x1b[m\x1b[36m/app/\r\n' +
+        '\x1b[39m\x1b[2m  \x1b[32m➜\x1b[39m  \x1b[1mNetwork\x1b(B\x1b[m\x1b[2m: use \x1b(B\x1b[m\x1b[1m--host\x1b(B\x1b[m\x1b[2m to expose\r\n' +
+        '\x1b(B\x1b[m\x1b[32m\x1b[2m  ➜\x1b[39m  press \x1b(B\x1b[m\x1b[1mh + enter\x1b(B\x1b[m\x1b[2m to show help\r\n\x1b(B\x1b[m',
+      '5173/app/',
     ],
     ['OSC 8 (ST)', link('\x1b\\'), '5173/app'],
     ['OSC 8 (BEL)', link('\x07'), '5173/app'],
@@ -272,6 +295,40 @@ describe('URLs split across output chunks', () => {
         check([decoder.write(bytes.subarray(0, i)), decoder.end(bytes.subarray(i))]);
       }
     });
+  });
+
+  it.each([22, 24])('joins the captured tmux port reads %i ms apart', (gap) => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[36mhttp://localhost:\x1b[1m30\x1b(B\x1b[m');
+    vi.advanceTimersByTime(gap);
+    expect(detected).toEqual([]);
+    pty.emitData('\x1b[36m\x1b[1m00\x1b(B\x1b[m\x1b[36m/app/\r\n\x1b(B\x1b[m');
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/app/' },
+    ]);
+    vi.runAllTimers();
+    expect(detected).toHaveLength(1);
+  });
+
+  it.each([
+    '\x1b(B',
+    '\x1b(0',
+    '\x1b)0',
+    '\x1b*A',
+    '\x1b+B',
+    '\x1b /~',
+    '\x1b=',
+    '\x1b>',
+    '\x0e',
+    '\x0f',
+  ])('keeps %j transparent even one byte per read', (control) => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('http://localhost:30');
+    for (const byte of control) pty.emitData(byte);
+    pty.emitData('00/app/\n');
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/app/' },
+    ]);
   });
 
   it('never scans OSC payload, even across idle, overflow and a split string terminator', () => {
@@ -379,7 +436,7 @@ describe('URLs split across output chunks', () => {
     expect(detected).toEqual([]);
   });
 
-  it.each(['/\r', '/\x1b[2K', '/\x1b[5;1H', '/\x1b]0;title\x07'])(
+  it.each(['/\r', '/\x1b[2K', '/\x1b[5;1H', '/\x1b]0;title\x07', '/\x1b7', '/\x1b8', '/\x1bM'])(
     'reports immediately at %j without fusing subsequent text into the URL',
     (ending) => {
       const { pty, detected } = detectorHarness();

@@ -153,21 +153,41 @@ function lastWhitespaceIndex(value: string): number {
 
 // Match an OSC through its first BEL/ST *or end of input*: even repeated unterminated OSCs
 // take one pass. Across reads keep only the introducer (and any half of ST), never the payload.
+const TERMINAL_CONTROL = new RegExp(
+  [
+    /(?:\x1b\]|\x9d).*?(\x07|\x1b\\|\x9c|$)/.source,
+    /(?:\x1b\[|\x9b)[0-?]*[ -/]*([@-~]|$)/.source,
+    /\x1b[ -/]+([0-~]|$)/.source, // Intermediate-byte escapes, including charset designations.
+    /(\x1b[=>]|[\x0e\x0f])|\x1b[78M]|\x1b$|\r/.source, // Keypad/shift vs. cursor controls.
+  ].join('|'),
+  'gs'
+);
+
 export function stripTerminalControls(value: string, stream?: { tail: string }): string {
   const boundary = stream ? ' ' : '';
   const text = stream ? stream.tail + value : value.replace(/\r/g, '');
   if (stream) stream.tail = '';
   return text.replace(
-    /(?:\x1b\]|\x9d).*?(\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*([@-~]|$)|\x1b$|\r/gs,
-    (control, oscEnd: string | undefined, csiFinal: string | undefined) => {
-      if (oscEnd || csiFinal || control === '\r') return csiFinal === 'm' ? '' : boundary;
-      if (!stream) return control;
+    TERMINAL_CONTROL,
+    (
+      control,
+      oscEnd?: string,
+      csiFinal?: string,
+      designationFinal?: string,
+      keypadOrShift?: string
+    ) => {
       if (oscEnd === '') {
+        if (!stream) return control;
         stream.tail = control.endsWith('\x1b') ? '\x1b]\x1b' : '\x1b]';
         return boundary;
       }
-      stream.tail = csiFinal === '' ? '\x1b[' : '\x1b';
-      return '';
+      if (csiFinal === '' || designationFinal === '' || control === '\x1b') {
+        if (!stream) return control;
+        // A designation needs only ESC and one intermediate to resume at the next byte.
+        stream.tail = csiFinal === '' ? '\x1b[' : control.slice(0, 2);
+        return '';
+      }
+      return csiFinal === 'm' || designationFinal || keypadOrShift ? '' : boundary;
     }
   );
 }

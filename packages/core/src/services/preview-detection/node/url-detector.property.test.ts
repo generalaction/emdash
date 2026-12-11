@@ -61,14 +61,19 @@ const sgr = fc.constantFrom(
   '\x1b[38:2::1:2:3m',
   '\x9b36m'
 );
-const inlineStyles = fc.array(fc.tuple(fc.nat(), sgr), { minLength: 1, maxLength: 4 });
+const transparent = fc.oneof(
+  sgr,
+  fc.stringMatching(/^\x1b[ -/]{1,3}[0-~]$/),
+  fc.constantFrom('\x1b(B', '\x1b=', '\x1b>', '\x0e', '\x0f')
+);
+const inlineStyles = fc.array(fc.tuple(fc.nat(), transparent), { minLength: 1, maxLength: 4 });
 const suffix = fc.oneof(
   fc.constantFrom('', '\n', ' and more\n', '\r\n'),
   control.map((c) => `${c}Ready\n`)
 );
 const fillers = fc.oneof(
   fc.constant(['.', '.', '.']),
-  fc.array(fc.oneof(control, sgr, fc.constant('.')), { maxLength: 3 })
+  fc.array(fc.oneof(control, transparent, fc.constant('.')), { maxLength: 3 })
 );
 // More than the detector keeps between chunks (4096 characters).
 const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
