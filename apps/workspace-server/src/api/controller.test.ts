@@ -80,7 +80,7 @@ describe('createWorkspaceWireController', () => {
     expect(acp.sendPrompt).toHaveBeenCalledWith(input, { signal, timeoutMs: 0 });
   });
 
-  it('disables the worker deadline while starting the ACP session', async () => {
+  it('forwards the signal and a five-minute deadline when starting the ACP session', async () => {
     const acp = createFakeAcpClient();
     const controller = createTestWorkspaceWireController({ acp });
     const signal = new AbortController().signal;
@@ -89,7 +89,7 @@ describe('createWorkspaceWireController', () => {
       ok({ sessionId: 'acp-session-1' })
     );
 
-    expect(acp.startSession).toHaveBeenCalledWith(acpStartInput, { signal, timeoutMs: 0 });
+    expect(acp.startSession).toHaveBeenCalledWith(acpStartInput, { signal, timeoutMs: 300_000 });
   });
 
   describe('ACP session start forwarding', () => {
@@ -101,22 +101,37 @@ describe('createWorkspaceWireController', () => {
       vi.useRealTimers();
     });
 
-    it('waits for startSession past the worker call deadline', async () => {
+    it.each([40, 240])('accepts a startSession response after %i seconds', async (seconds) => {
       const { workspace, acpWorker, finish } = forwardedAcpStart();
       try {
-        let settled = false;
         const pending = workspace.client.acp
           .startSession(acpStartInput, { timeoutMs: 0 })
-          .finally(() => {
-            settled = true;
-          });
+          .catch((error: unknown) => error);
 
-        // Fetching the ACP adapter on first use, or loading a session with a long transcript.
-        await vi.advanceTimersByTimeAsync(10 * 60_000);
-        expect(settled).toBe(false);
-
+        await vi.advanceTimersByTimeAsync(seconds * 1_000);
         finish();
         await expect(pending).resolves.toEqual(ok({ sessionId: 'acp-session-1' }));
+      } finally {
+        await workspace.dispose();
+        await acpWorker.dispose();
+      }
+    });
+
+    it('rejects a hung startSession at five minutes', async () => {
+      const { workspace, acpWorker } = forwardedAcpStart();
+      try {
+        const rejected = vi.fn();
+        void workspace.client.acp.startSession(acpStartInput, { timeoutMs: 0 }).catch(rejected);
+
+        await vi.advanceTimersByTimeAsync(300_000 - 1);
+        expect(rejected).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(rejected).toHaveBeenCalledWith(
+          expect.objectContaining({
+            code: 'TIMEOUT',
+            message: "Wire call 'startSession' timed out after 300000ms",
+          })
+        );
       } finally {
         await workspace.dispose();
         await acpWorker.dispose();

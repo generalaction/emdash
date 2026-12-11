@@ -19,6 +19,8 @@ export type WorkspaceWireControllerDeps = {
   startedAt?: number;
 };
 
+// Allow slow agent startup and transcript loading, but surface a hung start so the user can retry.
+const ACP_START_SESSION_TIMEOUT_MS = 5 * 60_000;
 const defaultStartedAt = Date.now();
 const defaultDaemonId = crypto.randomUUID();
 export function createWorkspaceWireController(deps: WorkspaceWireControllerDeps) {
@@ -56,10 +58,11 @@ export function createWorkspaceWireController(deps: WorkspaceWireControllerDeps)
     },
     acp: {
       ...forwardContractImpl(workspaceWireContract.acp, deps.runtimes.acp),
-      // Starting a session spawns the agent and creates or loads its session with no fixed
-      // bound; the desktop calls it with no deadline, so the hop to the worker has none either.
       startSession: (input, meta) =>
-        deps.runtimes.acp.startSession(input, { signal: meta.signal, timeoutMs: 0 }),
+        deps.runtimes.acp.startSession(input, {
+          signal: meta.signal,
+          timeoutMs: ACP_START_SESSION_TIMEOUT_MS,
+        }),
       sendPrompt: (input, meta) =>
         deps.runtimes.acp.sendPrompt(input, { signal: meta.signal, timeoutMs: 0 }),
     },
