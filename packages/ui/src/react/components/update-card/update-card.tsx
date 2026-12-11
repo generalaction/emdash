@@ -29,6 +29,13 @@ export interface UpdateCardProps {
   error?: { message: string; details?: string };
 }
 
+const restartingTitle = 'Restarting to install update';
+const checkFailedTitle = 'Could not check for updates';
+const availableDescription = (version: string, action: 'Update' | 'Download') =>
+  `Version v${version} is available. ${action} and restart to use it.`;
+const downloadingDescription = (version: string, app: string) =>
+  `Downloading v${version}. You can keep using ${app}.`;
+
 export function UpdateCard({
   currentVersion,
   status,
@@ -55,36 +62,24 @@ export function UpdateCard({
       case 'up-to-date': {
         const checking = status.type === 'checking' || isCheckingForUpdates;
         return (
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={checkForUpdates}
-            disabled={checking}
-            aria-busy={checking}
-          >
+          <ActionButton onClick={checkForUpdates} disabled={checking} aria-busy={checking}>
             {checking ? 'Checking…' : 'Check for updates'}
-          </Button>
+          </ActionButton>
         );
       }
       case 'update-available':
         return (
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={updateNow}
-            disabled={isUpdating}
-            aria-busy={isUpdating}
-          >
+          <ActionButton onClick={updateNow} disabled={isUpdating} aria-busy={isUpdating}>
             {isUpdating ? 'Updating…' : 'Update'}
-          </Button>
+          </ActionButton>
         );
       case 'update-download-available':
         return isDownloadRequested ? (
           <DownloadingButton />
         ) : (
-          <Button variant="secondary" size="xs" onClick={downloadUpdate}>
+          <ActionButton onClick={downloadUpdate}>
             {error ? 'Retry download' : 'Download'}
-          </Button>
+          </ActionButton>
         );
       case 'update-downloading':
         return <DownloadingButton progress={status.progress} />;
@@ -92,15 +87,9 @@ export function UpdateCard({
       case 'update-install-available': {
         const installing = status.type === 'update-installing' || isInstallRequested;
         return (
-          <Button
-            variant="secondary"
-            size="xs"
-            onClick={installUpdate}
-            disabled={installing}
-            aria-busy={installing}
-          >
+          <ActionButton onClick={installUpdate} disabled={installing} aria-busy={installing}>
             {installing ? 'Restarting…' : 'Restart'}
-          </Button>
+          </ActionButton>
         );
       }
     }
@@ -111,11 +100,11 @@ export function UpdateCard({
       case 'checking':
         return 'Checking for updates';
       case 'up-to-date':
-        return error ? 'Could not check for updates' : "You're up to date";
+        return error ? checkFailedTitle : "You're up to date";
       case 'update-downloading':
         return 'Downloading update';
       case 'update-installing':
-        return 'Restarting to install update';
+        return restartingTitle;
       case 'update-install-available':
         return 'Update ready to install';
       default:
@@ -132,11 +121,11 @@ export function UpdateCard({
           ? `Current ${appName} version v${currentVersion}`
           : `Current ${appName} version v${currentVersion} is up to date`;
       case 'update-available':
-        return `Version v${status.version} is available. Update and restart ${appName} to use the new version`;
+        return availableDescription(status.version, 'Update');
       case 'update-download-available':
-        return `Version v${status.version} is available. Download and restart ${appName} to use the new version`;
+        return availableDescription(status.version, 'Download');
       case 'update-downloading':
-        return `Downloading version v${status.version}. You can keep using ${appName} while it downloads.`;
+        return downloadingDescription(status.version, appName);
       case 'update-installing':
         return `${appName} will reopen with the new version`;
       case 'update-install-available':
@@ -144,6 +133,9 @@ export function UpdateCard({
     }
   };
 
+  // The target isn't known while checking. Budget one extra tabular digit for
+  // a version rollover (e.g. 1.2.9 → 1.2.10), including on the canary channel.
+  const sizingVersion = `${currentVersion}0`;
   return (
     <Box surface="sunken" borderRadius="md" padding="2" px="3" className={styles.card}>
       <div className={styles.row}>
@@ -152,13 +144,33 @@ export function UpdateCard({
           severity={error ? 'error' : status.type === 'up-to-date' ? 'success' : 'warning'}
         />
         <div className={styles.rowBody}>
-          <div className={styles.rowTitle}>{renderStatusLabel()}</div>
-          <div className={styles.rowDescription}>{renderStatusDescription()}</div>
+          <div
+            className={styles.rowTitle}
+            data-sizer={restartingTitle}
+            data-alternate-sizer={checkFailedTitle}
+          >
+            <span className={styles.copy}>{renderStatusLabel()}</span>
+          </div>
+          <div
+            className={styles.rowDescription}
+            data-sizer={availableDescription(sizingVersion, 'Download')}
+            data-alternate-sizer={downloadingDescription(sizingVersion, appName)}
+          >
+            <span className={styles.copy}>{renderStatusDescription()}</span>
+          </div>
         </div>
         <div className={styles.rowControls}>{renderActionButton()}</div>
       </div>
       {error && <UpdateError key={error.details ?? error.message} error={error} />}
     </Box>
+  );
+}
+
+function ActionButton({ children, ...props }: React.ComponentProps<typeof Button>) {
+  return (
+    <Button {...props} variant="secondary" size="xs" className={styles.action}>
+      <span className={styles.actionLabel}>{children}</span>
+    </Button>
   );
 }
 
@@ -168,9 +180,15 @@ function DownloadingButton({ progress }: { progress?: number }) {
       ? Math.round(Math.min(100, Math.max(0, progress)))
       : undefined;
   return (
-    <Button variant="secondary" size="xs" disabled aria-busy="true">
-      {percent === undefined ? 'Downloading…' : `Downloading… ${percent}%`}
-    </Button>
+    <ActionButton disabled aria-busy="true">
+      Downloading…
+      {percent !== undefined && (
+        <>
+          {' '}
+          <span className={styles.percentDigits}>{percent}</span>%
+        </>
+      )}
+    </ActionButton>
   );
 }
 
