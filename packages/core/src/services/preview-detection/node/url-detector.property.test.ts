@@ -1,7 +1,6 @@
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  URL_SETTLE_MS,
   wireTerminalUrlDetector,
   type DetectedPreviewUrl,
   type TerminalOutputSource,
@@ -53,7 +52,15 @@ const punctuation = fc.string({
   maxLength: 6,
 });
 const prefix = fc.constantFrom('', 'Local: ', 'ready on ', '(see ', '  ➜  Local:   ');
-const suffix = fc.constantFrom('', '\n', ' and more\n', '\r\n');
+const control = fc.constantFrom('\r', '\x1b[0m', '\x1b[39m', '\x1b[2K');
+const suffix = fc.oneof(
+  fc.constantFrom('', '\n', ' and more\n', '\r\n'),
+  control.map((c) => `${c}Ready\n`)
+);
+const fillers = fc.oneof(
+  fc.constant(['.', '.', '.']),
+  fc.array(fc.oneof(control, fc.constant('.')), { maxLength: 3 })
+);
 // More than the detector keeps between chunks (4096 characters).
 const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
 
@@ -66,7 +73,7 @@ function fakePty(): TerminalOutputSource & { emit(data: string): void } {
   };
 }
 
-function detectChunks(chunks: string[]): DetectedPreviewUrl[] {
+function detectChunks(chunks: string[], progress: readonly string[] = []): DetectedPreviewUrl[] {
   const pty = fakePty();
   const detected: DetectedPreviewUrl[] = [];
   const stop = wireTerminalUrlDetector({
@@ -78,9 +85,16 @@ function detectChunks(chunks: string[]): DetectedPreviewUrl[] {
   });
 
   for (const chunk of chunks) pty.emit(chunk);
-  vi.advanceTimersByTime(URL_SETTLE_MS);
+  for (const chunk of progress) {
+    vi.advanceTimersByTime(50);
+    pty.emit(chunk);
+  }
+  vi.advanceTimersByTime(200 - progress.length * 50);
+  const withinBound = detected.slice();
+  vi.runAllTimers();
   stop();
-  return detected;
+  expect(detected).toEqual(withinBound);
+  return withinBound;
 }
 
 describe('terminal preview URL detection properties', () => {
@@ -112,30 +126,31 @@ describe('terminal preview URL detection properties', () => {
     );
   });
 
-  it('reports a URL split across two chunks once, with its full port and path', () => {
+  it('reports the full URL once by the deadline at every split position', () => {
     fc.assert(
       fc.property(
         url,
-        punctuation,
+        fc.oneof(punctuation, fc.constant('')),
         prefix,
         suffix,
-        fc.nat(),
-        (u, trailing, before, after, splitSeed) => {
+        fillers,
+        (u, trailing, before, after, progress) => {
           const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
           const expected = new URL(text);
           const output = `${before}${text}${trailing}${after}`;
-          const split = splitSeed % (output.length + 1);
-
-          const detected = detectChunks([output.slice(0, split), output.slice(split)]);
-
-          expect(detected).toEqual([
-            {
-              protocol: `${u.scheme}:`,
-              host: u.host.reported,
-              port: u.port,
-              urlPath: `${expected.pathname}${expected.search}`,
-            },
-          ]);
+          for (let split = 0; split <= output.length; split++) {
+            // The split can fall inside a URL or its terminator; progress writes follow
+            // the whole token, so a CR or cursor movement cannot legitimately divide its path.
+            const detected = detectChunks([output.slice(0, split), output.slice(split)], progress);
+            expect(detected).toEqual([
+              {
+                protocol: `${u.scheme}:`,
+                host: u.host.reported,
+                port: u.port,
+                urlPath: `${expected.pathname}${expected.search}`,
+              },
+            ]);
+          }
         }
       )
     );

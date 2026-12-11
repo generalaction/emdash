@@ -189,10 +189,22 @@ describe('URLs split across output chunks', () => {
     const { pty, detected } = detectorHarness();
 
     pty.emitData('  ➜  Local:   http://localhost:\x1b[1');
-    pty.emitData('m5173\x1b[22m/\n');
+    pty.emitData('m5173\x1b[22m');
+    pty.emitData('/app/\x1b[39m');
     vi.advanceTimersByTime(1_000);
 
-    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' }]);
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/app/' },
+    ]);
+  });
+
+  it('keeps inline styling in a split scheme or host transparent', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('ht\x1b[1mtp://local\x1b[36m');
+    pty.emitData('host:3000/app\x1b[0m');
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/app' },
+    ]);
   });
 
   it('does not report a partial port or path', () => {
@@ -231,6 +243,49 @@ describe('URLs split across output chunks', () => {
     expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
   });
 
+  it('does not keep Node alive just to settle a URL', () => {
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const { pty } = detectorHarness();
+      pty.emitData('http://localhost:3000/');
+      expect(timer.mock.lastCall?.[1]).toBe(URL_SETTLE_MS);
+      expect(timer.mock.results.at(-1)?.value.hasRef()).toBe(false);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
+  it('reports within 200 ms of the first match even during continuous progress output', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('http://localhost:30');
+    for (const chunk of ['00/', '.', '.']) {
+      vi.advanceTimersByTime(50);
+      pty.emitData(chunk);
+    }
+    vi.advanceTimersByTime(50);
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+  });
+
+  it('keeps the last valid candidate if a later digit makes the port invalid', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('http://localhost:9000');
+    pty.emitData('0\n');
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 9000, urlPath: '/' }]);
+  });
+
+  it.each(['/\r', '/\x1b[0m', '/\x1b[39m', '/\x1b[5;1H', '/\x1b]0;title\x07', '\x1b[22m'])(
+    'reports immediately at %j without fusing subsequent text into the URL',
+    (ending) => {
+      const { pty, detected } = detectorHarness();
+      pty.emitData(`http://localhost:5173${ending}`);
+      const expected = [{ protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' }];
+      expect(detected).toEqual(expected);
+      pty.emitData('Compiling...\n');
+      vi.advanceTimersByTime(200);
+      expect(detected).toEqual(expected);
+    }
+  );
+
   // More than the detector keeps between chunks (4096 characters).
   const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
 
@@ -253,14 +308,35 @@ describe('URLs split across output chunks', () => {
     expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
   });
 
-  it('drops a URL still waiting for more output when stopped', () => {
+  it.each([
+    ['/', '.'],
+    ['', 'x'],
+  ])('reports a pending URL ending in %j before %j output evicts it', (path, fill) => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData(`http://localhost:3000${path}`);
+    pty.emitData(fill.repeat(5000));
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+  });
+
+  it('keeps waiting when a trim cuts only the text before a split URL', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData(`${'x'.repeat(5000)} http://localhost:30`);
+    pty.emitData('00/app\n');
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/app' },
+    ]);
+  });
+
+  it.each(['stop', 'exit'])('flushes a pending URL exactly once on %s', (action) => {
     const { pty, detected, stop } = detectorHarness();
 
     pty.emitData('ready http://localhost:3000/');
+    if (action === 'exit') pty.emitExit();
+    else stop();
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
     stop();
     vi.advanceTimersByTime(URL_SETTLE_MS);
-
-    expect(detected).toEqual([]);
+    expect(detected).toHaveLength(1);
   });
 });
 
@@ -397,6 +473,19 @@ describe('adaptive probe cadence', () => {
 
     pty.emitData('ready http://localhost:3000/\n');
     expect(detected).toHaveLength(2);
+    stop();
+  });
+
+  it('does not clear a newer pending match when pruning a failed probe', async () => {
+    const pty = fakePty();
+    const onDetected = vi.fn<(server: DetectedPreviewUrl) => void>();
+    const stop = wireTerminalUrlDetector({ pty, portProbe: async () => false, onDetected });
+    pty.emitData('http://localhost:3000/\n');
+    await vi.advanceTimersByTimeAsync(PROBE_FAST_INTERVAL_MS - 1);
+    pty.emitData('http://localhost:51');
+    await vi.advanceTimersByTimeAsync(1);
+    pty.emitData('73/app\n');
+    expect(onDetected.mock.calls.map(([url]) => url.port)).toEqual([3000, 5173]);
     stop();
   });
 

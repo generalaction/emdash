@@ -16,11 +16,12 @@ const PROBE_FAILURES_TO_CLOSE = 2;
 /**
  * A URL can arrive split across PTY reads (`http://localhost:30` + `00/`), and its prefix already
  * matches URL_PATTERN with a wrong port or path. A URL only grows by non-whitespace characters,
- * so a match is reported once whitespace follows it, or once output has been idle this long.
+ * so wait for a terminator or an idle interval, but never let progress output renew the hold
+ * beyond two intervals from the first match.
  */
 export const URL_SETTLE_MS = 100;
 const URL_PATTERN =
-  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])(?::\d{2,5})?(?:\/\S*)?/gi;
+  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])(?::\d{2,5})?(?:\/[^\s\x1b]*)?/gi;
 const MAX_BUFFER = 4096;
 
 export type PreviewServerProtocol = 'http:' | 'https:';
@@ -60,6 +61,8 @@ export function wireTerminalUrlDetector({
   let buffer = '';
   let stopped = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let pending: { start: number; deadline: number; server: DetectedPreviewUrl } | undefined;
+  const styles = { boldPort: false };
   const detected = new Map<string, DetectedPreviewUrl>();
   const stopProbes = new Map<string, () => void>();
 
@@ -74,7 +77,9 @@ export function wireTerminalUrlDetector({
   };
 
   const stop = () => {
+    if (stopped) return;
     stopped = true;
+    if (pending) scan(true);
     buffer = '';
     clearSettleTimer();
     stopAllProbes();
@@ -86,56 +91,68 @@ export function wireTerminalUrlDetector({
     void onSourceClosed?.({ reason: 'pty-exit' });
   });
 
-  // Reports each settled match in the buffer. Returns true when a match was held back because more
-  // output could still extend it; `flush` reports matches at the end of the buffer as well.
-  const scan = (flush: boolean): boolean => {
-    const clean = stripTerminalControls(buffer);
-    const settledEnd = flush ? clean.length : lastWhitespaceIndex(clean);
-    for (const match of clean.matchAll(URL_PATTERN)) {
-      if (match.index + match[0].length > settledEnd) return true;
-
-      const parsed = parsePreviewUrl(match[0]);
+  // Only hold matches whose start survives the upcoming trim.
+  const scan = (flush: boolean, trim = 0) => {
+    const settledEnd = flush ? buffer.length : lastWhitespaceIndex(buffer);
+    for (const match of buffer.matchAll(URL_PATTERN)) {
+      const previous = match.index === pending?.start ? pending : undefined;
+      const parsed = parsePreviewUrl(match[0]) ?? previous?.server;
       if (!parsed) continue;
 
       const key = detectedKey(parsed);
       if (detected.has(key)) continue;
 
+      if (match.index >= trim && match.index + match[0].length > settledEnd) {
+        pending = {
+          start: match.index - trim,
+          deadline: previous?.deadline ?? performance.now() + 2 * URL_SETTLE_MS,
+          server: parsed,
+        };
+        return;
+      }
+
       detected.set(key, parsed);
       void onDetected(parsed);
 
-      if (probeLocalPorts) {
+      if (probeLocalPorts && !stopped) {
         stopProbes.set(
           key,
           startProbe(parsed, portProbe, () => {
             stopProbes.delete(key);
             detected.delete(key);
-            buffer = '';
+            // Drop old detections, but keep a newer URL that's still being assembled.
+            buffer = pending ? buffer.slice(pending.start) : '';
+            if (pending) pending.start = 0;
             void onSourceClosed?.({ reason: 'local-probe-failed', server: parsed });
           })
         );
       }
     }
-    return false;
+    pending = undefined;
   };
 
   pty.onData((chunk) => {
     if (stopped) return;
-    buffer += chunk;
+    buffer = stripTerminalControls(buffer + chunk, styles);
 
     clearSettleTimer();
-    // Scan before trimming: a URL held back at the end of the previous chunk, or one early in a
-    // chunk longer than MAX_BUFFER, would otherwise be cut off without ever being scanned. A URL
-    // still held back is followed only by output that is not whitespace once control sequences
-    // are stripped, so it stays in the trimmed buffer unless it and that output exceed MAX_BUFFER.
-    const pending = scan(false);
-    if (buffer.length > MAX_BUFFER) {
-      buffer = buffer.slice(-MAX_BUFFER);
-    }
+    const trim = Math.max(0, buffer.length - MAX_BUFFER);
+    scan(false, trim);
+    buffer = buffer.slice(trim);
     if (pending && !stopped) {
-      settleTimer = setTimeout(() => {
-        settleTimer = undefined;
-        if (!stopped) scan(true);
-      }, URL_SETTLE_MS);
+      const remaining = pending.deadline - performance.now();
+      if (remaining <= 0) {
+        scan(true);
+        return;
+      }
+      settleTimer = setTimeout(
+        () => {
+          settleTimer = undefined;
+          if (!stopped) scan(true);
+        },
+        Math.min(URL_SETTLE_MS, remaining)
+      );
+      settleTimer.unref();
     }
   });
 
@@ -152,9 +169,31 @@ function lastWhitespaceIndex(value: string): number {
 // stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
 // `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
 // before the OSC passes here, unlike in the scripts runtime; the order affects the result.
-export function stripTerminalControls(value: string): string {
-  const withoutCsi = value.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '');
-  return stripBelTerminatedOsc(withoutCsi).replace(/\x1b\][^\x1b]*\x1b\\/g, '');
+export function stripTerminalControls(value: string, styles?: { boldPort: boolean }): string {
+  let from = 0;
+  let prefix = '';
+  const withoutCsi = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\r/g, (control, index: number) => {
+    if (!styles) return '';
+    const span = value.slice(from, index);
+    from = index + control.length;
+    const space = lastWhitespaceIndex(span);
+    const word = space === -1 ? prefix + span : span.slice(space + 1);
+    // Vite bolds just the port, even when it prints the slash/path in a later write.
+    const url = control.endsWith('m') ? word.match(URL_PATTERN)?.at(-1) : undefined;
+    const closesPort = styles.boldPort && control === '\x1b[22m' && /:\d{1,5}$/.test(word);
+    styles.boldPort = control === '\x1b[1m' && url !== undefined && word.endsWith(`${url}:`);
+    // Styling inside an unfinished scheme or host isn't a terminator. Only carry enough
+    // lookbehind for a scheme and a complete loopback host (including expanded IPv6).
+    if (control.endsWith('m') && (styles.boldPort || closesPort || !url)) {
+      prefix = word.slice(-64);
+      return '';
+    }
+    prefix = '';
+    return ' ';
+  });
+  // Keep the boundary of an OSC even when its payload/terminator comes in a later read.
+  const osc = styles ? withoutCsi.replace(/ ?(\x1b\])/g, ' $1') : withoutCsi;
+  return stripBelTerminatedOsc(osc).replace(/\x1b\][^\x1b]*\x1b\\/g, '');
 }
 
 function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {
