@@ -343,4 +343,14 @@ describe('math delimiters', () => {
       { kind: 'text', text: ' $$x$$ tail' },
     ]);
   });
+
+  it('splits newlines in display math blocks into explicit break runs', () => {
+    const runs = firstProseRuns('$$\na = b + c\nd = e + f\n$$', nullProvider);
+    expect(runs).toEqual([
+      { kind: 'text', text: 'a = b + c' },
+      { kind: 'break' },
+      { kind: 'text', text: 'd = e + f' },
+    ]);
+    expect(runs.every((r) => r.kind !== 'text' || !r.text.includes('\n'))).toBe(true);
+  });
 });

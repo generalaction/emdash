@@ -373,12 +373,16 @@ function blockToBlocks(
 
     // remark-math adds 'math' (block-level) — rendered as plain text for now.
     case 'math': {
-      blocks.push({
-        kind: 'prose',
-        id: nextId(),
-        variant: 'body',
-        runs: [{ kind: 'text', text: node.value }],
-      } satisfies ProseBlock);
+      const runs = phrasingsToRuns([{ type: 'text', value: node.value }]);
+      if (runs.length > 0) {
+        blocks.push({
+          kind: 'prose',
+          id: nextId(),
+          variant: inQuote ? 'quote' : 'body',
+          runs,
+          depth,
+        } satisfies ProseBlock);
+      }
       break;
     }
 
