@@ -788,12 +788,20 @@ export class GitHubPullRequestClient implements PullRequestClient {
     const headRepositoryUrl =
       parseRepositoryRef(node.headRepository?.url ?? '')?.repositoryUrl ?? repositoryUrl;
     return {
-      url: node.url,
+      // GitHub answers with its canonical owner/name, which can differ from the opened URL
+      // (letter case, renamed or transferred repositories). Checks, comments and the host's
+      // registration all use the opened URL, so the PR is described in its terms too.
+      url: `${repositoryUrl}/pull/${node.number}`,
       provider: 'github',
-      repositoryUrl: baseRepositoryUrl,
+      repositoryUrl,
       baseRefName: node.baseRefName,
       baseRefOid: node.baseRefOid,
-      headRepositoryUrl,
+      // Compare GitHub's own URLs: a same-repository head is the opened repository, while a
+      // fork keeps GitHub's URL.
+      headRepositoryUrl:
+        headRepositoryUrl.toLowerCase() === baseRepositoryUrl.toLowerCase()
+          ? repositoryUrl
+          : headRepositoryUrl,
       headRefName: node.headRefName,
       headRefOid: node.headRefOid,
       identifier: `#${node.number}`,
