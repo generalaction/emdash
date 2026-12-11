@@ -197,6 +197,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ['disk', 'cleanup', 'storage', 'worktrees'],
   },
 
+  // System
+  {
+    id: 'clean-up-workspace-records',
+    label: 'Clean up workspace records',
+    tab: 'system',
+    description: 'Delete removed workspace records and compact the app database.',
+    keywords: ['cleanup', 'vacuum', 'compact', 'database', 'records'],
+  },
+
   // Conversations
   {
     id: 'conversations',

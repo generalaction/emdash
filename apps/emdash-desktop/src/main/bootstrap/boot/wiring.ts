@@ -117,6 +117,7 @@ export function createDesktopWireOptions(
     pullRequestsRegistration: services.pullRequestsRegistration,
     providerSettings: services.providerSettings,
     reconcileSweep: services.reconcileSweep,
+    workspaceHostRecords: services.workspaceHostRecords,
     search: services.search,
     sessionLaunchContexts: services.sessionLaunchContexts,
     runtimeClients: {

@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { HostSettingsCard } from '../components/host-settings-card';
 import { ResourceUtilizationRow } from '../components/machine-resources';
 import { MachineSystemDependenciesCard } from '../components/machine-system-dependencies';
+import { WorkspaceCleanupCard } from '../components/workspace-cleanup-card';
 import { createSystemDependenciesStore } from '../machines-store';
 import { useMachineMetrics } from '../use-machine-metrics';
 
@@ -22,6 +23,7 @@ export function SystemSettingsPage() {
       </SettingsCard>
       <HostSettingsCard />
       <MachineSystemDependenciesCard machinesStore={systemDependenciesStore} />
+      <WorkspaceCleanupCard />
     </div>
   );
 }

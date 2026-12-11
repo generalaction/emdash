@@ -44,11 +44,15 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
   let wire: TestWire<typeof workspaceRegistryContract>;
   let service: WorkspaceRegistrySyncService;
   let onError: ReturnType<typeof vi.fn<(context: string, error: unknown) => void>>;
+  let readFails: boolean;
 
   beforeEach(async () => {
     fixture = await openFixture('empty');
+    readFails = false;
     hostRecords = cell<WorkspaceRecords>({}, { name: 'test-workspace-records' });
-    recordsHost = expose(workspaceRegistryContract.records, { list: () => hostRecords });
+    recordsHost = expose(workspaceRegistryContract.records, {
+      list: () => (readFails ? Promise.reject(new Error('host read failed')) : hostRecords),
+    });
     projectConfigHost = expose(workspaceRegistryContract.projectConfig, {
       current: () => cell({} as never),
     });
@@ -125,5 +129,26 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
 
     await service.attachHost(LOCAL_HOST_REF);
     expect(onError).toHaveBeenCalledTimes(1);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
+  });
+
+  it('indexes the ids of the latest applied snapshot until the host detaches', async () => {
+    hostRecords.set({ a: hostRecord('a', '/a') });
+    await service.attachHost(LOCAL_HOST_REF);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toEqual(new Set(['a']));
+
+    hostRecords.set({ b: hostRecord('b', '/b') });
+    await vi.waitFor(() =>
+      expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toEqual(new Set(['b']))
+    );
+
+    service.detachHost(LOCAL_HOST_REF);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
+  });
+
+  it('records no snapshot when the first host read fails', async () => {
+    readFails = true;
+    await service.attachHost(LOCAL_HOST_REF);
+    expect(service.hostRecords.recordIds(LOCAL_HOST_REF)).toBeUndefined();
   });
 });
