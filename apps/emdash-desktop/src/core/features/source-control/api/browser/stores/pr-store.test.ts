@@ -68,6 +68,7 @@ describe('PrStore Host observations', () => {
 
     expect(store.pullRequests).toEqual([pullRequest]);
     expect(store.pullRequestsObservation.kind).toBe('stale');
+    expect(store.associationKnown).toBe(true);
     store.dispose();
 
     const neverObserved = new PrStore(
@@ -78,6 +79,7 @@ describe('PrStore Host observations', () => {
       new TaskPrAssociationStore()
     );
     expect(neverObserved.pullRequestsObservation).toEqual({ kind: 'unavailable' });
+    expect(neverObserved.associationKnown).toBe(false);
     neverObserved.dispose();
   });
 

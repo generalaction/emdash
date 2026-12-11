@@ -79,9 +79,19 @@ export class DiffTabManager {
     for (const r of this._resources) {
       if (r.diffGroup !== 'pr' || r.prNumber == null) continue;
       const matchedPr = session.pr.pullRequests.find((p) => getPrNumber(p) === r.prNumber);
-      if (matchedPr) {
-        for (const f of session.pr.getFiles(matchedPr).data?.files ?? []) valid.add(`pr:${f.path}`);
+      if (!matchedPr) {
+        // Before the association is first derived, a missing PR is not a removed one.
+        if (!session.pr.associationKnown) valid.add(`pr:${r.path}`);
+        continue;
       }
+      const files = session.pr.getFiles(matchedPr).data?.files;
+      if (!files) {
+        // File lists are cached per commit ids: after a push or a base move the new list has no
+        // data until it loads (none if its load failed), which says nothing about this file.
+        valid.add(`pr:${r.path}`);
+        continue;
+      }
+      for (const f of files) valid.add(`pr:${f.path}`);
     }
     return valid;
   }

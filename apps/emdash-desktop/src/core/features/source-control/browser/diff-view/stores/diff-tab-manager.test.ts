@@ -1,5 +1,5 @@
 import { observable, runInAction } from 'mobx';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { portablePath } from '@core/primitives/desktop-runtime/api';
 import { DiffTabManager } from './diff-tab-manager';
 
@@ -47,6 +47,51 @@ function makeFakeSession(
     diffView: { setActiveFile: diffViewSetActiveFile },
   };
   return session;
+}
+
+type FakePr = { identifier: string; url: string; baseRefOid: string; headRefOid: string };
+type FakeFileList = { data: { files: { path: string }[] } | null };
+
+const PR_7: FakePr = {
+  identifier: '#7',
+  url: 'https://github.com/example/repo/pull/7',
+  baseRefOid: 'base-1',
+  headRefOid: 'head-1',
+};
+
+/**
+ * Mirrors PrStore: the association is unknown until first derived, and file lists are
+ * cached per PR url and commit ids, with no data until their load finishes.
+ */
+function makeFakePrStore() {
+  const association = observable.box<readonly FakePr[] | null>(null, { deep: false });
+  const fileLists = new Map<string, FakeFileList>();
+  const getFiles = (pr: FakePr): FakeFileList => {
+    const key = `${pr.url}\0${pr.baseRefOid}\0${pr.headRefOid}`;
+    let list = fileLists.get(key);
+    if (!list) {
+      list = observable<FakeFileList>({ data: null }, { data: observable.ref });
+      fileLists.set(key, list);
+    }
+    return list;
+  };
+  return {
+    get associationKnown() {
+      return association.get() !== null;
+    },
+    get pullRequests() {
+      return association.get() ?? [];
+    },
+    getFiles,
+    associate(pullRequests: readonly FakePr[]) {
+      runInAction(() => association.set(pullRequests));
+    },
+    loadFiles(pr: FakePr, paths: string[]) {
+      runInAction(() => {
+        getFiles(pr).data = { files: paths.map((path) => ({ path })) };
+      });
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +229,89 @@ describe('DiffTabManager: staleness reconcile', () => {
 
     expect(resource.closeSelf).not.toHaveBeenCalled();
     manager.dispose();
+  });
+});
+
+describe('DiffTabManager: PR tab staleness', () => {
+  let manager: DiffTabManager;
+  let pr: ReturnType<typeof makeFakePrStore>;
+  let session: ReturnType<typeof makeFakeSession>;
+  let resource: ReturnType<typeof makeFakeResource>;
+
+  beforeEach(() => {
+    manager = new DiffTabManager();
+    pr = makeFakePrStore();
+    session = makeFakeSession();
+    resource = makeFakeResource({ path: 'src/a.ts', diffGroup: 'pr', prNumber: 7 });
+    manager.acquire(resource as never);
+  });
+
+  afterEach(() => {
+    manager.dispose();
+  });
+
+  function bind() {
+    manager.bindSession({ ...session, pr } as never);
+  }
+
+  it('keeps a PR tab while the file list for a new PR head is loading', () => {
+    pr.associate([PR_7]);
+    pr.loadFiles(PR_7, ['src/a.ts']);
+    bind();
+
+    // A push moves the PR head: the file list for the new commit ids starts out empty.
+    const pushed = { ...PR_7, headRefOid: 'head-2' };
+    pr.associate([pushed]);
+    expect(resource.closeSelf).not.toHaveBeenCalled();
+
+    pr.loadFiles(pushed, ['src/a.ts']);
+    expect(resource.closeSelf).not.toHaveBeenCalled();
+  });
+
+  it('closes a PR tab once the new head file list loads without its file', () => {
+    pr.associate([PR_7]);
+    pr.loadFiles(PR_7, ['src/a.ts']);
+    bind();
+
+    const pushed = { ...PR_7, headRefOid: 'head-2' };
+    pr.associate([pushed]);
+    pr.loadFiles(pushed, ['src/b.ts']);
+
+    expect(resource.closeSelf).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a PR tab while its file list is loading and git status changes', () => {
+    pr.associate([PR_7]);
+    bind();
+
+    runInAction(() => {
+      session.gitCheckout.unstagedFileChanges.replace([{ path: 'src/other.ts', status: 'M' }]);
+    });
+
+    expect(resource.closeSelf).not.toHaveBeenCalled();
+  });
+
+  it('keeps a restored PR tab while the PR association is still unknown', () => {
+    bind();
+
+    runInAction(() => {
+      session.gitCheckout.unstagedFileChanges.replace([{ path: 'src/other.ts', status: 'M' }]);
+    });
+    expect(resource.closeSelf).not.toHaveBeenCalled();
+
+    pr.associate([PR_7]);
+    pr.loadFiles(PR_7, ['src/a.ts']);
+    expect(resource.closeSelf).not.toHaveBeenCalled();
+  });
+
+  it('closes a PR tab once its PR is no longer associated with the task', () => {
+    pr.associate([PR_7]);
+    pr.loadFiles(PR_7, ['src/a.ts']);
+    bind();
+
+    pr.associate([]);
+
+    expect(resource.closeSelf).toHaveBeenCalledTimes(1);
   });
 });
 
