@@ -555,8 +555,13 @@ function FileTreeInner(
   function updateSelection(node: FileTreeNode, event: React.MouseEvent<HTMLButtonElement>) {
     const path = normalizeFileTreePath(node.path);
     let next: ReadonlySet<string>;
+    let anchorPath = path;
     if (event.shiftKey) {
       next = new Set(selectionRange(visibleNodePaths, normalizedSelectedPath, path));
+      // A range extends from a fixed anchor; it only moves when the old one is hidden.
+      if (normalizedSelectedPath && visibleNodePaths.includes(normalizedSelectedPath)) {
+        anchorPath = normalizedSelectedPath;
+      }
     } else if (event.metaKey || event.ctrlKey) {
       const toggled = new Set(normalizedSelectedPaths);
       if (toggled.has(path)) toggled.delete(path);
@@ -565,7 +570,7 @@ function FileTreeInner(
     } else {
       next = new Set([path]);
     }
-    onSelectionChange?.(next, path);
+    onSelectionChange?.(next, anchorPath);
     onSelect?.(node);
   }
 
