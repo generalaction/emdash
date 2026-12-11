@@ -145,6 +145,39 @@ describe('AcpAuthLoginBinding', () => {
     expect(client.cancelLogin).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { earlier: 'failed with exit 1', exit: { exitCode: 1, signal: null } },
+    { earlier: 'still running', exit: null },
+  ])('never adopts a login record published before it subscribed ($earlier)', async ({ exit }) => {
+    // The user retries while an earlier login's record is still published on the host.
+    const earlier = { methodId: 'browser', startedAt: 1, pendingUrl: null, exit };
+    const ours = { ...earlier, startedAt: 2, exit: null };
+    const publish = (auth: AuthState) => {
+      list.set({ provider: { providerId: 'provider', name: 'Provider', auth } });
+      flushStateTurn();
+    };
+    publish({ status: { kind: 'unauthenticated' }, login: earlier });
+    const client = runtimeClient.current as ReturnType<typeof createClient>;
+    client.startLogin.mockImplementation(async () => {
+      // Before our record appears, an invalidation republishes the earlier record and a probe
+      // then reports signed in, which clears it.
+      publish({ status: { kind: 'unknown' }, login: { ...earlier } });
+      publish({ status: { kind: 'authenticated' }, login: null });
+      publish({ status: { kind: 'authenticated' }, login: ours });
+      return { success: true, data: undefined };
+    });
+    const binding = await AcpAuthLoginBinding.create(createArgs());
+    try {
+      expect(binding.status.loginSucceeded()).toBe(false);
+      publish({ status: { kind: 'authenticated' }, login: { ...ours, exit: OK_EXIT } });
+      expect(binding.status.loginSucceeded()).toBe(false);
+      publish({ status: { kind: 'authenticated' }, login: null });
+      expect(binding.status.loginSucceeded()).toBe(true);
+    } finally {
+      await binding.dispose();
+    }
+  });
+
   it('keeps resize latest-wins by cancelling the previous resize run', async () => {
     const client = runtimeClient.current as ReturnType<typeof createClient>;
     const signals: AbortSignal[] = [];
@@ -209,6 +242,9 @@ function createClient() {
     },
   };
 }
+
+type AuthState = AgentConfigList[string]['auth'];
+const OK_EXIT = { exitCode: 0, signal: null };
 
 type RpcMeta = {
   signal?: AbortSignal;

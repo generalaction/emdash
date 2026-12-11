@@ -64,7 +64,7 @@ beforeEach(() => {
  */
 async function mount(
   initial: AuthStatusModelState = signingIn(),
-  early: AuthStatusModelState[] = []
+  early: Array<AuthStatusModelState | { list: AgentConfigList }> = []
 ) {
   const observed = vi.fn();
   const list = cell(agents({ status: initial.status, login: null }), {
@@ -83,7 +83,7 @@ async function mount(
     ...wire.client,
     startLogin: async () => {
       for (const state of [initial, ...early]) {
-        list.set(agents(state));
+        list.set('list' in state ? state.list : agents(state));
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
       return ok();
@@ -314,4 +314,23 @@ it('does not complete for an agent already signed in while its own login has no 
   await publish(reauth);
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(mocks.complete).not.toHaveBeenCalled();
+});
+
+it('stays complete when other agent-list updates arrive before the dialog reacts', async () => {
+  const withOther = (codex: AuthStatusModelState, other: AuthStatusModelState) => ({
+    list: { ...agents(codex), other: { providerId: 'other', name: 'Other', auth: other } },
+  });
+  const idle: AuthStatusModelState = { status: { kind: 'unauthenticated' }, login: null };
+  const { publish } = await mount(signingIn(), [
+    exited(signingIn(), 0),
+    authenticated,
+    // All before this dialog's reaction is installed: another provider's status changes, this
+    // provider is re-probed (a new, equal snapshot), and another provider starts its own login.
+    withOther(authenticated, idle),
+    withOther({ status: { kind: 'authenticated' }, login: null }, idle),
+    withOther(authenticated, signingIn()),
+  ]);
+  await vi.waitFor(() => expect(mocks.complete).toHaveBeenCalledOnce());
+  await publish(authenticated);
+  expect(mocks.complete).toHaveBeenCalledOnce();
 });
