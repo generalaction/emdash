@@ -72,6 +72,22 @@ describe('decide Prompt', () => {
   });
 });
 
+describe('decide after ProcessClosed', () => {
+  it.each([
+    { type: 'AgentsChanged', runningCount: 1 },
+    { type: 'AgentActivity', active: true },
+  ] as const)('rejects Prompt and ignores Cancel after a late $type', (event) => {
+    const closed = evolve(makeReady(), { type: 'ProcessClosed', exitCode: 1 }).state;
+    const { state } = evolve(closed, event);
+
+    expect(decide(state, { type: 'Prompt', prompt })).toMatchObject({
+      success: false,
+      error: { type: 'invalid_state' },
+    });
+    expect(decide(state, { type: 'Cancel' })).toEqual({ success: true, data: [] });
+  });
+});
+
 describe('decide QueuePrompt', () => {
   it('queues while a turn is already in flight', () => {
     const result = decide(makeWorking(), { type: 'QueuePrompt', prompt });
