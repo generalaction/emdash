@@ -606,7 +606,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
   reopenClosedTab(): void {
     for (let record = this._closedTabHistory.pop(); record; record = this._closedTabHistory.pop()) {
       const { desc, index } = record;
-      if (!this.registry.has(desc.kind)) return;
+      if (!this.registry.has(desc.kind)) continue;
       const { kind, tabId, isPreview, state } = stateFromDescriptor(desc);
       const def = this.registry.get(kind);
       if (

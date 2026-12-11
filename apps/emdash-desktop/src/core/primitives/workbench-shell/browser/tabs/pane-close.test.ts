@@ -165,6 +165,24 @@ describe('reopen closed tab', () => {
     expect(pane.activeTabId).toBe(c);
   });
 
+  it('reopens the next closed tab when the latest kind is unregistered', () => {
+    const { registry } = fileRegistry();
+    const pane = new PaneStore(registry, { viewId: 'test-view' });
+    panes.push(pane);
+    pane.open('file', { path: '/w/a.ts' });
+    const fileId = pane.activeTabId;
+    pane.closeActiveTab();
+    pane.adoptEntry(
+      { kind: 'unregistered', tabId: 'stale', isPreview: false, state: {} },
+      { dispose() {} }
+    );
+    pane.closeTab('stale');
+
+    pane.reopenClosedTab();
+    expect(pane.tabOrder).toEqual([fileId]);
+    expect(pane.activeTabId).toBe(fileId);
+  });
+
   it('skips a single-mount tab that is now open in another pane', () => {
     const { registry, init } = fileRegistry();
     const layout = new PaneLayoutStore(registry, { viewId: 'test-view' });
