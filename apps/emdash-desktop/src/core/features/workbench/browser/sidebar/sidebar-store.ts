@@ -1,4 +1,4 @@
-import { computed, makeAutoObservable, observable } from 'mobx';
+import { computed, makeAutoObservable, observable, reaction } from 'mobx';
 import { type ProjectStore } from '@core/features/projects/api/browser/stores/project';
 import type { ProjectManagerStore } from '@core/features/projects/api/browser/stores/project-manager';
 import { asAvailableProject } from '@core/features/projects/api/browser/stores/project-selectors';
@@ -6,6 +6,8 @@ import type { TaskStore } from '@core/features/tasks/api/browser/stores/task-sto
 import { taskManagerStoreToken } from '@core/features/tasks/contributions/browser/project-store-tokens';
 import {
   workbenchSidebarMemento,
+  workbenchSidebarPinsMemento,
+  type WorkbenchSidebarPinsState,
   type WorkbenchSidebarState,
 } from '@core/features/workbench/contributions/mementos';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
@@ -46,9 +48,21 @@ export type SidebarRow =
   | { kind: 'project'; projectId: string }
   | { kind: 'task'; projectId: string; taskId: string };
 
+/** Key of a pinned task in the saved pin order. */
+export function pinKey(projectId: string, taskId: string): string {
+  return `${projectId}:${taskId}`;
+}
+
+function splitPinKey(key: string): [projectId: string, taskId: string] {
+  const at = key.indexOf(':');
+  return [key.slice(0, at), key.slice(at + 1)];
+}
+
 export class SidebarStore {
   private _handle: MementoHandle<WorkbenchSidebarState> | undefined;
   private _fallbackState: WorkbenchSidebarState = workbenchSidebarMemento.default;
+  private _pinsHandle: MementoHandle<WorkbenchSidebarPinsState> | undefined;
+  private _fallbackPinsState: WorkbenchSidebarPinsState = workbenchSidebarPinsMemento.default;
   private readonly _revealedProjectIds = observable.set<string>();
 
   constructor(private readonly projectManager: ProjectManagerStore) {
@@ -57,16 +71,32 @@ export class SidebarStore {
     // and freeze at the fallback value forever.
     makeAutoObservable<
       SidebarStore,
-      '_fallbackState' | '_handle' | '_revealedProjectIds' | 'projectManager'
+      | '_fallbackState'
+      | '_handle'
+      | '_fallbackPinsState'
+      | '_pinsHandle'
+      | '_revealedProjectIds'
+      | 'projectManager'
     >(this, {
       _fallbackState: false,
       _handle: observable.ref,
+      _fallbackPinsState: observable.ref,
+      _pinsHandle: observable.ref,
       _revealedProjectIds: false,
       projectManager: false,
       expandedProjectIds: computed.struct,
       sidebarRows: computed,
       pinnedSidebarEntries: computed,
     });
+    // Forget the saved position of a task once it is unpinned (from any place),
+    // so pinning it again puts it at the end like any newly pinned task.
+    reaction(
+      () => this.unpinnedOrderKeys,
+      (keys) => {
+        if (keys.length > 0)
+          this.writePinnedOrder(this.pinnedOrder.filter((k) => !keys.includes(k)));
+      }
+    );
   }
 
   get projectOrder(): string[] {
@@ -133,7 +163,11 @@ export class SidebarStore {
       .map(({ projectId, taskId }) => ({ projectId, taskId }));
   }
 
-  /** Flat list of pinned tasks from available Project contexts, in project-tree sort order. */
+  /**
+   * Flat list of pinned tasks from available Project contexts, in the saved pin
+   * order. Tasks pinned since the order was last saved follow, in project-tree
+   * sort order.
+   */
   get pinnedSidebarEntries(): { projectId: string; taskId: string }[] {
     const pairs: { projectId: string; task: TaskStore }[] = [];
     for (const project of this.projectManager.projects.values()) {
@@ -145,8 +179,19 @@ export class SidebarStore {
         pairs.push({ projectId, task });
       }
     }
-    pairs.sort((a, b) => this.compareSidebarTasks(a.task, b.task));
-    return pairs.map(({ projectId, task }) => ({ projectId, taskId: task.data.id }));
+    const positions = new Map(this.pinnedOrder.map((key, index) => [key, index]));
+    const unsaved = positions.size;
+    const position = (projectId: string, task: TaskStore) =>
+      positions.get(pinKey(projectId, task.data.id)) ?? unsaved;
+    pairs.sort(
+      (a, b) =>
+        position(a.projectId, a.task) - position(b.projectId, b.task) ||
+        this.compareSidebarTasks(a.task, b.task)
+    );
+    return pairs.map(({ projectId, task }) => ({
+      projectId,
+      taskId: task.data.id,
+    }));
   }
 
   /**
@@ -167,6 +212,49 @@ export class SidebarStore {
       ? this.mergeTaskOrder(projectId, tasks)
       : this.sortTasksForSidebar(tasks);
     return ordered.map((t) => t.data.id);
+  }
+
+  attachPinsMemento(handle: MementoHandle<WorkbenchSidebarPinsState>): void {
+    if (this._pinsHandle) throw new Error('Sidebar pins memento is already attached');
+    this._pinsHandle = handle;
+  }
+
+  /**
+   * Save the Pinned list's order after a drag. `entries` are the tasks the list
+   * shows; saved tasks it doesn't show (their project is unavailable) keep their
+   * places, and the shown tasks fill the other places in their new order.
+   */
+  setPinnedOrder(entries: readonly { projectId: string; taskId: string }[]): void {
+    const shown = entries.map(({ projectId, taskId }) => pinKey(projectId, taskId));
+    const shownSet = new Set(shown);
+    const queue = [...shown];
+    const order = this.pinnedOrder.map((key) => (shownSet.has(key) ? queue.shift()! : key));
+    this.writePinnedOrder([...order, ...queue]);
+  }
+
+  /** The saved order, as `projectId:taskId` keys; empty if the saved value is malformed. */
+  private get pinnedOrder(): string[] {
+    const order = (this._pinsHandle?.value ?? this._fallbackPinsState).order;
+    return Array.isArray(order) ? order.filter((key) => typeof key === 'string') : [];
+  }
+
+  /** Saved keys of tasks that are loaded and no longer pinned. */
+  private get unpinnedOrderKeys(): string[] {
+    return this.pinnedOrder.filter((key) => {
+      const [projectId, taskId] = splitPinKey(key);
+      const project = this.projectManager.projects.get(projectId);
+      const context = project && asAvailableProject(project);
+      const task = context?.get(taskManagerStoreToken).tasks.get(taskId);
+      return task !== undefined && !task.data.isPinned;
+    });
+  }
+
+  private writePinnedOrder(order: string[]): void {
+    if (this._pinsHandle) {
+      this._pinsHandle.update((current) => ({ ...current, order }));
+    } else {
+      this._fallbackPinsState = { ...this._fallbackPinsState, order };
+    }
   }
 
   get isEmpty(): boolean {
@@ -240,7 +328,10 @@ export class SidebarStore {
   setTaskOrder(projectId: string, orderedIds: string[]): void {
     this.updateState((current) => ({
       ...current,
-      taskOrderByProject: { ...current.taskOrderByProject, [projectId]: orderedIds },
+      taskOrderByProject: {
+        ...current.taskOrderByProject,
+        [projectId]: orderedIds,
+      },
     }));
   }
 
