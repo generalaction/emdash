@@ -1,7 +1,8 @@
 import type { GitRemote } from '@emdash/core/runtimes/git/api';
 import { err, type Result } from '@emdash/shared';
 import { useToast } from '@emdash/ui/react/primitives';
-import { useCallback, useMemo, useState } from 'react';
+import { comparer } from 'mobx';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import {
   type MigrateProjectConfigRequest,
@@ -64,7 +65,50 @@ type FormSnapshot = {
 function resolveFormSnapshot(snapshot: FormSnapshot, baseline: FormState): FormSnapshot {
   if (snapshot.baseline === baseline) return snapshot;
   if (!areFormStatesEqual(snapshot.form, snapshot.savedForm)) return snapshot;
+  if (areFormStatesEqual(snapshot.baseline, baseline)) return snapshot;
   return { baseline, form: baseline, savedForm: baseline, touchedFields: new Set() };
+}
+
+function splitFormFieldPath(path: FormFieldPath): [FormSection, string] {
+  const dot = path.indexOf('.');
+  return [path.slice(0, dot) as FormSection, path.slice(dot + 1)];
+}
+
+function readFormField(form: FormState, path: FormFieldPath): unknown {
+  const [section, key] = splitFormFieldPath(path);
+  const value = (form[section] as Record<string, unknown>)[key];
+  // Only provider choices use a null tombstone for an absent (inherited) value.
+  return section === 'integrationAccounts' ? (value ?? null) : value;
+}
+
+function writeFormField(form: FormState, path: FormFieldPath, value: unknown): FormState {
+  const [section, key] = splitFormFieldPath(path);
+  return { ...form, [section]: { ...form[section], [key]: value } };
+}
+
+/**
+ * Rebases the form onto the saved page while keeping fields the user edited after the
+ * save was submitted. Updates replace field values, so a value that differs from the
+ * submitted form was edited while the save was in flight.
+ */
+function rebaseAfterSave(
+  current: FormSnapshot,
+  submitted: FormState,
+  saved: FormState,
+  baseline: FormState
+): FormSnapshot {
+  const editedDuringSave = [...current.touchedFields].filter((path) => {
+    const value = readFormField(current.form, path);
+    return (
+      !comparer.structural(value, readFormField(submitted, path)) &&
+      !comparer.structural(value, readFormField(saved, path))
+    );
+  });
+  const form = editedDuringSave.reduce(
+    (next, path) => writeFormField(next, path, readFormField(current.form, path)),
+    saved
+  );
+  return { baseline, form, savedForm: saved, touchedFields: new Set(editedDuringSave) };
 }
 
 export function useProjectSettingsForm({
@@ -90,25 +134,47 @@ export function useProjectSettingsForm({
     touchedFields: new Set(),
   });
   const [saveStatus, setSaveStatus] = useState<ProjectSettingsSaveStatus>('idle');
+  const [hasFailedSave, setHasFailedSave] = useState(false);
   const [worktreeDirectoryError, setWorktreeDirectoryError] = useState<string | null>(null);
 
-  const resolvedSnapshot = resolveFormSnapshot(formSnapshot, baseline);
+  const inFlight = useRef(false);
+  const live = useRef<{
+    baseline: FormState;
+    domains: ProjectSettingsDomains;
+    remotes: GitRemote[];
+  } | null>(null);
+  useLayoutEffect(() => {
+    live.current = { baseline, domains, remotes };
+    return () => {
+      live.current = null;
+    };
+  }, [baseline, domains, remotes]);
+
+  // A failure can follow a partial write. Keep the entire patch retryable even if
+  // reverting to the old baseline would normally make the form look clean.
+  const retryPending = hasFailedSave && formSnapshot.touchedFields.size > 0;
+  const resolvedSnapshot =
+    saveStatus === 'saving' || retryPending
+      ? formSnapshot
+      : resolveFormSnapshot(formSnapshot, baseline);
+  if (resolvedSnapshot !== formSnapshot) {
+    setFormSnapshot(resolvedSnapshot);
+    setWorktreeDirectoryError(null);
+  }
   const { form, savedForm } = resolvedSnapshot;
   const writeTargets = domains.lifecycle.writeTargets;
   const availableWriteFields = getAvailableWriteFields(savedForm);
   const defaultSelectedWriteFields = availableWriteFields.filter((field) =>
     DEFAULT_WRITE_FIELDS.includes(field)
   );
-  const dirty = !areFormStatesEqual(form, savedForm);
+  const dirty = retryPending || !areFormStatesEqual(form, savedForm);
   const canShareConfig = availableWriteFields.length > 0 && writeTargets.length > 0;
-  const shareDisabled = dirty;
+  const shareDisabled = dirty || saveStatus === 'saving';
   const canImportConfig = configMigrations.length > 0;
-  const importDisabled = dirty;
+  const importDisabled = dirty || saveStatus === 'saving';
   const initialWriteTarget = writeTargets[0]
     ? projectConfigTargetValue(writeTargets[0])
     : 'project:repository';
-  const baselineResynced = resolvedSnapshot !== formSnapshot && areFormStatesEqual(form, savedForm);
-  const visibleWorktreeDirectoryError = baselineResynced ? null : worktreeDirectoryError;
 
   const updateSection = useCallback(
     <S extends FormSection, K extends keyof FormState[S]>(
@@ -116,23 +182,23 @@ export function useProjectSettingsForm({
       key: K,
       value: FormState[S][K]
     ) => {
-      setFormSnapshot({
-        ...resolvedSnapshot,
+      setFormSnapshot((current) => ({
+        ...current,
         form: {
-          ...form,
-          [section]: { ...form[section], [key]: value },
+          ...current.form,
+          [section]: { ...current.form[section], [key]: value },
         },
         touchedFields: new Set([
-          ...resolvedSnapshot.touchedFields,
+          ...current.touchedFields,
           `${section}.${String(key)}` as FormFieldPath,
         ]),
-      });
-      setSaveStatus((current) => (current === 'idle' ? current : 'idle'));
-      if (section === 'placement' && key === 'worktreeDirectory' && visibleWorktreeDirectoryError) {
+      }));
+      setSaveStatus((current) => (current === 'saving' ? current : 'idle'));
+      if (section === 'placement' && key === 'worktreeDirectory') {
         setWorktreeDirectoryError(null);
       }
     },
-    [form, resolvedSnapshot, visibleWorktreeDirectoryError]
+    []
   );
   const updateLifecycle = useCallback<FormUpdate<LifecycleFormState>>(
     (key, value) => updateSection('lifecycle', key, value),
@@ -180,29 +246,34 @@ export function useProjectSettingsForm({
   );
 
   const handleSave = useCallback(async () => {
+    if (inFlight.current || !live.current) return;
+    inFlight.current = true;
     setSaveStatus('saving');
 
+    const submittedForm = form;
     const result = await save(
-      formToProjectSettingsDomainPatch(form, resolvedSnapshot.touchedFields)
+      formToProjectSettingsDomainPatch(submittedForm, resolvedSnapshot.touchedFields)
     ).catch(() => err({ type: 'error' }));
 
+    inFlight.current = false;
+    const latest = live.current;
+    if (!latest) return; // The keyed project form unmounted.
     if (result.success) {
       const canonicalForm = projectSettingsDomainsToForm(
-        mergeProjectSettingsPage(result.data, domains),
-        remotes
+        mergeProjectSettingsPage(result.data, latest.domains),
+        latest.remotes
       );
       setWorktreeDirectoryError(null);
-      setFormSnapshot({
-        baseline: canonicalForm,
-        form: canonicalForm,
-        savedForm: canonicalForm,
-        touchedFields: new Set(),
-      });
+      setFormSnapshot((current) =>
+        rebaseAfterSave(current, submittedForm, canonicalForm, latest.baseline)
+      );
+      setHasFailedSave(false);
       setSaveStatus('saved');
       onSuccess();
       return;
     }
 
+    setHasFailedSave(true);
     if (result.error.type === 'invalid-worktree-directory') {
       setWorktreeDirectoryError('Invalid worktree directory');
       setSaveStatus('idle');
@@ -211,7 +282,7 @@ export function useProjectSettingsForm({
 
     setWorktreeDirectoryError(null);
     setSaveStatus('error');
-  }, [domains, form, onSuccess, remotes, resolvedSnapshot.touchedFields, save]);
+  }, [form, onSuccess, resolvedSnapshot.touchedFields, save]);
 
   const openShareConfigModal = useCallback(() => {
     if (!canShareConfig || shareDisabled) return;
@@ -287,25 +358,27 @@ export function useProjectSettingsForm({
   ]);
 
   const handleUndo = useCallback(() => {
+    if (inFlight.current || !live.current) return;
     setFormSnapshot({
       ...resolvedSnapshot,
       form: savedForm,
       touchedFields: new Set(),
     });
+    setHasFailedSave(false);
     setWorktreeDirectoryError(null);
-    if (saveStatus === 'error') setSaveStatus('idle');
-  }, [resolvedSnapshot, savedForm, saveStatus]);
+    setSaveStatus('idle');
+  }, [resolvedSnapshot, savedForm]);
 
   return {
     form,
     dirty,
-    saveStatus,
+    saveStatus: saveStatus === 'saved' && dirty ? 'idle' : saveStatus,
     canShareConfig,
     shareDisabled,
     canImportConfig,
     importDisabled,
     configMigrations,
-    worktreeDirectoryError: visibleWorktreeDirectoryError,
+    worktreeDirectoryError,
     updateLifecycle,
     updateFileHandling,
     updateEnvironment,
