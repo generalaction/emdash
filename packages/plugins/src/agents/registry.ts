@@ -38,6 +38,7 @@ import { provider as primeAgent } from './impl/prime-agent';
 import { provider as qoder } from './impl/qoder';
 import { provider as qwen } from './impl/qwen';
 import { provider as rovo } from './impl/rovo';
+import { provider as trae } from './impl/trae';
 import { provider as zero } from './impl/zero';
 
 export { asAgentProviderId } from './types';
@@ -84,6 +85,7 @@ for (const p of [
   muse,
   zero,
   bob,
+  trae,
 ]) {
   pluginRegistry.register(p);
 }
