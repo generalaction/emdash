@@ -18,7 +18,7 @@ describe('SearchService: deleted conversations', () => {
   const context = { projectId: 'p1', taskId: 't1' };
 
   beforeEach(async () => {
-    // Only the backfill is under test here; keep initialize() off the global event buses.
+    // Populate the index without subscribing the fixture to global event buses.
     vi.spyOn(conversationEvents, 'on').mockImplementation(() => () => {});
     vi.spyOn(projectEvents, 'on').mockImplementation(() => () => {});
     fixture = await openFixture('empty');
@@ -57,6 +57,45 @@ describe('SearchService: deleted conversations', () => {
     expect(ids(await service.searchEntities({ kind: 'conversation', query: '', context }))).toEqual(
       ['conv-live']
     );
+  });
+
+  it('skips stale conversation hits in a populated index without hiding other entity kinds', async () => {
+    service.initialize();
+    untrackDeleted();
+    fixture.sqlite.exec(`
+      INSERT INTO search_index (item_type, item_id, project_id, task_id, title, keywords)
+        VALUES ('conversation', 'conv-missing', 'p1', 't1', 'Missing chat', '');
+    `);
+
+    expect(ids(await service.searchEntities({ kind: 'task', query: 'task', context }))).toEqual([
+      't1',
+    ]);
+    expect(ids(await service.searchEntities({ kind: 'project', query: 'proj', context }))).toEqual([
+      'p1',
+    ]);
+    expect(
+      ids(await service.searchEntities({ kind: 'conversation', query: 'chat', context }))
+    ).toEqual(['conv-live']);
+  });
+
+  it('fills the requested page even when untracked matches rank first', async () => {
+    fixture.sqlite.exec(`
+      INSERT INTO conversations (id, project_id, task_id, title, location) VALUES
+        ('stale-a', 'p1', 't1', 'Live', 'local'),
+        ('stale-b', 'p1', 't1', 'Live B', 'local'),
+        ('stale-c', 'p1', 't1', 'Live C', 'local'),
+        ('conv-live-two', 'p1', 't1', 'Live chat two', 'local');
+    `);
+    service.initialize();
+    createConversationRegistry(fixture.db).untrack(['stale-a', 'stale-b', 'stale-c'], '2026-12-06');
+
+    const hits = await service.searchEntities({
+      kind: 'conversation',
+      query: 'live',
+      context,
+      limit: 2,
+    });
+    expect(ids(hits)).toEqual(['conv-live', 'conv-live-two']);
   });
 
   it('does not backfill untracked conversations into the index', async () => {

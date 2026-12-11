@@ -214,6 +214,9 @@ export class SearchService {
                 `SELECT item_type, item_id, project_id, task_id, title, keywords, 0 AS rank
                  FROM search_index
                  WHERE item_type = ? AND task_id = ?
+                   AND item_id IN (
+                     SELECT id FROM conversations WHERE task_id = ? AND untracked_at IS NULL
+                   )
                    AND (title LIKE ? ESCAPE '\\' OR keywords LIKE ? ESCAPE '\\')
                    AND ${LIVE_PROJECT_FILTER}
                  ORDER BY CASE
@@ -226,6 +229,7 @@ export class SearchService {
               )
               .all(
                 kind,
+                taskId,
                 taskId,
                 fuzzyPattern,
                 fuzzyPattern,
