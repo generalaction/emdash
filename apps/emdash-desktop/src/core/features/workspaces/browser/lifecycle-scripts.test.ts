@@ -202,4 +202,60 @@ describe('LifecycleScriptsStore', () => {
 
     store.dispose();
   });
+
+  it('applies a runs state that arrived before the scripts loaded', async () => {
+    getSettings.mockResolvedValueOnce(ok({ scripts: { setup: 'pnpm install' } }));
+    const store = new LifecycleScriptsStore('project-1', 'workspace-1', '/workspace');
+    const internals = store as unknown as {
+      load(): Promise<void>;
+      handleRunsState(runs: Record<string, unknown>): void;
+    };
+
+    internals.handleRunsState({ setup: { status: 'running' } });
+    await internals.load();
+
+    expect(store.tabs.map((tab) => tab.status)).toEqual(['running']);
+    expect(store.runningScript?.data.type).toBe('setup');
+
+    store.dispose();
+  });
+
+  it('shows a run that finished before the scripts loaded as failed', async () => {
+    getSettings.mockResolvedValueOnce(ok({ scripts: { setup: 'pnpm install' } }));
+    const store = new LifecycleScriptsStore('project-1', 'workspace-1', '/workspace');
+    const internals = store as unknown as {
+      load(): Promise<void>;
+      handleRunsState(runs: Record<string, unknown>): void;
+    };
+
+    internals.handleRunsState({ setup: { status: 'timed-out' } });
+    await internals.load();
+
+    expect(store.tabs.map((tab) => tab.status)).toEqual(['failed']);
+    expect(store.failedScript?.data.type).toBe('setup');
+
+    store.dispose();
+  });
+
+  it('applies the current runs state to scripts added by a later reload', async () => {
+    getSettings
+      .mockResolvedValueOnce(ok({ scripts: { setup: 'pnpm install' } }))
+      .mockResolvedValueOnce(ok({ scripts: { setup: 'pnpm install', run: 'pnpm dev' } }));
+    const store = new LifecycleScriptsStore('project-1', 'workspace-1', '/workspace');
+    const internals = store as unknown as {
+      load(): Promise<void>;
+      handleRunsState(runs: Record<string, unknown>): void;
+    };
+
+    await internals.load();
+    internals.handleRunsState({ setup: { status: 'succeeded' }, run: { status: 'running' } });
+    expect(store.tabs.map((tab) => tab.status)).toEqual(['succeeded']);
+
+    fileWatch.handler?.();
+
+    await expect.poll(() => store.tabs.length).toBe(2);
+    expect(store.tabs.map((tab) => tab.status)).toEqual(['succeeded', 'running']);
+
+    store.dispose();
+  });
 });
