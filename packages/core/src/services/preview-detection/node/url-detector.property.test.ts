@@ -13,7 +13,7 @@ import {
  * an optional query) printed with text before it and followed by any run of sentence
  * punctuation and unmatched closing brackets (`.`, `,`, `)`, `]`, quotes, ...), the detector
  * reports exactly one server: u's protocol, host and port, and u's own path and query. This
- * holds however the output is split into chunks.
+ * holds however the output is split into chunks, and however much output follows u.
  *
  * Guards:
  * - f9b5135bf9 (#2544) the detector built the preview URL from the raw match, so a URL followed
@@ -21,6 +21,8 @@ import {
  *   `http://localhost:3000/.`, was reported with the punctuation in its path.
  * - a URL split across two PTY reads was reported from its first part as a second server, e.g.
  *   `http://localhost:30` as port 30 next to port 3000, or `http://localhost` as port 80.
+ * - a URL waiting at the end of one read for whitespace was lost when the next read carried more
+ *   output than the detector's buffer holds, since the buffer was trimmed before it was scanned.
  */
 
 const word = fc.stringMatching(/^[A-Za-z0-9_~-]{1,6}$/);
@@ -52,6 +54,8 @@ const punctuation = fc.string({
 });
 const prefix = fc.constantFrom('', 'Local: ', 'ready on ', '(see ', '  ➜  Local:   ');
 const suffix = fc.constantFrom('', '\n', ' and more\n', '\r\n');
+// More than the detector keeps between chunks (4096 characters).
+const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
 
 function fakePty(): TerminalOutputSource & { emit(data: string): void } {
   const handlers: Array<(data: string) => void> = [];
@@ -134,6 +138,29 @@ describe('terminal preview URL detection properties', () => {
           ]);
         }
       )
+    );
+  });
+
+  it('reports a split URL once even when more output than the buffer holds follows it', () => {
+    fc.assert(
+      fc.property(url, prefix, fc.nat(), (u, before, splitSeed) => {
+        const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
+        const expected = new URL(text);
+        const line = `${before}${text}\n`;
+        // Split anywhere in the line, so the second chunk always carries all of the build output.
+        const split = splitSeed % (line.length + 1);
+
+        const detected = detectChunks([line.slice(0, split), line.slice(split) + buildOutput]);
+
+        expect(detected).toEqual([
+          {
+            protocol: `${u.scheme}:`,
+            host: u.host.reported,
+            port: u.port,
+            urlPath: `${expected.pathname}${expected.search}`,
+          },
+        ]);
+      })
     );
   });
 });

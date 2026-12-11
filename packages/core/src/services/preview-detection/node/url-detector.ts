@@ -121,12 +121,17 @@ export function wireTerminalUrlDetector({
   pty.onData((chunk) => {
     if (stopped) return;
     buffer += chunk;
+
+    clearSettleTimer();
+    // Scan before trimming: a URL held back at the end of the previous chunk, or one early in a
+    // chunk longer than MAX_BUFFER, would otherwise be cut off without ever being scanned. A URL
+    // still held back is followed only by output that is not whitespace once control sequences
+    // are stripped, so it stays in the trimmed buffer unless it and that output exceed MAX_BUFFER.
+    const pending = scan(false);
     if (buffer.length > MAX_BUFFER) {
       buffer = buffer.slice(-MAX_BUFFER);
     }
-
-    clearSettleTimer();
-    if (scan(false)) {
+    if (pending && !stopped) {
       settleTimer = setTimeout(() => {
         settleTimer = undefined;
         if (!stopped) scan(true);

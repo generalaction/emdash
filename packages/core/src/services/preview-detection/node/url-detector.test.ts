@@ -231,6 +231,28 @@ describe('URLs split across output chunks', () => {
     expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
   });
 
+  // More than the detector keeps between chunks (4096 characters).
+  const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
+
+  it('reports a URL held back at the end of a chunk when the next chunk overflows the buffer', () => {
+    const { pty, detected } = detectorHarness();
+
+    pty.emitData('ready http://localhost:3000/');
+    pty.emitData(`\n${buildOutput}`);
+
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+    vi.advanceTimersByTime(URL_SETTLE_MS);
+    expect(detected).toHaveLength(1);
+  });
+
+  it('reports a URL followed by more output than the buffer holds in the same chunk', () => {
+    const { pty, detected } = detectorHarness();
+
+    pty.emitData(`ready http://localhost:3000/\n${buildOutput}`);
+
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+  });
+
   it('drops a URL still waiting for more output when stopped', () => {
     const { pty, detected, stop } = detectorHarness();
 
