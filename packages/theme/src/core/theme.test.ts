@@ -12,10 +12,19 @@ import Color from 'colorjs.io';
 import { describe, expect, it } from 'vitest';
 import { darkTheme } from '../themes/dark.theme';
 import { lightTheme } from '../themes/light.theme';
+import { solarizedDarkTheme } from '../themes/solarized-dark.theme';
+import { solarizedLightTheme } from '../themes/solarized-light.theme';
 import { nsName } from './contract/namespace';
-import { SURFACE_LEVELS, SURFACE_STATUSES, STATUS_LEVEL_SCOPES } from './contract/roles';
+import {
+  SURFACE_LEVELS,
+  SURFACE_STATUSES,
+  STATUS_LEVEL_SCOPES,
+  TERMINAL_ANSI_COLORS,
+} from './contract/roles';
 import { SEMANTIC_TEMPLATE } from './contract/semantic-template';
-import type { ResolvedTheme } from './define-theme';
+import { defineTheme, type ResolvedTheme } from './define-theme';
+import { colorToHex } from './generate/color-format';
+import { TERMINAL_ANSI_CSS_VARS } from './generate/terminal';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -346,6 +355,161 @@ describe('Theme generation', () => {
       expect(darkTheme.cssVars[nsName('syntax-editor-selection-bg')]).toBeTruthy();
       expect(darkTheme.cssVars[nsName('syntax-editor-find-match-bg')]).toBeTruthy();
       expect(darkTheme.cssVars[nsName('syntax-editor-scrollbar-bg')]).toBeTruthy();
+    });
+  });
+
+  // 11. 16-color ANSI terminal palette per theme
+  describe('Terminal ANSI 16-color palette', () => {
+    const ALL_BUILT_IN_THEMES = [
+      lightTheme,
+      darkTheme,
+      solarizedLightTheme,
+      solarizedDarkTheme,
+    ] as const;
+
+    const HEX_RE = /^#[0-9a-f]{6}$/;
+    const CHROMATIC_NORMAL = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'] as const;
+    const CHROMATIC_PAIRS = [
+      ['red', 'brightRed'],
+      ['green', 'brightGreen'],
+      ['yellow', 'brightYellow'],
+      ['blue', 'brightBlue'],
+      ['magenta', 'brightMagenta'],
+      ['cyan', 'brightCyan'],
+    ] as const;
+
+    function wcag(fg: string, bg: string): number {
+      return new Color(fg).contrastWCAG21(new Color(bg));
+    }
+
+    function hueDistance(a: number, b: number): number {
+      const diff = Math.abs(a - b) % 360;
+      return diff > 180 ? 360 - diff : diff;
+    }
+
+    for (const theme of ALL_BUILT_IN_THEMES) {
+      describe(`${theme.id} (${theme.polarity})`, () => {
+        const terminalBgHex = colorToHex(theme.surfaces.paper.base);
+        const pageBgHex = colorToHex(theme.scales.neutral.steps[0]);
+
+        it('emits all 16 valid hex ANSI colors on theme.terminal and theme.cssVars', () => {
+          expect(Object.keys(theme.terminal)).toHaveLength(16);
+          for (const color of TERMINAL_ANSI_COLORS) {
+            const hex = theme.terminal[color];
+            expect(hex, `${theme.id}.${color} should be #rrggbb`).toMatch(HEX_RE);
+            const cssVar = TERMINAL_ANSI_CSS_VARS[color];
+            expect(theme.cssVars[cssVar], `${theme.id} missing ${cssVar}`).toBe(hex);
+          }
+        });
+
+        it('achieves WCAG 2.1 AA (≥ 4.5:1) for readable ANSI colors against terminal background and strong white-on-black contrast', () => {
+          for (const color of TERMINAL_ANSI_COLORS) {
+            if (theme.polarity === 'dark' && color === 'black') continue;
+            const hex = theme.terminal[color];
+            const ratioOnPaper = wcag(hex, terminalBgHex);
+            expect(
+              ratioOnPaper,
+              `${theme.id}.${color} (${hex}) vs paper (${terminalBgHex}) = ${ratioOnPaper.toFixed(2)}`
+            ).toBeGreaterThanOrEqual(4.5);
+
+            const ratioOnPage = wcag(hex, pageBgHex);
+            expect(
+              ratioOnPage,
+              `${theme.id}.${color} (${hex}) vs neutral.1 (${pageBgHex}) = ${ratioOnPage.toFixed(2)}`
+            ).toBeGreaterThanOrEqual(4.5);
+          }
+
+          if (theme.polarity === 'dark') {
+            const whiteOnBlack = wcag(theme.terminal.white, theme.terminal.black);
+            expect(
+              whiteOnBlack,
+              `${theme.id}: white (${theme.terminal.white}) on black (${theme.terminal.black}) = ${whiteOnBlack.toFixed(2)}`
+            ).toBeGreaterThanOrEqual(7.0);
+          }
+        });
+
+        it('maintains strictly increasing neutral lightness (black < brightBlack < white < brightWhite)', () => {
+          const neutralOrder = ['black', 'brightBlack', 'white', 'brightWhite'] as const;
+          const lightnesses = neutralOrder.map(
+            (name) => new Color(theme.terminal[name]).to('oklch').coords[0]
+          );
+          for (let i = 1; i < lightnesses.length; i++) {
+            expect(
+              lightnesses[i],
+              `${theme.id}: ${neutralOrder[i]} (${lightnesses[i].toFixed(3)}) should be lighter than ${neutralOrder[i - 1]} (${lightnesses[i - 1].toFixed(3)})`
+            ).toBeGreaterThan(lightnesses[i - 1] + 0.04);
+          }
+        });
+
+        it('keeps all 6 chromatic hues perceptually distinct (≥ 25° apart in OKLCH)', () => {
+          const hues = CHROMATIC_NORMAL.map((name) => ({
+            name,
+            h: new Color(theme.terminal[name]).to('oklch').coords[2] || 0,
+          }));
+          for (let i = 0; i < hues.length; i++) {
+            for (let j = i + 1; j < hues.length; j++) {
+              const dist = hueDistance(hues[i].h, hues[j].h);
+              expect(
+                dist,
+                `${theme.id}: ${hues[i].name} (${hues[i].h.toFixed(0)}°) vs ${hues[j].name} (${hues[j].h.toFixed(0)}°) only ${dist.toFixed(1)}° apart`
+              ).toBeGreaterThanOrEqual(25);
+            }
+          }
+        });
+
+        it('distinguishes every bright chromatic color from its normal counterpart', () => {
+          for (const [normal, bright] of CHROMATIC_PAIRS) {
+            const normalL = new Color(theme.terminal[normal]).to('oklch').coords[0];
+            const brightL = new Color(theme.terminal[bright]).to('oklch').coords[0];
+            expect(theme.terminal[bright]).not.toBe(theme.terminal[normal]);
+            expect(
+              brightL,
+              `${theme.id}: ${bright} (${brightL.toFixed(3)}) should be lighter than ${normal} (${normalL.toFixed(3)})`
+            ).toBeGreaterThan(normalL + 0.04);
+          }
+        });
+      });
+    }
+
+    it('guarantees ≥ 4.5 WCAG contrast for custom edge-case themes (monochrome, mid-gray paper, high contrast)', () => {
+      const customThemes = [
+        defineTheme({
+          id: 'mono-light',
+          label: 'Mono Light',
+          polarity: 'light',
+          accent: 200,
+          chroma: 0,
+        }),
+        defineTheme({
+          id: 'mid-gray-light',
+          label: 'Mid Gray Light',
+          polarity: 'light',
+          accent: 200,
+          chroma: 0,
+          surfaceLightness: { paper: 0.5 },
+        }),
+        defineTheme({
+          id: 'high-contrast-dark',
+          label: 'High Contrast Dark',
+          polarity: 'dark',
+          accent: 250,
+          contrast: 'high',
+          background: { lightness: 0.05 },
+        }),
+      ];
+
+      for (const theme of customThemes) {
+        const bgHex = colorToHex(theme.surfaces.paper.base);
+        for (const color of TERMINAL_ANSI_COLORS) {
+          if (theme.polarity === 'dark' && color === 'black') continue;
+          const hex = theme.terminal[color];
+          expect(hex).toMatch(HEX_RE);
+          expect(
+            wcag(hex, bgHex),
+            `${theme.id}.${color} (${hex}) vs ${bgHex}`
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
     });
   });
 });

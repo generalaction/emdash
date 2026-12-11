@@ -24,6 +24,8 @@ export type {
   SurfaceStatusName,
   ShadowName,
   SyntaxRole,
+  TerminalAnsiColor,
+  TerminalAnsiPalette,
   Step,
 } from './contract/roles';
 
@@ -38,7 +40,11 @@ export {
   SURFACE_STATUSES,
   STATUS_SCALE,
   STATUS_LEVEL_SCOPES,
+  TERMINAL_ANSI_COLORS,
+  TERMINAL_ANSI_CSS_SUFFIXES,
 } from './contract/roles';
+
+export { TERMINAL_ANSI_CSS_VARS } from './generate/terminal';
 
 export { nsName, nsVar, TOKEN_NAMESPACE } from './contract/namespace';
 export { SEMANTIC_TEMPLATE, SEMANTIC_VARS } from './contract/semantic-template';
