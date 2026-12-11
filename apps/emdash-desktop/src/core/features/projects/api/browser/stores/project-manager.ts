@@ -364,7 +364,10 @@ export class ProjectManagerStore {
     const result = await this.startProjectCreation(projectType, data, { id });
     if (result.kind === 'existing') return result.projectId;
 
-    const completion = await result.completion;
+    // This caller doesn't open a creation view, so no one can dismiss a leftover placeholder.
+    const completion = await result.completion.finally(() =>
+      this.removeUnregisteredProject(result.projectId)
+    );
     return completion.success ? result.projectId : undefined;
   }
 
@@ -621,6 +624,11 @@ export class ProjectManagerStore {
       getNavigation().navigate(
         adjacentProjectId ? projectViewDef({ projectId: adjacentProjectId }) : homeViewDef()
       );
+    }
+
+    if (snapshot && isUnregisteredProject(snapshot)) {
+      this.removeUnregisteredProject(projectId);
+      return;
     }
 
     runInAction(() => {

@@ -78,7 +78,7 @@ export function useSidebarDrop() {
             if (status.existingProject) return status.existingProject.id;
             if (status.enclosingRepository) return { choose: filePath };
             const name = basenameFromAnyPath(filePath);
-            return await projectManager.createProject(
+            const projectId = await projectManager.createProject(
               { type: 'local' },
               {
                 mode: 'pick',
@@ -87,13 +87,14 @@ export function useSidebarDrop() {
                 initGitRepository: false,
               }
             );
+            if (projectId) return projectId;
           } catch (err) {
             log.error('Failed to add dropped project:', err);
-            toast.error('Cannot add project', {
-              description: `Failed to add ${basenameFromAnyPath(filePath)} as a project.`,
-            });
-            return null;
           }
+          toast.error('Cannot add project', {
+            description: `Failed to add ${basenameFromAnyPath(filePath)} as a project.`,
+          });
+          return null;
         })
       );
       // Inspections may finish out of order. Present the results in drop order,

@@ -19,6 +19,7 @@ import {
 } from '@core/features/projects/api/browser/stores/project';
 import {
   getProjectHostAccess,
+  getProjectManagerStore,
   getProjectStore,
   projectViewKind,
 } from '@core/features/projects/api/browser/stores/project-selectors';
@@ -239,7 +240,12 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
         <ContextMenu.Separator />
         <ContextMenu.Item
           variant="destructive"
+          disabled={project.creation?.kind === 'running'}
           onClick={() => {
+            if (isUnregisteredProject(project)) {
+              void getProjectManagerStore().deleteProject(projectId);
+              return;
+            }
             void confirmDeleteProject({
               projectId,
               projectLabel: project.name ?? 'this project',
