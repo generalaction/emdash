@@ -72,37 +72,36 @@ function ResolvedImage({
   containerClassName: string;
   imageClassName: string;
 }) {
-  const [dataUrl, setDataUrl] = React.useState<string | null>(null);
-  const [error, setError] = React.useState(false);
+  // The result is tagged with the src it was resolved for: react-markdown reuses
+  // this instance when the src at the same position changes, and a result for
+  // a previous src must not be shown for the new one.
+  const [resolved, setResolved] = React.useState<{ src: string; dataUrl: string | null } | null>(
+    null
+  );
 
   React.useEffect(() => {
     let cancelled = false;
     resolveImage(src)
       .then((result) => {
-        if (cancelled) return;
-        if (result) {
-          setDataUrl(result);
-        } else {
-          setError(true);
-        }
+        if (!cancelled) setResolved({ src, dataUrl: result || null });
       })
       .catch(() => {
-        if (!cancelled) setError(true);
+        if (!cancelled) setResolved({ src, dataUrl: null });
       });
     return () => {
       cancelled = true;
     };
   }, [src, resolveImage]);
 
-  if (error) {
-    return <span className={styles.imagePlaceholder}>[Image not found: {src}]</span>;
-  }
-  if (!dataUrl) {
+  if (resolved?.src !== src) {
     return <span className={styles.imagePlaceholder}>Loading image...</span>;
+  }
+  if (!resolved.dataUrl) {
+    return <span className={styles.imagePlaceholder}>[Image not found: {src}]</span>;
   }
   return (
     <ExpandableImage
-      src={dataUrl}
+      src={resolved.dataUrl}
       alt={alt}
       containerClassName={containerClassName}
       className={imageClassName}
