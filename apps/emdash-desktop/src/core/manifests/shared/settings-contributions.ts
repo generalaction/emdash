@@ -5,6 +5,7 @@ import {
 } from '@core/features/browser/contributions/settings';
 import { preferredConversationTypeSettingsContribution } from '@core/features/conversations/contributions/settings';
 import { filesSettingsContribution } from '@core/features/editor/contributions/settings';
+import { emdashMcpSettingsContribution } from '@core/features/orchestration/contributions/settings';
 import {
   localProjectSettingsSchemaContribution,
   projectSettingsContribution,
@@ -44,6 +45,7 @@ export const appSettingsSchemaContributions = {
   terminal: terminalSettingsContribution,
   browserPreview: browserPreviewSettingsContribution,
   browser: browserSettingsContribution,
+  emdashMcp: emdashMcpSettingsContribution,
   changesViewMode: changesViewModeSettingsContribution,
   remoteMachine: hostSettingsSchemaContribution,
 } as const;

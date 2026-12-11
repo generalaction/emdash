@@ -46,6 +46,33 @@ describe('ConversationHandle', () => {
       snapshot: { mcpServers: [{ name: 'docs', transport: 'http' }] },
     });
   });
+  it('preserves ephemeral sessionMcpServers across lightweight refreshDescriptor without persisting secrets', () => {
+    const setup = makeHandle();
+    const ephemeral = [
+      {
+        name: 'emdash',
+        transport: 'http' as const,
+        url: 'http://127.0.0.1:45123/mcp',
+        headers: { Authorization: 'Bearer super-secret-token' },
+      },
+    ];
+    setup.handle.refreshDescriptor({
+      ...setup.handle.descriptor,
+      sessionMcpServers: ephemeral,
+    });
+    expect(setup.handle.materializationInput().sessionMcpServers).toEqual(ephemeral);
+
+    // Lightweight attach omits sessionMcpServers; previously hydrated ephemeral servers stay intact.
+    setup.handle.refreshDescriptor(
+      makeStartInput({
+        conversationId: setup.handle.conversationId,
+        sessionId: setup.handle.descriptor.sessionId,
+      })
+    );
+    expect(setup.handle.materializationInput().sessionMcpServers).toEqual(ephemeral);
+    expect(JSON.stringify(setup.handle.intentPayload())).not.toContain('super-secret-token');
+    expect(JSON.stringify(setup.handle.intentPayload())).not.toContain('http://127.0.0.1:45123');
+  });
   it('invalidates provisional records from superseded materialization epochs', () => {
     const setup = makeHandle();
     const first = setup.handle.beginMaterialization();

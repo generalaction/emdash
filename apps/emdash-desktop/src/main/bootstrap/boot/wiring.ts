@@ -69,6 +69,7 @@ export function createDesktopWireOptions(
     },
     gitlabRepositories: services.gitlabRepositories,
     gitCredentials: services.gitCredentials,
+    emdashMcp: services.emdashMcp,
     getGitExecutable,
     hostAvailability: runtimes.hostAvailability,
     hostOperations: {

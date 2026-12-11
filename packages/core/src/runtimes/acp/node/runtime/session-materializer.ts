@@ -4,6 +4,7 @@ import { toSerializedError } from '@emdash/shared';
 import { acquireResourceAsResult } from '@emdash/shared/concurrency';
 import type { Scope } from '@emdash/shared/concurrency';
 import { redactSecrets, type Logger } from '@emdash/shared/logger';
+import type { McpServerRegistration } from '#primitives/mcp/api';
 import type { AcpStartError, ConversationNotFoundError } from '#runtimes/acp/api';
 import { acpErr } from '#runtimes/acp/api';
 import { acceptsProviderValue } from '#runtimes/acp/api/models/config';
@@ -19,7 +20,11 @@ import { isSessionNotFound } from '#runtimes/acp/node/session/session-not-found'
 import type { IAcpBehavior } from '#services/agent-plugins/api/plugins';
 import type { ConversationHandle } from './conversation-handle';
 import type { ConnectionLeaseState, SessionRecord } from './conversation-types';
-import { registrationsToAcpMcpServers, summarizeAcpMcpServers } from './mcp-servers';
+import {
+  mergeMcpRegistrations,
+  registrationsToAcpMcpServers,
+  summarizeAcpMcpServers,
+} from './mcp-servers';
 import { routeOwnerId, type PendingNewSession, type SessionRouter } from './session-router';
 import type { AcpRuntimeDeps, AcpStartInput } from './types';
 
@@ -405,9 +410,10 @@ export class SessionMaterializer {
   }
 
   private async resolveSessionMcpServers(
-    { providerId, env }: AcpStartInput,
+    { providerId, env, sessionMcpServers }: AcpStartInput,
     connection: AcpConnectionEntry
   ) {
+    let configured: McpServerRegistration[] = [];
     try {
       const result = await this.deps.agentHost.readMcpServers(providerId, env);
       if (!result.success) {
@@ -415,16 +421,34 @@ export class SessionMaterializer {
           providerId,
           error: 'message' in result.error ? result.error.message : result.error.type,
         });
-        return [];
+      } else {
+        configured = result.data;
       }
-      return registrationsToAcpMcpServers(result.data, connection.mcpCapabilities);
     } catch (error) {
       this.deps.logger.warn('SessionMaterializer: failed to read MCP servers for session', {
         providerId,
         error: error instanceof Error ? error.message : String(error),
       });
-      return [];
     }
+
+    const merged = mergeMcpRegistrations(configured, sessionMcpServers);
+    const resolved = registrationsToAcpMcpServers(merged, connection.mcpCapabilities);
+    if (sessionMcpServers?.length) {
+      const resolvedNames = new Set(resolved.map((server) => server.name));
+      for (const ephemeral of sessionMcpServers) {
+        if (ephemeral.enabled !== false && !resolvedNames.has(ephemeral.name)) {
+          this.deps.logger.debug(
+            'SessionMaterializer: skipped ephemeral MCP server unsupported by provider capabilities',
+            {
+              providerId,
+              serverName: ephemeral.name,
+              mcpCapabilities: connection.mcpCapabilities,
+            }
+          );
+        }
+      }
+    }
+    return resolved;
   }
 
   private buildNewSessionRequest(

@@ -972,6 +972,105 @@ describe('createConversationsWireController', () => {
     expect(sendPrompt).toHaveBeenCalledTimes(2);
   });
 
+  it('injects ephemeral Emdash MCP servers on ACP start/hydrate, touches on prompt, and revokes on fresh restart and terminate', async () => {
+    const db = {
+      select: vi.fn(() => ({
+        from: () => ({
+          leftJoin: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  projectId: target.projectId,
+                  taskId: target.taskId,
+                  providerId: target.providerId,
+                  sessionId: target.sessionId,
+                  config: { type: 'acp' },
+                  type: 'acp',
+                  workspaceId: 'ws-1',
+                },
+              ],
+            }),
+          }),
+        }),
+      })),
+    };
+    const startSession = vi.fn(async () => ok({ sessionId: 'session-1' }));
+    const sendPrompt = vi.fn(async () => ok({ queued: false }));
+    const terminate = vi.fn(async () => ok());
+    const ephemeralRegistration = {
+      name: 'emdash',
+      transport: 'http' as const,
+      type: 'http' as const,
+      url: 'http://127.0.0.1:44444/mcp',
+      headers: { Authorization: 'Bearer tok-123' },
+      enabled: true,
+    };
+    const emdashMcp = {
+      resolveSessionMcpServer: vi.fn(async () => ephemeralRegistration),
+      touchConversation: vi.fn(),
+      revokeConversation: vi.fn(),
+    };
+
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () =>
+          ok({
+            acp: {
+              startSession,
+              sendPrompt,
+              terminate,
+            },
+          }),
+      } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => ({ host: LOCAL_HOST_REF, path: target.workspacePath })),
+      },
+      sessionLaunchContexts: { resolve: vi.fn(async () => ok({ env: {} })) } as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      emdashMcp,
+    });
+
+    await controller.call('acp.startSession', {
+      conversationId: target.conversationId,
+      mode: 'fresh',
+    });
+    expect(emdashMcp.revokeConversation).toHaveBeenCalledWith(target.conversationId);
+    expect(emdashMcp.resolveSessionMcpServer).toHaveBeenCalledWith({
+      hostRef: LOCAL_HOST_REF,
+      projectId: target.projectId,
+      taskId: target.taskId,
+      conversationId: target.conversationId,
+      providerId: target.providerId,
+      workspaceId: 'ws-1',
+      workspacePath: target.workspacePath,
+    });
+    expect(startSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        mode: 'fresh',
+        sessionMcpServers: [ephemeralRegistration],
+      }),
+      expect.any(Object)
+    );
+
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000009',
+      prompt: { text: 'hello' },
+    });
+    expect(emdashMcp.touchConversation).toHaveBeenCalledWith(target.conversationId);
+
+    await controller.call('acp.terminate', { conversationId: target.conversationId });
+    expect(emdashMcp.revokeConversation).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores subagent loadHistory for parent transcript cache, persists empty parent pages with revision, and seeds empty on unstarted attach', async () => {
     const transcriptCache = {
       getSnapshot: vi.fn(() => null),

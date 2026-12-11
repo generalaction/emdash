@@ -1,6 +1,7 @@
-import type { HostRef } from '@emdash/core/primitives/host/api';
+import { isLocalHostRef, type HostRef } from '@emdash/core/primitives/host/api';
 import { PageLayout } from '@emdash/ui/react/patterns';
 import React, { useState } from 'react';
+import { BuiltInEmdashMcpSection } from '@core/features/mcp/browser/components/BuiltInEmdashMcpSection';
 import type { McpDrawerMode } from '@core/features/mcp/browser/components/McpDrawer';
 import { McpServersList } from '@core/features/mcp/browser/components/McpServersList';
 import { McpToolbar } from '@core/features/mcp/browser/components/McpToolbar';
@@ -38,6 +39,7 @@ export function McpPanel({ host, header }: McpPanelProps) {
       ) : (
         toolbar
       )}
+      {isLocalHostRef(host) && <BuiltInEmdashMcpSection search={search} />}
       <McpServersList
         mcp={mcp}
         host={host}

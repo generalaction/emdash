@@ -11,6 +11,21 @@ export interface SessionMcpServerSummary {
   transport: 'stdio' | 'http' | 'sse';
 }
 
+export function mergeMcpRegistrations(
+  configured: readonly McpServerRegistration[],
+  ephemeral?: readonly McpServerRegistration[]
+): McpServerRegistration[] {
+  if (!ephemeral || ephemeral.length === 0) return [...configured];
+  const merged = new Map<string, McpServerRegistration>();
+  for (const registration of configured) {
+    merged.set(registration.name, registration);
+  }
+  for (const registration of ephemeral) {
+    merged.set(registration.name, registration);
+  }
+  return [...merged.values()];
+}
+
 export function registrationsToAcpMcpServers(
   registrations: readonly McpServerRegistration[],
   capabilities: AcpMcpCapabilities

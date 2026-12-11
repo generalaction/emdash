@@ -64,6 +64,8 @@ import {
   type PromptLibraryKV,
 } from '@core/features/library/node/prompt-library-service';
 import { LocalSettingsSync } from '@core/features/machines/node/local-settings-sync';
+import type { EmdashMcpServerHandle } from '@core/features/orchestration/api/node/mcp-server';
+import { EmdashMcpServer } from '@core/features/orchestration/node/mcp/http-server';
 import { previewServerService } from '@core/features/preview-servers/api/node/preview-server-service-instance';
 import { PreviewServerAccessService } from '@core/features/preview-servers/node/preview-server-access-service';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
@@ -189,6 +191,7 @@ export type ServicesBundle = {
   };
   readonly gitlabRepositories: ReturnType<typeof createGitLabRepositoryService>;
   readonly gitCredentials: GitCredentialsService;
+  readonly emdashMcp: EmdashMcpServerHandle;
   readonly issueProviders: ReturnType<typeof createIssueProviderRegistry>;
   readonly hostIsReachable: HostReachabilityProbe;
   readonly hostAttachments: HostAttachmentRegistry;
@@ -620,6 +623,22 @@ export async function bootServices(
     channels: gitCredentialServer,
     logger: log,
   });
+  const emdashMcp = new EmdashMcpServer({
+    db,
+    logger: log,
+    appVersion: app.getVersion(),
+    getSettings: () => appSettingsService.get('emdashMcp'),
+    getHostAvailability: (host) => desktopRuntimes.hostAvailability.stateFor(host),
+    getDependencySnapshot: async (host) => {
+      const runtime = await runtimes.client(host);
+      if (!runtime.success) return undefined;
+      const snapshot = await runtime.data.hostDependencies.snapshot
+        .state(undefined, 'current')
+        .snapshot();
+      return snapshot.data;
+    },
+  });
+  appScope.add(() => emdashMcp.dispose());
   const issueProviders = createIssueProviderRegistry({ resolveProjectIntegrationAccount });
   const pullRequestsRegistration = new PullRequestsRegistration({
     getClient: getPullRequestsRuntimeClient,
@@ -933,6 +952,7 @@ export async function bootServices(
     github: githubServices,
     gitlabRepositories,
     gitCredentials,
+    emdashMcp,
     hostIsReachable,
     hostAttachments,
     issueProviders,

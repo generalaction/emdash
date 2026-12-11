@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { registrationsToAcpMcpServers, summarizeAcpMcpServers } from './mcp-servers';
+import {
+  mergeMcpRegistrations,
+  registrationsToAcpMcpServers,
+  summarizeAcpMcpServers,
+} from './mcp-servers';
 
 describe('registrationsToAcpMcpServers', () => {
   it('maps enabled stdio registrations to ACP stdio servers', () => {
@@ -59,6 +63,35 @@ describe('registrationsToAcpMcpServers', () => {
         name: 'docs',
         url: 'https://example.com/mcp',
         headers: [{ name: 'Authorization', value: 'Bearer token' }],
+      },
+    ]);
+  });
+});
+
+describe('mergeMcpRegistrations', () => {
+  it('merges configured and ephemeral servers with ephemeral entries taking precedence by name', () => {
+    expect(
+      mergeMcpRegistrations(
+        [
+          { name: 'docs', transport: 'http', url: 'https://docs.example/mcp' },
+          { name: 'emdash', transport: 'http', url: 'http://127.0.0.1:1111/mcp' },
+        ],
+        [
+          {
+            name: 'emdash',
+            transport: 'http',
+            url: 'http://127.0.0.1:4321/mcp',
+            headers: { Authorization: 'Bearer ephemeral-token' },
+          },
+        ]
+      )
+    ).toEqual([
+      { name: 'docs', transport: 'http', url: 'https://docs.example/mcp' },
+      {
+        name: 'emdash',
+        transport: 'http',
+        url: 'http://127.0.0.1:4321/mcp',
+        headers: { Authorization: 'Bearer ephemeral-token' },
       },
     ]);
   });

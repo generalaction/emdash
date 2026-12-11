@@ -278,12 +278,59 @@ describe('SessionMaterializer', () => {
     await Promise.all([first, second]);
     await setup.scope.dispose();
   });
+
+  it('merges ephemeral sessionMcpServers into newSession even if readMcpServers fails', async () => {
+    const h = makeAcpHarness();
+    vi.spyOn(h.deps.agentHost, 'readMcpServers').mockResolvedValueOnce({
+      success: false,
+      error: { type: 'invalid-state', message: 'config missing' },
+    });
+    const setup = materializerHarness(
+      h,
+      {},
+      {
+        sessionId: null,
+        sessionMcpServers: [
+          {
+            name: 'emdash',
+            transport: 'http',
+            url: 'http://127.0.0.1:43199/mcp',
+            headers: { Authorization: 'Bearer secret-token' },
+          },
+        ],
+      },
+      { http: true, sse: false }
+    );
+
+    const result = await setup.materializer.materialize(
+      setup.entry,
+      setup.entry.descriptor,
+      1,
+      setup.scope,
+      setup.controller.signal
+    );
+
+    expect(result.success).toBe(true);
+    expect(h.agent.newSession).toHaveBeenCalledWith({
+      cwd: setup.entry.descriptor.cwd,
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'emdash',
+          url: 'http://127.0.0.1:43199/mcp',
+          headers: [{ name: 'Authorization', value: 'Bearer secret-token' }],
+        },
+      ],
+    });
+    await setup.scope.dispose();
+  });
 });
 
 function materializerHarness(
   harness: ReturnType<typeof makeAcpHarness>,
   options: Record<string, string | boolean> = {},
-  inputOverrides: Parameters<typeof makeStartInput>[0] = {}
+  inputOverrides: Parameters<typeof makeStartInput>[0] = {},
+  mcpCapabilities: AcpConnectionEntry['mcpCapabilities'] = { http: false, sse: false }
 ) {
   const input = makeStartInput({
     conversationId: 'conv-materializer',
@@ -304,7 +351,7 @@ function materializerHarness(
     normalize: (update) => update as never,
     agent: harness.agent,
     supportsLoadSession: true,
-    mcpCapabilities: { http: false, sse: false },
+    mcpCapabilities,
   };
   const release = vi.fn(async () => {});
   const connections: AcpConnectionSource = {

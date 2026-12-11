@@ -32,6 +32,19 @@ export const mcpServerSchema = z.object({
   providers: z.array(z.string()),
 });
 
+export const sessionMcpServerRegistrationSchema = z.object({
+  name: z.string().min(1),
+  transport: z.enum(['stdio', 'http']).optional(),
+  type: z.enum(['stdio', 'http', 'sse']).optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  url: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  enabled: z.boolean().optional(),
+});
+
+export type SessionMcpServerRegistration = z.infer<typeof sessionMcpServerRegistrationSchema>;
 export type McpServer = z.infer<typeof mcpServerSchema>;
 export type RawServerEntry = z.infer<typeof rawServerEntrySchema>;
 export type CredentialKey = z.infer<typeof credentialKeySchema>;
