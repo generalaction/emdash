@@ -42,5 +42,10 @@ export {
   type EmitterSubscriberError,
 } from './emitter';
 export { isDeepEqual } from './deep-equal';
+export {
+  BUNDLED_MONOSPACE_FONT_FAMILIES,
+  SYSTEM_MONOSPACE_FONT_FAMILIES,
+  toCssFontFamily,
+} from './font-stacks';
 export { once, toPendingLease } from './lifecycle';
 export type { PendingLease, Lease, Unsubscribe } from './lifecycle';

@@ -18,6 +18,7 @@
  * into another and cannot be represented in the VE typed-vars map.
  */
 
+import { BUNDLED_MONOSPACE_FONT_FAMILIES, toCssFontFamily } from '@emdash/shared';
 import { nsName } from '@emdash/theme';
 import { createGlobalThemeContract, globalStyle } from '@vanilla-extract/css';
 
@@ -96,7 +97,7 @@ globalStyle(':root', {
   vars: {
     // Font families
     [tokenVars.fontSans]: "'Inter Variable', sans-serif",
-    [tokenVars.fontMono]: "'JetBrains Mono Variable', 'JetBrains Mono', Menlo, Monaco, monospace",
+    [tokenVars.fontMono]: toCssFontFamily(BUNDLED_MONOSPACE_FONT_FAMILIES),
 
     // Font weight scale
     [tokenVars.fontWeightNormal]: '400',
