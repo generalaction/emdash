@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { modalStore } from '@core/primitives/modals/react/modal-store';
 import { confirmOpenExternalLink } from './open-external-link';
 
 const mocks = vi.hoisted(() => ({
@@ -136,6 +137,22 @@ describe('confirmOpenExternalLink', () => {
 
     await Promise.resolve();
 
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('returns a function that dismisses this confirmation without opening the link', async () => {
+    mocks.openModal.mockImplementation((id: string, props: unknown) => modalStore.open(id, props));
+    const dismiss = confirmOpenExternalLink('https://example.com/docs');
+    const outcome = mocks.openModal.mock.results[0]?.value as ReturnType<typeof modalStore.open>;
+    expect(modalStore.topEntry?.id).toBe('confirmExternalLinkModal');
+
+    dismiss();
+
+    await expect(outcome).resolves.toEqual({
+      success: false,
+      error: { type: 'modal_dismissed', reason: 'passive' },
+    });
+    await vi.waitFor(() => expect(modalStore.stack).toEqual([]));
     expect(mocks.openExternal).not.toHaveBeenCalled();
   });
 });

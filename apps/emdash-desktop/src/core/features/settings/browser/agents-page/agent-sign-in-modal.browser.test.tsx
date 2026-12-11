@@ -20,6 +20,7 @@ import { AgentSignInModal } from './AgentSignInModal';
 const mocks = vi.hoisted(() => ({
   client: vi.fn(),
   confirm: vi.fn(),
+  dismissConfirm: vi.fn(),
   complete: vi.fn(),
   dismiss: vi.fn(),
 }));
@@ -48,7 +49,10 @@ function agents(auth: AuthStatusModelState): AgentConfigList {
   return { codex: { providerId: 'codex', name: 'Codex', auth } };
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.confirm.mockReturnValue(mocks.dismissConfirm);
+});
 
 async function mount(initial: AuthStatusModelState = signingIn()) {
   const observed = vi.fn();
@@ -205,4 +209,49 @@ it('releases the subscription on unmount and ignores subsequent login updates', 
   await publish(authenticated);
   expect(mocks.confirm).not.toHaveBeenCalled();
   expect(mocks.complete).not.toHaveBeenCalled();
+});
+
+async function clickClose(view: Awaited<ReturnType<typeof mount>>['view']) {
+  view.getByText('Close', { exact: true }).element().focus();
+  await userEvent.keyboard('{Enter}');
+  expect(mocks.dismiss).toHaveBeenCalledOnce();
+}
+
+it('offers no link that arrives after Close, before the binding is disposed', async () => {
+  const { view, publish } = await mount();
+  await clickClose(view);
+  await publish(signingIn(first));
+  expect(mocks.confirm).not.toHaveBeenCalled();
+});
+
+it('offers no link that arrives after completion', async () => {
+  const { publish } = await mount();
+  await publish(authenticated);
+  expect(mocks.complete).toHaveBeenCalledOnce();
+  await publish(signingIn(first));
+  expect(mocks.confirm).not.toHaveBeenCalled();
+});
+
+it('closes an open link confirmation when sign-in completes', async () => {
+  const { publish } = await mount(signingIn(first));
+  expect(mocks.confirm).toHaveBeenCalledExactlyOnceWith(first.url);
+  expect(mocks.dismissConfirm).not.toHaveBeenCalled();
+  await publish(authenticated);
+  expect(mocks.complete).toHaveBeenCalledOnce();
+  expect(mocks.dismissConfirm).toHaveBeenCalledOnce();
+  await cleanup();
+  expect(mocks.dismissConfirm).toHaveBeenCalledOnce();
+});
+
+it('closes an open link confirmation when the user closes sign-in', async () => {
+  const { view } = await mount(signingIn(first));
+  expect(mocks.dismissConfirm).not.toHaveBeenCalled();
+  await clickClose(view);
+  expect(mocks.dismissConfirm).toHaveBeenCalledOnce();
+});
+
+it('closes an open link confirmation on unmount', async () => {
+  await mount(signingIn(first));
+  await cleanup();
+  expect(mocks.dismissConfirm).toHaveBeenCalledOnce();
 });

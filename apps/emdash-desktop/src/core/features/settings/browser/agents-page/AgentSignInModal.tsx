@@ -56,6 +56,17 @@ export function AgentSignInModal({
   const terminalHostRef = useRef<HTMLDivElement | null>(null);
   const bindingRef = useRef<AcpAuthLoginBinding | null>(null);
   const handledUrlsRef = useRef(new Set<string>());
+  // Link confirmations belong to this dialog: none open once it closes, and open ones close with it.
+  const closedRef = useRef(false);
+  const confirmsRef = useRef<Array<() => void>>([]);
+  const closeConfirms = () => {
+    for (const dismissConfirm of confirmsRef.current.splice(0)) dismissConfirm();
+  };
+  const close = () => {
+    closedRef.current = true;
+    closeConfirms();
+    modal.dismiss();
+  };
   const completeRef = useRef(modal.complete);
   completeRef.current = modal.complete;
 
@@ -153,12 +164,20 @@ export function AgentSignInModal({
   }, [host, methodId, providerId]);
 
   useEffect(() => {
+    const confirms = confirmsRef.current;
+    return () => {
+      for (const dismissConfirm of confirms.splice(0)) dismissConfirm();
+    };
+  }, []);
+
+  useEffect(() => {
     const binding = bindingRef.current;
     if (!binding || !ready) return;
     const startedAt = binding.status.current().login?.startedAt;
     return reaction(
       () => binding.status.current(),
       (state, previous) => {
+        if (closedRef.current) return;
         // The host publishes the PTY exit first, then clears login on an authenticated refresh.
         const exit = previous?.login?.exit;
         if (
@@ -169,6 +188,8 @@ export function AgentSignInModal({
             ? exit.exitCode === 0 && exit.signal === null && state.login === null
             : previous.status.kind !== 'authenticated')
         ) {
+          closedRef.current = true;
+          closeConfirms();
           void binding.dispose(false);
           bindingRef.current = null;
           completeRef.current();
@@ -178,7 +199,7 @@ export function AgentSignInModal({
         const pendingUrl = state.login?.pendingUrl;
         if (!pendingUrl || handledUrlsRef.current.has(pendingUrl.id)) return;
         handledUrlsRef.current.add(pendingUrl.id);
-        confirmOpenExternalLink(pendingUrl.url);
+        confirmsRef.current.push(confirmOpenExternalLink(pendingUrl.url));
         binding.markUrlHandled(pendingUrl.id);
       },
       { fireImmediately: true }
@@ -211,7 +232,7 @@ export function AgentSignInModal({
         </div>
       </Dialog.Body>
       <Dialog.Footer>
-        <Button variant="secondary" onClick={modal.dismiss}>
+        <Button variant="secondary" onClick={close}>
           Close
         </Button>
       </Dialog.Footer>
