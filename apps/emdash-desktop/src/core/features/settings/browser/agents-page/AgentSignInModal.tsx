@@ -155,14 +155,19 @@ export function AgentSignInModal({
   useEffect(() => {
     const binding = bindingRef.current;
     if (!binding || !ready) return;
+    const startedAt = binding.status.current().login?.startedAt;
     return reaction(
       () => binding.status.current(),
       (state, previous) => {
-        // Starting a login can retain an authenticated status from an earlier probe.
+        // The host publishes the PTY exit first, then clears login on an authenticated refresh.
+        const exit = previous?.login?.exit;
         if (
           previous &&
-          previous.status.kind !== 'authenticated' &&
-          state.status.kind === 'authenticated'
+          state.status.kind === 'authenticated' &&
+          (state.login ?? previous.login)?.startedAt === startedAt &&
+          (exit
+            ? exit.exitCode === 0 && exit.signal === null && state.login === null
+            : previous.status.kind !== 'authenticated')
         ) {
           void binding.dispose(false);
           bindingRef.current = null;

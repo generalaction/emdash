@@ -7,6 +7,7 @@ import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import { noopLogger } from '@emdash/shared/logger';
+import { deferred } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpServer } from '#primitives/mcp/api';
 import type {
@@ -423,6 +424,45 @@ describe('AgentConfigRuntime', () => {
       expect(runtime.sendLoginInput('claude', 'code\n').success).toBe(false);
     });
     await runtime.dispose();
+  });
+
+  it('keeps a running re-login across an authenticated probe until its exit is refreshed', async ({
+    onTestFinished,
+  }) => {
+    const ptySpawner = makePtySpawner();
+    const { runtime } = makeRuntime({
+      ptySpawner,
+      authCheckStatus: async () => ({ kind: 'authenticated' }),
+    });
+    onTestFinished(() => runtime.dispose());
+    await runtime.refreshAuthStatus('claude');
+    await runtime.startLogin('claude', 'login');
+    const auth = () => runtime.install.getAuth('claude');
+    await runtime.refreshAuthStatus('claude');
+    expect(auth().login?.exit).toBeNull();
+    const exit = { exitCode: 0, signal: null };
+    ptySpawner.processes[0]!.emitExit(exit);
+    expect(auth().login?.exit).toEqual(exit);
+    await vi.waitFor(() =>
+      expect(auth()).toEqual({ status: { kind: 'authenticated' }, login: null })
+    );
+  });
+
+  it('does not publish a previous login probe into a new login', async ({ onTestFinished }) => {
+    const probe = deferred<AgentAuthStatus>();
+    const authCheckStatus = vi.fn(() => probe.promise);
+    const ptySpawner = makePtySpawner();
+    const { runtime } = makeRuntime({ authCheckStatus, ptySpawner });
+    onTestFinished(() => runtime.dispose());
+    await runtime.startLogin('claude', 'login');
+    ptySpawner.processes[0]!.emitExit({ exitCode: 0, signal: null });
+    await vi.waitFor(() => expect(authCheckStatus).toHaveBeenCalledOnce());
+
+    await runtime.startLogin('claude', 'login');
+    const current = runtime.install.getAuth('claude');
+    probe.resolve({ kind: 'authenticated' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(runtime.install.getAuth('claude')).toBe(current);
   });
 
   it('deduplicates concurrent auth status refreshes', async () => {

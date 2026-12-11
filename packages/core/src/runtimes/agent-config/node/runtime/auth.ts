@@ -68,7 +68,7 @@ export class AgentAuthManager {
   private readonly scope: Scope;
   private readonly statusCache: AsyncCache<StatusKey, AgentAuthStatus>;
   private readonly statusGenerations = new Map<string, number>();
-  /** Bumped by `invalidateStatus`, so a probe started before it is never reused after it. */
+  /** A probe cannot be reused across invalidation or the start of another login. */
   private readonly statusEpochs = new Map<string, number>();
   /** Per provider, the status cache entries this manager created and how many reads await each. */
   private readonly statusEntries = new Map<
@@ -249,10 +249,9 @@ export class AgentAuthManager {
     }
     const startedAt = Date.now();
     const seenUrls = new Set<string>();
-    // A login under another env must not inherit that env's status (e.g. `authenticated`).
-    if (this.publishedEnvs.get(providerId) !== agentEnvFingerprint(key.env)) {
-      this.enterEnv(providerId, key.env);
-    }
+    // Keep a same-env status, but never let a previous login's probe finish this login.
+    this.statusEpochs.set(providerId, (this.statusEpochs.get(providerId) ?? 0) + 1);
+    this.enterEnv(providerId, key.env);
     this.publish(providerId, (current) => ({
       ...current,
       login: {
@@ -303,9 +302,10 @@ export class AgentAuthManager {
     env: AgentEnv | undefined
   ): Promise<void> {
     if (!this.isCurrentLogin(providerId, generation)) return;
+    const epoch = this.statusEpochs.get(providerId);
     this.publishLoginExit(providerId, generation, info);
     await this.releaseLogin(providerId, generation);
-    if (this.scope.disposed) return;
+    if (this.scope.disposed || this.statusEpochs.get(providerId) !== epoch) return;
     await this.getStatus(providerId, { refresh: true, env }).catch((error) => {
       this.deps.logger.warn('AgentAuthManager: failed to refresh auth after login exit', {
         providerId,
@@ -438,10 +438,15 @@ export class AgentAuthManager {
   }
 
   private publishStatus(providerId: string, status: AgentAuthStatus): void {
-    this.publish(providerId, (current) => ({
-      status,
-      login: status.kind === 'authenticated' ? null : current.login,
-    }));
+    this.publish(providerId, (current) => {
+      // Reconfirming cached credentials is not the end of a running re-login.
+      const reauthRunning =
+        current.status.kind === 'authenticated' && this.loginLeases.has(providerId);
+      return {
+        status,
+        login: status.kind === 'authenticated' && !reauthRunning ? null : current.login,
+      };
+    });
   }
 
   private publish(

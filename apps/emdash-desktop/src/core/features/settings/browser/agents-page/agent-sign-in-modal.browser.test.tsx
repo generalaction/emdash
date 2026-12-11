@@ -13,26 +13,36 @@ import { createTestWire } from '@emdash/wire/testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
+import { userEvent } from 'vitest/browser';
 import { agentsContract } from '@core/features/agents/api';
 import { AgentSignInModal } from './AgentSignInModal';
 
-const mocks = vi.hoisted(() => ({ client: vi.fn(), confirm: vi.fn(), complete: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  client: vi.fn(),
+  confirm: vi.fn(),
+  complete: vi.fn(),
+  dismiss: vi.fn(),
+}));
 vi.mock('@core/features/agents/api/browser/client', () => ({ getAgentsClient: mocks.client }));
 vi.mock('@core/features/workbench/api/browser/open-external-link', () => ({
   confirmOpenExternalLink: mocks.confirm,
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({
-  useModalController: () => ({ complete: mocks.complete, dismiss: vi.fn() }),
+  useModalController: () => ({ complete: mocks.complete, dismiss: mocks.dismiss }),
 }));
 
 const first = { id: '1', url: 'https://auth.example.invalid/first' };
 const second = { id: '2', url: 'https://auth.example.invalid/second' };
 const authenticated: AuthStatusModelState = { status: { kind: 'authenticated' }, login: null };
-function signingIn(pendingUrl: AuthPendingUrl | null = null): AuthStatusModelState {
+function signingIn(pendingUrl: AuthPendingUrl | null = null) {
   return {
     status: { kind: 'unauthenticated' },
     login: { methodId: 'cli-login', startedAt: 1, pendingUrl, exit: null },
-  };
+  } satisfies AuthStatusModelState;
+}
+const reauth = { ...signingIn(), status: authenticated.status };
+function exited(initial: typeof reauth, exitCode: number, signal: string | null = null) {
+  return { ...initial, login: { ...initial.login, exit: { exitCode, signal } } };
 }
 function agents(auth: AuthStatusModelState): AgentConfigList {
   return { codex: { providerId: 'codex', name: 'Codex', auth } };
@@ -40,7 +50,7 @@ function agents(auth: AuthStatusModelState): AgentConfigList {
 
 beforeEach(() => vi.clearAllMocks());
 
-async function mount(initial = signingIn()) {
+async function mount(initial: AuthStatusModelState = signingIn()) {
   const observed = vi.fn();
   const list = cell(agents(initial), { onObservedChange: observed });
   const auth = expose(agentsContract.auth, { list }, { lingerMs: 0 });
@@ -79,6 +89,7 @@ async function mount(initial = signingIn()) {
   await expect.element(view.getByText('Starting sign-in terminal...')).not.toBeInTheDocument();
   expect(observed).toHaveBeenCalledWith(true);
   return {
+    view,
     cancelLogin,
     markUrlHandled,
     observed,
@@ -122,8 +133,30 @@ it('offers a different second URL during the same login', async () => {
   expect(mocks.confirm.mock.calls).toEqual([[first.url], [second.url]]);
 });
 
-it('completes once on transition to authenticated without cancelling the login', async () => {
-  const { publish, cancelLogin } = await mount();
+it.each([false, true])(
+  'completes once on transition to authenticated (exit observed: %s)',
+  async (exitObserved) => {
+    const { publish, cancelLogin } = await mount();
+    if (exitObserved) await publish(exited(signingIn(), 0));
+    expect(mocks.complete).not.toHaveBeenCalled();
+    await publish(authenticated);
+    await publish(authenticated);
+    expect(mocks.complete).toHaveBeenCalledOnce();
+    expect(cancelLogin).not.toHaveBeenCalled();
+  }
+);
+
+it('keeps sign-in open if the agent was already authenticated', async () => {
+  const { publish } = await mount(reauth);
+  await publish({ ...signingIn(first), status: authenticated.status });
+  expect(mocks.complete).not.toHaveBeenCalled();
+  expect(mocks.confirm).toHaveBeenCalledExactlyOnceWith(first.url);
+});
+
+it('completes a successful re-login once, after the authenticated refresh clears the login', async () => {
+  const { publish, cancelLogin } = await mount(reauth);
+  expect(mocks.complete).not.toHaveBeenCalled();
+  await publish(exited(reauth, 0));
   expect(mocks.complete).not.toHaveBeenCalled();
   await publish(authenticated);
   await publish(authenticated);
@@ -131,12 +164,36 @@ it('completes once on transition to authenticated without cancelling the login',
   expect(cancelLogin).not.toHaveBeenCalled();
 });
 
-it('keeps sign-in open if the agent was already authenticated', async () => {
-  const initial = { ...signingIn(), status: authenticated.status };
-  const { publish } = await mount(initial);
-  await publish({ ...signingIn(first), status: authenticated.status });
+it.each([
+  { initial: reauth, exitCode: 1, signal: null },
+  { initial: signingIn(), exitCode: 1, signal: null },
+  { initial: reauth, exitCode: 0, signal: 'SIGINT' },
+])(
+  'does not complete after a failed or interrupted login ($initial.status.kind, $exitCode, $signal)',
+  async ({ initial, exitCode, signal }) => {
+    const { publish } = await mount(initial);
+    await publish(exited(initial, exitCode, signal));
+    await publish(authenticated);
+    expect(mocks.complete).not.toHaveBeenCalled();
+  }
+);
+
+it('dismisses an already-authenticated login without completing it', async () => {
+  const { view, publish, cancelLogin } = await mount(reauth);
+  view.getByText('Close', { exact: true }).element().focus();
+  await userEvent.keyboard('{Enter}');
+  expect(mocks.dismiss).toHaveBeenCalledOnce();
+  await cleanup();
+  expect(cancelLogin).toHaveBeenCalledOnce();
+  await publish(authenticated);
   expect(mocks.complete).not.toHaveBeenCalled();
-  expect(mocks.confirm).toHaveBeenCalledExactlyOnceWith(first.url);
+});
+
+it('ignores a successful exit from a different login of the same provider', async () => {
+  const { publish } = await mount({ ...reauth, login: { ...reauth.login, startedAt: 2 } });
+  await publish(exited(reauth, 0));
+  await publish(authenticated);
+  expect(mocks.complete).not.toHaveBeenCalled();
 });
 
 it('releases the subscription on unmount and ignores subsequent login updates', async () => {
