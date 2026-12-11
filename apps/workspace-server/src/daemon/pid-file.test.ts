@@ -96,7 +96,14 @@ describe.skipIf(process.platform !== 'linux')('a daemon whose parent does not re
     await writePidFile(daemonPaths(socketPath).pidPath, pid);
 
     const started = performance.now();
-    const result = await stopDaemon({ socketPath });
+    // The test child stands in for serve; keep the OS liveness and signal paths real.
+    const result = await stopDaemon({
+      socketPath,
+      readCommand: async () => ({
+        separator: '\0',
+        text: [process.execPath, process.argv[1], 'serve', '--socket', socketPath].join('\0'),
+      }),
+    });
 
     expect(result).toMatchObject({ success: true, data: { status: 'stopped', pid } });
     expect(performance.now() - started).toBeLessThan(1_000);

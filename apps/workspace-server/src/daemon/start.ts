@@ -7,6 +7,7 @@ import {
 import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { err, ok, type Result } from '@emdash/shared';
 import { systemClock, waitWithSignal } from '@emdash/shared/scheduling';
@@ -14,6 +15,7 @@ import { withFileLock } from './lock';
 import { daemonPaths, type DaemonPaths } from './paths';
 import { isProcessAlive, readPidFile, removePidFile, type ProcessSignaler } from './pid-file';
 import { probeDaemon, type DaemonHealth, type DaemonProbeError } from './probe';
+import { isDaemonForSocket, type ReadDaemonCommand } from './process-identity';
 
 export type StartDaemonResult = {
   status: 'already-running' | 'started';
@@ -23,7 +25,7 @@ export type StartDaemonResult = {
 };
 
 export type StartDaemonError = {
-  type: 'lock' | 'spawn' | 'timeout' | 'unhealthy';
+  type: 'lock' | 'spawn' | 'timeout' | 'unhealthy' | 'identity';
   message: string;
 };
 
@@ -43,6 +45,7 @@ export type StartDaemonOptions = {
     options?: { timeoutMs?: number }
   ) => Promise<Result<DaemonHealth, DaemonProbeError>>;
   signaler?: ProcessSignaler;
+  readCommand?: ReadDaemonCommand;
 };
 
 export async function startDaemon(
@@ -68,7 +71,8 @@ export async function startDaemon(
           });
         }
 
-        await cleanupDeadDaemonFiles(paths, options.signaler);
+        const cleanup = await cleanupDeadDaemonFiles(paths, options);
+        if (!cleanup.success) return cleanup;
         try {
           boot = spawnServe(paths, options);
           const deadline = Date.now() + timeoutMs;
@@ -130,7 +134,12 @@ function spawnServe(paths: DaemonPaths, options: StartDaemonOptions) {
   try {
     const child = (options.spawn ?? nodeSpawn)(
       options.execPath ?? process.execPath,
-      [entrypoint, 'serve', '--socket', paths.socketPath],
+      [
+        entrypoint,
+        'serve',
+        '--socket',
+        isAbsolute(paths.socketPath) ? paths.socketPath : `${process.cwd()}/${paths.socketPath}`,
+      ],
       {
         detached: true,
         env: options.env ?? process.env,
@@ -184,11 +193,20 @@ async function probe(socketPath: string, options: StartDaemonOptions) {
 
 async function cleanupDeadDaemonFiles(
   paths: DaemonPaths,
-  signaler: ProcessSignaler = process.kill
-): Promise<void> {
+  options: StartDaemonOptions
+): Promise<Result<void, StartDaemonError>> {
   const pid = await readPidFile(paths.pidPath);
-  if (!pid.success || !isProcessAlive(pid.data, signaler)) {
-    await removePidFile(paths.pidPath);
+  if (pid.success && isProcessAlive(pid.data, options.signaler)) {
+    const identity = await isDaemonForSocket(pid.data, paths.socketPath, options.readCommand);
+    if (!identity.success) return identity;
+    if (identity.data) {
+      return err({
+        type: 'unhealthy',
+        message: `Workspace daemon pid ${pid.data} is still running; stop it before starting`,
+      });
+    }
   }
+  await removePidFile(paths.pidPath);
   await unlink(paths.socketPath).catch(() => {});
+  return ok();
 }

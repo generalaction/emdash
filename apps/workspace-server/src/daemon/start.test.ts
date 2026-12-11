@@ -1,6 +1,6 @@
 import { ChildProcess, spawn as nodeSpawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,64 @@ const health = {
 };
 
 describe('startDaemon', () => {
+  it.each(['dead', 'unrelated', 'different socket', 'ours', 'unknown'])(
+    'handles a %s pid before spawning',
+    async (state) => {
+      const dir = await mkdtemp(join(tmpdir(), 'emdash-cleanup-'));
+      const socketPath = join(dir, 'ws.sock');
+      const { pidPath } = daemonPaths(socketPath);
+      try {
+        await writeFile(pidPath, '1073741824\n');
+        await writeFile(socketPath, 'stale socket');
+        const spawn = vi.fn<SpawnDaemon>(() => new ChildProcess());
+        const readCommand = vi.fn(async () => {
+          if (state === 'unknown') throw new Error('ps unavailable');
+          const args =
+            state === 'unrelated'
+              ? ['pnpm', 'run', 'serve']
+              : [
+                  process.execPath,
+                  process.argv[1],
+                  'serve',
+                  '--socket',
+                  state === 'ours' ? socketPath : '/other.sock',
+                ];
+          return { text: args.join('\0'), separator: '\0' as const };
+        });
+        const result = await startDaemon({
+          socketPath,
+          spawn,
+          readCommand,
+          signaler: () => {
+            if (state === 'dead') throw new Error('dead');
+            return true;
+          },
+          probe: async () =>
+            spawn.mock.calls.length
+              ? { success: true, data: health }
+              : { success: false, error: { type: 'not-running', message: 'missing' } },
+        });
+        const blocked = state === 'ours' || state === 'unknown';
+        expect(spawn).toHaveBeenCalledTimes(blocked ? 0 : 1);
+        expect(readCommand).toHaveBeenCalledTimes(state === 'dead' ? 0 : 1);
+        if (blocked) {
+          expect(result).toMatchObject({
+            success: false,
+            error: { type: state === 'ours' ? 'unhealthy' : 'identity' },
+          });
+          expect(await readFile(pidPath, 'utf8')).toBe('1073741824\n');
+          expect(await readFile(socketPath, 'utf8')).toBe('stale socket');
+        } else {
+          expect(result).toMatchObject({ success: true, data: { status: 'started' } });
+          await expect(readFile(pidPath)).rejects.toMatchObject({ code: 'ENOENT' });
+          await expect(readFile(socketPath)).rejects.toMatchObject({ code: 'ENOENT' });
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('does not spawn when the daemon is already healthy', async () => {
     const socketPath = await tempSocketPath();
     const spawn = vi.fn<SpawnDaemon>();
