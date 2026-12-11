@@ -342,6 +342,36 @@ describe('GitLab pull request client', () => {
     });
   });
 
+  it.each([
+    ['ci_still_running', 'running', 'UNSTABLE', 'PENDING'],
+    ['blocked_status', 'success', 'BLOCKED', 'SUCCESS'],
+    ['external_status_checks', 'success', 'BLOCKED', 'SUCCESS'],
+    ['merge_request_blocked', 'success', 'BLOCKED', 'SUCCESS'],
+    ['checking', 'success', 'UNKNOWN', 'SUCCESS'],
+  ])(
+    'maps detailed merge status %s with a %s pipeline to %s',
+    async (detailedMergeStatus, pipelineStatus, mergeStateStatus, checkSummary) => {
+      const { client } = setup({
+        ...project,
+        '/api/v4/projects/99/merge_requests/42': {
+          data: {
+            ...mr,
+            detailed_merge_status: detailedMergeStatus,
+            head_pipeline: { id: 10, status: pipelineStatus },
+          },
+        },
+        '/api/v4/projects/99/merge_requests/42/approvals': { data: {} },
+        '/api/v4/projects/99/merge_requests/42/commits': { data: [] },
+        '/api/v4/projects/99/merge_requests/42/diffs': { data: [] },
+      });
+      const repo = await open(client);
+      expect(await repo.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+        success: true,
+        data: { data: { mergeableStatus: 'UNKNOWN', mergeStateStatus, checkSummary } },
+      });
+    }
+  );
+
   it('does not report complete diff counts when GitLab truncates a diff', async () => {
     const { client } = setup({
       ...project,
