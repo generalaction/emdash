@@ -111,6 +111,7 @@ const ModalDialog = observer(function ModalDialog({
     (active: boolean) => modalStore.setEntryCloseGuard(entry.key, active),
     [entry.key]
   );
+  const isClosing = useCallback(() => modalStore.isEntryClosing(entry.key), [entry.key]);
   const hasActiveCloseGuard = entry.closeGuardActive;
   const hostController = useMemo<ModalHostController>(
     () => ({
@@ -118,8 +119,9 @@ const ModalDialog = observer(function ModalDialog({
       dismiss: dismissModal,
       setCloseGuard,
       hasActiveCloseGuard,
+      isClosing,
     }),
-    [completeModal, dismissModal, hasActiveCloseGuard, setCloseGuard]
+    [completeModal, dismissModal, hasActiveCloseGuard, isClosing, setCloseGuard]
   );
 
   useEffect(() => {
@@ -163,6 +165,12 @@ const ModalDialog = observer(function ModalDialog({
   };
 
   const popupRef = useRef<HTMLDivElement>(null);
+  // Base UI waits for the close animation on the popup element and gives up if that element is not
+  // attached yet (closed in the commit that opened it), so `onOpenChangeComplete` never fires and
+  // the entry would stay mounted over the app. Without a popup there is nothing to animate.
+  useEffect(() => {
+    if (entry.closing && popupRef.current === null) modalStore.removeEntry(entry.key);
+  }, [entry.closing, entry.key]);
   const attachPopupRef = useCallback(
     (element: HTMLDivElement | null) => {
       popupRef.current = element;

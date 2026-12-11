@@ -97,6 +97,7 @@ describe('GitLab device sign-in', () => {
       dismiss: vi.fn<() => void>(),
       setCloseGuard: vi.fn<(active: boolean) => void>(),
       hasActiveCloseGuard: false,
+      isClosing: () => false,
     };
     container = document.createElement('div');
     document.body.appendChild(container);

@@ -29,7 +29,11 @@ vi.mock('@core/features/workbench/api/browser/open-external-link', () => ({
   confirmOpenExternalLink: mocks.confirm,
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({
-  useModalController: () => ({ complete: mocks.complete, dismiss: mocks.dismiss }),
+  useModalController: () => ({
+    complete: mocks.complete,
+    dismiss: mocks.dismiss,
+    isClosing: () => false,
+  }),
 }));
 
 const first = { id: '1', url: 'https://auth.example.invalid/first' };

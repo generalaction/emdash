@@ -155,4 +155,21 @@ describe('confirmOpenExternalLink', () => {
     await vi.waitFor(() => expect(modalStore.stack).toEqual([]));
     expect(mocks.openExternal).not.toHaveBeenCalled();
   });
+
+  it('dismisses its own confirmation, not a modal opened above it', async () => {
+    mocks.openModal.mockImplementation((id: string, props: unknown) => modalStore.open(id, props));
+    const dismiss = confirmOpenExternalLink('https://example.com/docs');
+    const confirmKey = modalStore.topEntry?.key;
+    void modalStore.open('otherModal', {});
+
+    dismiss();
+
+    expect(
+      modalStore.stack.map(({ id, key, closing }) => ({ id, own: key === confirmKey, closing }))
+    ).toEqual([
+      { id: 'confirmExternalLinkModal', own: true, closing: true },
+      { id: 'otherModal', own: false, closing: false },
+    ]);
+    for (const entry of [...modalStore.stack]) modalStore.removeEntry(entry.key);
+  });
 });

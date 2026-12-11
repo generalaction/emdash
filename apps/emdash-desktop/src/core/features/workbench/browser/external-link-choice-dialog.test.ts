@@ -10,6 +10,7 @@ vi.mock('@core/manifests/browser/modal-api', () => ({
     dismiss: vi.fn(),
     setCloseGuard: vi.fn(),
     hasActiveCloseGuard: false,
+    isClosing: () => false,
   }),
 }));
 

@@ -104,6 +104,11 @@ export class ModalStore {
     this.replaceEntry(entry, { closeGuardActive: active });
   }
 
+  /** True once the entry is closing or gone; read live, so it is current before any re-render. */
+  isEntryClosing(key: number): boolean {
+    return this.findEntry(key)?.closing ?? true;
+  }
+
   removeEntry(key: number): void {
     this.stack = this.stack.filter((entry) => entry.key !== key);
   }

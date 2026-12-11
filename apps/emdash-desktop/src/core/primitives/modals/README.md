@@ -51,7 +51,8 @@ spreads it onto the resolved component:
 ```
 
 Completion is a separate host channel. Modal components use `useModalController(id)` to complete,
-dismiss, or manage the close guard. The controller is supplied by `ModalRenderer` through
+dismiss, or manage the close guard. `isClosing()` reads live whether the modal has been completed or
+dismissed by any path (its own controls, Escape, an outside press, or navigation). The controller is supplied by `ModalRenderer` through
 `ModalHostContext`; tests and stories can use `ModalHostTestProvider`.
 
 `openModal` returns `Result<TResult, ModalDismissed>`, using the same expected-outcome pattern as

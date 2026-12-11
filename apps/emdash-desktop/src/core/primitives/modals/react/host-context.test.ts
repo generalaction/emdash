@@ -6,6 +6,7 @@ const controller: ModalHostController = {
   dismiss: vi.fn(),
   setCloseGuard: vi.fn(),
   hasActiveCloseGuard: false,
+  isClosing: () => false,
 };
 
 describe('assertModalHost', () => {
