@@ -122,15 +122,19 @@ export class LanguageServerSession {
         return;
       throw new Error('Document version is stale or has conflicting content');
     }
+    const canonicalDocument =
+      previous && previous.languageId === document.languageId
+        ? { ...document, uri: previous.uri }
+        : { ...document };
     const transport = this.requireTransport();
-    this.documents.set(key, { ...document });
-    this.clearDiagnostics(document.uri);
+    this.documents.set(key, canonicalDocument);
+    this.clearDiagnostics(previous?.uri ?? canonicalDocument.uri);
     try {
       if (!previous) {
-        await transport.notify('textDocument/didOpen', { textDocument: document });
-      } else if (previous.languageId !== document.languageId) {
-        await transport.notify('textDocument/didClose', { textDocument: { uri: document.uri } });
-        await transport.notify('textDocument/didOpen', { textDocument: document });
+        await transport.notify('textDocument/didOpen', { textDocument: canonicalDocument });
+      } else if (previous.languageId !== canonicalDocument.languageId) {
+        await transport.notify('textDocument/didClose', { textDocument: { uri: previous.uri } });
+        await transport.notify('textDocument/didOpen', { textDocument: canonicalDocument });
       } else {
         const sync = this.current.capabilities.textDocumentSync;
         const kind = typeof sync === 'number' ? sync : sync?.change;
@@ -138,7 +142,7 @@ export class LanguageServerSession {
           throw new Error('Language server does not support document changes');
         const change =
           kind === 1
-            ? { text: document.text }
+            ? { text: canonicalDocument.text }
             : {
                 range: edit
                   ? {
@@ -146,10 +150,10 @@ export class LanguageServerSession {
                       end: positionAtOffset(previous.text, edit.start + edit.deleteCount),
                     }
                   : { start: { line: 0, character: 0 }, end: endPosition(previous.text) },
-                text: edit?.text ?? document.text,
+                text: edit?.text ?? canonicalDocument.text,
               };
         await transport.notify('textDocument/didChange', {
-          textDocument: { uri: document.uri, version: document.version },
+          textDocument: { uri: canonicalDocument.uri, version: canonicalDocument.version },
           contentChanges: [change],
         });
       }
@@ -162,10 +166,15 @@ export class LanguageServerSession {
 
   closeDocument(uri: string): Promise<void> {
     return this.enqueue(async () => {
-      if (!this.documents.delete(documentUriKey(uri, this.windows))) return;
-      this.clearDiagnostics(uri);
+      const key = documentUriKey(uri, this.windows);
+      const document = this.documents.get(key);
+      if (!document) return;
+      this.documents.delete(key);
+      this.clearDiagnostics(document.uri);
       if (this.transport && this.current.phase === 'ready') {
-        await this.transport.notify('textDocument/didClose', { textDocument: { uri } });
+        await this.transport.notify('textDocument/didClose', {
+          textDocument: { uri: document.uri },
+        });
       }
     });
   }
@@ -177,7 +186,7 @@ export class LanguageServerSession {
       const save = typeof sync === 'object' ? sync.save : undefined;
       if (!document || !save || !this.transport) return;
       await this.transport.notify('textDocument/didSave', {
-        textDocument: { uri },
+        textDocument: { uri: document.uri },
         ...(typeof save === 'object' && save.includeText ? { text: savedText } : {}),
       });
     });
@@ -192,18 +201,19 @@ export class LanguageServerSession {
     context?: { includeDeclaration: boolean }
   ): Promise<unknown> {
     const key = documentUriKey(uri, this.windows);
-    const transport = await this.enqueue(async () => {
+    const { transport, openUri } = await this.enqueue(async () => {
       signal?.throwIfAborted();
       await this.start();
-      if (this.documents.get(key)?.version !== version)
+      const document = this.documents.get(key);
+      if (document?.version !== version)
         throw new StaleQueryError('Query document version is not synchronized');
-      return this.requireTransport();
+      return { transport: this.requireTransport(), openUri: document.uri };
     });
     const generation = this.current.generation;
     const result = await transport.request(
       method,
       {
-        textDocument: { uri },
+        textDocument: { uri: openUri },
         position,
         ...(context ? { context } : {}),
       },
