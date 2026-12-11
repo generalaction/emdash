@@ -21,7 +21,7 @@ import { planFromItem, planUnitDef } from '@components/rows/plan/plan.def';
 import { resourceLinkUnitDef } from '@components/rows/resource-link/resource-link.def';
 import { subagentSessionUnitDef } from '@components/rows/subagent-session/subagent-session.def';
 import { thinkingGroupUnitDef } from '@components/rows/thinking/thinking-group.def';
-import { thinkingUnitDef } from '@components/rows/thinking/thinking.def';
+import { thinkingFromItem, thinkingUnitDef } from '@components/rows/thinking/thinking.def';
 import {
   createFileDiffFromItem,
   diffUnitDef,
@@ -40,9 +40,13 @@ import { turnOutcomeUnitDef } from '@components/rows/turn-outcome/turn-outcome.d
 import { workingUnitDef } from '@components/rows/working/working.def';
 import type { GroupChrome, ItemSegmenter, SegmentCtx, SegmentItem, UnitDef } from '@core/units';
 import { unit } from '@core/units';
+import { subagentPresentation } from '@emdash/core/runtimes/acp/api/client';
+import { isToolNode } from '@state/activity-groups';
 import type { ItemNode } from '@state/flatten';
 import { deriveToolHeaderState } from '@state/tool-header-state';
+import { formatTurnDuration } from '@/lib/format';
 import type {
+  ActivityGroupItem,
   ChatDiff,
   ChatExecute,
   ChatFileOpToolCall,
@@ -50,6 +54,7 @@ import type {
   ChatMessage,
   ChatPlan,
   ChatSubagentToolCall,
+  ChatThinking,
   ChatToolCall,
   SyntheticItem,
   ThinkingGroupItem,
@@ -171,6 +176,157 @@ function toolNodeSegment(kind: ToolNode['kind']): ItemSegmenter {
   };
 }
 
+function activityChild(item: ChatItem | ActivityGroupItem, ctx: SegmentCtx): ItemNode {
+  if (item.kind === 'activity-group') return activityNode(item, ctx);
+  if (isToolNode(item)) return toToolGroupNode(item, ctx);
+  const subagent = item.kind === 'subagent-session' ? subagentPresentation(item) : undefined;
+  return {
+    item: item.kind === 'thinking' ? thinkingFromItem(item, ctx) : item,
+    children: [],
+    headerState: {
+      active:
+        subagent?.working ||
+        (item.kind === 'thinking' && item.status === 'thinking') ||
+        ('status' in item && item.status === 'running'),
+      awaitingPermission: 'awaitingPermission' in item && !!item.awaitingPermission,
+      error: subagent?.tone === 'failed' || ('status' in item && item.status === 'error'),
+    },
+  };
+}
+
+function latestRunningChild(children: readonly ItemNode[]): ItemNode | undefined {
+  for (let i = children.length - 1; i >= 0; i--) {
+    if (children[i].headerState.active) return children[i];
+  }
+}
+
+function activityLabel(node: ItemNode): string {
+  const runningChild = latestRunningChild(node.children);
+  if (runningChild) return activityLabel(runningChild);
+  const item = node.item;
+  switch (item.kind) {
+    case 'thinking':
+      return item.status === 'thinking' ? 'Thinking' : 'Thought';
+    case 'execute': {
+      const command = item.inputSummary?.trim() || item.command.trim().split('\n')[0];
+      if (!command) return node.headerState.active ? 'Running command' : 'Command';
+      return command;
+    }
+    case 'file-op': {
+      const action = { read: 'Read', edit: 'Edit', delete: 'Delete', move: 'Move' }[item.op];
+      const path = item.ops.length === 1 ? item.ops[0].path : undefined;
+      return path ? `${action} ${path}` : `${action} ${item.ops.length} files`;
+    }
+    case 'diff':
+      return `Edit ${item.path}`;
+    case 'tool':
+      return [item.name, item.inputSummary].filter(Boolean).join(' · ');
+    case 'subagent':
+      return item.name;
+    case 'subagent-session':
+      return item.title ?? 'Subagent';
+    default:
+      return 'Tool activity';
+  }
+}
+
+const activityAction: Partial<Record<ChatItem['kind'] | 'activity-group', string>> = {
+  'read-tool-call': 'read',
+  'search-tool-call': 'search',
+  'execute-tool-call': 'command',
+  execute: 'command',
+  'create-file-tool-call': 'file change',
+  'modify-file-tool-call': 'file change',
+  'delete-file-tool-call': 'file change',
+  diff: 'file change',
+  'spawn-subagent-tool-call': 'subagent',
+  'subagent-session': 'subagent',
+  subagent: 'subagent',
+  'activity-group': 'subagent',
+};
+
+function activitySummary(items: ActivityGroupItem['items'], children: readonly ItemNode[]): string {
+  const calls = items.filter((item) => item.kind !== 'thinking' && item.kind !== 'message');
+  if (calls.length === 0)
+    return items.some((item) => item.kind === 'message') ? 'Progress updates' : 'Thought';
+  if (calls.length === 1) {
+    const child = children.find(
+      (node) => node.item.kind !== 'thinking' && node.item.kind !== 'message'
+    );
+    if (child) return activityLabel(child);
+  }
+
+  const counts = new Map<string, number>();
+  for (const call of calls) {
+    const action =
+      call.kind === 'file-op'
+        ? call.op === 'read'
+          ? 'read'
+          : 'file change'
+        : (activityAction[call.kind] ?? 'tool call');
+    const count = call.kind === 'activity-group' ? call.items.length : 1;
+    counts.set(action, (counts.get(action) ?? 0) + count);
+  }
+
+  return [...counts]
+    .map(
+      ([action, count]) =>
+        `${count} ${action}${count === 1 ? '' : action === 'search' ? 'es' : 's'}`
+    )
+    .join(' · ');
+}
+
+function activityNode(group: ActivityGroupItem, ctx: SegmentCtx): ItemNode {
+  // The reducer already wraps consecutive tools for the ordinary transcript.
+  // An activity disclosure owns those commands directly in the compact view.
+  const items = group.items.flatMap<ChatItem | ActivityGroupItem>((item) =>
+    item.kind === 'tool-group' ? item.children : [item]
+  );
+  const children = items.map((item) => activityChild(item, ctx));
+  const latest = latestRunningChild(children);
+  const active = latest !== undefined;
+  const error = children.some((child) => child.headerState.error);
+  const awaitingPermission = children.some((child) => child.headerState.awaitingPermission);
+  let name: string;
+  if (group.groupType === 'subagents') {
+    const running = children.filter((child) => child.headerState.active).length;
+    name = `${children.length} subagents${running ? ` · ${running} running` : ''}`;
+  } else if (group.groupType === 'turn') {
+    name =
+      group.durationMs === undefined
+        ? 'Worked'
+        : `Worked for ${formatTurnDuration(group.durationMs)}`;
+  } else if (awaitingPermission && !latest) {
+    name = 'Awaiting permission';
+  } else if (latest) {
+    name = activityLabel(latest);
+  } else if (group.active && children.length > 0) {
+    name = activityLabel(children[children.length - 1]);
+  } else {
+    const first = group.items[0];
+    name =
+      group.items.length === 1 && first.kind === 'tool-group'
+        ? first.label
+        : activitySummary(items, children);
+  }
+  return {
+    item: {
+      kind: 'tool',
+      id: group.id,
+      name,
+      status: active ? 'running' : error ? 'error' : 'done',
+    },
+    children,
+    headerState: {
+      active,
+      error,
+      awaitingPermission,
+      errorTitle: error ? 'An action in this group failed' : undefined,
+    },
+    activityGroup: group.groupType,
+  };
+}
+
 // ── SEGMENTERS ────────────────────────────────────────────────────────────────
 
 /**
@@ -183,8 +339,13 @@ function toolNodeSegment(kind: ToolNode['kind']): ItemSegmenter {
  */
 export const SEGMENTERS: Record<string, ItemSegmenter> = {
   message: messageSegmenter,
+  'activity-group': nativePassthrough<ActivityGroupItem>(
+    'tool-group',
+    activityNode,
+    COMPOSITE_CHROME
+  ),
   notification: nativePassthrough<ChatItem>('notification', (item) => item, COMPOSITE_CHROME),
-  thinking: nativePassthrough<ChatItem>('thinking', (item) => item, COMPOSITE_CHROME),
+  thinking: nativePassthrough<ChatThinking>('thinking', thinkingFromItem, COMPOSITE_CHROME),
   'thinking-group': nativePassthrough<ThinkingGroupItem>(
     'thinking-group',
     (item) => item,

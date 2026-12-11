@@ -33,4 +33,27 @@ describe('toolFromItem', () => {
       inputSummary: 'SolidJS virtualized list patterns',
     });
   });
+
+  it.each(['running', 'done'] as const)('labels a %s Codex collaboration wait', (status) => {
+    const wait = {
+      kind: 'unknown-tool-call',
+      toolKind: 'other',
+      id: 'tool-1',
+      toolCallId: 'call-1',
+      seq: 0,
+      title: 'wait',
+      name: 'wait',
+      status,
+    } satisfies ToolNode;
+    expect(toolFromItem(wait, { ...ctx, providerId: 'codex' })).toMatchObject({
+      name: 'Wait for subagent',
+      status,
+    });
+    expect(toolFromItem(wait, { ...ctx, providerId: 'codex' }).inputSummary).toBeUndefined();
+    expect(toolFromItem(wait, { ...ctx, providerId: 'claude' })).toMatchObject({
+      name: 'wait',
+      inputSummary: 'other',
+    });
+    expect(toolFromItem(wait, ctx).name).toBe('wait');
+  });
 });
