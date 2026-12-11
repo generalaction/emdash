@@ -422,6 +422,37 @@ describe('ProjectManagerStore project creation', () => {
     expect(mocks.mementoSubjectRelease).toHaveBeenCalledOnce();
   });
 
+  it('removes the active failed clone locally without deleting a server project', async () => {
+    const manager = new ProjectManagerStore();
+    mocks.projectWireResult = Promise.reject(new LiveJobFailedError('clone failed'));
+    const creation = await manager.startProjectCreation(
+      { type: 'local' },
+      { mode: 'clone', name: 'Repo', path: '/parent', repositoryUrl: 'file:///missing' },
+      { id: 'failed-clone' }
+    );
+    if (creation.kind === 'creating') await creation.completion;
+    await manager.load(); // The empty project list must preserve the failed clone.
+    expect(manager.projects.get('failed-clone')?.creation?.kind).toBe('failed');
+    mocks.navigationCurrentRef = {
+      viewId: 'project',
+      params: { projectId: 'failed-clone' },
+      key: 'failed-clone',
+    };
+    mocks.projectWireDelete.mockResolvedValue({
+      success: false,
+      error: { type: 'project-not-found', message: 'Project not found' },
+    });
+
+    await manager.deleteProject('failed-clone');
+
+    expect(manager.projects.has('failed-clone')).toBe(false);
+    expect(mocks.navigationNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ viewId: 'home' })
+    );
+    expect(mocks.projectWireDelete).not.toHaveBeenCalled();
+    expect(mocks.deleteMementoSubject).not.toHaveBeenCalled();
+  });
+
   it('resumes Project-context hydration when deletion rolls back', async () => {
     const project = localProject();
     let resolveHydration = () => {};
@@ -1223,6 +1254,30 @@ describe('ProjectManagerStore project creation', () => {
     }
   });
 
+  it.each(['typed error', 'rejection'])(
+    'cleans up a dropped folder after a createProject %s',
+    async (failure) => {
+      const store = new ProjectManagerStore();
+      if (failure === 'rejection') {
+        mocks.createProject.mockRejectedValueOnce(new Error('registration failed'));
+      } else {
+        mocks.createProject.mockResolvedValueOnce({
+          success: false,
+          error: { type: 'registration-failed', path: '/folder', message: 'registration failed' },
+        });
+      }
+
+      const add = store.createProject(
+        { type: 'local' },
+        { mode: 'pick', name: 'Folder', path: '/folder', initGitRepository: false },
+        'dropped-folder'
+      );
+      if (failure === 'rejection') await expect(add).rejects.toThrow('registration failed');
+      else await expect(add).resolves.toBeUndefined();
+      expect(store.projects.has('dropped-folder')).toBe(false);
+    }
+  );
+
   it('marks project creation with an inspection failure message', async () => {
     mocks.createProject.mockResolvedValueOnce({
       success: false,
@@ -1261,6 +1316,74 @@ describe('ProjectManagerStore project creation', () => {
         message: 'Could not inspect directory: Permission denied',
       });
     }
+  });
+
+  it('keeps a failed creation but prunes a missing registered project with a failed context', async () => {
+    const other = localProject({ id: 'other-project', name: 'Other', path: '/other' });
+    mocks.mementoSubject.mockImplementationOnce(() => {
+      throw new Error('Cannot hydrate project context');
+    });
+    projectListState.set({ projects: [other] });
+    const store = new ProjectManagerStore();
+    await store.load();
+    await vi.waitFor(() => expect(store.projects.get(other.id)?.context?.kind).toBe('failed'));
+    mocks.createProject.mockResolvedValueOnce({
+      success: false,
+      error: { type: 'not-repository', path: '/project' },
+    });
+
+    const result = await store.startProjectCreation(
+      { type: 'local' },
+      { mode: 'pick', name: 'Project', path: '/project' },
+      { id: 'optimistic-project' }
+    );
+    if (result.kind === 'creating') await result.completion;
+    expect(store.projects.get('optimistic-project')?.creation?.kind).toBe('failed');
+
+    projectListState.set({ projects: [] });
+    await vi.waitFor(() => expect(store.projects.has(other.id)).toBe(false));
+
+    expect(store.projects.get('optimistic-project')?.creation?.kind).toBe('failed');
+
+    store.removeUnregisteredProject('optimistic-project');
+    expect(store.projects.has('optimistic-project')).toBe(false);
+  });
+
+  it('keeps a placeholder whose destination could not be resolved when the project list changes', async () => {
+    const other = localProject({ id: 'other-project', name: 'Other', path: '/other' });
+    projectListState.set({ projects: [other] });
+    const store = new ProjectManagerStore();
+    await store.load();
+    mocks.resolveRepositoryDestination.mockResolvedValueOnce({
+      success: false,
+      error: {
+        type: 'filesystem-unavailable',
+        path: '/parent',
+        message: 'Destination is unavailable',
+      },
+    });
+
+    const result = await store.startProjectCreation(
+      { type: 'local' },
+      {
+        mode: 'clone',
+        name: 'child-project',
+        path: '/parent',
+        repositoryUrl: 'https://github.com/acme/child-project.git',
+      },
+      { id: 'optimistic-project' }
+    );
+    if (result.kind === 'creating') await result.completion;
+    expect(store.projects.get('optimistic-project')?.creation?.kind).toBe('failed');
+
+    projectListState.set({ projects: [{ ...other, name: 'Renamed' }] });
+    await vi.waitFor(() => expect(store.projects.get(other.id)?.name).toBe('Renamed'));
+
+    expect(store.projects.get('optimistic-project')?.creation).toEqual({
+      kind: 'failed',
+      stage: 'cloning',
+      message: 'Destination is unavailable',
+    });
   });
 
   it('includes initial account preferences when registering a newly initialized folder', async () => {

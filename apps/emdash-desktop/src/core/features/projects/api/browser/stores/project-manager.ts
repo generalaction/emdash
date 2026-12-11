@@ -144,7 +144,15 @@ export class ProjectManagerStore {
     }
     runInAction(() => {
       for (const [projectId, project] of this.projects) {
-        if (seen.has(projectId) || this.pendingCreationIds.has(projectId)) continue;
+        // Client-only creation placeholders never have a server row. A failed one stays
+        // until the user dismisses it (removeUnregisteredProject) or register() replaces it.
+        if (
+          seen.has(projectId) ||
+          this.pendingCreationIds.has(projectId) ||
+          isUnregisteredProject(project)
+        ) {
+          continue;
+        }
         this.projects.delete(projectId);
         this._projectContextHydrations.delete(projectId);
         if (project.context?.kind === 'available') void project.context.context.dispose();
@@ -356,7 +364,10 @@ export class ProjectManagerStore {
     const result = await this.startProjectCreation(projectType, data, { id });
     if (result.kind === 'existing') return result.projectId;
 
-    const completion = await result.completion;
+    // This caller doesn't open a creation view, so no one can dismiss a leftover placeholder.
+    const completion = await result.completion.finally(() =>
+      this.removeUnregisteredProject(result.projectId)
+    );
     return completion.success ? result.projectId : undefined;
   }
 
@@ -613,6 +624,11 @@ export class ProjectManagerStore {
       getNavigation().navigate(
         adjacentProjectId ? projectViewDef({ projectId: adjacentProjectId }) : homeViewDef()
       );
+    }
+
+    if (snapshot && isUnregisteredProject(snapshot)) {
+      this.removeUnregisteredProject(projectId);
+      return;
     }
 
     runInAction(() => {
