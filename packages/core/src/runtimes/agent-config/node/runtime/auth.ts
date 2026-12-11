@@ -28,7 +28,9 @@ import type { AgentConfigRuntimeDeps } from './types';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 30;
-const URL_PATTERN = /https?:\/\/[^\s"'<>]+/i;
+// Exclude ASCII control characters (e.g. ESC \x1b, BEL \x07) so ANSI SGR / OSC-8 terminal
+// sequences around a login URL are never glued onto the captured URL.
+const URL_PATTERN = /https?:\/\/[^\s"'<>\x00-\x1f\x7f]+/i;
 
 export type LoginDimensions = {
   cols: number;
@@ -404,10 +406,8 @@ export class AgentAuthManager {
     chunk: string
   ): void {
     if (!this.isCurrentLogin(providerId, generation)) return;
-    const match = URL_PATTERN.exec(chunk);
-    if (!match) return;
-
-    const url = stripTrailingUrlPunctuation(match[0]);
+    const url = extractAuthUrl(chunk);
+    if (!url) return;
     if (seenUrls.has(url)) return;
     seenUrls.add(url);
 
@@ -481,6 +481,11 @@ const isTrailingUrlPunctuation = isOneOf('),.;]');
 
 export function stripTrailingUrlPunctuation(url: string): string {
   return trimEndWhile(url, isTrailingUrlPunctuation);
+}
+
+export function extractAuthUrl(chunk: string): string | null {
+  const match = URL_PATTERN.exec(chunk);
+  return match ? stripTrailingUrlPunctuation(match[0]) : null;
 }
 
 function statusKeyId({ providerId, epoch, fingerprint }: StatusKey): string {
