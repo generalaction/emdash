@@ -91,8 +91,10 @@ export const actionLabel = style({
 
 export const percentDigits = style({
   display: 'inline-block',
-  inlineSize: '3ch',
+  whiteSpace: 'nowrap',
   textAlign: 'end',
+  // Reserve the rendered width of three tabular digits without adding a line of height.
+  '::before': { content: '"100"', display: 'block', blockSize: 0, visibility: 'hidden' },
 });
 
 export const errorPanel = style({

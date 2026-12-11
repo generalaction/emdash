@@ -4,6 +4,7 @@ import '@fontsource-variable/inter/index.css';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
+import { page } from 'vitest/browser';
 import {
   getUpdateStore,
   updateAppStoreContributions,
@@ -27,9 +28,11 @@ const sequence: [UpdateState, string][] = [
 
 const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
 
-it.each([690, 420])('keeps Settings in place during an update at %i px', async (width) => {
+it.each([690, 420, 115])('keeps Settings in place during an update at %i px', async (width) => {
   const host = document.createElement('div');
   host.style.cssText = `width:${width}px; font-family:var(--em-font-sans); line-height:1.5`;
+  // At 100% zoom, integer-rounded font metrics can mask the 3ch vs. tabular "100" mismatch.
+  if (width === 115) host.style.zoom = '1.25';
   document.body.append(host);
   const root = createRoot(host);
   try {
@@ -55,6 +58,11 @@ it.each([690, 420])('keeps Settings in place during an update at %i px', async (
       flushSync(() => store.setState(state));
       const button = row.querySelector('button')!;
       expect(button.textContent).toBe(label);
+      if (width === 115 && label === 'Downloading… 100%') {
+        const digits = document.createRange();
+        digits.selectNodeContents(page.getByText('100', { exact: true }).element());
+        expect(digits.getClientRects()).toHaveLength(1);
+      }
       samples.push({
         label,
         height: card.getBoundingClientRect().height,
