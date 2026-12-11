@@ -63,6 +63,9 @@ export class AgentMcpConfigManager {
             else regs = [...regs, next];
           } else if (idx >= 0) {
             regs.splice(idx, 1);
+          } else {
+            // Nothing changes for this provider: leave its file as it is.
+            continue;
           }
           const write = await this.deps.agentHost.writeMcpServers(agentId, regs, env);
           if (!write.success) throw new Error(agentHostErrorMessage(write.error));
