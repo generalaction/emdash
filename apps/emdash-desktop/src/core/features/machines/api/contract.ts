@@ -5,6 +5,7 @@ import {
 } from '@emdash/core/runtimes/host-settings/api';
 import { resourceUsageSampleSchema } from '@emdash/core/runtimes/resource-usage/api';
 import type {
+  CORE_DEPENDENCY_GROUPS,
   DependencyStatus,
   HostDependencyError,
   InstallCommandOption,
@@ -35,13 +36,12 @@ import type { SshConfig, SshConnectionUsage } from '@core/primitives/ssh/api';
 export type SaveMachineInput = Partial<Pick<SshConfig, 'id'>> &
   Omit<SshConfig, 'id' | 'syncLocalSettings'> & { password?: string; passphrase?: string };
 
-export type MachineSystemDependencyTier = 'required' | 'recommended';
-
 export type MachineSystemDependencyStatus = {
   id: string;
   name: string;
-  tier: MachineSystemDependencyTier;
+  group: keyof typeof CORE_DEPENDENCY_GROUPS;
   status: DependencyStatus;
+  bundled: boolean;
   path: string | null;
   installDocs?: string;
   installOptions: InstallCommandOption[];
