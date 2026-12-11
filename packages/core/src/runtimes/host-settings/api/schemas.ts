@@ -20,6 +20,12 @@ export const hostSettingsSchema = z.object({
    * to the store so "unset" stays distinct from "user chose this".
    */
   watcherExclude: z.array(z.string()).optional(),
+  /**
+   * Extra environment variable names that agents started on this host receive from the user's
+   * shell environment, on top of the built-in allowlist. Names only: values are never stored.
+   * Configured per machine and never read from a repository file.
+   */
+  agentEnvPassthrough: z.array(z.string()).optional(),
 });
 
 export type HostSettings = z.infer<typeof hostSettingsSchema>;
@@ -33,6 +39,11 @@ export const hostSettingsStateSchema = z.object({
 
 export type HostSettingsState = z.infer<typeof hostSettingsStateSchema>;
 
+/** Same rule as `buildAllowlistedAgentEnv`, which also skips invalid names from a hand-edited file. */
+const agentEnvPassthroughNameSchema = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Use letters, digits and _, and do not start with a digit');
+
 /**
  * Partial update: absent fields stay untouched, `null` clears a field back to
  * "unset". Unknown keys already in the file survive the write.
@@ -42,6 +53,7 @@ export const updateHostSettingsInputSchema = z.object({
   worktreeRoot: z.string().nullable().optional(),
   tmux: z.boolean().nullable().optional(),
   watcherExclude: z.array(z.string()).nullable().optional(),
+  agentEnvPassthrough: z.array(agentEnvPassthroughNameSchema).nullable().optional(),
 });
 
 export type UpdateHostSettingsInput = z.infer<typeof updateHostSettingsInputSchema>;

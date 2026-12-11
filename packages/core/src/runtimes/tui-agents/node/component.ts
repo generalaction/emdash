@@ -7,6 +7,7 @@ import { tuiAgentsContract } from '#runtimes/tui-agents/api';
 import { createTuiAgentsController } from '#runtimes/tui-agents/node/api/controller';
 import { cleanupStalePromptSpills } from '#runtimes/tui-agents/node/runtime/prompt-spill';
 import { TuiAgentsRuntime } from '#runtimes/tui-agents/node/runtime/runtime';
+import { readAgentEnvPassthrough } from '#services/agent-plugins/api/agent-env-passthrough';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
 import { conversationReportsContract } from '#services/conversation-reports/api';
@@ -18,6 +19,7 @@ import {
   hostDependencyResolverContract,
 } from '#services/host-dependencies/node';
 import { NodePtySpawner } from '#services/pty/node';
+import { hostRuntimesDefinitions } from '#services/runtime-broker/api';
 import {
   createFileSessionIntentStore,
   createNoopSessionIntentStore,
@@ -48,6 +50,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
       hostDependencies: requireContract(hostDependencyResolverContract),
       conversations: requireContract(conversationReportsContract),
       userEnv: requireContract(userShellEnvContract),
+      hostSettings: requireContract(hostRuntimesDefinitions.hostSettings),
       gitCredentialChannels: requireContract(gitCredentialChannelsContract),
     },
     configSchema: tuiAgentsComponentConfigSchema,
@@ -70,6 +73,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
+        agentEnvPassthrough: () => readAgentEnvPassthrough(dependencies.hostSettings),
       });
       const runtime = new TuiAgentsRuntime({
         agentHost,

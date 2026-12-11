@@ -174,7 +174,8 @@ export async function createWorkspaceServerRuntimeHost(
       userEnv: userShellEnv,
     })
   );
-  const acpPromise = conversationsPromise.then((conversations) =>
+  // Agent spawns read the host's agentEnvPassthrough names.
+  const acpPromise = conversationsPromise.then(async (conversations) =>
     workerHost.spawn(
       ...acpWorkerSpec({
         pluginRegistry,
@@ -185,6 +186,7 @@ export async function createWorkspaceServerRuntimeHost(
           conversations,
           attachments: conversations,
           userEnv: userShellEnv,
+          hostSettings: await hostSettingsPromise,
         },
         intentsFilePath: paths.acpIntentsFile,
       })
@@ -212,7 +214,7 @@ export async function createWorkspaceServerRuntimeHost(
       },
     })
   );
-  const tuiAgentsPromise = conversationsPromise.then((conversations) =>
+  const tuiAgentsPromise = conversationsPromise.then(async (conversations) =>
     workerHost.spawn(
       ...tuiAgentsWorkerSpec({
         pluginRegistry,
@@ -223,6 +225,7 @@ export async function createWorkspaceServerRuntimeHost(
           conversations,
           userEnv: userShellEnv,
           gitCredentialChannels,
+          hostSettings: await hostSettingsPromise,
         },
         intentsFilePath: paths.tuiAgentsIntentsFile,
       })
