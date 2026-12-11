@@ -55,11 +55,16 @@ export const scriptsContract = defineContract({
     error: startScriptRunErrorSchema,
   }),
 
-  /** Resolves with the settled run record once the current run finishes. */
+  /**
+   * Resolves with the settled run record once the current run finishes. Carries no call
+   * deadline (`callTimeoutMs: 0`): the run is bounded by its own timeoutMs or by stop, so a
+   * deadline would only report a script that is still running as failed.
+   */
   wait: fallible({
     input: waitScriptRunInputSchema,
     data: scriptRunStateSchema,
     error: scriptRunNotFoundErrorSchema,
+    callTimeoutMs: 0,
   }),
 
   /**

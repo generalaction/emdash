@@ -1,3 +1,4 @@
+import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { createController } from '@emdash/wire/rpc';
 import { cell, expose, family, type Cell } from '@emdash/wire/state';
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // oxlint-disable-next-line emdash/core-module-boundaries -- the registry sequences lifecycle scripts through the scripts runtime (activation-scripts-via-terminals spec); the contract has no services-level home yet
 import { scriptsContract } from '#runtimes/scripts/api';
 // oxlint-disable-next-line emdash/core-module-boundaries -- see above
-import type { ScriptRuns, ScriptRunState } from '#runtimes/scripts/api';
+import type { ScriptRuns, ScriptRunState, StopScriptRunInput } from '#runtimes/scripts/api';
 import {
   createScriptsPlaneRunner,
   ScriptRunsObserver,
@@ -206,5 +207,100 @@ describe('createScriptsPlaneRunner', () => {
 
     expect(outcome).toMatchObject({ status: 'cancelled' });
     expect(wait).not.toHaveBeenCalled();
+  });
+
+  describe('over a wire connection', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A scripts wire whose run settles only when the test finishes it, or on stop. */
+    function slowScriptsWire() {
+      const settled = deferred<ScriptRunState>();
+      const stop = vi.fn(async (input: StopScriptRunInput) => {
+        settled.resolve(run({ runId: 'r1', script: input.script, status: 'cancelled' }));
+        return ok(undefined);
+      });
+      const unused = () => {
+        throw new Error('not exercised by these tests');
+      };
+      const wire = createTestWire(
+        scriptsContract,
+        createController(scriptsContract, {
+          runs: expose(scriptsContract.runs, { current: cell<ScriptRuns>({}) }),
+          devServers: expose(scriptsContract.devServers, { list: cell({}) }),
+          output: unused,
+          start: async (input) => ok(run({ runId: 'r1', script: input.script })),
+          wait: async () => ok(await settled.promise),
+          stop,
+          sendInput: unused,
+          resize: unused,
+        })
+      );
+      const runner = createScriptsPlaneRunner({
+        client: wire.client,
+        factsFor: async () => ({ workspaceId: 'ws-1' }),
+      });
+      return { wire, runner, stop, finish: (state: ScriptRunState) => settled.resolve(state) };
+    }
+
+    it('keeps waiting on a script that runs past the default call deadline', async () => {
+      const scripts = slowScriptsWire();
+      try {
+        const outcome = scripts.runner.run({
+          id: 'setup',
+          cwd: '/work/task',
+          command: 'pnpm install',
+          shellSetup: '',
+          env: {},
+        });
+        let early: unknown = 'pending';
+        void outcome.then(
+          (value) => (early = value),
+          (error: unknown) => (early = error)
+        );
+
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(early).toBe('pending');
+
+        scripts.finish(run({ runId: 'r1', status: 'succeeded', finishedAt: 2 }));
+        await expect(outcome).resolves.toMatchObject({ status: 'succeeded' });
+      } finally {
+        await scripts.wire.dispose();
+      }
+    });
+
+    it('still stops a long-running script when the caller aborts', async () => {
+      const scripts = slowScriptsWire();
+      try {
+        const controller = new AbortController();
+        const outcome = scripts.runner.run({
+          id: 'run',
+          cwd: '/work/task',
+          command: 'pnpm dev',
+          shellSetup: '',
+          env: {},
+          signal: controller.signal,
+        });
+        void outcome.catch(() => undefined);
+
+        await vi.advanceTimersByTimeAsync(31_000);
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(scripts.stop).toHaveBeenCalledTimes(1);
+        expect(scripts.stop.mock.calls[0]?.[0]).toEqual({
+          workspacePath: '/work/task',
+          script: 'run',
+        });
+        await expect(outcome).resolves.toMatchObject({ status: 'cancelled' });
+      } finally {
+        await scripts.wire.dispose();
+      }
+    });
   });
 });
