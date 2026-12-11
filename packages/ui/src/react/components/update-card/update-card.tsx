@@ -32,7 +32,7 @@ export interface UpdateCardProps {
 const restartingTitle = 'Restarting to install update';
 const checkFailedTitle = 'Could not check for updates';
 const availableDescription = (version: string, action: 'Update' | 'Download') =>
-  `Version v${version} is available. ${action} and restart to update.`;
+  `Version v${version} is available. ${action} and restart to use it.`;
 const downloadingDescription = (version: string, app: string) =>
   `Downloading v${version}. You can keep using ${app}.`;
 
