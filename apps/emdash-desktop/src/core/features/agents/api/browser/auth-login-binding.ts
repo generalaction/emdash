@@ -3,11 +3,13 @@ import type { AgentConfigList, AuthStatusModelState } from '@emdash/core/runtime
 import type { Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
-import { observe, remote, whenReady, type Readable } from '@emdash/wire/state';
+import { remote, whenReady, type Readable } from '@emdash/wire/state';
 import type { Terminal } from '@xterm/xterm';
+import { observable } from 'mobx';
 import { agentsContract } from '@core/features/agents/api';
 import { getAgentsClient, type AgentsRpcClient } from '@core/features/agents/api/browser/client';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
+import { observeReadableInAction } from '@core/primitives/wire/browser/mobx-readable';
 
 type AuthStatusHandle = {
   readonly ready: Promise<void>;
@@ -138,23 +140,19 @@ export class AcpAuthLoginBinding {
   }
 }
 
+const UNKNOWN_AUTH: AuthStatusModelState = { status: { kind: 'unknown' }, login: null };
+
 function createAuthStatusHandle(
   providerId: string,
   agents: Readable<AgentConfigList | undefined>,
   parentScope: Scope
 ): AuthStatusHandle {
   const scope = parentScope.child(`auth-status:${providerId}`);
-  let current: AgentConfigList = {};
-  observe(
-    agents,
-    (snapshot) => {
-      current = snapshot.value ?? {};
-    },
-    { scope }
-  );
+  const current = observable.box<AgentConfigList>({}, { deep: false });
+  observeReadableInAction(agents, (snapshot) => current.set(snapshot.value ?? {}), { scope });
   return {
     ready: whenReady(agents, { scope }).then(() => undefined),
-    current: () => current[providerId]?.auth ?? { status: { kind: 'unknown' }, login: null },
+    current: () => current.get()[providerId]?.auth ?? UNKNOWN_AUTH,
     dispose: () => scope.dispose(),
   };
 }

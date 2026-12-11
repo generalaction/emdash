@@ -157,8 +157,13 @@ export function AgentSignInModal({
     if (!binding || !ready) return;
     return reaction(
       () => binding.status.current(),
-      (state) => {
-        if (state.status.kind === 'authenticated') {
+      (state, previous) => {
+        // Starting a login can retain an authenticated status from an earlier probe.
+        if (
+          previous &&
+          previous.status.kind !== 'authenticated' &&
+          state.status.kind === 'authenticated'
+        ) {
           void binding.dispose(false);
           bindingRef.current = null;
           completeRef.current();

@@ -1,12 +1,16 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import type { AgentConfigList } from '@emdash/core/runtimes/agent-config/api';
 import type * as WireLiveModule from '@emdash/wire/live';
 import type * as WireStateModule from '@emdash/wire/state';
+import { cell, flushStateTurn, type Cell } from '@emdash/wire/state';
+import { reaction } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AcpAuthLoginBinding } from '@core/features/agents/api/browser/auth-login-binding';
 
 const runtimeClient = vi.hoisted(() => ({
   current: undefined as unknown,
 }));
+let list: Cell<AgentConfigList>;
 
 vi.mock('@core/features/agents/api/browser/client', () => ({
   getAgentsClient: () => Promise.resolve(runtimeClient.current),
@@ -16,25 +20,7 @@ vi.mock('@emdash/wire/state', async (importOriginal) => {
   const actual = await importOriginal<typeof WireStateModule>();
   return {
     ...actual,
-    remote: vi.fn(() => {
-      const list = {
-        __stateNode: {
-          observe(listener: (snapshot: unknown) => void) {
-            listener({
-              status: 'ready',
-              value: {
-                provider: {
-                  auth: { status: { kind: 'unknown' }, login: null },
-                },
-              },
-            });
-            return () => {};
-          },
-        },
-        refresh: vi.fn(async () => {}),
-      };
-      return Object.assign(() => ({ states: { list } }), { dispose: vi.fn(async () => {}) });
-    }),
+    remote: () => () => ({ states: { list } }),
   };
 });
 
@@ -52,6 +38,33 @@ vi.mock('@emdash/wire/live', async (importOriginal) => {
 describe('AcpAuthLoginBinding', () => {
   beforeEach(() => {
     runtimeClient.current = createClient();
+    list = cell<AgentConfigList>({});
+  });
+
+  it('tracks the selected provider until disposal, with a stable fallback while absent', async () => {
+    const binding = await AcpAuthLoginBinding.create(createArgs());
+    const changed = vi.fn();
+    const stop = reaction(() => binding.status.current(), changed);
+    try {
+      const auth = { status: { kind: 'unauthenticated' }, login: null } as const;
+      list.set({ other: { providerId: 'other', name: 'Other', auth } });
+      flushStateTurn();
+      expect(changed).not.toHaveBeenCalled();
+
+      list.set({ provider: { providerId: 'provider', name: 'Provider', auth } });
+      flushStateTurn();
+      expect(changed).toHaveBeenCalledOnce();
+      expect(binding.status.current()).toBe(auth);
+
+      await binding.dispose();
+      list.set({});
+      flushStateTurn();
+      expect(binding.status.current()).toBe(auth);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      await binding.dispose();
+    }
   });
 
   it('routes login calls through the explicit host', async () => {
