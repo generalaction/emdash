@@ -403,6 +403,64 @@ describe('language server session', () => {
     expect(servers[0].dispose).toHaveBeenCalledTimes(1);
     await expect(session.setDocumentSnapshot(document)).rejects.toThrow(/disposed/i);
   });
+
+  it('uses the opened URI for didSave, query, didClose, and clearing diagnostics when given a differently spelled equivalent URI', async () => {
+    const server = new TestServer();
+    server.capabilities = {
+      textDocumentSync: { change: 2, save: { includeText: true } },
+      hoverProvider: true,
+    };
+    const session = new LanguageServerSession(
+      {
+        rootUri: 'file:///C:/workspace',
+        connect: async () => server,
+      },
+      true
+    );
+    const openedUri = 'file:///C:/workspace/a.ts';
+    const altUri = 'file:///c%3A/workspace/a.ts';
+    try {
+      await session.setDocumentSnapshot({
+        uri: openedUri,
+        languageId: 'typescript',
+        version: 1,
+        text: 'const x = 1;\n',
+      });
+      const diagnostic = {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+        message: 'Unused',
+      };
+      server.emit('textDocument/publishDiagnostics', {
+        uri: altUri,
+        version: 1,
+        diagnostics: [diagnostic],
+      });
+      expect(session.current.diagnostics).toEqual([
+        { uri: openedUri, version: 1, diagnostics: [diagnostic] },
+      ]);
+
+      await session.query('textDocument/hover', altUri, 1, { line: 0, character: 0 });
+      expect(server.messages.at(-1)).toEqual({
+        method: 'textDocument/hover',
+        params: { textDocument: { uri: openedUri }, position: { line: 0, character: 0 } },
+      });
+
+      await session.documentSaved(altUri, 'const x = 1;\n');
+      expect(server.messages.at(-1)).toEqual({
+        method: 'textDocument/didSave',
+        params: { textDocument: { uri: openedUri }, text: 'const x = 1;\n' },
+      });
+
+      await session.closeDocument(altUri);
+      expect(session.current.diagnostics).toEqual([]);
+      expect(server.messages.at(-1)).toEqual({
+        method: 'textDocument/didClose',
+        params: { textDocument: { uri: openedUri } },
+      });
+    } finally {
+      await session.dispose();
+    }
+  });
 });
 
 describe('language session races', () => {
