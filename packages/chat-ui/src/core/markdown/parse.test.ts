@@ -14,6 +14,7 @@
  * @vitest-environment jsdom
  */
 
+import { stringifyMention } from '@emdash/shared/markdown';
 import { describe, expect, it } from 'vitest';
 import type { CommandProvider } from './command-provider';
 import type { InlineMention, InlineRun, InlineText, ProseBlock, RuleBlock } from './document';
@@ -90,6 +91,26 @@ describe('bracket @[label](target) mention form', () => {
     // The fold always happens for bracket form regardless of provider resolution
     expect(runs.filter((r) => r.kind === 'mention')).toHaveLength(1);
     expect(mentionLabels(runs)).toEqual(['file.ts']);
+  });
+
+  it('reads back the file name the composer wrote as the label', () => {
+    for (const label of ['__init__.py', '*star*.ts', 'a`b`.ts', 'x&amp;y.ts']) {
+      const target = `src/${label}`;
+      const runs = firstProseRuns(stringifyMention({ label, target, kind: 'file' }), nullProvider);
+      expect(mentionLabels(runs)).toEqual([label]);
+    }
+  });
+
+  it('removes backslash escapes from a bracket mention label', () => {
+    const runs = firstProseRuns('@[\\_\\_init\\_\\_.py](pkg/__init__.py)', nullProvider);
+    expect(mentionLabels(runs)).toEqual(['__init__.py']);
+  });
+
+  it('reads a label that spans lines in a quote without the quote marker', () => {
+    const blocks = parseMarkdownToBlocks('t', '> @[foo\n> bar](src/foo)', nullProvider);
+    const json = JSON.stringify(blocks);
+    expect(json).toContain('"label":"foo\\nbar"');
+    expect(json).not.toContain('> bar');
   });
 
   it('does not fold when no mention provider is supplied', () => {
