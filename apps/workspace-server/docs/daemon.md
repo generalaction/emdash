@@ -181,8 +181,9 @@ consumption is added.
    accounts for symlinks and foreground Node options such as `--enable-source-maps`
    and the `--require`/`--import` hooks used by tsx.
    A confirmed different user, program, or socket means a stale pid: remove the
-   file and report `not-running`. If inspection is denied or a `serve --socket`
-   invocation has an unrecognized launcher, keep the pid file, do not signal, and
+   file and report `not-running`. A bare `serve` from another program does not block
+   recovery. If inspection is denied, or an unrecognized launcher (including an unknown
+   Node option) explicitly claims **this socket** with `serve --socket`, keep the pid file, do not signal, and
    report the pid for manual inspection. Foreground servers should pass an explicit
    socket path: a path supplied only by configuration is not visible in argv.
 4. Send `SIGTERM` to the verified process, even if its socket was deleted or

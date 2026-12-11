@@ -84,6 +84,14 @@ describe('stopDaemon', () => {
 
   it.each([
     ['another program', { text: '/bin/sleep\u0000300', separator: '\0' as const }],
+    ['ollama serve', { text: ['ollama', 'serve'].join('\0'), separator: '\0' as const }],
+    [
+      'another Node server',
+      {
+        text: ['node', 'other.js', 'serve', '--socket', '/other.sock'].join('\0'),
+        separator: '\0' as const,
+      },
+    ],
     ['another socket', serve('/other.sock')],
     ['a gone or other-user process', null],
   ] as const)('does not signal %s even with a healthy listener', async (_name, command) => {
@@ -117,7 +125,10 @@ describe('stopDaemon', () => {
       signaler,
       readCommand: async () => {
         if (reason === 'denied') throw new Error('ps unavailable');
-        return { separator: '\0', text: ['wrapper', 'serve', '--socket', socketPath].join('\0') };
+        return {
+          separator: '\0',
+          text: ['node', 'other.js', 'serve', '--socket', socketPath].join('\0'),
+        };
       },
     });
     expect(signaler.mock.calls).toEqual([[NO_SUCH_PID, 0]]);

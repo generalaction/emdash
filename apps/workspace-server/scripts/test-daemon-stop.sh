@@ -17,6 +17,7 @@ wait_for_pid() {
 start() { server start && wait_for_pid; }
 cleanup() {
   server stop >/dev/null 2>&1 || true
+  if [[ -n ${http:-} ]]; then kill "$http" 2>/dev/null || true; wait "$http" || true; fi
   if [[ -n ${foreground:-} ]]; then kill "$foreground" 2>/dev/null || true; wait "$foreground" || true; fi
   if [[ -n ${sleeper:-} ]]; then kill "$sleeper" 2>/dev/null || true; wait "$sleeper" || true; fi
   rm -rf "$home"
@@ -72,3 +73,25 @@ unset foreground
 [[ $exit_code == 143 ]]
 test ! -e "$socket.pid"
 echo "PASS: --enable-source-maps with symlinked entry: $result; foreground daemon exited 143"
+
+# A different server whose last argument is literally "serve" must not block recovery.
+mkdir "$home/serve"
+(cd "$home" && exec python3 -u -m http.server 0 --bind 127.0.0.1 --directory serve) >"$home/http.log" 2>&1 &
+http=$!
+for ((i=0; i<100; i++)); do
+  [[ -s "$home/http.log" ]] && break
+  sleep .05
+done
+[[ $(<"$home/http.log") == "Serving HTTP on "* ]]
+printf '%s\n' "$http" > "$socket.pid"
+result=$(server stop)
+[[ $result == "workspace-server daemon not running at $socket" ]]
+test ! -e "$socket.pid"
+kill -0 "$http"
+printf '%s\n' "$http" > "$socket.pid" # Also exercise start's cleanup directly.
+start
+[[ $daemon != "$http" ]]
+server status
+server stop
+kill -0 "$http"
+echo "PASS: stale http.server pid: $result; pid removed, start recovered, HTTP server survived"

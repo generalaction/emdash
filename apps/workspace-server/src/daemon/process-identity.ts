@@ -87,10 +87,13 @@ export async function isDaemonForSocket(
       executable ? physical(executable) : ''
     );
     if (installed && same(installed[1]!, root)) {
-      entries.push(
-        join(root, installed[2]!, 'dist/index.mjs'),
-        join(root, 'current/dist/index.mjs')
-      );
+      // An old version may be gone: neither its physical nor its logical entry can be resolved.
+      for (const dir of [root, installed[1]!]) {
+        entries.push(
+          join(dir, installed[2]!, 'dist/index.mjs'),
+          join(dir, 'current/dist/index.mjs')
+        );
+      }
     }
     const script = nodeEntrypoint(launch.slice(node.length + 1), sep);
     const recognized =
@@ -98,22 +101,25 @@ export async function isDaemonForSocket(
       !script.includes('\0') &&
       (isAbsolute(script) || command.cwd) &&
       entries.some((entry) => same(entry, absolute(script)));
-    if (!recognized) {
-      // An opaque launcher may be ours. A lifecycle subcommand is never the daemon.
-      if (
-        new RegExp(`${sep}serve(?:${sep}--socket(?:-path)?(?:[=${sep}]|$)|$)`).test(text) ||
-        (tail && entries.length && !new RegExp(`${sep}(?:start|stop|status)$`).test(launch))
-      )
-        throw new Error('Unrecognized serve launcher');
+    // An opaque launcher is ambiguous only if it explicitly claims *this* socket.
+    const claimed = recognized
+      ? tail?.[1]
+      : new RegExp(`(?:^|${sep})serve${sep}--socket(?:-path)?[=${sep}]([^\\0]+)`, 's').exec(
+          text
+        )?.[1];
+    if (!claimed) {
+      if (recognized) throw new Error('Socket path is implicit');
       return ok(false);
     }
-    if (!tail?.[1]) throw new Error('Socket path is implicit');
-    const path = absolute(tail[1]);
+    if (!recognized && !isAbsolute(claimed) && !command.cwd && claimed !== socketPath)
+      return ok(false);
+    const path = absolute(claimed);
     // For an unlinked socket we can still resolve the containing directory.
-    return ok(
+    const matches =
       same(path, socketPath) ||
-        (basename(path) === basename(socketPath) && same(dirname(path), dirname(socketPath)))
-    );
+      (basename(path) === basename(socketPath) && same(dirname(path), dirname(socketPath)));
+    if (matches && !recognized) throw new Error('Unrecognized serve launcher');
+    return ok(matches);
   } catch (error) {
     return err({
       type: 'identity',

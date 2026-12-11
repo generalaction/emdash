@@ -57,6 +57,13 @@ describe.each(['\0', ' '] as const)('daemon identity (separator %j)', (separator
   });
 
   it.each([
+    ['ollama', 'serve'],
+    ['pnpm', 'run', 'serve'],
+    ['hugo', 'serve'],
+    ['node', 'other.js', 'serve', '--socket', `${socket}.other`],
+    ['node', 'other.js', '--socket', socket],
+    ['node', 'other.js', 'serve', '--socket'],
+    [process.execPath, '--unknown-flag', process.argv[1]!, 'serve', '--socket', `${socket}.other`],
     [`${old}/node`, `${old}/dist/index.mjs`, 'stop', '--socket', socket],
     [`${old}/node`, `${old}/dist/index.mjs`, 'serve', '--stdio'],
     [`${old}/node`, `${old}/dist/index.mjs`, 'serve', '--socket', `${socket}.other`],
@@ -65,10 +72,13 @@ describe.each(['\0', ' '] as const)('daemon identity (separator %j)', (separator
   });
 
   it.each([
+    ['node', 'other.js'],
     ['/unexpected/node', `${old}/dist/index.mjs`],
     [process.execPath, '/some-app/dist/index.mjs'],
     [process.execPath, '/some-app/runner.mjs', process.argv[1]!],
     [process.execPath, '--eval', 'doSomething()', process.argv[1]!],
+    [process.execPath, '--eval=doSomething()', process.argv[1]!],
+    [process.execPath, '--unknown-flag', process.argv[1]!],
     [process.execPath, '--require', process.argv[1]!], // the entrypoint is an option value
   ])('leaves a plausible serve with unverified launcher %j alone', async (...launcher) => {
     expect(await check([...launcher, 'serve', '--socket', socket])).toMatchObject({
@@ -78,10 +88,12 @@ describe.each(['\0', ' '] as const)('daemon identity (separator %j)', (separator
   });
 
   it('does not trust a shell command string as daemon argv', async () => {
-    expect(await check(['wrapper', 'serve', '--socket', socket, '--extra'])).toMatchObject({
-      success: false,
-      error: { type: 'identity' },
-    });
+    // procfs delimits the socket value; ps cannot separate a trailing argument from its path.
+    expect(await check(['wrapper', 'serve', '--socket', socket, '--extra'])).toMatchObject(
+      separator === ' '
+        ? { success: true, data: false }
+        : { success: false, error: { type: 'identity' } }
+    );
     const result = await check([
       '/bin/sh',
       '-c',
@@ -91,6 +103,24 @@ describe.each(['\0', ' '] as const)('daemon identity (separator %j)', (separator
     expect(result).toMatchObject(
       separator === '\0' ? { success: true, data: false } : { success: false }
     );
+  });
+
+  it('recognizes a deleted version by its physical entrypoint under a symlinked HOME', async () => {
+    const physicalRoot = '/physical-home/.emdash/workspace-server';
+    const version = `${physicalRoot}/versions/0.1.23`;
+    const args = [`${version}/node`, `${version}/dist/index.mjs`, 'serve', '--socket', socket];
+    expect(
+      await isDaemonForSocket(
+        42,
+        socket,
+        async () => ({ text: args.join(separator), separator }),
+        500,
+        (path) => {
+          if (path === root) return physicalRoot;
+          throw Object.assign(new Error('removed'), { code: 'ENOENT' });
+        }
+      )
+    ).toEqual({ success: true, data: true });
   });
 
   it('checks the observed 0.1.23 and tsx launches, resolving relative scripts only with a cwd', async () => {
@@ -162,15 +192,19 @@ describe.each(['\0', ' '] as const)('daemon identity (separator %j)', (separator
       '/tmp/entry link.mjs': '/private/tmp/a build/dist/index.mjs',
       '/tmp/socket-link': '/private/tmp/ws.sock',
     };
-    expect(
-      await isDaemonForSocket(
+    const inspect = (argv: string[]) =>
+      isDaemonForSocket(
         42,
         '/private/tmp/ws.sock',
-        async () => ({ text: args.join(separator), separator }),
+        async () => ({ text: argv.join(separator), separator }),
         500,
         (path) => aliases[path] ?? path
-      )
-    ).toEqual({ success: true, data: true });
+      );
+    expect(await inspect(args)).toEqual({ success: true, data: true });
+    expect(await inspect(['wrapper', 'serve', '--socket', '/tmp/socket-link'])).toMatchObject({
+      success: false,
+      error: { type: 'identity' },
+    });
   });
 
   it('preserves the pid when a foreground server could be using an environment-selected socket', async () => {

@@ -33,7 +33,7 @@ describe('startDaemon', () => {
           if (state === 'unknown') throw new Error('ps unavailable');
           const args =
             state === 'unrelated'
-              ? ['sleep', '300']
+              ? ['pnpm', 'run', 'serve']
               : [
                   process.execPath,
                   process.argv[1],
