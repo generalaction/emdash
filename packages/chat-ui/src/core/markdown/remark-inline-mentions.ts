@@ -94,13 +94,17 @@ export function remarkInlineMentions() {
  * The link text as written, with backslash escapes removed. The composer
  * writes a file's name into the label unescaped, so reading the label as
  * markdown would change names such as `__init__.py` (bold "init.py") or
- * `` a`b`.ts `` (code span). Returns undefined when positions are missing.
+ * `` a`b`.ts `` (code span). Returns undefined when positions are missing or
+ * the label spans lines: the composer writes one-line labels, and a later line
+ * can start with block markers (`>` in a quote) that are not part of it.
  */
 function writtenLabel(node: Link, source: string): string | undefined {
   const start = node.children[0]?.position?.start.offset;
   const end = node.children[node.children.length - 1]?.position?.end.offset;
   if (start === undefined || end === undefined) return undefined;
-  return source.slice(start, end).replace(/\\([!-/:-@[-`{-~])/g, '$1');
+  const written = source.slice(start, end);
+  if (/[\r\n]/.test(written)) return undefined;
+  return written.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
 
 /**

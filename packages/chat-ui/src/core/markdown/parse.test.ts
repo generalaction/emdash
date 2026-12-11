@@ -106,6 +106,13 @@ describe('bracket @[label](target) mention form', () => {
     expect(mentionLabels(runs)).toEqual(['__init__.py']);
   });
 
+  it('reads a label that spans lines in a quote without the quote marker', () => {
+    const blocks = parseMarkdownToBlocks('t', '> @[foo\n> bar](src/foo)', nullProvider);
+    const json = JSON.stringify(blocks);
+    expect(json).toContain('"label":"foo\\nbar"');
+    expect(json).not.toContain('> bar');
+  });
+
   it('does not fold when no mention provider is supplied', () => {
     // Without a provider, bracket links appear as linked text (not pills)
     const blocks = parseMarkdownToBlocks('t', '@[file.ts](/path/to/file.ts)');
