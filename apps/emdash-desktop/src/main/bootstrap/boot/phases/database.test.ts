@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => {
     createDrizzleClient: vi.fn(() => client),
     editorBufferDispose: vi.fn(),
     editorBufferPrune: vi.fn(),
+    transcriptCacheDispose: vi.fn(),
+    transcriptCachePrune: vi.fn(),
     initializeDatabase: vi.fn(async () => sqlite),
     resetStaleAcpAgentStatuses: vi.fn(),
     resetStaleTuiAgentStatuses: vi.fn(),
@@ -39,6 +41,13 @@ vi.mock('@core/features/editor/node/editor-buffer-service', () => ({
     pruneStale: mocks.editorBufferPrune,
   }),
   editorBufferDatabasePath: (appDatabasePath: string) => `${appDatabasePath}-editor-buffers`,
+}));
+vi.mock('@core/features/conversations/node/transcript-cache-service', () => ({
+  createTranscriptCacheService: () => ({
+    dispose: mocks.transcriptCacheDispose,
+    pruneStale: mocks.transcriptCachePrune,
+  }),
+  transcriptCacheDatabasePath: (appDatabasePath: string) => `${appDatabasePath}-transcript-cache`,
 }));
 vi.mock('@main/db/path', () => ({
   resolveDatabasePath: () => '/tmp/emdash-test.db',
@@ -111,6 +120,7 @@ describe('database boot phase', () => {
     );
 
     expect(mocks.editorBufferDispose).toHaveBeenCalledOnce();
+    expect(mocks.transcriptCacheDispose).toHaveBeenCalledOnce();
     expect(() => getAppDb()).toThrow('App database has not been initialized');
   });
 

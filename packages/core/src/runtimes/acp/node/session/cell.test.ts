@@ -1163,3 +1163,41 @@ describe('SessionCell idle turns and queue commands', () => {
     }
   });
 });
+
+describe('SessionCell replay batching and hasHistory', () => {
+  it('suppresses per-event transcript and subagent notifications during replay and flushes at endReplay', () => {
+    const onTranscriptChanged = vi.fn();
+    const onSubagentTranscriptChanged = vi.fn();
+    const { cell } = makePendingCell(new FakeAcpAgent(), {
+      callbacks: { onTranscriptChanged, onSubagentTranscriptChanged },
+    });
+    try {
+      expect(cell.hasHistory()).toBe(false);
+      cell.beginReplay();
+      onTranscriptChanged.mockClear();
+      onSubagentTranscriptChanged.mockClear();
+
+      cell.push({ kind: 'message', role: 'user', messageId: 'u1', text: 'hi' });
+      cell.push({ kind: 'message', role: 'assistant', messageId: 'a1', text: 'hel' });
+      cell.push({ kind: 'message', role: 'assistant', messageId: 'a1', text: 'lo' });
+      cell.push({
+        kind: 'subagent_session',
+        sessionId: 'child-1',
+        title: 'Worker',
+        state: 'running',
+      });
+
+      expect(cell.hasHistory()).toBe(true);
+      expect(onTranscriptChanged).not.toHaveBeenCalled();
+      expect(onSubagentTranscriptChanged).not.toHaveBeenCalled();
+
+      cell.endReplay();
+
+      expect(onTranscriptChanged).toHaveBeenCalledOnce();
+      expect(cell.hasHistory()).toBe(true);
+      expect(cell.history().committed).toHaveLength(1);
+    } finally {
+      cell.dispose();
+    }
+  });
+});

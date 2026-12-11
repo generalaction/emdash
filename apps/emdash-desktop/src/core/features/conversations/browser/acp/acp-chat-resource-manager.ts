@@ -1,4 +1,6 @@
+import { invalidatePrefetchedAcpHistory } from '@core/features/conversations/api/browser/acp-transcript-prefetch';
 import { getProjectHostAccess } from '@core/features/projects/api/browser/stores/project-selectors';
+import { acpChatStateCache, type AcpChatStateCache } from './acp-chat-state-cache';
 import { AcpChatStore } from './acp-chat-store';
 
 const GRACE_MS = 5_000;
@@ -21,7 +23,8 @@ export class AcpChatResourceManager {
 
   constructor(
     private readonly projectId: string,
-    private readonly taskId: string
+    private readonly taskId: string,
+    private readonly chatStateCache: AcpChatStateCache = acpChatStateCache
   ) {}
 
   acquire(conversationId: string): AcpChatStore {
@@ -38,7 +41,8 @@ export class AcpChatResourceManager {
       conversationId,
       this.projectId,
       this.taskId,
-      getProjectHostAccess(this.projectId)
+      getProjectHostAccess(this.projectId),
+      { chatStateCache: this.chatStateCache }
     );
     entry = { store, refCount: 1, graceTimer: null };
     this._entries.set(conversationId, entry);
@@ -91,4 +95,10 @@ export function releaseAcpChatResourceManager(taskId: string): void {
   if (!manager) return;
   manager.dispose();
   _registry.delete(taskId);
+}
+
+/** Evicts any parked ChatState and prefetched snapshot for a deleted conversation. */
+export function evictAcpChatState(conversationId: string): void {
+  acpChatStateCache.evict(conversationId);
+  invalidatePrefetchedAcpHistory(conversationId);
 }

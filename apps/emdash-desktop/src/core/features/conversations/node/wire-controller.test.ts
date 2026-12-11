@@ -188,6 +188,7 @@ describe('createConversationsWireController', () => {
     'supplies trusted initial prompts and environment for $sessionId with $config',
     async ({ sessionId, config, expectedQueue }) => {
       const attach = vi.fn(async (_input: unknown) => ok({ sessionId: null }));
+      const startSession = vi.fn(async (_input: unknown) => ok({ sessionId: 'started' }));
       const getProviderEnv = vi.fn(async () => ({
         CLAUDE_CONFIG_DIR: '/provider/config',
         PROVIDER_ONLY: 'provider',
@@ -232,7 +233,7 @@ describe('createConversationsWireController', () => {
         terminalFileSources: { prepare: vi.fn() },
         db: db as never,
         logger: { warn: vi.fn() } as never,
-        runtimes: { client: async () => ok({ acp: { attach } }) } as never,
+        runtimes: { client: async () => ok({ acp: { attach, startSession } }) } as never,
         workspaceIdentity: {
           resolve: vi.fn(async () => ({ host: LOCAL_HOST_REF, path: target.workspacePath })),
         },
@@ -245,11 +246,27 @@ describe('createConversationsWireController', () => {
         hostIsReachable: () => true,
       });
 
+      // Lightweight attach skips provider env and launch-context resolution.
       await expect(
         controller.call('acp.attach', { conversationId: target.conversationId })
       ).resolves.toEqual(ok({ sessionId: null }));
+      expect(getProviderEnv).not.toHaveBeenCalled();
+      expect(resolveLaunchContext).not.toHaveBeenCalled();
+      if (expectedQueue)
+        expect(attach.mock.calls[0]?.[0]).toHaveProperty('initialQueue', expectedQueue);
+      else expect(attach.mock.calls[0]?.[0]).not.toHaveProperty('initialQueue');
 
-      expect(attach).toHaveBeenCalledWith(
+      // Materializing startSession hydrates the lightweight handle's env via attach first,
+      // then starts the session with trusted provider + project env and initialQueue.
+      await expect(
+        controller.call('acp.startSession', {
+          conversationId: target.conversationId,
+          mode: 'resume',
+        })
+      ).resolves.toEqual(ok({ sessionId: 'started' }));
+
+      expect(attach).toHaveBeenCalledTimes(2);
+      expect(attach.mock.calls[1]?.[0]).toEqual(
         expect.objectContaining({
           sessionId,
           env: {
@@ -257,12 +274,23 @@ describe('createConversationsWireController', () => {
             PROVIDER_ONLY: 'provider',
             PROJECT_ONLY: 'project',
           },
+        })
+      );
+      expect(startSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId,
+          mode: 'resume',
+          env: {
+            CLAUDE_CONFIG_DIR: '/project/config',
+            PROVIDER_ONLY: 'provider',
+            PROJECT_ONLY: 'project',
+          },
         }),
-        {}
+        { timeoutMs: 0 }
       );
       if (expectedQueue)
-        expect(attach.mock.calls[0]?.[0]).toHaveProperty('initialQueue', expectedQueue);
-      else expect(attach.mock.calls[0]?.[0]).not.toHaveProperty('initialQueue');
+        expect(startSession.mock.calls[0]?.[0]).toHaveProperty('initialQueue', expectedQueue);
+      else expect(startSession.mock.calls[0]?.[0]).not.toHaveProperty('initialQueue');
       expect(resolveLaunchContext).toHaveBeenCalledWith({
         projectId: target.projectId,
         taskId: target.taskId,
@@ -295,6 +323,116 @@ describe('createConversationsWireController', () => {
       { conversationId: target.conversationId, limit: 100 },
       {}
     );
+  });
+
+  it('serves cached history directly from main and writes through latest loadHistory pages', async () => {
+    const cachedTurn = {
+      id: 'conv:t0',
+      seq: 0,
+      initiator: 'user' as const,
+      items: [{ kind: 'message' as const, id: 'm0', seq: 0, role: 'user' as const, text: 'hi' }],
+    };
+    const cachedSnapshot = {
+      turns: [cachedTurn],
+      nextCursor: null,
+      sessionId: 'sess-1',
+      updatedAt: 1234,
+    };
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => cachedSnapshot),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const page = {
+      kind: 'available' as const,
+      turns: [cachedTurn],
+      nextCursor: null,
+      position: { generation: 'g1', historyRevision: 1, lastCommittedTurnSeq: 0 },
+      coverage: { fromSeq: null, beforeSeq: null },
+    };
+    const loadHistory = vi.fn(async () => ok(page));
+    const startSession = vi.fn(async () => ok({ sessionId: 'sess-fresh' }));
+    const session = {
+      state: () => ({
+        snapshot: async () => ({
+          data: {
+            isGenerating: false,
+            agentTurnActive: false,
+            queuedPrompts: [],
+            pendingPermissions: [],
+            backgroundAgentCount: 0,
+            transcript: {
+              generation: 'g1',
+              historyRevision: 1,
+              lastCommittedTurnSeq: 0,
+              activeTurn: null,
+            },
+          },
+        }),
+      }),
+    };
+    const runtimeClient = vi.fn(async () => ok({ acp: { loadHistory, startSession, session } }));
+    const db = {
+      select: vi.fn(() => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ sessionId: 'sess-1' }],
+          }),
+        }),
+      })),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: runtimeClient } as never,
+      workspaceIdentity: {} as never,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+      resolveTarget: async () => ({ ...target, sessionId: 'sess-1' }),
+    });
+
+    await expect(
+      controller.call('acp.getCachedHistory', { conversationId: target.conversationId })
+    ).resolves.toEqual(cachedSnapshot);
+    expect(runtimeClient).not.toHaveBeenCalled();
+    expect(transcriptCache.getSnapshot).toHaveBeenCalledWith(target.conversationId, 'sess-1');
+
+    // Latest-page loadHistory writes through.
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    expect(transcriptCache.saveSnapshot).toHaveBeenCalledWith({
+      conversationId: target.conversationId,
+      sessionId: 'sess-1',
+      turns: [cachedTurn],
+      nextCursor: null,
+      generation: 'g1',
+      historyRevision: 1,
+    });
+
+    // Older paginated loadHistory does NOT overwrite the latest-page cache.
+    transcriptCache.saveSnapshot.mockClear();
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      before: 10,
+      limit: 100,
+    });
+    expect(transcriptCache.saveSnapshot).not.toHaveBeenCalled();
+
+    // Fresh session start invalidates stale cache.
+    await controller.call('acp.startSession', {
+      conversationId: target.conversationId,
+      mode: 'fresh',
+    });
+    expect(transcriptCache.delete).toHaveBeenCalledWith(target.conversationId);
   });
 
   it('waits for host config persistence before contacting the provider', async () => {
@@ -748,6 +886,496 @@ describe('createConversationsWireController', () => {
     await expect(lease?.ready()).rejects.toThrow('project-missing');
     await lease?.release();
     expect(resolvedHosts).toEqual([]);
+  });
+
+  it('skips provider env and launch context resolution for loadHistory, control RPCs, and live models', async () => {
+    const getProviderEnv = vi.fn(async () => ({ SHOULD_NOT_RUN: '1' }));
+    const resolveLaunchContext = vi.fn(async () =>
+      ok({
+        workspace: {
+          workspaceId: 'workspace-1',
+          projectId: target.projectId,
+          host: LOCAL_HOST_REF,
+          path: target.workspacePath,
+        },
+        tmux: false,
+        env: {},
+      })
+    );
+    const db = {
+      select: vi.fn(() => ({
+        from: () => ({
+          leftJoin: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  projectId: target.projectId,
+                  taskId: target.taskId,
+                  providerId: target.providerId,
+                  sessionId: 'session-1',
+                  config: { version: '1', type: 'acp' },
+                  type: 'acp',
+                  workspaceId: 'workspace-1',
+                },
+              ],
+            }),
+          }),
+        }),
+      })),
+    };
+    const fakeSource: LiveSource = {
+      snapshot: async () => ({ generation: 1, sequence: 0, timestamp: 0, data: {} }),
+      subscribe: () => () => {},
+    };
+    const loadHistory = vi.fn(async () =>
+      ok({
+        kind: 'available' as const,
+        turns: [],
+        nextCursor: null,
+        position: { generation: 'g', historyRevision: 0, lastCommittedTurnSeq: null },
+        coverage: { fromSeq: null, beforeSeq: null },
+      })
+    );
+    const cancelTurn = vi.fn(async () => ok());
+    const attach = vi.fn(async () => ok({ sessionId: 'session-1' }));
+    const sendPrompt = vi.fn(async () => ok({ queued: false }));
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () =>
+          ok({
+            acp: {
+              attach,
+              loadHistory,
+              cancelTurn,
+              sendPrompt,
+              session: {
+                state: () => ({ asLiveSource: () => fakeSource }),
+              },
+            },
+          }),
+      } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => ({ host: LOCAL_HOST_REF, path: target.workspacePath })),
+      },
+      getProviderEnv,
+      sessionLaunchContexts: { resolve: resolveLaunchContext },
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+    });
+
+    await controller.call('acp.attach', { conversationId: target.conversationId });
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    await controller.call('acp.cancelTurn', { conversationId: target.conversationId });
+    const topic = encodeTopic(conversationsContract.acp.session.states.state.id, {
+      conversationId: target.conversationId,
+    });
+    const lease = controller.acquireLive(topic);
+    await lease?.ready();
+    await lease?.release();
+
+    expect(getProviderEnv).not.toHaveBeenCalled();
+    expect(resolveLaunchContext).not.toHaveBeenCalled();
+
+    // First sendPrompt after a lightweight attach hydrates env once via attach before dispatching.
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000001',
+      prompt: { text: 'wake with env' },
+    });
+    expect(getProviderEnv).toHaveBeenCalledTimes(1);
+    expect(resolveLaunchContext).toHaveBeenCalledTimes(1);
+    expect(attach).toHaveBeenCalledTimes(2);
+    expect(sendPrompt).toHaveBeenCalledTimes(1);
+
+    // Subsequent sendPrompt reuses hydrated descriptor without re-resolving launch context.
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000002',
+      prompt: { text: 'second prompt' },
+    });
+    expect(getProviderEnv).toHaveBeenCalledTimes(1);
+    expect(resolveLaunchContext).toHaveBeenCalledTimes(1);
+    expect(sendPrompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores subagent loadHistory for parent transcript cache, persists empty parent pages with revision, and seeds empty on unstarted attach', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => null),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const loadHistory = vi.fn(async (input: { subagentSessionId?: string }) =>
+      ok({
+        kind: 'available' as const,
+        turns: input.subagentSessionId
+          ? [
+              {
+                id: 'child-turn',
+                seq: 0,
+                initiator: 'user' as const,
+                items: [
+                  {
+                    kind: 'message' as const,
+                    id: 'child-msg',
+                    seq: 0,
+                    role: 'user' as const,
+                    text: 'child',
+                  },
+                ],
+              },
+            ]
+          : [],
+        nextCursor: null,
+        position: { generation: 'gen-42', historyRevision: 7, lastCommittedTurnSeq: null },
+        coverage: { fromSeq: null, beforeSeq: null },
+      })
+    );
+    const attach = vi.fn(async () =>
+      ok({ sessionId: 'sess-unstarted', unstarted: true, hasPendingInitialQueue: false })
+    );
+    const session = {
+      state: () => ({
+        snapshot: async () => ({
+          data: {
+            isGenerating: false,
+            agentTurnActive: false,
+            queuedPrompts: [],
+            pendingPermissions: [],
+            backgroundAgentCount: 0,
+            transcript: {
+              generation: 'gen-42',
+              historyRevision: 7,
+              lastCommittedTurnSeq: null,
+              activeTurn: null,
+            },
+          },
+        }),
+      }),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {} as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: async () => ok({ acp: { loadHistory, attach, session } }) } as never,
+      workspaceIdentity: {} as never,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+      resolveTarget: async () => ({
+        ...target,
+        sessionId: 'sess-unstarted',
+      }),
+    });
+
+    // Subagent loadHistory must never overwrite or delete the parent transcript cache.
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      subagentSessionId: 'subagent-1',
+      limit: 50,
+    });
+    expect(transcriptCache.saveSnapshot).not.toHaveBeenCalled();
+    expect(transcriptCache.delete).not.toHaveBeenCalled();
+
+    // Parent empty loadHistory persists an empty snapshot with generation + historyRevision.
+    await controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    expect(transcriptCache.delete).not.toHaveBeenCalled();
+    expect(transcriptCache.saveSnapshot).toHaveBeenCalledWith({
+      conversationId: target.conversationId,
+      sessionId: 'sess-unstarted',
+      turns: [],
+      nextCursor: null,
+      generation: 'gen-42',
+      historyRevision: 7,
+    });
+
+    // Unstarted attach without pending initialQueue seeds an empty snapshot when missing.
+    transcriptCache.saveSnapshot.mockClear();
+    await controller.call('acp.attach', { conversationId: target.conversationId });
+    expect(transcriptCache.saveSnapshot).toHaveBeenCalledWith({
+      conversationId: target.conversationId,
+      sessionId: 'sess-unstarted',
+      turns: [],
+      nextCursor: null,
+    });
+  });
+
+  it('marks cached snapshots stale when lastSessionActivityAt is newer than snapshot updatedAt', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => ({
+        turns: [],
+        nextCursor: null,
+        sessionId: 'sess-stale',
+        updatedAt: Date.parse('2026-04-01T10:00:00.000Z'),
+      })),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => [
+              {
+                sessionId: 'sess-stale',
+                lastSessionActivityAt: '2026-04-01T10:05:00.000Z',
+              },
+            ],
+          }),
+        }),
+      }),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: db as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: async () => ok({}) } as never,
+      workspaceIdentity: {} as never,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+
+    const cached = await controller.call('acp.getCachedHistory', {
+      conversationId: target.conversationId,
+    });
+    expect(cached).toMatchObject({
+      sessionId: 'sess-stale',
+      stale: true,
+    });
+  });
+
+  it('marks cached snapshots stale when sendPrompt dispatches a new turn', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => ({
+        turns: [],
+        nextCursor: null,
+        sessionId: 'sess-send',
+        updatedAt: Date.parse('2026-04-01T10:00:00.000Z'),
+        stale: true,
+      })),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const sendPrompt = vi.fn(async () => ok({ queued: false }));
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  sessionId: 'sess-send',
+                  lastSessionActivityAt: '2026-04-01T10:00:00.000Z',
+                },
+              ],
+            }),
+          }),
+        }),
+      } as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: { client: async () => ok({ acp: { sendPrompt } }) } as never,
+      workspaceIdentity: {} as never,
+      resolveTarget: async () => target,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000003',
+      prompt: { text: 'Hello' },
+    });
+    expect(transcriptCache.markStale).toHaveBeenCalledWith(target.conversationId);
+
+    const cached = await controller.call('acp.getCachedHistory', {
+      conversationId: target.conversationId,
+    });
+    expect(cached).toMatchObject({
+      sessionId: 'sess-send',
+      stale: true,
+    });
+  });
+
+  it('keeps cached snapshots marked stale when loadHistory runs while working or racing with sendPrompt', async () => {
+    const transcriptCache = {
+      getSnapshot: vi.fn(() => null),
+      saveSnapshot: vi.fn(),
+      markStale: vi.fn(),
+      delete: vi.fn(),
+    };
+    const page = {
+      kind: 'available' as const,
+      turns: [],
+      nextCursor: null,
+      position: { generation: 'g1', historyRevision: 1, lastCommittedTurnSeq: null },
+      coverage: { fromSeq: null, beforeSeq: null },
+    };
+    let resolveLoadHistory!: (value: ReturnType<typeof ok<typeof page>>) => void;
+    const loadHistory = vi
+      .fn()
+      .mockResolvedValueOnce(ok(page))
+      .mockResolvedValueOnce(ok(page))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveLoadHistory = resolve;
+          })
+      )
+      .mockResolvedValueOnce(ok(page));
+    const sendPrompt = vi.fn(async () => ok({ queued: false }));
+    let isGenerating = true;
+    let historyRevision = 1;
+    const session = {
+      state: () => ({
+        snapshot: async () => ({
+          data: {
+            isGenerating,
+            agentTurnActive: false,
+            queuedPrompts: [],
+            pendingPermissions: [],
+            backgroundAgentCount: 0,
+            transcript: {
+              generation: 'g1',
+              historyRevision,
+              lastCommittedTurnSeq: null,
+              activeTurn: null,
+            },
+          },
+        }),
+      }),
+    };
+    const controller = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [
+                {
+                  sessionId: 'sess-race',
+                  lastSessionActivityAt: null,
+                },
+              ],
+            }),
+          }),
+        }),
+      } as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () => ok({ acp: { loadHistory, sendPrompt, session } }),
+      } as never,
+      workspaceIdentity: {} as never,
+      resolveTarget: async () => target,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+
+    // 1. Mid-turn loadHistory persists turns with stale: true while the agent is generating.
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
+
+    // 2. Revision drift between loadHistory and live session.state keeps stale: true even if idle.
+    isGenerating = false;
+    historyRevision = 2;
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
+
+    // 3. Even when session.state is idle with matching revision, an overlapping sendPrompt keeps stale: true.
+    historyRevision = 1;
+    const inFlightLoad = controller.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    await vi.waitFor(() => expect(loadHistory).toHaveBeenCalledTimes(3));
+    await controller.call('acp.sendPrompt', {
+      conversationId: target.conversationId,
+      promptId: '00000000-0000-4000-8000-000000000004',
+      prompt: { text: 'overlapping prompt' },
+    });
+    resolveLoadHistory(ok(page));
+    await inFlightLoad;
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
+
+    // 4. An idle, revision-matched loadHistory with no racing prompts clears stale.
+    await controller.call('acp.loadHistory', { conversationId: target.conversationId, limit: 100 });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ stale: true })
+    );
+
+    // 5. Fails closed (stale: true) when live session state cannot be inspected.
+    const unverifiedController = createConversationsWireController({
+      terminalFileSources: { prepare: vi.fn() },
+      db: {} as never,
+      logger: { warn: vi.fn() } as never,
+      runtimes: {
+        client: async () => ok({ acp: { loadHistory: vi.fn(async () => ok(page)) } }),
+      } as never,
+      workspaceIdentity: {} as never,
+      resolveTarget: async () => target,
+      sessionLaunchContexts: {} as never,
+      telemetry: { capture: vi.fn() } as never,
+      projects: { requireAttached: vi.fn(() => ok({} as never)) },
+      taskSessions: { getTask: vi.fn() },
+      withCompensation: async ({ action }) => action(),
+      hostIsReachable: () => true,
+      transcriptCache,
+    });
+    await unverifiedController.call('acp.loadHistory', {
+      conversationId: target.conversationId,
+      limit: 100,
+    });
+    expect(transcriptCache.saveSnapshot).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversationId: target.conversationId,
+        stale: true,
+      })
+    );
   });
 });
 
