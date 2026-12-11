@@ -538,7 +538,8 @@ describe('buildEmdashMcpServer', () => {
     const deleteTask = vi.fn(async () => ok(undefined));
     const deps = deleteDependencies({
       deleteTask,
-      log: 3,
+      // The detached commit is already on the task branch, so nothing is lost.
+      log: 0,
       head: { kind: 'detached', shortHash: 'abc1234', oid: 'abc1234' },
     });
 
@@ -556,6 +557,61 @@ describe('buildEmdashMcpServer', () => {
       'task-1',
       expect.objectContaining({ deleteBranch: false })
     );
+  });
+
+  it('asks before removing a clean worktree whose detached HEAD has its own commits', async () => {
+    const deleteTask = vi.fn();
+    const getLog = vi.fn(async () => ok({ commits: [], totalCount: 2 }));
+    const deps = deleteDependencies({
+      deleteTask,
+      getLog,
+      head: { kind: 'detached', shortHash: 'abc1234', oid: 'abc1234full' },
+    });
+
+    // No branch deletion requested: the worktree removal alone drops the commits.
+    expect(
+      parse(await callTool(deps, 'delete_task', { projectId: 'p', taskId: 'task-1' }))
+    ).toMatchObject({ deleted: false, requiresConfirmation: true, detachedCommits: 2 });
+    expect(deleteTask).not.toHaveBeenCalled();
+    expect(getLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          base: { kind: 'branch', branch: { type: 'local', branch: TASK_BRANCH } },
+          head: { kind: 'commit', sha: 'abc1234full' },
+        }),
+      })
+    );
+  });
+
+  it('never deletes a branch when the worktree HEAD cannot be read, even once approved', async () => {
+    const deleteTask = vi.fn(async () => ok(undefined));
+    const confirmDataLoss = vi.fn(async () => true);
+    const deps = deleteDependencies({
+      deleteTask,
+      confirmDataLoss,
+      head: new Error('HEAD unreadable'),
+    });
+
+    expect(
+      parse(
+        await callTool(deps, 'delete_task', {
+          projectId: 'p',
+          taskId: 'task-1',
+          deleteBranch: true,
+        })
+      )
+    ).toMatchObject({
+      deleted: true,
+      branchDeletionRequested: false,
+      branchKeptReason: expect.stringContaining('HEAD unreadable'),
+    });
+    // The worktree removal is still gated: unread HEAD may hold detached commits.
+    expect(confirmDataLoss).toHaveBeenCalledWith(expect.objectContaining({ deleteBranch: false }));
+    expect(deleteTask).toHaveBeenCalledWith('p', 'task-1', {
+      deleteWorktree: true,
+      deleteBranch: false,
+      deleteConversations: true,
+    });
   });
 
   it('keeps the branch and gates the worktree when the host is unreachable', async () => {

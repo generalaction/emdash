@@ -10,8 +10,10 @@ function dependencies(options: {
   installed: McpServer[];
   saveMcpServer?: ReturnType<typeof vi.fn>;
   getConnectionInfo?: () => typeof connection | null;
+  providerEnvs?: Record<string, Record<string, string>>;
 }) {
   const saveMcpServer = options.saveMcpServer ?? vi.fn(async () => ok(undefined));
+  const refreshMcpServers = vi.fn(async () => ok(undefined));
   const client = vi.fn(async () =>
     ok({
       agentConfig: {
@@ -19,16 +21,19 @@ function dependencies(options: {
           state: () => ({ snapshot: async () => ({ data: options.installed }) }),
         },
         saveMcpServer,
+        refreshMcpServers,
       },
     })
   );
   return {
     saveMcpServer,
+    refreshMcpServers,
     client,
     dependencies: {
       runtimes: { client } as never,
       logger,
       getConnectionInfo: options.getConnectionInfo ?? (() => connection),
+      readProviderEnvs: async () => options.providerEnvs ?? {},
     },
   };
 }
@@ -84,7 +89,36 @@ describe('refreshSelfServerRegistration', () => {
         enabled: true,
         providers: ['claude'],
       },
+      providerEnvs: {},
     });
+  });
+
+  it('reads and rewrites the agent configs that the Settings env points at', async () => {
+    const providerEnvs = { claude: { CLAUDE_CONFIG_DIR: '/custom/claude' } };
+    const {
+      dependencies: deps,
+      saveMcpServer,
+      refreshMcpServers,
+    } = dependencies({
+      installed: [
+        {
+          name: 'emdash',
+          transport: 'http',
+          url: 'http://127.0.0.1:9999/mcp',
+          headers: { Authorization: 'Bearer stale' },
+          providers: ['claude'],
+        },
+      ],
+      providerEnvs,
+    });
+
+    await refreshSelfServerRegistration(deps);
+
+    expect(refreshMcpServers).toHaveBeenCalledWith({ providerEnvs });
+    expect(saveMcpServer).toHaveBeenCalledWith(expect.objectContaining({ providerEnvs }));
+    expect(refreshMcpServers.mock.invocationCallOrder[0]).toBeLessThan(
+      saveMcpServer.mock.invocationCallOrder[0]
+    );
   });
 
   it('does not create a registration the user never made', async () => {

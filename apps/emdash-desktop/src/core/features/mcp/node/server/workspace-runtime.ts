@@ -133,11 +133,87 @@ export type TaskBranch = Readonly<{
   fromBranch: GitBranchRef | null;
 }>;
 
+type HeadSnapshot = Awaited<
+  ReturnType<ReturnType<HostRuntimesClient['git']['checkout']['model']['state']>['snapshot']>
+>;
+
+/** What a worktree has checked out, read once and shared by the delete checks. */
+export type WorktreeHeadState =
+  | { kind: 'read'; head: HeadSnapshot['data'] }
+  | { kind: 'unknown'; reason: string };
+
+/** Reads a worktree's HEAD (branch, detached commit, or unborn branch). */
+export async function inspectWorktreeHead(runtime: WorkspaceRuntime): Promise<WorktreeHeadState> {
+  const { client, path } = runtime;
+  try {
+    const head = await client.git.checkout.model.state(checkoutSelector(path), 'head').snapshot();
+    return { kind: 'read', head: head.data };
+  } catch (error) {
+    return { kind: 'unknown', reason: gitErrorMessage(error) };
+  }
+}
+
+export type DetachedCommitsState =
+  /** HEAD is on a branch, or its detached commit is already on the task branch. */
+  | { kind: 'safe' }
+  /** Commits reachable from the detached HEAD but not from the task branch. */
+  | { kind: 'orphaned'; count: number }
+  | { kind: 'unknown'; reason: string };
+
+/**
+ * Checks whether removing the worktree would drop the last reference to
+ * commits made on a detached HEAD.
+ *
+ * Removing a worktree removes its HEAD and reflog, so commits reachable only
+ * from a detached HEAD lose their last reference even when the working tree is
+ * clean. This counts the commits the task branch (or, when there is none, its
+ * source branch) lacks. Commits that exist only on some other branch are
+ * counted too, which can only ask for approval unnecessarily, never skip it.
+ * An unreadable HEAD is `unknown`, so the gate fails closed.
+ */
+export async function inspectDetachedCommits(
+  runtime: WorkspaceRuntime,
+  head: WorktreeHeadState,
+  branch: TaskBranch | null
+): Promise<DetachedCommitsState> {
+  if (head.kind === 'unknown') return { kind: 'unknown', reason: head.reason };
+  if (head.head.kind !== 'detached') return { kind: 'safe' };
+
+  const base: GitObjectRef | null = branch
+    ? { kind: 'branch', branch: { type: 'local', branch: branch.name } }
+    : null;
+  if (!base) {
+    return {
+      kind: 'unknown',
+      reason: 'the worktree has a detached HEAD and no task branch to compare its commits against',
+    };
+  }
+  const { client, path } = runtime;
+  let log: Awaited<ReturnType<typeof client.git.checkout.getLog>>;
+  try {
+    log = await client.git.checkout.getLog({
+      ...checkoutSelector(path),
+      options: { base, head: { kind: 'commit', sha: head.head.oid }, limit: 1 },
+    });
+  } catch (error) {
+    return { kind: 'unknown', reason: gitErrorMessage(error) };
+  }
+  if (!log.success) return { kind: 'unknown', reason: gitErrorMessage(log.error) };
+  const count = log.data.totalCount;
+  return count === 0 ? { kind: 'safe' } : { kind: 'orphaned', count };
+}
+
 export type BranchDeletionState =
   | { kind: 'safe' }
   | { kind: 'unpushed'; count: number }
   /** The worktree is not on the task branch; `current` is what it has checked out, if anything. */
   | { kind: 'not-checked-out'; current: string | null }
+  /**
+   * HEAD could not be read, so which branch the host would delete is unknown.
+   * Never gated: no approval makes deleting an unidentified branch right.
+   */
+  | { kind: 'unidentified'; reason: string }
+  /** The worktree is on the task branch, but its commits could not be counted. */
   | { kind: 'unknown'; reason: string };
 
 /**
@@ -158,18 +234,14 @@ export type BranchDeletionState =
  */
 export async function inspectBranchDeletion(
   runtime: WorkspaceRuntime,
-  branch: TaskBranch
+  branch: TaskBranch,
+  head: WorktreeHeadState
 ): Promise<BranchDeletionState> {
   const { client, path } = runtime;
   const checkout = checkoutSelector(path);
-  let head: Awaited<ReturnType<ReturnType<typeof client.git.checkout.model.state>['snapshot']>>;
-  try {
-    head = await client.git.checkout.model.state(checkout, 'head').snapshot();
-  } catch (error) {
-    return { kind: 'unknown', reason: gitErrorMessage(error) };
-  }
+  if (head.kind === 'unknown') return { kind: 'unidentified', reason: head.reason };
 
-  const state = head.data;
+  const state = head.head;
   if (state.kind !== 'branch') return { kind: 'not-checked-out', current: null };
   const current = state.ref.replace(/^refs\/heads\//u, '');
   if (current !== branch.name) return { kind: 'not-checked-out', current };

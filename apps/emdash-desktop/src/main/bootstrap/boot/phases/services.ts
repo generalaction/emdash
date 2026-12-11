@@ -140,7 +140,10 @@ import {
   installReconcileSweepTriggers,
 } from '@core/services/reconcile-sweep/node/reconcile-sweep-triggers';
 import type { AppSettingsKey } from '@core/services/settings/api';
-import { createProviderOverrideSettings } from '@core/services/settings/node/provider-settings-service';
+import {
+  createProviderOverrideSettings,
+  readMcpProviderEnvs,
+} from '@core/services/settings/node/provider-settings-service';
 import { createHostReachabilityProbe } from '@core/services/ssh/node/host-reachability';
 import { agentStatusService } from '@main/core/agent-status/agent-status-service';
 import { appService } from '@main/core/app/service';
@@ -947,6 +950,7 @@ export async function bootServices(
     projects: projectManager,
     runtimes,
     readProviderSettings: (key) => conversationPreferences.read(key),
+    readMcpProviderEnvs: () => readMcpProviderEnvs(providerOverrideSettings),
     startInitialConversation: createStartInitialConversation({
       db,
       logger: log,

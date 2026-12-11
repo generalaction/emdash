@@ -167,14 +167,40 @@ export async function sendTaskMessage(
   const sent =
     conversation.type === 'acp'
       ? await sendAcpMessage(client.data, conversation, input.message)
-      : await sendPtyMessage(
-          client.data,
-          conversation,
-          input.message,
-          options.submitDelayMs ?? SUBMIT_DELAY_MS
+      : await oneAtATime(conversation.id, () =>
+          sendPtyMessage(
+            client.data,
+            conversation,
+            input.message,
+            options.submitDelayMs ?? SUBMIT_DELAY_MS
+          )
         );
   if (!sent.success) return sent;
   return ok({ conversationId: conversation.id, delivered: true });
+}
+
+/**
+ * Pending terminal sends, per conversation. Paste and Enter are two writes with
+ * a delay between them, so a second message pasted inside that delay would be
+ * submitted together with the first. The MCP server builds a server per HTTP
+ * session, so the queue lives at module level, shared by every caller in this
+ * process.
+ */
+const pendingPtySends = new Map<string, Promise<void>>();
+
+/** Runs `work` once every earlier send to the same conversation has settled. */
+function oneAtATime<T>(conversationId: string, work: () => Promise<T>): Promise<T> {
+  const previous = pendingPtySends.get(conversationId) ?? Promise.resolve();
+  const run = previous.then(work);
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  pendingPtySends.set(conversationId, settled);
+  void settled.then(() => {
+    if (pendingPtySends.get(conversationId) === settled) pendingPtySends.delete(conversationId);
+  });
+  return run;
 }
 
 async function sendPtyMessage(

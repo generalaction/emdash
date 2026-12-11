@@ -13,6 +13,8 @@ export type EmdashMcpServerOptions = McpToolDependencies &
   Readonly<{
     /** Absolute path of the file holding the server's bearer token. */
     tokenFilePath: string;
+    /** Per-provider env from Settings, for healing agent-config registrations. */
+    readMcpProviderEnvs: SelfRegistrationDependencies['readProviderEnvs'];
   }>;
 
 export type EmdashMcpServerHandle = Readonly<{
@@ -40,6 +42,7 @@ export function createEmdashMcpServer(options: EmdashMcpServerOptions): EmdashMc
     runtimes: options.runtimes,
     logger: options.logger,
     getConnectionInfo: () => http.getConnectionInfo(),
+    readProviderEnvs: options.readMcpProviderEnvs,
   };
   return {
     start: () => http.start(),

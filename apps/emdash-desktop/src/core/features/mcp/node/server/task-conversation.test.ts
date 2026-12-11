@@ -144,6 +144,40 @@ describe('sendTaskMessage', () => {
     ]);
   });
 
+  it('submits concurrent messages to one terminal one at a time', async () => {
+    const fake = fakeClient({ tuiSessions: { 'conv-pty': { status: 'running' } } });
+    const deps = dependencies({ client: fake.client });
+
+    // A real submit delay: without the queue, the second paste would land
+    // between the first paste and its Enter.
+    await Promise.all([
+      sendTaskMessage(deps, { ...base, message: 'first' }, { submitDelayMs: 20 }),
+      sendTaskMessage(deps, { ...base, message: 'second' }, { submitDelayMs: 20 }),
+    ]);
+    expect(fake.sendInput.mock.calls.map(([call]) => call.data)).toEqual([
+      '\x1b[200~first\x1b[201~',
+      '\r',
+      '\x1b[200~second\x1b[201~',
+      '\r',
+    ]);
+  });
+
+  it('keeps sending after an earlier message to the same terminal failed', async () => {
+    const sendInput = vi
+      .fn()
+      .mockResolvedValueOnce(err({ type: 'not-found', conversationId: 'conv-pty' }))
+      .mockResolvedValue(ok(undefined));
+    const fake = fakeClient({ tuiSessions: { 'conv-pty': { status: 'running' } }, sendInput });
+    const deps = dependencies({ client: fake.client });
+
+    const [first, second] = await Promise.all([
+      sendTaskMessage(deps, { ...base, message: 'first' }, { submitDelayMs: 0 }),
+      sendTaskMessage(deps, { ...base, message: 'second' }, { submitDelayMs: 0 }),
+    ]);
+    expect(first.success).toBe(false);
+    expect(second).toEqual(ok({ conversationId: 'conv-pty', delivered: true }));
+  });
+
   it('defaults to the most recently active conversation', async () => {
     const fake = fakeClient({
       tuiSessions: { 'conv-pty': { status: 'running' } },

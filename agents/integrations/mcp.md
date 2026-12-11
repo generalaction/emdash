@@ -47,6 +47,8 @@ Main files:
 - `.../server/create-task-from-prompt.ts`, `resolve-from-branch.ts`, `run-task-script.ts`,
   `task-conversation.ts`, `attach-project.ts` — tool implementations and their helpers
 - `.../server/self-registration.ts` — builds and heals the `emdash` entry in agent configs
+  (reading and writing the config roots the Settings provider env, e.g. `CLAUDE_CONFIG_DIR`,
+  points at)
 - `apps/emdash-desktop/src/core/primitives/mcp/api/managed.ts` — the shape rules that
   identify the managed entry
 - `apps/emdash-desktop/src/main/bootstrap/boot/phases/services.ts` and
@@ -72,7 +74,9 @@ Behavior:
 - `send_task_message` sends text to a task's agent. It picks the task's most recently
   active conversation (`lastSessionActivityAt`, else `updatedAt`) unless `conversationId`
   is given. A PTY agent gets the text as a bracketed paste, then a separate `\r` about
-  100 ms later, the same two writes as the context bar's "add and send". An ACP agent gets
+  100 ms later, the same two writes as the context bar's "add and send". Sends to one PTY
+  conversation are queued in-process, so a second message is never pasted between the
+  first one's paste and its Enter. An ACP agent gets
   `acp.sendPrompt` with the default placement, so it is queued while a turn runs. It only
   talks to a session that is already live on the host (`tuiAgents.sessions` status
   `running`, or an ACP session that is not `closed` or `suspended`) and never starts,
@@ -98,13 +102,17 @@ Behavior:
 - the host deletes whichever branch the worktree has checked out (falling back to a hint
   when HEAD is detached), not the provisioned one, so `delete_task` first checks the head
   state and keeps every branch unless the worktree is on the task branch. Anything it
-  cannot read (unreachable host, unknown workspace) also keeps the branch rather than
+  cannot read (unreachable host, unknown workspace, an unreadable HEAD) also keeps the branch rather than
   gating it, because no confirmation makes deleting the wrong branch right. The head state
   is watcher-backed, so a checkout made moments before the delete is the remaining race.
 - deleting the branch also gates on its own commits: a direct `git log` range count from
   the upstream tip (or, for a never-pushed branch, its source branch) to the task branch,
   rather than the mirror's `ahead`, so a commit made just before the delete is counted.
   An unreadable log is `unknown` and needs confirmation too.
+- removing a worktree drops its HEAD, so commits made on a detached HEAD lose their last
+  reference even when the tree is clean and the branch is kept. Whenever the worktree is
+  removed, `delete_task` counts the commits the detached HEAD has that the task branch
+  lacks (`detachedCommits`), and an unreadable HEAD, needing confirmation for either.
 - the response reports `worktreeRemovalRequested` / `branchDeletionRequested`, not
   "deleted": host artifact removal is best effort and a failure leaves the workspace
   listed for removal from the Workspaces view.

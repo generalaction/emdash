@@ -10,6 +10,12 @@ export type SelfRegistrationDependencies = Readonly<{
   runtimes: RuntimeBroker;
   logger: Logger;
   getConnectionInfo: () => McpConnectionInfo | null;
+  /**
+   * Per-provider env from Settings (e.g. CLAUDE_CONFIG_DIR), the same envs the
+   * MCP wire controller passes, so the heal reads and rewrites the agent config
+   * files the agents actually use rather than the default ones.
+   */
+  readProviderEnvs: () => Promise<Record<string, Record<string, string>>>;
 }>;
 
 /**
@@ -57,6 +63,10 @@ export async function refreshSelfServerRegistration(
     return;
   }
   const agentConfig = runtime.data.agentConfig;
+  const providerEnvs = await dependencies.readProviderEnvs();
+  // The list is only as good as the config roots it was read from: refresh it
+  // with the Settings envs first, as the MCP wire controller does.
+  await agentConfig.refreshMcpServers({ providerEnvs });
   const installed = (await agentConfig.mcpServers.state(undefined, 'list').snapshot()).data;
   const existing = installed.find((server) => server.name === EMDASH_SELF_SERVER_NAME);
   if (!existing || existing.providers.length === 0) return;
@@ -74,7 +84,10 @@ export async function refreshSelfServerRegistration(
   // (e.g. after a partially failed save). saveMcpServer rewrites every agent.
   // Spread the existing entry first so user-set fields (enabled, timeout, cwd)
   // survive the heal; only the connection details are replaced.
-  const saved = await agentConfig.saveMcpServer({ server: { ...existing, ...server.data } });
+  const saved = await agentConfig.saveMcpServer({
+    server: { ...existing, ...server.data },
+    providerEnvs,
+  });
   if (!saved.success) {
     dependencies.logger.warn('McpHttpServer: failed to refresh self-registration', {
       error: saved.error.type,

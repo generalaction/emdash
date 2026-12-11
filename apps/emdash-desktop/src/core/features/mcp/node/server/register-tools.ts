@@ -19,10 +19,13 @@ import {
 } from './task-conversation';
 import {
   inspectBranchDeletion,
+  inspectDetachedCommits,
   inspectWorktreeChanges,
+  inspectWorktreeHead,
   resolveTaskWorkspaceId,
   resolveWorkspaceRuntime,
   type BranchDeletionState,
+  type DetachedCommitsState,
   type TaskBranch,
   type WorktreeChangeCounts,
   type WorktreeChangesState,
@@ -78,6 +81,8 @@ type DeleteConfirmationGate = Readonly<{
   changes?: WorktreeChangeCounts | null;
   /** Commits only the task branch has, or null when they could not be counted. */
   unpushedCommits?: number | null;
+  /** Commits only a detached HEAD references. */
+  detachedCommits?: number;
 }>;
 
 /** What the caller asked to remove, mirroring the delete dialog's checkboxes. */
@@ -125,8 +130,28 @@ function worktreeChangesGate(changes: WorktreeChangesState): DeleteConfirmationG
   };
 }
 
+function detachedCommitsGate(state: DetachedCommitsState): DeleteConfirmationGate | null {
+  if (state.kind === 'safe') return null;
+  if (state.kind === 'unknown') {
+    return {
+      reason:
+        'Emdash could not check the worktree for commits that only its HEAD references ' +
+        `(${state.reason}), so removing it may lose commits.`,
+    };
+  }
+  const [noun, pronoun] = state.count === 1 ? ['commit', 'it'] : ['commits', 'them'];
+  return {
+    reason:
+      `The worktree's detached HEAD has ${state.count} ${noun} that the task branch does not; ` +
+      `removing the worktree drops the last reference to ${pronoun}.`,
+    detachedCommits: state.count,
+  };
+}
+
 function branchDeletionGate(state: BranchDeletionState): DeleteConfirmationGate | null {
-  if (state.kind === 'safe' || state.kind === 'not-checked-out') return null;
+  if (state.kind === 'safe' || state.kind === 'not-checked-out' || state.kind === 'unidentified') {
+    return null;
+  }
   if (state.kind === 'unknown') {
     return {
       reason:
@@ -224,13 +249,17 @@ async function resolveDeleteDecision(
   const runtime = await resolveWorkspaceRuntime(dependencies, workspaceId.data);
   if (!runtime.success) return unreachable(runtime.error);
 
-  const branch =
-    request.deleteBranch && item.hasDeletableBranch
-      ? await findTaskBranch(dependencies, workspaceId.data)
-      : null;
-  const [changes, branchState] = await Promise.all([
+  // The task branch is read even when it is kept: it is what a detached HEAD's
+  // commits are compared against.
+  const taskBranch = await findTaskBranch(dependencies, workspaceId.data);
+  const branch = request.deleteBranch && item.hasDeletableBranch ? taskBranch : null;
+  const [changes, head] = await Promise.all([
     inspectWorktreeChanges(runtime.data),
-    branch ? inspectBranchDeletion(runtime.data, branch) : null,
+    inspectWorktreeHead(runtime.data),
+  ]);
+  const [branchState, detached] = await Promise.all([
+    branch ? inspectBranchDeletion(runtime.data, branch, head) : null,
+    inspectDetachedCommits(runtime.data, head, taskBranch),
   ]);
 
   let deleteBranch = branchState !== null;
@@ -242,9 +271,19 @@ async function resolveDeleteDecision(
         `task branch ${branch.name}, so Emdash left every branch in place.`
     );
   }
+  if (branch && branchState?.kind === 'unidentified') {
+    // The host deletes whatever the worktree has checked out, which is exactly
+    // what could not be read; no approval makes that delete right.
+    deleteBranch = false;
+    branchKeptReason = keep(
+      `Emdash could not read which branch the worktree has checked out ` +
+        `(${branchState.reason}), so it left every branch in place.`
+    );
+  }
 
   const gates = [
     worktreeChangesGate(changes),
+    detachedCommitsGate(detached),
     branchState && deleteBranch ? branchDeletionGate(branchState) : null,
   ].filter((gate): gate is DeleteConfirmationGate => gate !== null);
   if (gates.length === 0) {
