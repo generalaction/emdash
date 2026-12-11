@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import * as React from 'react';
+import { PageLayout } from '../../patterns/page-layout';
+import { SettingsSection } from '../../patterns/settings/settings-section';
 import { UpdateCard, type UpdateStatus } from './update-card';
 
 const meta = {
@@ -18,17 +20,38 @@ const meta = {
     onCheckForUpdates: async () => {},
   },
   decorators: [
-    (Story) => (
-      <div style={{ width: 'min(48rem, calc(100vw - 6rem))' }}>
+    (Story, context) =>
+      context.parameters.layout === 'fullscreen' ? (
         <Story />
-      </div>
-    ),
+      ) : (
+        <div style={{ width: 'min(48rem, calc(100vw - 6rem))' }}>
+          <Story />
+        </div>
+      ),
   ],
 } satisfies Meta<typeof UpdateCard>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+
+// Use the same shells as WorkspaceLayout → SettingsPage → GeneralSettingsPage.
+// The Playwright layout regression drives this mounted story via its args.
+export const InSettings: Story = {
+  parameters: { layout: 'fullscreen' },
+  render: (args) => (
+    <div style={{ height: '100vh', marginInlineStart: 'clamp(200px, 20%, 30%)', lineHeight: 1.5 }}>
+      <PageLayout sidebar={<PageLayout.Sidebar>Settings</PageLayout.Sidebar>}>
+        <PageLayout.Content>
+          <SettingsSection title="App">
+            <UpdateCard {...args} />
+            <div data-testid="following-setting">Telemetry</div>
+          </SettingsSection>
+        </PageLayout.Content>
+      </PageLayout>
+    </div>
+  ),
+};
 
 export const Downloading: Story = {
   args: { status: { type: 'update-downloading', version: '1.2.6', progress: 42 } },
@@ -77,9 +100,12 @@ export const AllStates: Story = {
     const states: UpdateStatus[] = [
       { type: 'up-to-date' },
       { type: 'checking' },
+      { type: 'update-available', version: '1.2.6', onUpdate: async () => {} },
       { type: 'update-download-available', version: '1.2.6', size: 0, onDownload: async () => {} },
       { type: 'update-downloading', version: '1.2.6' },
+      { type: 'update-downloading', version: '1.2.6', progress: 0 },
       { type: 'update-downloading', version: '1.2.6', progress: 42 },
+      { type: 'update-downloading', version: '1.2.6', progress: 100 },
       { type: 'update-install-available', onInstall: async () => {} },
       { type: 'update-installing' },
     ];

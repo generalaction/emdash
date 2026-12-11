@@ -6,6 +6,8 @@ import { tokenVars } from '@theme/tokens.css';
 export const card = style({
   minWidth: 0,
   display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  containerType: 'inline-size',
   gap: '0.75rem',
 });
 
@@ -16,6 +18,9 @@ export const row = style({
   gap: '0.75rem',
   width: '100%',
   borderRadius: tokenVars.radiusLg,
+  '@container': {
+    '(width < 22rem)': { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' },
+  },
 });
 
 export const rowBody = style({
@@ -26,28 +31,55 @@ export const rowBody = style({
   gap: '0.25rem',
 });
 
-export const rowTitle = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: '0.5rem',
-  fontSize: tokenVars.textBase,
-  fontWeight: 400,
-  color: vars.foreground,
+// Let the browser wrap the two sizing strings in the same cell as the live text.
+// Hidden generated content takes up space but isn't read, copied or selectable.
+const copySlot = style({
+  display: 'grid',
+  overflowWrap: 'anywhere',
+  '::before': { gridArea: '1 / 1', visibility: 'hidden', content: 'attr(data-sizer)' },
+  '::after': { gridArea: '1 / 1', visibility: 'hidden', content: 'attr(data-alternate-sizer)' },
 });
 
-export const rowDescription = style({
-  display: 'flex',
-  alignItems: 'center',
-  fontSize: tokenVars.textSm,
-  color: vars.foregroundMuted,
-});
+export const copy = style({ gridArea: '1 / 1', alignSelf: 'start' });
+
+export const rowTitle = style([
+  copySlot,
+  {
+    fontSize: tokenVars.textBase,
+    fontWeight: 400,
+    color: vars.foreground,
+  },
+]);
+
+export const rowDescription = style([
+  copySlot,
+  {
+    fontSize: tokenVars.textSm,
+    fontVariantNumeric: 'tabular-nums',
+    color: vars.foregroundMuted,
+  },
+]);
 
 export const rowControls = style({
-  marginLeft: 'auto',
+  marginInlineStart: 'auto',
   flexShrink: 0,
-  display: 'flex',
-  alignItems: 'center',
-  gap: '0.5rem',
+  display: 'grid',
+  inlineSize: 'min(9rem, 100%)',
+});
+
+export const action = style({
+  '@container': {
+    '(width < 9rem)': {
+      minInlineSize: 0,
+      minBlockSize: '3lh',
+    },
+  },
+});
+
+export const actionLabel = style({
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
 });
 
 export const errorPanel = style({
