@@ -58,9 +58,8 @@ export function createAgentConfigProcedures(runtime: AgentConfigRuntime) {
     },
     async removeSkill(input: {
       name: string;
-    }): Promise<Result<{ skills: CatalogSkill[] }, AgentConfigSkillsError>> {
-      const removed = await runtime.removeSkill(input.name);
-      return removed.success ? ok({ skills: removed.data }) : removed;
+    }): Promise<Result<{ skills: CatalogSkill[]; notice?: string }, AgentConfigSkillsError>> {
+      return runtime.removeSkill(input.name);
     },
     async createSkill(
       input: Parameters<AgentConfigRuntime['createSkill']>[0]

@@ -20,7 +20,7 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
         skills.catalog?.skills.find((skill) => skill.id === skillId)?.displayName ?? skillId;
       const outcome = await openConfirm({
         title: 'Uninstall skill?',
-        description: `This will uninstall "${displayName}" from all agents. This action cannot be undone.`,
+        description: `This will uninstall "${displayName}" and remove its links from ~/.agents/skills and ~/.claude/skills. This action cannot be undone.`,
         confirmLabel: 'Uninstall',
       });
       if (!outcome.success) return false;
