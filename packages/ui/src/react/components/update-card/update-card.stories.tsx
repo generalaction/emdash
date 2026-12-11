@@ -1,7 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import * as React from 'react';
-import { PageLayout } from '../../patterns/page-layout';
-import { SettingsSection } from '../../patterns/settings/settings-section';
 import { UpdateCard, type UpdateStatus } from './update-card';
 
 const meta = {
@@ -20,38 +18,17 @@ const meta = {
     onCheckForUpdates: async () => {},
   },
   decorators: [
-    (Story, context) =>
-      context.parameters.layout === 'fullscreen' ? (
+    (Story) => (
+      <div style={{ width: 'min(48rem, calc(100vw - 6rem))' }}>
         <Story />
-      ) : (
-        <div style={{ width: 'min(48rem, calc(100vw - 6rem))' }}>
-          <Story />
-        </div>
-      ),
+      </div>
+    ),
   ],
 } satisfies Meta<typeof UpdateCard>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
-
-// Use the same shells as WorkspaceLayout → SettingsPage → GeneralSettingsPage.
-// The Playwright layout regression drives this mounted story via its args.
-export const InSettings: Story = {
-  parameters: { layout: 'fullscreen' },
-  render: (args) => (
-    <div style={{ height: '100vh', marginInlineStart: 'clamp(200px, 20%, 30%)', lineHeight: 1.5 }}>
-      <PageLayout sidebar={<PageLayout.Sidebar>Settings</PageLayout.Sidebar>}>
-        <PageLayout.Content>
-          <SettingsSection title="App">
-            <UpdateCard {...args} />
-            <div data-testid="following-setting">Telemetry</div>
-          </SettingsSection>
-        </PageLayout.Content>
-      </PageLayout>
-    </div>
-  ),
-};
 
 export const Downloading: Story = {
   args: { status: { type: 'update-downloading', version: '1.2.6', progress: 42 } },

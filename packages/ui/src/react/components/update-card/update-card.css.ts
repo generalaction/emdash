@@ -40,11 +40,13 @@ const copySlot = style({
   '::after': { gridArea: '1 / 1', visibility: 'hidden', content: 'attr(data-alternate-sizer)' },
 });
 
-export const copy = style({ gridArea: '1 / 1', alignSelf: 'start' });
+export const copy = style({ gridArea: '1 / 1' });
 
 export const rowTitle = style([
   copySlot,
   {
+    // Keep a short title next to its description if the sizing title wraps.
+    alignItems: 'end',
     fontSize: tokenVars.textBase,
     fontWeight: 400,
     color: vars.foreground,
@@ -64,7 +66,11 @@ export const rowControls = style({
   marginInlineStart: 'auto',
   flexShrink: 0,
   display: 'grid',
+  justifyItems: 'end',
   inlineSize: 'min(9rem, 100%)',
+  '@container': {
+    '(width < 22rem)': { marginInlineStart: 0, justifyItems: 'start' },
+  },
 });
 
 export const action = style({
@@ -78,8 +84,15 @@ export const action = style({
 
 export const actionLabel = style({
   fontVariantNumeric: 'tabular-nums',
-  whiteSpace: 'normal',
-  overflowWrap: 'anywhere',
+  '@container': {
+    '(width < 9rem)': { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  },
+});
+
+export const percentDigits = style({
+  display: 'inline-block',
+  inlineSize: '3ch',
+  textAlign: 'end',
 });
 
 export const errorPanel = style({

@@ -31,10 +31,10 @@ export interface UpdateCardProps {
 
 const restartingTitle = 'Restarting to install update';
 const checkFailedTitle = 'Could not check for updates';
-const availableDescription = (version: string, app: string, action: 'Update' | 'Download') =>
-  `Version v${version} is available. ${action} and restart ${app} to use the new version`;
+const availableDescription = (version: string, action: 'Update' | 'Download') =>
+  `Version v${version} is available. ${action} and restart to update.`;
 const downloadingDescription = (version: string, app: string) =>
-  `Downloading version v${version}. You can keep using ${app} while it downloads.`;
+  `Downloading v${version}. You can keep using ${app}.`;
 
 export function UpdateCard({
   currentVersion,
@@ -121,9 +121,9 @@ export function UpdateCard({
           ? `Current ${appName} version v${currentVersion}`
           : `Current ${appName} version v${currentVersion} is up to date`;
       case 'update-available':
-        return availableDescription(status.version, appName, 'Update');
+        return availableDescription(status.version, 'Update');
       case 'update-download-available':
-        return availableDescription(status.version, appName, 'Download');
+        return availableDescription(status.version, 'Download');
       case 'update-downloading':
         return downloadingDescription(status.version, appName);
       case 'update-installing':
@@ -153,7 +153,7 @@ export function UpdateCard({
           </div>
           <div
             className={styles.rowDescription}
-            data-sizer={availableDescription(sizingVersion, appName, 'Download')}
+            data-sizer={availableDescription(sizingVersion, 'Download')}
             data-alternate-sizer={downloadingDescription(sizingVersion, appName)}
           >
             <span className={styles.copy}>{renderStatusDescription()}</span>
@@ -181,7 +181,13 @@ function DownloadingButton({ progress }: { progress?: number }) {
       : undefined;
   return (
     <ActionButton disabled aria-busy="true">
-      {percent === undefined ? 'Downloading…' : `Downloading… ${percent}%`}
+      Downloading…
+      {percent !== undefined && (
+        <>
+          {' '}
+          <span className={styles.percentDigits}>{percent}</span>%
+        </>
+      )}
     </ActionButton>
   );
 }
