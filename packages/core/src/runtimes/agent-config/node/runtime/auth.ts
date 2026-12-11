@@ -438,10 +438,15 @@ export class AgentAuthManager {
   }
 
   private publishStatus(providerId: string, status: AgentAuthStatus): void {
-    this.publish(providerId, (current) => ({
-      status,
-      login: status.kind === 'authenticated' ? null : current.login,
-    }));
+    this.publish(providerId, (current) => {
+      // Reconfirming cached credentials is not the end of a running re-login.
+      const reauthRunning =
+        current.status.kind === 'authenticated' && this.loginLeases.has(providerId);
+      return {
+        status,
+        login: status.kind === 'authenticated' && !reauthRunning ? null : current.login,
+      };
+    });
   }
 
   private publish(

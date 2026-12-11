@@ -1,12 +1,16 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import type { AgentConfigList } from '@emdash/core/runtimes/agent-config/api';
 import type * as WireLiveModule from '@emdash/wire/live';
 import type * as WireStateModule from '@emdash/wire/state';
+import { cell, flushStateTurn, type Cell } from '@emdash/wire/state';
+import { reaction } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AcpAuthLoginBinding } from '@core/features/agents/api/browser/auth-login-binding';
 
 const runtimeClient = vi.hoisted(() => ({
   current: undefined as unknown,
 }));
+let list: Cell<AgentConfigList>;
 
 vi.mock('@core/features/agents/api/browser/client', () => ({
   getAgentsClient: () => Promise.resolve(runtimeClient.current),
@@ -16,25 +20,7 @@ vi.mock('@emdash/wire/state', async (importOriginal) => {
   const actual = await importOriginal<typeof WireStateModule>();
   return {
     ...actual,
-    remote: vi.fn(() => {
-      const list = {
-        __stateNode: {
-          observe(listener: (snapshot: unknown) => void) {
-            listener({
-              status: 'ready',
-              value: {
-                provider: {
-                  auth: { status: { kind: 'unknown' }, login: null },
-                },
-              },
-            });
-            return () => {};
-          },
-        },
-        refresh: vi.fn(async () => {}),
-      };
-      return Object.assign(() => ({ states: { list } }), { dispose: vi.fn(async () => {}) });
-    }),
+    remote: () => () => ({ states: { list } }),
   };
 });
 
@@ -52,6 +38,33 @@ vi.mock('@emdash/wire/live', async (importOriginal) => {
 describe('AcpAuthLoginBinding', () => {
   beforeEach(() => {
     runtimeClient.current = createClient();
+    list = cell<AgentConfigList>({});
+  });
+
+  it('tracks the selected provider until disposal, with a stable fallback while absent', async () => {
+    const binding = await AcpAuthLoginBinding.create(createArgs());
+    const changed = vi.fn();
+    const stop = reaction(() => binding.status.current(), changed);
+    try {
+      const auth = { status: { kind: 'unauthenticated' }, login: null } as const;
+      list.set({ other: { providerId: 'other', name: 'Other', auth } });
+      flushStateTurn();
+      expect(changed).not.toHaveBeenCalled();
+
+      list.set({ provider: { providerId: 'provider', name: 'Provider', auth } });
+      flushStateTurn();
+      expect(changed).toHaveBeenCalledOnce();
+      expect(binding.status.current()).toBe(auth);
+
+      await binding.dispose();
+      list.set({});
+      flushStateTurn();
+      expect(binding.status.current()).toBe(auth);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      await binding.dispose();
+    }
   });
 
   it('routes login calls through the explicit host', async () => {
@@ -132,6 +145,39 @@ describe('AcpAuthLoginBinding', () => {
     expect(client.cancelLogin).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { earlier: 'failed with exit 1', exit: { exitCode: 1, signal: null } },
+    { earlier: 'still running', exit: null },
+  ])('never adopts a login record published before it subscribed ($earlier)', async ({ exit }) => {
+    // The user retries while an earlier login's record is still published on the host.
+    const earlier = { methodId: 'browser', startedAt: 1, pendingUrl: null, exit };
+    const ours = { ...earlier, startedAt: 2, exit: null };
+    const publish = (auth: AuthState) => {
+      list.set({ provider: { providerId: 'provider', name: 'Provider', auth } });
+      flushStateTurn();
+    };
+    publish({ status: { kind: 'unauthenticated' }, login: earlier });
+    const client = runtimeClient.current as ReturnType<typeof createClient>;
+    client.startLogin.mockImplementation(async () => {
+      // Before our record appears, an invalidation republishes the earlier record and a probe
+      // then reports signed in, which clears it.
+      publish({ status: { kind: 'unknown' }, login: { ...earlier } });
+      publish({ status: { kind: 'authenticated' }, login: null });
+      publish({ status: { kind: 'authenticated' }, login: ours });
+      return { success: true, data: undefined };
+    });
+    const binding = await AcpAuthLoginBinding.create(createArgs());
+    try {
+      expect(binding.status.loginSucceeded()).toBe(false);
+      publish({ status: { kind: 'authenticated' }, login: { ...ours, exit: OK_EXIT } });
+      expect(binding.status.loginSucceeded()).toBe(false);
+      publish({ status: { kind: 'authenticated' }, login: null });
+      expect(binding.status.loginSucceeded()).toBe(true);
+    } finally {
+      await binding.dispose();
+    }
+  });
+
   it('keeps resize latest-wins by cancelling the previous resize run', async () => {
     const client = runtimeClient.current as ReturnType<typeof createClient>;
     const signals: AbortSignal[] = [];
@@ -196,6 +242,9 @@ function createClient() {
     },
   };
 }
+
+type AuthState = AgentConfigList[string]['auth'];
+const OK_EXIT = { exitCode: 0, signal: null };
 
 type RpcMeta = {
   signal?: AbortSignal;

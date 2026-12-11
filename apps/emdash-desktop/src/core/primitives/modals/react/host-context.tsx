@@ -5,6 +5,8 @@ export interface ModalHostController {
   dismiss(): void;
   setCloseGuard(active: boolean): void;
   readonly hasActiveCloseGuard: boolean;
+  /** Whether this modal has been completed or dismissed, by any path; read live. */
+  isClosing(): boolean;
 }
 
 export interface ModalHostValue {
