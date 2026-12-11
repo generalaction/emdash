@@ -412,4 +412,31 @@ describe('SessionMachine wrapper', () => {
     expect(machine.canCancel).toBe(true);
     expect(machine.sessionState().activeTurnId).toBe('conv-test:turn:0');
   });
+
+  it('clears agentTurnActive and backgroundAgentCount when ProcessClosed arrives', () => {
+    const machine = new SessionMachine(CONV_ID);
+    machine.apply({ type: 'SessionReady' });
+    machine.apply({ type: 'AgentActivity', active: true });
+    machine.apply({ type: 'AgentsChanged', runningCount: 2 });
+    expect(machine.sessionState().isGenerating).toBe(true);
+    expect(machine.sessionState().canCancel).toBe(true);
+
+    machine.apply({ type: 'ProcessClosed', exitCode: 1 });
+
+    const state = machine.sessionState();
+    expect(state.lifecycle).toBe('closed');
+    expect(state.agentTurnActive).toBe(false);
+    expect(state.backgroundAgentCount).toBe(0);
+    expect(state.isGenerating).toBe(false);
+    expect(state.canCancel).toBe(false);
+
+    const promptResult = machine.dispatch({ type: 'Prompt', prompt });
+    expect(isErr(promptResult)).toBe(true);
+
+    const cancelResult = machine.dispatch({ type: 'Cancel' });
+    expect(isOk(cancelResult)).toBe(true);
+    if (isOk(cancelResult)) {
+      expect(cancelResult.data).toEqual([]);
+    }
+  });
 });

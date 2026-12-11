@@ -129,6 +129,9 @@ export function decide(
 ): Result<DomainEvent[], AcpRuntimeError> {
   switch (cmd.type) {
     case 'Prompt':
+      if (s.phase.kind === 'closed') {
+        return acpErr.invalidState(`Cannot send a prompt while session is '${s.phase.kind}'`);
+      }
       if (
         s.phase.kind === 'working' ||
         s.phase.kind === 'cancelling' ||
@@ -146,7 +149,10 @@ export function decide(
       return ok([{ type: 'PromptQueued', prompt: cmd.prompt }]);
 
     case 'Cancel':
-      if (s.phase.kind !== 'working' && !s.agentTurnActive && s.backgroundAgentCount === 0) {
+      if (
+        s.phase.kind === 'closed' ||
+        (s.phase.kind !== 'working' && !s.agentTurnActive && s.backgroundAgentCount === 0)
+      ) {
         return ok([]);
       }
       return ok([{ type: 'CancellationRequested' }]);
@@ -424,7 +430,13 @@ export function evolve(
     case 'ProcessClosed': {
       const { effects: drainEffects } = cancelPermissions(s, () => true);
       return {
-        state: { ...s, phase: { kind: 'closed', exitCode: ev.exitCode }, pendingPermissions: [] },
+        state: {
+          ...s,
+          phase: { kind: 'closed', exitCode: ev.exitCode },
+          pendingPermissions: [],
+          agentTurnActive: false,
+          backgroundAgentCount: 0,
+        },
         effects: [
           ...drainEffects,
           { type: 'settleAgents', scope: 'all', status: 'failed' },
