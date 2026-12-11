@@ -134,6 +134,7 @@ export function useProjectSettingsForm({
     touchedFields: new Set(),
   });
   const [saveStatus, setSaveStatus] = useState<ProjectSettingsSaveStatus>('idle');
+  const [hasFailedSave, setHasFailedSave] = useState(false);
   const [worktreeDirectoryError, setWorktreeDirectoryError] = useState<string | null>(null);
 
   const inFlight = useRef(false);
@@ -151,9 +152,7 @@ export function useProjectSettingsForm({
 
   // A failure can follow a partial write. Keep the entire patch retryable even if
   // reverting to the old baseline would normally make the form look clean.
-  const retryPending =
-    (saveStatus === 'error' || worktreeDirectoryError !== null) &&
-    formSnapshot.touchedFields.size > 0;
+  const retryPending = hasFailedSave && formSnapshot.touchedFields.size > 0;
   const resolvedSnapshot =
     saveStatus === 'saving' || retryPending
       ? formSnapshot
@@ -268,11 +267,13 @@ export function useProjectSettingsForm({
       setFormSnapshot((current) =>
         rebaseAfterSave(current, submittedForm, canonicalForm, latest.baseline)
       );
+      setHasFailedSave(false);
       setSaveStatus('saved');
       onSuccess();
       return;
     }
 
+    setHasFailedSave(true);
     if (result.error.type === 'invalid-worktree-directory') {
       setWorktreeDirectoryError('Invalid worktree directory');
       setSaveStatus('idle');
@@ -363,6 +364,7 @@ export function useProjectSettingsForm({
       form: savedForm,
       touchedFields: new Set(),
     });
+    setHasFailedSave(false);
     setWorktreeDirectoryError(null);
     setSaveStatus('idle');
   }, [resolvedSnapshot, savedForm]);

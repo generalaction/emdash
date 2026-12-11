@@ -315,6 +315,76 @@ describe('useProjectSettingsForm', () => {
     expect(save).toHaveBeenLastCalledWith({ lifecycle: { personal: { scripts: { setup: 'A' } } } });
   });
 
+  it('keeps the setup revert retryable after clearing the invalid worktree directory', async () => {
+    const { start, finish, render, save } = pendingForm();
+    act(() => current.updateLifecycle('scriptSetup', 'B'));
+    act(() => current.updatePlacement('worktreeDirectory', '/bad'));
+    start();
+    act(() => current.updateLifecycle('scriptSetup', 'A'));
+    render(domains('B'));
+    await finish(err({ type: 'invalid-worktree-directory' }));
+    expect(current.worktreeDirectoryError).toBe('Invalid worktree directory');
+
+    act(() => current.updatePlacement('worktreeDirectory', ''));
+    expect(current.worktreeDirectoryError).toBeNull();
+    expect(current.form.lifecycle.scriptSetup).toBe('A');
+    expect(current.dirty).toBe(true);
+    await act(() => current.handleSave());
+    expect(save).toHaveBeenLastCalledWith({
+      lifecycle: { personal: { scripts: { setup: 'A' } } },
+      placement: { stored: { worktreeRoot: null } },
+    });
+  });
+
+  it('keeps the setup revert retryable after an unrelated edit clears the general error', async () => {
+    const { start, finish, render, save } = pendingForm();
+    act(() => current.updateLifecycle('scriptSetup', 'B'));
+    start();
+    act(() => current.updateLifecycle('scriptSetup', 'A'));
+    act(() => current.updateLifecycle('scriptRun', 'temp'));
+    render(domains('B'));
+    await finish(err({ type: 'error' }));
+    expect(current.saveStatus).toBe('error');
+
+    act(() => current.updateLifecycle('scriptRun', ''));
+    expect(current.saveStatus).toBe('idle');
+    expect(current.form.lifecycle.scriptSetup).toBe('A');
+    expect(current.dirty).toBe(true);
+    await act(() => current.handleSave());
+    expect(save).toHaveBeenLastCalledWith({
+      lifecycle: { personal: { scripts: { setup: 'A', run: null } } },
+    });
+  });
+
+  it.each(['Reset', 'a successful retry'])('follows live values again after %s', async (action) => {
+    const { start, finish, render, save } = pendingForm();
+    act(() => current.updateLifecycle('scriptSetup', 'B'));
+    start();
+    act(() => current.updateLifecycle('scriptSetup', 'A'));
+    render(domains('B'));
+    await finish(err({ type: 'error' }));
+    expect(current.dirty).toBe(true);
+    if (action === 'Reset') {
+      act(() => current.handleUndo());
+      expect(current.form.lifecycle.scriptSetup).toBe('B');
+    } else {
+      save.mockResolvedValueOnce(ok(page(domains('A'))));
+      await act(() => current.handleSave());
+      expect(current.saveStatus).toBe('saved');
+      expect(current.form.lifecycle.scriptSetup).toBe('A');
+    }
+    expect(current.dirty).toBe(false);
+    render(domains('C'));
+    expect(current.form.lifecycle.scriptSetup).toBe('C');
+
+    // Touch a field again: an empty touched set alone must not be hiding a stale retry flag.
+    act(() => current.updateLifecycle('scriptRun', 'temp'));
+    render(domains('D'));
+    act(() => current.updateLifecycle('scriptRun', ''));
+    expect(current.form.lifecycle.scriptSetup).toBe('D');
+    expect(current.dirty).toBe(false);
+  });
+
   it('ignores a completion after the project key unmounts the submitting form', async () => {
     const { start, finish, render, onSuccess } = pendingForm();
     act(() => current.updateLifecycle('scriptSetup', 'B'));
