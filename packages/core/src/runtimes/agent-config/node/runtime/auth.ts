@@ -28,9 +28,9 @@ import type { AgentConfigRuntimeDeps } from './types';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 30;
-// Exclude ASCII control characters (e.g. ESC \x1b, BEL \x07) so ANSI SGR / OSC-8 terminal
-// sequences around a login URL are never glued onto the captured URL.
-const URL_PATTERN = /https?:\/\/[^\s"'<>\x00-\x1f\x7f]+/i;
+// SGR and charset designations can style just part of a URL without breaking it.
+const INLINE_STYLE_ESCAPES = /(?:\x1b\[|\x9b)[0-?]*m|\x1b[ -/]+[0-~]/g;
+const URL_PATTERN = /https?:\/\/[^\s"'<>\x00-\x1f\x7f-\x9f]+/i;
 
 export type LoginDimensions = {
   cols: number;
@@ -484,7 +484,8 @@ export function stripTrailingUrlPunctuation(url: string): string {
 }
 
 export function extractAuthUrl(chunk: string): string | null {
-  const match = URL_PATTERN.exec(chunk);
+  // Keep OSC 8 targets: the first match ends at BEL or ST, before the (possibly wrapped) label.
+  const match = URL_PATTERN.exec(chunk.replace(INLINE_STYLE_ESCAPES, ''));
   return match ? stripTrailingUrlPunctuation(match[0]) : null;
 }
 
