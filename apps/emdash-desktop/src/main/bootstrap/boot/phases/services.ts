@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import {
   hostRef,
   isLocalHostRef,
@@ -64,6 +65,10 @@ import {
   type PromptLibraryKV,
 } from '@core/features/library/node/prompt-library-service';
 import { LocalSettingsSync } from '@core/features/machines/node/local-settings-sync';
+import {
+  createEmdashMcpServer,
+  type EmdashMcpServerHandle,
+} from '@core/features/mcp/node/server/create-mcp-server';
 import { previewServerService } from '@core/features/preview-servers/api/node/preview-server-service-instance';
 import { PreviewServerAccessService } from '@core/features/preview-servers/node/preview-server-access-service';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
@@ -175,6 +180,8 @@ import { telemetryService } from '@main/lib/telemetry';
 import { appScope } from '../../core/app-scope';
 import { step } from '../../core/phase';
 import { setCoreServiceInstances } from '../../core/service-instances';
+import { createConfirmDataLoss } from '../mcp-confirm-data-loss';
+import { createStartInitialConversation } from '../mcp-initial-conversation';
 import { wireAccountTelemetry } from '../wiring';
 import type { DatabaseBundle } from './database';
 import type { InfrastructureBundle } from './infrastructure';
@@ -208,6 +215,7 @@ export type ServicesBundle = {
   readonly workspacePlacement: WorkspacePlacementResolver;
   readonly conversationSync: ConversationSyncService;
   readonly reconcileSweep: ReconcileSweepService;
+  readonly mcpServer: EmdashMcpServerHandle;
 };
 
 export async function bootServices(
@@ -927,6 +935,35 @@ export async function bootServices(
   void sessionHygieneSweep.runNow().catch((error) => {
     log.warn('session hygiene sweep failed', { error: String(error) });
   });
+  // Local MCP server: exposes Emdash's task tools to agents over loopback HTTP.
+  // Constructed here so the MCP wire controller can resolve the managed "emdash"
+  // agent-config entry; the listener itself starts in the background phase.
+  const mcpServer = createEmdashMcpServer({
+    appSettings: appSettingsService,
+    appVersion: app.getVersion(),
+    confirmDataLoss: createConfirmDataLoss(),
+    db,
+    logger: log,
+    projects: projectManager,
+    runtimes,
+    readProviderSettings: (key) => conversationPreferences.read(key),
+    startInitialConversation: createStartInitialConversation({
+      db,
+      logger: log,
+      runtimes,
+      taskSessions: taskSessionManager,
+      sessionLaunchContexts,
+      telemetry: telemetryService,
+      workspaceIdentity,
+      getProviderEnv: async (providerId) =>
+        (await providerOverrideSettings.getItem(providerId))?.env,
+    }),
+    tasks: taskService,
+    telemetry: telemetryService,
+    tokenFilePath: join(app.getPath('userData'), 'mcp-token'),
+    workspaceIdentity,
+  });
+  appScope.add(() => mcpServer.stop());
   return {
     account: accountService,
     automations: automationsService,
@@ -952,5 +989,6 @@ export async function bootServices(
     workspacePlacement,
     conversationSync,
     reconcileSweep,
+    mcpServer,
   };
 }
