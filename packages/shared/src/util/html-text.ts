@@ -186,6 +186,8 @@ export function htmlToText(html: string, options: HtmlToTextOptions = {}): strin
   // Cells opened on the current table row, so each cell after the first gets a tab even when
   // the cell before it is empty or ends in whitespace.
   let cellsInRow = 0;
+  // Counts of the rows that enclose a nested table, restored when it closes.
+  const outerCellCounts: number[] = [];
 
   while (index < html.length) {
     const char = html[index];
@@ -226,7 +228,11 @@ export function htmlToText(html: string, options: HtmlToTextOptions = {}): strin
         else if (closing && BREAK_AFTER_CLOSING_TAGS.has(tagName)) out.push('\n');
         else if (BLOCK_TAGS.has(tagName) && last !== undefined && last !== '\n') out.push('\n');
         else if (!closing && CELL_TAGS.has(tagName) && cellsInRow > 0) out.push('\t');
-        if (tagName === 'tr' || tagName === 'table') cellsInRow = 0;
+        if (tagName === 'table' && !closing) {
+          outerCellCounts.push(cellsInRow);
+          cellsInRow = 0;
+        } else if (tagName === 'table') cellsInRow = outerCellCounts.pop() ?? 0;
+        else if (tagName === 'tr') cellsInRow = 0;
         else if (!closing && CELL_TAGS.has(tagName)) cellsInRow += 1;
         if (!closing && RAW_TEXT_TAGS.has(tagName)) {
           index = findRawTextEnd(html, index, tagName);

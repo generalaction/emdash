@@ -114,6 +114,14 @@ describe('htmlToText', () => {
     expect(htmlToText('<tr><td>a</td><td>b</td></tr><tr><td>c</td></tr>')).toBe('a\tb\nc\n');
   });
 
+  it('keeps the outer row tabs around a nested table', () => {
+    expect(
+      htmlToText(
+        '<table><tr><td><table><tr><td>inner</td></tr></table>tail</td><td>next</td></tr></table>'
+      )
+    ).toBe('inner\ntail\tnext\n');
+  });
+
   it('starts block elements on their own line without doubling breaks', () => {
     expect(htmlToText('above<hr>below')).toBe('above\nbelow');
     expect(htmlToText('<section>one</section><section>two</section>')).toBe('one\ntwo\n');
