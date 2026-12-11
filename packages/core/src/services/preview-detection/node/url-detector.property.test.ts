@@ -52,14 +52,23 @@ const punctuation = fc.string({
   maxLength: 6,
 });
 const prefix = fc.constantFrom('', 'Local: ', 'ready on ', '(see ', '  ➜  Local:   ');
-const control = fc.constantFrom('\r', '\x1b[0m', '\x1b[39m', '\x1b[2K');
+const control = fc.constantFrom('\r', '\x1b[5;1H', '\x1b[2K');
+const sgr = fc.constantFrom(
+  '\x1b[m',
+  '\x1b[0m',
+  '\x1b[39m',
+  '\x1b[1;36m',
+  '\x1b[38:2::1:2:3m',
+  '\x9b36m'
+);
+const inlineStyles = fc.array(fc.tuple(fc.nat(), sgr), { minLength: 1, maxLength: 4 });
 const suffix = fc.oneof(
   fc.constantFrom('', '\n', ' and more\n', '\r\n'),
   control.map((c) => `${c}Ready\n`)
 );
 const fillers = fc.oneof(
   fc.constant(['.', '.', '.']),
-  fc.array(fc.oneof(control, fc.constant('.')), { maxLength: 3 })
+  fc.array(fc.oneof(control, sgr, fc.constant('.')), { maxLength: 3 })
 );
 // More than the detector keeps between chunks (4096 characters).
 const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
@@ -134,10 +143,16 @@ describe('terminal preview URL detection properties', () => {
         prefix,
         suffix,
         fillers,
-        (u, trailing, before, after, progress) => {
+        inlineStyles,
+        (u, trailing, before, after, progress, styles) => {
           const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
           const expected = new URL(text);
-          const output = `${before}${text}${trailing}${after}`;
+          const styled = text.split('');
+          for (const [seed, code] of styles) {
+            const index = 1 + (seed % (styled.length - 1));
+            styled[index] = code + styled[index];
+          }
+          const output = `${before}${styled.join('')}${trailing}${after}`;
           for (let split = 0; split <= output.length; split++) {
             // The split can fall inside a URL or its terminator; progress writes follow
             // the whole token, so a CR or cursor movement cannot legitimately divide its path.

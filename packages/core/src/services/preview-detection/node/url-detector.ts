@@ -1,6 +1,5 @@
 import net from 'node:net';
 import { recordSpawn } from '@emdash/shared/perf';
-import { stripBelTerminatedOsc } from '@emdash/shared/util';
 import { normalizeTerminalHttpUrl } from '#services/preview-detection/api';
 
 /**
@@ -61,28 +60,19 @@ export function wireTerminalUrlDetector({
   let buffer = '';
   let stopped = false;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  let pending: { start: number; deadline: number; server: DetectedPreviewUrl } | undefined;
-  const styles = { boldPort: false };
+  let pending: { start: number; deadline: number } | undefined;
+  const controls = { tail: '' };
   const detected = new Map<string, DetectedPreviewUrl>();
   const stopProbes = new Map<string, () => void>();
 
-  const stopAllProbes = () => {
-    for (const stop of stopProbes.values()) stop();
-    stopProbes.clear();
-  };
-
-  const clearSettleTimer = () => {
-    if (settleTimer) clearTimeout(settleTimer);
-    settleTimer = undefined;
-  };
-
   const stop = () => {
-    if (stopped) return;
     stopped = true;
-    if (pending) scan(true);
     buffer = '';
-    clearSettleTimer();
-    stopAllProbes();
+    pending = undefined;
+    controls.tail = '';
+    clearTimeout(settleTimer);
+    for (const stopProbe of stopProbes.values()) stopProbe();
+    stopProbes.clear();
   };
 
   pty.onExit(() => {
@@ -95,8 +85,7 @@ export function wireTerminalUrlDetector({
   const scan = (flush: boolean, trim = 0) => {
     const settledEnd = flush ? buffer.length : lastWhitespaceIndex(buffer);
     for (const match of buffer.matchAll(URL_PATTERN)) {
-      const previous = match.index === pending?.start ? pending : undefined;
-      const parsed = parsePreviewUrl(match[0]) ?? previous?.server;
+      const parsed = parsePreviewUrl(match[0]);
       if (!parsed) continue;
 
       const key = detectedKey(parsed);
@@ -105,16 +94,19 @@ export function wireTerminalUrlDetector({
       if (match.index >= trim && match.index + match[0].length > settledEnd) {
         pending = {
           start: match.index - trim,
-          deadline: previous?.deadline ?? performance.now() + 2 * URL_SETTLE_MS,
-          server: parsed,
+          deadline:
+            pending?.start === match.index
+              ? pending.deadline
+              : performance.now() + 2 * URL_SETTLE_MS,
         };
         return;
       }
 
       detected.set(key, parsed);
       void onDetected(parsed);
+      if (stopped) return;
 
-      if (probeLocalPorts && !stopped) {
+      if (probeLocalPorts) {
         stopProbes.set(
           key,
           startProbe(parsed, portProbe, () => {
@@ -133,26 +125,19 @@ export function wireTerminalUrlDetector({
 
   pty.onData((chunk) => {
     if (stopped) return;
-    buffer = stripTerminalControls(buffer + chunk, styles);
+    buffer += stripTerminalControls(chunk, controls);
 
-    clearSettleTimer();
+    clearTimeout(settleTimer);
     const trim = Math.max(0, buffer.length - MAX_BUFFER);
     scan(false, trim);
     buffer = buffer.slice(trim);
-    if (pending && !stopped) {
-      const remaining = pending.deadline - performance.now();
-      if (remaining <= 0) {
-        scan(true);
-        return;
+    if (pending) {
+      const delay = Math.min(URL_SETTLE_MS, pending.deadline - performance.now());
+      if (delay <= 0) scan(true);
+      else {
+        settleTimer = setTimeout(() => scan(true), delay);
+        settleTimer.unref?.();
       }
-      settleTimer = setTimeout(
-        () => {
-          settleTimer = undefined;
-          if (!stopped) scan(true);
-        },
-        Math.min(URL_SETTLE_MS, remaining)
-      );
-      settleTimer.unref();
     }
   });
 
@@ -166,34 +151,25 @@ function lastWhitespaceIndex(value: string): number {
   return -1;
 }
 
-// stripBelTerminatedOsc replaces /\x1b\][^\x07]*\x07/g, which is quadratic on output such as
-// `ESC ] x` repeated with no BEL. The other passes are linear. Carriage returns are removed
-// before the OSC passes here, unlike in the scripts runtime; the order affects the result.
-export function stripTerminalControls(value: string, styles?: { boldPort: boolean }): string {
-  let from = 0;
-  let prefix = '';
-  const withoutCsi = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\r/g, (control, index: number) => {
-    if (!styles) return '';
-    const span = value.slice(from, index);
-    from = index + control.length;
-    const space = lastWhitespaceIndex(span);
-    const word = space === -1 ? prefix + span : span.slice(space + 1);
-    // Vite bolds just the port, even when it prints the slash/path in a later write.
-    const url = control.endsWith('m') ? word.match(URL_PATTERN)?.at(-1) : undefined;
-    const closesPort = styles.boldPort && control === '\x1b[22m' && /:\d{1,5}$/.test(word);
-    styles.boldPort = control === '\x1b[1m' && url !== undefined && word.endsWith(`${url}:`);
-    // Styling inside an unfinished scheme or host isn't a terminator. Only carry enough
-    // lookbehind for a scheme and a complete loopback host (including expanded IPv6).
-    if (control.endsWith('m') && (styles.boldPort || closesPort || !url)) {
-      prefix = word.slice(-64);
+// Match an OSC through its first BEL/ST *or end of input*: even repeated unterminated OSCs
+// take one pass. Across reads keep only the introducer (and any half of ST), never the payload.
+export function stripTerminalControls(value: string, stream?: { tail: string }): string {
+  const boundary = stream ? ' ' : '';
+  const text = stream ? stream.tail + value : value.replace(/\r/g, '');
+  if (stream) stream.tail = '';
+  return text.replace(
+    /(?:\x1b\]|\x9d).*?(\x07|\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*([@-~]|$)|\x1b$|\r/gs,
+    (control, oscEnd: string | undefined, csiFinal: string | undefined) => {
+      if (oscEnd || csiFinal || control === '\r') return csiFinal === 'm' ? '' : boundary;
+      if (!stream) return control;
+      if (oscEnd === '') {
+        stream.tail = control.endsWith('\x1b') ? '\x1b]\x1b' : '\x1b]';
+        return boundary;
+      }
+      stream.tail = csiFinal === '' ? '\x1b[' : '\x1b';
       return '';
     }
-    prefix = '';
-    return ' ';
-  });
-  // Keep the boundary of an OSC even when its payload/terminator comes in a later read.
-  const osc = styles ? withoutCsi.replace(/ ?(\x1b\])/g, ' $1') : withoutCsi;
-  return stripBelTerminatedOsc(osc).replace(/\x1b\][^\x1b]*\x1b\\/g, '');
+  );
 }
 
 function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {

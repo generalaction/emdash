@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROBE_FAST_INTERVAL_MS,
@@ -185,6 +186,107 @@ describe('URLs split across output chunks', () => {
     return { pty, detected, stop };
   }
 
+  const vite = (port: number) =>
+    `  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m${port}\x1b[22m/\x1b[39m\n`;
+  const link = (end: string) =>
+    `\x1b]8;;http://localhost:9000/hidden${end}http://localhost:5173/app\x1b]8;;${end}\n`;
+  describe.each([
+    ['cyan port', 'Local: http://localhost:\x1b[36m5173\x1b[0m/\n', '5173/'],
+    [
+      'compound SGR',
+      '  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[0m:   \x1b[36mhttp://localhost:\x1b[1;36m5173\x1b[0;36m/app/\x1b[0m\n',
+      '5173/app/',
+    ],
+    [
+      'nested chalk',
+      'Local: \x1b[36mhttp://localhost:\x1b[1m\x1b[33m5173\x1b[39m\x1b[22m/app\x1b[39m\n',
+      '5173/app',
+    ],
+    ['bold colon', 'Local: \x1b[36mhttp://localhost\x1b[1m:5173\x1b[22m/\x1b[39m\n', '5173/'],
+    [
+      'separate host and port colors',
+      'Local: \x1b[36mhttp://localhost\x1b[39m:\x1b[32m5173\x1b[39m/\n',
+      '5173/',
+    ],
+    [
+      'full reset after bold port',
+      'Local: http://localhost:\x1b[1m5173\x1b[0m/app/\n',
+      '5173/app/',
+    ],
+    [
+      'styled path',
+      'Local: \x1b[36mhttp://localhost:3000/\x1b[1mapp\x1b[22m/docs\x1b[39m\n',
+      '3000/app/docs',
+    ],
+    [
+      'underlined origin and dim path',
+      'Local: \x1b[4mhttp://localhost:3000\x1b[24m\x1b[2m/api\x1b[22m\n',
+      '3000/api',
+    ],
+    ['OSC 8 (ST)', link('\x1b\\'), '5173/app'],
+    ['OSC 8 (BEL)', link('\x07'), '5173/app'],
+    // Reconstructed color-on banners from the frameworks' output formats, not live captures.
+    ['Vite', vite(5173), '5173/'],
+    [
+      'Next.js',
+      '  \x1b[35m\x1b[1m▲ Next.js 15.1.0\x1b[22m\x1b[39m\n  - Local:        http://localhost:3000\n',
+      '3000/',
+    ],
+    ['Astro', '  \x1b[32m┃\x1b[39m Local    \x1b[36mhttp://localhost:4321/\x1b[39m\n', '4321/'],
+    [
+      'webpack-dev-server',
+      '<i> [webpack-dev-server] Loopback: \x1b[36mhttp://localhost:8080/\x1b[39m\n',
+      '8080/',
+    ],
+    [
+      'Nuxt / listhen',
+      '  \x1b[32m➜\x1b[39m Local:    \x1b[36m\x1b[4mhttp://localhost:\x1b[1m3000\x1b[22m/\x1b[24m\x1b[39m\n',
+      '3000/',
+    ],
+    ['Remix (Vite)', vite(5173), '5173/'],
+    ['ng serve', vite(4200), '4200/'],
+  ])('%s', (_name, banner, address) => {
+    function check(chunks: string[]) {
+      const { pty, detected, stop } = detectorHarness();
+      for (const chunk of chunks) pty.emitData(chunk);
+      const url = new URL(`http://localhost:${address}`);
+      const expected = [
+        {
+          protocol: url.protocol,
+          host: url.hostname,
+          port: Number(url.port),
+          urlPath: url.pathname,
+        },
+      ];
+      expect(detected).toEqual(expected);
+      vi.runAllTimers();
+      stop();
+      expect(detected).toEqual(expected);
+    }
+
+    it('reports exactly the visible URL unsplit', () => check([banner]));
+    it('reports exactly the visible URL at every byte split', () => {
+      const bytes = Buffer.from(banner);
+      for (let i = 0; i <= bytes.length; i++) {
+        const decoder = new StringDecoder('utf8');
+        check([decoder.write(bytes.subarray(0, i)), decoder.end(bytes.subarray(i))]);
+      }
+    });
+  });
+
+  it('never scans OSC payload, even across idle, overflow and a split string terminator', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b]8;;http://localhost:9000/hidden');
+    vi.advanceTimersByTime(200);
+    pty.emitData('x'.repeat(5000) + 'http://localhost:9999/private\x1b');
+    vi.advanceTimersByTime(200);
+    expect(detected).toEqual([]);
+    pty.emitData('\\http://localhost:5173/app\x1b]8;;\x1b\\Ready');
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/app' },
+    ]);
+  });
+
   it('does not report a phantom port when a colored URL is split inside an escape', () => {
     const { pty, detected } = detectorHarness();
 
@@ -202,6 +304,9 @@ describe('URLs split across output chunks', () => {
     const { pty, detected } = detectorHarness();
     pty.emitData('ht\x1b[1mtp://local\x1b[36m');
     pty.emitData('host:3000/app\x1b[0m');
+    vi.advanceTimersByTime(URL_SETTLE_MS - 1);
+    expect(detected).toEqual([]);
+    vi.advanceTimersByTime(1);
     expect(detected).toEqual([
       { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/app' },
     ]);
@@ -255,10 +360,10 @@ describe('URLs split across output chunks', () => {
     }
   });
 
-  it('reports within 200 ms of the first match even during continuous progress output', () => {
+  it.each(['.', '\x1b[0m'])('reports within 200 ms even with continuous %j output', (progress) => {
     const { pty, detected } = detectorHarness();
     pty.emitData('http://localhost:30');
-    for (const chunk of ['00/', '.', '.']) {
+    for (const chunk of ['00/', progress, progress]) {
       vi.advanceTimersByTime(50);
       pty.emitData(chunk);
     }
@@ -266,14 +371,15 @@ describe('URLs split across output chunks', () => {
     expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
   });
 
-  it('keeps the last valid candidate if a later digit makes the port invalid', () => {
+  it('does not turn a split invalid port into a preview', () => {
     const { pty, detected } = detectorHarness();
     pty.emitData('http://localhost:9000');
     pty.emitData('0\n');
-    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 9000, urlPath: '/' }]);
+    vi.advanceTimersByTime(200);
+    expect(detected).toEqual([]);
   });
 
-  it.each(['/\r', '/\x1b[0m', '/\x1b[39m', '/\x1b[5;1H', '/\x1b]0;title\x07', '\x1b[22m'])(
+  it.each(['/\r', '/\x1b[2K', '/\x1b[5;1H', '/\x1b]0;title\x07'])(
     'reports immediately at %j without fusing subsequent text into the URL',
     (ending) => {
       const { pty, detected } = detectorHarness();
@@ -327,16 +433,28 @@ describe('URLs split across output chunks', () => {
     ]);
   });
 
-  it.each(['stop', 'exit'])('flushes a pending URL exactly once on %s', (action) => {
+  it.each(['stop', 'exit'])('drops a pending URL on %s', (action) => {
     const { pty, detected, stop } = detectorHarness();
 
     pty.emitData('ready http://localhost:3000/');
     if (action === 'exit') pty.emitExit();
     else stop();
-    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+    expect(detected).toEqual([]);
     stop();
-    vi.advanceTimersByTime(URL_SETTLE_MS);
-    expect(detected).toHaveLength(1);
+    pty.emitData('ignored http://localhost:5173/\n');
+    vi.advanceTimersByTime(200);
+    expect(detected).toEqual([]);
+  });
+
+  it('does not continue reporting or start probes if disposed by onDetected', () => {
+    const pty = fakePty();
+    const portProbe = vi.fn(async () => true);
+    const onDetected = vi.fn(() => stop());
+    const stop: () => void = wireTerminalUrlDetector({ pty, portProbe, onDetected });
+    pty.emitData('http://localhost:3000/ http://localhost:5173/\n');
+    vi.advanceTimersByTime(200);
+    expect(onDetected).toHaveBeenCalledTimes(1);
+    expect(portProbe).not.toHaveBeenCalled();
   });
 });
 
