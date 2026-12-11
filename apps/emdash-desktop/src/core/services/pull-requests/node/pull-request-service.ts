@@ -807,15 +807,34 @@ export class PullRequestService {
         return err({ type: 'sync_failed', message: 'Incomplete PR inventory pagination' });
       cursor = page.endCursor;
     }
-    // Absence has meaning only after a complete inventory; never infer a terminal status.
+    // Absence has meaning only after a complete inventory; never infer a terminal status from it.
+    // One failed PR must not leave the remaining absent PRs stale.
+    let failure: PullRequestError | undefined;
     for (const number of previous) {
       if (seen.has(number)) continue;
       const result = await this.fetchMetadata(read, number, signal);
-      if (!result.success) return result;
+      if (result.success) continue;
+      this.assertCurrent(read, signal);
+      if (result.error.type === 'not_found_or_no_access')
+        this.closeVanished(read, repositoryUrl, number);
+      else failure ??= result.error;
     }
     this.assertCurrent(read, signal);
+    if (failure) return err(failure);
     this.repositoryEntry(repositoryUrl).inventory.fetchedAt = observedAt ?? Date.now();
     return ok();
+  }
+
+  /** A PR missing from a complete inventory that its provider no longer serves is gone. */
+  private closeVanished(read: RepositoryRead, repositoryUrl: string, number: number): void {
+    const previous = this.options.store.getPullRequestByNumber(repositoryUrl, number);
+    if (previous?.status !== 'open') return;
+    if (read.sequence < (this.acceptedObservations.get(previous.url)?.sequence ?? 0)) return;
+    this.options.store.savePullRequest({ ...previous, status: 'closed' });
+    this.acceptedObservations.set(previous.url, {
+      sequence: read.sequence,
+      generation: read.generation,
+    });
   }
 
   /** Bounded history is independent work, never evidence of open-inventory freshness. */
