@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
@@ -201,6 +202,39 @@ describe('scripts runtime contract', () => {
     expect(settled.success && settled.data.message).toContain('code 3');
   });
 
+  it.each([
+    ['exit', 'failed', 3, 'Exited with code 3'],
+    ['stop', 'cancelled', null, 'Stopped'],
+    ['timeout', 'timed-out', null, 'Timed out after 17000ms'],
+  ] as const)(
+    'settles an unobserved run on %s after the state linger',
+    async (end, status, exitCode, message) => {
+      vi.useFakeTimers();
+      try {
+        const started = await start('setup', { timeoutMs: 17_000 });
+        if (!started.success) throw new Error(started.error.message);
+        const key = {
+          workspacePath: WORKSPACE,
+          script: 'setup' as const,
+          runId: started.data.runId,
+        };
+        const waited = runtime.wait(key);
+        await vi.advanceTimersByTimeAsync(16_000);
+        spawner.processes[0]!.emitData('late output\n');
+        if (end === 'exit') spawner.processes[0]!.emitExit({ exitCode, signal: null });
+        if (end === 'stop') runtime.stop(key);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        await expect(Promise.race([waited, 'pending'])).resolves.toMatchObject({
+          success: true,
+          data: { ...started.data, status, exitCode, message, outputTail: 'late output\n' },
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('leaves the newest of overlapping starts running and reports the older one as replaced', async () => {
     const releaseFirst = deferred<void>();
     const fake = new FakePtySpawner();
@@ -253,10 +287,12 @@ describe('scripts runtime contract', () => {
     }
   });
 
-  it('settles an older run as replaced when it became active before the newer start spawned', async () => {
+  it('settles an unobserved run replaced after the state linger and cleans up its timer and URL', async () => {
+    vi.useFakeTimers();
     const env = { HOME: '/home/test', PATH: '/usr/bin', SHELL: '/bin/sh' };
     const newerEnv = deferred<Record<string, string>>();
     const fake = new FakePtySpawner();
+    const info = vi.fn();
     let calls = 0;
     const overlapping = new ScriptsRuntime({
       spawner: fake,
@@ -267,7 +303,13 @@ describe('scripts runtime contract', () => {
         return calls === 1 ? env : newerEnv.promise;
       },
       portProbe: async () => true,
+      logger: { ...noopLogger, info },
     });
+    const previewWire = createTestWire(scriptsContract, createScriptsController(overlapping));
+    const ports = async () => {
+      const list = await previewWire.client.devServers.state(undefined, 'list').snapshot();
+      return Object.values(list.data).map((server) => server.port);
+    };
     const input = {
       workspacePath: WORKSPACE,
       script: 'setup' as const,
@@ -275,36 +317,43 @@ describe('scripts runtime contract', () => {
       facts: FACTS,
       command: 'pnpm install',
       shellSetup: '',
-      timeoutMs: 300_000,
     };
     try {
-      const first = overlapping.start(input);
+      const first = overlapping.start({ ...input, timeoutMs: 17_000 });
       const second = overlapping.start({ ...input, provenance: 'manual' });
       const older = await first;
       expect(older).toMatchObject({ success: true, data: { status: 'running' } });
       const olderRunId = older.success ? older.data.runId : '';
-      fake.processes[0]!.emitData('installing\n');
       const waited = overlapping.wait({
         workspacePath: WORKSPACE,
         script: 'setup',
         runId: olderRunId,
       });
 
+      await vi.advanceTimersByTimeAsync(16_000);
+      fake.processes[0]!.emitData('http://localhost:5173\n');
+      expect(await ports()).toEqual([5173]);
       newerEnv.resolve(env);
       const newer = await second;
 
       expect(newer).toMatchObject({ success: true, data: { status: 'running' } });
       expect(fake.processes.map((process) => process.killCount)).toEqual([1, 0]);
-      const pending = new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 50));
-      await expect(Promise.race([waited, pending])).resolves.toMatchObject({
+      await expect(Promise.race([waited, 'pending'])).resolves.toMatchObject({
         success: true,
         data: {
           runId: olderRunId,
           status: 'cancelled',
           message: 'Replaced by a newer run',
-          outputTail: 'installing\n',
+          outputTail: 'http://localhost:5173\n',
         },
       });
+      fake.processes[1]!.emitData('http://localhost:5174\n');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(info).not.toHaveBeenCalledWith(
+        expect.stringContaining('timed out'),
+        expect.anything()
+      );
+      expect(await ports()).toEqual([5174]);
       const waitedNewer = overlapping.wait({ workspacePath: WORKSPACE, script: 'setup' });
       fake.processes[1]!.emitExit({ exitCode: 0, signal: null });
       await expect(waitedNewer).resolves.toMatchObject({
@@ -312,7 +361,9 @@ describe('scripts runtime contract', () => {
         data: { runId: newer.success ? newer.data.runId : '', status: 'succeeded' },
       });
     } finally {
+      previewWire.dispose();
       overlapping.dispose();
+      vi.useRealTimers();
     }
   });
 

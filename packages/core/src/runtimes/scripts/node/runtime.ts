@@ -205,37 +205,28 @@ export class ScriptsRuntime {
         onExit: (info) => {
           this.closePreviewSource(runKey);
           const run = this.active.get(runKey);
-          if (run?.runId === runId) {
-            if (run.timer) clearTimeout(run.timer);
-            this.active.delete(runKey);
-          }
-          const finishedAt = this.now();
-          this.updateRun(input, runId, (current) => {
-            const next: ScriptRunState = {
-              ...current,
-              status: run?.stopRequested
-                ? 'cancelled'
-                : run?.timedOut
-                  ? 'timed-out'
-                  : info.exitCode === 0 && info.signal === null
-                    ? 'succeeded'
-                    : 'failed',
-              finishedAt,
-              exitCode: info.exitCode,
-              signal: info.signal,
-              outputTail,
-              message: run?.stopRequested
-                ? 'Stopped'
-                : run?.timedOut
-                  ? `Timed out after ${input.timeoutMs}ms`
-                  : info.exitCode === 0 && info.signal === null
-                    ? undefined
-                    : info.signal !== null
-                      ? `Exited with signal ${info.signal}`
-                      : `Exited with code ${info.exitCode ?? 'unknown'}`,
-            };
-            resolveSettled(next);
-            return next;
+          if (run?.runId !== runId) return;
+          if (run.timer) clearTimeout(run.timer);
+          this.active.delete(runKey);
+          settle({
+            status: run.stopRequested
+              ? 'cancelled'
+              : run.timedOut
+                ? 'timed-out'
+                : info.exitCode === 0 && info.signal === null
+                  ? 'succeeded'
+                  : 'failed',
+            exitCode: info.exitCode,
+            signal: info.signal,
+            message: run.stopRequested
+              ? 'Stopped'
+              : run.timedOut
+                ? `Timed out after ${input.timeoutMs}ms`
+                : info.exitCode === 0 && info.signal === null
+                  ? undefined
+                  : info.signal !== null
+                    ? `Exited with signal ${info.signal}`
+                    : `Exited with code ${info.exitCode ?? 'unknown'}`,
           });
         },
       });
@@ -253,6 +244,25 @@ export class ScriptsRuntime {
     }
     if (this.disposed) return cancelled(shutdownMessage);
 
+    const initial: ScriptRunState = {
+      runId,
+      script: input.script,
+      provenance: input.provenance,
+      status: 'running',
+      startedAt: this.now(),
+      pid: session.getPid(),
+      outputTail: '',
+    };
+    const identity = { workspacePath: this.workspaceStateKey(input.workspacePath) };
+    const releaseState = this.runStates.retain(identity);
+    const settle = (
+      outcome: Pick<ScriptRunState, 'status' | 'exitCode' | 'signal' | 'message'>
+    ) => {
+      const next = { ...initial, ...outcome, finishedAt: this.now(), outputTail };
+      this.updateRun(input, runId, () => next);
+      resolveSettled(next);
+      releaseState();
+    };
     const activeRun: ActiveRun = {
       runId,
       settled,
@@ -263,18 +273,7 @@ export class ScriptsRuntime {
       settleReplaced: () => {
         if (activeRun.timer) clearTimeout(activeRun.timer);
         this.closePreviewSource(runKey);
-        const finishedAt = this.now();
-        this.updateRun(input, runId, (current) => {
-          const next: ScriptRunState = {
-            ...current,
-            status: 'cancelled',
-            finishedAt,
-            outputTail,
-            message: 'Replaced by a newer run',
-          };
-          resolveSettled(next);
-          return next;
-        });
+        settle({ status: 'cancelled', message: 'Replaced by a newer run' });
       },
     };
     if (input.timeoutMs !== undefined) {
@@ -288,22 +287,7 @@ export class ScriptsRuntime {
       }, input.timeoutMs);
     }
     this.active.set(runKey, activeRun);
-
-    const initial: ScriptRunState = {
-      runId,
-      script: input.script,
-      provenance: input.provenance,
-      status: 'running',
-      startedAt: this.now(),
-      pid: session.getPid(),
-      outputTail: '',
-    };
-    this.runStates({ workspacePath: this.workspaceStateKey(input.workspacePath) }).update(
-      (previous) => ({
-        ...previous,
-        [input.script]: initial,
-      })
-    );
+    this.runStates(identity).update((previous) => ({ ...previous, [input.script]: initial }));
     return ok(initial);
   }
 
