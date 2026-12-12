@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { err, ok } from '@emdash/shared';
+import { WireError } from '@emdash/wire/rpc';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -116,5 +117,82 @@ describe('CommitCard commit and push', () => {
     expect(git.push).toHaveBeenCalledTimes(1);
     expect(git.publishCurrentBranch).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  // The store rejects, instead of returning an error result, when the Wire call itself
+  // fails: the call deadline passes or the connection drops.
+  describe('when a git call throws', () => {
+    function selectAction(action: 'commit' | 'commit-push') {
+      mocks.taskView = {
+        diffView: { changesView, effectiveCommitAction: action, setCommitAction: vi.fn() },
+        prStore: null,
+      };
+    }
+
+    async function typeDraftAndClick(label: string) {
+      fireEvent.change(screen.getByPlaceholderText('Commit message'), {
+        target: { value: 'feat: ship it' },
+      });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: label })));
+    }
+
+    function expectIdleWithDraft(label: string) {
+      expect(screen.queryByText('Committing…')).toBeNull();
+      expect(screen.getByRole('button', { name: label })).toBeTruthy();
+      const message = screen.getByPlaceholderText<HTMLInputElement>('Commit message');
+      expect(message.disabled).toBe(false);
+      expect(message.value).toBe('feat: ship it');
+    }
+
+    it.each([
+      ['Commit', 'commit'],
+      ['Commit & Push', 'commit-push'],
+    ] as const)(
+      '%s returns to idle and keeps the draft when the commit throws',
+      async (label, action) => {
+        setup(true);
+        selectAction(action);
+        git.commit.mockRejectedValueOnce(
+          new WireError('TIMEOUT', "Wire call 'checkout.model.commit' timed out after 30000ms")
+        );
+        render(createElement(CommitCard));
+        await typeDraftAndClick(label);
+
+        expectIdleWithDraft(label);
+        expect(mocks.toastError.mock.calls).toEqual([
+          ["Failed to commit changes: Wire call 'checkout.model.commit' timed out after 30000ms"],
+        ]);
+        expect(git.push).not.toHaveBeenCalled();
+      }
+    );
+
+    it('returns to idle and reports a push failure when the push throws', async () => {
+      setup(true);
+      git.push.mockRejectedValueOnce(new WireError('DISCONNECTED', 'Wire transport disconnected'));
+      await commitAndPush();
+
+      expect(screen.queryByText('Pushing…')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Commit & Push' })).toBeTruthy();
+      expect(mocks.toastError.mock.calls).toEqual([
+        ['Failed to push: Wire transport disconnected'],
+      ]);
+    });
+
+    it('returns to idle and keeps the draft when auto-staging throws', async () => {
+      setup(true);
+      const stageAllFiles = vi.fn(async () => {
+        throw new Error('Git checkout changes are unavailable');
+      });
+      mocks.git = { ...git, stageAllFiles };
+      render(createElement(CommitCard, { autoStage: true }));
+      await typeDraftAndClick('Commit & Push');
+
+      expect(stageAllFiles).toHaveBeenCalledTimes(1);
+      expectIdleWithDraft('Commit & Push');
+      expect(mocks.toastError.mock.calls).toEqual([
+        ['Failed to commit changes: Git checkout changes are unavailable'],
+      ]);
+      expect(git.commit).not.toHaveBeenCalled();
+    });
   });
 });

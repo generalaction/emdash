@@ -106,7 +106,15 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     setPhase('committed');
     await new Promise((r) => setTimeout(r, 1000));
     setPhase('pushing');
-    const pushResult = git.isPublished ? await git.push() : await git.publishCurrentBranch();
+    let pushResult;
+    try {
+      pushResult = git.isPublished ? await git.push() : await git.publishCurrentBranch();
+    } catch (error) {
+      // The commit already landed, so report this as a failed push, not a failed commit.
+      toast.error(`Failed to push: ${errorMessage(error)}`);
+      setPhase('idle');
+      return;
+    }
     if (!pushResult.success) {
       toast.error(`Failed to push: ${formatPushErrorDetail(pushResult.error)}`);
       setPhase('idle');
@@ -144,8 +152,8 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
   };
 
   const actions = [
-    { id: 'commit', label: 'Commit', action: () => void doCommit() },
-    { id: 'commit-push', label: 'Commit & Push', action: () => void doCommitAndPush() },
+    { id: 'commit', label: 'Commit', action: doCommit },
+    { id: 'commit-push', label: 'Commit & Push', action: doCommitAndPush },
     ...(canCreatePr
       ? [
           {
@@ -154,11 +162,22 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
               repository?.providerRepository?.provider === 'gitlab'
                 ? 'Commit & Create MR'
                 : 'Commit & Create PR',
-            action: () => void doCommitAndCreatePr(),
+            action: doCommitAndCreatePr,
           },
         ]
       : []),
   ];
+
+  // A git store call can also reject (a Wire timeout, a dropped connection) instead of
+  // returning an error result. Report that too and return to idle, so the card is not left
+  // on its spinner; the draft is kept for a retry.
+  const runAction = (id: string) => {
+    const action = actions.find((a) => a.id === id)?.action;
+    void action?.().catch((error: unknown) => {
+      toast.error(`Failed to commit changes: ${errorMessage(error)}`);
+      setPhase('idle');
+    });
+  };
 
   const effectiveAction =
     diffView.effectiveCommitAction === 'commit-pr' && !canCreatePr
@@ -197,7 +216,7 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
             diffView.setCommitAction(id as 'commit' | 'commit-push' | 'commit-pr')
           }
           commitOnSelect={false}
-          onAction={(id) => actions.find((a) => a.id === id)?.action()}
+          onAction={runAction}
         />
       )}
       {phase === 'committing' && (
@@ -237,4 +256,8 @@ function StatusRow({ icon, label }: { icon: React.ReactNode; label: string }) {
       <span>{label}</span>
     </div>
   );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
