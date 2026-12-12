@@ -199,6 +199,64 @@ describe('EditorViewStore save failures', () => {
   });
 });
 
+describe('EditorViewStore deleted files', () => {
+  const tab = (tabId: string, path: string, dirty: boolean, kind = 'file') => ({
+    kind,
+    tabId,
+    resource: { path, entry: { key: path, dirty } },
+  });
+
+  function storeWithPanes(...tabsByPane: Array<Array<ReturnType<typeof tab>>>) {
+    const panes = tabsByPane.map((resolvedTabs) => ({ resolvedTabs, closeTab: vi.fn() }));
+    const store = new EditorViewStore(
+      { groups: panes.map((pane) => ({ pane })) } as unknown as PaneLayoutStore,
+      'project-1',
+      'workspace-1',
+      mementoHandle({ version: '1', expandedPaths: [] })
+    );
+    return { store, panes };
+  }
+
+  it('discards the unsaved edits of a deleted file before closing its tab', () => {
+    reloadFromDisk.mockClear();
+    const deleted = tab('deleted', '/repo/src/a.ts', true);
+    const { store, panes } = storeWithPanes([deleted, tab('other', '/repo/src/b.ts', true)]);
+    const { closeTab } = panes[0];
+
+    store.closeDeletedFiles([{ path: '/repo/src/a.ts', closesDescendants: false }]);
+
+    // Closing the tab asks nothing, and a buffer left unsaved would outlive it: quit would
+    // still count a file that can no longer be saved.
+    expect(reloadFromDisk).toHaveBeenCalledExactlyOnceWith(deleted.resource.entry);
+    expect(closeTab).toHaveBeenCalledExactlyOnceWith('deleted');
+    expect(reloadFromDisk.mock.invocationCallOrder[0]).toBeLessThan(
+      closeTab.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('closes the file tabs of a deleted folder and file in every pane and keeps the rest', () => {
+    reloadFromDisk.mockClear();
+    const unsaved = tab('unsaved', '/repo/src/a.ts', true);
+    const { store, panes } = storeWithPanes(
+      [unsaved, tab('sibling', '/repo/src-old/a.ts', true)],
+      [
+        tab('saved', '/repo/src/lib/b.ts', false),
+        tab('diff', '/repo/src/a.ts', true, 'diff'),
+        tab('notes', '/repo/notes.md', false),
+      ]
+    );
+
+    store.closeDeletedFiles([
+      { path: '/repo/src', closesDescendants: true },
+      { path: '/repo/notes.md', closesDescendants: false },
+    ]);
+
+    expect(panes[0].closeTab.mock.calls).toEqual([['unsaved']]);
+    expect(panes[1].closeTab.mock.calls).toEqual([['saved'], ['notes']]);
+    expect(reloadFromDisk).toHaveBeenCalledExactlyOnceWith(unsaved.resource.entry);
+  });
+});
+
 describe('save-conflict prompts', () => {
   type Answer = ReturnType<typeof deferred<Result<boolean, unknown>>>;
 
