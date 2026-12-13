@@ -113,6 +113,15 @@ export class SearchService {
     this.backfill();
   }
 
+  /**
+   * Replaces the index with the current records. For bulk writes that emit no entity events,
+   * such as the legacy import, which clears and refills the live database after `initialize()`
+   * has run.
+   */
+  rebuildIndex(): void {
+    this.backfill({ replace: true });
+  }
+
   async searchFiles(
     workspaceId: string,
     query: string,
@@ -461,13 +470,13 @@ export class SearchService {
     }
   }
 
-  private backfill(): void {
+  private backfill({ replace = false } = {}): void {
     try {
       const count = (
         this.deps.sqlite.prepare(`SELECT count(*) as n FROM search_index`).get() as { n: number }
       ).n;
 
-      if (count > 0) return;
+      if (count > 0 && !replace) return;
 
       const allTasks = this.deps.db
         .select({
@@ -501,6 +510,8 @@ export class SearchService {
       );
 
       this.deps.sqlite.transaction(() => {
+        // Deleted in the same transaction as the inserts, so a failed rebuild keeps the old rows.
+        if (replace) this.deps.sqlite.prepare(`DELETE FROM search_index`).run();
         for (const t of allTasks) {
           if (t.archivedAt) continue;
           const branchName = getProvisionedWorkspaceBranch({
