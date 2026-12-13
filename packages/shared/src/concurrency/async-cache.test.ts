@@ -67,6 +67,28 @@ describe('createAsyncCache', () => {
       await cache.dispose();
     });
 
+    it('evicts the least recently used entry after a get or set refreshes another', async () => {
+      const cache = createAsyncCache<string, string>({
+        key: (key) => key,
+        maxEntries: 2,
+        load: async (key) => key.toUpperCase(),
+      });
+
+      cache.set('a', 'A');
+      cache.set('b', 'B');
+      await expect(cache.get('a')).resolves.toBe('A');
+      cache.set('c', 'C');
+      expect(cache.peek('a')).toBe('A');
+      expect(cache.peek('b')).toBeUndefined();
+
+      cache.set('a', 'A2');
+      cache.set('d', 'D');
+      expect(cache.peek('a')).toBe('A2');
+      expect(cache.peek('c')).toBeUndefined();
+
+      await cache.dispose();
+    });
+
     it('repeated expired peeks stay stable and get() still reloads afterwards', async () => {
       const clock = createManualClock();
       const load = vi.fn(async (key: string) => `${key}:${clock.now()}`);
