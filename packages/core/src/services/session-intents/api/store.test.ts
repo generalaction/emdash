@@ -57,6 +57,62 @@ describe('createKvSessionIntentStore', () => {
     });
   });
 
+  it('writes a suspended state and its payload in one write, keeping the cause it had', async () => {
+    const store = createMemoryKeyValueStore();
+    const acp = createKvSessionIntentStore(store, 'acp', { now: () => 1 });
+    await acp.saveActive({
+      conversationId: 'conv-1',
+      payload: { held: [] },
+      sessionId: 'session-1',
+    });
+
+    // From active: the cause given is the one recorded.
+    await acp.saveIntentState({
+      conversationId: 'conv-1',
+      payload: { held: ['one'] },
+      sessionId: 'session-1',
+      suspendedCause: 'process-exited',
+    });
+    await expect(acp.list()).resolves.toEqual({
+      success: true,
+      data: [
+        {
+          conversationId: 'conv-1',
+          status: 'suspended',
+          suspendedCause: 'process-exited',
+          payload: { held: ['one'] },
+          sessionId: 'session-1',
+          updatedAt: 1,
+        },
+      ],
+    });
+
+    // From suspended: the payload changes, the cause does not.
+    await acp.saveIntentState({
+      conversationId: 'conv-1',
+      payload: { held: ['two'] },
+      sessionId: 'session-1',
+      suspendedCause: 'unsent-prompts',
+    });
+    await expect(acp.list()).resolves.toMatchObject({
+      success: true,
+      data: [
+        {
+          status: 'suspended',
+          suspendedCause: 'process-exited',
+          payload: { held: ['two'] },
+        },
+      ],
+    });
+
+    // Without a cause the same write is an ordinary active save.
+    await acp.saveIntentState({ conversationId: 'conv-1', payload: { held: [] } });
+    await expect(acp.list()).resolves.toMatchObject({
+      success: true,
+      data: [{ status: 'active', payload: { held: [] } }],
+    });
+  });
+
   it('ignores malformed entries when listing', async () => {
     const store = createKvSessionIntentStore(
       createMemoryKeyValueStore({

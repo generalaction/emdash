@@ -170,8 +170,11 @@ export interface ConversationSessionLifecycle extends SessionLifecycle {
   /** sessionStarted (when a report is given) + saveActive. */
   started(key: string, report?: ReportSessionStartedInput): void;
   providerSessionId(key: string, input: ReportProviderSessionIdInput): void;
-  /** Re-persist the active intent from activePayload. */
-  saveIntent(key: string): void;
+  /**
+   * Re-persist the intent from activePayload. With `suspendedCause` the write keeps the intent
+   * suspended (an already suspended one keeps its cause); without it the intent is active.
+   */
+  saveIntent(key: string, suspendedCause?: string): void;
   /** Prepare and commit an intent within the same FIFO slot, before later background writes. */
   persistIntent(
     key: string,

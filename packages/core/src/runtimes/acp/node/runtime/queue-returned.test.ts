@@ -1,7 +1,7 @@
 /**
  * Minimal variant (issue #3614): queued prompts the agent exited without getting are returned
- * once, in order, held in the runtime's memory until the composer removes them. What this
- * variant loses is pinned down at the end.
+ * once, in order, held until the composer removes them. They are written with the conversation's
+ * intent, so a restart keeps them. What still behaves as before is pinned down at the end.
  */
 import { createScope } from '@emdash/shared/concurrency';
 import { deferred } from '@emdash/shared/testing';
@@ -423,17 +423,21 @@ describe('what this variant loses or leaves as before', () => {
     await rt.dispose();
   });
 
-  it.each(['app quit', 'runtime restart'])('LOST: %s before the chat has taken them', async () => {
-    const { h, rt, input, kill } = await workingWithTwoQueued();
-    await kill();
-    await rt.dispose(); // both end the runtime process that held them
-    const relaunched = new AcpRuntime(h.deps);
-    await relaunched.reconcile();
-    await relaunched.attachSession({ ...input, sessionId: 'session-1' });
-    expect(state(relaunched)?.returnedPrompts).toBeUndefined();
-    expect(sentTexts(h)).toEqual(['first']);
-    await relaunched.dispose();
-  });
+  it.each(['app quit', 'runtime restart'])(
+    '%s before the chat has taken them keeps them',
+    async () => {
+      const { h, rt, input, kill } = await workingWithTwoQueued();
+      await kill();
+      await rt.dispose(); // both end the runtime process that held them
+      const relaunched = new AcpRuntime(h.deps);
+      await relaunched.reconcile();
+      await relaunched.attachSession({ ...input, sessionId: 'session-1' });
+      // Held with the conversation's intent, so the next run publishes them again.
+      expect(returnedTexts(relaunched)).toEqual(['queued one', 'queued two']);
+      expect(sentTexts(h)).toEqual(['first']);
+      await relaunched.dispose();
+    }
+  );
 
   it('as on main: stopping the chat with messages queued sends them into the teardown', async () => {
     const { h, rt, turn, first } = await workingWithTwoQueued();
