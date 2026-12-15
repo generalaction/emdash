@@ -1,3 +1,5 @@
+const HAS_TIMEZONE = /(?:z|[+-]\d{2}:?\d{2})$/i;
+
 /**
  * Parse a timestamp coming from the app's persistence or API layers.
  *
@@ -7,8 +9,8 @@
  * before parsing. Dropping this silently corrupts displayed times by the local
  * UTC offset.
  *
- * Strings that already carry timezone information (`Z` or a `+hh:mm` offset)
- * are parsed as-is.
+ * Strings that already carry timezone information (`Z`, or a `+hh:mm` / `-hh:mm`
+ * offset, with or without the colon) are parsed as-is.
  */
 export function parseTimestamp(input: string | number | Date): Date | null {
   if (input instanceof Date) return input;
@@ -20,7 +22,7 @@ export function parseTimestamp(input: string | number | Date): Date | null {
   const raw = String(input).trim();
   if (!raw) return null;
 
-  const normalized = raw.includes('Z') || raw.includes('+') ? raw : raw.replace(' ', 'T') + 'Z';
+  const normalized = HAS_TIMEZONE.test(raw) ? raw : raw.replace(' ', 'T') + 'Z';
   const d = new Date(normalized);
   return Number.isNaN(d.getTime()) ? null : d;
 }
