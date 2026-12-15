@@ -3,6 +3,7 @@ import { PlusIcon, WrenchIcon } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '../../primitives/button';
 import { SearchInput } from '../../primitives/search-input';
+import { Select } from '../../primitives/select';
 import { PageLayout, type PageNavItem, type PageSidebarMenuItem } from './index';
 
 const meta: Meta = {
@@ -141,7 +142,7 @@ const SETTINGS_ITEMS = [
   },
 ] satisfies PageNavItem[];
 
-function SettingsDemo() {
+function SettingsDemo({ responsive = false }: { responsive?: boolean }) {
   const [tab, setTab] = React.useState('general');
 
   return (
@@ -154,8 +155,30 @@ function SettingsDemo() {
       }}
     >
       <PageLayout
+        responsiveSidebar={responsive}
         sidebar={
           <PageLayout.SidebarMenu
+            compactMenu={
+              responsive && (
+                <Select.Root value={tab} onValueChange={(id) => id && setTab(id)}>
+                  <Select.Trigger aria-label="Settings page">
+                    {SETTINGS_ITEMS.find((item) => item.id === tab)?.label}
+                  </Select.Trigger>
+                  <Select.Content>
+                    {SETTINGS_ITEMS.map((item) => (
+                      <Select.Item
+                        key={item.id}
+                        value={item.id}
+                        disabled={'isExternal' in item && item.isExternal}
+                      >
+                        {item.label}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              )
+            }
+            header={responsive && <SearchInput placeholder="Search settings" />}
             items={SETTINGS_ITEMS}
             activeId={tab}
             onSelect={(item) => {
@@ -192,6 +215,14 @@ function SettingsDemo() {
 export const SettingsStyle: Story = {
   name: 'Settings style — sidebar + content (max-w-4xl)',
   render: () => <SettingsDemo />,
+};
+
+export const NarrowSettings: Story = {
+  render: () => (
+    <div style={{ width: '25rem' }}>
+      <SettingsDemo responsive />
+    </div>
+  ),
 };
 
 // ── 3. Automations style — content-only, no sidebar ──────────────────────────

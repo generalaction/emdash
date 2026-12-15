@@ -4,7 +4,14 @@ import {
   type PageNavSection,
   type PageSidebarMenuItem,
 } from '@emdash/ui/react/patterns';
-import { Breadcrumbs, Icon, Kbd, SearchInput } from '@emdash/ui/react/primitives';
+import {
+  Breadcrumbs,
+  DropdownMenu,
+  Icon,
+  Kbd,
+  SearchInput,
+  TriggerButton,
+} from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -73,6 +80,20 @@ export const SettingsPage = observer(function SettingsPage({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // The portal outlives its trigger when the container switches to sidebar navigation.
+  useEffect(() => {
+    const trigger = menuTriggerRef.current;
+    if (!menuOpen || !trigger) return;
+    const observer = new ResizeObserver(() => {
+      if (!trigger.checkVisibility()) setMenuOpen(false);
+    });
+    observer.observe(trigger);
+    return () => observer.disconnect();
+  }, [menuOpen]);
+
   const query = searchQuery.trim();
   const isSearching = query.length > 0;
   const activePage = settingsPageContributions.find(({ id }) => id === activeTab);
@@ -151,14 +172,65 @@ export const SettingsPage = observer(function SettingsPage({
     { enabled: true }
   );
 
+  const menuLabel = visibleItems.length ? activePage?.label : 'No settings found';
+  const selectPage = (item: PageNavItem) => {
+    const page = settingsPageContributions.find(({ id }) => id === item.id);
+    if (page) onTabChange(page.id);
+  };
+  const viewDocs = () => void openExternal('https://docs.emdash.sh');
+  const docsLabel = (
+    <>
+      <Icon name="external-link" size="sm" />
+      <span>View Docs</span>
+    </>
+  );
+
   return (
     <SettingsSearchProvider query={searchQuery} setQuery={setSearchQuery}>
       <PageLayout
+        responsiveSidebar
         sidebar={
           <PageLayout.SidebarMenu
             items={visibleItems}
             activeId={activeTab}
             draggable
+            compactMenu={
+              <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
+                <DropdownMenu.Trigger
+                  ref={menuTriggerRef}
+                  render={<TriggerButton aria-label={`Settings page, ${menuLabel}`} />}
+                >
+                  {menuLabel}
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content
+                  width="content"
+                  finalFocus={() =>
+                    menuTriggerRef.current?.checkVisibility() ? true : searchInputRef.current
+                  }
+                  className="[-webkit-app-region:no-drag] *:[-webkit-app-region:no-drag]"
+                >
+                  {visibleItems.map((item) =>
+                    item.kind ? (
+                      <div key={item.label} className="px-2 py-1.5 text-xs text-foreground-muted">
+                        {item.label}
+                      </div>
+                    ) : (
+                      <DropdownMenu.Item
+                        key={item.id}
+                        aria-current={item.id === activeTab ? 'page' : undefined}
+                        onClick={() => selectPage(item)}
+                      >
+                        {item.label}
+                        {item.badge && <DropdownMenu.Shortcut>{item.badge}</DropdownMenu.Shortcut>}
+                        {item.id === activeTab && <Icon name="check" size="sm" />}
+                      </DropdownMenu.Item>
+                    )
+                  )}
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Item onClick={viewDocs}>{docsLabel}</DropdownMenu.Item>
+                </DropdownMenu.Content>
+              </DropdownMenu.Root>
+            }
             header={
               <SearchInput
                 ref={searchInputRef}
@@ -176,16 +248,12 @@ export const SettingsPage = observer(function SettingsPage({
               <button
                 type="button"
                 className="flex h-8 w-full items-center gap-2 rounded-md px-3 text-sm font-normal text-foreground-muted transition-colors hover:bg-background-1 hover:text-foreground"
-                onClick={() => void openExternal('https://docs.emdash.sh')}
+                onClick={viewDocs}
               >
-                <Icon name="external-link" size="sm" />
-                <span>View Docs</span>
+                {docsLabel}
               </button>
             }
-            onSelect={(item) => {
-              const page = settingsPageContributions.find(({ id }) => id === item.id);
-              if (page) onTabChange(page.id);
-            }}
+            onSelect={selectPage}
           />
         }
       >

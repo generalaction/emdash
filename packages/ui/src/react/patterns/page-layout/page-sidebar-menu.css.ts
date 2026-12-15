@@ -1,12 +1,33 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import type { RecipeVariants } from '@vanilla-extract/recipes';
+import { narrowSidebar } from './page-layout.css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
 
 type CSSExtra = { [key: string]: string };
 
+export const compactMenu = style({
+  display: 'none',
+  flexShrink: 0,
+  ...({ WebkitAppRegion: 'no-drag' } as CSSExtra),
+  '@container': { [narrowSidebar]: { display: 'flex' } },
+});
+
 export const wrapper = style({
+  '@container': {
+    [narrowSidebar]: {
+      gridArea: '1 / 1',
+      zIndex: 11,
+      minHeight: 0,
+      height: '2.5rem',
+      flexDirection: 'row',
+      alignItems: 'start',
+      gap: '0.5rem',
+      padding: '0 1rem',
+      backgroundColor: vars.background,
+    },
+  },
   position: 'sticky',
   top: 0,
   alignSelf: 'start',
@@ -20,6 +41,9 @@ export const wrapper = style({
 });
 
 export const header = style({
+  '@container': {
+    [narrowSidebar]: { flex: 1, minWidth: 0, marginBottom: 0 },
+  },
   width: '13rem',
   flexShrink: 0,
   marginBottom: '0.75rem',
@@ -27,6 +51,7 @@ export const header = style({
 });
 
 export const nav = style({
+  '@container': { [narrowSidebar]: { display: 'none' } },
   display: 'flex',
   width: '13rem',
   flex: 1,
@@ -39,6 +64,7 @@ export const nav = style({
 });
 
 export const footer = style({
+  '@container': { [narrowSidebar]: { display: 'none' } },
   width: '13rem',
   flexShrink: 0,
   marginTop: '0.75rem',
