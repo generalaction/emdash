@@ -53,6 +53,7 @@ export function AgentSignInModal({
   const machineName = useMachineName(host);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const terminalHostRef = useRef<HTMLDivElement | null>(null);
   const bindingRef = useRef<AcpAuthLoginBinding | null>(null);
   const handledUrlsRef = useRef(new Set<string>());
@@ -147,6 +148,7 @@ export function AgentSignInModal({
         }
         bindingRef.current = binding;
         setReady(true);
+        if (!binding.hasOutput) return;
         // Force so the fresh PTY converges to the measured grid even though
         // the host size has not changed since the mount-time resize.
         resize(true);
@@ -186,6 +188,7 @@ export function AgentSignInModal({
         // The binding judges this dialog's own login from every snapshot since before it started,
         // so a login that ended before this reaction was installed still completes the dialog.
         if (binding.status.loginSucceeded()) {
+          setUnconfirmed(false);
           closedRef.current = true;
           closeConfirms();
           void binding.dispose(false);
@@ -194,6 +197,10 @@ export function AgentSignInModal({
           return;
         }
 
+        if (!binding.hasOutput) {
+          setUnconfirmed(true);
+          return;
+        }
         const pendingUrl = state.login?.pendingUrl;
         if (!pendingUrl || handledUrlsRef.current.has(pendingUrl.id)) return;
         handledUrlsRef.current.add(pendingUrl.id);
@@ -214,8 +221,14 @@ export function AgentSignInModal({
         <div className="relative h-full">
           <div
             ref={terminalHostRef}
+            hidden={unconfirmed}
             className="h-full rounded-md border border-border bg-(--xterm-bg)"
           />
+          {unconfirmed && (
+            <div role="status" className="p-4 text-sm">
+              The terminal closed. Sign-in hasn’t been confirmed. Close this dialog to try again.
+            </div>
+          )}
           {!ready && !error && (
             <div className="absolute inset-0 flex items-center justify-center gap-2 bg-background/60 text-sm text-foreground-muted">
               <Loader2 className="h-4 w-4 animate-spin" />
