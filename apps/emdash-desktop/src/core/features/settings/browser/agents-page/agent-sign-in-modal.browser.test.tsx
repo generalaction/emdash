@@ -7,7 +7,7 @@ import type {
 import { ok } from '@emdash/shared';
 import { Dialog } from '@emdash/ui/react/primitives';
 import { LiveLogSource } from '@emdash/wire/live';
-import { defineContract } from '@emdash/wire/rpc';
+import { defineContract, WireError } from '@emdash/wire/rpc';
 import { cell, expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -64,7 +64,8 @@ beforeEach(() => {
  */
 async function mount(
   initial: AuthStatusModelState = signingIn(),
-  early: Array<AuthStatusModelState | { list: AgentConfigList }> = []
+  early: Array<AuthStatusModelState | { list: AgentConfigList }> = [],
+  loginOutput?: () => LiveLogSource | null
 ) {
   const observed = vi.fn();
   const list = cell(agents({ status: initial.status, login: null }), {
@@ -76,7 +77,12 @@ async function mount(
     auth: agentsContract.auth,
     loginOutput: agentsContract.loginOutput,
   });
-  const wire = createTestWire(contract, { auth, loginOutput: () => output }, { validate: 'full' });
+  const wire = createTestWire(
+    contract,
+    { auth, loginOutput: loginOutput ?? (() => output) },
+    { validate: 'full' }
+  );
+  const sendLoginInput = vi.fn(async () => ok());
   const cancelLogin = vi.fn(async () => ok());
   const markUrlHandled = vi.fn(async () => ok());
   mocks.client.mockResolvedValue({
@@ -90,6 +96,7 @@ async function mount(
     },
     resizeLogin: async () => ok(),
     cancelLogin,
+    sendLoginInput,
     markUrlHandled,
   });
   onTestFinished(async () => {
@@ -114,6 +121,7 @@ async function mount(
   return {
     view,
     cancelLogin,
+    sendLoginInput,
     markUrlHandled,
     observed,
     output,
@@ -286,8 +294,112 @@ it.each([signingIn(), reauth])(
   }
 );
 
+it.each([signingIn(), reauth])(
+  'completes after the host released output before attachment ($status.kind)',
+  async (initial) => {
+    const { view, cancelLogin, observed } = await mount(
+      initial,
+      [exited(initial, 0), authenticated],
+      () => null
+    );
+    await vi.waitFor(() => expect(mocks.complete).toHaveBeenCalledOnce());
+    await expect.element(view.getByText(/Sign-in hasn’t been confirmed/)).not.toBeInTheDocument();
+    expect(cancelLogin).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(observed).toHaveBeenLastCalledWith(false));
+  }
+);
+
+it.each([signingIn(), reauth])(
+  'waits for verification when output disappears before the refresh ($status.kind)',
+  async (initial) => {
+    const { cancelLogin, publish, observed } = await mount(
+      initial,
+      [exited(initial, 0)],
+      () => null
+    );
+    expect(mocks.complete).not.toHaveBeenCalled();
+    await publish(authenticated);
+    expect(mocks.complete).toHaveBeenCalledOnce();
+    expect(cancelLogin).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(observed).toHaveBeenLastCalledWith(false));
+  }
+);
+
 const cancelled = (initial: typeof reauth) => ({ status: initial.status, login: null });
 const otherLogin = { ...signingIn(), login: { ...signingIn().login, startedAt: 2 } };
+it('keeps unrelated output errors even after a verified login', async () => {
+  const { view, cancelLogin, observed } = await mount(
+    reauth,
+    [exited(reauth, 0), authenticated],
+    () => {
+      throw new WireError('DISCONNECTED', 'Lost connection');
+    }
+  );
+  await expect.element(view.getByText('Lost connection')).toBeVisible();
+  expect(mocks.complete).not.toHaveBeenCalled();
+  expect(cancelLogin).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(observed).toHaveBeenLastCalledWith(false));
+});
+
+it.each([
+  { name: 'running re-login', early: [reauth] },
+  { name: 'failure', early: [exited(reauth, 1)] },
+  { name: 'signal', early: [exited(reauth, 0, 'SIGTERM')] },
+  { name: 'replacement', early: [otherLogin, exited(otherLogin, 0)] },
+])('preserves missing output errors for a $name', async ({ early }) => {
+  const { view, publish, observed } = await mount(reauth, early, () => null);
+  await expect.element(view.getByText(/Unknown live topic/)).toBeVisible();
+  await vi.waitFor(() => expect(observed).toHaveBeenLastCalledWith(false));
+  await publish(authenticated);
+  expect(mocks.complete).not.toHaveBeenCalled();
+});
+
+it.each([
+  { name: 'failed', after: { status: { kind: 'unauthenticated' }, login: null } },
+  { name: 'interrupted', after: { status: { kind: 'unknown' }, login: null } },
+  { name: 'still authenticated', after: authenticated },
+] as const)(
+  'requires a witnessed exit after an earlier probe cleared the login ($name)',
+  async ({ after }) => {
+    // A probe started before sign-in clears the running record. A subsequent failure or
+    // signal then has no record to annotate, so only the final refresh reaches the dialog.
+    const { view, publish } = await mount(signingIn(), [authenticated, after], () => null);
+    expect(mocks.complete).not.toHaveBeenCalled();
+    await expect.element(view.getByText(/Unknown live topic/)).toBeVisible();
+    await publish(authenticated);
+    expect(mocks.complete).not.toHaveBeenCalled();
+  }
+);
+
+it('explains a missing terminal while unverified and keeps watching for a late success', async () => {
+  const ended = exited(signingIn(), 0);
+  const { view, publish, sendLoginInput } = await mount(signingIn(), [ended], () => null);
+  const notice = view.getByText(/Sign-in hasn’t been confirmed/);
+  await expect.element(notice).toBeVisible();
+  // A negative refresh keeps the exited login record. It can also be the last update.
+  await publish({ ...ended, status: { kind: 'unauthenticated' } });
+  await expect.element(notice).toBeVisible();
+  await userEvent.keyboard('x');
+  expect(sendLoginInput).not.toHaveBeenCalled();
+  expect(mocks.complete).not.toHaveBeenCalled();
+  await publish(authenticated);
+  expect(mocks.complete).toHaveBeenCalledOnce();
+});
+
+it('ignores verification after dismissal while the output is gone', async () => {
+  const { view, publish, observed, cancelLogin } = await mount(
+    reauth,
+    [exited(reauth, 0)],
+    () => null
+  );
+  await clickClose(view);
+  await publish(authenticated);
+  expect(mocks.complete).not.toHaveBeenCalled();
+  await cleanup();
+  await vi.waitFor(() => expect(observed).toHaveBeenLastCalledWith(false));
+  expect(cancelLogin).toHaveBeenCalledOnce();
+});
+
 it.each([
   { name: 'exit 1, not signed in', initial: signingIn(), early: [exited(signingIn(), 1)] },
   { name: 'exit 1, still signed in', initial: reauth, early: [exited(reauth, 1)] },
