@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -859,4 +859,27 @@ describe('GitCheckout', () => {
       await cleanup();
     }
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'treats glob characters in a reverted path literally',
+    async () => {
+      const { repo, checkout, cleanup } = await makeCheckout();
+      try {
+        // `[id].tsx` (a Next.js dynamic route) is also a pathspec glob that matches `i.tsx`.
+        await writeFile(path.join(repo, 'i.tsx'), 'one\n', 'utf8');
+        await execFileAsync('git', ['add', 'i.tsx'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'add i'], { cwd: repo });
+        await writeFile(path.join(repo, 'i.tsx'), 'unsaved work\n', 'utf8');
+        await writeFile(path.join(repo, '[id].tsx'), 'new\n', 'utf8');
+
+        const result = await checkout.revert(['[id].tsx']);
+
+        expect(result.success).toBe(true);
+        await expect(readFile(path.join(repo, 'i.tsx'), 'utf8')).resolves.toBe('unsaved work\n');
+        await expect(access(path.join(repo, '[id].tsx'))).rejects.toThrow();
+      } finally {
+        await cleanup();
+      }
+    }
+  );
 });

@@ -52,6 +52,9 @@ import { execGitWithProgress } from '#runtimes/git/node/exec/transfer-progress';
 import type { BoundExec } from '#services/exec/api';
 import { assertSafeRevision, checkoutFailures, InvalidCheckoutPathError } from './errors';
 
+/** Paths are file names, not patterns: `[id].tsx` must not also match `i.tsx`. */
+const LITERAL_PATHSPECS = '--literal-pathspecs';
+
 type GitCheckoutOptions = {
   identity: CheckoutIdentity;
   exec: BoundExec;
@@ -93,14 +96,14 @@ export class GitCheckout {
   async stage(paths: string[]): Promise<Result<void, GitCommandError>> {
     if (paths.length === 0) return ok(undefined);
     return this.commandMutation(() =>
-      this.exec.exec(['add', '--', ...this.toRelativePaths(paths)])
+      this.exec.exec([LITERAL_PATHSPECS, 'add', '--', ...this.toRelativePaths(paths)])
     );
   }
 
   async unstage(paths: string[]): Promise<Result<void, GitCommandError>> {
     if (paths.length === 0) return ok(undefined);
     return this.commandMutation(() =>
-      this.exec.exec(['reset', 'HEAD', '--', ...this.toRelativePaths(paths)])
+      this.exec.exec([LITERAL_PATHSPECS, 'reset', 'HEAD', '--', ...this.toRelativePaths(paths)])
     );
   }
 
@@ -130,15 +133,15 @@ export class GitCheckout {
       const indexedPathSet = new Set(indexedPaths);
       const headOnlyPaths = headPaths.filter((filePath) => !indexedPathSet.has(filePath));
       if (indexedPaths.length > 0) {
-        await this.exec.exec(['checkout', '--', ...indexedPaths]);
+        await this.exec.exec([LITERAL_PATHSPECS, 'checkout', '--', ...indexedPaths]);
       }
       if (headOnlyPaths.length > 0) {
-        await this.exec.exec(['checkout', 'HEAD', '--', ...headOnlyPaths]);
+        await this.exec.exec([LITERAL_PATHSPECS, 'checkout', 'HEAD', '--', ...headOnlyPaths]);
       }
       const trackedPathSet = new Set([...indexedPaths, ...headPaths]);
       const untrackedPaths = relativePaths.filter((filePath) => !trackedPathSet.has(filePath));
       if (untrackedPaths.length > 0) {
-        await this.exec.exec(['clean', '-fd', '--', ...untrackedPaths]);
+        await this.exec.exec([LITERAL_PATHSPECS, 'clean', '-fd', '--', ...untrackedPaths]);
       }
     });
   }
@@ -337,13 +340,14 @@ export class GitCheckout {
   }
 
   private async getIndexedPaths(paths: string[]): Promise<string[]> {
-    const { stdout } = await this.exec.exec(['ls-files', '-z', '--', ...paths]);
+    const { stdout } = await this.exec.exec([LITERAL_PATHSPECS, 'ls-files', '-z', '--', ...paths]);
     return [...new Set(stdout.split('\0').filter(Boolean))];
   }
 
   private async getHeadPaths(paths: string[]): Promise<string[]> {
     try {
       const { stdout } = await this.exec.exec([
+        LITERAL_PATHSPECS,
         'ls-tree',
         '-z',
         '--name-only',
