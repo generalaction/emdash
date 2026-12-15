@@ -860,26 +860,94 @@ describe('GitCheckout', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'treats glob characters in a reverted path literally',
-    async () => {
-      const { repo, checkout, cleanup } = await makeCheckout();
+  // `[id].tsx` (a Next.js dynamic route) is also a pathspec glob that matches `i.tsx`.
+  describe.skipIf(process.platform === 'win32')('file names with glob characters', () => {
+    async function makeGlobCheckout() {
+      const made = await makeCheckout();
+      const { repo } = made;
+      await writeFile(path.join(repo, 'i.tsx'), 'one\n', 'utf8');
+      await writeFile(path.join(repo, '[id].tsx'), 'one\n', 'utf8');
+      await execFileAsync('git', ['add', '-A'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'add routes'], { cwd: repo });
+      await writeFile(path.join(repo, 'i.tsx'), 'unsaved work\n', 'utf8');
+      await writeFile(path.join(repo, '[id].tsx'), 'two\n', 'utf8');
+      const stagedFiles = async () => {
+        const { stdout } = await execFileAsync('git', ['diff', '--cached', '--name-only'], {
+          cwd: repo,
+        });
+        return stdout.split('\n').filter(Boolean);
+      };
+      return { ...made, stagedFiles };
+    }
+
+    it('reverts only the named tracked file', async () => {
+      const { repo, checkout, cleanup } = await makeGlobCheckout();
       try {
-        // `[id].tsx` (a Next.js dynamic route) is also a pathspec glob that matches `i.tsx`.
-        await writeFile(path.join(repo, 'i.tsx'), 'one\n', 'utf8');
-        await execFileAsync('git', ['add', 'i.tsx'], { cwd: repo });
-        await execFileAsync('git', ['commit', '-m', 'add i'], { cwd: repo });
-        await writeFile(path.join(repo, 'i.tsx'), 'unsaved work\n', 'utf8');
-        await writeFile(path.join(repo, '[id].tsx'), 'new\n', 'utf8');
+        const result = await checkout.revert(['[id].tsx']);
+
+        expect(result.success).toBe(true);
+        await expect(readFile(path.join(repo, 'i.tsx'), 'utf8')).resolves.toBe('unsaved work\n');
+        await expect(readFile(path.join(repo, '[id].tsx'), 'utf8')).resolves.toBe('one\n');
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('reverts only the named file when its deletion is staged', async () => {
+      const { repo, checkout, cleanup } = await makeGlobCheckout();
+      try {
+        await execFileAsync('git', ['rm', '-f', '--', ':(literal)[id].tsx'], { cwd: repo });
 
         const result = await checkout.revert(['[id].tsx']);
 
         expect(result.success).toBe(true);
         await expect(readFile(path.join(repo, 'i.tsx'), 'utf8')).resolves.toBe('unsaved work\n');
-        await expect(access(path.join(repo, '[id].tsx'))).rejects.toThrow();
+        await expect(readFile(path.join(repo, '[id].tsx'), 'utf8')).resolves.toBe('one\n');
       } finally {
         await cleanup();
       }
-    }
-  );
+    });
+
+    it('removes only the named untracked file', async () => {
+      const { repo, checkout, cleanup } = await makeGlobCheckout();
+      try {
+        await writeFile(path.join(repo, '[ab].tsx'), 'new\n', 'utf8');
+        await writeFile(path.join(repo, 'a.tsx'), 'also new\n', 'utf8');
+
+        const result = await checkout.revert(['[ab].tsx']);
+
+        expect(result.success).toBe(true);
+        await expect(readFile(path.join(repo, 'a.tsx'), 'utf8')).resolves.toBe('also new\n');
+        await expect(access(path.join(repo, '[ab].tsx'))).rejects.toThrow();
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('stages only the named file', async () => {
+      const { checkout, stagedFiles, cleanup } = await makeGlobCheckout();
+      try {
+        const result = await checkout.stage(['[id].tsx']);
+
+        expect(result.success).toBe(true);
+        await expect(stagedFiles()).resolves.toEqual(['[id].tsx']);
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('unstages only the named file', async () => {
+      const { repo, checkout, stagedFiles, cleanup } = await makeGlobCheckout();
+      try {
+        await execFileAsync('git', ['add', '-A'], { cwd: repo });
+
+        const result = await checkout.unstage(['[id].tsx']);
+
+        expect(result.success).toBe(true);
+        await expect(stagedFiles()).resolves.toEqual(['i.tsx']);
+      } finally {
+        await cleanup();
+      }
+    });
+  });
 });
