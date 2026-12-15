@@ -560,6 +560,76 @@ describe('state expose bridge', () => {
     await lease.release();
     await provider.dispose();
   });
+
+  it('skips unchanged stale-to-live replacements when publish mode is replace-if-changed while settling mutations', async () => {
+    const clock = createManualClock();
+    const scope = createScope();
+    let count = 1;
+    const model = query({
+      fetch: async () => ({ count }),
+      debounceMs: 0,
+      clock,
+      scope,
+    });
+    const provider = expose(
+      contract,
+      { value: model },
+      {
+        publish: { value: 'replace-if-changed' },
+        mutations: {
+          async increment(context) {
+            count += context.input.by;
+            await context.observed('value', model.refresh({ mutationIds: [context.mutationId] }));
+            return ok<void>();
+          },
+        },
+      }
+    );
+    const lease = provider.acquireState({ id: 'one' }, 'value');
+    await clock.advanceBy(0);
+    const source = await lease.ready();
+    const updates: unknown[] = [];
+    const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+    try {
+      model.invalidate();
+      await clock.advanceBy(0);
+      expect(updates).toHaveLength(0);
+
+      // An unchanged mutation still settles with the current cursor without emitting.
+      const noopMutation = await provider.runMutation('increment', {
+        key: { id: 'one' },
+        input: { by: 0 },
+        mutationId: 'm-noop',
+      });
+      expect(noopMutation).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { generation: expect.any(Number), sequence: 0 } }] },
+      });
+      expect(updates).toHaveLength(0);
+
+      // A real change emits a single root replacement carrying its mutationId.
+      const changedMutation = await provider.runMutation('increment', {
+        key: { id: 'one' },
+        input: { by: 2 },
+        mutationId: 'm-change',
+      });
+      expect(changedMutation).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { generation: expect.any(Number), sequence: 1 } }] },
+      });
+      expect(updates).toHaveLength(1);
+      expect(updates[0]).toMatchObject({
+        delta: [{ op: 'replace', path: [], value: { count: 3 } }],
+        mutationIds: ['m-change'],
+      });
+    } finally {
+      unsubscribe();
+      await lease.release();
+      await provider.dispose();
+      await scope.dispose();
+    }
+  });
 });
 
 function deferred<T>(): {

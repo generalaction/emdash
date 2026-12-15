@@ -1,4 +1,4 @@
-import { createEmitter, type Unsubscribe } from '@emdash/shared';
+import { createEmitter, isDeepEqual, type Unsubscribe } from '@emdash/shared';
 import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../../api/channel';
 import { type Patch, produceWithPatches } from './immer-setup';
 
@@ -98,6 +98,16 @@ export class LiveStateSource<T> {
       mutationIds: options.mutationIds,
     });
     return this.cursor;
+  }
+
+  /**
+   * Replaces the complete value only when it differs structurally from the
+   * current state, comparing directly against `current` without cloning and
+   * returning the current cursor without emitting when unchanged.
+   */
+  replaceIfChanged(next: T, options: LiveStateSourceProduceOptions = {}): LiveCursor {
+    if (isDeepEqual(this.current, next)) return this.cursor;
+    return this.replace(next, options);
   }
 
   /**

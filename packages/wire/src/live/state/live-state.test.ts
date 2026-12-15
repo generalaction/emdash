@@ -191,4 +191,28 @@ describe('LiveStateSource and LiveStateClient', () => {
       vi.useRealTimers();
     }
   });
+
+  it('skips emitting in replaceIfChanged when structurally equal and emits root replace with mutationIds when changed', () => {
+    const server = new LiveStateSource<State>(makeState(), 1000);
+    const updates: unknown[] = [];
+    server.subscribe((update) => updates.push(update));
+
+    const unchanged = server.replaceIfChanged(makeState(), { mutationIds: ['m0'] });
+    expect(unchanged).toEqual({ generation: 1000, sequence: 0 });
+    expect(updates).toHaveLength(0);
+
+    const changed = server.replaceIfChanged(makeState({ count: 7 }), { mutationIds: ['m1'] });
+    expect(changed).toEqual({ generation: 1000, sequence: 1 });
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      baseSequence: 0,
+      sequence: 1,
+      delta: [{ op: 'replace', path: [], value: { count: 7, label: 'initial' } }],
+      mutationIds: ['m1'],
+    });
+
+    const unchangedAfter = server.replaceIfChanged(makeState({ count: 7 }));
+    expect(unchangedAfter).toEqual({ generation: 1000, sequence: 1 });
+    expect(updates).toHaveLength(1);
+  });
 });

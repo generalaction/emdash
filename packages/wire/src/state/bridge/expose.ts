@@ -51,7 +51,7 @@ export type ExposedStates<Group extends LiveModelDef> = {
     | ExposedStateResolver<Group, Name>;
 };
 
-export type ExposedPublishMode = 'replace' | 'diff';
+export type ExposedPublishMode = 'replace' | 'replace-if-changed' | 'diff';
 
 export type ExposedPublishOptions<Group extends LiveModelDef> =
   | ExposedPublishMode
@@ -335,13 +335,17 @@ export function expose<Group extends LiveModelDef>(
     current: Snapshot<unknown>
   ): LiveCursor {
     const mutationIds = current.mutationIds ? [...current.mutationIds] : undefined;
-    if (publishMode(record) === 'diff') {
+    const mode = publishMode(record);
+    if (mode === 'diff') {
       return liveState.produce(
         (draft) => {
           return assignDraft(draft, current.value) as never;
         },
         { mutationIds }
       );
+    }
+    if (mode === 'replace-if-changed') {
+      return liveState.replaceIfChanged(current.value, { mutationIds });
     }
     return liveState.replace(current.value, { mutationIds });
   }
