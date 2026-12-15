@@ -20,7 +20,7 @@ import type {
 } from '../../api/define';
 import type { WireInstrumentation } from '../../api/instrumentation';
 import type { LeasedLiveModelProvider } from '../../live/replica/leased-provider';
-import { LiveStateSource } from '../../live/state/source';
+import { LiveStateSource, type LiveStateDiff } from '../../live/state/source';
 import {
   StateNode,
   observe,
@@ -44,18 +44,29 @@ export type ExposedStateResolver<Group extends LiveModelDef, Name extends StateN
   | Readable<LiveStateData<LiveModelStates<Group>[Name]> | undefined>
   | Promise<Readable<LiveStateData<LiveModelStates<Group>[Name]> | undefined>>;
 
+type ExposedStateEntry<Group extends LiveModelDef, Name extends StateName<Group>> =
+  | Readable<LiveStateData<LiveModelStates<Group>[Name]> | undefined>
+  | Promise<Readable<LiveStateData<LiveModelStates<Group>[Name]> | undefined>>
+  | ExposedStateResolver<Group, Name>;
+
 export type ExposedStates<Group extends LiveModelDef> = {
-  [Name in StateName<Group>]:
-    | Readable<LiveStateData<LiveModelStates<Group>[Name]> | undefined>
-    | Promise<Readable<LiveStateData<LiveModelStates<Group>[Name]> | undefined>>
-    | ExposedStateResolver<Group, Name>;
+  [Name in StateName<Group>]: ExposedStateEntry<Group, Name>;
 };
 
-export type ExposedPublishMode = 'replace' | 'diff';
+export type ExposedPublishMode = 'replace' | 'replace-if-changed' | 'diff';
+
+export type ExposedStatePublish<T> =
+  | ExposedPublishMode
+  | {
+      readonly mode: 'bounded-diff';
+      readonly diff: LiveStateDiff<T>;
+    };
 
 export type ExposedPublishOptions<Group extends LiveModelDef> =
   | ExposedPublishMode
-  | Partial<Record<StateName<Group>, ExposedPublishMode>>;
+  | {
+      [Name in StateName<Group>]?: ExposedStatePublish<LiveStateData<LiveModelStates<Group>[Name]>>;
+    };
 
 export type ExposedMutationContext<
   Group extends LiveModelDef,
@@ -97,17 +108,15 @@ export type ExposeOptions<Group extends LiveModelDef> = {
 };
 
 type StateRecord = {
-  key: unknown;
-  name: string;
   node: Readable<unknown>;
-  liveState: LiveStateSource<unknown> | undefined;
+  liveState: LiveSource | undefined;
   published: { revision: Revision; cursor: LiveCursor } | undefined;
   readyWaiters: ReadyWaiter[];
   waiters: RevisionWaiter[];
 };
 
 type ReadyWaiter = {
-  resolve(liveState: LiveStateSource<unknown>): void;
+  resolve(liveState: LiveSource): void;
   reject(error: unknown): void;
 };
 
@@ -130,41 +139,18 @@ export function expose<Group extends LiveModelDef>(
     options.idempotency === false ? undefined : new MutationResultCache(options.idempotency);
   let disposed = false;
 
-  type RecordKey = { key: LiveModelKey<Group>; name: StateName<Group> };
+  type RecordKey = {
+    key: LiveModelKey<Group>;
+    name: StateName<Group>;
+    create: (stateScope: Scope) => StateRecord;
+  };
   const records = keyedRetention<RecordKey, StateRecord>({
     key: ({ key, name }) => `${contract.states[name].id}:${stableStringify(key)}`,
     lingerMs,
     name: `state-expose:${contract.id}`,
     scope,
     clock,
-    create: ({ key, name }, stateScope) => {
-      const resolver = states[name];
-      const resolved = (typeof resolver === 'function'
-        ? resolver(key, stateScope)
-        : resolver) as unknown as Readable<unknown> | Promise<Readable<unknown>>;
-      const node = isPromiseLike(resolved)
-        ? asyncReadable(resolved, stateScope, undefined)
-        : resolved;
-      const record: StateRecord = {
-        key,
-        name,
-        node,
-        liveState: undefined,
-        published: undefined,
-        readyWaiters: [],
-        waiters: [],
-      };
-      stateScope.add(() => rejectRecord(record, new Error('Exposed state disposed')));
-      observe(
-        node,
-        (current) => {
-          publishSnapshot(record, current);
-        },
-        { scope: stateScope, immediate: false }
-      );
-      publishSnapshot(record, snapshot(node));
-      return record;
-    },
+    create: (recordKey, stateScope) => recordKey.create(stateScope),
   });
 
   return {
@@ -195,11 +181,64 @@ export function expose<Group extends LiveModelDef>(
     },
   };
 
+  function recordKeyFor<Name extends StateName<Group>>(
+    key: LiveModelKey<Group>,
+    name: Name
+  ): RecordKey {
+    return {
+      key,
+      name,
+      create: (stateScope) => createRecord(key, name, stateScope),
+    };
+  }
+
+  function createRecord<Name extends StateName<Group>>(
+    key: LiveModelKey<Group>,
+    name: Name,
+    stateScope: Scope
+  ): StateRecord {
+    type Value = LiveStateData<LiveModelStates<Group>[Name]>;
+    const entry: ExposedStateEntry<Group, Name> = states[name];
+    const resolved = typeof entry === 'function' ? entry(key, stateScope) : entry;
+    const node: Readable<Value | undefined> = isPromiseLike(resolved)
+      ? asyncReadable(resolved, stateScope, undefined)
+      : resolved;
+    const strategy = publishStrategy(name);
+    let source: LiveStateSource<Value | undefined> | undefined;
+    const record: StateRecord = {
+      node,
+      liveState: undefined,
+      published: undefined,
+      readyWaiters: [],
+      waiters: [],
+    };
+    const publish = (current: Snapshot<Value | undefined>): void => {
+      if (current.status === 'loading' || current.status === 'stale') return;
+      if (current.status === 'error') {
+        rejectRecord(record, current.error ?? new Error('Exposed state failed'));
+        return;
+      }
+      let cursor: LiveCursor;
+      if (source) {
+        cursor = publishLiveState(source, current, strategy);
+      } else {
+        source = new LiveStateSource(current.value);
+        record.liveState = source;
+        cursor = source.cursor;
+      }
+      settlePublished(record, source, current, cursor);
+    };
+    stateScope.add(() => rejectRecord(record, new Error('Exposed state disposed')));
+    observe(node, publish, { scope: stateScope, immediate: false });
+    publish(snapshot(node));
+    return record;
+  }
+
   function acquireStateRecord<Name extends StateName<Group>>(
     key: LiveModelKey<Group>,
     name: Name
   ): PendingLease<LiveSource> {
-    const recordKey: RecordKey = { key, name };
+    const recordKey = recordKeyFor(key, name);
     const releaseEntry = records.retain(recordKey);
     const record = records.ensure(recordKey).value;
     const release = () => {
@@ -275,7 +314,7 @@ export function expose<Group extends LiveModelDef>(
     revision: Revision,
     mutationId: string
   ): Promise<LiveCursor> {
-    const record = records.ensure({ key, name }).value;
+    const record = records.ensure(recordKeyFor(key, name)).value;
     const published = record.published;
     if (published && matchesWaiter(published.revision, revision, mutationId))
       return Promise.resolve(published.cursor);
@@ -284,7 +323,7 @@ export function expose<Group extends LiveModelDef>(
     });
   }
 
-  function readyRecord(record: StateRecord): Promise<LiveStateSource<unknown>> {
+  function readyRecord(record: StateRecord): Promise<LiveSource> {
     const current = snapshot(record.node);
     if (record.liveState && current.status === 'live') return Promise.resolve(record.liveState);
     if (current.status === 'error') return Promise.reject(current.error);
@@ -293,18 +332,12 @@ export function expose<Group extends LiveModelDef>(
     });
   }
 
-  function publishSnapshot(record: StateRecord, current: Snapshot<unknown>): void {
-    if (current.status === 'loading' || current.status === 'stale') return;
-    if (current.status === 'error') {
-      rejectRecord(record, current.error ?? new Error('Exposed state failed'));
-      return;
-    }
-
-    const liveState = record.liveState;
-    const cursor = liveState
-      ? publishLiveState(record, liveState, current)
-      : (record.liveState = new LiveStateSource(current.value)).cursor;
-    if (!record.liveState) throw new Error('Exposed state failed to initialize');
+  function settlePublished(
+    record: StateRecord,
+    readyLiveState: LiveSource,
+    current: Snapshot<unknown>,
+    cursor: LiveCursor
+  ): void {
     const publishedRevision: Revision = (record.node instanceof AsyncReadableNode
       ? record.node.sourceRevision
       : undefined) ?? {
@@ -314,7 +347,6 @@ export function expose<Group extends LiveModelDef>(
       mutationIds: current.mutationIds,
     };
     record.published = { revision: publishedRevision, cursor };
-    const readyLiveState = record.liveState;
 
     const readyWaiters = record.readyWaiters;
     record.readyWaiters = [];
@@ -329,13 +361,23 @@ export function expose<Group extends LiveModelDef>(
     for (const waiter of ready) waiter.resolve(cursor);
   }
 
-  function publishLiveState(
-    record: StateRecord,
-    liveState: LiveStateSource<unknown>,
-    current: Snapshot<unknown>
+  function publishLiveState<Value>(
+    liveState: LiveStateSource<Value | undefined>,
+    current: Snapshot<Value | undefined>,
+    strategy: ExposedStatePublish<Value>
   ): LiveCursor {
     const mutationIds = current.mutationIds ? [...current.mutationIds] : undefined;
-    if (publishMode(record) === 'diff') {
+    if (typeof strategy === 'object') {
+      return liveState.replaceWithDiff(
+        current.value,
+        (previous, incoming) =>
+          previous !== undefined && incoming !== undefined
+            ? strategy.diff(previous, incoming)
+            : null,
+        { mutationIds }
+      );
+    }
+    if (strategy === 'diff') {
       return liveState.produce(
         (draft) => {
           return assignDraft(draft, current.value) as never;
@@ -343,14 +385,19 @@ export function expose<Group extends LiveModelDef>(
         { mutationIds }
       );
     }
+    if (strategy === 'replace-if-changed') {
+      return liveState.replaceIfChanged(current.value, { mutationIds });
+    }
     return liveState.replace(current.value, { mutationIds });
   }
 
-  function publishMode(record: StateRecord): ExposedPublishMode {
+  function publishStrategy<Name extends StateName<Group>>(
+    name: Name
+  ): ExposedStatePublish<LiveStateData<LiveModelStates<Group>[Name]>> {
     const publish = options.publish;
     if (!publish) return 'replace';
     if (typeof publish === 'string') return publish;
-    return publish[record.name as StateName<Group>] ?? 'replace';
+    return publish[name] ?? 'replace';
   }
 
   function rejectRecord(record: StateRecord, error: unknown): void {

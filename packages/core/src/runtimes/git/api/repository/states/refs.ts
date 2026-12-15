@@ -61,7 +61,10 @@ const remoteBranchSchema = z.object({
 });
 export type RemoteBranch = z.infer<typeof remoteBranchSchema>;
 
-export const gitBranchSchema = z.union([localBranchSchema, remoteBranchSchema]);
+export const gitBranchSchema = z.discriminatedUnion('type', [
+  localBranchSchema,
+  remoteBranchSchema,
+]);
 export type GitBranch = z.infer<typeof gitBranchSchema>;
 
 export const gitTagSchema = z.object({

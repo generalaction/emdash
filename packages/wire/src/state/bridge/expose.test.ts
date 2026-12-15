@@ -560,6 +560,209 @@ describe('state expose bridge', () => {
     await lease.release();
     await provider.dispose();
   });
+
+  it('skips unchanged stale-to-live replacements when publish mode is replace-if-changed while settling mutations', async () => {
+    const clock = createManualClock();
+    const scope = createScope();
+    let count = 1;
+    const model = query({
+      fetch: async () => ({ count }),
+      debounceMs: 0,
+      clock,
+      scope,
+    });
+    const provider = expose(
+      contract,
+      { value: model },
+      {
+        publish: { value: 'replace-if-changed' },
+        mutations: {
+          async increment(context) {
+            count += context.input.by;
+            await context.observed('value', model.refresh({ mutationIds: [context.mutationId] }));
+            return ok<void>();
+          },
+        },
+      }
+    );
+    const lease = provider.acquireState({ id: 'one' }, 'value');
+    await clock.advanceBy(0);
+    const source = await lease.ready();
+    const updates: unknown[] = [];
+    const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+    try {
+      model.invalidate();
+      await clock.advanceBy(0);
+      expect(updates).toHaveLength(0);
+
+      // An unchanged mutation still settles with the current cursor without emitting.
+      const noopMutation = await provider.runMutation('increment', {
+        key: { id: 'one' },
+        input: { by: 0 },
+        mutationId: 'm-noop',
+      });
+      expect(noopMutation).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { generation: expect.any(Number), sequence: 0 } }] },
+      });
+      expect(updates).toHaveLength(0);
+
+      // A real change emits a single root replacement carrying its mutationId.
+      const changedMutation = await provider.runMutation('increment', {
+        key: { id: 'one' },
+        input: { by: 2 },
+        mutationId: 'm-change',
+      });
+      expect(changedMutation).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { generation: expect.any(Number), sequence: 1 } }] },
+      });
+      expect(updates).toHaveLength(1);
+      expect(updates[0]).toMatchObject({
+        delta: [{ op: 'replace', path: [], value: { count: 3 } }],
+        mutationIds: ['m-change'],
+      });
+    } finally {
+      unsubscribe();
+      await lease.release();
+      await provider.dispose();
+      await scope.dispose();
+    }
+  });
+
+  it('publishes bounded-diff patches, falls back on null, and rejects waiters on refresh error', async () => {
+    const clock = createManualClock();
+    const scope = createScope();
+    const listContract = liveModel({
+      key: z.object({ id: z.string() }),
+      states: {
+        list: liveState({ data: z.object({ items: z.array(z.string()) }) }),
+      },
+      mutations: {
+        refresh: mutation({ input: z.void(), data: z.void(), error: z.never() }),
+      },
+    });
+    let items = ['a', 'b'];
+    let failNext = false;
+    const model = query({
+      fetch: async () => {
+        if (failNext) throw new Error('boom');
+        return { items: [...items] };
+      },
+      debounceMs: 0,
+      clock,
+      scope,
+    });
+    const provider = expose(
+      listContract,
+      { list: model },
+      {
+        publish: {
+          list: {
+            mode: 'bounded-diff',
+            diff: (curr, next) => {
+              if (
+                curr.items.length === next.items.length &&
+                curr.items.every((v, i) => v === next.items[i])
+              ) {
+                return [];
+              }
+              if (next.items.length === curr.items.length && curr.items[0] === next.items[0]) {
+                return [{ op: 'replace', path: ['items', 1], value: next.items[1] }];
+              }
+              return null;
+            },
+          },
+        },
+        mutations: {
+          async refresh(context) {
+            await context.observed('list', model.refresh({ mutationIds: [context.mutationId] }));
+            return ok<void>();
+          },
+        },
+      }
+    );
+    const lease = provider.acquireState({ id: 'one' }, 'list');
+    await clock.advanceBy(0);
+    const source = await lease.ready();
+    const updates: unknown[] = [];
+    const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+    try {
+      // Unchanged refresh emits nothing and keeps cursor at sequence 0.
+      const noop = await provider.runMutation('refresh', {
+        key: { id: 'one' },
+        input: undefined,
+        mutationId: 'm0',
+      });
+      expect(noop).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { sequence: 0 } }] },
+      });
+      expect(updates).toHaveLength(0);
+
+      // Sparse change emits bounded row patch with mutationId.
+      items = ['a', 'c'];
+      const sparse = await provider.runMutation('refresh', {
+        key: { id: 'one' },
+        input: undefined,
+        mutationId: 'm1',
+      });
+      expect(sparse).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { sequence: 1 } }] },
+      });
+      expect(updates).toHaveLength(1);
+      expect(updates[0]).toMatchObject({
+        delta: [{ op: 'replace', path: ['items', 1], value: 'c' }],
+        mutationIds: ['m1'],
+      });
+
+      // Null fallback emits root replacement when changed.
+      items = ['x', 'y', 'z'];
+      const fallback = await provider.runMutation('refresh', {
+        key: { id: 'one' },
+        input: undefined,
+        mutationId: 'm2',
+      });
+      expect(fallback).toMatchObject({
+        success: true,
+        data: { cursors: [{ cursor: { sequence: 2 } }] },
+      });
+      expect(updates).toHaveLength(2);
+      expect(updates[1]).toMatchObject({
+        delta: [{ op: 'replace', path: [], value: { items: ['x', 'y', 'z'] } }],
+        mutationIds: ['m2'],
+      });
+
+      // Stale refresh error rejects overlapping reader and mutation without emitting.
+      failNext = true;
+      model.invalidate();
+      const pendingLease = provider.acquireState({ id: 'one' }, 'list');
+      const readyPromise = pendingLease.ready();
+      const readyRejection = expect(readyPromise).rejects.toThrow('boom');
+      await clock.advanceBy(0);
+      await readyRejection;
+      expect(updates).toHaveLength(2);
+      await pendingLease.release();
+
+      // Recovery publishes cleanly against the last published state.
+      failNext = false;
+      items = ['x', 'y2', 'z'];
+      await model.refresh();
+      expect(updates).toHaveLength(3);
+      expect(updates[2]).toMatchObject({
+        delta: [{ op: 'replace', path: ['items', 1], value: 'y2' }],
+      });
+      expect((await source.snapshot()).data).toEqual({ items: ['x', 'y2', 'z'] });
+    } finally {
+      unsubscribe();
+      await lease.release();
+      await provider.dispose();
+      await scope.dispose();
+    }
+  });
 });
 
 function deferred<T>(): {
