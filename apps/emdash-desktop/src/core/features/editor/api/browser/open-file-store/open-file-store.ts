@@ -146,10 +146,10 @@ class OpenFileEntryImpl implements OpenFileEntry {
   diskSource: SourceBinding | null = null;
   readonly gitSources = new Map<string, GitSourceBinding>();
 
-  /** Last content and etag observed from the disk source. */
+  /** Last disk text and its etag, or '' for a successful write with no text snapshot. */
   lastDiskText: string | undefined;
   lastDiskEtag: string | undefined;
-  /** Etag of the disk content the buffer was last synchronized with. */
+  /** Etag of the buffer's base, or '' when a saved version was never observed. */
   baseEtag: string | undefined;
   /** True once the disk content has been readable — gates orphan vs not-found. */
   everReady = false;
@@ -349,6 +349,7 @@ export class OpenFileStore {
     const handle = slot?.handle;
     const binding = impl.diskSource;
     if (!handle || !binding?.member) return err({ type: 'not-open' as const });
+    if (impl.conflicted && !options.overwrite) return err({ type: 'conflict' as const });
 
     const content = handle.getText();
     const precondition = options.overwrite
@@ -386,15 +387,30 @@ export class OpenFileStore {
       await invocation.settled;
 
       const latest = binding.member ? snapshot(binding.member.states.content).value : undefined;
-      impl.lastDiskText = content;
-      if (latest?.kind === 'text') impl.lastDiskEtag = latest.etag;
-      impl.baseEtag = impl.lastDiskEtag;
-      runInAction(() => {
-        impl.conflicted = false;
-      });
-      // Clean now: reconcileDirty drops the backup. Edits typed during the write keep the
-      // buffer dirty, and their own debounce writes a fresh backup.
+      if (latest?.kind === 'text') {
+        // The post-write read can already see a replacement. Follow it only if
+        // the user hasn't continued editing the submitted text.
+        impl.lastDiskText = latest.content;
+        impl.lastDiskEtag = latest.etag;
+        if (handle.getText() === content) this.silentSet(impl, handle, latest.content);
+        const conflict = latest.content !== content && handle.getText() !== latest.content;
+        // Neither the old nor the incoming etag identifies the submitted version.
+        // An empty base survives recovery (even if disk returned to its original
+        // bytes) and cannot be used as an etag write precondition.
+        impl.baseEtag = conflict ? '' : latest.etag;
+        runInAction(() => {
+          impl.conflicted = conflict;
+        });
+      } else {
+        // The file may already be gone. Compare further edits with what we saved,
+        // but never authorize another write with the pre-save etag.
+        impl.lastDiskText = content;
+        impl.lastDiskEtag = '';
+        impl.baseEtag = '';
+      }
       this.reconcileDirty(impl);
+      // A flush during the write may already have backed up edits with the old base.
+      if (impl.dirty && !impl.autosaveTimer) this.scheduleBackup(impl);
       this.maybeScheduleBufferEviction(impl);
       const decoded = decodeResourceUri(impl.uri);
       if (decoded.success) {
@@ -757,6 +773,15 @@ export class OpenFileStore {
   private applyDiskContent(entry: OpenFileEntryImpl, content: FileContentModel): void {
     switch (content.kind) {
       case 'text': {
+        // A restored copy of the submitted text supplies the missing base even
+        // when the buffer already has more edits.
+        if (entry.lastDiskEtag === '' && entry.lastDiskText === content.content) {
+          entry.baseEtag = content.etag;
+          runInAction(() => {
+            entry.conflicted = false;
+          });
+          if (entry.dirty && !entry.autosaveTimer) this.scheduleBackup(entry);
+        }
         entry.lastDiskText = content.content;
         entry.lastDiskEtag = content.etag;
         entry.everReady = true;
