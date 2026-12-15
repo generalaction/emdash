@@ -19,6 +19,31 @@ describe('parseTimestamp', () => {
     expect(date!.toISOString()).toBe('2026-03-04T14:20:30.000Z');
   });
 
+  it('respects explicit negative UTC offsets', () => {
+    expect(parseTimestamp('2026-03-04T16:20:30-05:00')!.toISOString()).toBe(
+      '2026-03-04T21:20:30.000Z'
+    );
+    expect(parseTimestamp('2026-03-04T16:20:30.500-05:00')!.toISOString()).toBe(
+      '2026-03-04T21:20:30.500Z'
+    );
+    expect(parseTimestamp('2026-03-04T16:20:30-0500')!.toISOString()).toBe(
+      '2026-03-04T21:20:30.000Z'
+    );
+  });
+
+  it('respects explicit offsets on space-separated timestamps', () => {
+    expect(parseTimestamp('2026-03-04 16:20:30-05:00')!.toISOString()).toBe(
+      '2026-03-04T21:20:30.000Z'
+    );
+    expect(parseTimestamp('2026-03-04 16:20:30+02:00')!.toISOString()).toBe(
+      '2026-03-04T14:20:30.000Z'
+    );
+  });
+
+  it('accepts a lowercase z timezone designator', () => {
+    expect(parseTimestamp('2026-03-04T16:20:30z')!.toISOString()).toBe('2026-03-04T16:20:30.000Z');
+  });
+
   it('passes through Date instances unchanged', () => {
     const input = new Date('2026-03-04T16:20:30Z');
     expect(parseTimestamp(input)).toBe(input);
