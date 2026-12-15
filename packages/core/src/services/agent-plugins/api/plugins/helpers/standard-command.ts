@@ -1,6 +1,5 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-
 import { formatCommandLine, quoteArg } from '#primitives/exec/api';
 import type {
   AgentCommand,
