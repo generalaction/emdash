@@ -7,6 +7,7 @@ import type {
   TabResource,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { closeTabOnMembershipLoss } from './close-tab-on-membership-loss';
+import { renameConversationWithFeedback } from './rename-conversation';
 
 /**
  * Domain resource for a single open conversation tab.
@@ -51,6 +52,10 @@ export class ConversationTabResource implements TabResource {
   }
 
   rename(name: string): void {
-    void conversationRegistry.get(this._taskId)?.renameConversation(this.store.data.id, name);
+    renameConversationWithFeedback(
+      conversationRegistry.get(this._taskId),
+      this.store.data.id,
+      name
+    );
   }
 }
