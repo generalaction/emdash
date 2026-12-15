@@ -16,7 +16,7 @@
  *
  * Moved to per-instance (this file):
  *   blockCache       — string-keyed by messageId; unbounded; conflict vector.
- *   richInlineCache  — content-keyed; was unbounded.
+ *   richInlineCache  — content-keyed; bounded two-tier weighted LRU (normal + large).
  *   highlightCache   — content-keyed; bounded LRU 200, but leaked across instances.
  *   diffCache        — content-keyed; bounded LRU 100, but leaked across instances.
  *
@@ -185,6 +185,72 @@ function lruSet<V>(cache: Map<string, V>, key: string, val: V, maxSize: number):
   cache.set(key, val);
 }
 
+type WeightedLruEntry<V> = { value: V; weight: number };
+
+type WeightedLru<V> = {
+  get(key: string): V | undefined;
+  set(key: string, value: V, weight: number): void;
+  clear(): void;
+};
+
+// Quarter-credit admission control for the normal rich-inline tier under pressure:
+//   - An isolated miss under pressure (preceded by a hit) earns 1/4 credit so single
+//     misses still warm periodically without causing a full LRU sequential-scan cliff.
+//   - Consecutive misses under pressure (a burst or stream switch) earn 3/4 credit each
+//     so a new working set quickly claims space by LRU eviction.
+//   - Spending 4/4 credit admits the entry; rejected keys are never stored.
+const PRESSURE_CREDIT_UNIT = 4;
+const PRESSURE_CREDIT_ISOLATED = 1;
+const PRESSURE_CREDIT_BURST = 3;
+
+function createWeightedLru<V>(maxWeight: number, usePressureCredit = false): WeightedLru<V> {
+  const map = new Map<string, WeightedLruEntry<V>>();
+  let totalWeight = 0;
+  let credit = 0;
+  let previousPressureMiss = false;
+
+  return {
+    get(key) {
+      const entry = map.get(key);
+      if (entry === undefined) return undefined;
+      map.delete(key);
+      map.set(key, entry);
+      previousPressureMiss = false;
+      return entry.value;
+    },
+
+    set(key, value, weight) {
+      if (weight > maxWeight) return;
+      const existing = map.get(key);
+      if (existing !== undefined) {
+        totalWeight -= existing.weight;
+        map.delete(key);
+      }
+      if (usePressureCredit && totalWeight + weight > maxWeight) {
+        credit += previousPressureMiss ? PRESSURE_CREDIT_BURST : PRESSURE_CREDIT_ISOLATED;
+        previousPressureMiss = true;
+        if (credit < PRESSURE_CREDIT_UNIT) return;
+        credit -= PRESSURE_CREDIT_UNIT;
+      }
+      while (totalWeight + weight > maxWeight && map.size > 0) {
+        const oldest = map.entries().next().value;
+        if (!oldest) break;
+        map.delete(oldest[0]);
+        totalWeight -= oldest[1].weight;
+      }
+      map.set(key, { value, weight });
+      totalWeight += weight;
+    },
+
+    clear() {
+      map.clear();
+      totalWeight = 0;
+      credit = 0;
+      previousPressureMiss = false;
+    },
+  };
+}
+
 // ── SharedCaches ─────────────────────────────────────────────────────────────
 //
 // Content-addressed caches that are safe to share across all conversations.
@@ -280,6 +346,17 @@ const HIGHLIGHT_CACHE_MAX = 200;
 const DIFF_CACHE_MAX = 100;
 const MERMAID_CACHE_MAX = 100;
 
+// Bounded two-tier weight budgets for the process-long rich-inline cache.
+// Weight = serialized key length (including fonts, break modes, and extraWidth) + per-entry overhead.
+// Because weight >= 64, normal capacity (262,144) also caps count at <= 4,096 entries and large
+// capacity (65,536 for weight > 1,024) caps count at <= 63 entries without separate counters.
+// Isolating large segments (> 1,024) keeps long growing paragraphs from evicting warm normal turns
+// while preserving completed long paragraphs across repeat rewraps.
+const RICH_INLINE_ENTRY_OVERHEAD = 64;
+const RICH_INLINE_NORMAL_MAX_WEIGHT = 262_144;
+const RICH_INLINE_LARGE_THRESHOLD = 1_024;
+const RICH_INLINE_LARGE_MAX_WEIGHT = 65_536;
+
 // ── createSharedCaches ────────────────────────────────────────────────────────
 //
 // Creates the content-addressed caches owned by ChatContext. Safe to share
@@ -288,10 +365,14 @@ const MERMAID_CACHE_MAX = 100;
 export function createSharedCaches(highlighter?: ChatHighlighter): SharedCaches {
   const hl = highlighter ?? createDefaultHighlighter();
 
-  // Rich-inline text measurement cache — keyed by content.
+  // Rich-inline text measurement caches — keyed by serialized content + style.
   // Width-independent: prepareRichInline measures intrinsic glyph widths, not
   // line-broken layout, so the same prepared items are valid at any column width.
-  const richInlineCache = new Map<string, PreparedRichInline>();
+  const richInlineNormal = createWeightedLru<PreparedRichInline>(
+    RICH_INLINE_NORMAL_MAX_WEIGHT,
+    true
+  );
+  const richInlineLarge = createWeightedLru<PreparedRichInline>(RICH_INLINE_LARGE_MAX_WEIGHT);
 
   // Syntax highlight LRU — keyed by `${resolvedLang}\x00${code}`.
   const highlightCache = new Map<string, HighlightResult>();
@@ -309,10 +390,15 @@ export function createSharedCaches(highlighter?: ChatHighlighter): SharedCaches 
   return {
     prepareRichInline(items) {
       const key = richInlineKey(items);
-      const cached = richInlineCache.get(key);
+      const weight = key.length + RICH_INLINE_ENTRY_OVERHEAD;
+      if (weight > RICH_INLINE_LARGE_MAX_WEIGHT) {
+        return rawPrepareRichInline(items);
+      }
+      const bucket = weight <= RICH_INLINE_LARGE_THRESHOLD ? richInlineNormal : richInlineLarge;
+      const cached = bucket.get(key);
       if (cached) return cached;
       const prepared = rawPrepareRichInline(items);
-      richInlineCache.set(key, prepared);
+      bucket.set(key, prepared, weight);
       return prepared;
     },
 
@@ -370,11 +456,12 @@ export function createSharedCaches(highlighter?: ChatHighlighter): SharedCaches 
     },
 
     clearTextMeasure() {
-      // Flush richInlineCache: PreparedRichInline objects embed glyph metrics
+      // Flush richInline caches: PreparedRichInline objects embed glyph metrics
       // from pretext, so they must be invalidated when fonts change.
       // Width changes do NOT require this flush — block fingerprints
       // (measureEpoch|width|collapsed) handle width invalidation.
-      richInlineCache.clear();
+      richInlineNormal.clear();
+      richInlineLarge.clear();
       // Flush pretext's internal glyph cache (metrics change when fonts load).
       clearPretextInternalCaches();
     },
