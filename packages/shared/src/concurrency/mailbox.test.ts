@@ -203,6 +203,33 @@ describe('createMailbox', () => {
         (error) => error instanceof DOMException && error.name === 'AbortError'
       );
     });
+
+    it('rejects offer immediately on an already-aborted signal without enqueuing', async () => {
+      const mailbox = createMailbox<string>({ capacity: 2 });
+      const controller = new AbortController();
+      const reason = new Error('pre-aborted offer');
+      controller.abort(reason);
+
+      await expect(mailbox.offer('a', { signal: controller.signal })).rejects.toBe(reason);
+      expect(mailbox.size).toBe(0);
+      expect(mailbox.tryTake()).toBeUndefined();
+
+      const dropNewest = createMailbox<string>({ capacity: 2, overflow: 'drop-newest' });
+      await expect(dropNewest.offer('b', { signal: controller.signal })).rejects.toBe(reason);
+      expect(dropNewest.size).toBe(0);
+    });
+
+    it('rejects take immediately on an already-aborted signal without consuming buffered items', async () => {
+      const mailbox = createMailbox<string>({ capacity: 2 });
+      mailbox.tryOffer('a');
+      const controller = new AbortController();
+      const reason = new Error('pre-aborted take');
+      controller.abort(reason);
+
+      await expect(mailbox.take({ signal: controller.signal })).rejects.toBe(reason);
+      expect(mailbox.size).toBe(1);
+      await expect(mailbox.take()).resolves.toBe('a');
+    });
   });
 
   describe('offer(undefined)', () => {
@@ -271,6 +298,7 @@ describe('createMailbox', () => {
       await gate.promise;
       await expect(mailbox.take()).rejects.toBeInstanceOf(MailboxConsumerError);
       expect(() => mailbox.tryTake()).toThrow(MailboxConsumerError);
+      expect(() => mailbox.drain()).toThrow(MailboxConsumerError);
 
       mailbox.close();
       await iteration;
