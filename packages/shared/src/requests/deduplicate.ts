@@ -1,4 +1,4 @@
-import { abortableWait } from '../scheduling';
+import { abortableWait, abortReason } from '../scheduling';
 import { stableStringify } from '../util';
 import type { SignalContext, SignalHandler } from './handler';
 
@@ -28,6 +28,7 @@ export function deduplicate<I>(options: DeduplicateOptions<I> = {}) {
     const inFlight = new Map<string, Entry<O>>();
 
     return (input, context) => {
+      if (context.signal?.aborted) return Promise.reject(abortReason(context.signal));
       const key = keyOf(input);
       let entry = inFlight.get(key);
       if (!entry) {
