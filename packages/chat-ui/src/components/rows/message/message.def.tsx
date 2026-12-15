@@ -8,21 +8,12 @@ import type { Block } from '@core/markdown/document';
 import { blockPlainText } from '@core/markdown/plain-text';
 import type { SegmentCtx } from '@core/units';
 import { defineUnit } from '@core/units';
-import { pxTokens } from '@styles/px-tokens';
-import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { Show, createMemo } from 'solid-js';
 import type { ChatMessage } from '@/model';
 import { attachStripHeight, type MessageVars, userInnerWidth } from './metrics';
 import { displayedParse, type DisplayMessage } from './stream-presentation';
 import { UserMessageCard } from './UserMessageCard';
-import {
-  assistantOuter,
-  assistantRoot,
-  assistantVars,
-  footerRow,
-  messageText,
-  srOnly,
-} from './message.css';
+import { assistantOuter, assistantSrOnly, footerRow, messageText, srOnly } from './message.css';
 
 export function messageFromItem(item: ChatMessage, ctx: SegmentCtx): ChatMessage {
   return {
@@ -91,10 +82,13 @@ function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: Me
     return { blocks, settledCount };
   });
 
+  const isStreaming = createMemo(() => props.data.streaming === true);
+  const settledCount = createMemo(() => parsed().settledCount);
+
   const streamAnimation: StreamAnimation = {
     frontier: new Map(),
-    streaming: () => props.data.streaming === true,
-    settledCount: () => parsed().settledCount,
+    streaming: isStreaming,
+    settledCount,
   };
 
   const stack = createMemo<Measured<StackLayout> | null>(() => {
@@ -121,10 +115,10 @@ function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: Me
 
   return (
     <div
-      class={`${assistantOuter} ${messageText({ role: role() })} ${assistantRoot}`}
-      style={assignInlineVars(assistantVars, pxTokens({ height: totalH() }))}
+      class={`${assistantOuter} ${messageText({ role: role() })}`}
+      style={{ height: `${totalH()}px` }}
     >
-      <div class={srOnly}>{plainText()}</div>
+      <div class={`${srOnly} ${assistantSrOnly}`}>{plainText()}</div>
       <StreamContext.Provider value={props.data.streaming ? streamAnimation : null}>
         <Show when={stack()}>{(s) => <BlockStackView node={s()} />}</Show>
       </StreamContext.Provider>
