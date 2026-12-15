@@ -158,6 +158,7 @@ function setup() {
   const leases = { acquired: 0, released: 0 };
   let etagSeq = 0;
   const beforeWrite = vi.fn(async () => {});
+  const readAfterWrite = vi.fn((written: FileContentModel) => written);
   const beforeClear = vi.fn(async () => {});
 
   const cellFor = (key: FilesContentKey): Cell<FileContentModel | undefined> => {
@@ -198,7 +199,7 @@ function setup() {
           }
           etagSeq += 1;
           const revision = contentCell.update(
-            () => textContent(context.input.content, `write-${etagSeq}`),
+            () => readAfterWrite(textContent(context.input.content, `write-${etagSeq}`)),
             { mutationIds: [context.mutationId] }
           );
           await context.observed('content', revision);
@@ -280,6 +281,7 @@ function setup() {
   return {
     store,
     beforeWrite,
+    readAfterWrite,
     beforeClear,
     clock,
     resolves,
@@ -680,12 +682,167 @@ describe('OpenFileStore', () => {
         pending.resolve();
         expect(await saving).toEqual(ok(undefined));
         expect(listener).toHaveBeenCalledWith({ ref, text: 'saved' });
+        expect(entry.conflicted).toBe(false);
         expect(bufferHandle(entry).getText()).toBe(newerText);
         expect(entry.dirty).toBe(true);
         h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
         await waitFor(() => h.backups.get(entry.uri)?.content === newerText);
         expect(await h.store.save(entry)).toEqual(ok(undefined));
         expect(entry.dirty).toBe(false);
+      }
+    );
+
+    it.each(['B', 'C'])(
+      'follows the intervening disk version when the current buffer is %s',
+      async (current) => {
+        const h = start();
+        const path = '/repo/file.ts';
+        const { entry, ref } = await openReady(h, path, 'A');
+        const didSave = vi.fn();
+        h.store.onDidSave(didSave);
+        bufferHandle(entry).setText('B');
+        await h.store.flushPendingBackups();
+        h.readAfterWrite.mockImplementationOnce(() => {
+          bufferHandle(entry).setText(current);
+          return textContent('C', 'external');
+        });
+
+        expect(await h.store.save(entry)).toEqual(ok(undefined));
+        expect(didSave).toHaveBeenCalledWith({ ref, text: 'B' });
+        expect(entry.handleFor(DISK)?.getText()).toBe('C');
+        expect(bufferHandle(entry).getText()).toBe('C');
+        expect(entry).toMatchObject({ dirty: false, conflicted: false, saving: false });
+        await waitFor(() => !h.backups.has(entry.uri));
+
+        bufferHandle(entry).setText('C+D');
+        expect(await h.store.save(entry)).toEqual(ok(undefined));
+        expect(h.diskContent(h.diskKey(path))).toMatchObject({ content: 'C+D' });
+      }
+    );
+
+    it.each([textContent('C', 'external'), textContent('A', 'e1')])(
+      'protects continued typing across Save and recovery when disk becomes $content',
+      async (incoming) => {
+        const h = start();
+        const path = '/repo/file.ts';
+        const { entry, ref } = await openReady(h, path, 'A');
+        const didSave = vi.fn();
+        h.store.onDidSave(didSave);
+        bufferHandle(entry).setText('B');
+        const pending = deferred<void>();
+        h.beforeWrite.mockImplementationOnce(() => pending.promise);
+        h.readAfterWrite.mockReturnValueOnce(incoming);
+        const saving = h.store.save(entry);
+        bufferHandle(entry).setText('B+D');
+        await h.store.flushPendingBackups();
+        expect(h.backups.get(entry.uri)).toEqual({ content: 'B+D', baseEtag: 'e1' });
+        pending.resolve();
+        expect(await saving).toEqual(ok(undefined));
+        expect(didSave).toHaveBeenCalledWith({ ref, text: 'B' });
+        expect(entry.handleFor(DISK)?.getText()).toBe(incoming.content);
+        expect(bufferHandle(entry).getText()).toBe('B+D');
+        expect(entry).toMatchObject({ dirty: true, conflicted: true, saving: false });
+
+        h.publish(h.diskKey(path), { ...incoming });
+        await h.store.flushPendingBackups();
+        expect(await h.store.save(entry)).toEqual(err({ type: 'conflict' }));
+        expect(await h.store.saveAllDirty()).toBe(false);
+        expect(h.beforeWrite).toHaveBeenCalledTimes(1);
+        expect(h.diskContent(h.diskKey(path))).toEqual(incoming);
+        expect(didSave).toHaveBeenCalledTimes(1);
+        const row = h.backups.get(entry.uri);
+        expect(row?.content).toBe('B+D');
+        expect(row?.baseEtag).not.toBe(incoming.etag);
+        await h.store.dispose();
+
+        const next = start();
+        next.backups.set(entry.uri, row!);
+        const reopened = await openReady(next, path, incoming.content, incoming.etag);
+        await waitFor(() => bufferHandle(reopened.entry).getText() === 'B+D');
+        next.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+        await waitFor(() => next.saveBufferCalls.length === 1);
+        expect(next.backups.get(entry.uri)).toEqual(row);
+        expect(reopened.entry.conflicted).toBe(true);
+        expect(await next.store.save(reopened.entry)).toEqual(err({ type: 'conflict' }));
+        expect(next.beforeWrite).not.toHaveBeenCalled();
+        expect(next.diskContent(next.diskKey(path))).toEqual(incoming);
+        next.store.reloadFromDisk(reopened.entry);
+        expect(bufferHandle(reopened.entry).getText()).toBe(incoming.content);
+        await waitFor(() => !next.backups.has(entry.uri));
+      }
+    );
+
+    it.each([textContent('A', 'e1'), textContent('B', 'new'), textContent('C', 'other')])(
+      'follows a file recreated as $content after a successful save observed deletion',
+      async (incoming) => {
+        const h = start();
+        const path = '/repo/file.ts';
+        const { entry, ref } = await openReady(h, path, 'A');
+        const didSave = vi.fn();
+        h.store.onDidSave(didSave);
+        bufferHandle(entry).setText('B');
+        await h.store.flushPendingBackups();
+        h.readAfterWrite.mockReturnValueOnce(unavailableContent('not-found'));
+        expect(await h.store.save(entry)).toEqual(ok(undefined));
+        expect(didSave).toHaveBeenCalledExactlyOnceWith({ ref, text: 'B' });
+        expect(entry.status.kind).toBe('orphaned');
+        expect(bufferHandle(entry).getText()).toBe('B');
+        expect(entry.dirty).toBe(false);
+        await waitFor(() => !h.backups.has(entry.uri));
+        expect(await h.store.save(entry)).toEqual(err({ type: 'no-etag' }));
+        expect(h.beforeWrite).toHaveBeenCalledTimes(1);
+
+        h.publish(h.diskKey(path), incoming);
+        await waitFor(() => entry.status.kind === 'ready');
+        expect(bufferHandle(entry).getText()).toBe(incoming.content);
+        expect(entry.conflicted).toBe(false);
+        bufferHandle(entry).setText(incoming.content + '+D');
+        expect(await h.store.save(entry)).toEqual(ok(undefined));
+        expect(h.diskContent(h.diskKey(path))).toMatchObject({ content: incoming.content + '+D' });
+      }
+    );
+
+    it.each([
+      { edit: 'B+D', restored: 'A', conflict: true },
+      { edit: 'B+D', restored: 'B', conflict: false },
+      { edit: 'A', restored: 'C', conflict: true },
+      { edit: 'A', restored: 'A', conflict: false },
+    ])(
+      'protects $edit typed during Save when the file disappears and returns as $restored',
+      async ({ edit, restored, conflict }) => {
+        const h = start();
+        const path = '/repo/file.ts';
+        const { entry } = await openReady(h, path, 'A');
+        bufferHandle(entry).setText('B');
+        h.readAfterWrite.mockReturnValueOnce(unavailableContent('not-found'));
+        const saving = h.store.save(entry);
+        bufferHandle(entry).setText(edit);
+        expect(await saving).toEqual(ok(undefined));
+        expect(entry.status.kind).toBe('orphaned');
+        expect(entry.dirty).toBe(true);
+        expect(await h.store.save(entry)).toEqual(err({ type: 'no-etag' }));
+        expect(h.beforeWrite).toHaveBeenCalledTimes(1);
+        await h.store.flushPendingBackups();
+        expect(h.backups.get(entry.uri)).toEqual({ content: edit, baseEtag: '' });
+
+        const incoming = textContent(restored, restored === 'A' ? 'e1' : 'new');
+        h.publish(h.diskKey(path), incoming);
+        await waitFor(() => entry.status.kind === 'ready');
+        expect(bufferHandle(entry).getText()).toBe(edit);
+        expect(entry.dirty).toBe(edit !== restored);
+        expect(entry.conflicted).toBe(conflict);
+        if (conflict) {
+          expect(await h.store.saveAllDirty()).toBe(false);
+          expect(h.beforeWrite).toHaveBeenCalledTimes(1);
+          expect(h.diskContent(h.diskKey(path))).toEqual(incoming);
+        } else if (edit !== restored) {
+          await h.store.flushPendingBackups();
+          expect(h.backups.get(entry.uri)?.baseEtag).toBe(incoming.etag);
+          expect(await h.store.save(entry)).toEqual(ok(undefined));
+          expect(h.diskContent(h.diskKey(path))).toMatchObject({ content: edit });
+        } else {
+          await waitFor(() => !h.backups.has(entry.uri));
+        }
       }
     );
 
@@ -732,8 +889,10 @@ describe('OpenFileStore', () => {
 
       bufferHandle(entry).setText('mine');
       await waitFor(() => entry.dirty);
-      h.publish(h.diskKey(path), textContent('theirs', 'e2'));
-      await waitFor(() => entry.conflicted);
+      // The file changes after submission, before the host checks the precondition.
+      h.beforeWrite.mockImplementationOnce(async () => {
+        h.publish(h.diskKey(path), textContent('theirs', 'e2'));
+      });
 
       const didSave = vi.fn();
       h.store.onDidSave(didSave);
