@@ -10,6 +10,8 @@ export interface PageLayoutProps {
    * (Automations style).
    */
   sidebar?: React.ReactNode;
+  /** Pair with SidebarMenu.compactMenu to use the sticky header inset on narrow panes. */
+  responsiveSidebar?: boolean;
   /**
    * Adds an Electron window drag region to the scroll container so the
    * titlebar area remains draggable when the cursor is over the layout.
@@ -40,9 +42,15 @@ export interface PageLayoutProps {
  * </PageLayout>
  * ```
  */
-function PageLayoutRoot({ sidebar, draggable = false, className, children }: PageLayoutProps) {
+function PageLayoutRoot({
+  sidebar,
+  responsiveSidebar,
+  draggable = false,
+  className,
+  children,
+}: PageLayoutProps) {
   return (
-    <div className={cx(styles.outer, className)}>
+    <div className={cx(styles.outer, sidebar && responsiveSidebar && styles.responsive, className)}>
       <div className={cx(styles.scroll, draggable && styles.dragRegion)}>
         {sidebar ? (
           <div className={styles.containerGrid}>

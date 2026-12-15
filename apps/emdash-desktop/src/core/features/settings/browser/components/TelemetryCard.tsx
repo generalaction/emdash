@@ -14,10 +14,14 @@ const TelemetryCard: React.FC = () => {
   return (
     <SettingRow
       title="Privacy & Telemetry"
+      className="@container"
+      controlClassName={hasKeyAndHost ? 'basis-8' : 'basis-28 @min-[25rem]:basis-48'}
       description={
-        <div>
-          <p>Help improve {PRODUCT_NAME} by sending anonymous usage data.</p>
-          <p>
+        <>
+          <span className="block">
+            Help improve {PRODUCT_NAME} by sending anonymous usage data.
+          </span>
+          <span>
             <span>See </span>
             <Button
               type="button"
@@ -32,8 +36,8 @@ const TelemetryCard: React.FC = () => {
               <ArrowUpRight className="text-muted-foreground size-3.5 transition-colors transition-transform duration-200 group-hover:translate-x-px group-hover:-translate-y-px group-hover:text-foreground" />
             </Button>
             <span> for details.</span>
-          </p>
-        </div>
+          </span>
+        </>
       }
       control={
         <div className="flex flex-col items-end gap-1">
@@ -47,7 +51,7 @@ const TelemetryCard: React.FC = () => {
             aria-label="Enable anonymous telemetry"
           />
           {!hasKeyAndHost && (
-            <span className="text-muted-foreground text-[10px]">
+            <span className="text-muted-foreground text-right text-[10px]">
               Inactive in this build (no PostHog keys)
             </span>
           )}
