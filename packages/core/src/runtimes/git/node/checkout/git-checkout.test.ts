@@ -859,4 +859,37 @@ describe('GitCheckout', () => {
       await cleanup();
     }
   });
+
+  it('unstages individual paths on an unborn HEAD', async () => {
+    const rawRepo = await mkdtemp(path.join(tmpdir(), 'emdash-git-unborn-'));
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: rawRepo });
+    const { repo, checkout, cleanup } = await makeCheckout(await realpath(rawRepo));
+    try {
+      await writeFile(path.join(repo, 'a.txt'), 'a\n', 'utf8');
+      await writeFile(path.join(repo, 'b.txt'), 'b\n', 'utf8');
+      await writeFile(path.join(repo, 'untracked.txt'), 'u\n', 'utf8');
+
+      const stageResult = await checkout.stage(['a.txt', 'b.txt']);
+      expect(stageResult.success).toBe(true);
+
+      const unstageResult = await checkout.unstage(['a.txt', 'untracked.txt']);
+      expect(unstageResult.success).toBe(true);
+
+      const model = okStatus(await checkout.getStatus());
+      expect(model.entries[gitPath('a.txt')]).toMatchObject({
+        index: 'untracked',
+        worktree: 'untracked',
+      });
+      expect(model.entries[gitPath('b.txt')]).toMatchObject({
+        index: 'added',
+        worktree: 'unmodified',
+      });
+      expect(model.entries[gitPath('untracked.txt')]).toMatchObject({
+        index: 'untracked',
+        worktree: 'untracked',
+      });
+    } finally {
+      await cleanup();
+    }
+  });
 });

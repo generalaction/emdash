@@ -99,9 +99,19 @@ export class GitCheckout {
 
   async unstage(paths: string[]): Promise<Result<void, GitCommandError>> {
     if (paths.length === 0) return ok(undefined);
-    return this.commandMutation(() =>
-      this.exec.exec(['reset', 'HEAD', '--', ...this.toRelativePaths(paths)])
-    );
+    const relativePaths = this.toRelativePaths(paths);
+    return this.commandMutation(async () => {
+      try {
+        await this.exec.exec(['reset', 'HEAD', '--', ...relativePaths]);
+      } catch (error) {
+        if (!checkoutFailures.isUnbornHead(error)) throw error;
+        await this.exec
+          .exec(['rm', '-r', '--cached', '--ignore-unmatch', '--', ...relativePaths])
+          .catch((rmError) => {
+            if (!checkoutFailures.isPathNotMatched(rmError)) throw rmError;
+          });
+      }
+    });
   }
 
   async stageAll(): Promise<Result<void, GitCommandError>> {
