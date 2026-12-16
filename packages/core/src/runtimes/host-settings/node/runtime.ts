@@ -102,7 +102,14 @@ export class HostSettingsRuntime {
       // Merge into the raw file object — not the parsed model — so keys and values
       // this version doesn't know about survive the write (forward compatibility).
       const { raw, keptAside } = await this.readForUpdate();
-      for (const key of ['shellSetup', 'worktreeRoot', 'tmux', 'watcherExclude'] as const) {
+      const keys = [
+        'shellSetup',
+        'worktreeRoot',
+        'tmux',
+        'watcherExclude',
+        'agentEnvPassthrough',
+      ] as const;
+      for (const key of keys) {
         const value = input[key];
         if (value === undefined) continue;
         if (value === null) delete raw[key];

@@ -410,12 +410,48 @@ describe('AgentPluginHost', () => {
     expect(before).toMatchObject({ success: true, data: { agentEnv: { PATH: '/tools/old' } } });
     expect(after).toMatchObject({ success: true, data: { agentEnv: { PATH: '/tools/new' } } });
   });
+
+  it('adds the host agentEnvPassthrough names to each agent spawn context', async () => {
+    let names: readonly string[] = ['LINEAR_PAT'];
+    const host = createHost(
+      [plugin()],
+      async () => ({ HOME: '/home/test', PATH: '/bin', LINEAR_PAT: 'linear', OTHER: 'other' }),
+      { agentEnvPassthrough: async () => names }
+    );
+
+    const first = await host.resolveSpawnContext('test');
+    names = ['OTHER'];
+    const second = await host.resolveSpawnContext('test');
+
+    if (!first.success || !second.success) throw new Error('spawn context failed');
+    expect(first.data.agentEnv.LINEAR_PAT).toBe('linear');
+    expect(first.data.agentEnv).not.toHaveProperty('OTHER');
+    expect(second.data.agentEnv.OTHER).toBe('other');
+    expect(second.data.agentEnv).not.toHaveProperty('LINEAR_PAT');
+  });
+
+  it('keeps the built-in allowlist when no passthrough names are configured', async () => {
+    const host = createHost([plugin()], async () => ({
+      HOME: '/home/test',
+      PATH: '/bin',
+      LINEAR_PAT: 'linear',
+    }));
+
+    const context = await host.resolveSpawnContext('test');
+
+    if (!context.success) throw new Error('spawn context failed');
+    expect(context.data.agentEnv).not.toHaveProperty('LINEAR_PAT');
+  });
 });
 
 function createHost(
   plugins: CLIAgentPluginProvider[],
   env: EnvSource = async () => ({ HOME: '/home/test', PATH: '/bin', UNSAFE_ENV: 'nope' }),
-  options: { exec?: IExecutionContext; platform?: Platform } = {}
+  options: {
+    exec?: IExecutionContext;
+    platform?: Platform;
+    agentEnvPassthrough?: () => Promise<readonly string[]>;
+  } = {}
 ): AgentPluginHost {
   const registry = createPluginRegistry<CLIAgentPluginProvider>();
   for (const item of plugins) registry.register(item);
@@ -428,6 +464,7 @@ function createHost(
     env,
     homeDir: '/home/test',
     platform: options.platform,
+    agentEnvPassthrough: options.agentEnvPassthrough,
   });
 }
 

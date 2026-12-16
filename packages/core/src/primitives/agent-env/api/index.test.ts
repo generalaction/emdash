@@ -265,6 +265,104 @@ describe('buildAllowlistedAgentEnv', () => {
   });
 });
 
+describe('buildAllowlistedAgentEnv passthroughNames', () => {
+  const shellEnv = {
+    HOME: '/home/ada',
+    PATH: '/usr/bin',
+    SHELL: '/bin/zsh',
+    LINEAR_PAT: 'linear-secret',
+    SUPABASE_ACCESS_TOKEN: 'supabase-secret',
+    UNLISTED_TOKEN: 'stays-out',
+  };
+
+  it('keeps the default allowlist when no names are configured', () => {
+    const env = buildAllowlistedAgentEnv(shellEnv, { platform: 'posix' });
+
+    expect(env).not.toHaveProperty('LINEAR_PAT');
+    expect(env).not.toHaveProperty('SUPABASE_ACCESS_TOKEN');
+    expect(env).not.toHaveProperty('UNLISTED_TOKEN');
+  });
+
+  it('forwards only the configured names from the source environment', () => {
+    const env = buildAllowlistedAgentEnv(shellEnv, {
+      platform: 'posix',
+      passthroughNames: ['LINEAR_PAT', 'SUPABASE_ACCESS_TOKEN', 'NOT_SET_ANYWHERE'],
+    });
+
+    expect(env.LINEAR_PAT).toBe('linear-secret');
+    expect(env.SUPABASE_ACCESS_TOKEN).toBe('supabase-secret');
+    expect(env).not.toHaveProperty('NOT_SET_ANYWHERE');
+    expect(env).not.toHaveProperty('UNLISTED_TOKEN');
+  });
+
+  it('does not replace or add keys that the built-in rules own', () => {
+    const env = buildAllowlistedAgentEnv(
+      { ...shellEnv, TERM: 'dumb', TERM_PROGRAM: 'other' },
+      {
+        platform: 'posix',
+        passthroughNames: ['TERM', 'TERM_PROGRAM', 'HOME', 'PATH', 'SHELL'],
+      }
+    );
+
+    expect(env.TERM).toBe('xterm-256color');
+    expect(env.TERM_PROGRAM).toBe('emdash');
+    expect(env.HOME).toBe('/home/ada');
+    expect(env.PATH).toBe('/usr/bin');
+    expect(env).not.toHaveProperty('SHELL');
+  });
+
+  it('ignores names that are not valid environment variable names', () => {
+    const env = buildAllowlistedAgentEnv(
+      { ...shellEnv, 'BAD-NAME': 'x', '1ABC': 'y', '': 'z' },
+      { platform: 'posix', passthroughNames: ['BAD-NAME', '1ABC', '', ' LINEAR_PAT'] }
+    );
+
+    expect(env).not.toHaveProperty('BAD-NAME');
+    expect(env).not.toHaveProperty('1ABC');
+    expect(Object.keys(env)).not.toContain('');
+    expect(env).not.toHaveProperty('LINEAR_PAT');
+  });
+
+  it('keeps POSIX passthrough names case-sensitive', () => {
+    const env = buildAllowlistedAgentEnv(shellEnv, {
+      platform: 'posix',
+      passthroughNames: ['linear_pat'],
+    });
+
+    expect(env).not.toHaveProperty('linear_pat');
+    expect(env).not.toHaveProperty('LINEAR_PAT');
+  });
+
+  it('matches Windows names case-insensitively without duplicate casing variants', () => {
+    const env = buildAllowlistedAgentEnv(
+      { ...WINDOWS_PROCESS_ENV, Linear_Pat: 'linear-secret', SHELL: 'C:\\Git\\bin\\bash.exe' },
+      { platform: 'windows', passthroughNames: ['LINEAR_PAT', 'linear_pat', 'path', 'Shell'] }
+    );
+
+    expect(env.Linear_Pat).toBe('linear-secret');
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === 'linear_pat')).toEqual([
+      'Linear_Pat',
+    ]);
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === 'path')).toEqual(['PATH']);
+    expect(env.PATH).toBe('C:\\WINDOWS\\system32;C:\\WINDOWS');
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === 'shell')).toEqual([]);
+  });
+
+  it('does not restore a Windows credential that the built-in rules omit', () => {
+    const env = buildAllowlistedAgentEnv(
+      {
+        ...WINDOWS_PROCESS_ENV,
+        ANTHROPIC_API_KEY: '',
+        anthropic_api_key: 'old-secret',
+      },
+      { platform: 'windows', passthroughNames: ['anthropic_api_key', 'Anthropic_Api_Key'] }
+    );
+
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === 'anthropic_api_key')).toEqual([]);
+    expect(Object.values(env)).not.toContain('old-secret');
+  });
+});
+
 describe('mergeAgentEnvLayers', () => {
   it('lets later Windows layers win without emitting duplicate casing variants', () => {
     const env = mergeAgentEnvLayers(

@@ -117,6 +117,13 @@ Emdash passes provider API keys through to the agent CLIs it spawns. The allowli
 environment in `packages/core/src/primitives/agent-env/api/index.ts` is the single source of truth
 for which variables reach a spawned agent.
 
+A user can add more variable names on one machine with the host settings key
+`agentEnvPassthrough` (for example `["LINEAR_PAT", "SUPABASE_ACCESS_TOKEN"]` in that host's
+`host-settings.json`). The ACP and TUI agent workers read the list before each spawn and copy those
+names from the user shell environment. The file stores names only, never values, and no repository
+file (`.emdash.json`) can set it. A listed name never replaces a key that the built-in allowlist
+already sets, and project environment variables still win over it.
+
 [OrcaRouter](https://www.orcarouter.ai) is an OpenAI-compatible gateway that routes to models from
 OpenAI, Anthropic, Google, DeepSeek, Qwen, and more through one API key (`sk-orca-…`). OpenCode
 resolves `orcarouter/*` models through its models.dev catalog, so setting `ORCAROUTER_API_KEY` lets

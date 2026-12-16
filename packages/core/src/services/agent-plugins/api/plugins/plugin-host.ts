@@ -69,6 +69,11 @@ export type AgentHostDeps = {
   env: EnvSource;
   homeDir: string;
   platform?: Platform;
+  /**
+   * Extra environment variable names (host settings `agentEnvPassthrough`) that agent spawns
+   * receive from `env`. Unset keeps the built-in allowlist only.
+   */
+  agentEnvPassthrough?: () => Promise<readonly string[]>;
 };
 
 export type AgentHostError =
@@ -114,6 +119,7 @@ export class AgentPluginHost {
       homeDir: deps.homeDir,
       includeShellVar: true,
       platform: this.agentEnvPlatform,
+      passthroughNames: deps.agentEnvPassthrough,
     });
     this.scope.add(() => this.invalidateSpawnContext());
     const checkAuthStatusOnce = compose(

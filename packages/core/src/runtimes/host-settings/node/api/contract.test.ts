@@ -4,7 +4,7 @@ import path from 'node:path';
 import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hostSettingsContract } from '#runtimes/host-settings/api';
+import { hostSettingsContract, updateHostSettingsInputSchema } from '#runtimes/host-settings/api';
 import { HostSettingsRuntime } from '#runtimes/host-settings/node/runtime';
 import { createHostSettingsController } from './controller';
 
@@ -112,6 +112,34 @@ describe('host settings contract', () => {
       success: true,
       data: { settings: {}, parseError: false },
     });
+  });
+
+  it('update writes agentEnvPassthrough names and null clears them', async () => {
+    const names = ['LINEAR_PAT', 'SUPABASE_ACCESS_TOKEN'];
+    const updated = await wire.client.update({ agentEnvPassthrough: names });
+    expect(updated).toEqual({
+      success: true,
+      data: { settings: { agentEnvPassthrough: names }, parseError: false },
+    });
+
+    const onDisk = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
+    expect(onDisk).toEqual({ agentEnvPassthrough: names });
+
+    await wire.client.update({ agentEnvPassthrough: null });
+    expect(await wire.client.get()).toEqual({
+      success: true,
+      data: { settings: {}, parseError: false },
+    });
+  });
+
+  it('update input accepts only valid environment variable names for agentEnvPassthrough', () => {
+    const accepts = (names: string[]) =>
+      updateHostSettingsInputSchema.safeParse({ agentEnvPassthrough: names }).success;
+
+    expect(accepts(['LINEAR_PAT', '_X1'])).toBe(true);
+    for (const name of ['', 'BAD-NAME', '1ABC', 'HAS SPACE', 'A=B']) {
+      expect(accepts([name])).toBe(false);
+    }
   });
 
   it('null clears a field; absent fields stay untouched', async () => {

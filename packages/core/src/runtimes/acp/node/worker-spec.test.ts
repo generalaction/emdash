@@ -18,6 +18,7 @@ describe('acpWorkerSpec', () => {
     expect(options.name).toBe('acp');
     expect(options.env).toBe(env);
     expect(component.requirements).toHaveProperty('userEnv');
+    expect(component.requirements).toHaveProperty('hostSettings');
     expect(component.requirements).toHaveProperty('attachments');
     expect(options.supervision).toBeUndefined();
     expect(component.configSchema.parse(options.config)).toEqual({
