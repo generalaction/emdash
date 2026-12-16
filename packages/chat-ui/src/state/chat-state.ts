@@ -127,6 +127,7 @@ export type ChatState = {
    * correct project or worktree.
    */
   readonly uri: string | undefined;
+  readonly providerId?: string;
 
   // ── Per-conversation view state (persists across view remounts) ──────────
 
@@ -179,6 +180,8 @@ export type ChatStateOptions = {
    * resolution to the correct project or worktree.
    */
   uri?: string;
+  /** Provider of this conversation's live and stored transcript. */
+  providerId?: string;
 };
 
 // ── createChatState ───────────────────────────────────────────────────────────
@@ -254,6 +257,7 @@ export function createChatState(ctx: ChatContext, opts?: ChatStateOptions): Chat
     transcript,
     parseCaches,
     uri: opts?.uri,
+    providerId: opts?.providerId,
     viewState,
     session,
     expandedUserId: {

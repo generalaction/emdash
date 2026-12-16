@@ -153,6 +153,7 @@ export class AcpChatStore {
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
     this.chatState = getChatUiRuntime().createChatState(this.chatContext, {
       uri: conversationId,
+      providerId: conversation?.providerId,
     });
     this._draftSpace = getMementoClient().subject(conversationSubject({ conversationId }));
     this._draftHandle = this._draftSpace.handle(acpDraftMemento);

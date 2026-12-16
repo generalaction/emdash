@@ -25,6 +25,7 @@ export function executeFromItem(item: ExecuteToolNode, ctx: SegmentCtx): ChatExe
   return {
     kind: 'execute',
     id: item.id,
+    ...(ctx.compactActivity ? { compact: true } : {}),
     command: item.command ?? item.title,
     ...(item.inputSummary !== undefined ? { inputSummary: item.inputSummary } : {}),
     ...(outputLines !== undefined ? { outputLines } : {}),

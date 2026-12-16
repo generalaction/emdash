@@ -121,3 +121,40 @@ describe('tool-group status contract', () => {
     expect(label.classList.contains(textShimmer)).toBe(true);
   });
 });
+
+it('shows the Codex collaboration label for live and stored wait calls', async () => {
+  const context = createChatContext();
+  const state = createChatState(context, { providerId: 'codex' });
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:300px;';
+  document.body.appendChild(host);
+  const view = createChatView({ context, state, parent: host, compactActivity: true });
+  cleanups.push(() => {
+    view.dispose();
+    state.dispose();
+    context.dispose();
+    host.remove();
+  });
+
+  const wait = {
+    kind: 'unknown-tool-call',
+    toolKind: 'other',
+    id: 'wait-0',
+    toolCallId: 'call-0',
+    seq: 0,
+    title: 'wait',
+    name: 'wait',
+    status: 'done',
+  } satisfies ToolNode;
+  state.transcript.history.seed([{ id: 'stored', seq: 0, initiator: 'agent', items: [wait] }]);
+  state.transcript.activeTurn.set(
+    {
+      id: 'live',
+      seq: 1,
+      initiator: 'agent',
+      items: [{ ...wait, id: 'wait-1', toolCallId: 'call-1', status: 'running' }],
+    },
+    'generating'
+  );
+  await expect.poll(() => host.textContent?.match(/Wait for subagent/g)).toHaveLength(2);
+});

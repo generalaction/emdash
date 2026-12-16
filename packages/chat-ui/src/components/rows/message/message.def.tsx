@@ -146,10 +146,14 @@ function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: Me
 // ── MessageUnitRender ─────────────────────────────────────────────────────────
 
 function MessageUnitRender(props: { data: ChatMessage; ctx: RenderCtx; vars: MessageVars }) {
-  if (props.data.role === 'user') {
-    return <UserMessageCard data={props.data} ctx={props.ctx} vars={props.vars} />;
-  }
-  return <AssistantRender data={props.data} ctx={props.ctx} vars={props.vars} />;
+  return (
+    <Show
+      when={props.data.role === 'user'}
+      fallback={<AssistantRender data={props.data} ctx={props.ctx} vars={props.vars} />}
+    >
+      <UserMessageCard data={props.data} ctx={props.ctx} vars={props.vars} />
+    </Show>
+  );
 }
 
 // ── UnitDef ───────────────────────────────────────────────────────────────────

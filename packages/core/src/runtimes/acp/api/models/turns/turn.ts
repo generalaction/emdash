@@ -58,6 +58,10 @@ export const transcriptTurnSchema = z.object({
   /** Who opened the turn: a user prompt or agent-originated background activity. */
   initiator: transcriptTurnInitiatorSchema,
   items: z.array(transcriptItemSchema),
+  /** Epoch milliseconds when a live turn opened. Provider replay has no live clock. */
+  startedAt: z.number().optional(),
+  /** Elapsed time at the runtime's explicit turn settlement. */
+  durationMs: z.number().nonnegative().optional(),
   /** Durable settlement for the whole turn; absent for replayed history without an explicit end. */
   outcome: transcriptTurnOutcomeSchema.optional(),
 });

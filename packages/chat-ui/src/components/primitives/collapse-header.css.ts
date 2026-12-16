@@ -24,9 +24,33 @@ export const collapseHeader = style([
   { fontSize: vars.typeBodyFontSize },
 ]);
 
+export const compactHeader = style({
+  borderRadius: '4px',
+  selectors: {
+    '&:focus-visible': { outline: `1px solid ${vars.fgMuted}`, outlineOffset: '-1px' },
+  },
+});
+
+export const headerIcon = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: '18px',
+  flexShrink: 0,
+});
+
+export const truncateLabel = style({
+  color: vars.fgMuted,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+});
+
 export const chevron = style({
   display: 'inline-block',
   fontSize: '10px',
+  flexShrink: 0,
   transition: 'transform 150ms ease-out',
 });
 
