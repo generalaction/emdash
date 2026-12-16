@@ -178,6 +178,11 @@ queue and protects the session before releasing dispatch. Preparation or persist
 the queue retryable, including after worker restart. The dispatch commit is conservative: a crash
 after it can leave delivery uncertain and must not automatically resend the initial queue. This
 does not make accepted live queues durable or introduce a prompt outbox.
+Prompts the agent exited without getting, which the runtime hands back to the composer, are the
+one exception: the handle writes them to the intent under `heldPrompts` as soon as the set
+changes, and to a suspended intent, so quitting before the composer takes them back loses
+nothing. A restart publishes them as returned prompts again rather than resuming the session.
+Prompts still queued while the agent runs are not written, because teardown delivers them.
 The runtime reports provider session identity and resume outcomes through the host conversation
 index. Interactive callers therefore never persist lifecycle response data themselves.
 

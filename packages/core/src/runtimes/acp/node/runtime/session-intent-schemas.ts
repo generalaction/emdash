@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  queuedPromptSchema,
   sessionConfigStateSchema,
   sessionMcpServerSchema,
   sessionUsageSchema,
@@ -27,4 +28,10 @@ export const persistedIntentV1Schema = z.object({
   initialQueueConsumed: z.boolean().optional(),
   configured: retainedConfiguredSchema,
   presentation: retainedPresentationSchema,
+  /**
+   * Prompts the agent exited without getting, held in memory until the composer takes them back,
+   * in the order they were queued. Absent when none are held. A restart publishes them as
+   * returned prompts again, so an agent exit followed by an app quit loses nothing.
+   */
+  heldPrompts: z.array(queuedPromptSchema).optional(),
 });

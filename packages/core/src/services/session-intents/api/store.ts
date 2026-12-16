@@ -12,10 +12,21 @@ export type SaveActiveSessionIntentInput = {
   sessionId?: string | null;
 };
 
+export type SaveSessionIntentStateInput = SaveActiveSessionIntentInput & {
+  /**
+   * Store the intent as suspended in the same write as its payload. A conversation that keeps
+   * changing what it holds while suspended (prompts it never handed to the agent) must not look
+   * active again: the next boot would try to resume it. An intent already suspended keeps the
+   * cause it was suspended with.
+   */
+  suspendedCause?: string;
+};
+
 export type SessionIntentStore = {
   list(): Promise<Result<SessionIntent[], SessionIntentError>>;
   saveActive(input: SaveActiveSessionIntentInput): Promise<Result<void, SessionIntentError>>;
   markSuspended(conversationId: string, cause: string): Promise<Result<void, SessionIntentError>>;
+  saveIntentState(input: SaveSessionIntentStateInput): Promise<Result<void, SessionIntentError>>;
   remove(conversationId: string): Promise<Result<void, SessionIntentError>>;
 };
 
@@ -32,6 +43,9 @@ export function createNoopSessionIntentStore(): SessionIntentStore {
       return ok();
     },
     async markSuspended() {
+      return ok();
+    },
+    async saveIntentState() {
       return ok();
     },
     async remove() {
@@ -115,6 +129,30 @@ export function createKvSessionIntentStore(
       return ok();
     },
 
+    async saveIntentState(input) {
+      const key = intentKey(input.conversationId);
+      let cause = input.suspendedCause;
+      if (cause) {
+        const loaded = await store.get(key);
+        if (!loaded.success) return err(toSessionIntentError(loaded.error));
+        const existing = loaded.data === null ? null : sessionIntentSchema.safeParse(loaded.data);
+        if (existing?.success && existing.data.status === 'suspended') {
+          cause = existing.data.suspendedCause ?? cause;
+        }
+      }
+      const intent: SessionIntent = {
+        conversationId: input.conversationId,
+        status: cause === undefined ? 'active' : 'suspended',
+        ...(cause === undefined ? {} : { suspendedCause: cause }),
+        payload: input.payload,
+        sessionId: input.sessionId,
+        updatedAt: now(),
+      };
+      const saved = await store.set(key, intent as unknown as Serializable);
+      if (!saved.success) return err(toSessionIntentError(saved.error));
+      return ok();
+    },
+
     async remove(conversationId) {
       const deleted = await store.delete(intentKey(conversationId));
       if (!deleted.success) return err(toSessionIntentError(deleted.error));
@@ -144,6 +182,20 @@ export function createMemorySessionIntentStore(
         ...existing,
         status: 'suspended',
         suspendedCause: cause,
+        updatedAt: now(),
+      });
+      return success();
+    },
+    async saveIntentState(input) {
+      const existing = intents.get(input.conversationId);
+      const kept = existing?.status === 'suspended' ? existing.suspendedCause : undefined;
+      const cause = input.suspendedCause === undefined ? undefined : (kept ?? input.suspendedCause);
+      intents.set(input.conversationId, {
+        conversationId: input.conversationId,
+        status: cause === undefined ? 'active' : 'suspended',
+        ...(cause === undefined ? {} : { suspendedCause: cause }),
+        payload: input.payload,
+        sessionId: input.sessionId,
         updatedAt: now(),
       });
       return success();

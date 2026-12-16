@@ -2,7 +2,12 @@ import { ok } from '@emdash/shared';
 import { systemClock } from '@emdash/shared/scheduling';
 import { cell, peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
-import { acpErr, initialSessionConfigState, type SessionConfigState } from '#runtimes/acp/api';
+import {
+  acpErr,
+  initialSessionConfigState,
+  type QueuedPrompt,
+  type SessionConfigState,
+} from '#runtimes/acp/api';
 import { makeStartInput } from '#runtimes/acp/node/acp-test-support';
 import type { SessionConfigCatalog } from '#runtimes/acp/node/session/cell';
 import {
@@ -241,6 +246,52 @@ describe('ConversationHandle', () => {
     expect(JSON.stringify(intent)).not.toContain('API_TOKEN');
     expect(JSON.stringify(intent)).not.toContain('must-not-be-persisted');
   });
+  it('writes held prompts once per change, suspended once the handle is suspended', () => {
+    const setup = makeHandle({ everMaterialized: true });
+    moveTo(setup.handle, 'materializing');
+    const prompt = {
+      id: 'prompt-1',
+      text: 'queued',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    expect(setup.handle.intentPayload()).not.toHaveProperty('payload.heldPrompts');
+
+    // A live handle owns a session: the intent stays active so the next boot resumes it.
+    setup.handle.returnPrompts([prompt]);
+    expect(setup.saveIntent).toHaveBeenCalledTimes(1);
+    expect(setup.saveIntent).toHaveBeenLastCalledWith(undefined);
+    expect(setup.handle.intentPayload()).toMatchObject({
+      payload: { heldPrompts: [prompt] },
+    });
+
+    // The same prompts changing nothing write nothing: this runs on every state change.
+    setup.handle.returnPrompts([prompt]);
+    expect(setup.saveIntent).toHaveBeenCalledTimes(1);
+
+    // Taking one back is a change, and a suspended handle keeps the intent suspended.
+    setup.handle.suspend();
+    setup.handle.forgetReturnedPrompt('prompt-1');
+    expect(setup.saveIntent).toHaveBeenCalledTimes(2);
+    expect(setup.saveIntent).toHaveBeenLastCalledWith('returned-prompts');
+    expect(setup.handle.intentPayload()).not.toHaveProperty('payload.heldPrompts');
+
+    setup.handle.forgetReturnedPrompt('prompt-1');
+    expect(setup.saveIntent).toHaveBeenCalledTimes(2);
+  });
+  it('restores held prompts from the intent without rewriting them', () => {
+    const prompt = { id: 'prompt-1', text: 'queued', createdAt: 1, updatedAt: 1 };
+    const setup = makeHandle({ everMaterialized: true, heldPrompts: [prompt] });
+    expect(setup.handle.state).toBe('closed');
+    setup.handle.initializeSuspended();
+    expect(peek(setup.projection.source)).toMatchObject({
+      kind: 'suspended',
+      returnedPrompts: [prompt],
+    });
+    // Already on disk: publishing them is not a write.
+    expect(setup.saveIntent).not.toHaveBeenCalled();
+    expect(setup.handle.intentPayload()).toMatchObject({ payload: { heldPrompts: [prompt] } });
+  });
   it('aborts in-flight materialization before disposal waits for activation drain', async () => {
     let enteredMaterialization: () => void = () => {};
     const materializing = new Promise<void>((resolve) => {
@@ -287,6 +338,7 @@ function makeHandle(
   options: {
     everMaterialized?: boolean;
     materialize?: ConversationHandleDeps['materialize'];
+    heldPrompts?: readonly QueuedPrompt[];
   } = {}
 ) {
   const source = cell({ kind: 'closed' } as const);
@@ -322,7 +374,10 @@ function makeHandle(
     },
     makeStartInput({ conversationId: 'conv-handle' }),
     false,
-    options.everMaterialized ?? false
+    options.everMaterialized ?? false,
+    undefined,
+    undefined,
+    options.heldPrompts
   );
   return {
     handle,
