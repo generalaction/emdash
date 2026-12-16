@@ -111,6 +111,8 @@ export const normalizeLatexDelimiters = (content: string) => {
         } else if (marker[0] === fenceMarker[0] && marker.length >= fenceMarker.length) {
           inFence = false;
           fenceMarker = '';
+          index += fenceMatch[0].length;
+          continue;
         }
       }
     }
