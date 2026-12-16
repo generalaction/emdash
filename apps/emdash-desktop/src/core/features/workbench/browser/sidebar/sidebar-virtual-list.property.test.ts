@@ -11,11 +11,11 @@ import { SidebarVirtualList } from './sidebar-virtual-list';
 // Laws for the sidebar's virtual list, driven through the DndContext / virtualizer callbacks the
 // component hands to @dnd-kit and @tanstack/react-virtual (both replaced by recorders here):
 //
-// 1. Drop placement. Dropping a dragged project or task with the pointer over row R, in the
-//    upper or lower half of R, yields the order obtained by removing the dragged item and
-//    inserting it just above / below R — counted among projects for a project drag (dropping
-//    over any task row lands next to that task's project block) and among the project's own
-//    tasks for a task drag. Dropping back where it started changes nothing.
+// 1. Drop placement. Rows slide while dragging, and the dragged row takes the place of the row
+//    it is dropped on, as the sliding rows show: among the project's own tasks for a task
+//    drag, among projects for a project drag (which folds the list to its project rows, see
+//    `beginDragFold`). Where in the row the pointer is makes no difference. Dropping back where
+//    it started changes nothing. (No project groups here; group drops have their own tests.)
 // 2. Auto-scroll. That result does not depend on how far the list scrolled between drag start
 //    and drop: dnd-kit's `delta` includes the scroll, while `over.rect` is in viewport space.
 // 3. Scroll to active. The list scrolls the active project/task row into view when the
@@ -23,11 +23,10 @@ import { SidebarVirtualList } from './sidebar-virtual-list';
 //    and never because rows were added, removed or other projects toggled.
 //
 // Guards:
-// - 2bb537f263 (PR#1996): a project drag only reordered when dropped exactly on another
-//   project row, moving to that row's index and ignoring above/below; drops over task rows did
-//   nothing.
-// - 74af9fc3bc (PR#3170): after the list auto-scrolled during a drag the above/below decision
-//   flipped and the task dropped one slot off.
+// - 2bb537f263 (PR#1996): drops over task rows did nothing for a project drag. Task rows are now
+//   folded away while a project is dragged; the drop lands on the project rows that remain.
+// - 74af9fc3bc (PR#3170): after the list auto-scrolled during a drag the task dropped one slot
+//   off. The drop no longer depends on the pointer, but law 2 still checks it.
 // - 2e92f7c227 (PR#1965): deleting an unrelated task yanked the sidebar back to the active row.
 
 const ROW = 32;
@@ -111,6 +110,8 @@ vi.mock('./task-item', () => ({ SidebarTaskItem: () => null }));
 
 class FakeSidebarStore {
   projects: { id: string; tasks: string[]; expanded: boolean }[];
+  isDragFolded = false;
+  readonly projectGroups: never[] = [];
   constructor(projects: { id: string; tasks: string[]; expanded: boolean }[]) {
     this.projects = projects;
     makeAutoObservable(this, {}, { autoBind: true });
@@ -118,10 +119,33 @@ class FakeSidebarStore {
   get sidebarRows(): Row[] {
     return this.projects.flatMap((p) => [
       { kind: 'project' as const, projectId: p.id },
-      ...(p.expanded
+      ...(p.expanded && !this.isDragFolded
         ? p.tasks.map((taskId) => ({ kind: 'task' as const, projectId: p.id, taskId }))
         : []),
     ]);
+  }
+  get projectSections() {
+    return [{ group: null, projectIds: this.projects.map((p) => p.id) }];
+  }
+  groupIdForProject(): string | undefined {
+    return undefined;
+  }
+  isGroupCollapsed(): boolean {
+    return false;
+  }
+  beginDragFold() {
+    this.isDragFolded = true;
+  }
+  endDragFold() {
+    this.isDragFolded = false;
+  }
+  openGroupWhileDragging() {}
+  moveGroupTo() {}
+  placeProject(projectId: string, groupId: string | null, index: number) {
+    expect(groupId).toBeNull();
+    const ids = this.projects.map((p) => p.id).filter((id) => id !== projectId);
+    ids.splice(index, 0, projectId);
+    this.setProjectOrder(ids);
   }
   get orderedProjects() {
     return this.projects.map((p) => ({ state: 'unregistered', id: p.id }));
@@ -200,7 +224,7 @@ type DragCase = {
   projects: { id: string; tasks: string[]; expanded: boolean }[];
   activeIndex: number;
   overIndex: number;
-  /** Pointer offset inside the over row; never the exact midpoint. */
+  /** Pointer offset inside the over row; never the exact midpoint. Must not matter. */
   offsetInRow: number;
   scrolls: number[];
 };
@@ -213,6 +237,7 @@ function dragCase(withScroll: boolean): fc.Arbitrary<DragCase> {
       rows.forEach((active, a) =>
         rows.forEach((over, o) => {
           if (a === o) return;
+          if (active.kind === 'project' && over.kind !== 'project') return;
           if (
             active.kind === 'task' &&
             (over.kind !== 'task' || over.projectId !== active.projectId)
@@ -245,25 +270,17 @@ function expectedOrder(c: DragCase): string[] {
   const store = new FakeSidebarStore(structuredClone(c.projects));
   const rows = store.sidebarRows;
   const active = rows[c.activeIndex];
-  const insertion = c.offsetInRow < ROW / 2 ? c.overIndex : c.overIndex + 1;
   if (active.kind === 'project') {
-    const others = rows
-      .map((row, i) => ({ row, i }))
-      .filter(({ row }) => row.kind === 'project' && row.projectId !== active.projectId);
-    const at = others.filter(({ i }) => i < insertion).length;
-    const ids = others.map(({ row }) => row.projectId);
-    ids.splice(at, 0, active.projectId);
+    const over = rows[c.overIndex] as Extract<Row, { kind: 'project' }>;
+    const ids = store.projects.map((p) => p.id).filter((id) => id !== active.projectId);
+    const to = store.projects.findIndex((p) => p.id === over.projectId);
+    ids.splice(to, 0, active.projectId);
     runInAction(() => store.setProjectOrder(ids));
   } else {
-    const others = rows
-      .map((row, i) => ({ row, i }))
-      .filter(
-        ({ row }) =>
-          row.kind === 'task' && row.projectId === active.projectId && row.taskId !== active.taskId
-      );
-    const at = others.filter(({ i }) => i < insertion).length;
-    const ids = others.map(({ row }) => (row as { taskId: string }).taskId);
-    ids.splice(at, 0, active.taskId);
+    const over = rows[c.overIndex] as Extract<Row, { kind: 'task' }>;
+    const tasks = store.projects.find((p) => p.id === active.projectId)!.tasks;
+    const ids = tasks.filter((id) => id !== active.taskId);
+    ids.splice(tasks.indexOf(over.taskId), 0, active.taskId);
     runInAction(() => store.setTaskOrder(active.projectId, ids));
   }
   return store.orderSnapshot();
@@ -324,7 +341,7 @@ const interrupt = {
 
 describe('SidebarVirtualList drag and drop', () => {
   it(
-    'drops a project or task just above or below the row under the pointer',
+    'drops a project or task in the place of the row under the pointer',
     () => {
       fc.assert(
         fc.property(dragCase(false), (c) => {
