@@ -1,3 +1,5 @@
+import { BUNDLED_MONOSPACE_FONT_FAMILIES } from '@emdash/shared';
+
 /**
  * Font stacks used to render chat-ui transcripts. Declared as `--chat-font-sans` /
  * `--chat-font-mono` in src/renderer/index.css and passed to chat-ui as
@@ -24,11 +26,4 @@ export const CHAT_FONT_SANS = [
   'sans-serif',
 ];
 
-export const CHAT_FONT_MONO = [
-  'JetBrains Mono Variable',
-  'JetBrains Mono',
-  'Menlo',
-  'Monaco',
-  'Consolas',
-  'monospace',
-];
+export const CHAT_FONT_MONO = [...BUNDLED_MONOSPACE_FONT_FAMILIES];

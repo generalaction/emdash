@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
+import { SYSTEM_MONOSPACE_FONT_FAMILIES } from '@emdash/shared';
 import { describe, expect, it } from 'vitest';
 // This convergence test reads index.css from disk, so it lives in the node
 // surface even though the constants under test are browser code.
 import { CHAT_FONT_MONO, CHAT_FONT_SANS } from '../api/browser/chat/chat-font-stacks';
 
 function readFontVarDeclarations(css: string, varName: string): string[][] {
-  const pattern = new RegExp(`${varName}:\\s*([^;]+);`, 'g');
+  // The lookbehind keeps `--font-mono` from also matching `--chat-font-mono`.
+  const pattern = new RegExp(`(?<![\\w-])${varName}:\\s*([^;]+);`, 'g');
   return [...css.matchAll(pattern)].map((match) =>
     (match[1] ?? '')
       .split(',')
@@ -37,5 +39,12 @@ describe('chat font stack convergence with index.css', () => {
     for (const families of declarations) {
       expect(families).toEqual(CHAT_FONT_MONO);
     }
+  });
+
+  it('keeps the --font-mono declaration in index.css identical to the shared system stack', () => {
+    const declarations = readFontVarDeclarations(css, '--font-mono');
+
+    // Only the @theme block declares it; Tailwind's font-mono utility reads it.
+    expect(declarations).toEqual([SYSTEM_MONOSPACE_FONT_FAMILIES]);
   });
 });

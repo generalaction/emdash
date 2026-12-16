@@ -1,3 +1,4 @@
+import { SYSTEM_MONOSPACE_FONT_FAMILIES, toCssFontFamily } from '@emdash/shared';
 import { style } from '@vanilla-extract/css';
 import { vars } from '@theme/core/contract/contract.css';
 
@@ -47,7 +48,7 @@ export const count = style({
 });
 
 export const matchRow = style({
-  fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)',
+  fontFamily: `var(--font-mono, ${toCssFontFamily(SYSTEM_MONOSPACE_FONT_FAMILIES)})`,
   fontSize: '12px',
 });
 
