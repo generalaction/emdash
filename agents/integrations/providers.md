@@ -122,6 +122,11 @@ OpenAI, Anthropic, Google, DeepSeek, Qwen, and more through one API key (`sk-orc
 resolves `orcarouter/*` models through its models.dev catalog, so setting `ORCAROUTER_API_KEY` lets
 you select an OrcaRouter model from the OpenCode model picker.
 
+[Nodecode](https://nodecode.ai/zero-data-retention) is an OpenAI-compatible API with memory-only
+zero data retention serving `nodecode-cyber-v1` through one API key (`sk-nc-...`). OpenCode
+resolves `nodecode/*` models through its models.dev catalog, so setting `NODECODE_API_KEY` lets
+you select `nodecode/nodecode-cyber-v1` from the OpenCode model picker.
+
 ## Provider Runtime Notes
 
 - Host dependencies are resolved by the host-scoped `HostDependencies` Wire component.
