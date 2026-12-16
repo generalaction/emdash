@@ -361,8 +361,14 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
   },
 ];
 
+// Punctuation separates query tokens, so a hyphenated query like "dark-mode"
+// (or a pasted kebab-case id) matches the spaced label/keywords. Tokens are
+// alphanumeric-only, so they still substring-match hyphenated labels.
 function normalizeQuery(query: string): string[] {
-  return query.toLowerCase().split(/\s+/).filter(Boolean);
+  return query
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
 }
 
 function entryMatchesTokens(entry: SettingsSearchEntry, tokens: string[]): boolean {
