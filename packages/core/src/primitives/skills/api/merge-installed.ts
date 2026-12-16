@@ -31,7 +31,9 @@ export function mergeSkillsInstalledState(
     installedMap.delete(local.id);
     return {
       ...skill,
-      installId: installName !== skill.id ? installName : skill.installId,
+      // The folder the host listed the skill in, which uninstall needs. It is not the catalog
+      // entry's install name when a Skills.sh install shares its id or sits in a legacy folder.
+      installId: local.installId ?? (installName !== skill.id ? installName : skill.installId),
       displayName: local.displayName || skill.displayName,
       description: local.description || skill.description,
       frontmatter: { ...skill.frontmatter, ...local.frontmatter },
