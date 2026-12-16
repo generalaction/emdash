@@ -3,7 +3,7 @@
 ## Toolchain
 
 - Only prerequisite: any `pnpm` on PATH. The root `package.json` pins
-  `packageManager: pnpm@10.28.2` and `devEngines.runtime` node `24.14.0` with
+  `packageManager: pnpm@10.28.2` and `devEngines.runtime` node `24.15.0` with
   `onFail: "download"`, so `pnpm install` provisions the pinned pnpm and Node
   itself (no nvm or corepack needed).
 - Optional: the committed `mise.toml` pins node + pnpm for mise users; `.nvmrc`
