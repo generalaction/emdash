@@ -37,10 +37,23 @@ export async function resolvePreservedEntries(
 
   const sorted = [...matched].sort();
   const entries: string[] = [];
+  const kept = new Set<string>();
   for (const entry of sorted) {
-    const last = entries[entries.length - 1];
-    if (last !== undefined && entry.startsWith(`${last}/`)) continue;
+    // A sibling like `dist-old` sorts between `dist` and `dist/out.js`, so
+    // checking only the last kept entry would miss the parent. Walk every
+    // ancestor instead; sorting guarantees a parent is seen before its children.
+    let ancestor = entry;
+    let nested = false;
+    while (ancestor.includes('/')) {
+      ancestor = ancestor.slice(0, ancestor.lastIndexOf('/'));
+      if (kept.has(ancestor)) {
+        nested = true;
+        break;
+      }
+    }
+    if (nested) continue;
     entries.push(entry);
+    kept.add(entry);
   }
   return { entries, unsafePatterns };
 }
