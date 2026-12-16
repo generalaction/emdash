@@ -71,6 +71,15 @@ describe('prepareFields', () => {
       b: [1, 2],
     });
   });
+
+  it('bounds expansion of deeply shared diamond graphs', () => {
+    let node: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 20; i++) {
+      node = { left: node, right: node };
+    }
+    const serialized = JSON.stringify(prepareFields(node));
+    expect(serialized).toContain('[Truncated]');
+  });
 });
 
 describe('serializeError', () => {
