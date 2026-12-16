@@ -4,7 +4,8 @@ import { assertSafeRevision } from '#runtimes/git/node/checkout/errors';
 import { commandFailed } from '#runtimes/git/node/exec/errors';
 import type { BoundExec } from '#services/exec/api';
 
-const GROUP_HEADER_RE = /^([0-9a-f]{40}) (\d+) (\d+)(?: (\d+))?$/;
+// Object ids are 40 hex chars in SHA-1 repositories and 64 in SHA-256 ones.
+const GROUP_HEADER_RE = /^((?:[0-9a-f]{40}|[0-9a-f]{64})) (\d+) (\d+)(?: (\d+))?$/;
 
 type CommitMeta = {
   author: string;

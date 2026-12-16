@@ -770,6 +770,19 @@ describe('GitCheckout', () => {
       await expect(checkout.getCommit(log.commits[0]!.hash)).resolves.toMatchObject({
         hash: log.commits[0]!.hash,
       });
+      const blameResult = await checkout.blame('tracked.txt');
+      expect(blameResult.success).toBe(true);
+      if (!blameResult.success) throw new Error('blame failed');
+      expect(blameResult.data.hunks).toEqual([
+        expect.objectContaining({
+          oid: log.commits[0]!.hash,
+          author: 'Test User',
+          authorEmail: 'test@example.com',
+          summary: 'sha256 commit',
+          startLine: 1,
+          lineCount: 1,
+        }),
+      ]);
     } finally {
       await cleanup();
     }
