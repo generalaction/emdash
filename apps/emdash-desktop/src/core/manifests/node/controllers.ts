@@ -21,6 +21,7 @@ import {
 } from '@core/features/browser/node/wire-controller';
 import { createCatalogWireController } from '@core/features/catalog/node/wire-controller';
 import type { CompensationRunner } from '@core/features/conversations/node/createConversation';
+import type { TranscriptCacheService } from '@core/features/conversations/node/transcript-cache-service';
 import { createConversationsWireController } from '@core/features/conversations/node/wire-controller';
 import {
   createDevPerfWireController,
@@ -135,6 +136,7 @@ export type DesktopControllerContext = {
   readonly db: AppDb;
   readonly devPerfOperations: DevPerfOperations;
   readonly editorBuffer: EditorBufferService;
+  readonly transcriptCache: TranscriptCacheService;
   readonly github: Omit<Parameters<typeof createGithubWireController>[0], 'logger'>;
   readonly gitlabRepositories: GitLabRepositoryService;
   readonly gitCredentials: GitCredentialsService;
@@ -422,6 +424,7 @@ export const desktopNodeControllers = {
       sessionLaunchContexts,
       taskSessions,
       telemetry,
+      transcriptCache,
       workspaceIdentity,
     }) =>
       createConversationsWireController({
@@ -434,6 +437,7 @@ export const desktopNodeControllers = {
         runtimes,
         taskSessions,
         telemetry,
+        transcriptCache,
         workspaceIdentity,
         withCompensation: compensation,
         hostIsReachable,

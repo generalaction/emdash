@@ -325,3 +325,58 @@ describe('versioned transcript reconciliation', () => {
     expect(tx.state.displayTurns).toHaveLength(1);
   });
 });
+
+describe('seedCachedTurns', () => {
+  it('seeds cached turns for instant display and atomically replaces them on first authoritative page', () => {
+    const tx = createTranscript();
+    const cachedOld = turn('cached-0', 0, msg('m0', 0, 'cached hello'));
+    const cachedGhost = turn('cached-1', 1, msg('m1', 0, 'retracted turn'));
+
+    expect(tx.seedCachedTurns([])).toBe(false);
+    expect(tx.isCached).toBe(false);
+
+    expect(tx.seedCachedTurns([cachedOld, cachedGhost])).toBe(true);
+    expect(tx.isCached).toBe(true);
+    expect(tx.state.displayTurns.map((t) => t.id)).toEqual(['cached-0', 'cached-1']);
+    expect(tx.findItemById('m0')).toMatchObject({ text: 'cached hello' });
+
+    // Transient null snapshot during startup/replay keeps cached turns visible.
+    expect(tx.observe(null)).toBe(false);
+    expect(tx.state.displayTurns.map((t) => t.id)).toEqual(['cached-0', 'cached-1']);
+    expect(tx.isCached).toBe(true);
+
+    // First live snapshot triggers history reconciliation instead of waiting silently.
+    expect(tx.observe({ ...position(1, 0, 'gen-live'), activeTurn: null })).toBe(true);
+    expect(tx.needsHistory).toBe(true);
+
+    // Authoritative page replaces all cached turns atomically (removing retracted turns).
+    const fresh = turn('live-0', 0, msg('m0-live', 0, 'authoritative hello'));
+    expect(tx.applyPage(page([fresh], 1, 'gen-live'))).toBe(true);
+    expect(tx.isCached).toBe(false);
+    expect(tx.needsHistory).toBe(false);
+    expect(tx.state.displayTurns.map((t) => t.id)).toEqual(['live-0']);
+    expect(tx.findItemById('m1')).toBeUndefined();
+    expect(tx.findItemById('m0-live')).toMatchObject({ text: 'authoritative hello' });
+  });
+
+  it('refuses to overwrite existing live or authoritative state', () => {
+    const tx = createTranscript();
+    tx.applyPage(page([turn('auth-0', 0, msg('a0', 0, 'real'))], 1, 'gen-1'));
+    expect(tx.seedCachedTurns([turn('stale-0', 0, msg('s0', 0, 'stale'))])).toBe(false);
+    expect(tx.isCached).toBe(false);
+    expect(tx.state.displayTurns.map((t) => t.id)).toEqual(['auth-0']);
+
+    const liveTx = createTranscript();
+    liveTx.observe({ ...position(0, null, 'gen-live'), activeTurn: turn('live', 0, msg('l0')) });
+    expect(liveTx.seedCachedTurns([turn('stale-0', 0, msg('s0', 0, 'stale'))])).toBe(false);
+    expect(liveTx.isCached).toBe(false);
+  });
+
+  it('does not block a live activeTurn whose id collides with a cached turn', () => {
+    const tx = createTranscript();
+    tx.seedCachedTurns([turn('same-id', 0, msg('m0', 0, 'cached'))]);
+    const liveActive = turn('same-id', 0, msg('m0', 0, 'live streaming'));
+    expect(tx.observe({ ...position(0, null, 'gen-2'), activeTurn: liveActive })).toBe(true);
+    expect(tx.state.activeTurnSnapshot?.items[0]).toMatchObject({ text: 'live streaming' });
+  });
+});

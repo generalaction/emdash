@@ -146,15 +146,14 @@ export class SessionMaterializer {
             defaults: binding.behavior.newSessionDefaults,
             fresh: false,
           });
-          const history = record.cell.history();
-          unstarted = wasUntouched && history.committed.length === 0 && !history.active;
+          unstarted = wasUntouched && !record.cell.hasHistory();
           loaded = true;
           resumeOutcome = 'loaded';
         } catch (error) {
           if (!this.callbacks.isCurrent(entry, epoch)) {
             return acpErr.conversationNotFound(entry.conversationId);
           }
-          const history = record.cell.history();
+          const hasHistory = record.cell.hasHistory();
           if (isAuthRequiredError(error)) throw error;
           this.deps.logger.warn('SessionMaterializer: failed to restore existing session', {
             conversationId: input.conversationId,
@@ -164,7 +163,7 @@ export class SessionMaterializer {
             ...providerErrorDetails(error),
           });
           if (isSessionNotFound(error, input.sessionId, binding.behavior.isSessionNotFound)) {
-            if (!wasUntouched || history.committed.length > 0 || history.active) {
+            if (!wasUntouched || hasHistory) {
               return acpErr.sessionNotFound();
             }
             replaceUntouched = true;

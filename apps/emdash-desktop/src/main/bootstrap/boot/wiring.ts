@@ -62,6 +62,7 @@ export function createDesktopWireOptions(
     db: database.db,
     devPerfOperations: createDevPerfOperations(runtimes),
     editorBuffer: database.editorBuffer,
+    transcriptCache: database.transcriptCache,
     github: {
       cliAccountImporter: github.cliImport,
       repositoryService: github.repositories,
