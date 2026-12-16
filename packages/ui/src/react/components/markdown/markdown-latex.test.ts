@@ -62,6 +62,16 @@ describe('normalizeLatexDelimiters', () => {
     expect(normalizeLatexDelimiters(input)).toBe(expected);
   });
 
+  it('normalizes math after a closing backtick fence when backticks appear later', () => {
+    expect(
+      normalizeLatexDelimiters('```ts\nconst a = 1;\n```\nThen \\(a + 1\\) uses `a`.')
+    ).toBe('```ts\nconst a = 1;\n```\nThen $a + 1$ uses `a`.');
+
+    expect(
+      normalizeLatexDelimiters('```\ncode1\n```\n\\(x + 1\\)\n```\ncode2\n```')
+    ).toBe('```\ncode1\n```\n$x + 1$\n```\ncode2\n```');
+  });
+
   // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
   // quadratic work about 64x, regardless of how fast the machine is.
   it.each([
