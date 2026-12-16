@@ -94,10 +94,20 @@ describe('bracket @[label](target) mention form', () => {
   });
 
   it('reads back the file name the composer wrote as the label', () => {
-    for (const label of ['__init__.py', '*star*.ts', 'a`b`.ts', 'x&amp;y.ts']) {
+    for (const label of ['__init__.py', '*star*.ts', 'a`b`.ts', 'x&amp;y.ts', '[id].tsx']) {
       const target = `src/${label}`;
       const runs = firstProseRuns(stringifyMention({ label, target, kind: 'file' }), nullProvider);
       expect(mentionLabels(runs)).toEqual([label]);
+    }
+  });
+
+  it('reads back targets that needed angle-bracket escaping', () => {
+    for (const target of ['/my dir/a>b.ts', 'C:\\Users\\me\\main.ts']) {
+      const runs = firstProseRuns(
+        stringifyMention({ label: 'main.ts', target, kind: 'file' }),
+        nullProvider
+      );
+      expect(mentionIds(runs)).toEqual([target]);
     }
   });
 

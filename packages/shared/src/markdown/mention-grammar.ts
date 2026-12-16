@@ -39,7 +39,13 @@ export const SLASH_PATTERN = String.raw`(?:^|(?<=\s))\/([\w-]+)`;
  * Characters that require an angle-bracket URL destination in CommonMark.
  * Bare link destinations forbid spaces and unbalanced parentheses.
  */
-const NEEDS_ANGLE = /[\s()]/;
+const NEEDS_ANGLE = /[\s()<>"'\\]/;
+
+/** Backslash-escapes the characters that would end a link label early. */
+const escapeLabel = (label: string): string => label.replace(/([\\[\]])/g, '\\$1');
+
+/** Backslash-escapes the characters that would end an angle-bracket destination. */
+const escapeAngleDestination = (target: string): string => target.replace(/([\\<>])/g, '\\$1');
 
 /**
  * Produce the canonical text form of a mention for use as the serialized
@@ -47,8 +53,10 @@ const NEEDS_ANGLE = /[\s()]/;
  *
  * - File and issue mentions with a target: `@[label](target)`. When the target
  *   contains spaces or parentheses (forbidden in bare CommonMark destinations),
- *   it is wrapped in angle brackets: `@[label](<path with spaces>)`. remark
- *   parses both forms to the same link node, recovering the target verbatim.
+ *   it is wrapped in angle brackets: `@[label](<path with spaces>)`. Brackets
+ *   in the label and angle brackets/backslashes in the destination are
+ *   backslash-escaped, so remark parses both forms to the same link node,
+ *   recovering label and target verbatim.
  * - Everything else: `@${target ?? label}` (bare form).
  */
 export function stringifyMention(m: {
@@ -57,8 +65,8 @@ export function stringifyMention(m: {
   kind: MentionKind | null;
 }): string {
   if ((m.kind === 'file' || m.kind === 'issue') && m.target) {
-    const dest = NEEDS_ANGLE.test(m.target) ? `<${m.target}>` : m.target;
-    return `@[${m.label}](${dest})`;
+    const dest = NEEDS_ANGLE.test(m.target) ? `<${escapeAngleDestination(m.target)}>` : m.target;
+    return `@[${escapeLabel(m.label)}](${dest})`;
   }
   return `@${m.target ?? m.label}`;
 }
