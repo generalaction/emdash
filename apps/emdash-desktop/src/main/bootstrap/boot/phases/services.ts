@@ -106,6 +106,7 @@ import { resolveProjectWorkspaceTarget } from '@core/features/workspaces/api/nod
 import { WorkspaceCreations } from '@core/features/workspaces/api/node/registry-verbs';
 import { acquireWorkspaceRuntime } from '@core/features/workspaces/api/node/runtime-access';
 import type { TaskProviderOpts } from '@core/features/workspaces/api/node/workspace-factory';
+import type { HostRecordIndex } from '@core/features/workspaces/node/operations/workspace-cleanup';
 import { createWorkspaceDeletionSweepKind } from '@core/features/workspaces/node/sweep/workspace-deletion-sweep';
 import { WorkspaceRegistryBackfillService } from '@core/features/workspaces/node/sync/workspace-registry-backfill';
 import { WorkspaceRegistrySyncService } from '@core/features/workspaces/node/sync/workspace-registry-sync-service';
@@ -208,6 +209,7 @@ export type ServicesBundle = {
   readonly workspacePlacement: WorkspacePlacementResolver;
   readonly conversationSync: ConversationSyncService;
   readonly reconcileSweep: ReconcileSweepService;
+  readonly workspaceHostRecords: HostRecordIndex;
 };
 
 export async function bootServices(
@@ -952,5 +954,6 @@ export async function bootServices(
     workspacePlacement,
     conversationSync,
     reconcileSweep,
+    workspaceHostRecords: workspaceRegistrySync.hostRecords,
   };
 }

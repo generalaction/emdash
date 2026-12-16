@@ -60,6 +60,18 @@ activate/deactivate/delete) live on the host.
 - Contribute behavior through manifests and definitions. Keep shared vocabulary, such
   as statuses and outcome classes, centrally owned and mechanically reviewable.
 
+## Workspace Record Cleanup
+
+Untracked workspace rows are never deleted on their own: an untracked row is the guard
+that stops registry sync from re-adopting a record the host still lists. Settings → System
+→ "Clean up workspace records" is the explicit, user-triggered release path. It previews
+counts, then in one transaction untracks live `missing` worktree rows and purges
+(`WorkspaceRegistry.purge`) untracked rows. It never selects a row that a task or project
+references, a row with a deletion tombstone, or the parent of a row that stays. It purges
+a row only when its host's latest applied snapshot this session (the sync service's
+`hostRecords` index) does not list it; rows on offline hosts wait. An optional `VACUUM`
+then returns free pages to the file system. Nothing runs automatically.
+
 ## Archive Script Cleanup
 
 Task archive requests host workspace deactivation using the task's persisted workspace

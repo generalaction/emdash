@@ -95,6 +95,7 @@ describe('createWorkspaceRegistryWireController', () => {
       db: fixture.db,
       runtimes: broker as never,
       sweep,
+      hostRecords: { recordIds: () => undefined },
       ...(mintId ? { mintId } : {}),
     });
   }

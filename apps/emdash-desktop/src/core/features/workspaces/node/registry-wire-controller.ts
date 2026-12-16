@@ -26,6 +26,11 @@ import {
   decodeWorkspaceHost,
   retryWorkspaceRemoval,
 } from '@core/features/workspaces/node/operations/removal-affordances';
+import {
+  previewWorkspaceCleanup,
+  runWorkspaceCleanup,
+  type HostRecordIndex,
+} from '@core/features/workspaces/node/operations/workspace-cleanup';
 import type { WorkspaceConfig, WorkspaceMirrorRow } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
@@ -37,6 +42,8 @@ export type CreateWorkspaceRegistryWireControllerOptions = {
   runtimes: RuntimeBroker;
   /** The reconcile sweep, for the Retry / Untrack-anyway affordances (ADR 0006). */
   sweep: ReconcileSweepHandle;
+  /** Latest host snapshot ids, so the explicit cleanup never purges a row sync would re-adopt. */
+  hostRecords: HostRecordIndex;
   /** Test seam; production mints random UUIDs for the create verbs. */
   mintId?: () => string;
 };
@@ -143,6 +150,11 @@ export function createWorkspaceRegistryWireController(
 
     abandonWorkspaceRemoval: async ({ workspaceId }) =>
       abandonWorkspaceRemoval(options.db, options.sweep, workspaceId),
+
+    previewWorkspaceCleanup: async () => previewWorkspaceCleanup(options.db, options.hostRecords),
+
+    runWorkspaceCleanup: async ({ compactDatabase }) =>
+      runWorkspaceCleanup(options.db, options.hostRecords, { compactDatabase }),
   });
 }
 

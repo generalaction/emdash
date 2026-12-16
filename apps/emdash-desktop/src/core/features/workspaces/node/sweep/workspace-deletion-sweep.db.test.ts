@@ -221,6 +221,7 @@ describe('workspace deletion sweep (integration)', () => {
       db: fixture.db,
       runtimes: broker() as never,
       sweep: service,
+      hostRecords: { recordIds: () => undefined },
     });
 
     await wire.call('retryWorkspaceRemoval', { workspaceId: 'wt-stuck' });
@@ -254,6 +255,7 @@ describe('workspace deletion sweep (integration)', () => {
       db: fixture.db,
       runtimes: broker() as never,
       sweep: service,
+      hostRecords: { recordIds: () => undefined },
     });
 
     await wire.call('abandonWorkspaceRemoval', { workspaceId: 'wt-abandoned' });
