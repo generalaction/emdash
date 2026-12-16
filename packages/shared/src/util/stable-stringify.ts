@@ -2,13 +2,21 @@ export function stableStringify(value: unknown): string {
   return JSON.stringify(sortJson(value));
 }
 
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
+function sortJson(value: unknown, key = ''): unknown {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { toJSON?: unknown }).toJSON === 'function'
+  ) {
+    const serialized = (value as { toJSON: (k: string) => unknown }).toJSON(key);
+    if (serialized !== value) return sortJson(serialized, key);
+  }
+  if (Array.isArray(value)) return value.map((item, i) => sortJson(item, String(i)));
   if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.keys(value)
       .sort()
-      .map((key) => [key, sortJson(value[key])])
+      .map((k) => [k, sortJson(value[k], k)])
   );
 }
 
