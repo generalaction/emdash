@@ -1,19 +1,10 @@
-/**
- * layoutTable — pure geometry for a TableBlock.
- *
- * Each column is wide enough for its longest cell. If those intrinsic widths
- * fit, remaining space is distributed across the columns so the table fills
- * its container. Otherwise tableWidth exceeds contentWidth and the wrapper
- * scrolls horizontally without truncating cell content.
- *
- * Height is fully deterministic because cells stay on one line.
- */
+/** Geometry for a Markdown table with wrapping cells. */
 
+import { layoutWithLines, measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import type { FontConfig } from '@core/config';
-import type { TableLaidOut } from '@core/layout/layout-types';
+import type { TableCellLayout, TableLaidOut } from '@core/layout/layout-types';
 import { reserveHeight } from '@core/layout/reserve-height';
 import type { TableBlock } from '@core/markdown/document';
-import { measureProseNaturalWidth } from '../prose/layout';
 import {
   TABLE_BORDER,
   TABLE_CELL_PAD_X,
@@ -22,58 +13,133 @@ import {
   TABLE_SCROLLBAR_SIZE,
 } from './geometry';
 
-function measureCellText(text: string, fonts: FontConfig, header: boolean): number {
-  return measureProseNaturalWidth(
-    {
-      kind: 'prose',
-      id: 'table-cell-width',
-      variant: 'body',
-      runs: text ? [{ kind: 'text', text }] : [],
-    },
-    header ? { ...fonts, body: fonts.bold } : fonts
-  );
-}
+type PreparedCell = { cell: ReturnType<typeof prepareWithSegments>; text: string };
+type RowLayout = { cells: TableCellLayout[]; height: number };
+type StreamingTableLayout = {
+  available: number;
+  fonts: FontConfig;
+  epoch: number | undefined;
+  colWidths: number[];
+  header: RowLayout;
+  rows: RowLayout[];
+};
 
-function measureColumnWidths(block: TableBlock, fonts: FontConfig): number[] {
-  const columnCount = Math.max(1, block.header.length);
-  return Array.from({ length: columnCount }, (_, columnIndex) => {
-    const header = block.header[columnIndex] ?? '';
-    let contentWidth = measureCellText(header, fonts, true);
-    for (const row of block.rows) {
-      contentWidth = Math.max(contentWidth, measureCellText(row[columnIndex] ?? '', fonts, false));
-    }
-    return Math.max(TABLE_MIN_COL_W, Math.ceil(contentWidth) + 2 * TABLE_CELL_PAD_X + TABLE_BORDER);
+const streamingLayouts = new WeakMap<object, StreamingTableLayout>();
+
+function fitColumnWidths(preferred: number[], available: number): number[] {
+  const preferredWidth = preferred.reduce((sum, width) => sum + width, 0);
+  if (preferredWidth <= available) {
+    const extra = available - preferredWidth;
+    const perColumn = Math.floor(extra / preferred.length);
+    return preferred.map(
+      (width, index) => width + perColumn + (index < extra % preferred.length ? 1 : 0)
+    );
+  }
+
+  // Compact columns keep their natural size and prose columns retain a readable
+  // minimum. Give the rest of the lane to columns in proportion to their demand.
+  const minimums = preferred.map((width) => Math.min(width, TABLE_MIN_COL_W));
+  const minimumWidth = minimums.reduce((sum, width) => sum + width, 0);
+  if (minimumWidth >= available) return minimums;
+
+  const extra = available - minimumWidth;
+  const demand = preferredWidth - minimumWidth;
+  let cumulativeDemand = 0;
+  let assigned = 0;
+  return preferred.map((width, index) => {
+    cumulativeDemand += width - minimums[index];
+    const nextAssigned = Math.round((extra * cumulativeDemand) / demand);
+    const fitted = minimums[index] + nextAssigned - assigned;
+    assigned = nextAssigned;
+    return fitted;
   });
 }
 
-function fillAvailableWidth(widths: number[], available: number): number[] {
-  const naturalWidth = widths.reduce((sum, width) => sum + width, 0);
-  const extra = Math.max(0, Math.floor(available - naturalWidth));
-  const extraPerColumn = Math.floor(extra / widths.length);
-  const remainder = extra % widths.length;
-  return widths.map((width, index) => width + extraPerColumn + (index < remainder ? 1 : 0));
+function preferredWidths(rows: PreparedCell[][], cellChrome: number[], minWidth: number): number[] {
+  return cellChrome.map((chrome, index) => {
+    let width = minWidth;
+    for (const row of rows) {
+      width = Math.max(width, Math.ceil(measureNaturalWidth(row[index].cell)) + chrome);
+    }
+    return width;
+  });
+}
+
+function rowMatches(row: RowLayout, text: string[]): boolean {
+  return row.cells.every((cell, index) => cell.text === (text[index] ?? ''));
 }
 
 export function layoutTable(
   block: TableBlock,
   blockTop: number,
   contentWidth: number,
-  fonts: FontConfig
+  fonts: FontConfig,
+  epoch?: number
 ): TableLaidOut {
-  // The table sits inside a bordered wrapper, so column width excludes the two
-  // outer borders. Including them would trigger a spurious horizontal scrollbar.
-  const available = Math.max(1, contentWidth - 2 * TABLE_BORDER);
-  const colWidths = fillAvailableWidth(measureColumnWidths(block, fonts), available);
+  const available = Math.max(1, Math.floor(contentWidth - 2 * TABLE_BORDER));
+  const columnCount = Math.max(1, block.header.length);
+  const cellChrome = Array.from(
+    { length: columnCount },
+    (_, index) => 2 * TABLE_CELL_PAD_X + (index < columnCount - 1 ? TABLE_BORDER : 0)
+  );
+  const previous = block.streamKey ? streamingLayouts.get(block.streamKey) : undefined;
+  const reusable =
+    previous?.available === available &&
+    previous.fonts === fonts &&
+    previous.epoch === epoch &&
+    previous.colWidths.length === columnCount &&
+    rowMatches(previous.header, block.header)
+      ? previous
+      : undefined;
+  const prepareRow = (row: string[], font: string): PreparedCell[] =>
+    cellChrome.map((_, index) => {
+      const text = row[index] ?? '';
+      return { text, cell: prepareWithSegments(text, font) };
+    });
+
+  const preparedHeader = reusable ? [] : prepareRow(block.header, fonts.bold.font);
+  // Header-based widths stay stable as cells arrive. Once the parser closes the
+  // table, fit the columns to all its content.
+  const preparedBody = block.streamKey
+    ? []
+    : block.rows.map((row) => prepareRow(row, fonts.body.font));
+  const colWidths =
+    reusable?.colWidths ??
+    fitColumnWidths(
+      preferredWidths(
+        [preparedHeader, ...preparedBody],
+        cellChrome,
+        block.streamKey ? TABLE_MIN_COL_W : 0
+      ),
+      available
+    );
   const tableWidth = colWidths.reduce((sum, width) => sum + width, 0);
-  // Outer top/bottom borders plus one separator after every row except the last.
-  const rowCount = block.rows.length + 1;
-  const rowHeight = fonts.body.lineHeight + 2 * TABLE_CELL_PAD_Y;
+  const { lineHeight } = fonts.body;
+  // Render the measured line breaks so the cells cannot outgrow the reserved height.
+  const layoutRow = (row: PreparedCell[]): RowLayout => {
+    let rowHeight = lineHeight;
+    const cells = row.map(({ cell, text }, index) => {
+      const width = Math.max(1, colWidths[index] - cellChrome[index]);
+      const { lines, height } = layoutWithLines(cell, width, lineHeight);
+      rowHeight = Math.max(rowHeight, height);
+      return { text, lines: lines.map((line) => line.text) };
+    });
+    return { cells, height: rowHeight + 2 * TABLE_CELL_PAD_Y };
+  };
+  const header = reusable?.header ?? layoutRow(preparedHeader);
+  const rows = block.rows.map((row, index) => {
+    const cached = reusable?.rows[index];
+    return cached && rowMatches(cached, row)
+      ? cached
+      : layoutRow(preparedBody[index] ?? prepareRow(row, fonts.body.font));
+  });
+  if (block.streamKey) {
+    streamingLayouts.set(block.streamKey, { available, fonts, epoch, colWidths, header, rows });
+  }
+  const content = rows.reduce((sum, row) => sum + row.height, header.height);
   const height =
-    reserveHeight({
-      content: rowCount * rowHeight,
-      border: TABLE_BORDER,
-      borderLines: rowCount + 1,
-    }) + (tableWidth > available ? TABLE_SCROLLBAR_SIZE : 0);
+    reserveHeight({ content, border: TABLE_BORDER, borderLines: rows.length + 2 }) +
+    (tableWidth > available ? TABLE_SCROLLBAR_SIZE : 0);
 
   return {
     kind: 'table',
@@ -83,7 +149,7 @@ export function layoutTable(
     contentWidth: tableWidth,
     colWidths,
     tableWidth,
-    header: block.header,
-    rows: block.rows,
+    header: header.cells,
+    rows: rows.map((row) => row.cells),
   };
 }

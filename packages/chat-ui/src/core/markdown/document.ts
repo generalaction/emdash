@@ -105,10 +105,7 @@ export type CodeBlock = {
   lang?: string;
 };
 
-/**
- * A markdown table — formula-measured (static row height), no DOM write-back.
- * Height = (1 + rows.length) * TABLE_ROW_H + TABLE_BORDER.
- */
+/** A Markdown table with text cells measured before rendering. */
 export type TableBlock = {
   kind: 'table';
   id: BlockId;
@@ -116,6 +113,8 @@ export type TableBlock = {
   header: string[];
   /** Data rows — each row is an array of cell strings, same length as header. */
   rows: string[][];
+  /** Shared by successive parses of the table while it is still growing. */
+  streamKey?: object;
 };
 
 /**

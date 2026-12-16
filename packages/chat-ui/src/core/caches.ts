@@ -41,7 +41,7 @@ import {
   type HighlightResult,
 } from './highlight/highlighter';
 import type { CommandProvider } from './markdown/command-provider';
-import type { Block } from './markdown/document';
+import type { Block, TableBlock } from './markdown/document';
 import type { MentionProvider } from './markdown/mention-provider';
 import { parseMarkdownToBlocks } from './markdown/parse';
 
@@ -66,6 +66,8 @@ type StreamingRecord = {
   stableBlocks: Block[];
   /** Next block counter value = stableBlocks.length. */
   counter: number;
+  /** Let layout and rendering reuse the growing table from this exact chunk. */
+  growingTable?: { text: string; blocks: Block[]; table: TableBlock };
 };
 
 // The public parse API is eager. The mounted row can take a snapshot instead:
@@ -418,6 +420,10 @@ export function createParseCaches(
       if (!markdown.trim()) return { read: () => [], settled: streamCache.get(id)?.counter ?? 0 };
 
       let rec = streamCache.get(id);
+      if (rec?.growingTable?.text === markdown) {
+        const cachedBlocks = rec.growingTable.blocks;
+        return { settled: rec.counter, read: () => cachedBlocks };
+      }
 
       // If the text is not an append (edit/replay), reset and treat all content
       // as a fresh growing tail with no stable prefix.
@@ -451,12 +457,18 @@ export function createParseCaches(
 
       // Capture immutable inputs, NOT rec: the next delivery may advance it
       // before this snapshot is read. No older growing tail is kept in streamCache.
-      const { stableBlocks, counter } = rec;
+      const currentRec = rec;
+      const { stableBlocks, counter } = currentRec;
       const growingChunk = tail.slice(boundary);
+      let cached: Block[] | undefined;
       return {
         settled: counter,
         read() {
-          if (!growingChunk.trim()) return stableBlocks;
+          if (cached) return cached;
+          if (!growingChunk.trim()) {
+            cached = stableBlocks;
+            return cached;
+          }
           const growingBlocks = parseMarkdownToBlocks(
             id,
             growingChunk,
@@ -465,7 +477,19 @@ export function createParseCaches(
             counter,
             uri
           );
-          return growingBlocks.length ? [...stableBlocks, ...growingBlocks] : stableBlocks;
+          const blocks = growingBlocks.length ? [...stableBlocks, ...growingBlocks] : stableBlocks;
+          const table = growingBlocks.at(-1);
+          if (table?.kind === 'table') {
+            const previous = currentRec.growingTable?.table;
+            const streamKey = (previous?.id === table.id ? previous.streamKey : undefined) ?? {};
+            // Keep streamKey non-enumerable so serialized block snapshots stay identical.
+            Object.defineProperty(table, 'streamKey', { value: streamKey, configurable: true });
+            currentRec.growingTable = { text: markdown, blocks, table };
+          } else {
+            currentRec.growingTable = undefined;
+          }
+          cached = blocks;
+          return blocks;
         },
       };
     },

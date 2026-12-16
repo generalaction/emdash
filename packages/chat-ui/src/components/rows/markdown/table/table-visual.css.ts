@@ -18,7 +18,6 @@ export const tableScroll = style({
   overflowX: 'auto',
   overflowY: 'hidden',
   boxSizing: 'border-box',
-  scrollbarWidth: 'thin',
 });
 
 globalStyle(`${tableScroll}::-webkit-scrollbar`, {
@@ -28,7 +27,6 @@ globalStyle(`${tableScroll}::-webkit-scrollbar`, {
 /** Applied to <th> cells for visual decoration. */
 export const thCell = style({
   background: vars.tableHeaderBg,
-  whiteSpace: 'nowrap',
   borderRight: `${TABLE_BORDER}px solid ${vars.border}`,
   borderBottom: `${TABLE_BORDER}px solid ${vars.border}`,
   selectors: {
@@ -38,7 +36,6 @@ export const thCell = style({
 
 /** Applied to <td> cells for visual decoration. */
 export const tdCell = style({
-  whiteSpace: 'nowrap',
   borderRight: `${TABLE_BORDER}px solid ${vars.border}`,
   borderBottom: `${TABLE_BORDER}px solid ${vars.border}`,
   selectors: {
