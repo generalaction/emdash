@@ -67,6 +67,16 @@ export const catalogData: Record<string, CatalogEntryDef> = {
     docsUrl: 'https://docs.sentry.io/product/sentry-mcp/',
     credentialKeys: [],
   },
+  logbrew: {
+    config: {
+      type: 'http',
+      url: 'https://logbrew.co/mcp',
+    },
+    name: 'LogBrew',
+    description: 'Search errors and read the logs and traces behind each one',
+    docsUrl: 'https://docs.logbrew.co/guides/mcp',
+    credentialKeys: [],
+  },
   stripe: {
     config: {
       type: 'http',
