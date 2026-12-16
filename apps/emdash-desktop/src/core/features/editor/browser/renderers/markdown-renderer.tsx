@@ -1,6 +1,7 @@
 import { Markdown } from '@emdash/ui/react/components';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useMemo } from 'react';
+import { decodeMarkdownResourcePath } from '@core/features/editor/api/browser/renderers/markdown-resource-path';
 import { resolveWorkspaceResourcePath } from '@core/features/editor/api/browser/renderers/workspace-resource-path';
 import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import type { FileTabResource } from '@core/features/editor/api/browser/task-editor/stores/file-tab-resource';
@@ -37,7 +38,7 @@ export const MarkdownEditorRenderer = observer(function MarkdownEditorRenderer({
       const imagePath = resolveWorkspaceResourcePath({
         workspacePath,
         containingFilePath: tab.path,
-        resourcePath: src,
+        resourcePath: decodeMarkdownResourcePath(src),
       });
       return imagePath ? reader.readImage(imagePath) : null;
     },
@@ -49,7 +50,7 @@ export const MarkdownEditorRenderer = observer(function MarkdownEditorRenderer({
       const target = resolveWorkspaceResourcePath({
         workspacePath,
         containingFilePath: tab.path,
-        resourcePath: href,
+        resourcePath: decodeMarkdownResourcePath(href),
       });
       if (!target) return false;
       pane.open('file', { path: target }, { preview: false });
