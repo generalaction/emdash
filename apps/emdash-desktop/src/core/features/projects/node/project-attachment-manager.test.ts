@@ -1,8 +1,8 @@
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import { runtimeHostUnavailable } from '@emdash/core/primitives/runtime-resolution/api';
 import { RuntimeBroker, type HostRuntimesClient } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
-import { createScope } from '@emdash/shared/concurrency';
+import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import type { Connection } from '@emdash/wire/rpc';
@@ -10,6 +10,11 @@ import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
 import type { Project } from '@core/primitives/projects/api';
+import { createHostAvailability } from '@core/services/hosts/node/availability';
+import {
+  createFaultPeer,
+  createSupervisorDriver,
+} from '@core/services/hosts/node/testing/connection-supervisor-fixture';
 import { createWorkerHostAvailability } from '@core/services/hosts/node/worker-host-availability';
 import {
   createProjectAttachmentManager,
@@ -403,18 +408,94 @@ describe('ProjectAttachmentManager', () => {
 
     availability.suspend(project.host);
 
-    await vi.waitFor(() =>
-      expect(peek(state)).toEqual({
-        kind: 'absent',
-        attemptedHostGeneration: 1,
-      })
-    );
+    await vi.waitFor(() => expect(peek(state)).toEqual({ kind: 'absent' }));
     opened.resolve(ok(provider));
     await vi.waitFor(() => expect(provider.dispose).toHaveBeenCalledOnce());
     expect(manager.requireAttached(project.id).success).toBe(false);
 
     await owner.dispose();
     await scope.dispose();
+  });
+
+  it('re-attaches in the same Host generation after an explicit SSH Retry re-checks the Host', async () => {
+    const scope = createScope({ label: 'project-attachment-manager-test' });
+    const project = sshProject();
+    const remote = supervisedHostAvailability(scope, project.host);
+    const provider = projectProvider();
+    const interrupted = deferred<ReturnType<typeof ok<{ type: 'directory' }>>>();
+    const statRepository = vi
+      .fn<ProjectAttachmentAdapter['statRepository']>()
+      .mockResolvedValueOnce(err({ type: 'not-found', path: '/repo' }))
+      .mockReturnValueOnce(interrupted.promise)
+      .mockResolvedValue(ok({ type: 'directory' }));
+    const open = vi.fn<ProjectAttachmentAdapter['open']>(async (_project, signal) =>
+      signal.aborted ? err({ type: 'error', message: 'Attachment was cancelled' }) : ok(provider)
+    );
+    const manager = createProjectAttachmentManager({
+      scope,
+      availability: remote.availability,
+      adapter: { loadProject: async () => project, statRepository, open },
+    });
+    await remote.availability.ensureReady(project.host, 'connect');
+    const owner = createScope({ label: 'project-owner' });
+    const state = manager.track(project.id, owner);
+    await vi.waitFor(() =>
+      expect(peek(state)).toMatchObject({ lastFailure: { type: 'repository-missing' } })
+    );
+
+    // Retry starts a new attempt and pins the Host again. The supervisor answers the pin by
+    // re-checking the ready connection: `checking`, then ready on the unchanged generation.
+    await expect(manager.recover(project.id)).resolves.toEqual(ok());
+
+    await vi.waitFor(() =>
+      expect(peek(state)).toEqual({ kind: 'attached', establishedHostGeneration: 1 })
+    );
+    expect(statRepository).toHaveBeenCalledTimes(3);
+
+    // The attempt that the check interrupted completes late and is discarded.
+    interrupted.resolve(ok({ type: 'directory' }));
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(peek(state)).toEqual({ kind: 'attached', establishedHostGeneration: 1 });
+    expect(manager.requireAttached(project.id)).toEqual(ok(provider));
+
+    await owner.dispose();
+    await scope.dispose();
+    await remote.dispose();
+  });
+
+  it('re-attaches in the same Host generation after system sleep interrupts an attachment', async () => {
+    const scope = createScope({ label: 'project-attachment-manager-test' });
+    const project = sshProject();
+    const remote = supervisedHostAvailability(scope, project.host);
+    const provider = projectProvider();
+    const statRepository = vi
+      .fn<ProjectAttachmentAdapter['statRepository']>()
+      // Still unanswered when the system suspends.
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(ok({ type: 'directory' }));
+    const manager = createProjectAttachmentManager({
+      scope,
+      availability: remote.availability,
+      adapter: { loadProject: async () => project, statRepository, open: async () => ok(provider) },
+    });
+    await remote.availability.ensureReady(project.host, 'connect');
+    const owner = createScope({ label: 'project-owner' });
+    const state = manager.track(project.id, owner);
+    await vi.waitFor(() => expect(statRepository).toHaveBeenCalledOnce());
+
+    remote.supervisor.suspendSystem();
+    await vi.waitFor(() => expect(peek(state).kind).toBe('absent'));
+    // The connection survived the sleep, so the Host is ready again on the unchanged generation.
+    remote.supervisor.resume();
+
+    await vi.waitFor(() =>
+      expect(peek(state)).toEqual({ kind: 'attached', establishedHostGeneration: 1 })
+    );
+    expect(manager.requireAttached(project.id)).toEqual(ok(provider));
+
+    await owner.dispose();
+    await scope.dispose();
+    await remote.dispose();
   });
 
   it.each([
@@ -1192,6 +1273,35 @@ function runtimeConnection(call: Connection['call']): Connection {
     onDisconnect: vi.fn(() => () => {}),
     dispose: vi.fn(),
   } as unknown as Connection;
+}
+
+/**
+ * Availability of one remote Host backed by the production connection supervisor. Unlike worker
+ * availability, it can leave ready and return to it without issuing a new generation.
+ */
+function supervisedHostAvailability(scope: Scope, host: HostRef) {
+  const peer = createFaultPeer();
+  const driver = createSupervisorDriver(peer);
+  const availability = createHostAvailability({
+    scope,
+    local: createWorkerHostAvailability({ scope, readiness: { prepare: async () => ok() } }),
+    remote: () => ({
+      connection: driver.managed,
+      waitUntilReady: async () => ok({ host, generation: await driver.supervisor.awaitUsable() }),
+    }),
+    remoteState: () => driver.supervisor.availability,
+    remoteLease: (_id, owner) => driver.managed.lease(owner),
+    revalidateRemote: (_id, cause) => driver.supervisor.revalidate(cause),
+    wakeRemote: () => {},
+  });
+  return {
+    availability,
+    supervisor: driver.supervisor,
+    async dispose() {
+      await driver.dispose();
+      await peer.dispose();
+    },
+  };
 }
 
 async function expectAttachmentFailure(options: {
