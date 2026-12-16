@@ -42,6 +42,10 @@ describe('bootBackground GitHub accounts', () => {
           events.emit.mockClear();
           const order: string[] = [];
           const services = {
+            mcpServer: {
+              start: vi.fn(async () => undefined),
+              refreshRegistration: vi.fn(async () => undefined),
+            },
             github: {
               legacyTokenImport: {
                 run: vi.fn(async () => {
