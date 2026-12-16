@@ -90,6 +90,7 @@ const PLAIN_FORMS: Record<string, string[] | 'stdin' | 'none'> = {
   goose: ['-t'],
   grok: [],
   hermes: ['-q'],
+  jcode: 'none',
   jules: 'none',
   junie: ['--task'],
   kilocode: ['--prompt'],
