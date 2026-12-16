@@ -5,7 +5,8 @@ and diagnostics, according to each server's capabilities. `typescript-language-s
 6.0.1 with TypeScript 6.0.3 and Pyright 1.1.414 ship with desktop and workspace-server.
 They start only when needed; opening a Python file does not launch the TypeScript
 server. Nothing is downloaded
-when a file opens. Other servers can be installed or selected in machine dependencies.
+when a file opens. The **Language servers** section in machine settings shows
+bundled and installed servers and lets you install optional servers individually.
 Right-click a file tab and choose **Language services…** for status and restart;
 there is no persistent language-service indicator in the file header.
 The executable runs on the host containing the worktree, including SSH hosts.

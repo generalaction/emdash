@@ -44,9 +44,9 @@ import { isServerUsable } from '@core/services/hosts/api';
 import { HostSettingsCard } from '../components/host-settings-card';
 import { MachineConnectionRow } from '../components/machine-connection-card';
 import { MachineConversationsList } from '../components/machine-conversations-list';
+import { MachineDependencyCards } from '../components/machine-dependency-cards';
 import { ResourceUtilizationRow } from '../components/machine-resources';
 import { deriveMachineStatusKind } from '../components/machine-status-kind';
-import { MachineSystemDependenciesCard } from '../components/machine-system-dependencies';
 import { WorkspaceRuntimeRow } from '../components/workspace-server-card';
 import { WorkspacesListView } from '../components/workspaces-list-view';
 import { useHostServerState } from '../use-host-server-state';
@@ -339,10 +339,7 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
             {serverUsable ? (
               <>
                 <HostSettingsCard machineId={machine.id} />
-                <MachineSystemDependenciesCard
-                  machineId={machine.id}
-                  machinesStore={machinesStore}
-                />
+                <MachineDependencyCards machineId={machine.id} machinesStore={machinesStore} />
               </>
             ) : (
               <SettingsCard>
