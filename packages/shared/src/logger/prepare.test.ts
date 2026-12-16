@@ -54,6 +54,32 @@ describe('prepareFields', () => {
     expect(result[0]).toBe(REDACTED);
     expect(result[1]).toBe('plain');
   });
+
+  it('handles circular arrays without overflowing the call stack', () => {
+    const arr: unknown[] = ['a'];
+    arr.push(arr);
+    expect(prepareFields(arr)).toEqual(['a', '[Circular]']);
+  });
+
+  it('preserves shared non-circular references across sibling branches', () => {
+    const shared = { id: 'ws-1' };
+    const list = [1, 2];
+    expect(prepareFields({ first: shared, second: shared, a: list, b: list })).toEqual({
+      first: { id: 'ws-1' },
+      second: { id: 'ws-1' },
+      a: [1, 2],
+      b: [1, 2],
+    });
+  });
+
+  it('bounds expansion of deeply shared diamond graphs', () => {
+    let node: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 20; i++) {
+      node = { left: node, right: node };
+    }
+    const serialized = JSON.stringify(prepareFields(node));
+    expect(serialized).toContain('[Truncated]');
+  });
 });
 
 describe('serializeError', () => {
