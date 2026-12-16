@@ -118,6 +118,7 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
     isPublished,
     aheadCount,
     behindCount,
+    upstreamGone,
     fetch,
     pull,
     push,
@@ -232,7 +233,7 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                           <Button
                             className="w-full"
                             variant="secondary"
-                            disabled={isPushing || aheadCount === 0}
+                            disabled={isPushing || (aheadCount === 0 && !upstreamGone)}
                             size="xs"
                             onClick={() => push()}
                           >
@@ -242,7 +243,7 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                             ) : (
                               <span className="flex items-center gap-1">
                                 Push
-                                <Badge>{aheadCount}</Badge>
+                                {upstreamGone ? null : <Badge>{aheadCount}</Badge>}
                               </span>
                             )}
                           </Button>
@@ -250,9 +251,11 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                         <Tooltip.Content>
                           {isPushing
                             ? 'Pushing...'
-                            : aheadCount === 0
-                              ? 'Nothing to push'
-                              : 'Push changes'}
+                            : upstreamGone
+                              ? 'Push to create the missing remote branch'
+                              : aheadCount === 0
+                                ? 'Nothing to push'
+                                : 'Push changes'}
                         </Tooltip.Content>
                       </Tooltip.Root>
                     </>

@@ -3,7 +3,11 @@ import type {
   CheckoutStatusState,
   CheckoutUpstream,
 } from '@emdash/core/runtimes/git/api';
-import { localBranchRefSchema, remoteBranchRefSchema } from '@emdash/core/runtimes/git/api';
+import {
+  gitFullRefSchema,
+  localBranchRefSchema,
+  remoteBranchRefSchema,
+} from '@emdash/core/runtimes/git/api';
 import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import { createManualClock } from '@emdash/shared/testing';
@@ -250,6 +254,70 @@ describe('GitCheckoutStore', () => {
     expect(store.isPublished).toBe(false);
     expect(store.aheadCount).toBe(3);
     expect(store.behindCount).toBe(2);
+    store.dispose();
+  });
+
+  it('reports a deleted and pruned upstream branch as gone', async () => {
+    headState.set(
+      head('main', {
+        kind: 'remote',
+        remote: 'origin',
+        mergeRef: localBranchRefSchema.parse('refs/heads/main'),
+        tracking: { kind: 'unresolved' },
+      })
+    );
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'main');
+
+    // The branch config still names the upstream, so the branch stays published, but
+    // without a tracking ref there is no ahead count that could say what to push.
+    expect(store.isPublished).toBe(true);
+    expect(store.aheadCount).toBe(0);
+    expect(store.upstreamGone).toBe(true);
+    store.dispose();
+  });
+
+  it.each<[string, CheckoutHeadState]>([
+    ['a resolved upstream', head('main')],
+    [
+      'a fork review checkout that tracks a pull request ref',
+      head('pr/7/feature', {
+        kind: 'remote',
+        remote: 'origin',
+        mergeRef: gitFullRefSchema.parse('refs/pull/7/head'),
+        tracking: { kind: 'unresolved' },
+      }),
+    ],
+    [
+      'an upstream branch under another name',
+      head('feature', {
+        kind: 'remote',
+        remote: 'origin',
+        mergeRef: localBranchRefSchema.parse('refs/heads/main'),
+        tracking: { kind: 'unresolved' },
+      }),
+    ],
+    [
+      'an unborn branch',
+      {
+        kind: 'unborn',
+        ref: localBranchRefSchema.parse('refs/heads/main'),
+        upstream: {
+          kind: 'remote',
+          remote: 'origin',
+          mergeRef: localBranchRefSchema.parse('refs/heads/main'),
+          tracking: { kind: 'unresolved' },
+        },
+      },
+    ],
+  ])('does not report %s as a gone upstream', async (_description, checkoutHead) => {
+    headState.set(checkoutHead);
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.hasData);
+
+    expect(store.upstreamGone).toBe(false);
     store.dispose();
   });
 

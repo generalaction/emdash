@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   checkout: {
     isPublished: true,
     aheadCount: 0,
+    upstreamGone: false,
     push: vi.fn(),
     publishCurrentBranch: vi.fn(),
   },
@@ -131,6 +132,7 @@ describe('CreatePrModal provider routing', () => {
     mocks.save.mockResolvedValue({ success: true });
     mocks.checkout.isPublished = true;
     mocks.checkout.aheadCount = 0;
+    mocks.checkout.upstreamGone = false;
     mocks.checkout.push.mockResolvedValue({ success: true, data: undefined });
     mocks.checkout.publishCurrentBranch.mockResolvedValue({ success: true, data: undefined });
     dom = new JSDOM('<div id="root"></div>');
@@ -244,6 +246,18 @@ describe('CreatePrModal provider routing', () => {
 
   it('pushes a published branch that is ahead before creating the PR', async () => {
     mocks.checkout.aheadCount = 2;
+    await render('github');
+    await act(async () => button('Push & Create PR').click());
+    expect(mocks.checkout.push).toHaveBeenCalledTimes(1);
+    expect(mocks.checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ head: 'feature', base: 'main' })
+    );
+  });
+
+  it('pushes a published branch whose upstream is gone before creating the PR', async () => {
+    // The remote branch was deleted and pruned, so there is no ahead count to go by.
+    mocks.checkout.upstreamGone = true;
     await render('github');
     await act(async () => button('Push & Create PR').click());
     expect(mocks.checkout.push).toHaveBeenCalledTimes(1);

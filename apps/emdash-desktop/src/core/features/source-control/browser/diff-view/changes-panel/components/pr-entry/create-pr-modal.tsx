@@ -113,7 +113,8 @@ export const CreatePrModal = observer(function CreatePrModal({
     }
   };
   const defaultBranch = repo?.defaultBranchRef;
-  const needsPush = !checkout?.isPublished || checkout.aheadCount > 0;
+  // A gone upstream reads as 0 ahead, yet the head branch is missing on the remote.
+  const needsPush = !checkout?.isPublished || checkout.aheadCount > 0 || checkout.upstreamGone;
   const baseRemoteResolution = repo?.effectiveGitSettings.baseRemote ?? null;
   const projectRemoteName = repo?.baseRemote?.name ?? null;
   const fallbackRepository = useMemo(() => parseRepositoryRef(repositoryUrl), [repositoryUrl]);
