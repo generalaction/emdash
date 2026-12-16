@@ -4,15 +4,28 @@
  * Law: for every skill name n (valid, path-like, traversal, arbitrary text) and every home
  * directory holding other skills and unrelated files,
  * - `installSkill({ id: n })` fails and changes nothing when `isValidSkillName(n)` is false, and
- *   otherwise changes nothing outside `.agentskills/<n>/`;
- * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and nothing else.
+ *   otherwise changes nothing outside `.agentskills/<n>/` except writing the link
+ *   `.agents/skills/<n>` whose target is exactly the resolved `.agentskills/<n>`;
+ * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and that link.
+ * - Windows device names (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`), in any case,
+ *   with or without an extension and with trailing dots or spaces, are not valid skill names on
+ *   any platform: install and create refuse them with "Invalid skill name" and change nothing.
  * Runs against the real `createLocalPluginFs` in a temporary home under `os.tmpdir()`.
  *
  * Guards:
  * - ea556067f9 fix: validate skillId in install/uninstall to prevent path traversal (#1527),
  *   install half only (removal is not guarded here).
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
@@ -28,7 +41,28 @@ import type { AgentConfigRuntimeDeps } from './types';
 const timeoutMs = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 
 const validName = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/).filter(isValidSkillName);
+const DEVICES = [
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((d) => [`com${d}`, `lpt${d}`]),
+];
+const deviceName = fc
+  .tuple(
+    fc.constantFrom(...DEVICES),
+    fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+    fc.constantFrom('', '.txt', '.md', '.tar.gz'),
+    fc.constantFrom('', '.', ' ', '..', ' .')
+  )
+  .map(
+    ([device, upper, extension, trailing]) =>
+      device.replace(/./g, (c, i: number) => (upper[i] ? c.toUpperCase() : c)) +
+      extension +
+      trailing
+  );
 const skillNameInput = fc.oneof(
+  deviceName,
   validName,
   fc.constantFrom('', '.', '..', '../x', '../..', 'a/b', '/etc', 'a\\b', '.emdash', 'A', '-a'),
   fc.tuple(fc.constantFrom('..', '.', 'x'), validName).map(([a, b]) => `${a}/${b}`),
@@ -60,17 +94,22 @@ async function makeHome(others: string[]) {
     agentHost: { fs, homeDir: home },
     logger: noopLogger,
   } as unknown as AgentConfigRuntimeDeps;
-  return { home, manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()) };
+  const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+  // Listing links the existing skills into `.agents/skills`; the laws start from that state.
+  await manager.refresh();
+  return { home, manager };
 }
 
-/** Every file under the home's parent, relative path -> content. */
+/** Every file under the home's parent, relative path -> content (a link -> its target). */
 async function snapshot(home: string): Promise<Map<string, string>> {
   const root = path.dirname(home);
   const files = new Map<string, string>();
   async function walk(dir: string): Promise<void> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(full);
+      if (entry.isSymbolicLink())
+        files.set(path.relative(root, full), `-> ${await readlink(full)}`);
+      else if (entry.isDirectory()) await walk(full);
       else files.set(path.relative(root, full), await readFile(full, 'utf-8'));
     }
   }
@@ -83,7 +122,40 @@ function outside(files: Map<string, string>, name: string): Map<string, string> 
   return new Map([...files].filter(([file]) => !file.startsWith(prefix)));
 }
 
+const linkKey = (name: string) => path.join('home', '.agents', 'skills', name);
+/** What the app writes at `.agents/skills/<name>`: the resolved store path, exactly. */
+const ourLink = async (home: string, name: string) =>
+  `-> ${path.join(await realpath(path.join(home, '.agentskills')), name)}`;
+
 describe('AgentSkillsManager names', () => {
+  it(
+    'install and create refuse Windows device names and change nothing',
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(deviceName, fc.boolean(), async (name, create) => {
+          expect(isValidSkillName(name), name).toBe(false);
+          const { home, manager } = await makeHome([]);
+          try {
+            const before = await snapshot(home);
+            const result = create
+              ? await manager.createSkill({ name, description: 'd' })
+              : await manager.installSkill({ id: name, skillMdContent: '---\nname: x\n---\n' });
+            expect(result.success).toBe(false);
+            if (!result.success) {
+              expect(result.error.message).toContain('Invalid skill name');
+              expect(result.error.message).toContain('reserved by Windows');
+            }
+            expect(await snapshot(home)).toEqual(before);
+          } finally {
+            await rm(path.dirname(home), { recursive: true, force: true });
+          }
+        }),
+        { interruptAfterTimeLimit: timeoutMs * 0.8, markInterruptAsFailure: true }
+      );
+    },
+    timeoutMs
+  );
+
   it(
     'installSkill rejects invalid names and never writes outside .agentskills/<name>/',
     async () => {
@@ -106,7 +178,9 @@ describe('AgentSkillsManager names', () => {
                 expect(after.get(path.join('home', '.agentskills', name, 'SKILL.md'))).toBe(
                   content
                 );
-                expect(outside(after, name)).toEqual(outside(before, name));
+                const expected = outside(before, name);
+                expected.set(linkKey(name), await ourLink(home, name));
+                expect(outside(after, name)).toEqual(expected);
               }
             } finally {
               await rm(path.dirname(home), { recursive: true, force: true });
@@ -133,9 +207,12 @@ describe('AgentSkillsManager names', () => {
             );
             try {
               const before = await snapshot(home);
+              if (installed) expect(before.get(linkKey(name))).toBe(await ourLink(home, name));
               await manager.removeSkill(name);
               const after = await snapshot(home);
-              expect(after).toEqual(outside(before, name));
+              const expected = outside(before, name);
+              expected.delete(linkKey(name));
+              expect(after).toEqual(expected);
             } finally {
               await rm(path.dirname(home), { recursive: true, force: true });
             }

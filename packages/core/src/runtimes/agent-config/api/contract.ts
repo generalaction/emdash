@@ -129,7 +129,7 @@ export const agentConfigContract = defineContract({
   }),
   removeSkill: fallible({
     input: z.object({ name: skillFolderNameSchema }),
-    data: z.object({ skills: installedSkillsSchema }),
+    data: z.object({ skills: installedSkillsSchema, notice: z.string().optional() }),
     error: agentConfigSkillsErrorSchema,
   }),
   createSkill: fallible({

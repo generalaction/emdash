@@ -12,7 +12,8 @@
  * - nothing but the skill's own folder `<skills directory>/<name>` changes (a link there counts
  *   as the link itself);
  * - nothing beyond the skills directory is read, except a direct child's own SKILL.md, which is
- *   read even through a link, whether the folder or the file is the link;
+ *   read even through a link, whether the folder or the file is the link, and the entry names of
+ *   the agents' skill folders;
  * - install and create accept only a valid new name (`isValidSkillName`) whose folder is not a
  *   link; remove accepts any one-segment folder name (not empty, `.emdash`, no separator or NUL,
  *   not ending in a dot or a space); a rejected name changes nothing.
@@ -144,7 +145,7 @@ async function addFixedSkills(skills: string): Promise<void> {
  * `linkedRoot`, a link to `dotfiles/skills` beside the home, as when skills are kept in a
  * dotfiles repository. `skillsRel` is the skills directory's real path relative to `root`.
  */
-async function makeHome(linkedRoot = false) {
+async function makeHome(linkedRoot = false, withClaude = true) {
   const root = path.join(base, `r${counter++}`);
   const home = path.join(root, 'home');
   const skillsRel = linkedRoot
@@ -170,18 +171,41 @@ async function makeHome(linkedRoot = false) {
   );
   await writeFile(path.join(skills, '.emdash', 'skillssh-installs.json'), '{}');
   await addFixedSkills(skills);
+  // Agent folders: users' own skills, a same-named user skill, a link elsewhere and a user's link
+  // into the skills directory under another name (both foreign: never changed).
+  const realSkills = await realpath(skills);
+  const claude = path.join(home, '.claude', 'skills');
+  const agents = path.join(home, '.agents', 'skills');
+  if (withClaude) {
+    await mkdir(path.join(claude, 'user-own'), { recursive: true });
+    await writeFile(path.join(claude, 'user-own', 'SKILL.md'), 'user skill');
+    await mkdir(path.join(claude, 'existing'), { recursive: true });
+    await writeFile(path.join(claude, 'existing', 'SKILL.md'), 'user existing');
+  }
+  await mkdir(path.join(agents, 'agents-own'), { recursive: true });
+  await writeFile(path.join(agents, 'agents-own', 'SKILL.md'), 'agents skill');
+  await symlink(path.join(root, 'outside', 'linkdir'), path.join(agents, LINKED));
+  await symlink(path.join(realSkills, 'gone'), path.join(agents, FILE_LINK));
   const reads: string[] = [];
   const deps = {
     agentHost: { fs: recordingFs(createLocalPluginFs(home), reads), homeDir: home },
     logger: noopLogger,
   } as unknown as AgentConfigRuntimeDeps;
-  return {
-    root,
-    home,
-    skillsRel,
-    reads,
-    manager: new AgentSkillsManager(deps, createAgentConfigSkillsModel()),
-  };
+  const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+  // Listing adds the missing agent links; the laws below start from that state.
+  await manager.refresh();
+  reads.length = 0;
+  return { root, home, skillsRel, realSkills, reads, manager };
+}
+
+const AGENT_DIRS = [path.join('home', '.agents', 'skills'), path.join('home', '.claude', 'skills')];
+
+/** True for an agent-folder link whose target is exactly the resolved skills directory + its name. */
+function isOurAgentLink(rel: string, value: string | undefined, realSkills: string): boolean {
+  return (
+    AGENT_DIRS.includes(path.dirname(rel)) &&
+    value === `-> ${path.join(realSkills, path.basename(rel))}`
+  );
 }
 
 /** The plugin fs, recording every path whose content or listing is read. */
@@ -213,6 +237,7 @@ async function readsOutside(home: string, reads: string[]): Promise<string[]> {
   for (const p of reads) {
     // Listing may read a direct child's own SKILL.md through a link the user placed there.
     const [root, child, file, ...rest] = p.split('/');
+    if (p === '.agents/skills' || p === '.claude/skills') continue;
     if (
       root === '.agentskills' &&
       isFolderName(child ?? '') &&
@@ -249,13 +274,21 @@ function equalSnapshots(a: Map<string, string>, b: Map<string, string>): boolean
   return a.size === b.size && [...a].every(([key, value]) => b.get(key) === value);
 }
 
+/** Every entry but the skill's own folder and our links for it in the agent folders. */
 function outsideSkill(
   entries: Map<string, string>,
-  skillsRel: string,
+  home: { skillsRel: string; realSkills: string },
   name: string
 ): Map<string, string> {
-  const own = path.join(skillsRel, name);
-  return new Map([...entries].filter(([rel]) => rel !== own && !rel.startsWith(own + path.sep)));
+  const own = path.join(home.skillsRel, name);
+  return new Map(
+    [...entries].filter(
+      ([rel, value]) =>
+        rel !== own &&
+        !rel.startsWith(own + path.sep) &&
+        !(path.basename(rel) === name && isOurAgentLink(rel, value, home.realSkills))
+    )
+  );
 }
 
 /** One path segment naming a direct child: what any existing skill folder can be called. */
@@ -311,9 +344,7 @@ describe('skill operations by name', () => {
               expect(after).toEqual(baseline);
             } else {
               expect(result.success).toBe(true);
-              expect(outsideSkill(after, home.skillsRel, name)).toEqual(
-                outsideSkill(baseline, home.skillsRel, name)
-              );
+              expect(outsideSkill(after, home, name)).toEqual(outsideSkill(baseline, home, name));
             }
             if (!equalSnapshots(after, baseline)) {
               await rm(home.root, { recursive: true, force: true });
@@ -378,7 +409,7 @@ describe('skill operations by name', () => {
           fc.boolean(),
           async (folders, linkedRoot) => {
             // One home per kind of skills root for all runs: reset it to the fixture's skills.
-            const { root, manager, skillsRel } = shared[linkedRoot ? 1 : 0]!;
+            const { root, manager, skillsRel, realSkills } = shared[linkedRoot ? 1 : 0]!;
             const skills = path.join(root, skillsRel);
             const fixed = new Set(['.emdash', 'existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD]);
             for (const entry of await readdir(skills)) {
@@ -427,12 +458,14 @@ describe('skill operations by name', () => {
             for (const name of names) {
               expect((await manager.removeSkill(name)).success, name).toBe(true);
             }
-            const removed = (rel: string) =>
+            // ...and our links for them in the agent folders; users' own entries stay.
+            const removed = (rel: string, value: string) =>
               names.some((name) => {
                 const own = path.join(skillsRel, name);
-                return rel === own || rel.startsWith(own + path.sep);
+                if (rel === own || rel.startsWith(own + path.sep)) return true;
+                return path.basename(rel) === name && isOurAgentLink(rel, value, realSkills);
               });
-            const expected = new Map([...before].filter(([rel]) => !removed(rel)));
+            const expected = new Map([...before].filter(([rel, value]) => !removed(rel, value)));
             expect(await snapshot(root)).toEqual(expected);
             for (const i of folders.keys()) {
               await rm(path.join(root, 'outside', `r${run}-t${i}`), {

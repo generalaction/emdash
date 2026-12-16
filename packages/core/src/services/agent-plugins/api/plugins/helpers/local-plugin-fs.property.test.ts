@@ -145,3 +145,68 @@ describe('local plugin fs', () => {
     }
   );
 });
+
+describe('removeLink', () => {
+  it('removes a link itself and refuses a real directory', async () => {
+    const root = mkdtempSync(join(parent, 'links-'));
+    const fs = createLocalPluginFs(root);
+    mkdirSync(join(root, 'target'));
+    await promises.writeFile(join(root, 'target', 'SKILL.md'), 'kept');
+    await fs.symlink!(join(root, 'target'), 'skills/link');
+    await fs.removeLink!('skills/link');
+    expect(await fs.readlink!('skills/link')).toBeNull();
+    expect(await fs.exists('skills/link')).toBe(false);
+    expect(await fs.read('target/SKILL.md')).toBe('kept');
+    await expect(fs.removeLink!('target')).rejects.toThrow();
+    expect(await fs.read('target/SKILL.md')).toBe('kept');
+  });
+});
+
+describe('readdir', () => {
+  it('lists a folder and throws, unlike list, for a missing path or a file', async () => {
+    const root = mkdtempSync(join(parent, 'readdir-'));
+    const fs = createLocalPluginFs(root);
+    mkdirSync(join(root, 'store', 'a'), { recursive: true });
+    await promises.writeFile(join(root, 'file'), 'x');
+    expect(await fs.readdir!('store')).toEqual(['a']);
+    await expect(fs.readdir!('missing')).rejects.toThrow();
+    await expect(fs.readdir!('file')).rejects.toThrow();
+    expect(await fs.list('missing')).toEqual([]);
+  });
+});
+
+describe('removeLink on a junction Windows cannot unlink', () => {
+  const eperm = () => Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+
+  it('removes it with rmdir when lstat cannot see it (a junction to a network path)', async () => {
+    const root = mkdtempSync(join(parent, 'junction-'));
+    const fs = createLocalPluginFs(root);
+    vi.spyOn(promises, 'unlink').mockRejectedValue(eperm());
+    vi.spyOn(promises, 'lstat').mockRejectedValue(enoent());
+    const rmdir = vi.spyOn(promises, 'rmdir').mockResolvedValue(undefined);
+    await fs.removeLink!('skills/broken');
+    expect(rmdir).toHaveBeenCalledWith(join(root, 'skills', 'broken'));
+    expect(rmdir.mock.calls[0]).toHaveLength(1);
+  });
+
+  it('never removes a real directory, and reports the unlink error', async () => {
+    const root = mkdtempSync(join(parent, 'junction-'));
+    mkdirSync(join(root, 'skills', 'real'), { recursive: true });
+    const fs = createLocalPluginFs(root);
+    vi.spyOn(promises, 'unlink').mockRejectedValue(eperm());
+    const rmdir = vi.spyOn(promises, 'rmdir');
+    await expect(fs.removeLink!('skills/real')).rejects.toMatchObject({ code: 'EPERM' });
+    expect(rmdir).not.toHaveBeenCalled();
+    expect(readdirSync(join(root, 'skills'))).toEqual(['real']);
+  });
+
+  it('reports the unlink error when rmdir fails too', async () => {
+    const root = mkdtempSync(join(parent, 'junction-'));
+    const fs = createLocalPluginFs(root);
+    vi.spyOn(promises, 'unlink').mockRejectedValue(eperm());
+    vi.spyOn(promises, 'lstat').mockRejectedValue(enoent());
+    vi.spyOn(promises, 'rmdir').mockRejectedValue(enoent());
+    await expect(fs.removeLink!('skills/gone')).rejects.toMatchObject({ code: 'EPERM' });
+  });
+});
