@@ -34,7 +34,7 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
 }) => {
   const { dismiss } = useModalController('skillDetailModal');
   const [isProcessing, setIsProcessing] = useState(false);
-  const { data: detailedSkill = skill, isFetching: isLoading } = useQuery({
+  const { data, isFetching: isLoading } = useQuery({
     queryKey: ['skills', 'detail', skill.id],
     queryFn: async () => {
       const client = await getCatalogClient();
@@ -43,7 +43,11 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
       throw new Error(result.error.message);
     },
     placeholderData: skill,
+    enabled: !skill.installed,
   });
+  // Catalog detail has no install state and carries the upstream SKILL.md, so an installed skill
+  // is shown from its local copy. A disabled query still returns any detail cached for the id.
+  const detailedSkill = skill.installed ? skill : (data ?? skill);
 
   useCloseGuard(isProcessing);
 
