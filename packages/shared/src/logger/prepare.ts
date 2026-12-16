@@ -25,12 +25,16 @@ export function normalizePaths(s: string): string {
 export function serializeError(e: Error, seen = new WeakSet<object>()): Record<string, unknown> {
   // An error reachable from its own cause chain would otherwise recurse until the stack overflows.
   seen.add(e);
-  return {
-    name: e.name,
-    message: e.message,
-    stack: e.stack ? normalizePaths(e.stack) : undefined,
-    ...(e.cause ? { cause: prepareFields(e.cause, seen) } : {}),
-  };
+  try {
+    return {
+      name: e.name,
+      message: e.message,
+      stack: e.stack ? normalizePaths(e.stack) : undefined,
+      ...(e.cause ? { cause: prepareFields(e.cause, seen) } : {}),
+    };
+  } finally {
+    seen.delete(e);
+  }
 }
 
 /**
@@ -44,15 +48,27 @@ export function serializeError(e: Error, seen = new WeakSet<object>()): Record<s
 export function prepareFields(value: unknown, seen = new WeakSet<object>()): unknown {
   if (isSecret(value)) return REDACTED;
   if (value instanceof Error) return seen.has(value) ? '[Circular]' : serializeError(value, seen);
-  if (Array.isArray(value)) return value.map((v) => prepareFields(v, seen));
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[Circular]';
+    seen.add(value);
+    try {
+      return value.map((v) => prepareFields(v, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
   if (value && typeof value === 'object') {
     if (seen.has(value)) return '[Circular]';
     seen.add(value);
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = prepareFields(v, seen);
+    try {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = prepareFields(v, seen);
+      }
+      return out;
+    } finally {
+      seen.delete(value);
     }
-    return out;
   }
   return value;
 }
