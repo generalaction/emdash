@@ -3,20 +3,20 @@ export function stableStringify(value: unknown): string {
 }
 
 function sortJson(value: unknown, key = ''): unknown {
+  let current = value;
   if (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    typeof current === 'object' &&
+    current !== null &&
+    typeof (current as { toJSON?: unknown }).toJSON === 'function'
   ) {
-    const serialized = (value as { toJSON: (k: string) => unknown }).toJSON(key);
-    if (serialized !== value) return sortJson(serialized, key);
+    current = (current as { toJSON: (k: string) => unknown }).toJSON(key);
   }
-  if (Array.isArray(value)) return value.map((item, i) => sortJson(item, String(i)));
-  if (!isRecord(value)) return value;
+  if (Array.isArray(current)) return current.map((item, i) => sortJson(item, String(i)));
+  if (!isRecord(current)) return current;
   return Object.fromEntries(
-    Object.keys(value)
+    Object.keys(current)
       .sort()
-      .map((k) => [k, sortJson(value[k], k)])
+      .map((k) => [k, sortJson(current[k], k)])
   );
 }
 

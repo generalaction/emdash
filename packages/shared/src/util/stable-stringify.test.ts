@@ -23,4 +23,16 @@ describe('stableStringify', () => {
       stableStringify(new Date('2026-12-31T00:00:00.000Z'))
     );
   });
+
+  it('invokes toJSON() once per value without overflowing when toJSON returns a copy with toJSON', () => {
+    const selfCopying = {
+      b: 2,
+      a: 1,
+      at: new Date('2026-01-01T00:00:00.000Z'),
+      toJSON() {
+        return { ...this };
+      },
+    };
+    expect(stableStringify(selfCopying)).toBe('{"a":1,"at":"2026-01-01T00:00:00.000Z","b":2}');
+  });
 });
