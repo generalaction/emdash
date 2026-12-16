@@ -68,6 +68,24 @@ describe('stringifyMention', () => {
     ).toBe('@[a.ts](</my dir/some (thing)/a.ts>)');
   });
 
+  it('escapes brackets in the label so dynamic-route filenames round-trip', () => {
+    expect(stringifyMention({ label: '[id].tsx', target: 'src/app/[id].tsx', kind: 'file' })).toBe(
+      '@[\\[id\\].tsx](src/app/[id].tsx)'
+    );
+  });
+
+  it('escapes angle brackets inside an angle-bracket target', () => {
+    expect(stringifyMention({ label: 'a>b.ts', target: '/my dir/a>b.ts', kind: 'file' })).toBe(
+      '@[a>b.ts](</my dir/a\\>b.ts>)'
+    );
+  });
+
+  it('wraps and escapes a target containing backslashes', () => {
+    expect(
+      stringifyMention({ label: 'main.ts', target: 'C:\\Users\\me\\main.ts', kind: 'file' })
+    ).toBe('@[main.ts](<C:\\\\Users\\\\me\\\\main.ts>)');
+  });
+
   it('does NOT wrap an absolute path with no special chars', () => {
     expect(
       stringifyMention({
