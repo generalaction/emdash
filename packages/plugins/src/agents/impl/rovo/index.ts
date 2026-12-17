@@ -3,6 +3,7 @@ import {
   registerPluginBehavior,
 } from '@emdash/core/services/agent-plugins/api/plugins';
 import { buildStandardCommand } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
+import { createNativeAcpBehavior } from '../../helpers/acp-stdio';
 import { icon } from './icon';
 
 const installScript = 'curl -fsSL https://acli.atlassian.com/plugins/rovodev/install | bash';
@@ -17,6 +18,9 @@ export const plugin = definePlugin(
       'https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta',
   },
   {
+    acp: {
+      kind: 'supported',
+    },
     autoApprove: {
       kind: 'supported',
     },
@@ -42,6 +46,9 @@ export const plugin = definePlugin(
 );
 
 export const provider = registerPluginBehavior(plugin, {
+  acp: createNativeAcpBehavior(() => ({
+    args: ['acp'],
+  })),
   prompt: {
     // `rovo run <message>` answers once without the TUI and exits, so the TUI opens empty.
     buildCommand: (ctx) =>
