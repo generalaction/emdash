@@ -3,45 +3,40 @@ import {
   registerPluginBehavior,
 } from '@emdash/core/services/agent-plugins/api/plugins';
 import { buildStandardCommand } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
+import { createNativeAcpBehavior } from '../../helpers/acp-stdio';
 import { icon } from './icon';
+
+const installScript = 'curl -fsSL https://acli.atlassian.com/plugins/rovodev/install | bash';
 
 export const plugin = definePlugin(
   {
     id: 'rovo',
     name: 'Rovo Dev',
     description:
-      'Atlassian Rovo Dev CLI integrates terminal assistance with Jira, Confluence, and Bitbucket workflows.',
+      'Atlassian Rovo CLI integrates terminal assistance with Jira, Confluence, and Bitbucket workflows.',
     websiteUrl:
-      'https://support.atlassian.com/rovo/docs/install-and-run-rovo-dev-cli-on-your-device/',
+      'https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta',
   },
   {
+    acp: {
+      kind: 'supported',
+    },
     autoApprove: {
       kind: 'supported',
     },
     hostDependency: {
       id: 'rovo',
-      binaryNames: ['rovodev', 'acli'],
+      binaryNames: ['rovo'],
       installCommands: {
-        macos: [
-          {
-            method: 'other',
-            command: 'acli rovodev auth login',
-          },
-        ],
-        linux: [
-          {
-            method: 'other',
-            command: 'acli rovodev auth login',
-          },
-        ],
+        macos: [{ method: 'curl', command: installScript, recommended: true }],
+        linux: [{ method: 'curl', command: installScript, recommended: true }],
       },
       updates: {
         kind: 'none',
       },
     },
     prompt: {
-      kind: 'argv',
-      flag: '',
+      kind: 'pty-only',
     },
     sessions: {
       kind: 'stateless',
@@ -51,9 +46,14 @@ export const plugin = definePlugin(
 );
 
 export const provider = registerPluginBehavior(plugin, {
+  acp: createNativeAcpBehavior(() => ({
+    args: ['acp'],
+  })),
   prompt: {
+    // `rovo run <message>` answers once without the TUI and exits, so the TUI opens empty.
     buildCommand: (ctx) =>
       buildStandardCommand(ctx, {
+        defaultArgs: ['run'],
         autoApproveFlag: '--yolo',
       }),
   },
