@@ -9,6 +9,8 @@ type AdfNode = {
 
 export function toIssueData(issue: JiraIssue, siteUrl: string): IssueData {
   const base = siteUrl.replace(/\/$/, '');
+  const assigneeName =
+    issue.fields.assignee?.displayName?.trim() || issue.fields.assignee?.name?.trim();
 
   return {
     identifier: issue.key,
@@ -16,10 +18,7 @@ export function toIssueData(issue: JiraIssue, siteUrl: string): IssueData {
     url: `${base}/browse/${issue.key}`,
     description: issue.fields.description ? flattenAdf(issue.fields.description) : undefined,
     status: issue.fields.status?.name ?? undefined,
-    assignees:
-      issue.fields.assignee?.displayName != null
-        ? [issue.fields.assignee.displayName ?? issue.fields.assignee.name ?? ''].filter(Boolean)
-        : undefined,
+    assignees: assigneeName ? [assigneeName] : undefined,
     project: issue.fields.project?.name ?? undefined,
     updatedAt: issue.fields.updated ?? undefined,
   };
