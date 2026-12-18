@@ -78,17 +78,13 @@ const contextFields = fc.record({
   sessionId: fc.constant('0b5c8a3e-1d2f-4a6b-9c7d-8e9f0a1b2c3d'),
 });
 
-/** Left out: Rovo's command does not carry an initial prompt. */
-const KNOWN_LIVE = new Set(['rovo']);
-
 /** Providers that start a different subcommand when there is a prompt (`crush run`, `goose run`). */
 const PROMPT_MODE_SUBCOMMAND = new Set(['charm', 'goose']);
 
 const providers = pluginRegistry
   .getAll()
   .filter((plugin) => plugin.capabilities.prompt && plugin.behavior.prompt)
-  .map((plugin) => plugin.metadata.id)
-  .filter((id) => !KNOWN_LIVE.has(id));
+  .map((plugin) => plugin.metadata.id);
 
 /** Provider session ids in the shapes providers report (`ses_…`, `T-<uuid>`, a UUID, a slug). */
 const providerSessionId = fc.oneof(
