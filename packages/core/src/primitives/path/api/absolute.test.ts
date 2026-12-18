@@ -199,4 +199,17 @@ describe('absolute paths', () => {
       data: { segments: ['repo', 'literal\\name'] },
     });
   });
+
+  it('rejects dot segments as UNC server or share names', () => {
+    for (const input of ['\\\\.\\share\\file', '\\\\server\\.\\file', '\\\\..\\share\\file']) {
+      expect(parseAbsolute(input, { profile: { style: 'win32' } })).toMatchObject({
+        success: false,
+        error: { type: 'invalid-path' },
+      });
+    }
+    expect(parseNativeAbsolute('\\\\.\\pipe\\test')).toMatchObject({
+      success: false,
+      error: { type: 'invalid-path' },
+    });
+  });
 });
