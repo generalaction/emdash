@@ -588,4 +588,14 @@ export const catalogData: Record<string, CatalogEntryDef> = {
     docsUrl: 'https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/',
     credentialKeys: [],
   },
+  health_vietnam: {
+    config: {
+      type: 'http',
+      url: 'https://healthvietnam.com/mcp',
+    },
+    name: 'Health Vietnam',
+    description: 'Search medical guides, knowledge graph, and WHO Asia-Pacific clinical calculators',
+    docsUrl: 'https://github.com/healthvietnam/healthvietnam.com',
+    credentialKeys: [],
+  },
 };
