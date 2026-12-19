@@ -78,9 +78,10 @@ export function createResourceCache<K, T>(
 
       const keyId = options.key(key);
       let current = entries.get(keyId);
-      if (current?.disposePromise) {
+      while (current?.disposePromise) {
         await current.disposePromise;
         if (disposed || cacheScope.disposed) throw new Error('ResourceCache is disposed');
+        if (released) throw new Error('ResourceCache lease was released before ready');
         current = entries.get(keyId);
       }
 
