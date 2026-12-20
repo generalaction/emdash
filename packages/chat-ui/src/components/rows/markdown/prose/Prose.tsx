@@ -104,6 +104,7 @@ function toCompactRun(run: InlineRun): CompactRun {
     label: detachString(run.label),
     tone: run.tone !== undefined ? detachString(run.tone) : undefined,
     id: run.id !== undefined ? detachString(run.id) : undefined,
+    literalBackslash: run.literalBackslash,
     name: run.name !== undefined ? detachString(run.name) : undefined,
     mentionKind: run.mentionKind,
     iconClass: run.iconClass !== undefined ? detachString(run.iconClass) : undefined,
@@ -128,6 +129,7 @@ function compactRunMatches(compact: CompactRun, run: InlineRun | undefined): boo
       compact.name === run.name &&
       compact.tone === run.tone &&
       compact.mentionKind === run.mentionKind &&
+      compact.literalBackslash === run.literalBackslash &&
       compact.iconClass === run.iconClass &&
       compact.iconUrl === run.iconUrl
     );
@@ -308,6 +310,7 @@ function ProseFragment(props: {
         kind: mention.mentionKind,
         itemId: blockId,
         source: 'prose-mention',
+        ...(mention.literalBackslash && { literalBackslash: true }),
       });
     };
     const isClickable = () => !!commands().onClickMention;
@@ -393,6 +396,10 @@ function ProseFragment(props: {
 
 // ── Line ──────────────────────────────────────────────────────────────────────
 
+function renderLineBreak() {
+  return <br />;
+}
+
 function ProseLine(props: { entry: RenderedLine }) {
   const entry = props.entry;
   return (
@@ -404,6 +411,13 @@ function ProseLine(props: { entry: RenderedLine }) {
         height: `${entry.lineHeight}px`,
       }}
     >
+      {/* A direct br in the flex row makes Chromium resolve drags past the last
+          glyph to the start of the row. Keep the separator out of that hit test. */}
+      {entry.breaksBefore ? (
+        <span aria-hidden="true" style={{ position: 'absolute' }}>
+          {Array.from({ length: entry.breaksBefore }, renderLineBreak)}
+        </span>
+      ) : null}
       <For each={entry.fragments}>
         {(frag, i) => (
           <ProseFragment
@@ -425,7 +439,11 @@ function ProseBullet(props: { bullet: BulletLayout }) {
   return (
     <span
       class={`${pbullet} ${bulletColor}`}
-      style={{ left: `${props.bullet.x}px`, top: `${props.bullet.top}px` }}
+      style={{
+        left: `${props.bullet.x}px`,
+        top: `${props.bullet.top}px`,
+        'user-select': 'none',
+      }}
       aria-hidden="true"
     >
       {props.bullet.char}
@@ -440,6 +458,7 @@ function ProseQuoteRail(props: { left: number }) {
 // ── Line equality for incremental Prose updates ───────────────────────────────
 
 type RenderedLine = {
+  readonly breaksBefore: number | undefined;
   readonly top: number;
   readonly left: number;
   readonly lineHeight: number;
@@ -463,6 +482,7 @@ function lineContentEqual(
     prev.variant !== variant ||
     prev.blockId !== blockId ||
     prev.lineHeight !== lineHeight ||
+    prev.breaksBefore !== line.breaksBefore ||
     prev.top !== line.top ||
     prev.left !== line.left
   ) {
@@ -515,6 +535,7 @@ function buildRenderedLine(
   }
 
   return {
+    breaksBefore: line.breaksBefore,
     top: line.top,
     left: line.left,
     lineHeight,

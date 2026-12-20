@@ -39,8 +39,10 @@ import type { ProviderSettingsSnapshot } from '@core/features/conversations/api/
 import { AcpChatPanel } from '@core/features/conversations/browser/acp/acp-chat-panel';
 import { AcpChatStore } from '@core/features/conversations/browser/acp/acp-chat-store';
 import type { AcpLiveSession } from '@core/features/conversations/browser/acp/acp-live-session';
+import { ACP_DRAFT_MAX_LENGTH } from '@core/features/conversations/contributions/mementos';
 import { DraftCommentsStore } from '@core/features/source-control/api/browser/diff-view/stores/draft-comments-store';
 import { openModal } from '@core/manifests/browser/modal-api';
+import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import type { AgentMetadata } from '@core/primitives/agents/api';
 import { availableHistory, transcriptSnapshot } from './acp-transcript-fixtures';
 const fixture = vi.hoisted(() => ({
@@ -317,6 +319,94 @@ it('returns focus to an uncontrolled queued edit after a failed save and clears 
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it('warns only when the visible ACP draft exceeds the saved length, including returned text', async () => {
+  fixture.restored = false;
+  installChatUiRuntime(chatUi);
+  const context = chatUi.createChatContext();
+  fixture.context = context;
+  const store = new AcpChatStore('startup-diagnostic', 'project-1', 'task-1');
+  fixture.store = store;
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  const root = createRoot(parent);
+  const warning = 'This draft is too long to save in full.';
+  const warned = () => parent.textContent?.includes(warning);
+  const setText = (text: string) => act(async () => store.setDraftText(text));
+  const limit = ACP_DRAFT_MAX_LENGTH;
+  const draft = 'a'.repeat(limit);
+  // ComposerForStore reads this once per render. Editing should only update the warning.
+  const render = vi.spyOn(projectAvailabilityUi, 'getLiveActionDisabledReason');
+  try {
+    await act(async () => root.render(<AcpChatPanel />));
+    const input = page.getByRole('textbox');
+    await expect.element(input).toHaveFocus();
+    const editor = input.element();
+    expect(render).toHaveBeenCalled();
+    render.mockClear();
+    await setText(draft.slice(1));
+    await setText(draft);
+    expect(warned()).toBe(false);
+    expect(render).not.toHaveBeenCalled();
+
+    await act(async () => userEvent.keyboard('x'));
+    expect(store.draftText.length).toBe(limit + 1);
+    expect(warned()).toBe(true);
+    const status = parent.querySelector('[role="status"]');
+    expect(status?.textContent).toContain(warning);
+    await act(async () => userEvent.keyboard('y{Backspace}'));
+    expect(parent.querySelector('[role="status"]')).toBe(status);
+    expect(render).not.toHaveBeenCalled();
+    await act(async () => userEvent.keyboard('{Backspace}'));
+    expect(store.draftText.length).toBe(limit);
+    expect(warned()).toBe(false);
+    expect(input.element()).toBe(editor);
+    await expect.element(input).toHaveFocus();
+
+    await setText(draft.slice(2) + '😀');
+    expect(warned()).toBe(false);
+    await setText(draft.slice(1) + '😀');
+    expect(warned()).toBe(true);
+    const edit = { prompt: { id: 'q', text: 'queued' }, text: draft + 'x' };
+    await act(async () => store.setQueuedPromptEdit(edit));
+    expect(warned()).toBe(false);
+    await act(async () => store.setQueuedPromptEdit(null));
+    expect(warned()).toBe(true);
+
+    await setText(draft.slice(14));
+    expect(warned()).toBe(false);
+    const returnedPrompts = ['first', 'second'].map((text) => ({
+      id: text,
+      text,
+      createdAt: 1,
+      updatedAt: 1,
+    }));
+    await act(async () => {
+      runInAction(() => {
+        store.session = {
+          sessionState: {
+            current: () => ({ returnedPrompts, queuedPrompts: [], pendingPermissions: [] }),
+          },
+          config: { current: () => ({ availableCommands: [] }) },
+          mcpServers: { current: () => [] },
+          deleteQueuedPrompt: async () => ok(undefined),
+          dispose: vi.fn(),
+        } as unknown as AcpLiveSession;
+      });
+    });
+    expect(store.draftText.length).toBe(limit + 1);
+    expect(store.draftText.endsWith('\n\nfirst\n\nsecond')).toBe(true);
+    expect(warned()).toBe(true);
+  } finally {
+    render.mockRestore();
+    await act(async () => root.unmount());
+    parent.remove();
+    store.dispose();
+    context.dispose();
+    fixture.store = undefined;
+    fixture.context = undefined;
   }
 });
 

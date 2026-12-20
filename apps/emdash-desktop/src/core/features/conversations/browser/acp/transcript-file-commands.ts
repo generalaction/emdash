@@ -15,17 +15,10 @@ type TranscriptFileContext = {
   taskId: string;
 };
 
-type TranscriptFileOpener = (
-  projectId: string,
-  taskId: string,
-  filePath: string,
-  options?: { line?: number }
-) => Promise<void>;
-
 export type TranscriptFileCommands = {
   classifyLink: NonNullable<ChatCommands['classifyLink']>;
   onOpenFile: NonNullable<ChatCommands['onOpenFile']>;
-  openMentionFile: (filePath: string) => void;
+  openMentionFile: (filePath: string, literalBackslash?: true) => void;
 };
 
 /**
@@ -65,7 +58,7 @@ export function classifyTranscriptLink(href: string): TranscriptLinkClassificati
 /** All file affordances originating in chat preserve the transcript and open to its right. */
 export function createTranscriptFileCommands(
   context: TranscriptFileContext,
-  openFile: TranscriptFileOpener = openFileInAdjacentPane
+  openFile: typeof openFileInAdjacentPane = openFileInAdjacentPane
 ): TranscriptFileCommands {
   const open = (filePath: string, line?: number) => {
     if (line === undefined) {
@@ -78,6 +71,12 @@ export function createTranscriptFileCommands(
   return {
     classifyLink: classifyTranscriptLink,
     onOpenFile: ({ path, line }) => open(path, line),
-    openMentionFile: open,
+    openMentionFile: (path, literalBackslash) => {
+      if (literalBackslash) {
+        void openFile(context.projectId, context.taskId, path, { literalBackslash });
+      } else {
+        open(path);
+      }
+    },
   };
 }

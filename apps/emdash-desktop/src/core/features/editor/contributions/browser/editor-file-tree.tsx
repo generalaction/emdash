@@ -292,7 +292,7 @@ export const EditorFileTree = observer(function EditorFileTree() {
   }, [files, filesSettings?.treeExclude]);
 
   React.useEffect(() => {
-    const activePath = activeFile?.path ?? null;
+    const activePath = activeFile?.path ? normalizeFileTreePath(activeFile.path) : null;
     if (!activePath) {
       lastSyncedActivePathRef.current = null;
       return;
