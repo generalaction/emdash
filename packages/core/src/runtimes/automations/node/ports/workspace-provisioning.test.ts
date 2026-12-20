@@ -14,6 +14,7 @@ import {
   type CreateWorktreeError,
   type CreateWorktreeInput,
   type ProjectConfigState,
+  type RefreshWorkspacesInput,
   type WorkspaceRecord,
   type WorkspaceRecords,
 } from '#runtimes/workspace-registry/api';
@@ -40,6 +41,7 @@ const worktreeConfig = {
 
 const repoHash = createHash('sha256').update('/Users/jona/repo').digest('hex').slice(0, 8);
 const expectedWorktreePath = `/Users/jona/worktrees/repo-${repoHash}/emdash-abc`;
+const expectedUseBranchPath = `/Users/jona/worktrees/repo-${repoHash}/feature-x`;
 
 const emptyProjectConfig: ProjectConfigState = {
   workspaceId: 'test-workspace',
@@ -151,6 +153,39 @@ describe('createWorkspacePortFromDependency', () => {
         await wire.dispose();
       }
     });
+
+    it('keeps a deletion tombstone blocking use-branch reuse', async () => {
+      const wire = registryWire({
+        createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+      });
+      const admission = admissionStub({
+        type: 'workspace-tombstone-pending',
+        workspaceId: 'ws-held',
+        message: 'A deletion is still pending at the requested path.',
+      });
+      const port = createWorkspacePortFromDependency(wire.client, admission.client);
+
+      try {
+        await expect(
+          port.provision({
+            workspace: useBranchConfig(),
+            generatedName: 'ignored',
+            runId: 'run-refused-use-branch',
+            signal: new AbortController().signal,
+          })
+        ).resolves.toEqual({
+          success: false,
+          error: {
+            code: 'workspace-tombstone-pending',
+            message: 'A deletion is still pending at the requested path.',
+          },
+        });
+        expect(wire.calls.createWorkspace).toHaveLength(0);
+        expect(wire.calls.createWorktree).toHaveLength(0);
+      } finally {
+        await wire.dispose();
+      }
+    });
   });
 
   it('registers the repository and awaits createWorktree with the compiled payload', async () => {
@@ -252,6 +287,263 @@ describe('createWorkspacePortFromDependency', () => {
       expect(request.baseRef).toBe('feature/x');
       expect(request.publish).toBeUndefined();
       expect(result.success).toBe(true);
+    } finally {
+      await wire.dispose();
+    }
+  });
+
+  it('reuses an existing use-branch worktree after a path conflict', async () => {
+    let createAttempts = 0;
+    const existing = {
+      ...stubRecord('run-reuse', expectedUseBranchPath, 'worktree'),
+      parentId: 'repo-existing',
+      lastCreateOutcome: { status: 'succeeded' as const, at: 1 },
+      git: {
+        branch: 'feature/x',
+        dirty: true,
+        diffStats: null,
+        ahead: null,
+        behind: null,
+        locked: false,
+        prunable: false,
+        headOid: null,
+        upstream: null,
+        prBreadcrumb: null,
+      },
+    };
+    const wire = registryWire({
+      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
+      records: { [existing.id]: existing },
+      createWorktree: (input) => {
+        createAttempts += 1;
+        return createAttempts === 1
+          ? ok(existing)
+          : err({ type: 'path-conflict' as const, path: input.path });
+      },
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client);
+    const workspace = {
+      ...worktreeConfig,
+      git: { kind: 'use-branch' as const, branchName: 'feature/x' },
+    };
+    const provision = () =>
+      port.provision({
+        workspace,
+        generatedName: 'ignored',
+        runId: 'run-reuse',
+        signal: new AbortController().signal,
+      });
+
+    try {
+      await expect(provision()).resolves.toEqual(
+        ok({ workspace: existingWorkspacePath(), branchName: 'feature/x' })
+      );
+      await expect(provision()).resolves.toEqual(
+        ok({ workspace: existingWorkspacePath(), branchName: 'feature/x' })
+      );
+      expect(wire.calls.refresh).toEqual([{ workspaceId: 'run-reuse' }]);
+      expect(existing.git?.dirty).toBe(true);
+    } finally {
+      await wire.dispose();
+    }
+  });
+
+  it('keeps create-branch path conflicts as failures', async () => {
+    const wire = registryWire({
+      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client);
+
+    try {
+      await expect(
+        port.provision({
+          workspace: worktreeConfig,
+          generatedName: 'emdash-abc',
+          runId: 'run-create-conflict',
+          signal: new AbortController().signal,
+        })
+      ).resolves.toEqual({
+        success: false,
+        error: {
+          code: 'path-conflict',
+          message: `Worktree path is already registered: ${expectedWorktreePath}`,
+        },
+      });
+      expect(wire.calls.refresh).toHaveLength(0);
+    } finally {
+      await wire.dispose();
+    }
+  });
+
+  it.each([
+    {
+      name: 'wrong parent repository',
+      mutate: (record: WorkspaceRecord) => ({ ...record, parentId: 'another-repository' }),
+      reason: "belongs to repository 'another-repository'",
+    },
+    {
+      name: 'non-worktree record',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        kind: 'repository' as const,
+        parentId: null,
+      }),
+      reason: "record kind is 'repository'",
+    },
+    {
+      name: 'in-flight creation',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        runtime: {
+          creation: { stage: 'add-worktree', startedAt: 1 },
+          notices: [],
+          lifecycle: null,
+          activation: null,
+        },
+      }),
+      reason: 'creation is still in flight',
+    },
+    {
+      name: 'interrupted creation',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        lastCreateOutcome: { status: 'started' as const, at: 1 },
+      }),
+      reason: 'creation was interrupted',
+    },
+    {
+      name: 'failed creation',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        lastCreateOutcome: { status: 'failed' as const, at: 1, stage: 'verify', message: 'broken' },
+      }),
+      reason: 'creation previously failed',
+    },
+  ])('rejects reuse for $name', ({ mutate, reason }) => {
+    const base = reusableRecord();
+    const wire = registryWire({
+      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
+      records: { [base.id]: mutate(base) },
+      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client);
+
+    return port
+      .provision({
+        workspace: useBranchConfig(),
+        generatedName: 'ignored',
+        runId: base.id,
+        signal: new AbortController().signal,
+      })
+      .then((result) => {
+        if (result.success) throw new Error('expected reuse to fail');
+        expect(result.error).toMatchObject({ code: 'workspace_reuse_failed' });
+        expect(result.error.message).toContain(expectedUseBranchPath);
+        expect(result.error.message).toContain("expected state 'present' and branch 'feature/x'");
+        expect(result.error.message).toContain(reason);
+        return wire.dispose();
+      });
+  });
+
+  it.each([
+    {
+      name: 'missing on disk',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        observedStatus: 'missing' as const,
+        git: null,
+      }),
+      reason: 'not present on disk',
+    },
+    {
+      name: 'detached HEAD',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        git: { ...record.git!, branch: null },
+      }),
+      reason: 'detached or checked out on another branch',
+    },
+    {
+      name: 'manually switched branch',
+      mutate: (record: WorkspaceRecord) => ({
+        ...record,
+        git: { ...record.git!, branch: 'feature/other' },
+      }),
+      reason: 'detached or checked out on another branch',
+    },
+  ])('rejects reuse after refresh when worktree is $name', ({ mutate, reason }) => {
+    const base = reusableRecord();
+    const wire = registryWire({
+      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
+      records: { [base.id]: base },
+      refreshRecords: () => ({ [base.id]: mutate(base) }),
+      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client);
+
+    return port
+      .provision({
+        workspace: useBranchConfig(),
+        generatedName: 'ignored',
+        runId: base.id,
+        signal: new AbortController().signal,
+      })
+      .then((result) => {
+        if (result.success) throw new Error('expected reuse to fail');
+        expect(result.error.message).toContain(expectedUseBranchPath);
+        expect(result.error.message).toContain("expected state 'present' and branch 'feature/x'");
+        expect(result.error.message).toContain(reason);
+        return wire.dispose();
+      });
+  });
+
+  it('does not create a stray record when the path disappears before refresh', async () => {
+    const base = reusableRecord();
+    const wire = registryWire({
+      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
+      records: { [base.id]: base },
+      refreshRecords: () => ({}),
+      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client);
+
+    try {
+      const result = await port.provision({
+        workspace: useBranchConfig(),
+        generatedName: 'ignored',
+        runId: base.id,
+        signal: new AbortController().signal,
+      });
+      if (result.success) throw new Error('expected reuse to fail');
+      expect(result.error.message).toContain('no registered workspace record was found');
+      expect(wire.calls.createWorkspace).toHaveLength(1);
+      expect(wire.calls.refresh).toEqual([{ workspaceId: base.id }]);
+    } finally {
+      await wire.dispose();
+    }
+  });
+
+  it('keeps a dirty existing worktree untouched while reusing it', async () => {
+    const base = reusableRecord();
+    base.git!.dirty = true;
+    const wire = registryWire({
+      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
+      records: { [base.id]: base },
+      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client);
+
+    try {
+      await expect(
+        port.provision({
+          workspace: useBranchConfig(),
+          generatedName: 'ignored',
+          runId: base.id,
+          signal: new AbortController().signal,
+        })
+      ).resolves.toEqual(ok({ workspace: existingWorkspacePath(), branchName: 'feature/x' }));
+      expect(base.git?.dirty).toBe(true);
+      expect(wire.calls.createWorktree).toHaveLength(1);
     } finally {
       await wire.dispose();
     }
@@ -451,11 +743,47 @@ function stubRecord(id: string, path: string, kind: 'repository' | 'worktree'): 
   };
 }
 
+function existingWorkspacePath() {
+  return hostFileRef(LOCAL_HOST_REF, parsed(expectedUseBranchPath));
+}
+
+function useBranchConfig() {
+  return {
+    ...worktreeConfig,
+    git: { kind: 'use-branch' as const, branchName: 'feature/x' },
+  };
+}
+
+function reusableRecord(): WorkspaceRecord {
+  return {
+    ...stubRecord('run-reuse', expectedUseBranchPath, 'worktree'),
+    parentId: 'repo-existing',
+    lastCreateOutcome: { status: 'succeeded', at: 1 },
+    git: {
+      branch: 'feature/x',
+      dirty: false,
+      diffStats: null,
+      ahead: null,
+      behind: null,
+      locked: false,
+      prunable: false,
+      headOid: null,
+      upstream: null,
+      prBreadcrumb: null,
+    },
+  };
+}
+
 function registryWire(
   options: {
     createWorkspace?: (
       input: CreateWorkspaceInput
     ) => Result<WorkspaceRecord, CreateWorkspaceError>;
+    records?: WorkspaceRecords;
+    refreshRecords?: (input: RefreshWorkspacesInput) => WorkspaceRecords;
+    refresh?: (
+      input: RefreshWorkspacesInput
+    ) => Result<void, { type: 'workspace-not-found'; workspaceId: string }>;
     createWorktree?: (
       input: CreateWorktreeInput,
       meta: { signal?: AbortSignal }
@@ -467,14 +795,16 @@ function registryWire(
   const calls: {
     createWorkspace: CreateWorkspaceInput[];
     createWorktree: CreateWorktreeInput[];
-  } = { createWorkspace: [], createWorktree: [] };
+    refresh: RefreshWorkspacesInput[];
+  } = { createWorkspace: [], createWorktree: [], refresh: [] };
+  const recordCell = cell<WorkspaceRecords>(options.records ?? {}, { name: 'test-records' });
   // Mirrors canonical registration: the first id owns the path and every later
   // registration receives that same record as ordinary success.
   const byPath = new Map<string, WorkspaceRecord>();
 
   const wire = createTestWire(workspaceRegistryContract, {
     records: expose(workspaceRegistryContract.records, {
-      list: () => cell<WorkspaceRecords>({}, { name: 'test-records' }),
+      list: () => recordCell,
     }),
     projectConfig: expose(workspaceRegistryContract.projectConfig, {
       current: () => cell(emptyProjectConfig, { name: 'test-project-config' }),
@@ -504,8 +834,10 @@ function registryWire(
     deleteWorktree: async () => {
       throw new Error('unused');
     },
-    refresh: async () => {
-      throw new Error('unused');
+    refresh: async (input) => {
+      calls.refresh.push(input);
+      if (options.refreshRecords) recordCell.set(options.refreshRecords(input));
+      return options.refresh?.(input) ?? ok(undefined);
     },
   });
 

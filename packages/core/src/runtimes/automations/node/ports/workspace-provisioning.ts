@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { err, ok, type Result } from '@emdash/shared';
 import type { ContractClient } from '@emdash/wire/rpc';
+import { remote, snapshot } from '@emdash/wire/state';
 import {
   formatAbsolute,
   hostFileRef,
@@ -11,8 +12,10 @@ import {
 // oxlint-disable-next-line emdash/core-module-boundaries -- runs await the registry's plain createWorktree verb (operation-log retirement §5); the contract has no services-level home yet
 import {
   compileWorktreePayload,
+  workspaceRegistryContract,
   type CreateWorkspaceError,
   type CreateWorktreeError,
+  type WorkspaceRecord,
   type WorkspaceRegistryContract,
 } from '#runtimes/workspace-registry/api';
 import type { WorkspaceCreationAdmissionContract } from '../../api/creation-admission';
@@ -86,7 +89,12 @@ export function createWorkspacePortFromDependency(
           },
           { signal: input.signal }
         );
-        if (!created.success) return err(createErrorToPortError(created.error));
+        if (!created.success) {
+          if (created.error.type === 'path-conflict' && input.workspace.git.kind === 'use-branch') {
+            return await reuseExistingWorktree(client, compiled, repository.data, input.signal);
+          }
+          return err(createErrorToPortError(created.error));
+        }
         return ok({ workspace: compiled.workspace, branchName: compiled.branchName });
       } catch (error) {
         if (input.signal.aborted) return err(CANCELLED_ERROR);
@@ -96,6 +104,140 @@ export function createWorkspacePortFromDependency(
         });
       }
     },
+  };
+}
+
+async function reuseExistingWorktree(
+  client: ContractClient<WorkspaceRegistryContract>,
+  compiled: CompiledCreateWorktree,
+  repositoryId: string,
+  signal: AbortSignal
+): Promise<Result<AutomationWorkspaceResult, AutomationPortError>> {
+  const records = remote(workspaceRegistryContract.records, client.records);
+  const model = records(undefined);
+
+  try {
+    await model.states.list.refresh();
+    let record = findRecordAtPath(snapshot(model.states.list).value, compiled.worktreePath);
+    const initialFailure = reusableRecordFailure(
+      record,
+      compiled.worktreePath,
+      compiled.branchName,
+      repositoryId
+    );
+    if (initialFailure) return err(initialFailure);
+
+    if (signal.aborted) return err(CANCELLED_ERROR);
+    const refreshed = await client.refresh({ workspaceId: record!.id }, { signal });
+    if (!refreshed.success) {
+      return err(
+        reuseFailure(
+          compiled.worktreePath,
+          compiled.branchName,
+          undefined,
+          `registry refresh failed: ${refreshed.error.type}`
+        )
+      );
+    }
+
+    await model.states.list.refresh();
+    record = findRecordAtPath(snapshot(model.states.list).value, compiled.worktreePath);
+    const postRefreshFailure = reusableRecordFailure(
+      record,
+      compiled.worktreePath,
+      compiled.branchName,
+      repositoryId
+    );
+    if (postRefreshFailure) return err(postRefreshFailure);
+
+    if (record!.observedStatus !== 'present') {
+      return err(
+        reuseFailure(
+          compiled.worktreePath,
+          compiled.branchName,
+          record,
+          'the worktree is not present on disk'
+        )
+      );
+    }
+    if (record!.git?.branch !== compiled.branchName) {
+      return err(
+        reuseFailure(
+          compiled.worktreePath,
+          compiled.branchName,
+          record,
+          'the worktree is detached or checked out on another branch'
+        )
+      );
+    }
+    return ok({ workspace: compiled.workspace, branchName: compiled.branchName });
+  } finally {
+    await records.dispose();
+  }
+}
+
+function findRecordAtPath(
+  records: Record<string, WorkspaceRecord> | undefined,
+  path: string
+): WorkspaceRecord | undefined {
+  return Object.values(records ?? {}).find((record) => record.path === path);
+}
+
+function reusableRecordFailure(
+  record: ReturnType<typeof findRecordAtPath>,
+  path: string,
+  expectedBranch: string,
+  repositoryId: string
+): AutomationPortError | undefined {
+  if (!record) {
+    return reuseFailure(
+      path,
+      expectedBranch,
+      undefined,
+      'no registered workspace record was found'
+    );
+  }
+  if (record.kind !== 'worktree') {
+    return reuseFailure(
+      path,
+      expectedBranch,
+      record,
+      `record kind is '${record.kind}', expected 'worktree'`
+    );
+  }
+  if (record.parentId !== repositoryId) {
+    return reuseFailure(
+      path,
+      expectedBranch,
+      record,
+      `record belongs to repository '${record.parentId ?? 'none'}', expected '${repositoryId}'`
+    );
+  }
+  if (record.runtime?.creation != null) {
+    return reuseFailure(path, expectedBranch, record, 'workspace creation is still in flight');
+  }
+  if (record.lastCreateOutcome?.status === 'started') {
+    return reuseFailure(path, expectedBranch, record, 'workspace creation was interrupted');
+  }
+  if (record.lastCreateOutcome?.status === 'failed') {
+    return reuseFailure(path, expectedBranch, record, 'workspace creation previously failed');
+  }
+  return undefined;
+}
+
+function reuseFailure(
+  path: string,
+  expectedBranch: string,
+  record: ReturnType<typeof findRecordAtPath>,
+  reason: string
+): AutomationPortError {
+  const actualState = record?.observedStatus ?? 'record-missing';
+  const actualBranch = record?.git?.branch ?? 'detached-or-unknown';
+  return {
+    code: 'workspace_reuse_failed',
+    message:
+      `Cannot reuse worktree '${path}': expected state 'present' and branch '${expectedBranch}', ` +
+      `actual state '${actualState}' and branch '${actualBranch}'. ${reason}.`,
   };
 }
 
