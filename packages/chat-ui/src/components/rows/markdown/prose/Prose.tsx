@@ -436,7 +436,11 @@ function ProseBullet(props: { bullet: BulletLayout }) {
   return (
     <span
       class={`${pbullet} ${bulletColor}`}
-      style={{ left: `${props.bullet.x}px`, top: `${props.bullet.top}px` }}
+      style={{
+        left: `${props.bullet.x}px`,
+        top: `${props.bullet.top}px`,
+        'user-select': 'none',
+      }}
       aria-hidden="true"
     >
       {props.bullet.char}

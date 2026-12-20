@@ -7,6 +7,8 @@ import { srOnly } from '@components/rows/message/message.css';
 it.each([
   ['explicit break', 'left  \nright', 'left\nright'],
   ['visual wrap', 'identifier'.repeat(10), 'identifier'.repeat(10)],
+  ['list item explicit break', '- left  \n  right', 'left\nright'],
+  ['list item visual wrap', `- ${'identifier'.repeat(10)}`, 'identifier'.repeat(10)],
 ])('preserves selected prose across the %s', async (_, text, expected) => {
   const parent = document.createElement('div');
   parent.style.cssText = 'width:240px;height:400px';

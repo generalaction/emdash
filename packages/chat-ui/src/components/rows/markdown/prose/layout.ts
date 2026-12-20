@@ -138,7 +138,7 @@ export function layoutProse(
   const lines: LineLayout[] = [];
   let globalLine = 0;
   let maxRight = 0;
-  const preserveBreaks = block.variant === 'body' || isQuote;
+  const preserveBreaks = block.variant === 'body' || isQuote || isListItem;
   let breaksBefore = 0;
 
   for (const seg of segments) {

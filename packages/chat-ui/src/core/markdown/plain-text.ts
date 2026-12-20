@@ -18,7 +18,10 @@ function inlineRunText(run: InlineRun, lineBreak: string): string {
 
 export function blockPlainText(block: Block): string {
   if (block.kind === 'prose') {
-    const lineBreak = block.variant === 'body' || block.variant === 'quote' ? '\n' : '';
+    const lineBreak =
+      block.variant === 'body' || block.variant === 'quote' || block.variant === 'list-item'
+        ? '\n'
+        : '';
     return block.runs.map((run) => inlineRunText(run, lineBreak)).join('');
   }
   if (block.kind === 'code') return block.code;
