@@ -62,7 +62,7 @@ const archs: Array<'x64' | 'arm64'> =
 const defaultTargets: Record<string, string[]> = {
   mac: ['dmg', 'zip'],
   linux: ['AppImage', 'deb', 'rpm'],
-  win: ['nsis', 'msi'],
+  win: ['nsis'],
 };
 const targetList = values.targets ? values.targets.split(',') : defaultTargets[platform];
 

@@ -36,7 +36,7 @@ export function isPlatformReleaseAsset(
   const artifactPattern: Record<ReleasePlatform, string> = {
     linux: '(?:x86_64|amd64|arm64|aarch64)\\.(?:AppImage|deb|rpm)',
     mac: '(?:x64|arm64)\\.(?:dmg|zip)',
-    win: 'x64\\.(?:exe|msi)',
+    win: 'x64\\.exe',
   };
   if (new RegExp(`^${escapedPrefix}-${artifactPattern[platform]}(?:\\.blockmap)?$`).test(name)) {
     return true;
@@ -56,7 +56,6 @@ export function expectedReleaseAssets(channel: ReleaseChannel): string[] {
   const { artifactPrefix, githubChannel, r2Channel } = RELEASE_IDENTITIES[channel];
   const assets = [
     `${artifactPrefix}-x64.exe`,
-    `${artifactPrefix}-x64.msi`,
     `${githubChannel}.yml`,
     `${githubChannel}-mac.yml`,
     `${r2Channel}.yml`,

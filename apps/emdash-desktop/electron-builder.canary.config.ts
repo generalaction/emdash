@@ -110,20 +110,13 @@ const config: Configuration = {
   },
   win: {
     icon: 'src/assets/images/emdash/emdash-canary.png',
-    target: [
-      { target: 'nsis', arch: ['x64'] },
-      { target: 'msi', arch: ['x64'] },
-    ],
+    target: [{ target: 'nsis', arch: ['x64'] }],
     azureSignOptions: {
       publisherName: 'General Action, Inc.',
       endpoint: 'https://eus.codesigning.azure.net/',
       certificateProfileName: 'emdash-public',
       codeSigningAccountName: 'emdash',
     },
-  },
-  msi: {
-    oneClick: false,
-    perMachine: false,
   },
   nsis: {
     differentialPackage: true,

@@ -156,6 +156,7 @@ export const appOperations = {
     }
   },
   checkInstalledApps: () => appService.checkInstalledApps(),
+  checkLegacyMsiInstall: () => appService.checkLegacyMsiInstall(),
   listInstalledFonts: async (args?: { refresh?: boolean }) => {
     const { fonts, cached, error } = await appService.listInstalledFonts(args?.refresh);
     return { success: !error, fonts, cached, ...(error ? { error } : {}) };

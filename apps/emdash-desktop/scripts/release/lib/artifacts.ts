@@ -44,7 +44,7 @@ export function findManifests(channel = UPDATE_CHANNEL, dir = RELEASE_DIR): stri
 }
 
 export function findInstallers(prefix = ARTIFACT_PREFIX): string[] {
-  return matchFiles(new RegExp(`^${prefix}-.*\\.(dmg|zip|exe|msi|AppImage|deb|rpm)$`));
+  return matchFiles(new RegExp(`^${prefix}-.*\\.(dmg|zip|exe|AppImage|deb|rpm)$`));
 }
 
 export function findBlockmaps(): string[] {
