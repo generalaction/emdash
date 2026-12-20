@@ -26,6 +26,9 @@ describe('stripMarkdown', () => {
     ['C# parser and F# tooling', 'C# parser and F# tooling'],
     ['## Heading\nbody # not heading', 'Heading body # not heading'],
     ['####### not a heading', '####### not a heading'],
+    ['> ## Note', 'Note'],
+    ['- ## Steps', 'Steps'],
+    ['1. ## Ordered', 'Ordered'],
   ])('strips %j', (input, expected) => {
     expect(stripMarkdown(input)).toBe(expected);
   });

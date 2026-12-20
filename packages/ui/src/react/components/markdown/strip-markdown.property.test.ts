@@ -19,10 +19,10 @@ const referenceStripMarkdown = (text: string): string =>
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
-    .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/^\s*\d+\.\s+/gm, '')
     .replace(/^\s*>\s+/gm, '')
+    .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/\n+/g, ' ')
     .trim();
 

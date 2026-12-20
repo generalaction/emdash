@@ -130,9 +130,9 @@ export function stripMarkdown(text: string): string {
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1');
-  value = stripLinePrefixes(value, headingMarkerEnd(value));
   value = stripLinePrefixes(value, bulletMarkerEnd(value));
   value = stripLinePrefixes(value, orderedMarkerEnd(value));
   value = stripLinePrefixes(value, quoteMarkerEnd(value));
+  value = stripLinePrefixes(value, headingMarkerEnd(value));
   return value.replace(/\n+/g, ' ').trim();
 }
