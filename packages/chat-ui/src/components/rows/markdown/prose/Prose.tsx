@@ -104,6 +104,7 @@ function toCompactRun(run: InlineRun): CompactRun {
     label: detachString(run.label),
     tone: run.tone !== undefined ? detachString(run.tone) : undefined,
     id: run.id !== undefined ? detachString(run.id) : undefined,
+    literalBackslash: run.literalBackslash,
     name: run.name !== undefined ? detachString(run.name) : undefined,
     mentionKind: run.mentionKind,
     iconClass: run.iconClass !== undefined ? detachString(run.iconClass) : undefined,
@@ -128,6 +129,7 @@ function compactRunMatches(compact: CompactRun, run: InlineRun | undefined): boo
       compact.name === run.name &&
       compact.tone === run.tone &&
       compact.mentionKind === run.mentionKind &&
+      compact.literalBackslash === run.literalBackslash &&
       compact.iconClass === run.iconClass &&
       compact.iconUrl === run.iconUrl
     );
@@ -308,6 +310,7 @@ function ProseFragment(props: {
         kind: mention.mentionKind,
         itemId: blockId,
         source: 'prose-mention',
+        ...(mention.literalBackslash && { literalBackslash: true }),
       });
     };
     const isClickable = () => !!commands().onClickMention;
