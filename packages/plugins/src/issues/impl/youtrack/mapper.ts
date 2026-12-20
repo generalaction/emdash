@@ -16,20 +16,21 @@ export function toIssueData(issue: YouTrackIssueSummaryNode, instanceUrl: string
       (field.$type === 'SingleUserIssueCustomField' || field.$type === 'MultiUserIssueCustomField')
   );
   const status = state
-    ? z.object({ name: z.string() }).nullable().parse(state.value)?.name
+    ? z.object({ name: z.string() }).nullable().optional().parse(state.value)?.name
     : undefined;
   const users = !assignee
     ? []
     : assignee.$type === 'MultiUserIssueCustomField'
-      ? z.array(userValueSchema).parse(assignee.value)
-      : [userValueSchema.nullable().parse(assignee.value)];
+      ? (z.array(userValueSchema).nullable().optional().parse(assignee.value) ?? [])
+      : [userValueSchema.nullable().optional().parse(assignee.value)];
   const assignees = users
-    .map((user) => user?.fullName || user?.name || user?.login)
+    .map((user) => user?.fullName?.trim() || user?.name?.trim() || user?.login?.trim())
     .filter((name): name is string => !!name);
+  const baseUrl = instanceUrl.replace(/\/+$/, '');
   return {
     identifier: issue.idReadable,
     title: issue.summary,
-    url: `${instanceUrl}/issue/${encodeURIComponent(issue.idReadable)}`,
+    url: `${baseUrl}/issue/${encodeURIComponent(issue.idReadable)}`,
     description: issue.description ?? undefined,
     updatedAt: new Date(issue.updated).toISOString(),
     project: issue.project?.name,
