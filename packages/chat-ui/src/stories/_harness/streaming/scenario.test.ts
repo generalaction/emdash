@@ -206,6 +206,8 @@ describe('streamDiff', () => {
           activeTurnSnapshot: null,
           turnStatus: 'done' as TurnStatus,
         },
+        seedCachedTurns: () => false,
+        isCached: false,
         observe: () => false,
         applyPage: () => true,
         needsHistory: false,

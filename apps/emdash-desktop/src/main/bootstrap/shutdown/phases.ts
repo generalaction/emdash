@@ -1,4 +1,5 @@
 import type { AutomationsService } from '@core/features/automations/api/node/automations-service';
+import type { TranscriptCacheService } from '@core/features/conversations/node/transcript-cache-service';
 import type { EditorBufferService } from '@core/features/editor/node/editor-buffer-service';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import type { PullRequestsRegistration } from '@core/services/pull-requests/node/pull-requests-registration';
@@ -22,6 +23,7 @@ type QuitCleanupServices = {
   projects: Pick<ProjectAttachmentManager, 'dispose' | 'release'>;
   pullRequests: Pick<PullRequestsRegistration, 'dispose'>;
   runtimes: { dispose(): Promise<void> };
+  transcriptCache?: Pick<TranscriptCacheService, 'dispose'>;
 };
 
 let cleanupServices: QuitCleanupServices | undefined;
@@ -75,6 +77,12 @@ function criticalPhases(services: QuitCleanupServices): Phase<void>[] {
           // The store logs its own failures once.
         }
         await services.editorBuffers.dispose();
+      },
+    },
+    {
+      name: 'transcript-cache',
+      run: () => {
+        services.transcriptCache?.dispose();
       },
     },
   ];

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskPaneLayoutState } from '@core/features/tasks/contributions/mementos';
-import { sanitizePaneLayoutConversations } from './task-composition-state';
+import {
+  findActiveAcpConversationId,
+  sanitizePaneLayoutConversations,
+} from './task-composition-state';
 
 const layout = (tabs: TaskPaneLayoutState['groups'][number]['tabManager']['tabs']) =>
   ({
@@ -33,5 +36,21 @@ describe('sanitizePaneLayoutConversations', () => {
 
     expect(result.groups[0]?.tabManager.tabs.map((tab) => tab.tabId)).toEqual(['sub-kept']);
     expect(result.groups[0]?.tabManager.activeTabId).toBe('sub-kept');
+  });
+});
+
+describe('findActiveAcpConversationId', () => {
+  it('returns the active ACP chat conversationId in the active group, or null otherwise', () => {
+    const withActiveAcp = layout([
+      { kind: 'acp-chat', tabId: 'chat-1', conversationId: 'conv-active', isPreview: false },
+    ]);
+    expect(findActiveAcpConversationId(withActiveAcp)).toBe('conv-active');
+
+    const withNonAcp = layout([
+      { kind: 'conversation', tabId: 'pty-1', conversationId: 'conv-pty', isPreview: false },
+    ]);
+    expect(findActiveAcpConversationId(withNonAcp)).toBeNull();
+
+    expect(findActiveAcpConversationId(layout([]))).toBeNull();
   });
 });

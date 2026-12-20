@@ -125,8 +125,11 @@ export class ConversationManagerStore implements Disposable {
   private addConversation(conversation: Conversation): void {
     if (this._disposed || this._pendingDeletions.has(conversation.id)) return;
     this._membershipChangesDuringLoad?.add(conversation.id);
-    if (!this.conversations.has(conversation.id)) {
+    const existing = this.conversations.get(conversation.id);
+    if (!existing) {
       this.conversations.set(conversation.id, new ConversationStore(conversation));
+    } else {
+      Object.assign(existing.data, conversation);
     }
     if (!this.sessions.has(conversation.id)) {
       this.sessions.set(conversation.id, this.createSession(conversation));
@@ -317,6 +320,7 @@ export class ConversationManagerStore implements Disposable {
     return this.subscribeConversationEvents((event) => {
       if (event.type !== 'changed') return;
       if (event.taskId !== this.taskId) return;
+      this._membershipChangesDuringLoad?.add(event.conversationId);
       const store = this.conversations.get(event.conversationId);
       if (!store) return;
       runInAction(() => {

@@ -103,7 +103,9 @@ describe('AcpRuntime session manager', () => {
         model: 'sonnet',
       },
     });
-    await expect(rt.attachSession(input)).resolves.toEqual(ok({ sessionId: null }));
+    await expect(rt.attachSession(input)).resolves.toEqual(
+      ok({ sessionId: null, unstarted: true, hasPendingInitialQueue: false })
+    );
     expect(h.children).toHaveLength(0);
     expect(peek(rt.sessionLiveModels(input.conversationId)!.states.state)).toMatchObject({
       suspended: true,

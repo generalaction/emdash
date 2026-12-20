@@ -71,6 +71,21 @@ export function deleteSplitPaneLayoutEntries(
   }
 }
 
+/**
+ * Returns the conversationId of the active ACP chat tab in a persisted pane
+ * layout snapshot, if any. Used to prefetch cached transcript history in
+ * parallel with conversation-list hydration during cold task opens.
+ */
+export function findActiveAcpConversationId(value: TaskPaneLayoutState): string | null {
+  const activeGroup =
+    value.groups.find((group) => group.groupId === value.activeGroupId) ?? value.groups[0];
+  if (!activeGroup) return null;
+  const activeTab =
+    activeGroup.tabManager.tabs.find((tab) => tab.tabId === activeGroup.tabManager.activeTabId) ??
+    activeGroup.tabManager.tabs[0];
+  return activeTab?.kind === 'acp-chat' ? activeTab.conversationId : null;
+}
+
 /** Drops chat and subagent tabs whose conversation no longer exists. */
 export function sanitizePaneLayoutConversations(
   value: TaskPaneLayoutState,

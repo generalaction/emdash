@@ -12,7 +12,7 @@ import type {
 import { Button, toast } from '@emdash/ui/react/primitives';
 import { ArrowDown, MessageSquare } from 'lucide-react';
 import { observer, useObserver } from 'mobx-react-lite';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAgentMetadata } from '@core/features/agents/api/browser/use-agent-metadata';
@@ -684,7 +684,7 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
   const isConversationEmpty = useObserver(() => store?.isEmpty ?? false);
   const activeConversationId = store?.conversationId ?? null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!store || !viewRef.current) return;
     const sameConversation = placementConversationRef.current === store.conversationId;
     const wasEmpty = placementWasEmptyRef.current === true;
@@ -861,6 +861,23 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
 
   return (
     <div ref={rootRef} className="surface-paper relative h-full overflow-hidden bg-(--em-surface)">
+      {/* Rendered before ChatTranscript so ComposerForStore's layout-effect cleanup
+          reads live editor viewport scrollTop before ChatTranscript disposes composerSlot. */}
+      {showComposer && composerSlot && (
+        <ComposerForStore
+          key={store.conversationId}
+          store={store}
+          composerSlot={composerSlot}
+          providerName={
+            agent?.name ??
+            metadata?.find(({ id }) => id === providerId)?.name ??
+            providerId ??
+            undefined
+          }
+          onViewerOpen={handleViewerOpen}
+        />
+      )}
+
       <ChatTranscript
         context={store.chatContext}
         state={store.chatState}
@@ -951,21 +968,6 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
           </div>,
           heroSlot
         )}
-
-      {showComposer && composerSlot && (
-        <ComposerForStore
-          key={store.conversationId}
-          store={store}
-          composerSlot={composerSlot}
-          providerName={
-            agent?.name ??
-            metadata?.find(({ id }) => id === providerId)?.name ??
-            providerId ??
-            undefined
-          }
-          onViewerOpen={handleViewerOpen}
-        />
-      )}
 
       {showComposer &&
         composerSlot &&

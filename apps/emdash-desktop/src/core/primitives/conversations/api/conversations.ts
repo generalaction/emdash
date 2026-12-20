@@ -47,7 +47,10 @@ export type ConversationEvent =
       taskId: string;
       projectId: string;
       changes: Partial<
-        Pick<Conversation, 'lastInteractedAt' | 'title' | 'sessionId' | 'model' | 'autoApprove'>
+        Pick<
+          Conversation,
+          'lastInteractedAt' | 'title' | 'sessionId' | 'model' | 'autoApprove' | 'options'
+        >
       >;
     }
   | { type: 'created'; conversation: Conversation }

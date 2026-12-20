@@ -595,6 +595,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   if (input.kind === 'replay_end') {
     const settled = settleUnstatedChildren(s, input.at, deps);
     const transcript = closeActive(settled.transcript, input.at);
+    assertTranscriptInvariants(transcript);
     const done = { segment: initialSegment(), replaying: false, replayUnstated: new Set<string>() };
     return transcript === settled.transcript
       ? { ...settled, ...done }
@@ -655,7 +656,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       const transcript = active
         ? { committed, active: turn }
         : { committed: [...committed.slice(0, -1), turn], active: null };
-      assertTranscriptInvariants(transcript);
+      if (!s.replaying) assertTranscriptInvariants(transcript);
       return { ...s, transcript };
     }
     case 'config': {
@@ -708,7 +709,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       ) {
         return s;
       }
-      assertTranscriptInvariants(transcript);
+      if (!s.replaying) assertTranscriptInvariants(transcript);
       const subagentRowTurns =
         upserted && s.subagentRowTurns.get(event.sessionId) !== upserted.turnSeq
           ? new Map(s.subagentRowTurns).set(event.sessionId, upserted.turnSeq)
@@ -844,20 +845,22 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
   };
   // A parent can establish ownership of previously unseen child calls. Remove
   // them before folding so each retained notification is replayed exactly once.
-  const ready = result.pendingTools.filter(
-    (pending) =>
-      toolOwners.has(pending.toolCallId) ||
-      (pending.parentToolCallId !== null && toolOwners.has(pending.parentToolCallId))
-  );
-  if (ready.length) {
-    result = {
-      ...result,
-      pendingTools: result.pendingTools.filter((pending) => !ready.includes(pending)),
-    };
-    for (const pending of ready)
-      result = reduce(result, { kind: 'event', event: pending, at: input.at }, deps);
+  if (result.pendingTools.length > 0) {
+    const ready = result.pendingTools.filter(
+      (pending) =>
+        toolOwners.has(pending.toolCallId) ||
+        (pending.parentToolCallId !== null && toolOwners.has(pending.parentToolCallId))
+    );
+    if (ready.length) {
+      result = {
+        ...result,
+        pendingTools: result.pendingTools.filter((pending) => !ready.includes(pending)),
+      };
+      for (const pending of ready)
+        result = reduce(result, { kind: 'event', event: pending, at: input.at }, deps);
+    }
   }
-  assertTranscriptInvariants(result.transcript);
+  if (!s.replaying) assertTranscriptInvariants(result.transcript);
   return result;
 }
 

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bundles = {
   controllers: {},
-  database: { editorBuffer: { dispose: vi.fn() } },
+  database: { editorBuffer: { dispose: vi.fn() }, transcriptCache: { dispose: vi.fn() } },
   infrastructure: {},
   runtimes: { clients: {}, ready: vi.fn<() => Promise<void>>() },
   services: {
@@ -65,6 +65,7 @@ describe('finishBoot', () => {
   beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset();
     bundles.database.editorBuffer.dispose.mockReset();
+    bundles.database.transcriptCache.dispose.mockReset();
     bundles.runtimes.ready.mockReset().mockResolvedValue(undefined);
     mocks.database.mockResolvedValue(bundles.database);
     mocks.infrastructure.mockResolvedValue(bundles.infrastructure);

@@ -1,4 +1,10 @@
 import { observer } from 'mobx-react-lite';
+import { useCallback, useEffect, useRef } from 'react';
+import {
+  HOVER_PREFETCH_DELAY_MS,
+  prefetchAcpCachedHistory,
+} from '@core/features/conversations/api/browser/acp-transcript-prefetch';
+import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import {
@@ -13,7 +19,10 @@ import {
 import { TaskContextMenu } from '@core/features/tasks/contributions/browser/task-context-menu';
 import { TaskGitDiffStats } from '@core/features/tasks/contributions/browser/task-git-diff-stats';
 import { taskViewDef } from '@core/features/tasks/contributions/views';
-import { getTaskWorkspace } from '@core/features/workbench/api/browser/task-composition-selectors';
+import {
+  getTaskComposition,
+  getTaskWorkspace,
+} from '@core/features/workbench/api/browser/task-composition-selectors';
 import { TaskSidebarTrailingSlot } from '@core/features/workbench/browser/sidebar/task-sidebar-agent-status';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import {
@@ -53,7 +62,59 @@ export const SidebarTaskItem = observer(function SidebarTaskItem({
 
   const taskName = task.data.name;
 
+  const hoverPrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      clearTimeout(hoverPrefetchTimerRef.current);
+      hoverPrefetchTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch]);
+
+  const prefetchTaskActiveAcp = useCallback(() => {
+    if (isActive) return;
+    const composition = getTaskComposition(projectId, taskId);
+    const activeEntry = composition?.activePane.activeEntry;
+    if (activeEntry?.kind === 'acp-chat') {
+      const conversationId = (activeEntry.state as { conversationId?: string } | undefined)
+        ?.conversationId;
+      if (conversationId) {
+        prefetchAcpCachedHistory(conversationId);
+        return;
+      }
+    }
+    const conversations = conversationRegistry.get(taskId)?.conversations;
+    if (!conversations || conversations.size === 0) return;
+    let fallbackId: string | null = null;
+    let fallbackTime = -1;
+    for (const [id, store] of conversations) {
+      if (store.data.type !== 'acp') continue;
+      if (store.isInitialConversation) {
+        prefetchAcpCachedHistory(id);
+        return;
+      }
+      const ts = store.data.lastInteractedAt ? new Date(store.data.lastInteractedAt).getTime() : 0;
+      if (ts > fallbackTime) {
+        fallbackTime = ts;
+        fallbackId = id;
+      }
+    }
+    if (fallbackId) prefetchAcpCachedHistory(fallbackId);
+  }, [isActive, projectId, taskId]);
+
+  const scheduleHoverPrefetch = useCallback(() => {
+    if (isActive) return;
+    cancelHoverPrefetch();
+    hoverPrefetchTimerRef.current = setTimeout(() => {
+      hoverPrefetchTimerRef.current = null;
+      prefetchTaskActiveAcp();
+    }, HOVER_PREFETCH_DELAY_MS);
+  }, [cancelHoverPrefetch, isActive, prefetchTaskActiveAcp]);
+
   const openTask = () => {
+    cancelHoverPrefetch();
     navigate(taskViewDef({ projectId, taskId }));
   };
 
@@ -113,6 +174,15 @@ export const SidebarTaskItem = observer(function SidebarTaskItem({
           rowVariant === 'pinned' ? 'pl-2' : 'pl-8'
         )}
         isActive={isActive}
+        onPointerEnter={scheduleHoverPrefetch}
+        onPointerLeave={cancelHoverPrefetch}
+        onPointerDown={(e) => {
+          if (e.button === 0) {
+            cancelHoverPrefetch();
+            prefetchTaskActiveAcp();
+          }
+        }}
+        onFocus={prefetchTaskActiveAcp}
         onMouseDown={(e) => e.preventDefault()}
         onClick={openTask}
       >
