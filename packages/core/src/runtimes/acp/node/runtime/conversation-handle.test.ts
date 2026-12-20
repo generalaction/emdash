@@ -356,7 +356,7 @@ function makeHandle(
     detachedAt: null,
   }));
   const releaseProjection = vi.fn();
-  const saveIntent = vi.fn(async () => ok());
+  const saveIntent = vi.fn<ConversationHandleDeps['saveIntent']>(async () => ok<void>());
   const handle = new ConversationHandle(
     {
       projection,

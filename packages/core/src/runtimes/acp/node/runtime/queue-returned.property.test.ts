@@ -4,8 +4,8 @@
  * itself down (also with the exit seen before the pipe closes), reload, reload in the middle of
  * a hand-back, quit and relaunch, reopen, edit and clear the draft, and send:
  * - no queued message is ever in two places (no duplicate, no re-send);
- * - none is lost, except at a quit and relaunch, which loses exactly those the runtime held in
- *   memory and the composer had not yet taken (`lostAtQuit` records them);
+ * - none is lost, except live queued prompts dropped at a quit and relaunch before the agent
+ *   receives them (`lostAtQuit` records those); returned prompts are persisted across the quit;
  * - the composer shows returned messages in queue order.
  * The client follows the renderer: `appendReturnedPrompts`, save the draft, `deleteQueuedPrompt`.
  */
@@ -15,6 +15,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { appendReturnedPrompts } from '#runtimes/acp/api';
 import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
+import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import { AcpRuntime } from './runtime';
 
 const CONVERSATION = 'conv-property';
@@ -56,7 +57,11 @@ async function settle(): Promise<void> {
 }
 
 class World {
-  readonly h = makeAcpHarness({ lifecycle: { activationDrainTimeoutMs: 1000 } });
+  readonly intents = createMemorySessionIntentStore();
+  readonly h = makeAcpHarness({
+    intents: this.intents,
+    lifecycle: { activationDrainTimeoutMs: 1000 },
+  });
   readonly input = makeStartInput({ conversationId: CONVERSATION, sessionId: 'session-1' });
   rt = new AcpRuntime(this.h.deps);
   pending: Array<ReturnType<typeof deferred<PromptResponse>>> = [];
@@ -101,9 +106,17 @@ class World {
     return models ? peek(models.states.state) : undefined;
   }
 
+  /** Live queued prompts the agent had not received when the runtime quit. */
   readonly lostAtQuit = new Set<string>();
   /** Deleted from the draft by the user: 0 places, or 1 if a hand-back brings it back. */
   readonly cleared = new Set<string>();
+
+  private persistedHeldTexts(): string[] {
+    return this.intents.snapshot().flatMap((intent) => {
+      const payload = intent.payload as { heldPrompts?: { text: string }[] };
+      return payload.heldPrompts?.map((prompt) => prompt.text) ?? [];
+    });
+  }
 
   private async open(): Promise<void> {
     if (!this.attached) {
@@ -194,13 +207,20 @@ class World {
         this.draft = null;
         break;
       case 'quitRelaunch': {
-        // What only the runtime held (not yet in the saved draft) goes with it.
+        // Live queued prompts (not yet handed to the agent) go with the runtime; returned
+        // prompts are persisted and come back when the conversation is reopened.
         const before = await this.places();
         const draft = this.saved.text;
+        const held = new Set([
+          ...(this.state()?.returnedPrompts ?? []).flatMap(
+            (prompt) => prompt.text.match(/<q\d+>/g) ?? []
+          ),
+          ...this.persistedHeldTexts().flatMap((text) => text.match(/<q\d+>/g) ?? []),
+        ]);
         await this.rt.dispose();
         const after = new Set(this.taken.join(' ').match(/<q\d+>/g) ?? []);
         for (const [token, count] of Object.entries(before)) {
-          if (count === 1 && !draft.includes(token) && !after.has(token))
+          if (count === 1 && !draft.includes(token) && !after.has(token) && !held.has(token))
             this.lostAtQuit.add(token);
         }
         this.pending = [];
@@ -251,6 +271,8 @@ class World {
       { text: draft.text, attachmentIds: [] },
       this.state()?.returnedPrompts ?? []
     ).added;
+    // While no composer is attached, a persisted held prompt still waits in the intent.
+    const persisted = this.attached ? [] : this.persistedHeldTexts();
     const delivered = this.taken;
     const count = (texts: readonly string[], token: string) =>
       texts.reduce((total, text) => total + text.split(token).length - 1, 0);
@@ -265,6 +287,7 @@ class World {
             returned.map((prompt) => prompt.text),
             token
           ) +
+          Math.max(0, count(persisted, token) - count([draft.text], token)) +
           count([draft.text], token) +
           count(delivered, token),
       ])
@@ -273,7 +296,7 @@ class World {
 }
 
 describe('queued messages are never lost, duplicated or re-sent', () => {
-  it('no message is ever duplicated, and only a quit loses what the runtime alone held', async () => {
+  it('no message is ever duplicated, and only live queued messages can be lost at quit', async () => {
     await fc.assert(
       fc.asyncProperty(fc.array(opArbitrary, { minLength: 1, maxLength: 30 }), async (ops) => {
         const world = new World();
