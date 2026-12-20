@@ -2,8 +2,9 @@ import { toast } from '@emdash/ui/react/primitives';
 import type { ConversationManagerStore } from '@core/features/conversations/api/browser/conversation-manager';
 
 /**
- * Renames a conversation from a UI action. The store shows the new title at once and restores
- * the old one if the rename fails, so tell the user why the title reverted.
+ * Renames a conversation from a UI action. PTY conversations update optimistically and roll back
+ * on failure, while ACP conversations receive host-ordered title updates. Tell the user when the
+ * host rejects either rename.
  */
 export function renameConversationWithFeedback(
   conversations: ConversationManagerStore | undefined,

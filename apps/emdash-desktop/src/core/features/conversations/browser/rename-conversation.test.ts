@@ -64,7 +64,13 @@ describe('conversation rename failures', () => {
     const resource = new AcpChatTabResource(store as AcpChatStore, tabHandle());
     try {
       resource.rename('New title');
-      expect(conversation.data.title).toBe('New title');
+      await vi.waitFor(() =>
+        expect(renameConversation).toHaveBeenCalledWith({
+          conversationId: 'conversation-1',
+          name: 'New title',
+        })
+      );
+      expect(conversation.data.title).toBe('Old title');
 
       await vi.waitFor(() =>
         expect(toastError).toHaveBeenCalledWith('Failed to rename conversation', {
