@@ -4,20 +4,23 @@ export function stableStringify(value: unknown): string {
 
 function sortJson(value: unknown, key = ''): unknown {
   let current = value;
-  if (
-    typeof current === 'object' &&
-    current !== null &&
-    typeof (current as { toJSON?: unknown }).toJSON === 'function'
-  ) {
-    current = (current as { toJSON: (k: string) => unknown }).toJSON(key);
+  if (typeof current === 'object' && current !== null) {
+    const toJSON = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === 'function') {
+      current = (toJSON as (this: unknown, k: string) => unknown).call(current, key);
+    }
   }
   if (Array.isArray(current)) return current.map((item, i) => sortJson(item, String(i)));
   if (!isRecord(current)) return current;
-  return Object.fromEntries(
-    Object.keys(current)
-      .sort()
-      .map((k) => [k, sortJson(current[k], k)])
-  );
+  const entries: [string, unknown][] = [];
+  for (const k of Object.keys(current).sort()) {
+    const sorted = sortJson(current[k], k);
+    if (sorted === undefined || typeof sorted === 'function' || typeof sorted === 'symbol') {
+      continue;
+    }
+    entries.push([k, sorted]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
