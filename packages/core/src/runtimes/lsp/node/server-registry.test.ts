@@ -89,7 +89,7 @@ describe('language server resolution', () => {
         },
         {}
       )
-    ).rejects.toThrow(/select.*dependencies/);
+    ).rejects.toThrow('Language servers section in machine settings');
   });
   it('rejects unknown IDs before executable lookup', async () => {
     const resolver = { resolve: vi.fn() };
@@ -162,7 +162,7 @@ describe('language server resolution', () => {
       ),
     };
     await expect(resolveLanguageServer({ ...key, serverId: 'rust' }, resolver, {})).rejects.toThrow(
-      /host.*dependencies/i
+      'Language servers section in machine settings'
     );
   });
 });

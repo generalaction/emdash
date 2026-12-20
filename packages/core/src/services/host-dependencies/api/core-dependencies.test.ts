@@ -1,28 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { hostDependencyDefinitionSchema } from '#primitives/host-dependencies/api';
 import {
+  BUNDLED_LANGUAGE_SERVER_MODULES,
   CORE_DEPENDENCIES,
+  CORE_DEPENDENCY_GROUPS,
   GIT_DEPENDENCY_DESCRIPTOR,
-  RECOMMENDED_CORE_DEPENDENCIES,
-  REQUIRED_CORE_DEPENDENCIES,
 } from './core-dependencies';
 
 describe('CORE_DEPENDENCIES', () => {
   it('keeps every core dependency in exactly one classification set', () => {
-    const requiredIds = new Set(REQUIRED_CORE_DEPENDENCIES.map((dependency) => dependency.id));
-    const recommendedIds = new Set(
-      RECOMMENDED_CORE_DEPENDENCIES.map((dependency) => dependency.id)
-    );
-
-    for (const dependency of REQUIRED_CORE_DEPENDENCIES) {
-      expect(recommendedIds.has(dependency.id)).toBe(false);
+    const ids = CORE_DEPENDENCIES.map((dependency) => dependency.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const languageServerIds = CORE_DEPENDENCY_GROUPS['language-server'].map(({ id }) => id);
+    for (const id of BUNDLED_LANGUAGE_SERVER_MODULES.keys()) {
+      expect(languageServerIds).toContain(id);
     }
-    for (const dependency of RECOMMENDED_CORE_DEPENDENCIES) {
-      expect(requiredIds.has(dependency.id)).toBe(false);
-    }
-    expect(new Set(CORE_DEPENDENCIES.map((dependency) => dependency.id))).toEqual(
-      new Set([...requiredIds, ...recommendedIds])
-    );
   });
 
   it('defines valid host dependency descriptors for all system dependencies', () => {

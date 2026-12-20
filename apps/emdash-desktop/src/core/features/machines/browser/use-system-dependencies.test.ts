@@ -1,4 +1,5 @@
 import {
+  CORE_DEPENDENCIES,
   GIT_DEPENDENCY_DESCRIPTOR,
   type HostDependencySnapshot,
   type HostDependencyView,
@@ -14,6 +15,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { machinesContract } from '../api';
+import { MachineDependencyCards } from './components/machine-dependency-cards';
 import { useSystemDependencies } from './use-system-dependencies';
 import { resetSystemDependenciesRemoteForTests } from './use-system-dependency-snapshot';
 
@@ -107,6 +109,94 @@ describe('useSystemDependencies', () => {
     flushStateTurn();
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="generation"]')?.textContent).toBe('2');
+    });
+  });
+
+  it('groups language servers separately and excludes them from Install all', async () => {
+    const fixture = createMachinesWire();
+    activeFixture = fixture;
+    const installSystemDependencies = vi.fn(async () => ({}));
+    const dependencyPaths: Record<string, string | null> = {
+      git: null,
+      ripgrep: '/usr/bin/rg',
+      'typescript-language-server': '/opt/bin/typescript-language-server',
+      'pyright-langserver': null,
+      'bash-language-server': null,
+      gopls: '/opt/bin/gopls',
+      'vscode-css-language-server': null,
+      'yaml-language-server': null,
+    };
+    fixture.resolveFirstProbe(
+      hostDependencySnapshot(
+        CORE_DEPENDENCIES.filter(({ id }) => Object.hasOwn(dependencyPaths, id)).map((definition) =>
+          hostDependencyView(definition, { resolvedPath: dependencyPaths[definition.id] })
+        )
+      )
+    );
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(MachineDependencyCards, {
+            machineId: 'remote-machine',
+            machinesStore: { installSystemDependencies },
+          })
+        )
+      );
+    });
+
+    const system = container.querySelector('section[aria-label="System dependencies"]');
+    const language = container.querySelector('section[aria-label="Language servers"]');
+    await vi.waitFor(() => {
+      expect(system?.textContent).toContain('Ripgrep');
+      expect(language?.textContent).toContain('TypeScript language server');
+    });
+    expect(system?.textContent).not.toContain('language server');
+    const [onMachineHeading, installHeading] = language?.querySelectorAll('h4') ?? [];
+    expect(onMachineHeading?.textContent).toBe('On this machine');
+    expect(installHeading?.textContent).toBe('Available to install');
+    const onMachine = onMachineHeading?.parentElement;
+    const availableToInstall = installHeading?.parentElement;
+    expect(onMachine?.textContent).toMatch(
+      /Python language server \(Pyright\)Bundled.*TypeScript language serverBundled.*Go language server \(gopls\)/
+    );
+    expect(system?.querySelectorAll('svg[aria-label="Installed"]')).toHaveLength(1);
+    expect(onMachine?.querySelectorAll('svg[aria-label="Installed"]')).toHaveLength(1);
+    expect(onMachine?.querySelector('button')).toBeNull();
+    expect(
+      [...(availableToInstall?.querySelectorAll('button') ?? [])].map((button) =>
+        button.getAttribute('aria-label')
+      )
+    ).toEqual([
+      'Install Bash language server',
+      'Install CSS language server',
+      'Install YAML language server',
+    ]);
+
+    const installAll = system?.querySelector<HTMLButtonElement>(
+      '[aria-label="Install all system dependencies"]'
+    );
+    const installBash = availableToInstall?.querySelector<HTMLButtonElement>(
+      '[aria-label="Install Bash language server"]'
+    );
+    expect(installAll?.disabled).toBe(false);
+    expect(installBash?.disabled).toBe(false);
+
+    await act(async () => installAll?.click());
+    await vi.waitFor(() => {
+      expect(installSystemDependencies).toHaveBeenNthCalledWith(1, {
+        machineId: 'remote-machine',
+        dependencies: [{ id: 'git', method: 'homebrew' }],
+      });
+    });
+    await act(async () => installBash?.click());
+    await vi.waitFor(() => {
+      expect(installSystemDependencies).toHaveBeenNthCalledWith(2, {
+        machineId: 'remote-machine',
+        dependencies: [{ id: 'bash-language-server', method: 'npm', elevate: undefined }],
+      });
     });
   });
 });

@@ -152,10 +152,17 @@ export const RECOMMENDED_CORE_DEPENDENCIES: HostDependencyDefinition[] = [
   NPM_DEPENDENCY_DESCRIPTOR,
   TMUX_DEPENDENCY_DESCRIPTOR,
   CURL_DEPENDENCY_DESCRIPTOR,
-  ...LANGUAGE_SERVER_DEPENDENCIES,
 ];
 
-export const CORE_DEPENDENCIES: HostDependencyDefinition[] = [
-  ...REQUIRED_CORE_DEPENDENCIES,
-  ...RECOMMENDED_CORE_DEPENDENCIES,
-];
+export const CORE_DEPENDENCY_GROUPS = {
+  required: REQUIRED_CORE_DEPENDENCIES,
+  recommended: RECOMMENDED_CORE_DEPENDENCIES,
+  'language-server': LANGUAGE_SERVER_DEPENDENCIES,
+};
+
+export const CORE_DEPENDENCIES = Object.values(CORE_DEPENDENCY_GROUPS).flat();
+
+export const BUNDLED_LANGUAGE_SERVER_MODULES: ReadonlyMap<string, string> = new Map([
+  ['typescript-language-server', 'typescript-language-server/lib/cli.mjs'],
+  ['pyright-langserver', 'pyright/langserver.index.js'],
+]);

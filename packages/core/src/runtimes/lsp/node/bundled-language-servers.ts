@@ -1,5 +1,6 @@
 import { access } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { BUNDLED_LANGUAGE_SERVER_MODULES } from '#services/host-dependencies/api/core-dependencies';
 import type { ResolvedLanguageServer } from './runtime';
 
 const packageRequire = createRequire(import.meta.url);
@@ -11,15 +12,10 @@ export function unpackedPath(filename: string): string {
 
 /** Resolve shipped assets on the execution host, never against the open project. */
 export async function bundledLanguageServer(
-  serverId: string,
+  dependencyId: string,
   env: NodeJS.ProcessEnv
 ): Promise<ResolvedLanguageServer | undefined> {
-  const module =
-    serverId === 'typescript'
-      ? 'typescript-language-server/lib/cli.mjs'
-      : serverId === 'python'
-        ? 'pyright/langserver.index.js'
-        : undefined;
+  const module = BUNDLED_LANGUAGE_SERVER_MODULES.get(dependencyId);
   if (!module) return undefined;
   const entry = unpackedPath(packageRequire.resolve(module));
   await access(entry);
