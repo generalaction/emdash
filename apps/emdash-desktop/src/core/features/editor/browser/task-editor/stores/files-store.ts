@@ -24,6 +24,7 @@ import {
 import { protocolUpgradeMessage } from '@emdash/core/workspace-server';
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { joinFileTreePath } from '@emdash/ui/react/components';
 import {
   observe,
   pin,
@@ -363,7 +364,7 @@ export class FilesStore {
   rename(path: string, nextName: string): Promise<Result<void, TreeMutationError>> {
     const absolute = this.resolveWorkspacePath(path);
     const parent = parentPathFromPath(absolute) ?? this.rootPath;
-    const nextPath = normalizeFileTreePath(`${parent}/${nextName}`);
+    const nextPath = joinFileTreePath(parent, nextName);
     return this.runFsMutation((client) =>
       client.fs.rename({ from: this.uriFor(absolute), to: this.uriFor(nextPath) })
     );
@@ -376,7 +377,7 @@ export class FilesStore {
   ): Promise<Result<void, TreeMutationError>> {
     const source = this.resolveWorkspacePath(sourcePath);
     const targetDir = this.resolveWorkspacePath(targetDirPath);
-    const target = normalizeFileTreePath(`${targetDir}/${newName ?? basenameFromPath(source)}`);
+    const target = joinFileTreePath(targetDir, newName ?? basenameFromPath(source));
     return this.runFsMutation((client) =>
       client.fs.move({ from: this.uriFor(source), to: this.uriFor(target) })
     );
@@ -389,7 +390,7 @@ export class FilesStore {
   ): Promise<Result<void, TreeMutationError>> {
     const source = this.resolveWorkspacePath(sourcePath);
     const targetDir = this.resolveWorkspacePath(targetDirPath);
-    const target = normalizeFileTreePath(`${targetDir}/${newName ?? basenameFromPath(source)}`);
+    const target = joinFileTreePath(targetDir, newName ?? basenameFromPath(source));
     return this.runFsMutation((client) =>
       client.fs.copy({ from: this.uriFor(source), to: this.uriFor(target) })
     );
