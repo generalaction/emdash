@@ -67,9 +67,6 @@ importers:
       '@agentclientprotocol/sdk':
         specifier: ^1.9.0
         version: 1.9.0(zod@4.6.7)
-      '@emdash/chat-ui':
-        specifier: workspace:*
-        version: link:../../packages/chat-ui
       '@emdash/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -82,9 +79,6 @@ importers:
       '@emdash/theme':
         specifier: workspace:*
         version: link:../../packages/theme
-      '@emdash/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       '@emdash/wire':
         specifier: workspace:*
         version: link:../../packages/wire
@@ -188,6 +182,12 @@ importers:
       '@electron/rebuild':
         specifier: ^4.2.1
         version: 4.2.1
+      '@emdash/chat-ui':
+        specifier: workspace:*
+        version: link:../../packages/chat-ui
+      '@emdash/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@monaco-editor/react':
         specifier: ^4.7.0
         version: 4.7.0(monaco-editor@0.57.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
