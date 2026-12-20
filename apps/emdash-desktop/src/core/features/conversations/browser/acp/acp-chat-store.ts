@@ -112,6 +112,9 @@ export class AcpChatStore {
   get draftText(): string {
     return this._draftText.get();
   }
+  get draftExceedsSaveLimit(): boolean {
+    return this.draftText.length > ACP_DRAFT_MAX_LENGTH;
+  }
   draftAttachments: AcpPromptAttachment[] = [];
   unconfirmedPromptIds: string[] = [];
   queuedPromptEdit: ComposerQueuedPromptEdit | null = null;
@@ -172,6 +175,7 @@ export class AcpChatStore {
       loadError: observable,
       messageCount: observable,
       draftText: computed,
+      draftExceedsSaveLimit: computed,
       draftAttachments: observable.shallow,
       unconfirmedPromptIds: observable.shallow,
       commands: computed,

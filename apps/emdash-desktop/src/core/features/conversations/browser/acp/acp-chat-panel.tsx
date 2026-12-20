@@ -201,6 +201,19 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const DraftSaveWarning = observer(function DraftSaveWarning({ store }: { store: AcpChatStore }) {
+  return (
+    <div role="status">
+      {!store.queuedPromptEdit && store.draftExceedsSaveLimit && (
+        <div className="mb-2 rounded-md border border-border-warning bg-background-warning px-3 py-2 text-xs text-foreground">
+          This draft is too long to save in full. Copy the text before closing this chat or
+          quitting.
+        </div>
+      )}
+    </div>
+  );
+});
+
 // ── Composer for a single store ────────────────────────────────────────────────
 //
 // Keyed by conversationId to isolate view-local UI. The store owns the editor
@@ -586,6 +599,7 @@ const ComposerForStore = observer(function ComposerForStore({
         </div>
       )}
       <div>
+        <DraftSaveWarning store={store} />
         <ChatComposer
           model={store.composerModel}
           isWorking={a.isWorking}
