@@ -177,6 +177,30 @@ describe('message content visibility', () => {
     expect(card.getBoundingClientRect().height).toBeGreaterThan(54);
   });
 
+  it('keeps selected user prose mounted and ignores selections outside the card', async () => {
+    const h = mount([turn('Select this prompt. '.repeat(80))]);
+    await paint();
+    const card = h.host.querySelector<HTMLElement>('[data-chat-canvas] [data-user-card]')!;
+    const block = prose(card)[0];
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(block);
+    const selected = selection.toString();
+    expect(selected).toContain('Select this prompt');
+    card.click();
+    await paint();
+    expect(h.state.expandedUserId.get()).toBeNull();
+    expect(block.isConnected).toBe(true);
+    expect(selection.toString()).toBe(selected);
+
+    const other = document.createElement('span');
+    other.textContent = 'Elsewhere';
+    h.host.append(other);
+    selection.selectAllChildren(other);
+    expect(selection.toString()).toBe('Elsewhere');
+    card.click();
+    await expect.poll(() => card.offsetHeight).toBeGreaterThan(120);
+  });
+
   it('lets long tagged content expand and scroll to its final line', async () => {
     const text = [
       '<task-notification>',

@@ -1537,6 +1537,9 @@ export function ChatRoot(props: ChatRootProps) {
       const userCard = t.closest('[data-user-card]') as HTMLElement | null;
       if (userCard?.dataset.userCard) {
         const id = userCard.dataset.userCard;
+        // A drag also fires click. Expanding would replace the selected prose.
+        const selection = userCard.ownerDocument.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(userCard, true)) return;
         if (expandedUserId() !== id) {
           setExpandedUserId(id);
         }
