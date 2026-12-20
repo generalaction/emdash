@@ -35,7 +35,7 @@ export function installGateway(
       onLocalWorkerStateChanged: runtimes.workers.acp.onStateChanged.bind(runtimes.workers.acp),
       loadActiveConversationIds: (host) =>
         loadActiveAgentStatusConversationIds(database.db, host, 'acp'),
-      renameConversation: (conversationId, name) =>
+      renameConversation: (conversationId, name, origin) =>
         renameConversation(
           {
             db: database.db,
@@ -43,7 +43,8 @@ export function installGateway(
             hostIsReachable: services.hostIsReachable,
           },
           conversationId,
-          name
+          name,
+          origin
         ),
     }
   );

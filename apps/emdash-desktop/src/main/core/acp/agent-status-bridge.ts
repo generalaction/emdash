@@ -29,7 +29,11 @@ type AcpAgentStatusBridgeDependencies = {
   runtimes: RuntimeBroker;
   onLocalWorkerStateChanged: WireWorker<AcpApiContract>['onStateChanged'];
   loadActiveConversationIds(host: HostRef): Promise<string[]>;
-  renameConversation: (conversationId: string, name: string) => Promise<unknown>;
+  renameConversation: (
+    conversationId: string,
+    name: string,
+    origin: { host: HostRef; signal: AbortSignal }
+  ) => Promise<unknown>;
 };
 
 type AcpHostAttachment = {
@@ -155,7 +159,8 @@ export class AcpAgentStatusBridge {
       await this.applyActions(actions, { cache: bootstrap });
       if (!bootstrap) {
         const titleAction = deriveAcpSessionTitleAction(previous, summary);
-        if (titleAction) this.applyTitleAction(titleAction);
+        if (titleAction && !attachment.scope.disposed)
+          this.applyTitleAction(titleAction, host, attachment.scope.signal);
       }
       attachment.summaries.set(summary.conversationId, summary);
     }
@@ -204,8 +209,15 @@ export class AcpAgentStatusBridge {
     await this.resetMissingHostStatuses(host, new Set());
   }
 
-  private applyTitleAction(action: AcpSessionTitleAction): void {
-    const pending = this.dependencies?.renameConversation(action.conversationId, action.title);
+  private applyTitleAction(
+    action: AcpSessionTitleAction,
+    host: HostRef,
+    signal: AbortSignal
+  ): void {
+    const pending = this.dependencies?.renameConversation(action.conversationId, action.title, {
+      host,
+      signal,
+    });
     if (!pending) {
       log.warn('ACP session title bridge missing rename dependency', {
         conversationId: action.conversationId,

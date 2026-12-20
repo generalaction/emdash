@@ -5,7 +5,7 @@ import {
 } from '@emdash/core/primitives/host/api';
 import type { SessionSummary } from '@emdash/core/runtimes/acp/api/client';
 import type { TuiSessionList } from '@emdash/core/runtimes/tui-agents/api';
-import { createScope, type Disposable } from '@emdash/shared/concurrency';
+import { createScope, KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
 import { observe, remote } from '@emdash/wire/state';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
@@ -72,6 +72,8 @@ export class ConversationManagerStore implements Disposable {
   private _hasObservedAcpSessions = false;
   private _disposed = false;
   private _membershipChangesDuringLoad: Set<string> | null = null;
+  private _titlesDuringLoad: Map<string, string> | null = null;
+  private readonly acpRenames = new KeyedMutex();
   private readonly _pendingDeletions = new Map<string, { confirmed: boolean }>();
 
   /** Data layer: plain Conversation records loaded from the main process. */
@@ -166,6 +168,8 @@ export class ConversationManagerStore implements Disposable {
   private async loadConversations(): Promise<Conversation[]> {
     const changed = new Set<string>();
     this._membershipChangesDuringLoad = changed;
+    const titles = new Map<string, string>();
+    this._titlesDuringLoad = titles;
     try {
       const data = await (
         await getConversationsClient()
@@ -180,12 +184,20 @@ export class ConversationManagerStore implements Disposable {
           if (!present.has(id) && !changed.has(id)) this.removeConversation(id);
         }
         for (const conversation of data) {
-          if (!changed.has(conversation.id)) this.addConversation(conversation);
+          if (changed.has(conversation.id)) continue;
+          if (conversation.type === 'acp') {
+            // A live title may have arrived before even the first list created the store.
+            conversation.title = titles.get(conversation.id) ?? conversation.title;
+            const existing = this.conversations.get(conversation.id);
+            if (existing) existing.data.title = conversation.title;
+          }
+          this.addConversation(conversation);
         }
       });
       return data;
     } finally {
       this._membershipChangesDuringLoad = null;
+      this._titlesDuringLoad = null;
     }
   }
 
@@ -367,6 +379,9 @@ export class ConversationManagerStore implements Disposable {
     return this.subscribeConversationEvents((event) => {
       if (event.type !== 'changed') return;
       if (event.taskId !== this.taskId) return;
+      if (event.changes.title !== undefined) {
+        this._titlesDuringLoad?.set(event.conversationId, event.changes.title);
+      }
       const store = this.conversations.get(event.conversationId);
       if (!store) return;
       runInAction(() => {
@@ -563,6 +578,15 @@ export class ConversationManagerStore implements Disposable {
   async renameConversation(conversationId: string, name: string): Promise<void> {
     const store = this.conversations.get(conversationId);
     if (!store) return;
+
+    if (store.data.type === 'acp') {
+      // Preserve local edit order. Only the host mirror changes the title, so a late
+      // response or rejection cannot overwrite a newer observation.
+      return this.acpRenames.runExclusive(conversationId, async () => {
+        const client = await getConversationsClient();
+        await client.renameConversation({ conversationId, name });
+      });
+    }
 
     const previousTitle = store.data.title;
 

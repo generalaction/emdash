@@ -7,6 +7,7 @@ const { client, listeners } = vi.hoisted(() => ({
   client: {
     getConversationsForTask: vi.fn(),
     createConversation: vi.fn(),
+    renameConversation: vi.fn(),
     deleteConversation: vi.fn(),
     markConversationSeen: vi.fn(),
     events: { subscribe: vi.fn() },
@@ -87,6 +88,48 @@ const deleted = (): Extract<ConversationEvent, { type: 'deleted' }> => ({
 });
 
 describe('conversation membership and task attention', () => {
+  it('keeps a title delivered while the initial conversation list is loading', async () => {
+    const initial = deferred<Conversation[]>();
+    client.getConversationsForTask.mockReturnValueOnce(initial.promise);
+    const creating = createManager();
+    await vi.waitFor(() => expect(client.getConversationsForTask).toHaveBeenCalledOnce());
+    emit({ ...deleted(), type: 'changed', changes: { title: 'Peer' } });
+    initial.resolve([conversation()]);
+    const manager = await creating;
+    expect(manager.conversations.get(conversation().id)?.data.title).toBe('Peer');
+  });
+
+  it('orders ACP edits and never rolls a newer observation back on delayed failure or reload', async () => {
+    const manager = await createManager();
+    const id = conversation().id;
+    const store = manager.conversations.get(id);
+    const pending = deferred<void>();
+    const load = deferred<Conversation[]>();
+    client.getConversationsForTask.mockReturnValueOnce(load.promise);
+    const loading = manager.list.load();
+    client.renameConversation.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+    const first = manager.renameConversation(id, 'First');
+    const second = manager.renameConversation(id, 'Second');
+    await vi.waitFor(() => expect(client.renameConversation).toHaveBeenCalledTimes(1));
+    expect(store?.data.title).toBe(id);
+    emit({ ...deleted(), type: 'changed', changes: { title: 'Peer' } });
+    load.resolve([conversation()]);
+    await loading;
+    pending.reject(new Error('rejected'));
+    await expect(first).rejects.toThrow('rejected');
+    await second;
+    expect(client.renameConversation.mock.calls).toEqual([
+      [{ conversationId: id, name: 'First' }],
+      [{ conversationId: id, name: 'Second' }],
+    ]);
+    expect(store?.data.title).toBe('Peer');
+    client.getConversationsForTask.mockResolvedValue([{ ...conversation(), title: 'Second' }]);
+    client.events.subscribe.mock.calls[0]?.[1].onGap();
+    await manager.list.load();
+    expect(store?.data.title).toBe('Second');
+    expect(manager.taskStatus).toBe('awaiting-input');
+  });
+
   it('removes missing conversations and destroys their frontend sessions on reload', async () => {
     const manager = await createManager();
     const session = manager.sessions.get('conversation-1');
