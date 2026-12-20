@@ -9,6 +9,7 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { Disposable } from '@emdash/shared/concurrency';
 import { eq } from 'drizzle-orm';
 import { app, clipboard, dialog, Menu, shell } from 'electron';
+import { PRODUCT_NAME } from '@core/primitives/app-identity/api/app-identity';
 import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
 import {
   getAppById,
@@ -30,6 +31,7 @@ import { buildExternalToolEnv } from '@main/lib/childProcessEnv';
 import { log } from '@main/lib/logger';
 import { envValue, lookupAppPath } from './app-path-lookup';
 import { createInstalledAppDetector } from './installed-apps';
+import { detectLegacyMsiInstall } from './legacy-msi-detector';
 import {
   escapeAppleScriptString,
   execFileCommand,
@@ -140,6 +142,10 @@ class AppService implements Disposable {
 
   checkInstalledApps() {
     return this.installedAppDetector.check();
+  }
+
+  checkLegacyMsiInstall(): Promise<boolean> {
+    return detectLegacyMsiInstall({ productName: PRODUCT_NAME });
   }
 
   async openExternal(url: string): Promise<void> {
