@@ -2,7 +2,6 @@ import { Input, SplitButton, Textarea, toast } from '@emdash/ui/react/primitives
 import { card } from '@emdash/ui/styles/recipes/card';
 import { CheckCircle, Loader2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { getTaskGitCheckoutStore } from '@core/features/source-control/api/browser/stores/task-source-control-selectors';
 import { formatPushErrorDetail } from '@core/features/source-control/api/git-error-messages';
@@ -17,15 +16,6 @@ import {
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { cn } from '@core/primitives/styling/browser/cn';
 
-type CommitPhase =
-  | 'idle'
-  | 'committing'
-  | 'commit-only-done'
-  | 'committed'
-  | 'pushing'
-  | 'pushed'
-  | 'opening-pr';
-
 interface CommitCardProps {
   autoStage?: boolean;
 }
@@ -39,17 +29,17 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
   const diffView = taskView.diffView;
   const changesView = diffView?.changesView ?? null;
   const hasPRs = changesView?.expandedSections.pullRequests ?? false;
-  const [commitMessage, setCommitMessage] = useState('');
-  const [description, setDescription] = useState('');
-  const [phase, setPhase] = useState<CommitPhase>('idle');
-  const fullMessage = description ? `${commitMessage}\n\n${description}` : commitMessage;
-  const isInFlight = phase !== 'idle';
 
   const openCreatePrModal = useOpenModal('createPrModal');
   const repository = getGitRepositoryStore(projectId);
   const repositoryUrl = repository?.pullRequestRepositoryUrl ?? null;
 
   if (!diffView || !changesView) return null;
+
+  const draft = changesView.commitDraft;
+  const { title: commitMessage, description, phase } = draft;
+  const fullMessage = description ? `${commitMessage}\n\n${description}` : commitMessage;
+  const isInFlight = phase !== 'idle';
 
   const branchName = getTaskGitCheckoutStore(projectId, taskId)?.branchName;
   const hasOpenPr = taskView.prStore?.pullRequests.some((p) => p.status === 'open') ?? false;
@@ -65,82 +55,79 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     const result = await git.stageAllFiles();
     if (!result.success) {
       toast.error(`Failed to stage changes: ${formatErrorType(result.error)} `);
-      setPhase('idle');
+      draft.setPhase('idle');
       return false;
     }
     return true;
   };
 
   const doCommit = async () => {
-    setPhase('committing');
+    draft.setPhase('committing');
     if (!(await stageAllIfNeeded())) return;
     const result = await git.commit(fullMessage);
     if (!result.success) {
       toast.error(`Failed to commit changes: ${formatErrorType(result.error)} `);
-      setPhase('idle');
+      draft.setPhase('idle');
       return;
     }
-    setCommitMessage('');
-    setDescription('');
+    draft.clear();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
-    setPhase('commit-only-done');
-    setTimeout(() => setPhase('idle'), 3000);
+    draft.setPhase('commit-only-done');
+    setTimeout(() => draft.setPhase('idle'), 3000);
   };
 
   const doCommitAndPush = async () => {
-    setPhase('committing');
+    draft.setPhase('committing');
     if (!(await stageAllIfNeeded())) return;
     const commitResult = await git.commit(fullMessage);
     if (!commitResult.success) {
       toast.error(`Failed to commit changes: ${formatErrorType(commitResult.error)} `);
-      setPhase('idle');
+      draft.setPhase('idle');
       return;
     }
-    setCommitMessage('');
-    setDescription('');
+    draft.clear();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
-    setPhase('committed');
+    draft.setPhase('committed');
     await new Promise((r) => setTimeout(r, 1000));
-    setPhase('pushing');
+    draft.setPhase('pushing');
     let pushResult;
     try {
       pushResult = git.isPublished ? await git.push() : await git.publishCurrentBranch();
     } catch (error) {
       // The commit already landed, so report this as a failed push, not a failed commit.
       toast.error(`Failed to push: ${errorMessage(error)}`);
-      setPhase('idle');
+      draft.setPhase('idle');
       return;
     }
     if (!pushResult.success) {
       toast.error(`Failed to push: ${formatPushErrorDetail(pushResult.error)}`);
-      setPhase('idle');
+      draft.setPhase('idle');
       return;
     }
-    setPhase('pushed');
-    setTimeout(() => setPhase('idle'), 3000);
+    draft.setPhase('pushed');
+    setTimeout(() => draft.setPhase('idle'), 3000);
   };
 
   const doCommitAndCreatePr = async () => {
-    setPhase('committing');
+    draft.setPhase('committing');
     if (!(await stageAllIfNeeded())) return;
     const commitResult = await git.commit(fullMessage);
     if (!commitResult.success) {
       toast.error(`Failed to commit changes: ${formatErrorType(commitResult.error)} `);
-      setPhase('idle');
+      draft.setPhase('idle');
       return;
     }
-    setCommitMessage('');
-    setDescription('');
+    draft.clear();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
-    setPhase('opening-pr');
+    draft.setPhase('opening-pr');
     await new Promise((r) => setTimeout(r, 500));
-    setPhase('idle');
+    draft.setPhase('idle');
     void openCreatePrModal({
       projectId,
       taskId,
@@ -172,10 +159,11 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
   // returning an error result. Report that too and return to idle, so the card is not left
   // on its spinner; the draft is kept for a retry.
   const runAction = (id: string) => {
+    if (draft.phase !== 'idle') return;
     const action = actions.find((a) => a.id === id)?.action;
     void action?.().catch((error: unknown) => {
       toast.error(`Failed to commit changes: ${errorMessage(error)}`);
-      setPhase('idle');
+      draft.setPhase('idle');
     });
   };
 
@@ -195,14 +183,14 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
         placeholder="Commit message"
         className="w-full bg-background"
         value={commitMessage}
-        onChange={(e) => setCommitMessage(e.target.value)}
+        onChange={(e) => draft.setTitle(e.target.value)}
         disabled={isInFlight}
       />
       <Textarea
         placeholder="Description"
         className="w-full bg-background"
         value={description}
-        onChange={(e) => setDescription(e.target.value)}
+        onChange={(e) => draft.setDescription(e.target.value)}
         disabled={isInFlight}
       />
       {phase === 'idle' && (
