@@ -72,6 +72,25 @@ describe('normalizeLatexDelimiters', () => {
     );
   });
 
+  it('keeps literal fence-like lines with trailing text inside fenced code blocks', () => {
+    const withInfoString = ['```md', '```ts', '\\(x\\)', '```'].join('\n');
+    expect(normalizeLatexDelimiters(withInfoString)).toBe(withInfoString);
+
+    const withSpacedTrailingText = ['```md', '```   ts', '\\(x\\)', '```'].join('\n');
+    expect(normalizeLatexDelimiters(withSpacedTrailingText)).toBe(withSpacedTrailingText);
+
+    const withTabTrailingText = ['```md', '```\tfoo', '\\(x\\)', '```'].join('\n');
+    expect(normalizeLatexDelimiters(withTabTrailingText)).toBe(withTabTrailingText);
+
+    const withTildeTrailingText = ['~~~md', '~~~ts', '\\(x\\)', '~~~'].join('\n');
+    expect(normalizeLatexDelimiters(withTildeTrailingText)).toBe(withTildeTrailingText);
+
+    // Optional spaces or tabs after the closing fence still close the block.
+    expect(normalizeLatexDelimiters('```md\n\\(in\\)\n``` \t \n\\(out\\)')).toBe(
+      '```md\n\\(in\\)\n``` \t \n$out$'
+    );
+  });
+
   // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
   // quadratic work about 64x, regardless of how fast the machine is.
   it.each([

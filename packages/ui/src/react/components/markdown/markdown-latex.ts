@@ -109,9 +109,20 @@ export const normalizeLatexDelimiters = (content: string) => {
           inFence = true;
           fenceMarker = marker;
         } else if (marker[0] === fenceMarker[0] && marker.length >= fenceMarker.length) {
-          inFence = false;
-          fenceMarker = '';
-          index += fenceMatch[0].length;
+          let closeEnd = index + fenceMatch[0].length;
+          while (
+            closeEnd < content.length &&
+            (content[closeEnd] === ' ' || content[closeEnd] === '\t')
+          ) {
+            closeEnd += 1;
+          }
+          const isClosingFence =
+            closeEnd === content.length || content[closeEnd] === '\n' || content[closeEnd] === '\r';
+          if (isClosingFence) {
+            inFence = false;
+            fenceMarker = '';
+          }
+          index = closeEnd;
           continue;
         }
       }
