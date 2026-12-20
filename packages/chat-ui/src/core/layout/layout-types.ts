@@ -27,6 +27,8 @@ export type LineLayout = {
   top: number;
   /** Left indent in px (for list items, blockquotes). */
   left: number;
+  /** Explicit breaks before this line, absent for visual wraps. */
+  breaksBefore?: number;
   fragments: FragmentLayout[];
 };
 

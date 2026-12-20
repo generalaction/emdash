@@ -103,7 +103,16 @@ export function createDesktopWireOptions(
     },
     hostIsReachable: services.hostIsReachable,
     issueProviders: services.issueProviders,
-    legacyPortOperations,
+    legacyPortOperations: {
+      ...legacyPortOperations,
+      runImport: async (input) => {
+        const result = await legacyPortOperations.runImport(input);
+        // The import clears and refills the live database without entity events, so nothing
+        // else indexes the rows it brings in.
+        if (result.success) services.search.rebuildIndex();
+        return result;
+      },
+    },
     logger: log,
     loggingOperations: {
       writeRendererLog: (input) => writeRendererLogEntry(input),

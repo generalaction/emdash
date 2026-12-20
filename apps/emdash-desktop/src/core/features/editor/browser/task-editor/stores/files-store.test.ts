@@ -522,6 +522,51 @@ describe('FilesStore', () => {
     });
   });
 
+  it('keeps literal backslashes when mutating files at a POSIX workspace root', async () => {
+    const { store, fsCalls } = setup({ workspacePath: '/' });
+    const uri = (path: string) => encodeResourceUri(hostFileRefFromNativePath(path));
+
+    await expect(store.rename(String.raw`/a\plain.ts`, String.raw`b\plain.ts`)).resolves.toEqual(
+      ok(undefined)
+    );
+    await expect(store.move(String.raw`/a\plain.ts`, '/', String.raw`b\plain.ts`)).resolves.toEqual(
+      ok(undefined)
+    );
+    await expect(store.copy(String.raw`/a\plain.ts`, '/', String.raw`b\plain.ts`)).resolves.toEqual(
+      ok(undefined)
+    );
+
+    expect(fsCalls.map(({ name, input }) => ({ name, input }))).toEqual([
+      {
+        name: 'rename',
+        input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
+      },
+      {
+        name: 'move',
+        input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
+      },
+      {
+        name: 'copy',
+        input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
+      },
+    ]);
+  });
+
+  it('keeps normal nested mutation joins unchanged', async () => {
+    const { store, fsCalls } = setup();
+    const uri = (path: string) => encodeResourceUri(hostFileRefFromNativePath(path));
+
+    await expect(store.rename('/repo/README.md', 'README2.md')).resolves.toEqual(ok(undefined));
+    await expect(store.move('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
+    await expect(store.copy('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
+
+    expect(fsCalls.map(({ name, input }) => ({ name, input }))).toEqual([
+      { name: 'rename', input: { from: uri('/repo/README.md'), to: uri('/repo/README2.md') } },
+      { name: 'move', input: { from: uri('/repo/README.md'), to: uri('/repo/src/README.md') } },
+      { name: 'copy', input: { from: uri('/repo/README.md'), to: uri('/repo/src/README.md') } },
+    ]);
+  });
+
   it('round-trips a UNC root through listing keys and filesystem mutations', async () => {
     const workspacePath = String.raw`\\server\share\repo`;
     const { store, fsCalls } = setup({ workspacePath });
