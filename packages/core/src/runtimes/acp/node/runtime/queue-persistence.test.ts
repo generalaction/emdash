@@ -9,6 +9,10 @@
  * that queue into the session, so persisting it could hand the user back a message the agent did
  * receive.
  */
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { err } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +21,7 @@ import {
   createMemorySessionIntentStore,
   type SessionIntentStore,
 } from '#services/session-intents/api';
+import { createFileSessionIntentStore } from '#services/session-intents/node';
 import { AcpRuntime } from './runtime';
 
 const CONVERSATION = 'conv-persisted';
@@ -69,6 +74,33 @@ async function restart(intents: SessionIntentStore) {
   await rt.reconcile();
   expect(await rt.attachSession(input())).toMatchObject({ success: true });
   return { h, rt };
+}
+
+const INTENT_KEY = `session-intents:acp:${CONVERSATION}`;
+
+/** A real file-backed intent store, as the desktop app and workspace server configure it. */
+function fileIntents(path: string): SessionIntentStore {
+  return createFileSessionIntentStore({ path, scope: 'acp' });
+}
+
+async function withIntentFile(run: (path: string) => Promise<void>): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), 'emdash-queued-prompts-'));
+  const path = join(directory, 'intents.json');
+  try {
+    await run(path);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+type StoredIntent = {
+  status: string;
+  payload: { heldPrompts?: unknown[] };
+};
+
+async function readIntentFile(path: string): Promise<StoredIntent> {
+  const stored = JSON.parse(await readFile(path, 'utf8')) as Record<string, StoredIntent>;
+  return stored[INTENT_KEY]!;
 }
 
 describe('prompts the agent exited without getting survive a restart', () => {
@@ -212,5 +244,133 @@ describe('prompts the agent exited without getting survive a restart', () => {
     } finally {
       await rt.dispose();
     }
+  });
+});
+
+describe('held prompts in the real file-backed intent store', () => {
+  it('keeps attachment references across a desktop/workspace-server restart and never writes hidden context', async () => {
+    await withIntentFile(async (path) => {
+      const attachments = [{ type: 'attachment', id: 'asset', mimeType: 'image/png' }] as const;
+      const h = makeAcpHarness({
+        intents: fileIntents(path),
+        lifecycle: { activationDrainTimeoutMs: 1000 },
+      });
+      const turn = deferred<{ stopReason: 'end_turn' }>();
+      h.agent.prompt.mockImplementationOnce(async () => turn.promise);
+      const rt = new AcpRuntime(h.deps);
+      try {
+        await rt.startSession(input(), 'resume');
+        const first = rt.sendPrompt(CONVERSATION, { text: 'first' });
+        await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalledTimes(1));
+        await rt.sendPrompt(CONVERSATION, {
+          text: 'A edited',
+          hiddenContext: 'linked issue body that the composer cannot restore',
+          attachments: [...attachments],
+        });
+        await rt.sendPrompt(CONVERSATION, { text: 'B' });
+        h.agent.closeConnection();
+        turn.reject(new Error('ACP connection closed'));
+        await first;
+        h.lastChild.emitExit(1);
+        await vi.waitFor(() => expect(returnedTexts(rt)).toHaveLength(2));
+      } finally {
+        await rt.dispose();
+      }
+
+      // The file holds exactly what the composer restores: visible text and attachment refs.
+      const raw = await readFile(path, 'utf8');
+      expect(raw).not.toContain('linked issue body that the composer cannot restore');
+      const stored = await readIntentFile(path);
+      expect(stored.payload.heldPrompts).toEqual([
+        {
+          id: expect.any(String),
+          text: 'A edited',
+          attachments: [{ type: 'attachment', id: 'asset', mimeType: 'image/png' }],
+        },
+        { id: expect.any(String), text: 'B' },
+      ]);
+
+      // A new AcpRuntime on a new store instance is the app or workspace-server booting again.
+      const next = await restart(fileIntents(path));
+      try {
+        const returned = state(next.rt)!.returnedPrompts!;
+        expect(
+          returned.map((prompt) => ({ text: prompt.text, attachments: prompt.attachments }))
+        ).toEqual([
+          {
+            text: 'A edited',
+            attachments: [{ type: 'attachment', id: 'asset', mimeType: 'image/png' }],
+          },
+          { text: 'B', attachments: undefined },
+        ]);
+        expect(returned[0]?.hiddenContext).toBeUndefined();
+      } finally {
+        await next.rt.dispose();
+      }
+    });
+  });
+
+  it('restores a pre-change intent without heldPrompts with none held', async () => {
+    await withIntentFile(async (path) => {
+      const seeded = await workingWithTwoQueued(fileIntents(path));
+      await seeded.kill();
+      await seeded.rt.dispose();
+
+      // What v1.2.17 and earlier wrote: no held prompts at all.
+      const file = JSON.parse(await readFile(path, 'utf8')) as Record<
+        string,
+        { payload: Record<string, unknown> }
+      >;
+      delete file[INTENT_KEY]!.payload.heldPrompts;
+      await writeFile(path, JSON.stringify(file, null, 2), 'utf8');
+
+      const next = await restart(fileIntents(path));
+      try {
+        expect(returnedTexts(next.rt)).toEqual([]);
+        expect(state(next.rt)?.suspended).toBe(true);
+      } finally {
+        await next.rt.dispose();
+      }
+    });
+  });
+
+  it('does not resurrect a prompt when the final removal write fails', async () => {
+    await withIntentFile(async (path) => {
+      const seeded = await workingWithTwoQueued(fileIntents(path));
+      await seeded.kill();
+      await seeded.rt.dispose();
+
+      const store = fileIntents(path);
+      const saveIntentState = store.saveIntentState.bind(store);
+      let failures = 1;
+      vi.spyOn(store, 'saveIntentState').mockImplementation(async (input) => {
+        const payload = input.payload as { heldPrompts?: unknown[] };
+        if (failures > 0 && !payload.heldPrompts?.length) {
+          failures -= 1;
+          return err({ type: 'io', message: 'disk full' });
+        }
+        return saveIntentState(input);
+      });
+
+      const second = await restart(store);
+      try {
+        for (const prompt of state(second.rt)!.returnedPrompts!) {
+          second.rt.deleteQueuedPrompt(CONVERSATION, prompt.id);
+        }
+        // The removal write failed once; the handle must not acknowledge the empty list yet.
+        await vi.waitFor(() => expect(failures).toBe(0));
+      } finally {
+        await second.rt.dispose();
+      }
+
+      // Restart after the failed write: the prompt must not come back.
+      const third = await restart(fileIntents(path));
+      try {
+        expect(returnedTexts(third.rt)).toEqual([]);
+        expect((await readIntentFile(path)).payload.heldPrompts ?? []).toEqual([]);
+      } finally {
+        await third.rt.dispose();
+      }
+    });
   });
 });

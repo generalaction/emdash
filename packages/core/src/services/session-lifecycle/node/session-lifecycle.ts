@@ -247,31 +247,37 @@ export function createSessionLifecycle<TResume, TCtx>(
    * that re-writes what it holds (prompts it never handed to the agent) must not look active
    * again, or the next boot would try to resume it.
    */
-  function writeSuspendedIntentState(key: string, cause: string): Promise<void> {
-    if (!conversation) return Promise.resolve();
-    return enqueueIntentWrite(key, async () => {
+  async function writeSuspendedIntentState(
+    key: string,
+    cause: string
+  ): Promise<Result<void, SessionIntentError>> {
+    if (!conversation) return ok();
+    let outcome: Result<void, SessionIntentError> = ok();
+    await enqueueIntentWrite(key, async () => {
       try {
         const active = conversation.activePayload(key);
         if (!active) return;
-        const result = await conversation.intents.saveIntentState({
+        outcome = await conversation.intents.saveIntentState({
           conversationId: key,
           payload: active.payload,
           sessionId: active.sessionId,
           suspendedCause: cause,
         });
-        if (!result.success) {
+        if (!outcome.success) {
           logger.warn(`${name}: failed to persist suspended session intent state`, {
             conversationId: key,
-            error: result.error,
+            error: outcome.error,
           });
         }
       } catch (error) {
+        outcome = err({ type: 'io', message: String(error) });
         logger.warn(`${name}: failed to persist suspended session intent state`, {
           conversationId: key,
           error: String(error),
         });
       }
     });
+    return outcome;
   }
 
   function writeRemovedIntent(key: string): void {
@@ -513,8 +519,9 @@ export function createSessionLifecycle<TResume, TCtx>(
       reports.providerSessionId(input);
     },
     saveIntent(key, suspendedCause) {
-      if (suspendedCause === undefined) void writeActiveIntent(key);
-      else void writeSuspendedIntentState(key, suspendedCause);
+      return suspendedCause === undefined
+        ? writeActiveIntent(key)
+        : writeSuspendedIntentState(key, suspendedCause);
     },
     persistIntent: writeActiveIntent,
     drainIntents,

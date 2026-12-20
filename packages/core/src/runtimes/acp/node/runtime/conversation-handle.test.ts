@@ -252,6 +252,7 @@ describe('ConversationHandle', () => {
     const prompt = {
       id: 'prompt-1',
       text: 'queued',
+      hiddenContext: 'linked issue body, never restorable by the composer',
       createdAt: 1,
       updatedAt: 1,
     };
@@ -261,9 +262,11 @@ describe('ConversationHandle', () => {
     setup.handle.returnPrompts([prompt]);
     expect(setup.saveIntent).toHaveBeenCalledTimes(1);
     expect(setup.saveIntent).toHaveBeenLastCalledWith(undefined);
+    // Only the fields the composer restores; hidden context (and timestamps) stay in memory.
     expect(setup.handle.intentPayload()).toMatchObject({
-      payload: { heldPrompts: [prompt] },
+      payload: { heldPrompts: [{ id: 'prompt-1', text: 'queued' }] },
     });
+    expect(JSON.stringify(setup.handle.intentPayload())).not.toContain('linked issue body');
 
     // The same prompts changing nothing write nothing: this runs on every state change.
     setup.handle.returnPrompts([prompt]);
@@ -290,7 +293,9 @@ describe('ConversationHandle', () => {
     });
     // Already on disk: publishing them is not a write.
     expect(setup.saveIntent).not.toHaveBeenCalled();
-    expect(setup.handle.intentPayload()).toMatchObject({ payload: { heldPrompts: [prompt] } });
+    expect(setup.handle.intentPayload()).toMatchObject({
+      payload: { heldPrompts: [{ id: 'prompt-1', text: 'queued' }] },
+    });
   });
   it('aborts in-flight materialization before disposal waits for activation drain', async () => {
     let enteredMaterialization: () => void = () => {};
@@ -351,7 +356,7 @@ function makeHandle(
     detachedAt: null,
   }));
   const releaseProjection = vi.fn();
-  const saveIntent = vi.fn();
+  const saveIntent = vi.fn(async () => ok());
   const handle = new ConversationHandle(
     {
       projection,

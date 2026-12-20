@@ -910,6 +910,11 @@ export class SessionManager {
         terminals: this.terminals,
         saveIntent: (suspendedCause) =>
           this.lifecycle.saveIntent(input.conversationId, suspendedCause),
+        onHeldPromptsPersistError: (error) =>
+          this.deps.logger.warn('SessionManager: failed to persist held prompts', {
+            conversationId: input.conversationId,
+            error: String(error),
+          }),
         persistIntent: (prepare) => this.lifecycle.persistIntent(input.conversationId, prepare),
         materialize: (scope) => this.startActivation(entry, scope),
         interruptRecord: (record) => this.interruptRecord(record),
@@ -981,7 +986,13 @@ export class SessionManager {
       unstarted:
         descriptor.sessionId === null ||
         (parsed.data.unstarted === true && descriptor.sessionId === parsed.data.sessionId),
-      heldPrompts: parsed.data.heldPrompts ?? [],
+      // Persisted held prompts carry only what the composer restores. Rebuild the runtime
+      // QueuedPrompt timestamps the live model expects from the intent's own write time.
+      heldPrompts: (parsed.data.heldPrompts ?? []).map((prompt) => ({
+        ...prompt,
+        createdAt: intent.updatedAt,
+        updatedAt: intent.updatedAt,
+      })),
       descriptor,
       retained: { ...presentation, configured },
       summary: {
