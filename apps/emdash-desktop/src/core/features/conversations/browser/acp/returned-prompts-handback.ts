@@ -8,6 +8,8 @@ import { reaction, runInAction, type IReactionDisposer } from 'mobx';
 /** The parts of the chat store the hand-back uses. */
 export type ReturnedPromptsStore<TDraft> = {
   conversationId: string;
+  /** Already installed in the composer by an in-flight closed-tab save. */
+  restoredIds?: Set<string>;
   composer: { getText(): string; setText(text: string): void };
   /** The draft text the draft memento saves. */
   draftText: { set(text: string): void };
@@ -79,10 +81,12 @@ async function handBack<TDraft>(
     recoveredEdits.set(edit.id, edit.text);
   }
 
-  const prompts = returned.map((prompt) => {
-    const text = recoveredEdits.get(prompt.id);
-    return text === undefined ? prompt : { ...prompt, text };
-  });
+  const prompts = returned
+    .filter((prompt) => !store.restoredIds?.has(prompt.id))
+    .map((prompt) => {
+      const text = recoveredEdits.get(prompt.id);
+      return text === undefined ? prompt : { ...prompt, text };
+    });
   const draft = { text: store.composer.getText(), attachmentIds: store.attachmentIds() };
   const { text, attachments, added } = appendReturnedPrompts(draft, prompts);
   runInAction(() => {
@@ -95,12 +99,7 @@ async function handBack<TDraft>(
     if (editedPrompt) store.queuedEdit?.clear();
   });
   if (added.length > 0) {
-    const single = added.length === 1;
-    store.toast.info(`The agent stopped before answering your ${single ? 'message' : 'messages'}`, {
-      id: `returned-${store.conversationId}`,
-      description: single ? 'It is back in the message box.' : 'They are back in the message box.',
-      duration: 8_000,
-    });
+    notifyReturnedPrompts(store.toast.info, store.conversationId, added.length);
   }
   try {
     // A message leaves the runtime only once the draft holding all it carried has been written:
@@ -113,8 +112,22 @@ async function handBack<TDraft>(
       const result = await session!.deleteQueuedPrompt(prompt.id);
       if (!result.success)
         return store.toast.error('Failed to update queued messages', result.error);
+      store.restoredIds?.delete(prompt.id);
     }
   } catch (error) {
     store.toast.error('Failed to update queued messages', error);
   }
+}
+
+export function notifyReturnedPrompts(
+  info: ReturnedPromptsStore<unknown>['toast']['info'],
+  conversationId: string,
+  count: number
+) {
+  const single = count === 1;
+  info(`The agent stopped before answering your ${single ? 'message' : 'messages'}`, {
+    id: `returned-${conversationId}`,
+    description: single ? 'It is back in the message box.' : 'They are back in the message box.',
+    duration: 8_000,
+  });
 }

@@ -1,4 +1,8 @@
-import type { SerializedHostRef } from '@emdash/core/primitives/host/api';
+import {
+  formatHostRef,
+  LOCAL_HOST_REF,
+  type SerializedHostRef,
+} from '@emdash/core/primitives/host/api';
 import type { SessionSummary } from '@emdash/core/runtimes/acp/api/client';
 import type { TuiSessionList } from '@emdash/core/runtimes/tui-agents/api';
 import { createScope, type Disposable } from '@emdash/shared/concurrency';
@@ -6,6 +10,7 @@ import { ReplicaLog } from '@emdash/wire/live';
 import { observe, remote } from '@emdash/wire/state';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { conversationsContract } from '@core/features/conversations/api';
+import type { AcpDraftState } from '@core/features/conversations/contributions/mementos';
 // TODO(conversations-extraction): Inject file-link handlers instead of importing task editor plumbing.
 import { makeFileLinkHandlers } from '@core/features/editor/api/browser/open-file-in-file-editor';
 import {
@@ -43,6 +48,15 @@ export type ConversationInitialSizeResolver = (
   conversationId?: string
 ) => Promise<{ cols: number; rows: number } | null>;
 
+/** Only local chats that still had queued IDs when their last tab expired. */
+export interface PendingAcpReturn {
+  edit?: { id: string; text: string };
+  suspend?(manager: ConversationManagerStore, conversationId: string): void;
+  pending?: Promise<void>;
+  seed?: AcpDraftState;
+  restoredIds?: Set<string>;
+}
+
 export class ConversationManagerStore implements Disposable {
   private _initialSizeResolver: ConversationInitialSizeResolver | null = null;
   private offAgentStatusChanged: (() => void) | null = null;
@@ -65,6 +79,7 @@ export class ConversationManagerStore implements Disposable {
   /** Session layer keyed by conversation id — created alongside data, connected lazily. */
   sessions = observable.map<string, PtySession>();
   activeTuiSessionIds = observable.set<string>();
+  readonly pendingAcpReturns = new Map<string, PendingAcpReturn>();
   activeAcpSessionIds = observable.set<string>();
 
   constructor(
@@ -137,6 +152,7 @@ export class ConversationManagerStore implements Disposable {
     this._membershipChangesDuringLoad?.add(conversationId);
     const conversation = this.conversations.get(conversationId);
     const session = this.sessions.get(conversationId);
+    this.pendingAcpReturns.delete(conversationId);
     this.conversations.delete(conversationId);
     this.sessions.delete(conversationId);
     if (dispose) {
@@ -256,12 +272,34 @@ export class ConversationManagerStore implements Disposable {
     });
   }
 
+  get localAcpGeneration(): number | undefined {
+    const state = this.hostAccess?.state;
+    if (
+      this._disposed ||
+      state?.kind !== 'ready' ||
+      this.sessionHost() !== formatHostRef(LOCAL_HOST_REF)
+    )
+      return;
+    return state.hostGeneration;
+  }
+
   private listenToAcpSessionState(): () => void {
     if (typeof window === 'undefined') return () => {};
     let currentScope: ReturnType<typeof createScope> | undefined;
     const disposeReaction = reaction(
-      () => ({ host: this.sessionHost(), accessKind: this.hostAccess?.state.kind }),
-      ({ host, accessKind }) => {
+      () => ({
+        host: this.sessionHost(),
+        accessKind: this.hostAccess?.state.kind,
+        generation: this.localAcpGeneration,
+      }),
+      ({ host, accessKind, generation }, previous) => {
+        if (generation !== previous?.generation) this.pendingAcpReturns.clear();
+        if (
+          previous?.host === host &&
+          previous.accessKind === accessKind &&
+          previous.generation !== generation
+        )
+          return;
         void currentScope?.dispose();
         currentScope = undefined;
         if (accessKind !== undefined && accessKind !== 'ready') return;
@@ -277,7 +315,11 @@ export class ConversationManagerStore implements Disposable {
           const member = sessions({ host, projectId: this.projectId });
           observe(
             member.states.list,
-            (snapshot) => this.handleAcpSessionListChanged(snapshot.value ?? {}),
+            (snapshot) => {
+              if (scope.disposed) return;
+              if (snapshot.status !== 'live') this.pendingAcpReturns.clear();
+              this.handleAcpSessionListChanged(snapshot.value ?? {});
+            },
             { scope }
           );
         })();
@@ -292,6 +334,11 @@ export class ConversationManagerStore implements Disposable {
 
   private handleAcpSessionListChanged(list: Record<string, SessionSummary>): void {
     runInAction(() => {
+      // A dequeue can precede a refusal. Zero is not a delivery receipt.
+      for (const [id, entry] of this.pendingAcpReturns) {
+        if (!list[id] || !this.conversations.has(id)) this.pendingAcpReturns.delete(id);
+        else if (list[id].suspended) entry.suspend?.(this, id);
+      }
       this._hasObservedAcpSessions = true;
       this.activeAcpSessionIds.clear();
       for (const [conversationId, session] of Object.entries(list)) {
@@ -537,6 +584,7 @@ export class ConversationManagerStore implements Disposable {
 
   dispose(): void {
     this._disposed = true;
+    this.pendingAcpReturns.clear();
     this.list.dispose();
     this._disposeHostReaction();
     this.offAgentStatusChanged?.();
