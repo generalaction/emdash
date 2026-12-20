@@ -13,6 +13,8 @@ export const conversationRecords = sqliteTable('conversation_records', {
   workspacePath: text('workspace_path').notNull(),
   createdAt: integer('created_at').notNull(),
   title: text('title').notNull(),
+  /** Host-only claim. Old and backfilled records have no known manual title. */
+  manualTitleDigest: text('manual_title_digest'),
   /** Versioned JSON envelope around the opaque client config payload. */
   config: text('config').notNull(),
   /** Versioned JSON: providerSessionId + id regime + last-observed stamp (spec §3.1). */

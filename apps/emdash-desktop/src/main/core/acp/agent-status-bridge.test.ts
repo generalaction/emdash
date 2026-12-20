@@ -73,6 +73,31 @@ describe('AcpAgentStatusBridge', () => {
     await fixture.dispose();
   });
 
+  it('forwards changed provider titles during generation with their attachment lifetime', async () => {
+    const host = hostRef('remote', 'ssh-1');
+    const current = { ...summary('c', 'working'), title: 'Bootstrap' };
+    const runtime = createRuntime({ c: current });
+    const fixture = createBridge(new Map([[formatHostRef(host), runtime]]));
+    try {
+      await fixture.bridge.attachHost(host);
+      expect(fixture.renameConversation).not.toHaveBeenCalled();
+      runtime.host.model.states.list.set({ c: { ...current, title: 'Next' } });
+      await vi.waitFor(() =>
+        expect(fixture.renameConversation).toHaveBeenCalledExactlyOnceWith('c', 'Next', {
+          host,
+          signal: expect.objectContaining({ aborted: false }),
+        })
+      );
+      fixture.bridge.detachHost(host);
+      expect(fixture.renameConversation).toHaveBeenCalledWith('c', 'Next', {
+        host,
+        signal: expect.objectContaining({ aborted: true }),
+      });
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   it('resets only local rows on terminal worker failure and reattaches on recovery', async () => {
     const remote = hostRef('remote', 'ssh-1');
     const localRuntime = createRuntime({ local: summary('local', 'working') });
@@ -118,6 +143,7 @@ function createBridge(runtimes: Map<string, ReturnType<typeof createRuntime>>) {
     if (!runtime) throw new Error(`Missing runtime for ${formatHostRef(host)}`);
     return ok({ acp: runtime.wire.client });
   });
+  const renameConversation = vi.fn(async () => {});
   const bridge = new AcpAgentStatusBridge();
   bridge.initialize(() => () => {}, {
     runtimes: { client } as never,
@@ -128,10 +154,11 @@ function createBridge(runtimes: Map<string, ReturnType<typeof createRuntime>>) {
       };
     },
     loadActiveConversationIds: mocks.loadActiveIds,
-    renameConversation: vi.fn(async () => {}),
+    renameConversation,
   });
   return {
     bridge,
+    renameConversation,
     client,
     emitWorkerState: (state: WireWorkerState) => workerStateListener?.(state),
     async dispose() {

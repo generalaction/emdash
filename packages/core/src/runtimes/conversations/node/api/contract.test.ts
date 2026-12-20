@@ -163,6 +163,109 @@ describe('conversations contract', () => {
     expect(renamedAgain.data.updatedAt).toBe(30_000);
   });
 
+  it.each(['before send', 'during generation'])(
+    'keeps an explicit ACP name %s across provider titles',
+    async (order) => {
+      const { conversationId } = baseCreate;
+      await wire.client.create(baseCreate);
+      const peer = createTestWire(conversationsContract, createConversationsController(runtime));
+      try {
+        if (order === 'during generation') {
+          await peer.client.reports.sessionStarted({
+            conversationId,
+            providerSessionId: 'session',
+            resumeOutcome: null,
+          });
+        }
+        const manual = await wire.client.rename({
+          conversationId,
+          title: 'Amber',
+          source: 'manual',
+        });
+        expect(manual.success).toBe(true);
+        await clock.advanceTo(20_000);
+        const changes = () =>
+          handle.connection.get<{ n: number }>('SELECT total_changes() AS n')?.n;
+        const before = changes();
+        const later = await peer.client.rename({
+          conversationId,
+          title: 'Maple',
+          source: 'provider',
+        });
+        expect(later).toEqual(manual);
+        expect(changes()).toBe(before);
+        await peer.client.create({ ...baseCreate, conversationId: 'other' });
+        expect(
+          await peer.client.rename({
+            conversationId: 'other',
+            title: 'Independent',
+            source: 'provider',
+          })
+        ).toMatchObject({ data: { title: 'Independent' } });
+        const next = await peer.client.rename({
+          conversationId,
+          title: 'Claude-code (1)',
+          source: 'manual',
+        });
+        expect(next).toMatchObject({ success: true, data: { title: 'Claude-code (1)' } });
+        expect(
+          await wire.client.rename({ conversationId, title: 'Another', source: 'provider' })
+        ).toEqual(next);
+      } finally {
+        await peer.dispose();
+      }
+    }
+  );
+
+  it('allows repeated provider changes, same-text manual claims and untagged overwrites', async () => {
+    const { conversationId } = baseCreate;
+    await wire.client.create(baseCreate);
+    const provider = (title: string) =>
+      wire.client.rename({ conversationId, title, source: 'provider' });
+    for (const title of ['First', 'Second']) {
+      expect(await provider(title)).toMatchObject({ success: true, data: { title } });
+    }
+    await wire.client.rename({ conversationId, title: 'Second', source: 'manual' });
+    await wire.client.patchConfig({ conversationId, patch: { model: 'other' } });
+    await wire.client.reports.sessionActivity({ conversationId });
+    expect(await provider('Third')).toMatchObject({
+      data: { title: 'Second', config: { model: 'other' } },
+    });
+    expect(await wire.client.rename({ conversationId, title: 'Legacy' })).toMatchObject({
+      data: { title: 'Legacy' },
+    });
+    expect(await provider('Fourth')).toMatchObject({ data: { title: 'Fourth' } });
+  });
+
+  it('preserves a matching claim and clears a stale claim on the next lifecycle write', async () => {
+    const { conversationId } = baseCreate;
+    const claim = () =>
+      handle.connection.get<{ digest: string | null }>(
+        'SELECT manual_title_digest AS digest FROM conversation_records WHERE id = ?',
+        [conversationId]
+      )?.digest;
+    await wire.client.create(baseCreate);
+    expect(claim()).toBeNull();
+    await wire.client.rename({ conversationId, title: 'Manual', source: 'manual' });
+    const saved = claim();
+    expect(saved).toMatch(/^[a-f0-9]{64}$/);
+    await wire.client.reports.sessionActivity({ conversationId });
+    expect(claim()).toBe(saved);
+
+    // Simulate the column a 13.4 writer changes, leaving the unknown digest alone.
+    handle.connection.run('UPDATE conversation_records SET title = ? WHERE id = ?', [
+      'manual',
+      conversationId,
+    ]);
+    expect(claim()).toBe(saved);
+    await wire.client.reports.sessionEnded({ conversationId });
+    expect(claim()).toBeNull();
+    expect(
+      await wire.client.rename({ conversationId, title: 'Next', source: 'provider' })
+    ).toMatchObject({ data: { title: 'Next' } });
+    expect(claim()).toBeNull();
+  });
+
   it('patchConfig mutates only the config payload', async () => {
     await wire.client.create(baseCreate);
 
@@ -504,6 +607,35 @@ describe('conversations lifecycle reports', () => {
 });
 
 describe('conversations durability', () => {
+  it('preserves pre-migration titles without inferring ownership', () => {
+    const handle = conversationsStore.openAtMigration(1);
+    try {
+      handle.connection.exec(`INSERT INTO conversation_records
+        (id,provider,type,cwd,workspace_path,created_at,title,config,provider_link,last_resume_outcome,updated_at)
+        VALUES ('conv-1','claude-code','acp','/work/repo','/work/repo',1000,'Legacy',
+          '{"version":"1","value":{"model":"sonnet"}}',
+          '{"version":"1","providerSessionId":null,"idRegime":"provider-minted","observedAt":null}',
+          'never-resumed',1000)`);
+      handle.migrateToLatest();
+      const runtime = new ConversationsRuntime({
+        handle,
+        attachments: new LocalAttachmentStore(path.join(path.dirname(handle.path), 'attachments')),
+      });
+      try {
+        expect(runtime.create(baseCreate)).toMatchObject({
+          data: { title: 'Legacy', config: baseCreate.config },
+        });
+        expect(
+          runtime.rename({ conversationId: 'conv-1', title: 'Provider', source: 'provider' })
+        ).toMatchObject({ data: { title: 'Provider' } });
+      } finally {
+        runtime.dispose();
+      }
+    } finally {
+      handle.close();
+    }
+  });
+
   it('records survive a runtime restart on the same database file', async () => {
     // Worker restart / host reboot: a fresh runtime over the same WAL SQLite file serves
     // every durable record, not just live sessions (spec §4.1).
@@ -520,6 +652,11 @@ describe('conversations durability', () => {
       });
       const created = firstRuntime.create(baseCreate);
       expect(created.success).toBe(true);
+      firstRuntime.rename({
+        conversationId: baseCreate.conversationId,
+        title: 'Violet',
+        source: 'manual',
+      });
       firstRuntime.dispose();
       firstHandle.close();
 
@@ -536,11 +673,16 @@ describe('conversations durability', () => {
       const records = remote(conversationsContract.records, wire.client.records);
       const model = records(undefined);
       try {
+        await wire.client.rename({
+          conversationId: baseCreate.conversationId,
+          title: 'Elm',
+          source: 'provider',
+        });
         await model.states.list.refresh();
         expect(snapshot(model.states.list).value).toMatchObject({
           'conv-1': {
             conversationId: 'conv-1',
-            title: 'First conversation',
+            title: 'Violet',
             config: { model: 'sonnet' },
             idRegime: 'provider-minted',
             lastResumeOutcome: 'never-resumed',

@@ -1,5 +1,5 @@
 import { negotiateProtocol, workspaceWireContract } from '@emdash/core/workspace-server';
-import { ok } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import { systemClock } from '@emdash/shared/scheduling';
 import {
@@ -106,6 +106,78 @@ it('gates guarded queue operations on the negotiated physical channel; Stop stil
     expect(edit).not.toHaveBeenCalled();
     expect(await client.cancelTurn({ conversationId: 'c' })).toEqual(ok());
     expect(cancel).toHaveBeenCalledExactlyOnceWith('c');
+  } finally {
+    await scope.dispose();
+  }
+});
+
+it('sends the exact legacy rename on earlier channels and restores attribution after reconnect', async () => {
+  const scope = createScope();
+  const requests: unknown[] = [];
+  const contract = defineContract({
+    initialize: workspaceWireContract.initialize,
+    conversations: defineContract({ rename: workspaceWireContract.conversations.rename }),
+  });
+  let version = '13.5.0';
+  const connection = new HostRuntimeConnection({
+    scope,
+    clock: systemClock,
+    openTimeoutMs: 2000,
+    initializeTimeoutMs: 2000,
+    healthTimeoutMs: 2000,
+    onDisconnect() {},
+    onRequestTimeout() {},
+    open: async () => {
+      const { left, right } = memoryTransportPair();
+      // Inspect the actual call before an old schema could silently strip an unknown key.
+      scope.add(
+        right.onMessage((message) => {
+          if (message.kind === 'call' && message.path === 'conversations.rename')
+            requests.push(message.input);
+        })
+      );
+      scope.add(
+        serve(
+          right,
+          createController(contract, {
+            initialize: ({ protocolVersion }) => {
+              const result = negotiateProtocol(protocolVersion, version);
+              if (!result.compatible) throw new Error('incompatible major');
+              return ok({
+                ...result,
+                protocolVersion: version,
+                server: {
+                  appVersion: version === '13.4.0' ? '0.1.23' : 'test',
+                  daemonId: 'test',
+                  startedAt: 0,
+                },
+              });
+            },
+            conversations: {
+              rename: ({ conversationId }) =>
+                err({ type: 'conversation-not-found' as const, conversationId, message: 'gone' }),
+            },
+          })
+        )
+      );
+      return left;
+    },
+  });
+  try {
+    const client = connection.client.conversations;
+    const input = { conversationId: 'c', title: 'Title' };
+    for (const peer of ['13.5.0', '13.4.0', '13.3.0', '13.5.0']) {
+      version = peer;
+      await connection.establish(
+        { kind: 'ssh', sshConnectionId: 'test', socketPath: '/test' },
+        scope.signal
+      );
+      for (const source of ['manual', 'provider'] as const) {
+        const request = { ...input, source };
+        expect((await client.rename(request)).success).toBe(false);
+        expect(requests.splice(0)).toStrictEqual([peer === '13.5.0' ? request : input]);
+      }
+    }
   } finally {
     await scope.dispose();
   }

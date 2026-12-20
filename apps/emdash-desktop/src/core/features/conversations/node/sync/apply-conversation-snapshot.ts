@@ -14,6 +14,7 @@ import type { ConversationConfig } from '@core/primitives/conversations/api';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import type { ConversationRow } from '@core/services/app-db/node/schema';
+import { publishConversationRename } from '../renameConversation';
 
 export type ConversationHostIdentity = Readonly<{
   location: 'local' | 'remote';
@@ -50,9 +51,12 @@ export async function applyConversationSnapshot(
 ): Promise<ApplyConversationSnapshotResult> {
   const now = new Date().toISOString();
   const registry = createConversationRegistry(input.db, { now: () => now });
+  const renames: Array<() => void> = [];
   const result = input.db.transaction((tx) =>
-    applyConversationSnapshotTx(tx, input, registry, now)
+    applyConversationSnapshotTx(tx, input, registry, now, renames)
   );
+  // Notify search and retained tabs only after committing this host observation.
+  for (const publish of renames) publish();
   appDbPokes.conversations.poke({});
   return result;
 }
@@ -61,7 +65,8 @@ function applyConversationSnapshotTx(
   tx: DrizzleTx,
   input: ApplyConversationSnapshotInput,
   registry: ConversationRegistry,
-  now: string
+  now: string,
+  renames: Array<() => void>
 ): ApplyConversationSnapshotResult {
   const observedAt = input.observedAt ?? now;
   const hostFilter = and(
@@ -73,7 +78,7 @@ function applyConversationSnapshotTx(
   // Compare config as stored. Decoding the versioned column may upgrade it or strip
   // unknown fields, hiding a difference that the old unconditional refresh repaired.
   const rows = tx.all<HostRow>(sql`
-    SELECT id, task_id AS taskId, title, provider, type, config, cwd,
+    SELECT id, project_id AS projectId, task_id AS taskId, title, provider, type, config, cwd,
            workspace_path AS workspacePath, provider_session_id AS providerSessionId,
            id_regime AS idRegime, last_session_activity_at AS lastSessionActivityAt,
            created_at AS createdAt, updated_at AS updatedAt, observed_status AS observedStatus,
@@ -113,6 +118,18 @@ function applyConversationSnapshotTx(
       continue;
     }
     registry.refresh(record.conversationId, observation, tx);
+    const { projectId, taskId } = existing;
+    if (
+      record.type === 'acp' &&
+      existing.title !== record.title &&
+      projectId !== null &&
+      taskId !== null &&
+      existing.deletionTombstone === null
+    ) {
+      renames.push(() =>
+        publishConversationRename(record.conversationId, projectId, taskId, record.title)
+      );
+    }
     counts.refreshed += 1;
   }
 
@@ -151,7 +168,10 @@ function applyConversationSnapshotTx(
 type Observation = ReturnType<typeof observationFor>;
 type HostRow = Pick<
   ConversationRow,
-  Exclude<keyof Observation, 'location' | 'sshConnectionId' | 'config'> | 'id' | 'taskId'
+  | Exclude<keyof Observation, 'location' | 'sshConnectionId' | 'config'>
+  | 'id'
+  | 'projectId'
+  | 'taskId'
 > & { config: string | null; deletionTombstone: string | null };
 
 function sameObservation(row: HostRow, next: Observation): boolean {

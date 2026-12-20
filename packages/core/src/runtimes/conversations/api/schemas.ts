@@ -74,6 +74,8 @@ export type CreateConversationInput = z.infer<typeof createConversationInputSche
 export const renameConversationInputSchema = z.object({
   conversationId: z.string().min(1),
   title: z.string(),
+  /** Protocol 13.5. Omission retains unconditional legacy rename semantics. */
+  source: z.enum(['manual', 'provider']).optional(),
 });
 export type RenameConversationInput = z.infer<typeof renameConversationInputSchema>;
 
