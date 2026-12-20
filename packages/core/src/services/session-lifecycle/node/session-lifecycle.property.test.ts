@@ -119,6 +119,7 @@ class Real {
       snapshot: memory.snapshot,
       saveActive: tracked(memory.saveActive),
       markSuspended: tracked(memory.markSuspended),
+      saveIntentState: tracked(memory.saveIntentState),
       remove: tracked(memory.remove),
     };
     this.lifecycle = createSessionLifecycle({

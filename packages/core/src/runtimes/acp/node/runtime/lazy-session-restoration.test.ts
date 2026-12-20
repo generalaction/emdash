@@ -111,6 +111,7 @@ describe('lazy ACP session restoration', () => {
       saveActive: (input) => persistedIntents.saveActive(input),
       markSuspended: (conversationId, cause) =>
         persistedIntents.markSuspended(conversationId, cause),
+      saveIntentState: (input) => persistedIntents.saveIntentState(input),
       remove: vi.fn((conversationId) => {
         if (failRemove) {
           failRemove = false;

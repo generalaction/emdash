@@ -541,6 +541,9 @@ describe('createSessionLifecycle', () => {
           }
           return ok();
         },
+        async saveIntentState() {
+          return ok();
+        },
         async remove(conversationId) {
           removeCalls.push(conversationId);
           stored.delete(conversationId);
@@ -576,6 +579,9 @@ describe('createSessionLifecycle', () => {
           return failure;
         },
         async markSuspended() {
+          return failure;
+        },
+        async saveIntentState() {
           return failure;
         },
         async remove() {
@@ -1251,6 +1257,9 @@ describe('createSessionLifecycle', () => {
           return ok();
         },
         async markSuspended() {
+          return ok();
+        },
+        async saveIntentState() {
           return ok();
         },
         async remove() {
