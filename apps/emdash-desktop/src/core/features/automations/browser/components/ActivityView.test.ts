@@ -1,9 +1,10 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { describe, expect, it } from 'vitest';
 import type { AutomationRun } from '@core/features/automations/api/automation-run';
 import type { Automation } from '@core/primitives/automations/api';
-import { describe, expect, it } from 'vitest';
 import {
   getActivityStatus,
+  isAcpSessionBusy,
   resolveActivityItemStatus,
   type ActivityItem,
 } from './ActivityView';
@@ -31,24 +32,48 @@ describe('ActivityView', () => {
     it('does not treat unknown agent status on unadopted done runs as proof of completion', () => {
       // Unadopted done runs default to working since the executor marked done upon starting session
       expect(getActivityStatus('done', null)).toBe('working');
-      expect(
-        getActivityStatus('done', null, { hasTask: false, isSessionActive: undefined })
-      ).toBe('working');
+      expect(getActivityStatus('done', null, { hasTask: false, isSessionActive: undefined })).toBe(
+        'working'
+      );
     });
 
     it('returns done when agent completed, task is adopted, or session closed', () => {
       expect(getActivityStatus('done', 'completed')).toBe('done');
       expect(getActivityStatus('done', 'idle')).toBe('done');
       expect(getActivityStatus('done', null, { hasTask: true })).toBe('done');
-      expect(
-        getActivityStatus('done', null, { hasTask: false, isSessionActive: false })
-      ).toBe('done');
+      expect(getActivityStatus('done', null, { hasTask: false, isSessionActive: false })).toBe(
+        'done'
+      );
+    });
+
+    it('treats a completed agent as done even while its session stays open', () => {
+      expect(getActivityStatus('done', 'completed', { isSessionActive: true })).toBe('done');
+      expect(getActivityStatus('done', 'idle', { isSessionActive: true })).toBe('done');
     });
 
     it('preserves queued, cancelled, and skipped statuses', () => {
       expect(getActivityStatus('queued', null)).toBe('queued');
       expect(getActivityStatus('cancelled', null)).toBe('cancelled');
       expect(getActivityStatus('skipped', null)).toBe('skipped');
+    });
+  });
+
+  describe('isAcpSessionBusy', () => {
+    const session = (
+      lifecycle: string,
+      overrides: { isGenerating?: boolean; pendingPermissionCount?: number } = {}
+    ) => ({ lifecycle, isGenerating: false, pendingPermissionCount: 0, ...overrides });
+
+    it('treats an idle ready session as not busy', () => {
+      expect(isAcpSessionBusy(session('ready'))).toBe(false);
+      expect(isAcpSessionBusy(session('closed'))).toBe(false);
+    });
+
+    it('treats starting, working, generating, or permission-blocked sessions as busy', () => {
+      expect(isAcpSessionBusy(session('starting'))).toBe(true);
+      expect(isAcpSessionBusy(session('working'))).toBe(true);
+      expect(isAcpSessionBusy(session('ready', { isGenerating: true }))).toBe(true);
+      expect(isAcpSessionBusy(session('ready', { pendingPermissionCount: 1 }))).toBe(true);
     });
   });
 
