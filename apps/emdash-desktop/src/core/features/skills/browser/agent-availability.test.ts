@@ -11,6 +11,12 @@ describe('agentAvailability', () => {
     );
   });
 
+  it('distinguishes an older workspace server that omits agent links', () => {
+    expect(agentAvailability({} as Parameters<typeof agentAvailability>[0])).toBe(
+      'Agent linking is unavailable from this workspace server. Update the remote workspace server to enable agent linking.'
+    );
+  });
+
   it('tells an entry that is already there apart from a link that could not be made', () => {
     expect(agentAvailability(skill(['~/.agents/skills'], ['~/.claude/skills'], []))).toBe(
       'Available to agents that read ~/.agents/skills. ' +

@@ -319,6 +319,10 @@ Minors in protocol 13, and what each introduced:
   the private claim applies only if its digest still matches the stored title. An identical
   legacy write cannot be distinguished from an unchanged title.
 
+- **13.6** adds optional `agentLinks` to catalog skills and an optional `notice` to
+  `agent-config.removeSkill`. These fields report agent-folder links and cleanup failures while
+  remaining compatible with 13.5 peers, which omit them.
+
 A server below 13.3 ignores the optional environment fields and cannot serve the two 13.3
 procedures; against it the Settings → MCP list fails to load. The first release with protocol 13
 is workspace server 0.1.18, at 13.3.0, so such servers are development builds.

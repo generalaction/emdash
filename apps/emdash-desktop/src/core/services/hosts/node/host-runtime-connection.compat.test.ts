@@ -118,7 +118,7 @@ it('sends the exact legacy rename on earlier channels and restores attribution a
     initialize: workspaceWireContract.initialize,
     conversations: defineContract({ rename: workspaceWireContract.conversations.rename }),
   });
-  let version = '13.5.0';
+  let version = '13.6.0';
   const connection = new HostRuntimeConnection({
     scope,
     clock: systemClock,
@@ -166,7 +166,7 @@ it('sends the exact legacy rename on earlier channels and restores attribution a
   try {
     const client = connection.client.conversations;
     const input = { conversationId: 'c', title: 'Title' };
-    for (const peer of ['13.5.0', '13.4.0', '13.3.0', '13.5.0']) {
+    for (const peer of ['13.6.0', '13.5.0', '13.4.0', '13.3.0']) {
       version = peer;
       await connection.establish(
         { kind: 'ssh', sshConnectionId: 'test', socketPath: '/test' },
@@ -175,7 +175,7 @@ it('sends the exact legacy rename on earlier channels and restores attribution a
       for (const source of ['manual', 'provider'] as const) {
         const request = { ...input, source };
         expect((await client.rename(request)).success).toBe(false);
-        expect(requests.splice(0)).toStrictEqual([peer === '13.5.0' ? request : input]);
+        expect(requests.splice(0)).toStrictEqual([peer === '13.6.0' ? request : input]);
       }
     }
   } finally {

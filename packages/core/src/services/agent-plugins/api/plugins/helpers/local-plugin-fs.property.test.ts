@@ -209,4 +209,16 @@ describe('removeLink on a junction Windows cannot unlink', () => {
     vi.spyOn(promises, 'rmdir').mockRejectedValue(enoent());
     await expect(fs.removeLink!('skills/gone')).rejects.toMatchObject({ code: 'EPERM' });
   });
+
+
+  it.each(['EACCES', 'EPERM'] as const)('does not rmdir when lstat fails with %s', async (code) => {
+    const root = mkdtempSync(join(parent, 'junction-'));
+    const fs = createLocalPluginFs(root);
+    const unlinkError = Object.assign(new Error(code), { code });
+    vi.spyOn(promises, 'unlink').mockRejectedValue(unlinkError);
+    vi.spyOn(promises, 'lstat').mockRejectedValue(Object.assign(new Error(code), { code }));
+    const rmdir = vi.spyOn(promises, 'rmdir');
+    await expect(fs.removeLink!('skills/blocked')).rejects.toMatchObject({ code });
+    expect(rmdir).not.toHaveBeenCalled();
+  });
 });

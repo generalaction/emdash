@@ -82,8 +82,17 @@ export function createLocalPluginFs(root: string): PluginFs {
       } catch (error) {
         // Windows cannot unlink a junction to a network path, and lstat cannot see it; rmdir
         // removes it. Never for a real directory, and never recursively.
-        const stat = await fs.lstat(abs).catch(() => null);
-        if (stat && !stat.isSymbolicLink()) throw error;
+        let stat;
+        try {
+          stat = await fs.lstat(abs);
+        } catch (lstatError: unknown) {
+          // A network junction can disappear from lstat on Windows. Only that explicit
+          // not-found case permits the non-recursive fallback. Permission failures must surface.
+          if (!isFileNotFoundException(lstatError)) throw error;
+          await fs.rmdir(abs).catch(() => Promise.reject(error));
+          return;
+        }
+        if (!stat.isSymbolicLink()) throw error;
         await fs.rmdir(abs).catch(() => Promise.reject(error));
       }
     },
