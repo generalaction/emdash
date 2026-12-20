@@ -268,7 +268,39 @@ describe('a queued local chat after final release', () => {
     }
   });
 
-  it('stops the watcher when the session becomes non-suspended', async () => {
+  it('preserves an edit across an empty first batch before the edited prompt arrives', async () => {
+    const x = fixture('prior', true);
+    try {
+      const marker = new ClosedQueue(new Set(['one']), 1, x.draft.value, x.edit);
+      x.manager.pendingAcpReturns.set('c', marker);
+      x.setReturned([]);
+      x.emit('closed', true);
+      await marker.pending;
+      expect(live.listener).toBeDefined();
+
+      expect(x.snapshot).toHaveBeenCalledOnce();
+      expect(x.draft.update).not.toHaveBeenCalled();
+      expect(marker.edit).toEqual(x.edit);
+
+      x.setReturned([x.returnedPrompts[0]]);
+      live.listener?.({
+        value: { suspended: true, returnedPrompts: [x.returnedPrompts[0]] },
+      });
+      await marker.pending;
+
+      expect(x.draft.update).toHaveBeenLastCalledWith({
+        version: '1',
+        text: 'prior\n\nunsaved',
+        attachments: [{ id: 'image', mimeType: 'image/png' }],
+      });
+      expect(x.remove).toHaveBeenCalledWith({ conversationId: 'c', id: 'one' });
+      expect(x.manager.pendingAcpReturns.size).toBe(0);
+    } finally {
+      x.manager.dispose();
+    }
+  });
+
+  it('ignores empty suspended ticks and cleans up when the session resumes', async () => {
     const x = fixture();
     try {
       const marker = new ClosedQueue(new Set(['one', 'late']), 1, x.draft.value);
@@ -276,14 +308,21 @@ describe('a queued local chat after final release', () => {
       x.emit('closed', true);
       await marker.pending;
       expect(live.listener).toBeDefined();
-      x.manager.pendingAcpReturns.get('c')?.onNonSuspended?.();
-      x.setReturned([{ id: 'late', text: 'late' }]);
+
+      const snapshots = x.snapshot.mock.calls.length;
+      live.listener?.({ value: undefined });
+      live.listener?.({ value: { suspended: true, returnedPrompts: [] } });
+      await Promise.resolve();
+      expect(x.snapshot).toHaveBeenCalledTimes(snapshots);
+      expect(x.manager.pendingAcpReturns.get('c')).toBe(marker);
+
+      live.listener?.({ value: { suspended: false, returnedPrompts: [] } });
+      expect(x.manager.pendingAcpReturns.size).toBe(0);
       live.listener?.({
         value: { suspended: true, returnedPrompts: [{ id: 'late', text: 'late' }] },
       });
       await Promise.resolve();
-      expect(x.draft.update).toHaveBeenCalledTimes(1);
-      expect(x.manager.pendingAcpReturns.get('c')).toBe(marker);
+      expect(x.snapshot).toHaveBeenCalledTimes(snapshots);
     } finally {
       x.manager.dispose();
     }

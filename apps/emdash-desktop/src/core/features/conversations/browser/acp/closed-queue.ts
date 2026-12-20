@@ -166,10 +166,12 @@ export class ClosedQueue implements PendingAcpReturn {
         (snapshot) => {
           if (scope.disposed || !owns()) return;
           const state = snapshot.value;
-          if (!state?.suspended) {
-            this.stopWatching();
+          if (!state) return;
+          if (!state.suspended) {
+            this.finish(manager, conversationId);
             return;
           }
+          if (!state.returnedPrompts?.some((prompt) => this.ids.has(prompt.id))) return;
           this.enqueue(manager, conversationId);
         },
         { scope }
@@ -191,7 +193,7 @@ export class ClosedQueue implements PendingAcpReturn {
     if (!data.suspended) return 'gone';
     const batch = data.suspended ? data.returnedPrompts : undefined;
     const returned = batch?.filter((p) => this.ids.has(p.id));
-    if (!returned?.some((prompt) => prompt.id === this.edit?.id)) this.edit = undefined;
+    if (this.edit && !this.ids.has(this.edit.id)) this.edit = undefined;
     // Never save past an unknown ID. Reopen would append that earlier prompt last.
     if (!returned?.length) return 'watch';
     if (returned.some((prompt, i) => batch?.[i] !== prompt)) return 'defer';
