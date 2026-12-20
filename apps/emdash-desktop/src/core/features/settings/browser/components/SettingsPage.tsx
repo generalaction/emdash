@@ -13,7 +13,7 @@ import {
   TriggerButton,
 } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   matchedTabsForQuery,
   searchSettings,
@@ -81,6 +81,7 @@ export const SettingsPage = observer(function SettingsPage({
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const focusSearchAfterMenuCloseRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   // The portal outlives its trigger when the container switches to sidebar navigation.
@@ -88,10 +89,26 @@ export const SettingsPage = observer(function SettingsPage({
     const trigger = menuTriggerRef.current;
     if (!menuOpen || !trigger) return;
     const observer = new ResizeObserver(() => {
-      if (!trigger.checkVisibility()) setMenuOpen(false);
+      if (!trigger.checkVisibility()) {
+        // The trigger can be hidden between this callback and Base UI's
+        // asynchronous focus restoration. Pin the intended fallback so the
+        // closing menu cannot try to restore focus to the disappearing trigger.
+        focusSearchAfterMenuCloseRef.current = true;
+        setMenuOpen(false);
+      }
     });
     observer.observe(trigger);
     return () => observer.disconnect();
+  }, [menuOpen]);
+
+  useLayoutEffect(() => {
+    if (!menuOpen && focusSearchAfterMenuCloseRef.current) {
+      // ResizeObserver closes the portal while Base UI restores focus in a
+      // later passive-effect microtask. Reassert the fallback before that
+      // asynchronous restoration can leave focus on the document body.
+      focusSearchAfterMenuCloseRef.current = false;
+      searchInputRef.current?.focus();
+    }
   }, [menuOpen]);
 
   const query = searchQuery.trim();
@@ -153,6 +170,11 @@ export const SettingsPage = observer(function SettingsPage({
     searchInputRef.current?.focus();
   }, []);
 
+  const handleMenuOpenChange = useCallback((open: boolean) => {
+    if (open) focusSearchAfterMenuCloseRef.current = false;
+    setMenuOpen(open);
+  }, []);
+
   useChordKeydown(
     'Mod+F',
     (event) => {
@@ -195,7 +217,7 @@ export const SettingsPage = observer(function SettingsPage({
             activeId={activeTab}
             draggable
             compactMenu={
-              <DropdownMenu.Root open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenu.Root open={menuOpen} onOpenChange={handleMenuOpenChange}>
                 <DropdownMenu.Trigger
                   ref={menuTriggerRef}
                   render={<TriggerButton aria-label={`Settings page, ${menuLabel}`} />}
@@ -205,7 +227,11 @@ export const SettingsPage = observer(function SettingsPage({
                 <DropdownMenu.Content
                   width="content"
                   finalFocus={() =>
-                    menuTriggerRef.current?.checkVisibility() ? true : searchInputRef.current
+                    focusSearchAfterMenuCloseRef.current
+                      ? searchInputRef.current
+                      : menuTriggerRef.current?.checkVisibility()
+                        ? true
+                        : searchInputRef.current
                   }
                   className="[-webkit-app-region:no-drag] *:[-webkit-app-region:no-drag]"
                 >
