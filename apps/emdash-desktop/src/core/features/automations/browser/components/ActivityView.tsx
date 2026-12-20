@@ -1,4 +1,6 @@
 import { formatHostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import type { SessionSummary } from '@emdash/core/runtimes/acp/api';
+import type { TuiAgentState, TuiSessionState } from '@emdash/core/runtimes/tui-agents/api';
 import { createScope } from '@emdash/shared/concurrency';
 import { AgentStatus as AgentStatusUi, EmptyState } from '@emdash/ui/react/components';
 import { CollectionToolbar } from '@emdash/ui/react/patterns';
@@ -73,20 +75,15 @@ export function getActivityStatus(
   agentStatus: AgentStatus | null,
   options?: {
     hasTask?: boolean;
-    isSessionActive?: boolean;
+    hasLoadedSessions?: boolean;
   }
 ): ActivityStatus {
   if (runStatus === 'failed' || agentStatus === 'error') return 'failed';
   if (agentStatus === 'awaiting-input') return 'awaiting-input';
-  // A finished agent outranks an open session: sessions stay open after the turn settles.
-  if (runStatus === 'done' && (agentStatus === 'completed' || agentStatus === 'idle')) {
-    return 'done';
-  }
   if (
     agentStatus === 'working' ||
     runStatus === 'provisioning_workspace' ||
-    runStatus === 'starting_session' ||
-    options?.isSessionActive === true
+    runStatus === 'starting_session'
   ) {
     return 'working';
   }
@@ -94,56 +91,60 @@ export function getActivityStatus(
   if (runStatus === 'cancelled') return 'cancelled';
   if (runStatus === 'skipped') return 'skipped';
 
-  if (runStatus === 'done') {
-    if (agentStatus === 'completed' || agentStatus === 'idle') {
-      return 'done';
-    }
-    if (options?.hasTask) {
-      return 'done';
-    }
-    if (options?.isSessionActive === undefined && agentStatus === null) {
-      return 'working';
-    }
-    return 'done';
-  }
-
+  // The executor marks a run done once its session starts, so without a task or a
+  // session snapshot there is no proof yet that the agent finished.
+  if (agentStatus === null && !options?.hasTask && !options?.hasLoadedSessions) return 'working';
   return 'done';
 }
 
 /**
- * An ACP session stays open in `ready` after its turn settles, so only busy lifecycles,
- * generation, or pending permission prompts mean the agent is still active.
+ * Agent status of an ACP session. The session stays open after its turn settles, so status
+ * comes from the turn fields rather than from the session existing.
  */
-export function isAcpSessionBusy(session: {
-  lifecycle: string;
-  isGenerating: boolean;
-  pendingPermissionCount: number;
-}): boolean {
-  return (
+export function acpAgentStatus(session: SessionSummary): AgentStatus {
+  if (session.pendingPermissionCount > 0) return 'awaiting-input';
+  if (
     session.isGenerating ||
-    session.pendingPermissionCount > 0 ||
+    session.backgroundAgentCount > 0 ||
+    (session.queuedPromptCount > 0 && !session.suspended) ||
     session.lifecycle === 'starting' ||
     session.lifecycle === 'working' ||
     session.lifecycle === 'cancelling'
-  );
+  ) {
+    return 'working';
+  }
+  if (session.lastTurnErrored) return 'error';
+  return session.lastStopReason === null ? 'idle' : 'completed';
+}
+
+/**
+ * Agent status of a PTY session. A live process says nothing about the turn, so the hook
+ * state wins; a live process that has not reported yet counts as working.
+ */
+export function tuiAgentStatus(
+  session: TuiSessionState | undefined,
+  agentState: TuiAgentState | undefined
+): AgentStatus | null {
+  if (agentState) return agentState.status;
+  if (session?.status === 'starting' || session?.status === 'running') return 'working';
+  return null;
 }
 
 export interface CrossProjectActivityResult {
   items: ActivityItem[];
   isLoading: boolean;
   errors: { automation: Automation; error: Error }[];
-  activeSessions: Set<string>;
-  hasLoadedSessions: boolean;
+  /** Projects whose session snapshots have all arrived. */
+  loadedProjects: Set<string>;
   conversationStatuses: Map<string, AgentStatus>;
 }
 
 export function useCrossProjectActivity(automations: Automation[]): CrossProjectActivityResult {
   const [version, setVersion] = useState(0);
-  const [conversationStatuses, setConversationStatuses] = useState<Map<string, AgentStatus>>(
-    () => new Map()
-  );
-  const [activeSessions, setActiveSessions] = useState<Set<string>>(() => new Set());
-  const [hasLoadedSessions, setHasLoadedSessions] = useState(false);
+  const [sessionSnapshot, setSessionSnapshot] = useState(() => ({
+    conversationStatuses: new Map<string, AgentStatus>(),
+    loadedProjects: new Set<string>(),
+  }));
 
   useEffect(() => {
     const cleanups: (() => void)[] = [];
@@ -171,41 +172,34 @@ export function useCrossProjectActivity(automations: Automation[]): CrossProject
     void getConversationsClient().then((client) => {
       if (disposed) return;
 
-      void client.events
-        .subscribe(undefined, {
-          onEvent: (event) => {
-            if (disposed) return;
-            if (event.type === 'agent-status-changed') {
-              setConversationStatuses((prev) => {
-                const next = new Map(prev);
-                next.set(event.conversationId, event.status);
-                return next;
-              });
-            }
-          },
-        })
-        .then((unsub) => {
-          if (disposed) unsub();
-          else cleanups.push(unsub);
-        });
-
       const projectIds = [
         ...new Set(automations.map((a) => a.projectId).filter(Boolean)),
       ] as string[];
-      const activeAcpByProject = new Map<string, Set<string>>();
-      const activeTuiByProject = new Map<string, Set<string>>();
+      const acpByProject = new Map<string, Record<string, SessionSummary>>();
+      const tuiByProject = new Map<string, Record<string, TuiSessionState>>();
+      const tuiStatesByProject = new Map<string, Record<string, TuiAgentState>>();
 
-      const updateAllActive = () => {
+      const publish = () => {
         if (disposed) return;
-        const combined = new Set<string>();
-        for (const set of activeAcpByProject.values()) {
-          for (const id of set) combined.add(id);
+        const conversationStatuses = new Map<string, AgentStatus>();
+        const loadedProjects = new Set<string>();
+        for (const projectId of projectIds) {
+          const acp = acpByProject.get(projectId);
+          const tui = tuiByProject.get(projectId);
+          const tuiStates = tuiStatesByProject.get(projectId);
+          if (acp && tui && tuiStates) loadedProjects.add(projectId);
+          for (const convId of new Set([
+            ...Object.keys(tui ?? {}),
+            ...Object.keys(tuiStates ?? {}),
+          ])) {
+            const status = tuiAgentStatus(tui?.[convId], tuiStates?.[convId]);
+            if (status) conversationStatuses.set(convId, status);
+          }
+          for (const [convId, session] of Object.entries(acp ?? {})) {
+            conversationStatuses.set(convId, acpAgentStatus(session));
+          }
         }
-        for (const set of activeTuiByProject.values()) {
-          for (const id of set) combined.add(id);
-        }
-        setActiveSessions(combined);
-        setHasLoadedSessions(true);
+        setSessionSnapshot({ conversationStatuses, loadedProjects });
       };
 
       for (const projectId of projectIds) {
@@ -219,18 +213,12 @@ export function useCrossProjectActivity(automations: Automation[]): CrossProject
           scope,
           lingerMs: 15_000,
         });
-        const acpMember = acpSessions({ host, projectId });
         observe(
-          acpMember.states.list,
+          acpSessions({ host, projectId }).states.list,
           (snapshot) => {
-            const set = new Set<string>();
-            for (const [convId, sess] of Object.entries(snapshot.value ?? {})) {
-              if (isAcpSessionBusy(sess)) {
-                set.add(convId);
-              }
-            }
-            activeAcpByProject.set(projectId, set);
-            updateAllActive();
+            if (snapshot.status === 'loading') return;
+            acpByProject.set(projectId, snapshot.value ?? {});
+            publish();
           },
           { scope }
         );
@@ -239,18 +227,27 @@ export function useCrossProjectActivity(automations: Automation[]): CrossProject
           scope,
           lingerMs: 15_000,
         });
-        const tuiMember = tuiSessions({ host, projectId });
         observe(
-          tuiMember.states.list,
+          tuiSessions({ host, projectId }).states.list,
           (snapshot) => {
-            const set = new Set<string>();
-            for (const [convId, sess] of Object.entries(snapshot.value ?? {})) {
-              if (sess.status === 'starting' || sess.status === 'running') {
-                set.add(convId);
-              }
-            }
-            activeTuiByProject.set(projectId, set);
-            updateAllActive();
+            if (snapshot.status === 'loading') return;
+            tuiByProject.set(projectId, snapshot.value ?? {});
+            publish();
+          },
+          { scope }
+        );
+
+        const tuiAgentStates = remote(
+          conversationsContract.tui.agentStates,
+          client.tui.agentStates,
+          { scope, lingerMs: 15_000 }
+        );
+        observe(
+          tuiAgentStates({ host, projectId }).states.list,
+          (snapshot) => {
+            if (snapshot.status === 'loading') return;
+            tuiStatesByProject.set(projectId, snapshot.value ?? {});
+            publish();
           },
           { scope }
         );
@@ -300,9 +297,7 @@ export function useCrossProjectActivity(automations: Automation[]): CrossProject
     items,
     isLoading: isAnyStoreLoading,
     errors,
-    activeSessions,
-    hasLoadedSessions,
-    conversationStatuses,
+    ...sessionSnapshot,
   };
 }
 
@@ -316,8 +311,7 @@ function defaultTaskLookup(projectId: string, runId: string) {
 export function resolveActivityItemStatus(
   item: ActivityItem,
   conversationStatuses: Map<string, AgentStatus>,
-  activeSessions: Set<string>,
-  hasLoadedSessions: boolean,
+  loadedProjects: Set<string>,
   taskLookup: (
     projectId: string,
     runId: string
@@ -332,25 +326,16 @@ export function resolveActivityItemStatus(
   taskId: string | null;
   taskStore: TaskStore | undefined;
 } {
-  const {
-    taskId,
-    taskStore,
-    agentStatus: adoptedAgentStatus,
-  } = taskLookup(item.projectId, item.run.id);
+  const { taskId, taskStore, agentStatus: taskStatus } = taskLookup(item.projectId, item.run.id);
 
+  // The run's own conversation is more precise than the task-wide aggregate.
   const convId = item.run.conversationId;
-  const liveAgentStatus = convId ? (conversationStatuses.get(convId) ?? null) : null;
-  const agentStatus = adoptedAgentStatus ?? liveAgentStatus;
-
-  const isSessionActive = convId
-    ? hasLoadedSessions
-      ? activeSessions.has(convId)
-      : undefined
-    : false;
+  const liveStatus = convId ? conversationStatuses.get(convId) : undefined;
+  const agentStatus = liveStatus ?? taskStatus;
 
   const status = getActivityStatus(item.run.status, agentStatus, {
     hasTask: Boolean(taskId),
-    isSessionActive,
+    hasLoadedSessions: !convId || loadedProjects.has(item.projectId),
   });
 
   return { status, agentStatus, taskId, taskStore };
@@ -378,8 +363,7 @@ export const ActivityView = observer(function ActivityView({
     items: allItems,
     isLoading: isActivityLoading,
     errors,
-    activeSessions,
-    hasLoadedSessions,
+    loadedProjects,
     conversationStatuses,
   } = activity;
 
@@ -424,12 +408,7 @@ export const ActivityView = observer(function ActivityView({
   let failedCount = 0;
 
   const itemDetails = allItems.map((item) => {
-    const details = resolveActivityItemStatus(
-      item,
-      conversationStatuses,
-      activeSessions,
-      hasLoadedSessions
-    );
+    const details = resolveActivityItemStatus(item, conversationStatuses, loadedProjects);
     if (
       details.status === 'working' ||
       details.status === 'queued' ||

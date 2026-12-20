@@ -10,7 +10,11 @@ import {
   sessionSummarySchema,
   setOptionResultSchema,
 } from '@emdash/core/runtimes/acp/api/client';
-import { tuiAgentsContract, tuiSessionListSchema } from '@emdash/core/runtimes/tui-agents/api';
+import {
+  tuiAgentsContract,
+  tuiAgentStateListSchema,
+  tuiSessionListSchema,
+} from '@emdash/core/runtimes/tui-agents/api';
 import { attachmentErrorSchema } from '@emdash/core/services/attachments/api';
 import { conversationAttachmentsContract } from '@emdash/core/services/attachments/api';
 import type { Result } from '@emdash/shared';
@@ -100,6 +104,13 @@ const desktopTuiSessions = liveModel({
   },
 });
 
+const desktopTuiAgentStates = liveModel({
+  key: hostSessionsKey,
+  states: {
+    list: liveState({ data: tuiAgentStateListSchema }),
+  },
+});
+
 const conversationsAcpContract = defineContract({
   attach: runtimeFallibleProcedure(conversationKey, acpApiContract.attach.output),
   startSession: runtimeFallibleProcedure(
@@ -175,6 +186,7 @@ const conversationsTuiContract = defineContract({
   resize: runtimeFallibleProcedure(tuiAgentsContract.resize.input, tuiAgentsContract.resize.output),
   output: tuiAgentsContract.output,
   sessions: desktopTuiSessions,
+  agentStates: desktopTuiAgentStates,
 });
 
 export const conversationsDomain = 'conversations' as const;
