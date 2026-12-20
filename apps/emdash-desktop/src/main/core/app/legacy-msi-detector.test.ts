@@ -54,11 +54,18 @@ describe('detectLegacyMsiInstall', () => {
           registry(
             entry(
               'Emdash-MSI',
-              [stringValue('DisplayName', 'Emdash 1.2.20'), stringValue('InstallLocation', location), dwordValue('WindowsInstaller', 1)].join('\r\n')
+              [
+                stringValue('DisplayName', 'Emdash 1.2.20'),
+                stringValue('InstallLocation', location),
+                dwordValue('WindowsInstaller', 1),
+              ].join('\r\n')
             ),
             entry(
               'Emdash-NSIS',
-              [stringValue('DisplayName', 'Emdash 1.2.20'), stringValue('UninstallString', `"${location}\\Uninstall Emdash.exe" /S`)].join('\r\n')
+              [
+                stringValue('DisplayName', 'Emdash 1.2.20'),
+                stringValue('UninstallString', `"${location}\\Uninstall Emdash.exe" /S`),
+              ].join('\r\n')
             )
           ),
       })
@@ -74,7 +81,14 @@ describe('detectLegacyMsiInstall', () => {
         env: { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' },
         queryRegistry: async () =>
           registry(
-            entry('Emdash-MSI', [stringValue('DisplayName', 'Emdash 1.2.20'), expandValue('InstallLocation', location), dwordValue('WindowsInstaller', 1)].join('\r\n')),
+            entry(
+              'Emdash-MSI',
+              [
+                stringValue('DisplayName', 'Emdash 1.2.20'),
+                expandValue('InstallLocation', location),
+                dwordValue('WindowsInstaller', 1),
+              ].join('\r\n')
+            ),
             entry('Emdash-NSIS', nsisValues)
           ),
       })
@@ -101,6 +115,25 @@ describe('detectLegacyMsiInstall', () => {
     ).resolves.toBe(true);
   });
 
+  it('detects a quoted msiexec uninstall string', async () => {
+    await expect(
+      detectLegacyMsiInstall({
+        platform: 'win32',
+        installLocation,
+        queryRegistry: async () =>
+          entry(
+            'Emdash-MSI',
+            [
+              stringValue('DisplayName', 'Emdash 1.2.20'),
+              stringValue('InstallLocation', installLocation),
+              stringValue('UninstallString', '"C:\\Windows\\System32\\msiexec.exe" /X{1234}'),
+            ].join('\r\n')
+          ),
+        hasNsisUninstaller: async () => true,
+      })
+    ).resolves.toBe(true);
+  });
+
   it('rejects pure MSI installs without an NSIS entry or uninstaller', async () => {
     await expect(
       detectLegacyMsiInstall({
@@ -117,7 +150,8 @@ describe('detectLegacyMsiInstall', () => {
       detectLegacyMsiInstall({
         platform: 'win32',
         installLocation,
-        queryRegistry: async () => registry(entry('Emdash-MSI', msiValues), entry('Emdash-NSIS', nsisValues)),
+        queryRegistry: async () =>
+          registry(entry('Emdash-MSI', msiValues), entry('Emdash-NSIS', nsisValues)),
       })
     ).resolves.toBe(true);
   });
@@ -129,8 +163,22 @@ describe('detectLegacyMsiInstall', () => {
         installLocation,
         queryRegistry: async () =>
           registry(
-            entry('Other', [stringValue('DisplayName', 'Other App 1.2.20'), stringValue('InstallLocation', installLocation), dwordValue('WindowsInstaller', 1)].join('\r\n')),
-            entry('WrongPath', [stringValue('DisplayName', 'Emdash 1.2.20'), stringValue('InstallLocation', 'C:\\Other\\Emdash'), dwordValue('WindowsInstaller', 1)].join('\r\n'))
+            entry(
+              'Other',
+              [
+                stringValue('DisplayName', 'Other App 1.2.20'),
+                stringValue('InstallLocation', installLocation),
+                dwordValue('WindowsInstaller', 1),
+              ].join('\r\n')
+            ),
+            entry(
+              'WrongPath',
+              [
+                stringValue('DisplayName', 'Emdash 1.2.20'),
+                stringValue('InstallLocation', 'C:\\Other\\Emdash'),
+                dwordValue('WindowsInstaller', 1),
+              ].join('\r\n')
+            )
           ),
       })
     ).resolves.toBe(false);

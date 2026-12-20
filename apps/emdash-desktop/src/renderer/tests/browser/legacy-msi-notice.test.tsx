@@ -2,10 +2,7 @@ import '@emdash/ui/style.css';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  LegacyMsiNotice,
-  LEGACY_MSI_NOTICE_DISMISSED,
-} from '@renderer/app/legacy-msi-notice';
+import { LegacyMsiNotice, LEGACY_MSI_NOTICE_DISMISSED } from '@renderer/app/legacy-msi-notice';
 
 const mocks = vi.hoisted(() => ({
   getPlatform: vi.fn<() => Promise<string>>(),

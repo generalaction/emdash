@@ -50,7 +50,10 @@ function parseRegistryValue(value: string, env: NodeJS.ProcessEnv): RegistryValu
   return undefined;
 }
 
-function parseRegistryExport(output: string, env: NodeJS.ProcessEnv = process.env): RegistryEntry[] {
+function parseRegistryExport(
+  output: string,
+  env: NodeJS.ProcessEnv = process.env
+): RegistryEntry[] {
   const entries: RegistryEntry[] = [];
   let entry: RegistryEntry | undefined;
   const lines = output.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -110,10 +113,10 @@ function entryLocation(entry: RegistryEntry): string | undefined {
 }
 
 function isMsiEntry(entry: RegistryEntry): boolean {
+  const executable = uninstallExecutable(entry.UninstallString);
   return (
     entry.WindowsInstaller === 1 ||
-    (typeof entry.UninstallString === 'string' &&
-      /(?:^|[\\/\s])msiexec(?:\.exe)?(?:\s|$)/i.test(entry.UninstallString))
+    (executable !== undefined && /(?:^|[\\/])msiexec(?:\.exe)?$/i.test(executable))
   );
 }
 
