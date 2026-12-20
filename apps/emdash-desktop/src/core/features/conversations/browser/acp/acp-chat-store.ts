@@ -152,6 +152,7 @@ export class AcpChatStore {
     const manager = conversationRegistry.get(taskId);
     const conversation = manager?.conversations.get(conversationId)?.data;
     const handoff = manager?.pendingAcpReturns?.get(conversationId);
+    handoff?.dispose?.();
     manager?.pendingAcpReturns?.delete(conversationId);
     this._returnEdit = handoff?.edit;
     this.historyKnown = conversation !== undefined && !conversation.sessionId;
@@ -680,12 +681,7 @@ export class AcpChatStore {
 
   rememberQueuedPrompts(): void {
     const state = this.session?.sessionState.current();
-    if (
-      !state?.queuedPrompts.length ||
-      state.returnedPrompts?.length ||
-      !this._draftSpace.isHydrated
-    )
-      return;
+    if (!state || state.returnedPrompts?.length || !this._draftSpace.isHydrated) return;
     const manager = conversationRegistry.get(this.taskId);
     const member = manager?.conversations.get(this.conversationId)?.data;
     const generation = manager?.localAcpGeneration;
@@ -707,7 +703,10 @@ export class AcpChatStore {
     // snapshot. Core still decides whether that prompt was actually refused.
     const last = state.transcript?.activeTurn?.items.at(-1);
     if (last?.kind === 'message' && last.role === 'user' && last.promptId) ids.add(last.promptId);
+    if (!ids.size) return;
     const edit = this.queuedPromptEdit;
+    const previous = manager.pendingAcpReturns.get(this.conversationId);
+    previous?.dispose?.();
     manager.pendingAcpReturns.set(
       this.conversationId,
       new ClosedQueue(

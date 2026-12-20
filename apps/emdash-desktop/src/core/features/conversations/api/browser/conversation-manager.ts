@@ -52,6 +52,8 @@ export type ConversationInitialSizeResolver = (
 export interface PendingAcpReturn {
   edit?: { id: string; text: string };
   suspend?(manager: ConversationManagerStore, conversationId: string): void;
+  onNonSuspended?(): void;
+  dispose?(): void;
   pending?: Promise<void>;
   seed?: AcpDraftState;
   restoredIds?: Set<string>;
@@ -152,7 +154,7 @@ export class ConversationManagerStore implements Disposable {
     this._membershipChangesDuringLoad?.add(conversationId);
     const conversation = this.conversations.get(conversationId);
     const session = this.sessions.get(conversationId);
-    this.pendingAcpReturns.delete(conversationId);
+    this.removePendingAcpReturn(conversationId);
     this.conversations.delete(conversationId);
     this.sessions.delete(conversationId);
     if (dispose) {
@@ -293,7 +295,7 @@ export class ConversationManagerStore implements Disposable {
         generation: this.localAcpGeneration,
       }),
       ({ host, accessKind, generation }, previous) => {
-        if (generation !== previous?.generation) this.pendingAcpReturns.clear();
+        if (generation !== previous?.generation) this.clearPendingAcpReturns();
         if (
           previous?.host === host &&
           previous.accessKind === accessKind &&
@@ -317,7 +319,7 @@ export class ConversationManagerStore implements Disposable {
             member.states.list,
             (snapshot) => {
               if (scope.disposed) return;
-              if (snapshot.status !== 'live') this.pendingAcpReturns.clear();
+              if (snapshot.status !== 'live') this.clearPendingAcpReturns();
               this.handleAcpSessionListChanged(snapshot.value ?? {});
             },
             { scope }
@@ -336,8 +338,9 @@ export class ConversationManagerStore implements Disposable {
     runInAction(() => {
       // A dequeue can precede a refusal. Zero is not a delivery receipt.
       for (const [id, entry] of this.pendingAcpReturns) {
-        if (!list[id] || !this.conversations.has(id)) this.pendingAcpReturns.delete(id);
+        if (!list[id] || !this.conversations.has(id)) this.removePendingAcpReturn(id);
         else if (list[id].suspended) entry.suspend?.(this, id);
+        else entry.onNonSuspended?.();
       }
       this._hasObservedAcpSessions = true;
       this.activeAcpSessionIds.clear();
@@ -584,7 +587,7 @@ export class ConversationManagerStore implements Disposable {
 
   dispose(): void {
     this._disposed = true;
-    this.pendingAcpReturns.clear();
+    this.clearPendingAcpReturns();
     this.list.dispose();
     this._disposeHostReaction();
     this.offAgentStatusChanged?.();
@@ -602,6 +605,17 @@ export class ConversationManagerStore implements Disposable {
     for (const session of this.sessions.values()) {
       session.destroy();
     }
+  }
+
+  private removePendingAcpReturn(conversationId: string): void {
+    const entry = this.pendingAcpReturns.get(conversationId);
+    entry?.dispose?.();
+    this.pendingAcpReturns.delete(conversationId);
+  }
+
+  private clearPendingAcpReturns(): void {
+    for (const entry of this.pendingAcpReturns.values()) entry.dispose?.();
+    this.pendingAcpReturns.clear();
   }
 
   private createSession(conversation: Conversation): PtySession {

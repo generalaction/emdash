@@ -13,11 +13,17 @@ const calls = vi.hoisted(() => ({
   info: vi.fn(),
   error: vi.fn(),
 }));
+const live = vi.hoisted(() => ({
+  observe: vi.fn(),
+  remote: vi.fn(),
+  listener: undefined as ((snapshot: { value: unknown }) => void) | undefined,
+}));
 vi.mock('@core/features/conversations/api/browser/client', () => ({
   getConversationsClient: calls.acp,
 }));
 vi.mock('@core/primitives/mementos/browser', () => ({ getMementoClient: calls.mementos }));
 vi.mock('@emdash/ui/react/primitives', () => ({ toast: { info: calls.info, error: calls.error } }));
+vi.mock('@emdash/wire/state', () => ({ observe: live.observe, remote: live.remote }));
 vi.mock('@core/features/editor/api/browser/open-file-in-file-editor', () => ({
   makeFileLinkHandlers: () => ({}),
 }));
@@ -29,6 +35,7 @@ vi.mock('@core/features/terminals/api/browser/pty/pty', () => ({
 
 function fixture(text = 'prior', editing = false) {
   vi.clearAllMocks();
+  live.listener = undefined;
   const manager = new ConversationManagerStore(
     'p',
     't',
@@ -66,7 +73,11 @@ function fixture(text = 'prior', editing = false) {
     },
     { id: 'unrelated', text: 'other' },
   ];
-  const snapshot = vi.fn(async () => ({ data: { suspended: true, returnedPrompts } }));
+  let state: { suspended: true; returnedPrompts: typeof returnedPrompts } = {
+    suspended: true,
+    returnedPrompts,
+  };
+  const snapshot = vi.fn(async () => ({ data: state }));
   const remove = vi.fn(async () => ({ success: true }));
   calls.acp.mockResolvedValue({
     acp: { session: { state: () => ({ snapshot }) }, deleteQueuedPrompt: remove },
@@ -76,7 +87,9 @@ function fixture(text = 'prior', editing = false) {
   const draft = {
     ready: Promise.resolve(),
     hasStoredValue: true,
-    value: base,
+    get value() {
+      return saved;
+    },
     update: vi.fn((value: AcpDraftState) => {
       saved = value;
     }),
@@ -91,7 +104,25 @@ function fixture(text = 'prior', editing = false) {
   const edit = editing ? { id: 'one', text: 'unsaved' } : undefined;
   const marker = new ClosedQueue(new Set(['one']), 1, base, edit);
   manager.pendingAcpReturns.set('c', marker);
-  return { manager, emit, marker, remove, create, draft, row, snapshot, edit, returnedPrompts };
+  live.remote.mockReturnValue(() => ({ states: { state: {} } }));
+  live.observe.mockImplementation((_node, listener) => {
+    live.listener = listener;
+  });
+  return {
+    manager,
+    emit,
+    marker,
+    remove,
+    create,
+    draft,
+    row,
+    snapshot,
+    edit,
+    returnedPrompts,
+    setReturned: (next: typeof returnedPrompts) => {
+      state = { suspended: true, returnedPrompts: next };
+    },
+  };
 }
 
 describe('a queued local chat after final release', () => {
@@ -192,6 +223,67 @@ describe('a queued local chat after final release', () => {
       expect(calls.info).not.toHaveBeenCalled();
       expect(calls.error).toHaveBeenCalledOnce();
       expect(x.manager.pendingAcpReturns.size).toBe(0);
+    } finally {
+      x.manager.dispose();
+    }
+  });
+
+  it('appends a late returned prompt through the live state watcher', async () => {
+    const x = fixture();
+    try {
+      const late = { id: 'late', text: 'late' };
+      const marker = new ClosedQueue(new Set(['one', late.id]), 1, x.draft.value);
+      x.manager.pendingAcpReturns.set('c', marker);
+      x.emit('closed', true);
+      await marker.pending;
+      expect(x.draft.update).toHaveBeenCalledWith({
+        version: '1',
+        text: 'prior\n\nfirst',
+        attachments: [{ id: 'image', mimeType: 'image/png' }],
+      });
+      expect(x.manager.pendingAcpReturns.get('c')).toBe(marker);
+      expect(live.listener).toBeDefined();
+
+      x.setReturned([late]);
+      live.listener?.({ value: { suspended: true, returnedPrompts: [late] } });
+      await marker.pending;
+      expect(x.draft.update).toHaveBeenLastCalledWith({
+        version: '1',
+        text: 'prior\n\nfirst\n\nlate',
+        attachments: [{ id: 'image', mimeType: 'image/png' }],
+      });
+      expect(x.remove.mock.calls).toEqual([
+        [{ conversationId: 'c', id: 'one' }],
+        [{ conversationId: 'c', id: late.id }],
+      ]);
+      expect(calls.error).not.toHaveBeenCalled();
+      expect(x.manager.pendingAcpReturns.size).toBe(0);
+
+      const updates = x.draft.update.mock.calls.length;
+      live.listener?.({ value: { suspended: true, returnedPrompts: [late] } });
+      await Promise.resolve();
+      expect(x.draft.update).toHaveBeenCalledTimes(updates);
+    } finally {
+      x.manager.dispose();
+    }
+  });
+
+  it('stops the watcher when the session becomes non-suspended', async () => {
+    const x = fixture();
+    try {
+      const marker = new ClosedQueue(new Set(['one', 'late']), 1, x.draft.value);
+      x.manager.pendingAcpReturns.set('c', marker);
+      x.emit('closed', true);
+      await marker.pending;
+      expect(live.listener).toBeDefined();
+      x.manager.pendingAcpReturns.get('c')?.onNonSuspended?.();
+      x.setReturned([{ id: 'late', text: 'late' }]);
+      live.listener?.({
+        value: { suspended: true, returnedPrompts: [{ id: 'late', text: 'late' }] },
+      });
+      await Promise.resolve();
+      expect(x.draft.update).toHaveBeenCalledTimes(1);
+      expect(x.manager.pendingAcpReturns.get('c')).toBe(marker);
     } finally {
       x.manager.dispose();
     }

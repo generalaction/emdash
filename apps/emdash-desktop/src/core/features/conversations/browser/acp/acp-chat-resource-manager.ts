@@ -75,7 +75,11 @@ export class AcpChatResourceManager {
       entry.store.dispose();
     }
     this._entries.clear();
-    conversationRegistry.get(this.taskId)?.pendingAcpReturns?.clear();
+    const pending = conversationRegistry.get(this.taskId)?.pendingAcpReturns;
+    if (pending) {
+      for (const entry of pending.values()) entry.dispose?.();
+      pending.clear();
+    }
   }
 }
 
