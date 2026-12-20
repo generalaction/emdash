@@ -1,5 +1,9 @@
 import { Alert } from '@emdash/ui/react/primitives';
 import { useEffect, useState } from 'react';
+import {
+  ARTIFACT_PREFIX,
+  PRODUCT_NAME,
+} from '@core/primitives/app-identity/api/app-identity';
 import { getHostClient } from '@core/primitives/desktop-host/browser/host-client';
 
 export const LEGACY_MSI_NOTICE_DISMISSED = 'emdash:legacy-msi-notice-dismissed:v1';
@@ -39,9 +43,10 @@ export function LegacyMsiNotice() {
       >
         <Alert.Title>Legacy Windows installer detected</Alert.Title>
         <Alert.Description>
-          Do not uninstall the older Emdash version shown as a .msi entry in Windows Settings › Apps
-          because it shares this install folder. If it was already removed, re-run emdash-x64.exe to
-          restore Emdash without touching your projects, chats, or settings.
+          Do not uninstall the older {PRODUCT_NAME} version shown as a .msi entry in Windows Settings
+          › Apps because it shares this install folder. If it was already removed, re-run{' '}
+          {ARTIFACT_PREFIX}-x64.exe to restore {PRODUCT_NAME} without touching your projects, chats,
+          or settings.
         </Alert.Description>
       </Alert.Root>
     </div>
