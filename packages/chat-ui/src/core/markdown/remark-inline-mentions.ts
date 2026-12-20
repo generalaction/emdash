@@ -17,7 +17,7 @@
  * can be built once at module scope and reused across calls.
  */
 
-import { AT_BARE_PATTERN, SLASH_PATTERN } from '@emdash/shared/markdown';
+import { AT_BARE_PATTERN, SLASH_PATTERN, stringifyMention } from '@emdash/shared/markdown';
 import type { Link, Parent, Root, Text } from 'mdast';
 import { toString } from 'mdast-util-to-string';
 import { SKIP, visit } from 'unist-util-visit';
@@ -56,8 +56,10 @@ export function remarkInlineMentions() {
         // Strip the trailing '@' from the preceding text.
         textNode.value = textNode.value.slice(0, -1);
 
-        const label = writtenLabel(node, String(file.value)) ?? toString(node);
-        const target = node.url; // angle-bracket wrapping already stripped by remark
+        const source = String(file.value);
+        const label = writtenLabel(node, source) ?? toString(node);
+        const fileTarget = canonicalFileTarget(node, source, label);
+        const target = fileTarget?.target ?? node.url;
         const meta = mentionProvider.resolve(target, uri) ?? null;
 
         const mention: MdastMention = {
@@ -70,6 +72,10 @@ export function remarkInlineMentions() {
           iconClass: meta?.iconClass,
           iconUrl: meta?.iconUrl,
         };
+
+        if (fileTarget?.literalBackslash && mention.mentionKind === 'file') {
+          mention.literalBackslash = true;
+        }
 
         // Replace the link node with the mention node.
         parent.children[index] = mention as unknown as (typeof parent.children)[number];
@@ -88,6 +94,42 @@ export function remarkInlineMentions() {
       return [SKIP, index + replacements.length] as [typeof SKIP, number];
     });
   };
+}
+
+/**
+ * Remark decodes character references even in file paths. Prefer the literal
+ * path only for an exact composer spelling. Identical handwritten mentions
+ * are indistinguishable. Keep aliases, titles, references and schemes as Markdown.
+ */
+function canonicalFileTarget(
+  node: Link,
+  source: string,
+  label: string
+): { target: string; literalBackslash: boolean } | undefined {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  const labelEnd = node.children.at(-1)?.position?.end.offset;
+  if (node.title != null || start == null || end == null || labelEnd == null) return;
+
+  // Stay inside this link and undo only the writer's angle-destination escapes.
+  const dest = source.slice(labelEnd + 2, end - 1);
+  if (dest === node.url || !/[&\\]/.test(dest) || /[\r\n]/.test(dest)) return;
+  const target = dest.startsWith('<') ? dest.slice(1, -1).replace(/\\([\\<>])/g, '$1') : dest;
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/|\\\\|[?#])/i.test(node.url)) return;
+
+  // Picker paths use '/' even on Windows. A POSIX basename can contain a backslash.
+  // Also accept a backslash-only path serialized with its short basename.
+  const parts = target.split('/');
+  if (parts.some((part) => !part || part === '.' || part === '..')) return;
+  const shortName = parts.length === 1 ? target.split('\\').at(-1) : undefined;
+  if (label !== parts.at(-1) && label !== shortName) return;
+
+  const serialized = stringifyMention({ label, target, kind: 'file' });
+  if (source.slice(start - 1, end) !== serialized) return;
+
+  // A short Windows-style label can recover entities, but only the full
+  // portable basename identifies a literal backslash on POSIX.
+  return { target, literalBackslash: label === parts.at(-1) && target.includes('\\') };
 }
 
 /**

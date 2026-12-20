@@ -92,6 +92,7 @@ function phrasingsToRuns(
         kind: 'mention',
         label: displayLabel,
         id: m.target ?? m.label,
+        ...(m.literalBackslash && { literalBackslash: true }),
         name: m.name,
         mentionKind: m.mentionKind,
         iconClass: m.iconClass,

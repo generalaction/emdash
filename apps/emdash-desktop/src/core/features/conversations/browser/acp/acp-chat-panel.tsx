@@ -827,7 +827,7 @@ export const AcpChatPanel = observer(function AcpChatPanel() {
       onClickMention: (arg: Parameters<NonNullable<ChatCommands['onClickMention']>>[0]) => {
         if (!store) return;
         if (arg.kind === 'file') {
-          fileCommands?.openMentionFile(arg.id);
+          fileCommands?.openMentionFile(arg.id, arg.literalBackslash);
           return;
         }
         if (arg.kind === 'issue') {

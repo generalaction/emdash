@@ -80,6 +80,20 @@ describe('createTranscriptFileCommands', () => {
     expect(openFile).toHaveBeenCalledWith('project-1', 'task-1', 'src/app.ts', { line: 42 });
   });
 
+  it('forwards the literal hint only for the marked mention', () => {
+    const open = vi.fn(async () => {});
+    const commands = createTranscriptFileCommands({ projectId: 'p', taskId: 't' }, open);
+    const path = String.raw`src/a\plain.ts`;
+    commands.openMentionFile(path, true);
+    commands.openMentionFile(path);
+    commands.onOpenFile({ path, itemId: 'm', source: 'diff' });
+    expect(open.mock.calls).toStrictEqual([
+      ['p', 't', path, { literalBackslash: true }],
+      ['p', 't', path],
+      ['p', 't', path],
+    ]);
+  });
+
   it('opens every chat file source and file mention in the adjacent pane', () => {
     const openFile = vi.fn(async () => {});
     const commands = createTranscriptFileCommands(
