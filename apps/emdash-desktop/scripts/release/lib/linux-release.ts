@@ -47,7 +47,13 @@ function linuxNativeModuleRequirements(arch: LinuxArch): LinuxNativeModuleRequir
     },
     {
       moduleName: 'node-pty',
-      pathSuffixes: ['node_modules/node-pty/build/Release/pty.node'],
+      // lib/utils.js tries build/Release, then build/Debug, then the prebuild for the platform.
+      // Desktop releases rebuild node-pty from source; installs without a build load the prebuild.
+      pathSuffixes: [
+        'node_modules/node-pty/build/Release/pty.node',
+        'node_modules/node-pty/build/Debug/pty.node',
+        `node_modules/node-pty/prebuilds/linux-${arch}/pty.node`,
+      ],
     },
     {
       moduleName: '@parcel/watcher',
