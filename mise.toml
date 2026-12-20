@@ -3,5 +3,5 @@
 # authoritative pins live in package.json (`devEngines.runtime` for Node,
 # `packageManager` for pnpm) and any pnpm on PATH enforces them itself.
 [tools]
-node = "24.14.0"
+node = "24.15.0"
 pnpm = "10.28.2"
