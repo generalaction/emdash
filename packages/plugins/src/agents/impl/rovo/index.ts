@@ -5,6 +5,7 @@ import {
 import { buildStandardCommand } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { createNativeAcpBehavior } from '../../helpers/acp-stdio';
 import { icon } from './icon';
+import { rovoMcpAdapter } from './mcp';
 
 const installScript = 'curl -fsSL https://acli.atlassian.com/plugins/rovodev/install | bash';
 
@@ -35,6 +36,11 @@ export const plugin = definePlugin(
         kind: 'none',
       },
     },
+    mcp: {
+      kind: 'supported',
+      scope: 'global',
+      supportedTransports: ['stdio', 'http'],
+    },
     prompt: {
       kind: 'pty-only',
     },
@@ -57,4 +63,5 @@ export const provider = registerPluginBehavior(plugin, {
         autoApproveFlag: '--yolo',
       }),
   },
+  mcp: rovoMcpAdapter(),
 });

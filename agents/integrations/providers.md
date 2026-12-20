@@ -181,6 +181,9 @@ you select an OrcaRouter model from the OpenCode model picker.
   The initial prompt follows `--` because Bob rejects a positional that looks like an option.
   Emdash never passes `--accept-license` or `--trust`; auto-trusted worktrees are recorded in
   `~/.bob/trustedFolders.json`, and MCP servers sync to `~/.bob/settings/mcp.json`.
+- Rovo Dev runs `rovo run` in terminal mode and `rovo acp` in chat mode. MCP servers sync to
+  `~/.rovo/mcp.json`, the file `rovo mcp` opens, and each one names its `transport`. An SSE
+  server keeps `transport: "sse"` when it is saved again.
 
 ## Adding Or Changing A Provider
 
