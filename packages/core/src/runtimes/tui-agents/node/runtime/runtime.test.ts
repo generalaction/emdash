@@ -148,6 +148,34 @@ describe('TuiAgentsRuntime', () => {
     expect(spawner.processes).toHaveLength(0);
   });
 
+  it('recovers without replaying the prompt and accepts it again on a new start', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { runtime, spawner, agentHost } = createRuntime();
+    const input = startInput({ chosenSessionId: 'conversation-1' });
+    try {
+      await runtime.startSession(input);
+      spawner.processes[0]!.emitExit({ exitCode: 0, signal: 'SIGTERM' });
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(spawner.processes).toHaveLength(2);
+      expect(agentHost.buildPromptCommand).toHaveBeenLastCalledWith(
+        'test',
+        expect.objectContaining({ isResuming: false, initialPrompt: undefined })
+      );
+
+      await runtime.stopSession(input.conversationId);
+      await runtime.startSession(input);
+      expect(spawner.processes).toHaveLength(3);
+      expect(agentHost.buildPromptCommand).toHaveBeenLastCalledWith(
+        'test',
+        expect.objectContaining({ isResuming: false, initialPrompt: 'hello' })
+      );
+    } finally {
+      await runtime.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['fresh', 'resume'] as const)(
     'recovers a %s launch using the session id captured after switching sessions',
     async (mode) => {
@@ -192,6 +220,18 @@ describe('TuiAgentsRuntime', () => {
           providerSessionId: 'switched-session',
           resumeOutcome: 'loaded',
         });
+
+        // Only an explicit resume still has a prompt awaiting its first fresh launch.
+        spawner.processes[1]!.emitExit({ exitCode: 1, signal: null });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(spawner.processes).toHaveLength(3);
+        expect(agentHost.buildPromptCommand).toHaveBeenLastCalledWith(
+          'test',
+          expect.objectContaining({
+            isResuming: false,
+            initialPrompt: mode === 'resume' ? 'hello' : undefined,
+          })
+        );
       } finally {
         await runtime.dispose();
         vi.useRealTimers();

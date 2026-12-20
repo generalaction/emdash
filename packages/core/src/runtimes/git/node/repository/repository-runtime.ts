@@ -41,6 +41,7 @@ export class GitRepositoryRuntime {
         remotes: (key, scope) => this.repositoryState<GitRemotesState>(key, 'remotes', scope),
       },
       {
+        publish: { refs: 'replace-if-changed' },
         mutations: {
           addRemote: (context) => this.run(context.key, (resource) => resource.addRemote(context)),
           removeRemote: (context) =>

@@ -49,6 +49,8 @@ export interface PageSidebarMenuProps {
   draggable?: boolean;
   className?: string;
   header?: React.ReactNode;
+  /** Navigation control shown alongside the header in a narrow responsive layout. */
+  compactMenu?: React.ReactNode;
   footer?: React.ReactNode;
   emptyMessage?: string;
 }
@@ -81,6 +83,7 @@ function PageSidebarMenu({
   draggable = false,
   className,
   header,
+  compactMenu,
   footer,
   emptyMessage,
 }: PageSidebarMenuProps) {
@@ -90,6 +93,7 @@ function PageSidebarMenu({
 
   return (
     <div className={cx(styles.wrapper, className)} style={wrapperStyle}>
+      {compactMenu && <div className={styles.compactMenu}>{compactMenu}</div>}
       {header && <div className={styles.header}>{header}</div>}
       <nav className={styles.nav}>
         {items.length === 0 && emptyMessage && (
@@ -110,6 +114,7 @@ function PageSidebarMenu({
             <button
               key={id}
               type="button"
+              aria-current={compactMenu && isActive ? 'page' : undefined}
               onClick={() => onSelect(item)}
               className={styles.navItem({ active: isActive })}
             >

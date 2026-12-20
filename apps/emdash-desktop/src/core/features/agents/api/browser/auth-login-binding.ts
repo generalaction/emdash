@@ -3,6 +3,7 @@ import type { AgentConfigList, AuthStatusModelState } from '@emdash/core/runtime
 import type { Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
+import { WireError } from '@emdash/wire/rpc';
 import { remote, whenReady, type Readable } from '@emdash/wire/state';
 import type { Terminal } from '@xterm/xterm';
 import { observable } from 'mobx';
@@ -16,6 +17,7 @@ type AuthStatusHandle = {
   current(): AuthStatusModelState;
   /** True once the login started after `trackLogin` has ended successfully while signed in. */
   loginSucceeded(): boolean;
+  canSkipOutput(): boolean;
   trackLogin(): void;
   dispose(): Promise<void>;
 };
@@ -27,6 +29,7 @@ export class AcpAuthLoginBinding {
     readonly host: HostRef,
     readonly providerId: string,
     readonly status: AuthStatusHandle,
+    readonly hasOutput: boolean,
     private readonly cancellation: { cancelOnDispose: boolean }
   ) {}
 
@@ -88,7 +91,17 @@ export class AcpAuthLoginBinding {
       });
       scope.add(() => output.dispose());
 
-      await scope.run('attach-output', () => output.ready).value();
+      let hasOutput = true;
+      const ready = output.ready.catch((error: unknown) => {
+        // The host releases output between publishing the exit and refreshing auth.
+        // Keep watching status in that window. Only loginSucceeded can complete the dialog.
+        if (error instanceof WireError && error.code === 'NOT_FOUND' && status.canSkipOutput()) {
+          hasOutput = false;
+          return output.dispose();
+        }
+        throw error;
+      });
+      await scope.run('attach-output', () => ready).value();
 
       return new AcpAuthLoginBinding(
         scope,
@@ -96,6 +109,7 @@ export class AcpAuthLoginBinding {
         args.host,
         args.providerId,
         status,
+        hasOutput,
         cancellation
       );
     } catch (error) {
@@ -105,14 +119,14 @@ export class AcpAuthLoginBinding {
   }
 
   sendInput(data: string): void {
-    if (this.scope.disposed) return;
+    if (!this.hasOutput || this.scope.disposed) return;
     this.scope.run('send-login-input', (signal) =>
       this.client.sendLoginInput({ host: this.host, providerId: this.providerId, data }, { signal })
     );
   }
 
   resize(cols: number, rows: number): void {
-    if (this.scope.disposed) return;
+    if (!this.hasOutput || this.scope.disposed) return;
     this.resizeRun?.cancel(new Error('Login resize superseded'));
     const run = this.scope.run('resize-login', (signal) =>
       this.client.resizeLogin(
@@ -166,6 +180,17 @@ function createAuthStatusHandle(
     ready: whenReady(agents, { scope }).then(() => undefined),
     current: read,
     loginSucceeded: () => login?.succeeded ?? false,
+    canSkipOutput: () => {
+      // An earlier probe can clear a running login before its exit is published.
+      // Status alone is enough for the attached terminal, never for a missing log.
+      if (login?.succeeded) return login.verifiedExit === true;
+      const record = read().login;
+      return (
+        record?.startedAt === login?.startedAt &&
+        record?.exit?.exitCode === 0 &&
+        record.exit.signal === null
+      );
+    },
     trackLogin: () => {
       const previous = read();
       login = { before: previous.login?.startedAt, previous, succeeded: false };
@@ -180,6 +205,7 @@ type LoginTracking = {
   startedAt?: number;
   previous: AuthStatusModelState;
   succeeded: boolean;
+  verifiedExit?: boolean;
 };
 
 function trackLoginOutcome(login: LoginTracking, state: AuthStatusModelState): void {
@@ -198,6 +224,7 @@ function trackLoginOutcome(login: LoginTracking, state: AuthStatusModelState): v
     (exit
       ? exit.exitCode === 0 && exit.signal === null && state.login === null
       : previous.status.kind !== 'authenticated');
+  login.verifiedExit = login.succeeded && Boolean(exit);
 }
 
 function errorMessage(result: Result<unknown, { type: string; message?: string }>): string {

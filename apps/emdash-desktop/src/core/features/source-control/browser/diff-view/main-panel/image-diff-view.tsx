@@ -1,5 +1,6 @@
 import type { GitFileSource } from '@emdash/core/runtimes/git/api';
 import { useQuery } from '@tanstack/react-query';
+import { toJS } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 import { readImageFile } from '@core/features/files/api/browser/file-content';
@@ -50,7 +51,8 @@ function gitSourceForRef(ref: GitRef): GitFileSource | null {
   if (ref.kind === 'head') return { kind: 'head' };
   if (ref.kind === 'staged') return { kind: 'index' };
   if (ref.kind === 'unstaged') return null;
-  return { kind: 'revision', revision: ref };
+  // DiffTabResource observes refs deeply. Wire's MessagePort cannot clone MobX proxies.
+  return { kind: 'revision', revision: toJS(ref) };
 }
 
 function downloadErrorState(error: { type: string }): SideState {

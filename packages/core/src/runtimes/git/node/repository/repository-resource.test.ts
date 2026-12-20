@@ -1,10 +1,26 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setImmediate as turn } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { err, ok } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import { deferred } from '@emdash/shared/testing';
+import type { LiveUpdate } from '@emdash/wire/rpc';
 import { snapshot } from '@emdash/wire/state';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { gitRefsStateSchema, type GitRefsState } from '#runtimes/git/api';
+import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
-import type { GitRepository } from './git-repository';
+import { GitRuntime } from '#runtimes/git/node/git-runtime';
+import { hostPath } from '#runtimes/git/node/testing/paths';
+import type { IWatchService } from '#services/fs-watch/api';
+import { GitRepository } from './git-repository';
 import { RepositoryResource } from './repository-resource';
+import { GitRepositoryRuntime } from './repository-runtime';
+
+const execFileAsync = promisify(execFile);
 
 const identity = {
   repositoryId: 'repo',
@@ -162,5 +178,177 @@ describe('RepositoryResource remote mutations', () => {
       remotes: [{ name: 'origin', url: 'https://example.com/repo.git' }],
     });
     await resource.dispose();
+  });
+});
+
+function createNoopWatchService(): IWatchService {
+  return {
+    watch: () => ({ ready: async () => ok(undefined), release: async () => {} }),
+    dispose: async () => {},
+  };
+}
+
+describe('GitRepositoryRuntime refs publication', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('skips publishing unchanged refs after a real no-op fetch and publishes real remote updates', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'emdash-refs-noop-fetch-'));
+    const bare = path.join(root, 'remote.git');
+    const seed = path.join(root, 'seed');
+    const work = path.join(root, 'work');
+    const runtime = new GitRuntime({ watcher: createNoopWatchService() });
+
+    try {
+      await execFileAsync('git', ['init', '--bare', '-b', 'main', bare]);
+      await execFileAsync('git', ['init', '-b', 'main', seed]);
+      await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: seed });
+      await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: seed });
+      await writeFile(path.join(seed, 'file.txt'), 'v1\n', 'utf8');
+      await execFileAsync('git', ['add', 'file.txt'], { cwd: seed });
+      await execFileAsync('git', ['commit', '-m', 'init'], { cwd: seed });
+      await execFileAsync('git', ['remote', 'add', 'origin', bare], { cwd: seed });
+      await execFileAsync('git', ['push', '-u', 'origin', 'main'], { cwd: seed });
+      await execFileAsync('git', ['clone', bare, work]);
+      const realWork = await realpath(work);
+      const localMainBefore = (
+        await execFileAsync('git', ['rev-parse', 'refs/heads/main'], { cwd: realWork })
+      ).stdout.trim();
+
+      const getRefsSpy = vi.spyOn(GitRepository.prototype, 'getRefs');
+      const selector = { repository: hostPath(realWork) };
+      const lease = runtime.repository.model.acquireState(selector, 'refs');
+      const source = await lease.ready();
+      const updates: LiveUpdate[] = [];
+      const unsubscribe = await source.subscribe((update) => updates.push(update));
+
+      try {
+        const callsBeforeNoop = getRefsSpy.mock.calls.length;
+        expect(
+          await runtime.repository.fetch(
+            { ...selector, remote: 'origin' },
+            { jobId: 'fetch-noop-1', signal: new AbortController().signal, progress: () => {} }
+          )
+        ).toEqual(ok(undefined));
+        await vi.waitFor(
+          () => expect(getRefsSpy.mock.calls.length).toBeGreaterThan(callsBeforeNoop),
+          { timeout: 5_000 }
+        );
+        await Promise.all(getRefsSpy.mock.results.map((result) => result.value));
+        await turn();
+        expect(updates).toHaveLength(0);
+
+        await writeFile(path.join(seed, 'file.txt'), 'v2\n', 'utf8');
+        await execFileAsync('git', ['commit', '-am', 'upstream update'], { cwd: seed });
+        await execFileAsync('git', ['push', 'origin', 'main'], { cwd: seed });
+        const upstreamOid = (
+          await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: seed })
+        ).stdout.trim();
+
+        expect(
+          await runtime.repository.fetch(
+            { ...selector, remote: 'origin' },
+            { jobId: 'fetch-changed', signal: new AbortController().signal, progress: () => {} }
+          )
+        ).toEqual(ok(undefined));
+        await vi.waitFor(() => expect(updates).toHaveLength(1), { timeout: 5_000 });
+        expect(updates[0]?.delta).toHaveLength(1);
+        const afterChanged = (await source.snapshot()).data as GitRefsState;
+        expect(afterChanged.branches).toContainEqual(
+          expect.objectContaining({
+            type: 'remote',
+            ref: 'refs/remotes/origin/main',
+            oid: upstreamOid,
+          })
+        );
+        expect(afterChanged.branches).toContainEqual(
+          expect.objectContaining({
+            type: 'local',
+            ref: 'refs/heads/main',
+            oid: localMainBefore,
+          })
+        );
+
+        const callsBeforeNoop2 = getRefsSpy.mock.calls.length;
+        expect(
+          await runtime.repository.fetch(
+            { ...selector, remote: 'origin' },
+            { jobId: 'fetch-noop-2', signal: new AbortController().signal, progress: () => {} }
+          )
+        ).toEqual(ok(undefined));
+        await vi.waitFor(
+          () => expect(getRefsSpy.mock.calls.length).toBeGreaterThan(callsBeforeNoop2),
+          { timeout: 5_000 }
+        );
+        await Promise.all(getRefsSpy.mock.results.map((result) => result.value));
+        await turn();
+        expect(updates).toHaveLength(1);
+      } finally {
+        getRefsSpy.mockRestore();
+        unsubscribe();
+        await lease.release();
+      }
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps overlapping subscribers waiting while a stale refs refresh is in flight', async () => {
+    vi.useFakeTimers();
+    const makeRefs = (hex: string) =>
+      gitRefsStateSchema.parse({
+        branches: [{ type: 'local', ref: 'refs/heads/main', oid: hex.repeat(40) }],
+        tags: [],
+        remoteHeads: [],
+      });
+    const refreshStarted = deferred();
+    const refreshGate = deferred<GitRefsState>();
+    let reads = 0;
+    const resource = await createResource({
+      getRefs: vi.fn(async () => {
+        if (++reads === 1) return makeRefs('a');
+        refreshStarted.resolve();
+        return refreshGate.promise;
+      }),
+    });
+    const runtime = new GitRepositoryRuntime({
+      acquireRepository: () => ({ ready: async () => resource, release: async () => {} }),
+    } as unknown as GitAllocationGraph);
+    const key = { repository: hostPath('/repo') };
+
+    const leaseA = runtime.model.acquireState(key, 'refs');
+    await vi.advanceTimersByTimeAsync(100);
+    const sourceA = await leaseA.ready();
+    const updatesA: LiveUpdate[] = [];
+    const offA = await sourceA.subscribe((update) => updatesA.push(update));
+
+    try {
+      resource.invalidate('refs');
+      await vi.advanceTimersByTimeAsync(100);
+      await refreshStarted.promise;
+      expect(snapshot(resource.state('refs')).status).toBe('stale');
+
+      const leaseB = runtime.model.acquireState(key, 'refs');
+      let resolvedEarly = false;
+      const readyB = leaseB.ready().then((source) => {
+        resolvedEarly = true;
+        return source;
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(resolvedEarly).toBe(false);
+
+      const updated = makeRefs('b');
+      refreshGate.resolve(updated);
+      const sourceB = await readyB;
+      expect((await sourceB.snapshot()).data).toEqual(updated);
+      expect(updatesA).toHaveLength(1);
+      await leaseB.release();
+    } finally {
+      offA();
+      await leaseA.release();
+      await runtime.dispose();
+      await resource.dispose();
+    }
   });
 });
