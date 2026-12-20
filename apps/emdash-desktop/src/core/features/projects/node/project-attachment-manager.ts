@@ -323,7 +323,10 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
         if (value.kind === 'ready') {
           this.startAttempt(entry, value.generation);
         } else if (entry.attempt) {
-          void this.cancelAttempt(entry);
+          // Leaving ready interrupts the attempt without failing it. A Retry or a system resume
+          // re-checks the Host and returns to ready on the same generation, so that generation
+          // must stay available to the next attempt.
+          void this.cancelAttempt(entry, { retryInGeneration: true });
         }
       },
       { scope: hostScope, immediate: true }
@@ -490,14 +493,18 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     if (currentProject) this.bindHost(entry, currentProject);
   }
 
-  private async cancelAttempt(entry: AttachmentEntry): Promise<void> {
+  private async cancelAttempt(
+    entry: AttachmentEntry,
+    options: { retryInGeneration?: boolean } = {}
+  ): Promise<void> {
     const attempt = entry.attempt;
     if (!attempt) return;
     entry.attempt = undefined;
-    entry.state.set({
-      kind: 'absent',
-      attemptedHostGeneration: attempt.hostGeneration,
-    });
+    entry.state.set(
+      options.retryInGeneration
+        ? { kind: 'absent' }
+        : { kind: 'absent', attemptedHostGeneration: attempt.hostGeneration }
+    );
     await attempt.scope.dispose();
   }
 
