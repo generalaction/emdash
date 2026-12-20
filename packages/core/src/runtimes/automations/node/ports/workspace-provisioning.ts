@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { ContractClient } from '@emdash/wire/rpc';
 import { remote, snapshot } from '@emdash/wire/state';
 import {
   formatAbsolute,
   hostFileRef,
+  nativePathIdentityKey,
+  parseNativeAbsolute,
   parseAbsolute,
+  POSIX_PATH_PROFILE,
+  WIN32_PATH_PROFILE,
   type HostAbsolutePath,
   type HostFileRef,
 } from '#primitives/path/api';
@@ -18,6 +24,7 @@ import {
   type WorkspaceRecord,
   type WorkspaceRegistryContract,
 } from '#runtimes/workspace-registry/api';
+import { createBoundExec } from '#services/exec/api';
 import type { WorkspaceCreationAdmissionContract } from '../../api/creation-admission';
 import type { AutomationWorkspaceConfig } from '../../api/deployment';
 import type { AutomationPortError } from './port-error';
@@ -41,6 +48,16 @@ export interface AutomationWorkspacePort {
   }): Promise<Result<AutomationWorkspaceResult, AutomationPortError>>;
 }
 
+export type VerifyWorktreeOwnershipInput = {
+  repositoryPath: string;
+  worktreePath: string;
+  signal: AbortSignal;
+};
+
+export type CreateWorkspacePortOptions = {
+  verifyWorktreeOwnership?: (input: VerifyWorktreeOwnershipInput) => Promise<Result<void, string>>;
+};
+
 /**
  * Provisions run workspaces through the host workspace registry's plain
  * `createWorktree` RPC — no operation record, no poll loop. The port registers the
@@ -56,8 +73,10 @@ export interface AutomationWorkspacePort {
  */
 export function createWorkspacePortFromDependency(
   client: ContractClient<WorkspaceRegistryContract>,
-  admission: ContractClient<WorkspaceCreationAdmissionContract>
+  admission: ContractClient<WorkspaceCreationAdmissionContract>,
+  options: CreateWorkspacePortOptions = {}
 ): AutomationWorkspacePort {
+  const verifyWorktreeOwnership = options.verifyWorktreeOwnership ?? defaultVerifyWorktreeOwnership;
   return {
     async provision(input) {
       if (input.signal.aborted) return err(CANCELLED_ERROR);
@@ -91,7 +110,14 @@ export function createWorkspacePortFromDependency(
         );
         if (!created.success) {
           if (created.error.type === 'path-conflict' && input.workspace.git.kind === 'use-branch') {
-            return await reuseExistingWorktree(client, compiled, repository.data, input.signal);
+            return await reuseExistingWorktree(
+              client,
+              compiled,
+              repository.data,
+              created.error.path,
+              input.signal,
+              verifyWorktreeOwnership
+            );
           }
           return err(createErrorToPortError(created.error));
         }
@@ -111,14 +137,20 @@ async function reuseExistingWorktree(
   client: ContractClient<WorkspaceRegistryContract>,
   compiled: CompiledCreateWorktree,
   repositoryId: string,
-  signal: AbortSignal
+  conflictPath: string,
+  signal: AbortSignal,
+  verifyWorktreeOwnership: NonNullable<CreateWorkspacePortOptions['verifyWorktreeOwnership']>
 ): Promise<Result<AutomationWorkspaceResult, AutomationPortError>> {
   const records = remote(workspaceRegistryContract.records, client.records);
+  const release = records.retain(undefined);
   const model = records(undefined);
 
   try {
     await model.states.list.refresh();
-    let record = findRecordAtPath(snapshot(model.states.list).value, compiled.worktreePath);
+    let record = await findRecordAtPath(snapshot(model.states.list).value, [
+      compiled.worktreePath,
+      conflictPath,
+    ]);
     const initialFailure = reusableRecordFailure(
       record,
       compiled.worktreePath,
@@ -141,7 +173,10 @@ async function reuseExistingWorktree(
     }
 
     await model.states.list.refresh();
-    record = findRecordAtPath(snapshot(model.states.list).value, compiled.worktreePath);
+    record = await findRecordAtPath(snapshot(model.states.list).value, [
+      compiled.worktreePath,
+      conflictPath,
+    ]);
     const postRefreshFailure = reusableRecordFailure(
       record,
       compiled.worktreePath,
@@ -170,21 +205,66 @@ async function reuseExistingWorktree(
         )
       );
     }
+    const ownership = await verifyWorktreeOwnership({
+      repositoryPath: compiled.repositoryPath,
+      worktreePath: record!.path,
+      signal,
+    });
+    if (!ownership.success) {
+      return err(reuseFailure(compiled.worktreePath, compiled.branchName, record, ownership.error));
+    }
     return ok({ workspace: compiled.workspace, branchName: compiled.branchName });
   } finally {
+    release();
     await records.dispose();
   }
 }
 
-function findRecordAtPath(
+async function findRecordAtPath(
   records: Record<string, WorkspaceRecord> | undefined,
-  path: string
-): WorkspaceRecord | undefined {
-  return Object.values(records ?? {}).find((record) => record.path === path);
+  paths: string[]
+): Promise<WorkspaceRecord | undefined> {
+  const keys = new Set<string>();
+  for (const candidate of paths) {
+    addPathIdentity(keys, candidate);
+    addPathIdentity(keys, await realpathSafe(candidate));
+  }
+  for (const record of Object.values(records ?? {})) {
+    if (
+      keys.has(pathIdentity(record.path)) ||
+      keys.has(pathIdentity(await realpathSafe(record.path)))
+    ) {
+      return record;
+    }
+  }
+  return undefined;
+}
+
+function addPathIdentity(keys: Set<string>, candidate: string): void {
+  keys.add(pathIdentity(candidate));
+}
+
+function pathIdentity(candidate: string): string {
+  const parsed = parseNativeAbsolute(candidate);
+  const profile =
+    parsed.success && parsed.data.root.kind !== 'posix' ? WIN32_PATH_PROFILE : POSIX_PATH_PROFILE;
+  try {
+    return nativePathIdentityKey(candidate, profile);
+  } catch {
+    return `${profile.style}:${candidate}`;
+  }
+}
+
+async function realpathSafe(candidate: string): Promise<string> {
+  try {
+    return await fs.realpath(candidate);
+  } catch {
+    return candidate;
+  }
 }
 
 function reusableRecordFailure(
-  record: ReturnType<typeof findRecordAtPath>,
+  record: WorkspaceRecord | undefined,
   path: string,
   expectedBranch: string,
   repositoryId: string
@@ -228,7 +308,7 @@ function reusableRecordFailure(
 function reuseFailure(
   path: string,
   expectedBranch: string,
-  record: ReturnType<typeof findRecordAtPath>,
+  record: WorkspaceRecord | undefined,
   reason: string
 ): AutomationPortError {
   const actualState = record?.observedStatus ?? 'record-missing';
@@ -239,6 +319,94 @@ function reuseFailure(
       `Cannot reuse worktree '${path}': expected state 'present' and branch '${expectedBranch}', ` +
       `actual state '${actualState}' and branch '${actualBranch}'. ${reason}.`,
   };
+}
+
+async function defaultVerifyWorktreeOwnership(
+  input: VerifyWorktreeOwnershipInput
+): Promise<Result<void, string>> {
+  try {
+    const worktreeExec = createBoundExec({
+      file: 'git',
+      cwd: input.worktreePath,
+      env: ownershipGitEnv(),
+    });
+    const inside = await worktreeExec.exec(['rev-parse', '--is-inside-work-tree'], {
+      signal: input.signal,
+      timeoutMs: 10_000,
+    });
+    if (inside.stdout.trim() !== 'true') {
+      return err('git reports that the directory is not inside a worktree');
+    }
+    const details = await worktreeExec.exec(
+      ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'],
+      { signal: input.signal, timeoutMs: 10_000 }
+    );
+    const parsed = parseGitPaths(details.stdout);
+    if (!parsed) return err('git returned an invalid worktree ownership response');
+
+    const worktreeRealpath = await fs.realpath(input.worktreePath);
+    const toplevelRealpath = await fs.realpath(path.resolve(input.worktreePath, parsed.toplevel));
+    const gitDirRealpath = await fs.realpath(path.resolve(input.worktreePath, parsed.gitDir));
+    const commonDirRealpath = await fs.realpath(path.resolve(input.worktreePath, parsed.commonDir));
+    if (!samePath(worktreeRealpath, toplevelRealpath)) {
+      return err('git toplevel does not match the registered worktree path');
+    }
+    if (samePath(gitDirRealpath, commonDirRealpath)) {
+      return err('directory is a standalone repository, not a linked worktree');
+    }
+
+    const repositoryExec = createBoundExec({
+      file: 'git',
+      cwd: input.repositoryPath,
+      env: ownershipGitEnv(),
+    });
+    const repositoryCommon = await repositoryExec.exec(['rev-parse', '--git-common-dir'], {
+      signal: input.signal,
+      timeoutMs: 10_000,
+    });
+    const repositoryCommonRaw = repositoryCommon.stdout.trim();
+    if (!repositoryCommonRaw) return err('git returned no repository common directory');
+    const repositoryCommonRealpath = await fs.realpath(
+      path.resolve(input.repositoryPath, repositoryCommonRaw)
+    );
+    if (!samePath(repositoryCommonRealpath, commonDirRealpath)) {
+      return err('linked worktree belongs to a different repository');
+    }
+    return ok(undefined);
+  } catch (error) {
+    if (input.signal.aborted) return err('ownership verification was cancelled');
+    return err(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function parseGitPaths(
+  stdout: string
+): { toplevel: string; gitDir: string; commonDir: string } | undefined {
+  const values = stdout.trimEnd().split('\n');
+  if (values.length !== 3 || values.some((value) => value.length === 0)) return undefined;
+  return { toplevel: values[0]!, gitDir: values[1]!, commonDir: values[2]! };
+}
+
+function samePath(left: string, right: string): boolean {
+  return pathIdentity(left) === pathIdentity(right);
+}
+
+function ownershipGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    LC_ALL: 'C',
+    LANG: 'C',
+    LANGUAGE: 'C',
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    GIT_ASKPASS: '',
+    SSH_ASKPASS: '',
+  };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_INDEX_FILE;
+  return env;
 }
 
 type CompiledCreateWorktree = {
