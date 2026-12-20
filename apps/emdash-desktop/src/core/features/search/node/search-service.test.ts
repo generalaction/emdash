@@ -201,6 +201,8 @@ describe('SearchService palette entity search', () => {
       -- Results are limited to live projects.
       CREATE TABLE projects (id TEXT PRIMARY KEY, deleted_at TEXT);
       INSERT INTO projects VALUES ('project-1', NULL);
+      CREATE TABLE conversations (id TEXT PRIMARY KEY, task_id TEXT, untracked_at TEXT);
+      INSERT INTO conversations VALUES ('conversation-1', 'task-1', NULL);
       INSERT INTO search_index VALUES
         ('task', 'task-1', 'project-1', NULL, 'Theme task', 'THEME-123'),
         ('project', 'project-1', NULL, NULL, 'Theme project', '/repo/theme'),

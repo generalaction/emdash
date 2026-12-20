@@ -25,6 +25,7 @@ import {
   evolve,
   initialMachineState,
   type PermissionOwner,
+  projectSessionState,
   type SessionMachineState,
 } from './machine';
 
@@ -482,8 +483,14 @@ export function checkState(s: ModelState): Violation[] {
   if (phase === 'closed' && m.pendingPermissions.length > 0) {
     v.push({ invariant: 'T9-closed-no-pending-permission', detail: '' });
   }
-  if (m.agentTurnActive && phase !== 'ready' && phase !== 'closed') {
+  if (m.agentTurnActive && phase !== 'ready') {
     v.push({ invariant: 'T10-agent-turn-only-when-ready', detail: phase });
+  }
+  if (phase === 'closed') {
+    const { isGenerating, canCancel } = projectSessionState(m);
+    if (m.agentTurnActive || m.backgroundAgentCount !== 0 || isGenerating || canCancel) {
+      v.push({ invariant: 'T11-closed-idle', detail: '' });
+    }
   }
   return v;
 }

@@ -1,10 +1,21 @@
-import { createEmitter, type Unsubscribe } from '@emdash/shared';
+import { createEmitter, isDeepEqual, type Unsubscribe } from '@emdash/shared';
 import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../../api/channel';
 import { type Patch, produceWithPatches } from './immer-setup';
+import { assertPatchShape, clonePlainData } from './patch-safety';
 
 export type LiveStateSourceProduceOptions = {
   mutationIds?: string[];
 };
+
+export type LiveStatePatch =
+  | {
+      readonly op: 'add' | 'replace';
+      readonly path: readonly (string | number)[];
+      readonly value: unknown;
+    }
+  | { readonly op: 'remove'; readonly path: readonly (string | number)[] };
+
+export type LiveStateDiff<T> = (current: T, next: T) => readonly LiveStatePatch[] | null;
 
 /**
  * Transport-agnostic live model.
@@ -68,25 +79,51 @@ export class LiveStateSource<T> {
       mutator as (draft: object) => void
     ) as [T, Patch[], Patch[]];
     if (patches.length === 0) return this.cursor; // no-op suppression
-    this.current = next; // structurally shared reference swap
-    const baseSequence = this.sequence;
-    this.sequence += 1;
-    this.emitter.emit({
-      generation: this.generation,
-      baseSequence,
-      sequence: this.sequence,
-      timestamp: Date.now(),
-      delta: patches,
-      mutationIds: options.mutationIds,
-    });
-    return this.cursor;
+    return this.commit(next, patches, options);
   }
 
   /** Replaces the complete value while retaining normal patch and no-op semantics. */
   replace(next: T, options: LiveStateSourceProduceOptions = {}): LiveCursor {
     const [value, patches] = produceWithPatches(this.current, () => next) as [T, Patch[], Patch[]];
     if (patches.length === 0) return this.cursor;
-    this.current = value;
+    return this.commit(value, patches, options);
+  }
+
+  /**
+   * Replaces the complete value only when it differs structurally from the
+   * current state, comparing directly against `current` without cloning and
+   * returning the current cursor without emitting when unchanged.
+   */
+  replaceIfChanged(next: T, options: LiveStateSourceProduceOptions = {}): LiveCursor {
+    if (isDeepEqual(this.current, next)) return this.cursor;
+    return this.replace(next, options);
+  }
+
+  /**
+   * Publishes `next` using a bounded patch builder, falling back to
+   * `replaceIfChanged` when the builder returns `null` and skipping
+   * publication when it returns an empty patch list.
+   */
+  replaceWithDiff(
+    next: T,
+    diff: LiveStateDiff<T>,
+    options: LiveStateSourceProduceOptions = {}
+  ): LiveCursor {
+    if (Object.is(this.current, next)) return this.cursor;
+    const patches = diff(this.current, next);
+    if (patches === null) return this.replaceIfChanged(next, options);
+    if (patches.length === 0) return this.cursor;
+    const delta: Patch[] = patches.map((patch) =>
+      patch.op === 'remove'
+        ? { op: 'remove', path: [...patch.path] }
+        : { op: patch.op, path: [...patch.path], value: clonePlainData(patch.value) }
+    );
+    assertPatchShape(delta);
+    return this.commit(next, delta, options);
+  }
+
+  private commit(next: T, patches: Patch[], options: LiveStateSourceProduceOptions): LiveCursor {
+    this.current = next;
     const baseSequence = this.sequence;
     this.sequence += 1;
     this.emitter.emit({

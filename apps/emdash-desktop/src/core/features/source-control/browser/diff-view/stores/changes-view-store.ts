@@ -2,6 +2,15 @@ import { computed, makeObservable, observable, reaction, runInAction, when } fro
 import { type PrStore } from '@core/features/source-control/api/browser/stores/pr-store';
 import { type GitCheckoutStore } from '../../stores/git-checkout-store';
 
+type CommitPhase =
+  | 'idle'
+  | 'committing'
+  | 'commit-only-done'
+  | 'committed'
+  | 'pushing'
+  | 'pushed'
+  | 'opening-pr';
+
 export type SelectionState = 'all' | 'none' | 'partial';
 
 export interface ExpandedSections {
@@ -24,6 +33,27 @@ export interface ExpandedSectionsPersistence {
 const ALL_EXPANDED: ExpandedSections = { unstaged: true, staged: true, pullRequests: true };
 
 export class ChangesViewStore {
+  // The Changed and Staged cards are mutually exclusive. Keep their draft and
+  // in-flight action together for this task's checkout, outside persisted preferences.
+  readonly commitDraft = observable({
+    title: '',
+    description: '',
+    phase: 'idle' as CommitPhase,
+    setTitle(value: string) {
+      this.title = value;
+    },
+    setDescription(value: string) {
+      this.description = value;
+    },
+    setPhase(phase: CommitPhase) {
+      this.phase = phase;
+    },
+    clear() {
+      this.title = '';
+      this.description = '';
+    },
+  });
+
   unstagedSelection = observable.set<string>();
   stagedSelection = observable.set<string>();
 
@@ -245,6 +275,7 @@ export class ChangesViewStore {
   }
 
   dispose(): void {
+    this.commitDraft.clear();
     for (const dispose of this._disposeReactions) dispose();
     this._disposeReactions = [];
   }

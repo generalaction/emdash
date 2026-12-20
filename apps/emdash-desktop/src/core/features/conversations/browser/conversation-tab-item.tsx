@@ -11,14 +11,15 @@ import {
   GenericTabDragPreview,
   GenericTabItem,
 } from '@core/primitives/workbench-shell/browser/tabs/tab-bar/generic-tab-item';
-import type { ConversationTabResource } from './conversation-tab-resource';
+import type { ConversationTab } from './conversation-tab-provider';
 
 export const ConversationTabBarItem = observer(function ConversationTabBarItem({
   tab,
   host,
   ctx,
-}: TabBarItemProps<ConversationTabResource>) {
+}: TabBarItemProps<ConversationTab>) {
   const store = tab.resource.store;
+  if (!store) return null;
   const title = formatConversationTitleForDisplay(store.data.providerId, store.data.title);
   const rawTitle = store.data.title ?? '';
 
@@ -50,12 +51,9 @@ export const ConversationTabBarItem = observer(function ConversationTabBarItem({
 });
 
 export const ConversationTabBarItemDragPreview = observer(
-  function ConversationTabBarItemDragPreview({
-    tab,
-  }: {
-    tab: ResolvedTab<ConversationTabResource>;
-  }) {
+  function ConversationTabBarItemDragPreview({ tab }: { tab: ResolvedTab<ConversationTab> }) {
     const store = tab.resource.store;
+    if (!store) return null;
     const label = formatConversationTitleForDisplay(store.data.providerId, store.data.title);
     return (
       <GenericTabDragPreview

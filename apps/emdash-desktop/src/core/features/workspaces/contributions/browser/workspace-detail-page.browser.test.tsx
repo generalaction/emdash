@@ -95,7 +95,7 @@ const liveHost = {
       : { kind: 'unavailable' },
 } as unknown as ProjectHostAccess;
 
-describe('WorkspaceDetailPage Clean Artifacts', () => {
+describe('WorkspaceDetailPage', () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -120,12 +120,47 @@ describe('WorkspaceDetailPage Clean Artifacts', () => {
     host.remove();
   });
 
-  async function cleanFromRowMenu() {
+  async function renderPage() {
     await act(async () =>
       root.render(
         <WorkspaceDetailPage scope={{ kind: 'local' }} host={liveHost} projectId="project-1" />
       )
     );
+  }
+
+  async function renderWorkspace(overrides: Partial<ProjectWorkspaceRow>) {
+    state.rows = [state.rows[0]!, joined(workspaceRow(overrides))];
+    await renderPage();
+    return host.innerText;
+  }
+
+  const updatedAt = '2026-10-26T00:00:00.000Z';
+  const task = { taskId: '1', name: 'Feature', status: 'in_progress', updatedAt } as const;
+  const archived = { ...task, archivedAt: updatedAt };
+
+  it('keeps the task linked through archive and counts it as active again on restore', async () => {
+    expect(await renderWorkspace({ tasks: [task] })).toContain('1 Linked task\n1 task active');
+    expect(await renderWorkspace({ tasks: [archived] })).toContain('1 Linked task\n0 tasks active');
+    expect(await renderWorkspace({ tasks: [task] })).toContain('1 Linked task\n1 task active');
+  });
+
+  it('keeps archived tasks linked but inactive on a missing workspace', async () => {
+    const text = await renderWorkspace({ pathState: 'missing', tasks: [archived] });
+    expect(text).toContain('1 Linked task\n0 tasks active');
+  });
+
+  it('counts only unarchived in-progress and review tasks as active', async () => {
+    const tasks: ProjectWorkspaceRow['tasks'] = [
+      task,
+      { ...task, taskId: '2', status: 'review' },
+      { ...archived, taskId: '3', status: 'review' },
+      { ...task, taskId: '4', status: 'done' },
+    ];
+    expect(await renderWorkspace({ tasks })).toContain('4 Linked tasks\n2 tasks active');
+  });
+
+  async function cleanFromRowMenu() {
+    await renderPage();
     const actions = host.querySelector<HTMLButtonElement>('[aria-label="Actions for feature"]');
     await act(async () => actions?.click());
     const clean = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(

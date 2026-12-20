@@ -766,6 +766,29 @@ function mapUser(user: User, host: string): PullRequestUser {
   };
 }
 
+// GitLab `detailed_merge_status` values that mean a rule blocks the merge, as opposed to
+// `checking`, `unchecked`, `preparing` or `approvals_syncing`, which are still being computed.
+const BLOCKED_MERGE_STATUSES = new Set([
+  'cannot_be_merged',
+  'ci_must_pass',
+  'not_approved',
+  'requested_changes',
+  'discussions_not_resolved',
+  'draft_status',
+  'blocked_status',
+  'commits_status',
+  'external_status_checks',
+  'jira_association_missing',
+  'locked_lfs_files',
+  'locked_paths',
+  'merge_request_blocked',
+  'merge_time',
+  'not_open',
+  'security_policy_violations',
+  'status_checks_must_pass',
+  'title_regex',
+]);
+
 function mapMergeRequest(
   repo: Repository,
   mr: MergeRequest,
@@ -805,14 +828,11 @@ function mapMergeRequest(
           ? 'DIRTY'
           : mergeStatus === 'need_rebase'
             ? 'BEHIND'
-            : mergeStatus === 'cannot_be_merged' ||
-                mergeStatus === 'ci_must_pass' ||
-                mergeStatus === 'not_approved' ||
-                mergeStatus === 'requested_changes' ||
-                mergeStatus === 'discussions_not_resolved' ||
-                mergeStatus === 'draft_status'
-              ? 'BLOCKED'
-              : 'UNKNOWN',
+            : mergeStatus === 'ci_still_running'
+              ? 'UNSTABLE'
+              : mergeStatus && BLOCKED_MERGE_STATUSES.has(mergeStatus)
+                ? 'BLOCKED'
+                : 'UNKNOWN',
     reviewDecision: approval
       ? approval.approved
         ? 'APPROVED'

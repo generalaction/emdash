@@ -9,4 +9,11 @@ export const migrations: readonly BundledMigration[] = [
     hash: 'eed928fa8488d639c9862719ce8249a04fdb03b0cd3367e0e5f0b375dcdd08d3',
     sql: 'CREATE TABLE `conversation_records` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`provider` text NOT NULL,\n\t`type` text NOT NULL,\n\t`cwd` text NOT NULL,\n\t`workspace_path` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`title` text NOT NULL,\n\t`config` text NOT NULL,\n\t`provider_link` text NOT NULL,\n\t`last_session_activity_at` integer,\n\t`last_spawned_at` integer,\n\t`last_resume_outcome` text NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n',
   },
+  {
+    idx: 1,
+    tag: '0001_big_warstar',
+    when: 1797313160234,
+    hash: 'b0a7411ed410a0ec7a6ee74fd9e5ea00bceac6d52a17c79b1a02ed975385de32',
+    sql: 'ALTER TABLE `conversation_records` ADD `manual_title_digest` text;',
+  },
 ];

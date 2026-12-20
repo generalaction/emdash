@@ -37,6 +37,7 @@ vi.mock('@renderer/lib/layout/workspace-layout', () => ({
   ),
 }));
 vi.mock('@emdash/ui/react/primitives', () => ({ Toaster: () => null }));
+vi.mock('@renderer/app/legacy-msi-notice', () => ({ LegacyMsiNotice: () => null }));
 
 import { Workspace } from '@renderer/app/workspace';
 

@@ -10,7 +10,7 @@ import { useSidebarDrop } from './use-sidebar-drop';
 // Law: dropping N folders on the sidebar, whatever order their inspect / create calls settle in,
 // navigates exactly once to the first folder *in drop order* that became a project (never when
 // none did), raises one "Cannot add project" toast per folder that could not be inspected, was not
-// a directory or threw (naming that folder and the reason), and announces "Projects added" with
+// a directory or failed to register, and announces "Projects added" with
 // the number of added projects iff more than one project was added.
 //
 // Guards 6f527374c9 (PR#1884), all three parts: the drop navigated to the last added project
@@ -198,6 +198,7 @@ describe('useSidebarDrop', () => {
                 return [`Could not inspect ${name}: boom`];
               case 'not-directory':
                 return ['Drop a folder to add it as a project.'];
+              case 'not-created':
               case 'throws':
                 return [`Failed to add ${name} as a project.`];
               default:

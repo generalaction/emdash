@@ -53,11 +53,28 @@ export function AgentSignInModal({
   const machineName = useMachineName(host);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const terminalHostRef = useRef<HTMLDivElement | null>(null);
   const bindingRef = useRef<AcpAuthLoginBinding | null>(null);
   const handledUrlsRef = useRef(new Set<string>());
+  // Link confirmations belong to this dialog: none open once it closes, and open ones close with it.
+  const closedRef = useRef(false);
+  const confirmsRef = useRef<Array<() => void>>([]);
+  const offerLink = (url: string) => {
+    confirmsRef.current.push(confirmOpenExternalLink(url));
+  };
+  const closeConfirms = () => {
+    for (const dismissConfirm of confirmsRef.current.splice(0)) dismissConfirm();
+  };
+  const close = () => {
+    closedRef.current = true;
+    closeConfirms();
+    modal.dismiss();
+  };
   const completeRef = useRef(modal.complete);
   completeRef.current = modal.complete;
+  const isClosingRef = useRef(modal.isClosing);
+  isClosingRef.current = modal.isClosing;
 
   useEffect(() => {
     const terminalHost = terminalHostRef.current;
@@ -68,7 +85,7 @@ export function AgentSignInModal({
     let metricsRetryTimer: ReturnType<typeof setTimeout> | null = null;
     let lastAppliedHostSize: LoginHostSize | null = null;
     let measuredDims: { cols: number; rows: number } | null = null;
-    const terminal = createLoginTerminal();
+    const terminal = createLoginTerminal(offerLink);
     terminal.open(terminalHost);
     styleLoginTerminal(terminal);
     terminal.focus();
@@ -131,6 +148,7 @@ export function AgentSignInModal({
         }
         bindingRef.current = binding;
         setReady(true);
+        if (!binding.hasOutput) return;
         // Force so the fresh PTY converges to the measured grid even though
         // the host size has not changed since the mount-time resize.
         resize(true);
@@ -153,22 +171,40 @@ export function AgentSignInModal({
   }, [host, methodId, providerId]);
 
   useEffect(() => {
+    const confirms = confirmsRef.current;
+    return () => {
+      for (const dismissConfirm of confirms.splice(0)) dismissConfirm();
+    };
+  }, []);
+
+  useEffect(() => {
     const binding = bindingRef.current;
     if (!binding || !ready) return;
     return reaction(
       () => binding.status.current(),
       (state) => {
-        if (state.status.kind === 'authenticated') {
+        // Escape or an outside press closes the dialog without going through `close`.
+        if (closedRef.current || isClosingRef.current()) return;
+        // The binding judges this dialog's own login from every snapshot since before it started,
+        // so a login that ended before this reaction was installed still completes the dialog.
+        if (binding.status.loginSucceeded()) {
+          setUnconfirmed(false);
+          closedRef.current = true;
+          closeConfirms();
           void binding.dispose(false);
           bindingRef.current = null;
           completeRef.current();
           return;
         }
 
+        if (!binding.hasOutput) {
+          setUnconfirmed(true);
+          return;
+        }
         const pendingUrl = state.login?.pendingUrl;
         if (!pendingUrl || handledUrlsRef.current.has(pendingUrl.id)) return;
         handledUrlsRef.current.add(pendingUrl.id);
-        confirmOpenExternalLink(pendingUrl.url);
+        offerLink(pendingUrl.url);
         binding.markUrlHandled(pendingUrl.id);
       },
       { fireImmediately: true }
@@ -185,8 +221,14 @@ export function AgentSignInModal({
         <div className="relative h-full">
           <div
             ref={terminalHostRef}
+            hidden={unconfirmed}
             className="h-full rounded-md border border-border bg-(--xterm-bg)"
           />
+          {unconfirmed && (
+            <div role="status" className="p-4 text-sm">
+              The terminal closed. Sign-in hasn’t been confirmed. Close this dialog to try again.
+            </div>
+          )}
           {!ready && !error && (
             <div className="absolute inset-0 flex items-center justify-center gap-2 bg-background/60 text-sm text-foreground-muted">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -201,7 +243,7 @@ export function AgentSignInModal({
         </div>
       </Dialog.Body>
       <Dialog.Footer>
-        <Button variant="secondary" onClick={modal.dismiss}>
+        <Button variant="secondary" onClick={close}>
           Close
         </Button>
       </Dialog.Footer>
@@ -215,7 +257,9 @@ export const agentSignInModal = defineModal<void>()({
   size: 'lg',
 });
 
-export function createLoginTerminal(): Terminal {
+export function createLoginTerminal(
+  openLink: (url: string) => void = confirmOpenExternalLink
+): Terminal {
   const terminal = new Terminal({
     // Placeholder grid until the mount-time resize measures the real cells.
     cols: 120,
@@ -230,7 +274,7 @@ export function createLoginTerminal(): Terminal {
     linkHandler: {
       activate: (event, text) => {
         if (!isPrimaryMouseButton(event)) return;
-        confirmOpenExternalLink(text);
+        openLink(text);
       },
     },
     theme: buildTheme(),
@@ -239,7 +283,7 @@ export function createLoginTerminal(): Terminal {
     new WebLinksAddon((event, uri) => {
       if (!isPrimaryMouseButton(event)) return;
       event.preventDefault();
-      confirmOpenExternalLink(uri);
+      openLink(uri);
     })
   );
   return terminal;

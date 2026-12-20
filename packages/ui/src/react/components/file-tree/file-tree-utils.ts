@@ -65,8 +65,16 @@ export function isOpenableFileTreeNode(node: FileTreeNode): boolean {
   return node.type === 'file' || (node.type === 'symlink' && node.symlinkTargetKind === 'file');
 }
 
+// Match native root syntax: a leading slash is POSIX unless it starts a UNC share.
+function isPosixAbsolute(path: string): boolean {
+  return path.startsWith('/') && !/^[/\\]{2}[^/\\]+[/\\][^/\\]+/u.test(path);
+}
+
 export function normalizeFileTreePath(path: string): string {
-  const slashPath = path.replaceAll('\\', '/');
+  return normalizeSlashPath(isPosixAbsolute(path) ? path : path.replaceAll('\\', '/'));
+}
+
+function normalizeSlashPath(slashPath: string): string {
   const unc = slashPath.startsWith('//');
   const normalized = `${unc ? '//' : ''}${slashPath.slice(unc ? 2 : 0).replace(/\/+/g, '/')}`;
   if (normalized === '.') return '';
@@ -76,7 +84,7 @@ export function normalizeFileTreePath(path: string): string {
 
 export function joinFileTreePath(parentPath: string, name: string): string {
   const parent = normalizeFileTreePath(parentPath);
-  const child = normalizeFileTreePath(name);
+  const child = isPosixAbsolute(parent) ? normalizeSlashPath(name) : normalizeFileTreePath(name);
   if (!parent || parent === '/') return parent === '/' ? `/${child}` : child;
   return `${parent}/${child}`;
 }

@@ -77,9 +77,12 @@ export const AllStates: Story = {
     const states: UpdateStatus[] = [
       { type: 'up-to-date' },
       { type: 'checking' },
+      { type: 'update-available', version: '1.2.6', onUpdate: async () => {} },
       { type: 'update-download-available', version: '1.2.6', size: 0, onDownload: async () => {} },
       { type: 'update-downloading', version: '1.2.6' },
+      { type: 'update-downloading', version: '1.2.6', progress: 0 },
       { type: 'update-downloading', version: '1.2.6', progress: 42 },
+      { type: 'update-downloading', version: '1.2.6', progress: 100 },
       { type: 'update-install-available', onInstall: async () => {} },
       { type: 'update-installing' },
     ];

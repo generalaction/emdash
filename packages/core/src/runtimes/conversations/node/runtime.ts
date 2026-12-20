@@ -83,7 +83,7 @@ export class ConversationsRuntime {
   }
 
   create(input: CreateConversationInput): Result<ConversationRecord, CreateConversationError> {
-    const existing = this.store.get(input.conversationId);
+    const existing = this.store.get(input.conversationId)?.record;
     if (existing) {
       const mismatched = IMMUTABLE_CREATE_FIELDS.filter(
         (field) => existing[field] !== input[field]
@@ -123,7 +123,11 @@ export class ConversationsRuntime {
   }
 
   rename(input: RenameConversationInput): Result<ConversationRecord, ConversationMutationError> {
-    return this.mutate(input.conversationId, (record) => ({ ...record, title: input.title }));
+    return this.mutate(
+      input.conversationId,
+      (record) => ({ ...record, title: input.title }),
+      input.source ?? 'legacy'
+    );
   }
 
   patchConfig(
@@ -212,7 +216,8 @@ export class ConversationsRuntime {
 
   private mutate(
     id: string,
-    change: (record: ConversationRecord) => ConversationRecord
+    change: (record: ConversationRecord) => ConversationRecord,
+    titleSource?: RenameConversationInput['source'] | 'legacy'
   ): Result<ConversationRecord, ConversationMutationError> {
     const existing = this.store.get(id);
     if (!existing) {
@@ -222,8 +227,14 @@ export class ConversationsRuntime {
         message: `Conversation '${id}' does not exist in the index`,
       });
     }
-    const updated = { ...change(existing), updatedAt: this.clock.now() };
-    this.store.update(updated);
+    // This worker is the sole writer. Keep the check and the single row write synchronous.
+    const { record, manualTitle } = existing;
+    if (titleSource === 'provider' && manualTitle) return ok(record);
+    const updated = { ...change(record), updatedAt: this.clock.now() };
+    this.store.update(
+      updated,
+      titleSource === undefined ? manualTitle : record.type === 'acp' && titleSource === 'manual'
+    );
     this.publish(updated);
     return ok(updated);
   }

@@ -55,7 +55,6 @@ const FORMS: Record<string, { form: Form; checked: string; joinedTo?: string }> 
   'prime-agent': { form: 'separator', checked: 'prime-agent 0.10.7' },
   qoder: { form: 'joined', checked: 'qodercli 1.1.105', joinedTo: '--prompt-interactive' },
   qwen: { form: 'joined', checked: 'qwen 0.29.3' },
-  rovo: { form: 'none', checked: 'the command passes no initial prompt' },
 };
 
 const argvAgents = pluginRegistry

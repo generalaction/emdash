@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { resyncRetry } from '../follower';
 import { LiveStateClient, type LiveChangeMeta } from './client';
+import { UnsafePatchError } from './patch-safety';
 import { LiveStateSource } from './source';
 
 const stateSchema = z.object({
@@ -190,5 +191,130 @@ describe('LiveStateSource and LiveStateClient', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('skips emitting in replaceIfChanged when structurally equal and emits root replace with mutationIds when changed', () => {
+    const server = new LiveStateSource<State>(makeState(), 1000);
+    const updates: unknown[] = [];
+    server.subscribe((update) => updates.push(update));
+
+    const unchanged = server.replaceIfChanged(makeState(), { mutationIds: ['m0'] });
+    expect(unchanged).toEqual({ generation: 1000, sequence: 0 });
+    expect(updates).toHaveLength(0);
+
+    const changed = server.replaceIfChanged(makeState({ count: 7 }), { mutationIds: ['m1'] });
+    expect(changed).toEqual({ generation: 1000, sequence: 1 });
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      baseSequence: 0,
+      sequence: 1,
+      delta: [{ op: 'replace', path: [], value: { count: 7, label: 'initial' } }],
+      mutationIds: ['m1'],
+    });
+
+    const unchangedAfter = server.replaceIfChanged(makeState({ count: 7 }));
+    expect(unchangedAfter).toEqual({ generation: 1000, sequence: 1 });
+    expect(updates).toHaveLength(1);
+  });
+
+  it('publishes bounded diffs, isolates emitted patch values, and falls back to replaceIfChanged on null', () => {
+    const itemsSchema = z.object({
+      items: z.array(z.object({ id: z.string(), meta: z.object({ rev: z.number() }) })),
+    });
+    type ItemsState = z.infer<typeof itemsSchema>;
+    const initial: ItemsState = {
+      items: [
+        { id: 'a', meta: { rev: 1 } },
+        { id: 'b', meta: { rev: 1 } },
+      ],
+    };
+    const server = new LiveStateSource<ItemsState>(initial, 1000);
+    const client = new LiveStateClient<ItemsState>(
+      itemsSchema,
+      async () => server.snapshot(),
+      vi.fn(),
+      { onResyncFailed: resyncRetry() }
+    );
+    client.seed(server.snapshot());
+    server.subscribe((update) => client.applyUpdate(update));
+    const updates: Array<{ delta: unknown; mutationIds?: string[]; sequence: number }> = [];
+    server.subscribe((update) => {
+      updates.push(update);
+      // Mutating a received patch value must never corrupt the source's internal state.
+      const first = (update.delta as Array<{ value?: { meta?: { rev: number } } }>)[0];
+      if (first?.value?.meta) first.value.meta.rev = 999;
+    });
+
+    const diffSpy = vi.fn(() => [
+      { op: 'replace' as const, path: ['items', 0], value: initial.items[0] },
+    ]);
+    expect(server.replaceWithDiff(initial, diffSpy)).toEqual({ generation: 1000, sequence: 0 });
+    expect(diffSpy).not.toHaveBeenCalled();
+
+    // Empty patch list skips publication.
+    expect(
+      server.replaceWithDiff(
+        {
+          items: [
+            { id: 'a', meta: { rev: 1 } },
+            { id: 'b', meta: { rev: 1 } },
+          ],
+        },
+        () => []
+      )
+    ).toEqual({ generation: 1000, sequence: 0 });
+    expect(updates).toHaveLength(0);
+
+    // Bounded patch publishes once, keeps source isolated from subscriber mutation, and updates client.
+    const next: ItemsState = {
+      items: [
+        { id: 'a', meta: { rev: 2 } },
+        { id: 'b', meta: { rev: 1 } },
+      ],
+    };
+    const cursor = server.replaceWithDiff(
+      next,
+      (_curr, incoming) => [{ op: 'replace', path: ['items', 0], value: incoming.items[0] }],
+      { mutationIds: ['m-diff'] }
+    );
+    expect(cursor).toEqual({ generation: 1000, sequence: 1 });
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ sequence: 1, mutationIds: ['m-diff'] });
+    expect(server.snapshot().data).toEqual(next);
+    expect(client.getSnapshot()).toEqual(next);
+
+    // Null fallback skips equal state and emits a root replace when changed.
+    expect(
+      server.replaceWithDiff(
+        {
+          items: [
+            { id: 'a', meta: { rev: 2 } },
+            { id: 'b', meta: { rev: 1 } },
+          ],
+        },
+        () => null
+      )
+    ).toEqual({ generation: 1000, sequence: 1 });
+    expect(updates).toHaveLength(1);
+
+    const replaced: ItemsState = { items: [{ id: 'z', meta: { rev: 3 } }] };
+    expect(server.replaceWithDiff(replaced, () => null, { mutationIds: ['m-fb'] })).toEqual({
+      generation: 1000,
+      sequence: 2,
+    });
+    expect(updates).toHaveLength(2);
+    expect(updates[1]).toMatchObject({
+      delta: [{ op: 'replace', path: [], value: replaced }],
+      mutationIds: ['m-fb'],
+    });
+    expect(client.getSnapshot()).toEqual(replaced);
+
+    // Malformed patches fail before advancing state or cursor.
+    expect(() => server.replaceWithDiff({ items: [] }, () => [{ op: 'remove', path: [] }])).toThrow(
+      UnsafePatchError
+    );
+    expect(server.cursor).toEqual({ generation: 1000, sequence: 2 });
+    expect(server.snapshot().data).toEqual(replaced);
+    expect(updates).toHaveLength(2);
   });
 });

@@ -145,6 +145,10 @@ export const desktopHostContract = defineContract({
     input: z.void(),
     output: z.record(z.string(), appDetectionStatusSchema),
   }),
+  checkLegacyMsiInstall: procedure({
+    input: z.void(),
+    output: z.boolean(),
+  }),
   listInstalledFonts: procedure({
     input: z.object({ refresh: z.boolean().optional() }),
     output: z.custom<{ success: boolean; fonts: string[]; cached: boolean; error?: string }>(),

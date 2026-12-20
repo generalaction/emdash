@@ -270,7 +270,6 @@ function MockFileTree({
         }}
         onCollapseAll={() => setExpandedPaths(new Set())}
         onExpandAll={(paths) => setExpandedPaths(new Set(paths))}
-        onSelect={(node) => setSelectedPath(node?.path ?? null)}
         onSelectionChange={(paths, anchorPath) => {
           setSelectedPaths(new Set(paths));
           setSelectedPath(anchorPath);

@@ -7,11 +7,20 @@ export interface CsvParseResult {
 export const MAX_PREVIEW_ROWS = 1000;
 export const MAX_PREVIEW_COLUMNS = 100;
 
-export function parseCsv(content: string): CsvParseResult {
+/**
+ * Where the parser is inside a field. Only a quote at the start of a field
+ * (after optional spaces or tabs) opens a quoted field; a quote anywhere else
+ * is literal text, so values like `12"` do not swallow the rest of the row.
+ */
+type FieldState = 'start' | 'unquoted' | 'quoted';
+
+export function parseCsv(rawContent: string): CsvParseResult {
+  // Excel writes UTF-8 CSV with a byte order mark; it is not part of the first field.
+  const content = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
-  let inQuotes = false;
+  let state: FieldState = 'start';
   let sawQuote = false;
   let truncatedColumns = 0;
   let truncatedRows = 0;
@@ -23,6 +32,7 @@ export function parseCsv(content: string): CsvParseResult {
       truncatedColumns += 1;
     }
     cell = '';
+    state = 'start';
     sawQuote = false;
   };
   const pushRow = () => {
@@ -37,21 +47,28 @@ export function parseCsv(content: string): CsvParseResult {
 
   for (let index = 0; index < content.length; index += 1) {
     const char = content[index];
-    if (char === '"') {
-      sawQuote = true;
-      if (inQuotes && content[index + 1] === '"') {
-        cell += '"';
-        index += 1;
+    if (state === 'quoted') {
+      if (char === '"') {
+        if (content[index + 1] === '"') {
+          cell += '"';
+          index += 1;
+        } else {
+          state = 'unquoted';
+        }
       } else {
-        inQuotes = !inQuotes;
+        cell += char;
       }
-    } else if (char === ',' && !inQuotes) {
+    } else if (char === '"' && state === 'start') {
+      sawQuote = true;
+      state = 'quoted';
+    } else if (char === ',') {
       pushCell();
-    } else if ((char === '\n' || char === '\r') && !inQuotes) {
+    } else if (char === '\n' || char === '\r') {
       if (char === '\r' && content[index + 1] === '\n') index += 1;
       pushRow();
     } else {
       cell += char;
+      if (state === 'start' && char !== ' ' && char !== '\t') state = 'unquoted';
     }
   }
 

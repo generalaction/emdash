@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Markdown } from './markdown';
 import { sanitizeSchema } from './sanitize-schema';
@@ -102,6 +102,40 @@ describe('Markdown', () => {
         />
       );
       await screen.findByText('[Image not found: docs/missing.png]');
+    });
+
+    it('re-resolves when a broken image src is fixed', async () => {
+      const dataUri = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+      const resolveImage = async (src: string) => (src === 'ok.png' ? dataUri : null);
+      const { container, rerender } = render(
+        <Markdown variant="full" content={'![a](missing.png)'} resolveImage={resolveImage} />
+      );
+      await within(container).findByText('[Image not found: missing.png]');
+
+      rerender(<Markdown variant="full" content={'![a](ok.png)'} resolveImage={resolveImage} />);
+
+      await waitFor(() => {
+        expect(container.querySelector(`img[src="${dataUri}"]`)).not.toBeNull();
+      });
+      expect(within(container).queryByText(/Image not found/)).toBeNull();
+    });
+
+    it('drops the previous image while a changed src resolves', async () => {
+      const dataUri = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+      const resolveImage = async (src: string) => (src === 'ok.png' ? dataUri : null);
+      const { container, rerender } = render(
+        <Markdown variant="full" content={'![a](ok.png)'} resolveImage={resolveImage} />
+      );
+      await waitFor(() => {
+        expect(container.querySelector(`img[src="${dataUri}"]`)).not.toBeNull();
+      });
+
+      rerender(
+        <Markdown variant="full" content={'![a](missing.png)'} resolveImage={resolveImage} />
+      );
+
+      expect(container.querySelector(`img[src="${dataUri}"]`)).toBeNull();
+      await within(container).findByText('[Image not found: missing.png]');
     });
 
     it('does not resolve external images', () => {

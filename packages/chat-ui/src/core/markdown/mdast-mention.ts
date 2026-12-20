@@ -17,6 +17,8 @@ export interface MdastMention extends Node {
   label: string;
   /** Stable path/id for click-to-open (the link URL for bracket form). */
   target?: string;
+  /** Exact file spelling with a backslash in a portable path segment. */
+  literalBackslash?: true;
   /** Short name override — same as label in most cases. */
   name?: string;
   /** Semantic category for pill icon and color. */

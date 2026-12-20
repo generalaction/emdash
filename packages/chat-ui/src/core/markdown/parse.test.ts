@@ -14,6 +14,7 @@
  * @vitest-environment jsdom
  */
 
+import { stringifyMention } from '@emdash/shared/markdown';
 import { describe, expect, it } from 'vitest';
 import type { CommandProvider } from './command-provider';
 import type { InlineMention, InlineRun, InlineText, ProseBlock, RuleBlock } from './document';
@@ -90,6 +91,138 @@ describe('bracket @[label](target) mention form', () => {
     // The fold always happens for bracket form regardless of provider resolution
     expect(runs.filter((r) => r.kind === 'mention')).toHaveLength(1);
     expect(mentionLabels(runs)).toEqual(['file.ts']);
+  });
+
+  it('reads back the file name the composer wrote as the label', () => {
+    for (const label of ['__init__.py', '*star*.ts', 'a`b`.ts', 'x&amp;y.ts', '[id].tsx']) {
+      const target = `src/${label}`;
+      const runs = firstProseRuns(stringifyMention({ label, target, kind: 'file' }), nullProvider);
+      expect(mentionLabels(runs)).toEqual([label]);
+    }
+  });
+
+  it('reads back targets that needed angle-bracket escaping', () => {
+    for (const target of ['/my dir/a>b.ts', 'C:\\Users\\me\\main.ts']) {
+      const runs = firstProseRuns(
+        stringifyMention({ label: 'main.ts', target, kind: 'file' }),
+        nullProvider
+      );
+      expect(mentionIds(runs)).toEqual([target]);
+    }
+  });
+
+  it('resolves the exact file destinations written by the composer', () => {
+    const targets = [
+      'src/x&amp;y.ts',
+      'src/x&y.ts',
+      'a&amp;b/main.ts',
+      'src/x&#38;y.ts',
+      'a b/(v2)/x&#x26;y.ts',
+      String.raw`src\x&amp;y.ts`,
+      String.raw`a&amp;b\.env`,
+    ];
+    const text = targets
+      .map((target) =>
+        stringifyMention({ label: target.split(/[\\/]/).at(-1) ?? target, target, kind: 'file' })
+      )
+      .join(' ');
+    const resolved: string[] = [];
+    const runs = firstProseRuns(text, {
+      resolve(token) {
+        resolved.push(token);
+        return { id: token, label: token, name: 'override', kind: 'file' };
+      },
+    });
+    expect(resolved).toEqual(targets);
+    expect(mentionIds(runs)).toEqual(targets);
+    expect(mentionLabels(runs)).toEqual(targets.map(() => 'override'));
+  });
+
+  it.each([
+    ['@[x&amp;y.ts](src/x&amp;y.ts "title")', 'src/x&y.ts'],
+    ['@[x&amp;y.ts](<src/x&amp;y.ts> "")', 'src/x&y.ts'],
+    ['@[x&amp;y.ts][ref]\n\n[ref]: src/x&amp;y.ts', 'src/x&y.ts'],
+    ['@[alias](src/x&amp;y.ts)', 'src/x&y.ts'],
+    ['@[x&amp;y.ts](https://example.invalid/x&amp;y.ts)', 'https://example.invalid/x&y.ts'],
+    ['@[x&amp;y.ts](issue:test:x&amp;y.ts)', 'issue:test:x&y.ts'],
+    ['@[context&#58;diff-comments](context&#58;diff-comments)', 'context:diff-comments'],
+    [String.raw`@[x&amp;y.ts](a\_b/x&amp;y.ts)`, 'a_b/x&y.ts'],
+    [String.raw`@[a_b.ts](src/a\_b.ts)`, 'src/a_b.ts'],
+  ])('keeps the Markdown destination for %s', (text, expected) => {
+    expect(mentionIds(firstProseRuns(text))).toEqual([expected]);
+  });
+
+  it.each([
+    'src/a>b&amp;c.ts',
+    'a<b/main&amp;x.ts',
+    "dir[&amp;] <v2>/O'Brien [x&#38;]>(1).ts",
+    String.raw`src\x&amp;y.ts`,
+    String.raw`a&amp;b\.env`,
+    String.raw`src/a\x&amp;y.ts`,
+    String.raw`a\b&amp;c/main.ts`,
+    String.raw`a\<[&amp;]/x\>[&#x26;].ts`,
+  ])('preserves the picker basename and literal destination for %s', (target) => {
+    const label = target.slice(target.lastIndexOf('/') + 1);
+    const text = stringifyMention({ label, target, kind: 'file' });
+    const runs = firstProseRuns(text, nullProvider);
+    expect(mentionIds(runs)).toEqual([target]);
+    expect(mentionLabels(runs)).toEqual([label]);
+  });
+
+  it('keeps file destinations separate across adjacent mentions and lines', () => {
+    const text = '@[a&amp;b](src/a&amp;b)@[next](dir&amp;x/next)\n@[last](last)';
+    expect(mentionIds(firstProseRuns(text))).toEqual(['src/a&amp;b', 'dir&amp;x/next', 'last']);
+  });
+
+  it.each([
+    [String.raw`@[x&amp;y.ts](<src/a\\x&amp;y.ts>)`, String.raw`src/a\x&y.ts`],
+    ['@[x&amp;y.ts](<src/x&amp;y.ts>)', 'src/x&y.ts'],
+    ['@[x&amp;y.ts](../src/x&amp;y.ts)', '../src/x&y.ts'],
+    ['@[x&amp;y.ts](//example.invalid/x&amp;y.ts)', '//example.invalid/x&y.ts'],
+  ])('leaves non-picker Markdown unchanged for %s', (text, expected) => {
+    expect(mentionIds(firstProseRuns(text))).toEqual([expected]);
+  });
+
+  it.each([String.raw`src/a\plain.ts`, String.raw`a\b/main.ts`, String.raw`x\y&z.ts`])(
+    'marks only the full picker spelling of %s before display overrides',
+    (target) => {
+      const spell = (label: string) => stringifyMention({ label, target, kind: 'file' });
+      const file = spell(target.slice(target.lastIndexOf('/') + 1));
+      const text = file + spell('alias') + file;
+      const runs = firstProseRuns(text, {
+        resolve: (id) => ({ id, label: id, name: 'override', kind: 'file' }),
+      }).filter((run) => run.kind === 'mention');
+      expect(mentionIds(runs)).toEqual([target, target, target]);
+      expect(mentionLabels(runs)).toEqual(['override', 'override', 'override']);
+      expect(runs[0]).toHaveProperty('literalBackslash', true);
+      expect(runs[1]).not.toHaveProperty('literalBackslash');
+      expect(runs[2]).toEqual(runs[0]);
+    }
+  );
+
+  it.each([
+    String.raw`@[plain.ts](<a\\plain.ts>)`,
+    String.raw`@[a\\plain.ts](<src/a\\plain.ts> "title")`,
+    String.raw`@[a\\plain.ts][ref]` + '\n\n' + String.raw`[ref]: <src/a\\plain.ts>`,
+    String.raw`@[a\\plain.ts](<../a\\plain.ts>)`,
+    String.raw`@[a\\plain.ts](<https://example.invalid/a\\plain.ts>)`,
+    String.raw`@[a\\plain.ts](src/a\plain.ts)`,
+  ])('leaves %s unmarked', (text) => {
+    const mentions = firstProseRuns(text).filter((run) => run.kind === 'mention');
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0]).not.toHaveProperty('literalBackslash');
+  });
+
+  it('removes backslash escapes from a bracket mention label', () => {
+    const runs = firstProseRuns('@[\\_\\_init\\_\\_.py](pkg/__init__.py)', nullProvider);
+    expect(mentionLabels(runs)).toEqual(['__init__.py']);
+  });
+
+  it('reads a label that spans lines in a quote without the quote marker', () => {
+    const blocks = parseMarkdownToBlocks('t', '> @[foo\n> bar](src/foo)', nullProvider);
+    const json = JSON.stringify(blocks);
+    expect(json).toContain('"label":"foo\\nbar"');
+    expect(json).not.toContain('> bar');
   });
 
   it('does not fold when no mention provider is supplied', () => {
@@ -342,5 +475,15 @@ describe('math delimiters', () => {
       { kind: 'text', text: 'bold', bold: true },
       { kind: 'text', text: ' $$x$$ tail' },
     ]);
+  });
+
+  it('splits newlines in display math blocks into explicit break runs', () => {
+    const runs = firstProseRuns('$$\na = b + c\nd = e + f\n$$', nullProvider);
+    expect(runs).toEqual([
+      { kind: 'text', text: 'a = b + c' },
+      { kind: 'break' },
+      { kind: 'text', text: 'd = e + f' },
+    ]);
+    expect(runs.every((r) => r.kind !== 'text' || !r.text.includes('\n'))).toBe(true);
   });
 });

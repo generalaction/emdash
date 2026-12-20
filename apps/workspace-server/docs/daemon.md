@@ -104,7 +104,9 @@ a TCP listener.
 2. Acquire the exclusive lock file.
 3. Probe the socket with the wire `health` procedure.
 4. If the daemon is already healthy, return successfully without spawning.
-5. Remove stale pid/socket files when no healthy daemon is present.
+5. If the socket reports `not-running`, check the pid file as described below.
+   Remove stale files before spawning. If the pid is still our daemon or its
+   identity cannot be determined, leave the files alone and report an error.
 6. Spawn `serve --socket <path>` as a detached child with stdout/stderr redirected
    to the log file.
 7. Wait up to five seconds for `health`, watching the child for exit.
@@ -172,9 +174,23 @@ consumption is added.
 1. Read `<socketPath>.pid`.
 2. If the pid file is missing or the process is already gone, remove the stale pid
    file and report `not-running`.
-3. Send `SIGTERM` to the recorded pid.
-4. Poll until the process is gone and the socket no longer answers `health`.
-5. Remove the pid file.
+3. Check the process owner and command line (`/proc/<pid>/cmdline` on Linux,
+   `/bin/ps` on macOS). `start` always passes the Node executable, workspace-server
+   entrypoint, `serve --socket`, and the selected socket path. Older installed
+   versions are recognized even after the installer switches `current`. The check
+   accounts for symlinks and foreground Node options such as `--enable-source-maps`
+   and the `--require`/`--import` hooks used by tsx.
+   A confirmed different user, program, or socket means a stale pid: remove the
+   file and report `not-running`. A bare `serve` from another program does not block
+   recovery. If inspection is denied, or an unrecognized launcher (including an unknown
+   Node option) explicitly claims **this socket** with `serve --socket`, keep the pid file, do not signal, and
+   report the pid for manual inspection. Foreground servers should pass an explicit
+   socket path: a path supplied only by configuration is not visible in argv.
+4. Send `SIGTERM` to the verified process, even if its socket was deleted or
+   stopped answering. If the process has just exited (`ESRCH`), remove the pid
+   file and report `not-running`.
+5. Poll until the process is gone and the socket no longer answers `health`.
+6. Remove the pid file.
 
 There is no automatic `SIGKILL` escalation. A stuck process should be surfaced to
 the caller rather than hidden.

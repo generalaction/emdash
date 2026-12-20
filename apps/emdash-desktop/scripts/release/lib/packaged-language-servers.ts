@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createChildProcessTreeTerminator } from '@emdash/core/primitives/exec/node';
+import { documentUriKey } from '@emdash/core/runtimes/lsp/node';
 import { waitWithSignal } from '@emdash/shared/scheduling';
 import type { AfterPackContext, LinuxPackager } from 'electron-builder';
 import {
@@ -111,6 +112,7 @@ export async function verifyPackagedLanguageServers(app: PackagedLanguageServerA
     async function checkServer(language: 'typescript' | 'python', entry: string, library: string) {
       const probePath = join(root, language === 'typescript' ? 'smoke.ts' : 'smoke.py');
       const uri = pathToFileURL(probePath).href;
+      const key = documentUriKey(uri, sep === '\\');
       let phase = 'initialization';
       let recentDiagnostics = '';
       const child = spawn(app.executable, [entry, '--stdio'], {
@@ -186,17 +188,8 @@ export async function verifyPackagedLanguageServers(app: PackagedLanguageServerA
               }) +
               '\n'
             ).slice(-8_000);
-            try {
-              // Servers may escape the URI or change Windows drive-letter casing.
-              // Compare native paths without requiring the unsaved probe to exist on disk.
-              if (
-                relative(probePath, fileURLToPath(params.uri)) === '' &&
-                params.diagnostics.length
-              )
-                resolve(params.diagnostics);
-            } catch (error) {
-              lifetime.abort(error);
-            }
+            if (documentUriKey(params.uri, sep === '\\') === key && params.diagnostics.length)
+              resolve(params.diagnostics);
           });
         });
         const text =

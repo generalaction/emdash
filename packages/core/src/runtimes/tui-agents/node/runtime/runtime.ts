@@ -956,7 +956,7 @@ export class TuiAgentsRuntime {
     prompt: string,
     throughCmd: boolean
   ): Promise<string | null | undefined> {
-    // A relaunch of the same start (a respawn, or a fresh launch after a resume) reuses its file.
+    // Reuse a file only for the same prompt and command-line requirements.
     const existing = this.promptSpills.get(conversationId);
     if (existing?.source === prompt && existing.throughCmd === throughCmd) return existing.prompt;
     await this.cleanupPromptSpill(conversationId);
@@ -1444,13 +1444,18 @@ export class TuiAgentsRuntime {
         config.input.conversationId,
         latest.input.sessionId
       );
-      if (sessionId) {
-        this.configs.set(config.input.conversationId, {
-          ...latest,
-          input: { ...latest.input, sessionId },
-          intent: 'resume',
-        });
-      }
+      // A fresh command may already have acted on the prompt. Drop it even when retrying
+      // by resume, since an early exit can fall back to fresh. A resume alone never sent it.
+      const { initialPrompt, ...input } = latest.input;
+      this.configs.set(config.input.conversationId, {
+        ...latest,
+        input: {
+          ...input,
+          ...(config.intent === 'resume' ? { initialPrompt } : {}),
+          ...(sessionId ? { sessionId } : {}),
+        },
+        intent: sessionId ? 'resume' : latest.intent,
+      });
       void this.launchCurrentConfig(config.input.conversationId);
     }, RESPAWN_DELAY_MS);
     return true;

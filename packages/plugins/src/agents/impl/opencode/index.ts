@@ -94,6 +94,21 @@ export const provider = registerPluginBehavior(plugin, {
       command: ctx.cli,
       args: ['acp'],
     }),
+    // OpenCode also returns -32602 with the requested ID for a working directory mismatch.
+    isSessionNotFound: (error, sessionId) => {
+      if (!sessionId || !error || typeof error !== 'object') return false;
+      const data = 'data' in error ? error.data : undefined;
+      return (
+        'code' in error &&
+        error.code === -32602 &&
+        'message' in error &&
+        error.message === `Invalid params: session not found: ${sessionId}` &&
+        data !== null &&
+        typeof data === 'object' &&
+        'sessionId' in data &&
+        data.sessionId === sessionId
+      );
+    },
     connect: (io, toClient) => {
       return connectStdioAcp(io, toClient);
     },

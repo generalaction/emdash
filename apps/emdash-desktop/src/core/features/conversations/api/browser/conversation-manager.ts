@@ -1,11 +1,16 @@
-import type { SerializedHostRef } from '@emdash/core/primitives/host/api';
+import {
+  formatHostRef,
+  LOCAL_HOST_REF,
+  type SerializedHostRef,
+} from '@emdash/core/primitives/host/api';
 import type { SessionSummary } from '@emdash/core/runtimes/acp/api/client';
 import type { TuiSessionList } from '@emdash/core/runtimes/tui-agents/api';
-import { createScope, type Disposable } from '@emdash/shared/concurrency';
+import { createScope, KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
 import { observe, remote } from '@emdash/wire/state';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { conversationsContract } from '@core/features/conversations/api';
+import type { AcpDraftState } from '@core/features/conversations/contributions/mementos';
 // TODO(conversations-extraction): Inject file-link handlers instead of importing task editor plumbing.
 import { makeFileLinkHandlers } from '@core/features/editor/api/browser/open-file-in-file-editor';
 import {
@@ -43,6 +48,17 @@ export type ConversationInitialSizeResolver = (
   conversationId?: string
 ) => Promise<{ cols: number; rows: number } | null>;
 
+/** Only local chats that still had queued IDs when their last tab expired. */
+export interface PendingAcpReturn {
+  edit?: { id: string; text: string };
+  suspend?(manager: ConversationManagerStore, conversationId: string): void;
+  onNonSuspended?(): void;
+  dispose?(): void;
+  pending?: Promise<void>;
+  seed?: AcpDraftState;
+  restoredIds?: Set<string>;
+}
+
 export class ConversationManagerStore implements Disposable {
   private _initialSizeResolver: ConversationInitialSizeResolver | null = null;
   private offAgentStatusChanged: (() => void) | null = null;
@@ -56,6 +72,8 @@ export class ConversationManagerStore implements Disposable {
   private _hasObservedAcpSessions = false;
   private _disposed = false;
   private _membershipChangesDuringLoad: Set<string> | null = null;
+  private _titlesDuringLoad: Map<string, string> | null = null;
+  private readonly acpRenames = new KeyedMutex();
   private readonly _pendingDeletions = new Map<string, { confirmed: boolean }>();
 
   /** Data layer: plain Conversation records loaded from the main process. */
@@ -65,6 +83,7 @@ export class ConversationManagerStore implements Disposable {
   /** Session layer keyed by conversation id — created alongside data, connected lazily. */
   sessions = observable.map<string, PtySession>();
   activeTuiSessionIds = observable.set<string>();
+  readonly pendingAcpReturns = new Map<string, PendingAcpReturn>();
   activeAcpSessionIds = observable.set<string>();
 
   constructor(
@@ -137,6 +156,7 @@ export class ConversationManagerStore implements Disposable {
     this._membershipChangesDuringLoad?.add(conversationId);
     const conversation = this.conversations.get(conversationId);
     const session = this.sessions.get(conversationId);
+    this.removePendingAcpReturn(conversationId);
     this.conversations.delete(conversationId);
     this.sessions.delete(conversationId);
     if (dispose) {
@@ -148,6 +168,8 @@ export class ConversationManagerStore implements Disposable {
   private async loadConversations(): Promise<Conversation[]> {
     const changed = new Set<string>();
     this._membershipChangesDuringLoad = changed;
+    const titles = new Map<string, string>();
+    this._titlesDuringLoad = titles;
     try {
       const data = await (
         await getConversationsClient()
@@ -162,12 +184,20 @@ export class ConversationManagerStore implements Disposable {
           if (!present.has(id) && !changed.has(id)) this.removeConversation(id);
         }
         for (const conversation of data) {
-          if (!changed.has(conversation.id)) this.addConversation(conversation);
+          if (changed.has(conversation.id)) continue;
+          if (conversation.type === 'acp') {
+            // A live title may have arrived before even the first list created the store.
+            conversation.title = titles.get(conversation.id) ?? conversation.title;
+            const existing = this.conversations.get(conversation.id);
+            if (existing) existing.data.title = conversation.title;
+          }
+          this.addConversation(conversation);
         }
       });
       return data;
     } finally {
       this._membershipChangesDuringLoad = null;
+      this._titlesDuringLoad = null;
     }
   }
 
@@ -256,12 +286,34 @@ export class ConversationManagerStore implements Disposable {
     });
   }
 
+  get localAcpGeneration(): number | undefined {
+    const state = this.hostAccess?.state;
+    if (
+      this._disposed ||
+      state?.kind !== 'ready' ||
+      this.sessionHost() !== formatHostRef(LOCAL_HOST_REF)
+    )
+      return;
+    return state.hostGeneration;
+  }
+
   private listenToAcpSessionState(): () => void {
     if (typeof window === 'undefined') return () => {};
     let currentScope: ReturnType<typeof createScope> | undefined;
     const disposeReaction = reaction(
-      () => ({ host: this.sessionHost(), accessKind: this.hostAccess?.state.kind }),
-      ({ host, accessKind }) => {
+      () => ({
+        host: this.sessionHost(),
+        accessKind: this.hostAccess?.state.kind,
+        generation: this.localAcpGeneration,
+      }),
+      ({ host, accessKind, generation }, previous) => {
+        if (generation !== previous?.generation) this.clearPendingAcpReturns();
+        if (
+          previous?.host === host &&
+          previous.accessKind === accessKind &&
+          previous.generation !== generation
+        )
+          return;
         void currentScope?.dispose();
         currentScope = undefined;
         if (accessKind !== undefined && accessKind !== 'ready') return;
@@ -277,7 +329,11 @@ export class ConversationManagerStore implements Disposable {
           const member = sessions({ host, projectId: this.projectId });
           observe(
             member.states.list,
-            (snapshot) => this.handleAcpSessionListChanged(snapshot.value ?? {}),
+            (snapshot) => {
+              if (scope.disposed) return;
+              if (snapshot.status !== 'live') this.clearPendingAcpReturns();
+              this.handleAcpSessionListChanged(snapshot.value ?? {});
+            },
             { scope }
           );
         })();
@@ -292,6 +348,12 @@ export class ConversationManagerStore implements Disposable {
 
   private handleAcpSessionListChanged(list: Record<string, SessionSummary>): void {
     runInAction(() => {
+      // A dequeue can precede a refusal. Zero is not a delivery receipt.
+      for (const [id, entry] of this.pendingAcpReturns) {
+        if (!list[id] || !this.conversations.has(id)) this.removePendingAcpReturn(id);
+        else if (list[id].suspended) entry.suspend?.(this, id);
+        else entry.onNonSuspended?.();
+      }
       this._hasObservedAcpSessions = true;
       this.activeAcpSessionIds.clear();
       for (const [conversationId, session] of Object.entries(list)) {
@@ -317,6 +379,9 @@ export class ConversationManagerStore implements Disposable {
     return this.subscribeConversationEvents((event) => {
       if (event.type !== 'changed') return;
       if (event.taskId !== this.taskId) return;
+      if (event.changes.title !== undefined) {
+        this._titlesDuringLoad?.set(event.conversationId, event.changes.title);
+      }
       const store = this.conversations.get(event.conversationId);
       if (!store) return;
       runInAction(() => {
@@ -514,6 +579,15 @@ export class ConversationManagerStore implements Disposable {
     const store = this.conversations.get(conversationId);
     if (!store) return;
 
+    if (store.data.type === 'acp') {
+      // Preserve local edit order. Only the host mirror changes the title, so a late
+      // response or rejection cannot overwrite a newer observation.
+      return this.acpRenames.runExclusive(conversationId, async () => {
+        const client = await getConversationsClient();
+        await client.renameConversation({ conversationId, name });
+      });
+    }
+
     const previousTitle = store.data.title;
 
     runInAction(() => {
@@ -537,6 +611,7 @@ export class ConversationManagerStore implements Disposable {
 
   dispose(): void {
     this._disposed = true;
+    this.clearPendingAcpReturns();
     this.list.dispose();
     this._disposeHostReaction();
     this.offAgentStatusChanged?.();
@@ -554,6 +629,17 @@ export class ConversationManagerStore implements Disposable {
     for (const session of this.sessions.values()) {
       session.destroy();
     }
+  }
+
+  private removePendingAcpReturn(conversationId: string): void {
+    const entry = this.pendingAcpReturns.get(conversationId);
+    entry?.dispose?.();
+    this.pendingAcpReturns.delete(conversationId);
+  }
+
+  private clearPendingAcpReturns(): void {
+    for (const entry of this.pendingAcpReturns.values()) entry.dispose?.();
+    this.pendingAcpReturns.clear();
   }
 
   private createSession(conversation: Conversation): PtySession {

@@ -1,6 +1,11 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { incompatibleRoot, invalidPath, outsideRoot, type PathError } from './errors';
-import { normalizeSegmentStack, splitPosixInput, splitWindowsInput } from './segments';
+import {
+  normalizeSegmentStack,
+  splitPosixInput,
+  splitWindowsInput,
+  validateSegment,
+} from './segments';
 import { comparisonKeyForAbsolutePath, createPathProfile } from './semantics';
 import type { HostAbsolutePath, HostPathRoot, PathProfile } from './types';
 
@@ -180,16 +185,14 @@ function parseUncAbsolute(
   const parts = splitWindowsInput(windowsInput).filter((part) => part.length > 0);
   if (parts.length < 2) return err(invalidPath(input, 'UNC path must include server and share'));
   const [server, share, ...rawSegments] = parts;
-  const normalizedServer = normalizeSegmentStack([server], input, {
+  const normalizedServer = validateSegment(server, input, {
     normalization: profile.unicodeNormalization,
     allowBackslash: false,
-    allowRootEscape: false,
   });
   if (!normalizedServer.success) return normalizedServer;
-  const normalizedShare = normalizeSegmentStack([share], input, {
+  const normalizedShare = validateSegment(share, input, {
     normalization: profile.unicodeNormalization,
     allowBackslash: false,
-    allowRootEscape: false,
   });
   if (!normalizedShare.success) return normalizedShare;
   const segments = normalizeSegmentStack(rawSegments, input, {
@@ -199,7 +202,7 @@ function parseUncAbsolute(
   });
   if (!segments.success) return segments;
   return ok({
-    root: { kind: 'unc', server: normalizedServer.data[0], share: normalizedShare.data[0] },
+    root: { kind: 'unc', server: normalizedServer.data, share: normalizedShare.data },
     segments: segments.data,
   });
 }

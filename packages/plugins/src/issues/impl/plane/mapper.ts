@@ -16,10 +16,10 @@ export function toIssueData(
   credentials: PlaneCredentials,
   project: Project
 ): IssueData {
-  const identifier = toIdentifier(project.identifier, item.sequence_id, item.id);
+  const { identifier, browseable } = toIdentifier(project.identifier, item.sequence_id, item.id);
 
   return {
-    ...toBaseIssueData(identifier, item, credentials),
+    ...toBaseIssueData(identifier, browseable, item, credentials),
     project: project.name ?? project.identifier,
   };
 }
@@ -28,12 +28,16 @@ export function toSearchIssueData(
   item: WorkItemSearchItem,
   credentials: PlaneCredentials
 ): IssueData {
-  const identifier = toIdentifier(item.project__identifier, item.sequence_id, item.id);
+  const { identifier, browseable } = toIdentifier(
+    item.project__identifier,
+    item.sequence_id,
+    item.id
+  );
 
   return {
     identifier,
     title: item.name,
-    url: buildWorkItemUrl(credentials, identifier),
+    url: browseable ? buildWorkItemUrl(credentials, identifier) : undefined,
     project: item.project__identifier,
   };
 }
@@ -43,10 +47,14 @@ export function toIssueDetail(
   credentials: PlaneCredentials,
   context: string | undefined
 ): IssueDetail {
-  const identifier = toIdentifier(item.project.identifier, item.sequence_id, item.id);
+  const { identifier, browseable } = toIdentifier(
+    item.project.identifier,
+    item.sequence_id,
+    item.id
+  );
 
   return {
-    ...toBaseIssueData(identifier, item, credentials),
+    ...toBaseIssueData(identifier, browseable, item, credentials),
     status: item.state.name || item.state.group,
     assignees: toAssigneeNames(item.assignees),
     project: item.project.name ?? item.project.identifier,
@@ -61,14 +69,15 @@ type BaseWorkItemFields = Pick<
 
 function toBaseIssueData(
   identifier: string,
+  browseable: boolean,
   item: BaseWorkItemFields,
   credentials: PlaneCredentials
 ): IssueData {
   return {
     identifier,
     title: item.name ?? identifier,
-    url: buildWorkItemUrl(credentials, identifier),
-    description: item.description_stripped ?? stripHtml(item.description_html) ?? undefined,
+    url: browseable ? buildWorkItemUrl(credentials, identifier) : undefined,
+    description: item.description_stripped?.trim() || stripHtml(item.description_html) || undefined,
     updatedAt: formatPlaneDate(item.updated_at ?? item.created_at),
   };
 }
@@ -90,11 +99,12 @@ function toIdentifier(
   projectIdentifier: string | undefined,
   sequenceId: number | string | undefined,
   fallback: string
-): string {
+): { identifier: string; browseable: boolean } {
   const sequence = sequenceId == null ? undefined : String(sequenceId);
-  return projectIdentifier && sequence
-    ? `${projectIdentifier}-${sequence}`
-    : (sequence ?? fallback);
+  if (projectIdentifier && sequence) {
+    return { identifier: `${projectIdentifier}-${sequence}`, browseable: true };
+  }
+  return { identifier: sequence ?? fallback, browseable: false };
 }
 
 export function stripHtml(value: string | null | undefined): string | null {
@@ -102,15 +112,12 @@ export function stripHtml(value: string | null | undefined): string | null {
   return htmlToText(value).replace(/\s+/g, ' ').trim() || null;
 }
 
-function buildWorkItemUrl(credentials: PlaneCredentials, identifier: string): string | undefined {
-  if (!identifier.includes('-')) return undefined;
-
+function buildWorkItemUrl(credentials: PlaneCredentials, identifier: string): string {
   const apiBase = new URL(credentials.apiBaseUrl);
   const basePath = apiBase.pathname.replace(/\/+$/, '');
+  const normalizedApiBase = `${apiBase.protocol}//${apiBase.host}${basePath}`;
   const browserBase =
-    credentials.apiBaseUrl === PLANE_CLOUD_API_BASE_URL
-      ? 'https://app.plane.so'
-      : `${apiBase.protocol}//${apiBase.host}${basePath}`;
+    normalizedApiBase === PLANE_CLOUD_API_BASE_URL ? 'https://app.plane.so' : normalizedApiBase;
 
   return `${browserBase}/${encodeURIComponent(credentials.workspaceSlug)}/browse/${encodeURIComponent(identifier)}`;
 }

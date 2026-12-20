@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { BoundExec } from '#services/exec/api';
+import { ExecError, type BoundExec } from '#services/exec/api';
 import type { RegistryGitContext } from './git-context';
 import { retryTransientLock, type GitWorkTier } from './git-schedule';
 
@@ -68,7 +68,7 @@ export async function executeUpdateWorktree(
       let headOid: string;
       try {
         // Same hygiene flags as the creation-path fetches.
-        await exec.exec([
+        const fetchArgs = [
           'fetch',
           '--no-tags',
           '--no-write-fetch-head',
@@ -76,7 +76,15 @@ export async function executeUpdateWorktree(
           '--end-of-options',
           execution.remote,
           `+${execution.sourceRef}:${tempRef}`,
-        ]);
+        ];
+        try {
+          await exec.exec(fetchArgs);
+        } catch (error) {
+          // Git also updates mapped tracking refs. A concurrent fetch can win that
+          // race after our private ref was written. Only trust a successful fetch.
+          if (!isTrackingRefRace(error)) throw error;
+          await exec.exec(fetchArgs);
+        }
         fetchedOid = await resolveCommit(exec, tempRef);
         headOid = await resolveCommit(exec, 'HEAD');
       } catch (error) {
@@ -119,6 +127,19 @@ export async function executeUpdateWorktree(
       await exec.exec(['update-ref', '-d', tempRef]).catch(() => undefined);
     }
   });
+}
+
+function isTrackingRefRace(error: unknown): boolean {
+  if (!(error instanceof ExecError) || error.exitCode !== 1) return false;
+  // Registry git runs in the C locale. Exclude remote-prefixed output and
+  // mixed failures, even if one of the diagnostics is a tracking ref race.
+  const diagnostics = error.stderr.split(/\r?\n/).filter((line) => /^(error|fatal):/.test(line));
+  if (diagnostics.length !== 1) return false;
+  const match =
+    /^error: cannot lock ref 'refs\/remotes\/[^/'\s]+\/[^'\s]+': is at ([0-9a-f]{40}|[0-9a-f]{64}) but expected ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
+      diagnostics[0]
+    );
+  return match !== null && match[1].length === match[2].length && match[1] !== match[2];
 }
 
 async function isDirty(exec: BoundExec): Promise<boolean> {

@@ -4,6 +4,7 @@ import type {
   TabResource,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { closeTabOnMembershipLoss } from '../close-tab-on-membership-loss';
+import { renameConversationWithFeedback } from '../rename-conversation';
 import type { AcpChatStore } from './acp-chat-store';
 import { closeSubagentTabs } from './acp-subagent-tabs';
 
@@ -59,8 +60,10 @@ export class AcpChatTabResource implements TabResource {
   }
 
   rename(name: string): void {
-    void conversationRegistry
-      .get(this.store.taskId)
-      ?.renameConversation(this.store.conversationId, name);
+    renameConversationWithFeedback(
+      conversationRegistry.get(this.store.taskId),
+      this.store.conversationId,
+      name
+    );
   }
 }

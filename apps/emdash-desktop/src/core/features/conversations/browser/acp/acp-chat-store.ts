@@ -53,6 +53,7 @@ import {
   asValueSource,
 } from './acp-live-session';
 import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
+import { ClosedQueue } from './closed-queue';
 import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
@@ -111,6 +112,9 @@ export class AcpChatStore {
   get draftText(): string {
     return this._draftText.get();
   }
+  get draftExceedsSaveLimit(): boolean {
+    return this.draftText.length > ACP_DRAFT_MAX_LENGTH;
+  }
   draftAttachments: AcpPromptAttachment[] = [];
   unconfirmedPromptIds: string[] = [];
   queuedPromptEdit: ComposerQueuedPromptEdit | null = null;
@@ -140,6 +144,7 @@ export class AcpChatStore {
   private _attachmentRecovery: Scope | null = null;
   private _attachedHostGeneration: number | undefined;
   private _bootstrapFailed = false;
+  private _returnEdit?: { id: string; text: string };
 
   constructor(
     readonly conversationId: string,
@@ -147,7 +152,12 @@ export class AcpChatStore {
     readonly taskId: string,
     readonly hostAccess?: ProjectHostAccess
   ) {
-    const conversation = conversationRegistry.get(taskId)?.conversations.get(conversationId)?.data;
+    const manager = conversationRegistry.get(taskId);
+    const conversation = manager?.conversations.get(conversationId)?.data;
+    const handoff = manager?.pendingAcpReturns?.get(conversationId);
+    handoff?.dispose?.();
+    manager?.pendingAcpReturns?.delete(conversationId);
+    this._returnEdit = handoff?.edit;
     this.historyKnown = conversation !== undefined && !conversation.sessionId;
     this.chatContext = getSharedChatContext();
     this._scope = createScope({ label: `acp-chat:${conversationId}` });
@@ -165,6 +175,7 @@ export class AcpChatStore {
       loadError: observable,
       messageCount: observable,
       draftText: computed,
+      draftExceedsSaveLimit: computed,
       draftAttachments: observable.shallow,
       unconfirmedPromptIds: observable.shallow,
       commands: computed,
@@ -235,32 +246,34 @@ export class AcpChatStore {
         }
       }
     );
-    const draftValue = () => ({
-      version: '1' as const,
-      text: this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH),
-      attachments: this.draftAttachments.map(({ ref }) => ({
-        id: ref.id,
-        mimeType: ref.mimeType,
-        name: ref.name,
-      })),
-    });
+    const draftValue = () => this._draftValue(this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH));
+    const restore = (stored: AcpDraftState) =>
+      runInAction(() => {
+        this.composerModel.setText(stored.text);
+        this.draftAttachments = stored.attachments.map((attachment) => ({
+          ref: { type: 'attachment', ...attachment },
+        }));
+      });
+    // If a write is posted, expose the prior text for immediate typing. Once removal
+    // starts we need the complete draft as some returns may already be gone.
+    const seed = handoff?.seed;
+    if (seed) restore(seed);
     this._draftHandle.autoPersist(draftValue, this._scope);
-    void this._draftSpace.ready.then(
+    const ready = seed
+      ? Promise.all([this._draftSpace.ready, handoff?.pending])
+      : this._draftSpace.ready;
+    void ready.then(
       () => {
-        runInAction(() => {
-          if (this._disposed || this.draftText !== '' || this.draftAttachments.length > 0) return;
-          const stored = this._draftHandle.value;
-          this.composerModel.setText(stored.text);
-          this.draftAttachments = stored.attachments.map((attachment) => ({
-            ref: { type: 'attachment', ...attachment },
-          }));
-        });
+        if (!seed && !this._disposed && this.draftText === '' && !this.draftAttachments.length) {
+          restore(this._draftHandle.value);
+        }
         void this._rehydrateDraftAttachmentPreviews();
         if (this._disposed) return;
         this._scope.add(
           watchReturnedPrompts(() => this.session?.sessionState.current().returnedPrompts, {
             conversationId: this.conversationId,
             composer: this.composerModel,
+            restoredIds: handoff?.restoredIds,
             draftText: this._draftText,
             clearPendingIfReturned: (prompts) => {
               const pending = this.chatState.session.state.pendingPrompt;
@@ -272,7 +285,7 @@ export class AcpChatStore {
             queuedEdit: {
               read: () => {
                 const edit = this.queuedPromptEdit;
-                return edit ? { id: edit.prompt.id, text: edit.text } : null;
+                return edit ? { id: edit.prompt.id, text: edit.text } : (this._returnEdit ?? null);
               },
               clear: () => this.setQueuedPromptEdit(null),
             },
@@ -578,6 +591,7 @@ export class AcpChatStore {
 
   setQueuedPromptEdit(edit: ComposerQueuedPromptEdit | null): void {
     if (edit && this.savingQueuedPromptEdit) return;
+    this._returnEdit = undefined;
     this.queuedPromptEdit = edit;
     this.queuedPromptEditFailed = false;
   }
@@ -657,6 +671,57 @@ export class AcpChatStore {
     void this._exportTranscript(kind);
   }
 
+  private _draftValue(text: string): AcpDraftState {
+    return {
+      version: '1',
+      text,
+      attachments: this.draftAttachments.map(({ ref }) => ({
+        id: ref.id,
+        mimeType: ref.mimeType,
+        name: ref.name,
+      })),
+    };
+  }
+
+  rememberQueuedPrompts(): void {
+    const state = this.session?.sessionState.current();
+    if (!state || state.returnedPrompts?.length || !this._draftSpace.isHydrated) return;
+    const manager = conversationRegistry.get(this.taskId);
+    const member = manager?.conversations.get(this.conversationId)?.data;
+    const generation = manager?.localAcpGeneration;
+    if (
+      !manager ||
+      !member ||
+      member.taskId !== this.taskId ||
+      member.projectId !== this.projectId ||
+      generation === undefined ||
+      this._attachedHostGeneration !== generation ||
+      manager.hostAccess !== this.hostAccess
+    )
+      return;
+    // A reset can remove the saved row while the closing editor still shows it.
+    if (!this._draftHandle.hasStoredValue && (this.draftText || this.draftAttachments.length))
+      return;
+    const ids = new Set(state.queuedPrompts.map((p) => p.id));
+    // The head can already be in flight at expiry. Keep only its ID from the same
+    // snapshot. Core still decides whether that prompt was actually refused.
+    const last = state.transcript?.activeTurn?.items.at(-1);
+    if (last?.kind === 'message' && last.role === 'user' && last.promptId) ids.add(last.promptId);
+    if (!ids.size) return;
+    const edit = this.queuedPromptEdit;
+    const previous = manager.pendingAcpReturns.get(this.conversationId);
+    previous?.dispose?.();
+    manager.pendingAcpReturns.set(
+      this.conversationId,
+      new ClosedQueue(
+        ids,
+        generation,
+        this._draftHandle.hasStoredValue ? this._draftValue(this.draftText) : null,
+        edit && ids.has(edit.prompt.id) ? { id: edit.prompt.id, text: edit.text } : undefined
+      )
+    );
+  }
+
   dispose(): void {
     this._disposed = true;
     this._disposeHostReaction();
@@ -699,6 +764,15 @@ export class AcpChatStore {
       runInAction(() => {
         this.session?.dispose();
         this.session = attachedSession;
+        const edit = this._returnEdit;
+        if (edit) {
+          const prompt = this.queuedPrompts.find((p) => p.id === edit.id);
+          if (prompt) this.setQueuedPromptEdit({ prompt, text: edit.text });
+          else if (
+            !attachedSession.sessionState.current().returnedPrompts?.some((p) => p.id === edit.id)
+          )
+            this._returnEdit = undefined;
+        }
         this._subscribeLiveSession(attachedSession);
       });
 

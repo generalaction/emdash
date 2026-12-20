@@ -110,6 +110,14 @@ const orderedMarkerEnd = (text: string) => (at: number) => {
 
 const quoteMarkerEnd = (text: string) => (at: number) => (text[at] === '>' ? at + 1 : -1);
 
+// ATX headings are 1-6 '#' at the start of a line; a '#' anywhere else (C#, F#,
+// issue references) is literal text, and 7+ hashes are not a heading.
+const headingMarkerEnd = (text: string) => (at: number) => {
+  let end = at;
+  while (end < text.length && text[end] === '#') end += 1;
+  return end - at >= 1 && end - at <= 6 ? end : -1;
+};
+
 /**
  * Strips markdown syntax to one line of plain text for compact previews such as issue
  * descriptions, which come from issue trackers and can be written by anyone.
@@ -117,7 +125,6 @@ const quoteMarkerEnd = (text: string) => (at: number) => (text[at] === '>' ? at 
 export function stripMarkdown(text: string): string {
   let value = replaceLinks(text, 'image');
   value = replaceLinks(value, 'link')
-    .replace(/#{1,6}\s+/g, '')
     .replace(/`{3}[\s\S]*?`{3}/g, '')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
@@ -126,5 +133,6 @@ export function stripMarkdown(text: string): string {
   value = stripLinePrefixes(value, bulletMarkerEnd(value));
   value = stripLinePrefixes(value, orderedMarkerEnd(value));
   value = stripLinePrefixes(value, quoteMarkerEnd(value));
+  value = stripLinePrefixes(value, headingMarkerEnd(value));
   return value.replace(/\n+/g, ' ').trim();
 }

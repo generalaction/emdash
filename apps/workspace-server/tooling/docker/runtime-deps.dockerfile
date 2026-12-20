@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG NODE_VERSION=24.14.0
+ARG NODE_VERSION=24.15.0
 FROM node:${NODE_VERSION}-bookworm AS build
 
 RUN apt-get update \

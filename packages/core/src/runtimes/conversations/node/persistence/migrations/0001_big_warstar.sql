@@ -1,0 +1,1 @@
+ALTER TABLE `conversation_records` ADD `manual_title_digest` text;

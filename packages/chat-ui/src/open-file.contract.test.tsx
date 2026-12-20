@@ -223,6 +223,28 @@ describe('open-file command contract', () => {
     expect(onOpenFile).not.toHaveBeenCalled();
   });
 
+  it('distinguishes two identical file chips by their written spelling', async () => {
+    const id = String.raw`src/a\plain.ts`;
+    const text = String.raw`@[a\\plain.ts](<src/a\\plain.ts>) @[alias](<src/a\\plain.ts>)`;
+    const onClickMention = vi.fn();
+    const host = mount(
+      [{ kind: 'message', id: 'm', role: 'user', text }],
+      { onClickMention },
+      { resolve: () => ({ id, label: id, name: 'override', kind: 'file' }) }
+    );
+    await nextPaint();
+
+    for (const index of [0, 1]) {
+      const chips = Array.from(host.querySelectorAll('span')).filter(
+        (el) => el.textContent === 'override' && el.style.cursor === 'pointer'
+      );
+      expect(chips).toHaveLength(2);
+      chips[index].click();
+    }
+    const arg = { id, label: 'override', kind: 'file', itemId: 'm#0', source: 'prose-mention' };
+    expect(onClickMention.mock.calls).toStrictEqual([[{ ...arg, literalBackslash: true }], [arg]]);
+  });
+
   it('routes file mentions through onClickMention', async () => {
     const onClickMention = vi.fn();
     const mentionProvider: MentionProvider = {

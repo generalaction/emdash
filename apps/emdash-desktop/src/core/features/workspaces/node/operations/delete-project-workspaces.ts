@@ -3,6 +3,7 @@ import {
   deleteWorkspacePathThroughRegistry,
   type WorkspaceRemovalBroker,
 } from '@core/features/workspaces/api/node/operations/workspace-removal';
+import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type {
   ProjectWorkspaceActionResult,
@@ -107,7 +108,11 @@ async function deleteProjectWorkspaceRow(
           deleteConversations: options.deleteConversations,
         });
       }
-      return success(row);
+      // Task deletion removes only worktrees Emdash created. A scanner-adopted worktree
+      // stays registered once its tasks are gone: remove it below like an unlinked row.
+      if (!row.workspaceId || !createWorkspaceRegistry(dependencies.db).getLive(row.workspaceId)) {
+        return success(row);
+      }
     }
 
     if (row.pathState === 'missing' && !row.workspaceId) {

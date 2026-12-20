@@ -6,7 +6,7 @@ import type {
   SessionNotification,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import type { Result, Serializable } from '@emdash/shared';
+import type { Result } from '@emdash/shared';
 import { err, ok, toSerializedError } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
@@ -26,6 +26,7 @@ import type {
   AcpSessionStartMode,
   HistoryPage,
   NormalizedEvent,
+  QueuedPrompt,
   SessionState,
   TerminalState,
 } from '#runtimes/acp/api';
@@ -45,7 +46,6 @@ import {
   createAcpSessionLiveHost,
   createAcpSessionsLiveHost,
   createAcpSubagentLiveHost,
-  persistedPresentation,
   subagentModelKey,
   type SubagentSnapshot,
   suspendedSessionState,
@@ -64,7 +64,7 @@ import type {
   SessionSnapshotJudgment,
 } from '#services/session-lifecycle/api';
 import { createSessionLifecycle } from '#services/session-lifecycle/node';
-import { ConversationHandle } from './conversation-handle';
+import { buildPersistedIntentPayload, ConversationHandle } from './conversation-handle';
 import type { ActivationStartError, SessionRecord } from './conversation-types';
 import { persistedIntentV1Schema } from './session-intent-schemas';
 import { SessionMaterializer } from './session-materializer';
@@ -103,6 +103,8 @@ const UNSENT_SETTLE_MS = 500;
 type SuspendedIntentEntry = {
   unstarted: boolean;
   initialQueueConsumed: boolean;
+  /** Prompts the intent held when it was last written, restored as returned prompts. */
+  heldPrompts: readonly QueuedPrompt[];
   descriptor: AcpStartInput;
   retained: RetainedPresentation;
   summary: SuspendedIntentListEntry;
@@ -678,10 +680,13 @@ export class SessionManager {
   }
 
   getSessionState(conversationId: string): SessionState {
-    return (
-      this.retained.get(conversationId)?.sessionState() ??
-      (this.suspendedIntents.has(conversationId) ? suspendedSessionState : closedSessionState)
-    );
+    const retained = this.retained.get(conversationId)?.sessionState();
+    if (retained) return retained;
+    const indexed = this.suspendedIntents.get(conversationId);
+    if (!indexed) return closedSessionState;
+    return indexed.heldPrompts.length > 0
+      ? { ...suspendedSessionState, returnedPrompts: [...indexed.heldPrompts] }
+      : suspendedSessionState;
   }
 
   getTerminals(conversationId: string): TerminalState[] {
@@ -797,6 +802,11 @@ export class SessionManager {
 
   async dispose(): Promise<void> {
     this.lifecycle.dispose();
+    // Queued intent writes build their payload from the live handle, which stops answering once
+    // disposed. Settle them first, or a write queued just before the app quits (the prompts the
+    // runtime still holds) silently writes nothing. The final drain still covers writes that
+    // teardown itself enqueues.
+    await this.lifecycle.drainIntents();
     const entries = [...this.retained.values()];
     await Promise.all(entries.map((entry) => entry.dispose()));
     for (const entry of entries) this.removeHandle(entry);
@@ -887,6 +897,7 @@ export class SessionManager {
       everMaterialized?: boolean;
       retained?: RetainedPresentation;
       unstarted?: boolean;
+      heldPrompts?: readonly QueuedPrompt[];
     } = { suspended: false }
   ): ConversationHandle {
     const projection = this.sessionHost.models(input.conversationId);
@@ -897,7 +908,13 @@ export class SessionManager {
         releaseProjection,
         listProjector: this.listProjector,
         terminals: this.terminals,
-        saveIntent: () => this.lifecycle.saveIntent(input.conversationId),
+        saveIntent: (suspendedCause) =>
+          this.lifecycle.saveIntent(input.conversationId, suspendedCause),
+        onHeldPromptsPersistError: (error) =>
+          this.deps.logger.warn('SessionManager: failed to persist held prompts', {
+            conversationId: input.conversationId,
+            error: String(error),
+          }),
         persistIntent: (prepare) => this.lifecycle.persistIntent(input.conversationId, prepare),
         materialize: (scope) => this.startActivation(entry, scope),
         interruptRecord: (record) => this.interruptRecord(record),
@@ -943,7 +960,8 @@ export class SessionManager {
       options.consumed ?? !input.initialQueue?.length,
       options.everMaterialized ?? (options.suspended || input.sessionId !== null),
       options.retained,
-      options.unstarted
+      options.unstarted,
+      options.heldPrompts
     );
     this.retained.set(input.conversationId, entry);
     if (options.suspended) entry.initializeSuspended();
@@ -968,6 +986,13 @@ export class SessionManager {
       unstarted:
         descriptor.sessionId === null ||
         (parsed.data.unstarted === true && descriptor.sessionId === parsed.data.sessionId),
+      // Persisted held prompts carry only what the composer restores. Rebuild the runtime
+      // QueuedPrompt timestamps the live model expects from the intent's own write time.
+      heldPrompts: (parsed.data.heldPrompts ?? []).map((prompt) => ({
+        ...prompt,
+        createdAt: intent.updatedAt,
+        updatedAt: intent.updatedAt,
+      })),
       descriptor,
       retained: { ...presentation, configured },
       summary: {
@@ -990,6 +1015,7 @@ export class SessionManager {
       everMaterialized: indexed.descriptor.sessionId !== null,
       retained: indexed.retained,
       unstarted: indexed.unstarted,
+      heldPrompts: indexed.heldPrompts,
     });
   }
 
@@ -1006,12 +1032,13 @@ export class SessionManager {
     intent: SessionIntent,
     indexed: SuspendedIntentEntry
   ): Promise<void> {
-    const payload = persistedIntentPayload(
-      indexed.descriptor,
-      indexed.retained,
-      indexed.unstarted,
-      indexed.initialQueueConsumed
-    );
+    const payload = buildPersistedIntentPayload({
+      descriptor: indexed.descriptor,
+      retained: indexed.retained,
+      unstarted: indexed.unstarted,
+      initialQueueConsumed: indexed.initialQueueConsumed,
+      heldPrompts: indexed.heldPrompts,
+    });
     if (
       intent.status === 'suspended' &&
       JSON.stringify(intent.payload) === JSON.stringify(payload)
@@ -1193,25 +1220,6 @@ export class SessionManager {
         break;
     }
   }
-}
-
-function persistedIntentPayload(
-  descriptor: AcpStartInput,
-  retained: RetainedPresentation,
-  unstarted: boolean,
-  initialQueueConsumed: boolean
-): Serializable {
-  return {
-    version: '1',
-    conversationId: descriptor.conversationId,
-    providerId: descriptor.providerId,
-    cwd: descriptor.cwd,
-    sessionId: descriptor.sessionId,
-    unstarted,
-    initialQueueConsumed,
-    configured: retained.configured,
-    presentation: persistedPresentation(retained),
-  } as unknown as Serializable;
 }
 
 function isUnambiguousStartError(error: unknown): error is ActivationStartError {

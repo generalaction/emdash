@@ -129,8 +129,9 @@ you select an OrcaRouter model from the OpenCode model picker.
   update argv). Runtimes receive only the narrow resolver contract and must not infer package
   managers, fetch latest versions, or keep a second executable cache.
 - Agent list/status reads observe the demand-driven dependency snapshot; they must not force a
-  full refresh. Explicit overlapping desktop refreshes share one request, and independent provider
-  PATH probes run concurrently so Windows lookup latency does not accumulate across every provider.
+  full refresh. Overlapping desktop refreshes share one request. A sweep queues agents first, runs
+  at most four subprocesses at once, and stops after 12 s. Inconclusive lookups keep the last
+  answer; interactive checks bypass the sweep queue. Observed snapshots re-probe after 60 s.
 - Install command metadata stays sudo-free and declares an elevation policy. Commands that always
   require elevation are wrapped by the host-dependency runtime, while npm-style `on-failure`
   commands first run with user privileges and may be explicitly retried with passwordless sudo

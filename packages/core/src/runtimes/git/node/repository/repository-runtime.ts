@@ -17,6 +17,7 @@ import {
 import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
 import { expectedGitCommandError } from '#runtimes/git/node/api/errors';
 import { credentialOperationEnv } from '#runtimes/git/node/exec/operation-context';
+import { computeBoundedRefsPatches } from './refs-diff';
 import type { RepositoryResource } from './repository-resource';
 
 type RepositoryModel = typeof gitRepositoryContract.model;
@@ -41,6 +42,7 @@ export class GitRepositoryRuntime {
         remotes: (key, scope) => this.repositoryState<GitRemotesState>(key, 'remotes', scope),
       },
       {
+        publish: { refs: { mode: 'bounded-diff', diff: computeBoundedRefsPatches } },
         mutations: {
           addRemote: (context) => this.run(context.key, (resource) => resource.addRemote(context)),
           removeRemote: (context) =>

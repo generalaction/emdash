@@ -40,6 +40,7 @@ export class LspRuntime {
           const id = sessionId(key);
           const session = new LanguageServerSession({
             rootUri: documentUri(key.root),
+            logger: scope.log.child({ serverId: key.serverId }),
             connect: async () => {
               const cwd = formatAbsolute(key.root);
               if (!(await stat(cwd)).isDirectory())

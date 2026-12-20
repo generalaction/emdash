@@ -97,6 +97,11 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     | ((kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void)
     | null;
   private readonly _paneForTab: (id: string) => PaneStore<R> | undefined;
+  /**
+   * Returns true when a single-mount tab with this kind + resourceKey is open.
+   * Injected by PaneLayoutStore to scan every pane; defaults to this pane only.
+   */
+  private readonly _isSingleMountOpen: (kind: string, key: string) => boolean;
   private readonly _closedTabHistory: Array<{
     desc: TabDescriptor;
     index: number;
@@ -117,6 +122,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     opts?: {
       layoutOpener?: (kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void;
       paneForTab?: (id: string) => PaneStore<R> | undefined;
+      isSingleMountOpen?: (kind: string, key: string) => boolean;
       isViewActive?: () => boolean;
     }
   ) {
@@ -124,6 +130,8 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     this._ctx = ctx;
     this._layoutOpener = opts?.layoutOpener ?? null;
     this._paneForTab = opts?.paneForTab ?? (() => this);
+    this._isSingleMountOpen =
+      opts?.isSingleMountOpen ?? ((kind, key) => !!this.findSingleMountEntry(kind, key));
     this._isViewActive = opts?.isViewActive ?? (() => false);
 
     makeObservable(this, {
@@ -590,20 +598,32 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     }
   }
 
+  /**
+   * Reopens the most recently closed tab. A single-mount tab whose resource is
+   * open again (in any pane) is skipped in favour of the next closed tab, so a
+   * reopen never creates a second tab for the same resource.
+   */
   reopenClosedTab(): void {
-    const record = this._closedTabHistory.pop();
-    if (!record) return;
-    const { desc, index } = record;
-    if (!this.registry.has(desc.kind)) return;
-    const { kind, tabId, isPreview, state } = stateFromDescriptor(desc);
-    const entry = new TabEntryImpl(kind, tabId, isPreview, state);
-    const def = this.registry.get(kind);
-    const resource = def.initialize(entry as never, this._buildHandle(entry), this._ctx);
-    this.entries.set(entry.tabId, entry);
-    this._resources.set(entry.tabId, resource);
-    const insertAt = Math.min(index, this.tabOrder.length);
-    this.tabOrder.splice(insertAt, 0, entry.tabId);
-    this.activeTabId = entry.tabId;
+    for (let record = this._closedTabHistory.pop(); record; record = this._closedTabHistory.pop()) {
+      const { desc, index } = record;
+      if (!this.registry.has(desc.kind)) continue;
+      const { kind, tabId, isPreview, state } = stateFromDescriptor(desc);
+      const def = this.registry.get(kind);
+      if (
+        (def.mount ?? 'multi') === 'single' &&
+        this._isSingleMountOpen(kind, def.resourceKey(state as never))
+      ) {
+        continue;
+      }
+      const entry = new TabEntryImpl(kind, tabId, isPreview, state);
+      const resource = def.initialize(entry as never, this._buildHandle(entry), this._ctx);
+      this.entries.set(entry.tabId, entry);
+      this._resources.set(entry.tabId, resource);
+      const insertAt = Math.min(index, this.tabOrder.length);
+      this.tabOrder.splice(insertAt, 0, entry.tabId);
+      this.activeTabId = entry.tabId;
+      return;
+    }
   }
 
   private _attachEntryAndInitialize(entry: TabEntryImpl, opts?: { activate?: boolean }): void {

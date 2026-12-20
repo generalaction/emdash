@@ -3,15 +3,22 @@ import type { AgentConfigList, AuthStatusModelState } from '@emdash/core/runtime
 import type { Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
-import { observe, remote, whenReady, type Readable } from '@emdash/wire/state';
+import { WireError } from '@emdash/wire/rpc';
+import { remote, whenReady, type Readable } from '@emdash/wire/state';
 import type { Terminal } from '@xterm/xterm';
+import { observable } from 'mobx';
 import { agentsContract } from '@core/features/agents/api';
 import { getAgentsClient, type AgentsRpcClient } from '@core/features/agents/api/browser/client';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
+import { observeReadableInAction } from '@core/primitives/wire/browser/mobx-readable';
 
 type AuthStatusHandle = {
   readonly ready: Promise<void>;
   current(): AuthStatusModelState;
+  /** True once the login started after `trackLogin` has ended successfully while signed in. */
+  loginSucceeded(): boolean;
+  canSkipOutput(): boolean;
+  trackLogin(): void;
   dispose(): Promise<void>;
 };
 
@@ -22,6 +29,7 @@ export class AcpAuthLoginBinding {
     readonly host: HostRef,
     readonly providerId: string,
     readonly status: AuthStatusHandle,
+    readonly hasOutput: boolean,
     private readonly cancellation: { cancelOnDispose: boolean }
   ) {}
 
@@ -54,6 +62,19 @@ export class AcpAuthLoginBinding {
           .cancelLogin({ host: args.host, providerId: args.providerId })
           .then(() => undefined);
       });
+      const key = { host: args.host, providerId: args.providerId };
+      const auth = remote(agentsContract.auth, client.auth, {
+        scope,
+        lingerMs: 15_000,
+      });
+      const status = createAuthStatusHandle(
+        args.providerId,
+        auth({ host: args.host }).states.list,
+        scope
+      );
+      // Watch status before the login starts, so a login that ends before anyone renders is seen.
+      await scope.run('attach-status', () => status.ready).value();
+      status.trackLogin();
       const result = await client.startLogin(
         {
           host: args.host,
@@ -65,26 +86,22 @@ export class AcpAuthLoginBinding {
       );
       if (!result.success) throw new Error(errorMessage(result));
 
-      const key = { host: args.host, providerId: args.providerId };
-      const auth = remote(agentsContract.auth, client.auth, {
-        scope,
-        lingerMs: 15_000,
-      });
-      const status = createAuthStatusHandle(
-        args.providerId,
-        auth({ host: args.host }).states.list,
-        scope
-      );
       const output = new ReplicaLog(client.loginOutput.handle(key), {
         store: createXtermLogSink(args.terminal),
       });
       scope.add(() => output.dispose());
 
-      await scope
-        .run('attach-replicas', async () => {
-          await Promise.all([status.ready, output.ready]);
-        })
-        .value();
+      let hasOutput = true;
+      const ready = output.ready.catch((error: unknown) => {
+        // The host releases output between publishing the exit and refreshing auth.
+        // Keep watching status in that window. Only loginSucceeded can complete the dialog.
+        if (error instanceof WireError && error.code === 'NOT_FOUND' && status.canSkipOutput()) {
+          hasOutput = false;
+          return output.dispose();
+        }
+        throw error;
+      });
+      await scope.run('attach-output', () => ready).value();
 
       return new AcpAuthLoginBinding(
         scope,
@@ -92,6 +109,7 @@ export class AcpAuthLoginBinding {
         args.host,
         args.providerId,
         status,
+        hasOutput,
         cancellation
       );
     } catch (error) {
@@ -101,14 +119,14 @@ export class AcpAuthLoginBinding {
   }
 
   sendInput(data: string): void {
-    if (this.scope.disposed) return;
+    if (!this.hasOutput || this.scope.disposed) return;
     this.scope.run('send-login-input', (signal) =>
       this.client.sendLoginInput({ host: this.host, providerId: this.providerId, data }, { signal })
     );
   }
 
   resize(cols: number, rows: number): void {
-    if (this.scope.disposed) return;
+    if (!this.hasOutput || this.scope.disposed) return;
     this.resizeRun?.cancel(new Error('Login resize superseded'));
     const run = this.scope.run('resize-login', (signal) =>
       this.client.resizeLogin(
@@ -138,25 +156,75 @@ export class AcpAuthLoginBinding {
   }
 }
 
+const UNKNOWN_AUTH: AuthStatusModelState = { status: { kind: 'unknown' }, login: null };
+
 function createAuthStatusHandle(
   providerId: string,
   agents: Readable<AgentConfigList | undefined>,
   parentScope: Scope
 ): AuthStatusHandle {
   const scope = parentScope.child(`auth-status:${providerId}`);
-  let current: AgentConfigList = {};
-  observe(
+  const current = observable.box<AgentConfigList>({}, { deep: false });
+  const read = () => current.get()[providerId]?.auth ?? UNKNOWN_AUTH;
+  let login: LoginTracking | undefined;
+  observeReadableInAction(
     agents,
     (snapshot) => {
-      current = snapshot.value ?? {};
+      const next = snapshot.value?.[providerId]?.auth ?? UNKNOWN_AUTH;
+      if (login) trackLoginOutcome(login, next);
+      current.set(snapshot.value ?? {});
     },
     { scope }
   );
   return {
     ready: whenReady(agents, { scope }).then(() => undefined),
-    current: () => current[providerId]?.auth ?? { status: { kind: 'unknown' }, login: null },
+    current: read,
+    loginSucceeded: () => login?.succeeded ?? false,
+    canSkipOutput: () => {
+      // An earlier probe can clear a running login before its exit is published.
+      // Status alone is enough for the attached terminal, never for a missing log.
+      if (login?.succeeded) return login.verifiedExit === true;
+      const record = read().login;
+      return (
+        record?.startedAt === login?.startedAt &&
+        record?.exit?.exitCode === 0 &&
+        record.exit.signal === null
+      );
+    },
+    trackLogin: () => {
+      const previous = read();
+      login = { before: previous.login?.startedAt, previous, succeeded: false };
+    },
     dispose: () => scope.dispose(),
   };
+}
+
+type LoginTracking = {
+  /** A login already running before ours started; it is never ours. */
+  readonly before: number | undefined;
+  startedAt?: number;
+  previous: AuthStatusModelState;
+  succeeded: boolean;
+  verifiedExit?: boolean;
+};
+
+function trackLoginOutcome(login: LoginTracking, state: AuthStatusModelState): void {
+  const previous = login.previous;
+  login.previous = state;
+  if (login.succeeded) return;
+  // Ours is the first login to appear after `trackLogin`; a later one belongs to someone else.
+  if (login.startedAt === undefined && state.login && state.login.startedAt !== login.before) {
+    login.startedAt = state.login.startedAt;
+  }
+  if (login.startedAt === undefined || state.status.kind !== 'authenticated') return;
+  // The host publishes the PTY exit first, then clears login on an authenticated refresh.
+  const exit = previous.login?.exit;
+  login.succeeded =
+    (state.login ?? previous.login)?.startedAt === login.startedAt &&
+    (exit
+      ? exit.exitCode === 0 && exit.signal === null && state.login === null
+      : previous.status.kind !== 'authenticated');
+  login.verifiedExit = login.succeeded && Boolean(exit);
 }
 
 function errorMessage(result: Result<unknown, { type: string; message?: string }>): string {

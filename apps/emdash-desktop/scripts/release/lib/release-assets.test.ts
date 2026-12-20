@@ -20,6 +20,7 @@ describe('expectedReleaseAssets', () => {
     expect(assets).toContain('latest-linux.yml');
     expect(assets).toContain('latest-linux-arm64.yml');
     expect(assets).toContain('v1-stable-linux.yml');
+    expect(assets).not.toContain('emdash-x64.msi');
     expect(assets).toContain('v1-stable-linux-arm64.yml');
   });
 
@@ -31,9 +32,8 @@ describe('expectedReleaseAssets', () => {
     expect(assets).toContain('emdash-canary-x64.dmg');
     expect(assets).toContain('emdash-canary-x86_64.AppImage');
     expect(assets).toContain('canary-linux.yml');
-    expect(assets).toEqual(
-      expect.arrayContaining(['emdash-canary-x64.exe', 'emdash-canary-x64.msi', 'canary.yml'])
-    );
+    expect(assets).toEqual(expect.arrayContaining(['emdash-canary-x64.exe', 'canary.yml']));
+    expect(assets).not.toContain('emdash-canary-x64.msi');
   });
 });
 
@@ -67,6 +67,7 @@ describe('isPlatformReleaseAsset', () => {
     expect(isPlatformReleaseAsset('emdash-arm64.AppImage', 'stable', 'linux')).toBe(true);
     expect(isPlatformReleaseAsset('latest-linux-arm64.yml', 'stable', 'linux')).toBe(true);
     expect(isPlatformReleaseAsset('emdash-x64.exe', 'stable', 'win')).toBe(true);
+    expect(isPlatformReleaseAsset('emdash-x64.msi', 'stable', 'win')).toBe(false);
     expect(isPlatformReleaseAsset('v1-stable.yml', 'stable', 'win')).toBe(true);
   });
 

@@ -92,6 +92,8 @@ export type ChatCommands = {
     kind: 'file' | 'issue' | 'symbol' | 'custom';
     itemId: string;
     source: 'prose-mention';
+    /** Preserve backslashes in this relative file ID on POSIX hosts. */
+    literalBackslash?: true;
   }) => void;
 
   /**

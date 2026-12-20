@@ -5,13 +5,13 @@
  * PaneStore without the engine having to know about ConversationTabResource.
  */
 import type { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
-import type { ConversationTabResource } from './conversation-tab-resource';
+import type { ConversationTab } from './conversation-tab-provider';
 
 export function activeConversationId(pane: PaneStore): string | undefined {
-  const resource = pane.activeResourceOfKind<ConversationTabResource>('conversation');
+  const resource = pane.activeResourceOfKind<ConversationTab>('conversation');
   return resource?.store?.data?.id;
 }
 
-export function activeConversationResource(pane: PaneStore): ConversationTabResource | undefined {
-  return pane.activeResourceOfKind<ConversationTabResource>('conversation');
+export function activeConversationResource(pane: PaneStore): ConversationTab | undefined {
+  return pane.activeResourceOfKind<ConversationTab>('conversation');
 }

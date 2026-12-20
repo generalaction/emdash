@@ -83,6 +83,27 @@ describe('task file opening', () => {
     );
   });
 
+  it.each([
+    ['/repo', undefined, String.raw`/repo/a\b/file.ts`, '/repo/a/b/file.ts'],
+    ['/repo', 'remote', String.raw`/repo/a\b/file.ts`, '/repo/a/b/file.ts'],
+    ['D:\\repo', 'remote', 'D:\\repo\\a\\b\\file.ts', 'D:\\repo\\a\\b\\file.ts'],
+  ])(
+    'uses the workspace dialect at %s on %s for literal mentions',
+    async (path, sshConnectionId, literal, ordinary) => {
+      mocks.getWorkspace.mockReturnValue({ path, sshConnectionId });
+      const file = String.raw`a\b/file.ts`;
+      await openFileInAdjacentPane('p', 't', file, { literalBackslash: true });
+      await openFileInAdjacentPane('p', 't', file);
+
+      const options = { context: { projectId: 'p', taskId: 't' }, target: 'right', reveal: true };
+      expect(mocks.openFile.mock.calls).toEqual([
+        [hostFileRefFromNativePath(literal, sshConnectionId), options],
+        [hostFileRefFromNativePath(ordinary, sshConnectionId), options],
+      ]);
+      expect(mocks.requestSelection).not.toHaveBeenCalled();
+    }
+  );
+
   it('targets the adjacent pane for diff-header opens', async () => {
     await openFileInAdjacentPane('project-1', 'task-1', 'src/diff-link.ts');
 

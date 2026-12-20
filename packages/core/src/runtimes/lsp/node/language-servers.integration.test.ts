@@ -249,35 +249,38 @@ describe('installed language servers through production profiles and Wire', () =
     );
   }
 
-  it('bundled TypeScript 6 publishes diagnostics and clears them after unsaved edits', async () => {
-    const text = 'const answer: number = "wrong";';
-    const f = await fixture('main.ts', text, {
-      'tsconfig.json': '{"compilerOptions":{"strict":true}}',
-    });
-    await expect
-      .poll(() => JSON.stringify(peek(f.state)?.diagnostics), { timeout: 15_000 })
-      .toContain('not assignable');
-    const updated = 'const answer: number = 42;';
-    expect(
-      await f.wire.client.applyDocumentEdit({
-        session: f.session,
-        change: {
-          path: f.document.path,
-          baseVersion: 1,
-          version: 2,
-          edit: { start: 0, deleteCount: text.length, text: updated },
-        },
-      })
-    ).toEqual(ok(undefined));
-    await expect
-      .poll(
-        () =>
-          peek(f.state)?.diagnostics.find((d) => absoluteEquals(d.path, f.document.path))
-            ?.diagnostics,
-        { timeout: 15_000 }
-      )
-      .toEqual([]);
-  }, 25_000);
+  it.each([
+    { file: 'main.ts', text: 'const answer: number = "wrong";', code: 2322 },
+    { file: 'main.py', text: 'answer: int = "wrong"', code: 'reportAssignmentType' },
+  ])(
+    'bundled server publishes and clears diagnostics for app/(group)/@scope/$file',
+    async ({ file, text, code }) => {
+      const f = await fixture(`app/(group)/@scope/${file}`, text, {
+        'tsconfig.json': '{"compilerOptions":{"strict":true}}',
+        'pyrightconfig.json': '{"typeCheckingMode":"basic"}',
+      });
+      const diagnostics = () =>
+        peek(f.state)?.diagnostics.find((d) => absoluteEquals(d.path, f.document.path))
+          ?.diagnostics;
+      await expect
+        .poll(diagnostics, { timeout: 15_000 })
+        .toContainEqual(expect.objectContaining({ code }));
+      const updated = text.replace('"wrong"', '42');
+      expect(
+        await f.wire.client.applyDocumentEdit({
+          session: f.session,
+          change: {
+            path: f.document.path,
+            baseVersion: 1,
+            version: 2,
+            edit: { start: 0, deleteCount: text.length, text: updated },
+          },
+        })
+      ).toEqual(ok(undefined));
+      await expect.poll(diagnostics, { timeout: 15_000 }).toEqual([]);
+    },
+    25_000
+  );
 
   it.each([
     {

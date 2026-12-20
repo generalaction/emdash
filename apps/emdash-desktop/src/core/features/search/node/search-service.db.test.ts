@@ -69,6 +69,13 @@ describe('SearchService entity index updates', () => {
       getSearchExclusions: async () => [],
     });
     service.initialize();
+    // Create events follow persistence. Seed after backfill so only the events populate the index.
+    fixture.sqlite.exec(`
+      INSERT INTO tasks (id, project_id, name, status)
+        VALUES ('task-1', 'project-1', 'Triage Alpha', 'in_progress');
+      INSERT INTO conversations (id, project_id, task_id, title, location)
+        VALUES ('conversation-1', 'project-1', 'task-1', 'Triage Alpha', 'local');
+    `);
   });
 
   afterEach(() => {

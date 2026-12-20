@@ -123,4 +123,47 @@ describe('deduplicate', () => {
     expect(calls).toBe(2);
     finishFirst.resolve();
   });
+
+  it('rejects immediately without starting work when called with an aborted signal', async () => {
+    const spy = vi.fn();
+    const key = vi.fn((input: { id: string }) => input.id);
+    const handler = async (_input: { id: string }, _context: { signal?: AbortSignal }) => {
+      spy();
+      return 'ok';
+    };
+    const deduped = compose(handler, [deduplicate({ key, cancelWhenUnused: true })]);
+    const abort = new AbortController();
+    const reason = new Error('already cancelled');
+    abort.abort(reason);
+
+    await expect(deduped({ id: 'same' }, { signal: abort.signal })).rejects.toBe(reason);
+    expect(spy).not.toHaveBeenCalled();
+    expect(key).not.toHaveBeenCalled();
+
+    // Subsequent live callers start fresh work instead of joining an orphaned entry.
+    await expect(deduped({ id: 'same' }, {})).resolves.toBe('ok');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not disturb an active in-flight call when another caller passes an aborted signal', async () => {
+    const gate = deferred<string>();
+    let sharedSignalAborted = false;
+    const handler = async (_input: { id: string }, context: { signal?: AbortSignal }) => {
+      context.signal?.addEventListener('abort', () => {
+        sharedSignalAborted = true;
+      });
+      return await gate.promise;
+    };
+    const deduped = compose(handler, [deduplicate({ cancelWhenUnused: true })]);
+    const live = deduped({ id: 'same' }, {});
+
+    const abort = new AbortController();
+    const reason = new Error('cancelled before join');
+    abort.abort(reason);
+    await expect(deduped({ id: 'same' }, { signal: abort.signal })).rejects.toBe(reason);
+    expect(sharedSignalAborted).toBe(false);
+
+    gate.resolve('ok');
+    await expect(live).resolves.toBe('ok');
+  });
 });

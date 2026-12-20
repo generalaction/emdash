@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createManualClock } from '../testing';
+import { createManualClock, deferred } from '../testing';
 import { createAsyncCache } from './async-cache';
 
 describe('createAsyncCache', () => {
@@ -67,6 +67,28 @@ describe('createAsyncCache', () => {
       await cache.dispose();
     });
 
+    it('evicts the least recently used entry after a get or set refreshes another', async () => {
+      const cache = createAsyncCache<string, string>({
+        key: (key) => key,
+        maxEntries: 2,
+        load: async (key) => key.toUpperCase(),
+      });
+
+      cache.set('a', 'A');
+      cache.set('b', 'B');
+      await expect(cache.get('a')).resolves.toBe('A');
+      cache.set('c', 'C');
+      expect(cache.peek('a')).toBe('A');
+      expect(cache.peek('b')).toBeUndefined();
+
+      cache.set('a', 'A2');
+      cache.set('d', 'D');
+      expect(cache.peek('a')).toBe('A2');
+      expect(cache.peek('c')).toBeUndefined();
+
+      await cache.dispose();
+    });
+
     it('repeated expired peeks stay stable and get() still reloads afterwards', async () => {
       const clock = createManualClock();
       const load = vi.fn(async (key: string) => `${key}:${clock.now()}`);
@@ -84,6 +106,66 @@ describe('createAsyncCache', () => {
 
       await expect(cache.get('a')).resolves.toBe('a:150');
       expect(load).toHaveBeenCalledTimes(2);
+
+      await cache.dispose();
+    });
+  });
+
+  describe('eviction with in-flight loads', () => {
+    it('evicts older settled entries past an in-flight entry at the front', async () => {
+      const gate = deferred<string>();
+      const load = vi.fn(async (key: string) => {
+        if (key === 'a') return gate.promise;
+        return key.toUpperCase();
+      });
+      const cache = createAsyncCache<string, string>({
+        key: (key) => key,
+        maxEntries: 2,
+        load,
+      });
+
+      const pendingA = cache.get('a');
+      cache.set('b', 'B');
+      cache.set('c', 'C');
+
+      // 'a' is still in-flight and protected, so 'b' must be evicted instead of
+      // leaving 3 entries cached.
+      expect(cache.peek('b')).toBeUndefined();
+      expect(cache.peek('c')).toBe('C');
+      expect(cache.get('a')).toBe(pendingA);
+
+      cache.set('d', 'D');
+      expect(cache.peek('c')).toBeUndefined();
+      expect(cache.peek('d')).toBe('D');
+
+      gate.resolve('A');
+      await expect(pendingA).resolves.toBe('A');
+      expect(cache.peek('a')).toBe('A');
+      expect(cache.peek('d')).toBe('D');
+
+      await cache.dispose();
+    });
+
+    it('keeps a freshly written entry when only in-flight entries occupy the remaining slots', async () => {
+      const gate = deferred<string>();
+      const cache = createAsyncCache<string, string>({
+        key: (key) => key,
+        maxEntries: 1,
+        load: async () => gate.promise,
+      });
+
+      const pendingA = cache.get('a');
+      cache.set('b', 'B');
+      expect(cache.peek('b')).toBe('B');
+
+      cache.set('c', 'C');
+      expect(cache.peek('b')).toBeUndefined();
+      expect(cache.peek('c')).toBe('C');
+
+      gate.resolve('A');
+      await expect(pendingA).resolves.toBe('A');
+      expect(cache.peek('a')).toBe('A');
+      expect(cache.peek('c')).toBeUndefined();
 
       await cache.dispose();
     });
