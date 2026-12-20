@@ -197,6 +197,30 @@ describe('executeCopyArtifacts', () => {
     await fs.access(path.join(worktreePath, 'dist', 'out.js'));
   });
 
+  it('copies a matched ignored child even when its matched parent is not ignored', async () => {
+    await fs.mkdir(path.join(repoPath, 'build'));
+    await fs.writeFile(path.join(repoPath, 'build', 'README.md'), 'tracked\n');
+    await fs.appendFile(path.join(repoPath, '.gitignore'), 'build/out.js\nbuild-old/\n');
+    git(repoPath, 'add', '.gitignore', 'build/README.md');
+    git(repoPath, 'commit', '-m', 'track the build directory readme');
+    git(worktreePath, 'merge', '--ff-only', 'main');
+
+    await fs.writeFile(path.join(repoPath, 'build', 'out.js'), 'built\n');
+    await fs.mkdir(path.join(repoPath, 'build-old'));
+    await fs.writeFile(path.join(repoPath, 'build-old', 'out.js'), 'old\n');
+
+    const outcome = await executeCopyArtifacts({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['build', 'build-old', 'build/out.js'],
+    });
+    expect(outcome).toMatchObject({ status: 'succeeded', entries: 2, warnings: [] });
+    expect(await fs.readFile(path.join(worktreePath, 'build', 'out.js'), 'utf8')).toBe('built\n');
+    expect(await fs.readFile(path.join(worktreePath, 'build-old', 'out.js'), 'utf8')).toBe('old\n');
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('');
+  });
+
   it('clones symlinks as symlinks, never following them', async () => {
     await fs.symlink('/etc', path.join(repoPath, 'ignored-link'));
     await fs.appendFile(path.join(repoPath, '.gitignore'), 'ignored-link\n');
