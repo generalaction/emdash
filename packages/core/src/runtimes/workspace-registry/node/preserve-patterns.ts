@@ -3,19 +3,27 @@ import path from 'node:path';
 import { EMDASH_CONFIG_FILE } from '#primitives/emdash-config/api';
 
 export type PreservedEntries = {
-  /** Matched entries as checkout-relative POSIX paths, reduced to top-level entries. */
+  /** Matched entries as checkout-relative POSIX paths. */
   entries: string[];
   /** Patterns refused because they could reach outside the checkout. */
   unsafePatterns: string[];
 };
 
+/** Resolve the top-level matches when every matched entry is eligible. */
+export async function resolvePreservedEntries(
+  checkoutPath: string,
+  patterns: readonly string[]
+): Promise<PreservedEntries> {
+  const { entries, unsafePatterns } = await matchPreservePatterns(checkoutPath, patterns);
+  return { entries: topLevelEntries(entries), unsafePatterns };
+}
+
 /**
  * Resolves a project's `preservePatterns` against one checkout with `fs.glob`: cost
- * scales with the matched set, never with the whole ignored tree. A match nested
- * inside another matched directory rides its parent. `.emdash.json` and `.git` are
- * never preserved entries; the registry owns both separately.
+ * scales with the matched set, never with the whole ignored tree. Keep nested matches so callers can filter
+ * eligible parents before reducing the selection. The registry owns `.emdash.json` and `.git`.
  */
-export async function resolvePreservedEntries(
+export async function matchPreservePatterns(
   checkoutPath: string,
   patterns: readonly string[]
 ): Promise<PreservedEntries> {
@@ -35,14 +43,31 @@ export async function resolvePreservedEntries(
     matched.add(relative);
   }
 
-  const sorted = [...matched].sort();
+  return { entries: [...matched], unsafePatterns };
+}
+
+export function topLevelEntries(matches: readonly string[]): string[] {
+  const sorted = [...matches].sort();
   const entries: string[] = [];
+  const kept = new Set<string>();
   for (const entry of sorted) {
-    const last = entries[entries.length - 1];
-    if (last !== undefined && entry.startsWith(`${last}/`)) continue;
+    // A sibling like `dist-old` sorts between `dist` and `dist/out.js`, so
+    // checking only the last kept entry would miss the parent. Walk every
+    // ancestor instead; sorting guarantees a parent is seen before its children.
+    let ancestor = entry;
+    let nested = false;
+    while (ancestor.includes('/')) {
+      ancestor = ancestor.slice(0, ancestor.lastIndexOf('/'));
+      if (kept.has(ancestor)) {
+        nested = true;
+        break;
+      }
+    }
+    if (nested) continue;
     entries.push(entry);
+    kept.add(entry);
   }
-  return { entries, unsafePatterns };
+  return entries;
 }
 
 function isSafePattern(pattern: string): boolean {
