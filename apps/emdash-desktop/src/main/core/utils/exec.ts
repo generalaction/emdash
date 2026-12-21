@@ -83,9 +83,9 @@ export function resolveGitBin(env: NodeJS.ProcessEnv = process.env): string {
   const candidates = [
     (env.GIT_PATH || '').trim(),
     pathGit,
-    '/opt/homebrew/bin/git',
-    '/usr/local/bin/git',
-    '/usr/bin/git',
+    ...(process.platform === 'win32'
+      ? []
+      : ['/opt/homebrew/bin/git', '/usr/local/bin/git', '/usr/bin/git']),
   ].filter(Boolean) as string[];
   for (const p of candidates) {
     try {

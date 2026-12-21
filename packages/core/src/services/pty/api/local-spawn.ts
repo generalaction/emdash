@@ -244,16 +244,25 @@ function resolveWindowsSpawn(
       shellProfile: intent.shellProfile,
       fileExists,
     });
-    const plannedCommand =
-      planned.invocation.kind === 'argv' && planned.diagnostics.length === 0
-        ? planned.invocation.executable
-        : command;
+    const plannedCommandLine =
+      planned.diagnostics.length === 0
+        ? planned.invocation.kind === 'argv'
+          ? formatCommandLine(
+              { command: planned.invocation.executable, args: [...planned.invocation.argv] },
+              family
+            )
+          : family === 'windows-cmd'
+            ? planned.invocation.rawArguments.replace(/^\/d \/s \/c /i, '')
+            : formatCommandLine(
+                {
+                  command: planned.invocation.executable,
+                  args: [planned.invocation.rawArguments],
+                },
+                family
+              )
+        : formatCommandLine({ command, args }, family);
     return windowsShellLineSpawn({
-      commandLine: combineShellSetup(
-        intent.shellSetup,
-        formatCommandLine({ command: plannedCommand, args }, family),
-        family
-      ),
+      commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,

@@ -176,6 +176,7 @@ export function createExecFileSshConfigRunner(
     maxBuffer?: number;
     env?: NodeJS.ProcessEnv;
     platform?: NodeJS.Platform;
+    fileExists?: (candidate: string) => boolean;
   } = {}
 ): SshConfigRunner {
   const sshPath = options.sshPath ?? 'ssh';
@@ -185,7 +186,9 @@ export function createExecFileSshConfigRunner(
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const executable =
-    platform === 'win32' && isBareSshName(sshPath) ? resolveWindowsSshExecutable(env) : sshPath;
+    platform === 'win32' && isBareSshName(sshPath)
+      ? resolveWindowsSshExecutable(env, options.fileExists)
+      : sshPath;
   const windowsRoot = getWindowsEnvValue(env, 'SystemRoot');
   const windowsCwd =
     windowsRoot && isFullyQualifiedWindowsPath(windowsRoot) ? windowsRoot : 'C:\\Windows';
@@ -246,7 +249,10 @@ function isBareSshName(value: string): boolean {
   return value.toLowerCase() === 'ssh' || value.toLowerCase() === 'ssh.exe';
 }
 
-function resolveWindowsSshExecutable(env: NodeJS.ProcessEnv): string {
+function resolveWindowsSshExecutable(
+  env: NodeJS.ProcessEnv,
+  fileExists: (candidate: string) => boolean = safeStatFileExists
+): string {
   const planned = planExecutableLaunch({
     platform: 'win32',
     command: 'ssh',
@@ -260,11 +266,19 @@ function resolveWindowsSshExecutable(env: NodeJS.ProcessEnv): string {
   const root = getWindowsEnvValue(env, 'SystemRoot');
   const systemRoot = root && isFullyQualifiedWindowsPath(root) ? root : 'C:\\Windows';
   const fallback = `${systemRoot}\\System32\\OpenSSH\\ssh.exe`;
-  return statSync(fallback, { throwIfNoEntry: false })?.isFile()
+  return fileExists(fallback)
     ? fallback
     : planned.invocation.kind === 'argv'
       ? planned.invocation.executable
       : 'ssh';
+}
+
+function safeStatFileExists(candidate: string): boolean {
+  try {
+    return statSync(candidate, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
 }
 
 function assertValidAlias(alias: string): string {

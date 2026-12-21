@@ -58,11 +58,19 @@ function windowsSshExecutable(): string {
   const root = getWindowsEnvValue(process.env, 'SystemRoot');
   const systemRoot = root && isFullyQualifiedWindowsPath(root) ? root : 'C:\\Windows';
   const fallback = `${systemRoot}\\System32\\OpenSSH\\ssh.exe`;
-  return statSync(fallback, { throwIfNoEntry: false })?.isFile()
+  return safeStatFileExists(fallback)
     ? fallback
     : planned.invocation.kind === 'argv'
       ? planned.invocation.executable
       : 'ssh';
+}
+
+function safeStatFileExists(candidate: string): boolean {
+  try {
+    return statSync(candidate, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
 }
 
 function windowsSpawnOptions(): { cwd?: string; env?: NodeJS.ProcessEnv } {

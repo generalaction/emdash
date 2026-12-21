@@ -302,7 +302,7 @@ describe('planExecutableLaunch', () => {
       command: 'git',
       args: [],
       cwd: 'C:\\evil-repo',
-      env: { PATH: '.;relative;\\Tools;C:\\safe' },
+      env: { PATH: '.;C:\\Tools' },
       fileExists: (candidate) => {
         candidates.push(candidate);
         return candidate === 'C:\\evil-repo\\git.exe';
@@ -312,12 +312,30 @@ describe('planExecutableLaunch', () => {
     expect(plan.invocation).toMatchObject({ executable: 'git' });
     expect(plan.diagnostics).toEqual([{ type: 'command-not-found', command: 'git' }]);
     expect(candidates).toEqual([
-      'C:\\safe\\git.COM',
-      'C:\\safe\\git.EXE',
-      'C:\\safe\\git.BAT',
-      'C:\\safe\\git.CMD',
-      'C:\\safe\\git',
+      'C:\\Tools\\git.COM',
+      'C:\\Tools\\git.EXE',
+      'C:\\Tools\\git.BAT',
+      'C:\\Tools\\git.CMD',
+      'C:\\Tools\\git',
     ]);
+  });
+
+  it('continues PATH lookup when an earlier executable check is denied', () => {
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'git',
+      args: [],
+      env: { PATH: 'C:\\blocked;C:\\safe' },
+      fileExists: (candidate) => {
+        if (candidate.startsWith('C:\\blocked\\')) {
+          throw Object.assign(new Error('access denied'), { code: 'EACCES' });
+        }
+        return candidate === 'C:\\safe\\git.EXE';
+      },
+    });
+
+    expect(plan.invocation).toMatchObject({ executable: 'C:\\safe\\git.EXE' });
+    expect(plan.diagnostics).toEqual([]);
   });
 
   it('treats drive-relative commands as explicit paths', () => {
@@ -340,5 +358,14 @@ describe('planExecutableLaunch', () => {
         'win32'
       )
     ).toEqual({ Path: 'C:\\safe', Other: 'x', NoDefaultCurrentDirectoryInExePath: '1' });
+  });
+
+  it('strips relative and drive-relative Windows PATH entries', () => {
+    expect(
+      withWindowsSafeExeSearchEnv(
+        { PATH: '.;\\tmp\\bin;"C:\\Tools"', Path: 'C:\\Duplicate' },
+        'win32'
+      )
+    ).toEqual({ PATH: '"C:\\Tools"', NoDefaultCurrentDirectoryInExePath: '1' });
   });
 });

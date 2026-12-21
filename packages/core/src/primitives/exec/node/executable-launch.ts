@@ -44,7 +44,7 @@ export function planExecutableLaunch({
   cwd,
   env = process.env,
   shellProfile,
-  fileExists = (candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() ?? false,
+  fileExists = safeStatFileExists,
 }: PlanExecutableLaunchOptions): ExecutableLaunchPlan {
   if (platform !== 'win32') return directPlan(command, args, cwd);
 
@@ -141,7 +141,11 @@ function resolveWindowsExecutable(
   for (const base of pathCandidates) {
     for (const extension of extensions) {
       const candidate = `${base}${extension}`;
-      if (fileExists(candidate)) return { path: candidate, found: true };
+      try {
+        if (fileExists(candidate)) return { path: candidate, found: true };
+      } catch {
+        // A denied directory should not prevent searching later PATH entries.
+      }
     }
   }
 
@@ -167,12 +171,36 @@ export function withWindowsSafeExeSearchEnv(
   platform: NodeJS.Platform
 ): Record<string, string> {
   const safe: Record<string, string> = {};
+  let pathCopied = false;
   for (const [key, value] of Object.entries(env ?? process.env)) {
     if (key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath') continue;
-    if (value !== undefined) safe[key] = value;
+    if (value === undefined) continue;
+    if (platform === 'win32' && key.toLowerCase() === 'path') {
+      if (pathCopied) continue;
+      pathCopied = true;
+      safe[key] = sanitizeWindowsPath(value);
+    } else {
+      safe[key] = value;
+    }
   }
   if (platform === 'win32') safe.NoDefaultCurrentDirectoryInExePath = '1';
   return safe;
+}
+
+function safeStatFileExists(candidate: string): boolean {
+  try {
+    return statSync(candidate, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeWindowsPath(value: string): string {
+  return value
+    .split(path.win32.delimiter)
+    .map((segment) => segment.trim())
+    .filter((segment) => isFullyQualifiedWindowsPath(stripSurroundingDoubleQuotes(segment)))
+    .join(path.win32.delimiter);
 }
 
 function windowsPathExtensions(env: Readonly<NodeJS.ProcessEnv>): string[] {
@@ -187,7 +215,12 @@ function windowsPathExtensions(env: Readonly<NodeJS.ProcessEnv>): string[] {
 export function resolveCmdExecutable(env: Readonly<NodeJS.ProcessEnv>): string {
   const comSpec = getWindowsEnvValue(env, 'ComSpec');
   const normalizedComSpec = comSpec ? stripSurroundingDoubleQuotes(comSpec) : undefined;
-  if (normalizedComSpec && isFullyQualifiedWindowsPath(normalizedComSpec)) return normalizedComSpec;
+  if (
+    normalizedComSpec &&
+    (isFullyQualifiedWindowsPath(normalizedComSpec) || path.posix.isAbsolute(normalizedComSpec))
+  ) {
+    return normalizedComSpec;
+  }
   const systemRoot = getWindowsEnvValue(env, 'SystemRoot') ?? getWindowsEnvValue(env, 'windir');
   if (systemRoot && isFullyQualifiedWindowsPath(systemRoot)) {
     return path.win32.join(systemRoot, 'System32', 'cmd.exe');
