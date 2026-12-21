@@ -88,7 +88,14 @@ export function createLocalPluginFs(root: string): PluginFs {
         } catch (lstatError: unknown) {
           // A network junction can disappear from lstat on Windows. Only that explicit
           // not-found case permits the non-recursive fallback. Permission failures must surface.
-          if (!isFileNotFoundException(lstatError)) throw error;
+          if (
+            !lstatError ||
+            typeof lstatError !== 'object' ||
+            !('code' in lstatError) ||
+            (lstatError as { code?: unknown }).code !== 'ENOENT'
+          ) {
+            throw error;
+          }
           await fs.rmdir(abs).catch(() => Promise.reject(error));
           return;
         }
