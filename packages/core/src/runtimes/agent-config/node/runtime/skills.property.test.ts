@@ -40,7 +40,7 @@ import type { AgentConfigRuntimeDeps } from './types';
 // The time limit follows agents/workflows/testing.md.
 const timeoutMs = Math.max(
   15_000,
-  (process.platform === 'win32' ? 200 : 30) * (fc.readConfigureGlobal().numRuns ?? 100)
+  (process.platform === 'win32' ? 250 : 30) * (fc.readConfigureGlobal().numRuns ?? 100)
 );
 
 const validName = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,10}[a-z0-9]$/).filter(isValidSkillName);
