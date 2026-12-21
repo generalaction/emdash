@@ -114,7 +114,10 @@ const commands = [
 ];
 
 /** The slow-property timeout from the testing workflow: it scales with the run count. */
-const TIMEOUT = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const TIMEOUT = Math.max(
+  15_000,
+  (process.platform === 'win32' ? 150 : 30) * (fc.readConfigureGlobal().numRuns ?? 100)
+);
 
 describe('local plugin fs', () => {
   it(
