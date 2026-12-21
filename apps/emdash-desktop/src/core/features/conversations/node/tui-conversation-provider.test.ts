@@ -147,6 +147,41 @@ describe('TuiConversationProvider', () => {
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ trustWorkspace: true }));
   });
 
+  it('disables workspace trust for fork PR worktrees even when auto trust is enabled', async () => {
+    const provider = createProvider({
+      autoTrustWorktrees: true,
+      launchContextSource: {
+        resolve: async () =>
+          ok({
+            workspace: {
+              workspaceId: 'workspace-1',
+              projectId: 'project-1',
+              host: { type: 'local', id: 'local' } as const,
+              path: '/workspace',
+            },
+            workspaceConfig: {
+              version: '2',
+              workspace: { kind: 'new-worktree' },
+              git: {
+                kind: 'pr-branch',
+                prNumber: 42,
+                headBranch: 'feature',
+                headRepositoryUrl: 'https://github.com/fork/repo',
+                isFork: true,
+                provider: 'github',
+              },
+            },
+            tmux: false,
+            env: {},
+          }),
+      },
+    });
+
+    await provider.ensureSession({ conversation: conversation({}), mode: 'start' });
+
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ trustWorkspace: false }));
+  });
+
   it('resolves mutable task launch context immediately before each fresh start', async () => {
     let launchContext = {
       workspace: {

@@ -370,6 +370,7 @@ export class WorkspaceRegistryRuntime {
         await this.bootConfigHydration;
         const resolved = await this.resolveProjectConfigFor(id);
         return {
+          untrusted: this.store.get(id) ? isUntrustedWorkspace(this.store.get(id)!) : false,
           scripts: {
             prepare: resolved?.resolved.prepare?.value,
             setup: resolved?.resolved.setup?.value,
@@ -1270,6 +1271,7 @@ export class WorkspaceRegistryRuntime {
         spec.branch === input.branch &&
         spec.baseRef === (input.baseRef ?? null) &&
         sameGitSetup(spec.gitSetup, input.gitSetup) &&
+        Boolean(spec.untrusted) === Boolean(input.untrusted) &&
         this.store.pathsEqual(existing.path, path.resolve(input.path)) &&
         existing.parentId === input.repositoryId;
       if (!matches) {
@@ -1326,6 +1328,7 @@ export class WorkspaceRegistryRuntime {
         baseRef: input.baseRef ?? null,
         requestedPath: input.path,
         ...(input.gitSetup !== undefined ? { gitSetup: input.gitSetup } : {}),
+        ...(input.untrusted !== undefined ? { untrusted: input.untrusted } : {}),
       },
       lastCreateOutcome: { status: 'started', at: now },
       lifecycle: null,
@@ -1809,24 +1812,22 @@ export class WorkspaceRegistryRuntime {
     if (!record) return null;
     const repository = this.projectRootFor(record);
     if (!repository) return null;
-    const projectRecords = this.store
-      .list()
-      .filter(
-        (candidate) => candidate.id === repository.id || candidate.parentId === repository.id
-      );
-    const entry = this.configs.get(record.id);
+    // Lifecycle configuration is owned by the project root. A worktree's own
+    // `.emdash.json` is never an execution input.
+    const entry = this.configs.get(repository.id);
     const personalConfig = this.store.getPersonalConfig(repository.id);
     const resolved = resolveProjectConfig({
       personalConfig,
       workspaceConfig: entry?.config ?? {},
       hostSettings: await this.getHostSettings(),
+      untrusted: isUntrustedWorkspace(record),
     });
     return {
       workspaceId: record.id,
       repositoryId: repository.id,
       ...resolved,
       personalConfig,
-      sources: collectProjectConfigSources(projectRecords, this.configs, (path) =>
+      sources: collectProjectConfigSources([repository], this.configs, (path) =>
         this.store.pathKey(path)
       ),
       legacyDesktopSettingsMigrated: this.store.hasMigratedLegacyDesktopSettings(repository.id),
@@ -2087,7 +2088,10 @@ export class WorkspaceRegistryRuntime {
 
   private toWire(record: DurableWorkspaceRecord): WorkspaceRecord {
     const overlay = this.overlays.get(record.id);
-    const configEntry = this.configs.get(record.id);
+    const projectRoot = this.projectRootFor(record);
+    const configEntry = projectRoot
+      ? this.configs.get(projectRoot.id)
+      : this.configs.get(record.id);
     const config = configEntry
       ? {
           scripts: {
@@ -2121,11 +2125,12 @@ export class WorkspaceRegistryRuntime {
       };
       lifecycle = [...(lifecycle ?? []).filter((step) => step.id !== running.id), running];
     }
+    const notices = overlay?.notices ?? [];
     const runtime =
-      overlay !== undefined || lifecycle !== null
+      overlay !== undefined || lifecycle !== null || notices.length > 0
         ? {
             creation: overlay?.creation ?? null,
-            notices: overlay?.notices ?? [],
+            notices,
             activation: overlay?.activation ?? null,
             lifecycle,
           }
@@ -2165,6 +2170,13 @@ function errorMessage(error: unknown): string {
  * records round-trip through JSON, so a field-by-field canonical form is compared
  * instead of the raw objects.
  */
+function isUntrustedWorkspace(record: DurableWorkspaceRecord): boolean {
+  if (record.creation?.untrusted !== undefined) return record.creation.untrusted;
+  return /^refs\/(pull|merge-requests)\//.test(
+    record.creation?.gitSetup?.fetchBranch?.sourceRef ?? ''
+  );
+}
+
 function sameGitSetup(a?: WorkspaceGitSetup, b?: WorkspaceGitSetup): boolean {
   const canonical = (setup?: WorkspaceGitSetup) =>
     setup === undefined

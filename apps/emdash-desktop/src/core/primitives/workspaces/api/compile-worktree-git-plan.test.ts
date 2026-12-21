@@ -104,6 +104,7 @@ describe('compileWorktreeGitPlan — checkout-pr, fork PR', () => {
     const plan = compileWorktreeGitPlan(fork(), context);
     expect(plan).toEqual({
       branch: 'pr/42/feat/my-pr',
+      untrusted: true,
       gitSetup: {
         fetchBranch: { remote: 'origin', sourceRef: 'refs/pull/42/head' },
         upstream: { remote: 'origin', mergeRef: 'refs/pull/42/head' },
@@ -130,6 +131,7 @@ describe('compileWorktreeGitPlan — pr-new-branch', () => {
     expect(plan).toEqual({
       branch: 'task/42',
       publish: { remote: 'fork' },
+      untrusted: false,
       gitSetup: {
         fetchBranch: { remote: 'origin', sourceRef: 'refs/pull/42/head' },
         breadcrumb: { prUrl: 'https://github.com/org/repo/pull/42' },
@@ -152,7 +154,7 @@ describe('compileWorktreeGitPlan — pr-new-branch', () => {
       }),
       context
     );
-    expect(fork).toEqual(samerepo);
+    expect(fork).toEqual({ ...samerepo, untrusted: true });
   });
 
   it('publishes only when pushBranch is true and a task branch exists', () => {
@@ -283,6 +285,7 @@ describe('compileWorktreeGitPlan — GitLab merge requests', () => {
       )
     ).toEqual({
       branch: 'mr/42/feat/my-pr',
+      untrusted: true,
       gitSetup: {
         fetchBranch: { remote: 'origin', sourceRef: 'refs/merge-requests/42/head' },
         upstream: { remote: 'origin', mergeRef: 'refs/merge-requests/42/head' },
@@ -298,6 +301,7 @@ describe('compileWorktreeGitPlan — GitLab merge requests', () => {
     ).toEqual({
       branch: 'task/42',
       publish: { remote: 'fork' },
+      untrusted: isFork,
       gitSetup: {
         fetchBranch: { remote: 'origin', sourceRef: 'refs/merge-requests/42/head' },
         breadcrumb: { prUrl: 'https://gitlab.com/group/nested/repo/-/merge_requests/42' },

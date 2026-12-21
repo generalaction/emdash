@@ -131,7 +131,7 @@ describe('workspace registry scan publish batching', () => {
       expect(Object.keys(afterSecond)).toHaveLength(7);
       expect(afterSecond['wt-reg']?.observedStatus).toBe('missing');
       const configUpdated = Object.values(afterSecond).find((r) => r.path === wtPaths[1]);
-      expect(configUpdated?.config?.scripts.setup).toBe(true);
+      expect(configUpdated?.config?.scripts.setup).toBe(false);
       expect(Object.values(afterSecond).some((r) => r.path === wtPaths[6])).toBe(false);
       expect(Object.values(afterSecond).some((r) => r.path === wtPaths[7])).toBe(false);
     } finally {
@@ -346,7 +346,7 @@ describe('workspace registry scan publish batching', () => {
       await runtime.scanHost();
 
       await eventually(() => {
-        expect(snapshot(current).value?.sources.setup).toHaveLength(2);
+        expect(snapshot(current).value?.sources.setup).toHaveLength(1);
       });
     } finally {
       await scope.dispose();

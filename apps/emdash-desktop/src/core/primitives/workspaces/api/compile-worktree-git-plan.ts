@@ -14,6 +14,8 @@ export type WorktreeGitPlan = {
   baseRef?: string;
   /** Explicit background publication target; absent when publication is disabled. */
   publish?: { remote: string };
+  /** Fork pull-request worktrees must not execute repository lifecycle configuration. */
+  untrusted?: boolean;
   /** Present only for PR-sourced configs; absent plans need no host-side git setup. */
   gitSetup?: {
     fetchBranch?: { remote: string; sourceRef: string };
@@ -99,6 +101,7 @@ function compilePrBranchPlan(git: PrBranchGit, context: WorktreeGitPlanContext):
         ...breadcrumb,
         followRef: true,
       },
+      untrusted: git.isFork,
     };
   }
 
@@ -115,6 +118,7 @@ function compilePrBranchPlan(git: PrBranchGit, context: WorktreeGitPlanContext):
         ...breadcrumb,
         followRef: true,
       },
+      untrusted: true,
     };
   }
 

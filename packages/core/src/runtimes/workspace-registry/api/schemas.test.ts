@@ -118,6 +118,15 @@ describe('createWorktreeInputSchema', () => {
     expect(parsed.gitSetup?.followRef).toBe(true);
   });
 
+  it('accepts the persisted untrusted marker', () => {
+    const parsed = createWorktreeInputSchema.parse({
+      ...base,
+      untrusted: true,
+      gitSetup: { fetchBranch: { remote: 'origin', sourceRef: 'refs/pull/7/head' } },
+    });
+    expect(parsed.untrusted).toBe(true);
+  });
+
   it('rejects an input with neither baseRef nor gitSetup.fetchBranch', () => {
     const result = createWorktreeInputSchema.safeParse({ ...base });
     expect(result.success).toBe(false);
