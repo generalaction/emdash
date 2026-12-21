@@ -482,6 +482,33 @@ describe('ProjectSettingsService sharing orchestration', () => {
     });
     expect(patchPersonalProjectConfig).not.toHaveBeenCalled();
   });
+
+  it('keeps personal fields when sharing to a task worktree', async () => {
+    const { service, refreshProjectConfig, patchPersonalProjectConfig } = fixture();
+    sharingMocks.resolveTarget.mockResolvedValueOnce({
+      type: 'task',
+      taskId: 'task-1',
+      label: 'Task worktree',
+      path: '/repo/worktree',
+      configPath: '/repo/worktree/.emdash.json',
+      sourceWorkspaceId: 'workspace-1',
+      files: {},
+    } as never);
+
+    const result = await service.shareProjectSettingsToConfig('project-1', {
+      target: { type: 'task', taskId: 'task-1' },
+      fields: ['scripts.setup'],
+    });
+
+    expect(result.success).toBe(true);
+    expect(sharingMocks.write).toHaveBeenCalledWith(
+      expect.objectContaining({ configPath: '/repo/worktree/.emdash.json' }),
+      ['scripts.setup'],
+      configState().personalConfig
+    );
+    expect(refreshProjectConfig).not.toHaveBeenCalled();
+    expect(patchPersonalProjectConfig).not.toHaveBeenCalled();
+  });
 });
 
 describe('ProjectSettingsService offline authority boundaries', () => {

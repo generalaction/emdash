@@ -211,26 +211,31 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
       config.data.personalConfig
     );
     if (!result.success) return result;
-    if (!target.sourceWorkspaceId) return err({ type: 'error' });
-    const refreshed = await project.data.workspaceRegistry.refreshProjectConfig({
-      workspaceId: target.sourceWorkspaceId,
-    });
-    if (!refreshed.success) {
-      log.warn('Failed to refresh shared project config', refreshed.error);
-      return err({
-        type: 'write-config-failed',
-        message:
-          `Wrote .emdash.json, but failed to refresh shared project settings. ` +
-          `Personal settings were not cleared.`,
+    const writesRepositoryRootConfig =
+      target.type === 'project' || target.configPath === project.data.projectConfigPath;
+    if (writesRepositoryRootConfig) {
+      const workspaceId = project.data.project.repositoryWorkspaceId;
+      if (!workspaceId) return err({ type: 'error' });
+      const refreshed = await project.data.workspaceRegistry.refreshProjectConfig({
+        workspaceId,
       });
-    }
-    const cleared = await this.clearPersonalShareableFields(project.data, result.data);
-    if (!cleared.success) {
-      log.warn('Failed to clear shareable project settings', cleared.error);
-      return err({
-        type: 'write-config-failed',
-        message: 'Wrote .emdash.json, but failed to clear shared project settings.',
-      });
+      if (!refreshed.success) {
+        log.warn('Failed to refresh shared project config', refreshed.error);
+        return err({
+          type: 'write-config-failed',
+          message:
+            `Wrote .emdash.json, but failed to refresh shared project settings. ` +
+            `Personal settings were not cleared.`,
+        });
+      }
+      const cleared = await this.clearPersonalShareableFields(project.data, result.data);
+      if (!cleared.success) {
+        log.warn('Failed to clear shareable project settings', cleared.error);
+        return err({
+          type: 'write-config-failed',
+          message: 'Wrote .emdash.json, but failed to clear shared project settings.',
+        });
+      }
     }
 
     const page = await this.getProjectSettingsPage(projectId);

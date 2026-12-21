@@ -90,6 +90,26 @@ export class HostRuntimeConnection {
         const peer = this.currentHandshake;
         if (
           peer &&
+          peer.agreedMinor < 6 &&
+          path === 'workspaceRegistry.createWorktree' &&
+          input &&
+          typeof input === 'object' &&
+          'untrusted' in input
+        ) {
+          if (input.untrusted === true) {
+            return Promise.reject(
+              new WireError(
+                'CONTRACT_MISMATCH',
+                'Update this machine’s workspace server before checking out fork pull requests.',
+                { delivery: 'not-sent' }
+              )
+            );
+          }
+          const { untrusted: _untrusted, ...compatible } = input;
+          return connection.call(path, compatible, options);
+        }
+        if (
+          peer &&
           peer.agreedMinor < 5 &&
           path === 'conversations.rename' &&
           input &&

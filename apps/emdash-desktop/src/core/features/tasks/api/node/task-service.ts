@@ -432,6 +432,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
         path: workspacePath,
         preservePatterns,
         ...(gitPlan.publish !== undefined && { publish: gitPlan.publish }),
+        ...(gitPlan.untrusted !== undefined && { untrusted: gitPlan.untrusted }),
         ...(gitPlan.gitSetup !== undefined && { gitSetup: gitPlan.gitSetup }),
       })
     );

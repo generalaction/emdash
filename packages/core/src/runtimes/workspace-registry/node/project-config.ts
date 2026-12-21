@@ -20,6 +20,7 @@ export function resolveProjectConfig(input: {
   personalConfig: PersonalProjectConfig;
   workspaceConfig: EmdashConfig;
   hostSettings: ProjectConfigHostDefaults;
+  untrusted?: boolean;
 }): { resolved: ResolvedProjectConfig } {
   const personalPreservePatterns = input.personalConfig.preservePatterns;
   const teamPreservePatterns = input.workspaceConfig.preservePatterns;
@@ -60,6 +61,18 @@ export function resolveProjectConfig(input: {
     input.personalConfig.autoRunRun === undefined
       ? { value: BUILT_IN_AUTO_RUN_RUN, from: 'built-in' }
       : { value: input.personalConfig.autoRunRun, from: 'personal' };
+
+  if (input.untrusted) {
+    delete resolved.prepare;
+    delete resolved.setup;
+    delete resolved.run;
+    delete resolved.teardown;
+    resolved.shellSetup = input.hostSettings.shellSetup
+      ? { value: input.hostSettings.shellSetup, from: 'host-default' }
+      : undefined;
+    resolved.autoRunSetup = { value: false, from: 'built-in' };
+    resolved.autoRunRun = { value: false, from: 'built-in' };
+  }
 
   return { resolved };
 }

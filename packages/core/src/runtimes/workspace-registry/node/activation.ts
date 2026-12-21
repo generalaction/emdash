@@ -15,6 +15,7 @@ export type ActivationLifecycleConfig = {
   env: Record<string, string>;
   autoRunSetup: boolean;
   autoRunRun: boolean;
+  untrusted?: boolean;
 };
 
 /** A durable transition of one activation script's lifecycle step. */
@@ -134,6 +135,9 @@ export class WorkspaceActivationManager {
       ...(policy.autoRunSetup ? {} : { setup: undefined }),
       ...(policy.autoRunRun ? {} : { run: undefined }),
     };
+    if (policy.untrusted) {
+      for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) delete scripts[script];
+    }
     // Overwrite, not append: the durable timeline shows this activation's runs only.
     await this.options.resetScriptSteps(
       id,
@@ -210,7 +214,7 @@ export class WorkspaceActivationManager {
     let teardownFailure: { message: string } | null = null;
     try {
       const policy = await this.resolveLifecycleConfig(id, workspacePath);
-      if (!policy.scripts.teardown) return { teardownFailure: null };
+      if (policy.untrusted || !policy.scripts.teardown) return { teardownFailure: null };
       const outcome = await this.runner.run({
         id: 'teardown',
         command: policy.scripts.teardown,

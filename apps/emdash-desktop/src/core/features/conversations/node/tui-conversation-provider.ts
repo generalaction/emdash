@@ -148,8 +148,12 @@ export class TuiConversationProvider implements ConversationProvider {
     if (!launchContext.success) {
       throw new Error(`Could not resolve task session launch context: ${launchContext.error.type}`);
     }
+    const isUntrustedForkPr =
+      launchContext.data.workspaceConfig?.git.kind === 'pr-branch' &&
+      launchContext.data.workspaceConfig.git.isFork === true;
     const trustWorkspace =
-      conversation.autoApprove === true || taskSettings?.autoTrustWorktrees === true;
+      !isUntrustedForkPr &&
+      (conversation.autoApprove === true || taskSettings?.autoTrustWorktrees === true);
     const providerVars = {
       ...(providerConfig?.env ?? {}),
       ...colorEnv,
