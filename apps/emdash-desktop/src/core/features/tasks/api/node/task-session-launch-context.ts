@@ -1,10 +1,13 @@
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, ok, type Result } from '@emdash/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { ProjectAttachmentError } from '@core/features/projects/api';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { resolveProjectEffectiveSettings } from '@core/features/projects/api/node/settings/effective-settings';
-import { workspaceRegistryTable as workspaces } from '@core/features/workspaces/api/node/registry';
+import {
+  liveWorkspaces,
+  workspaceRegistryTable as workspaces,
+} from '@core/features/workspaces/api/node/registry';
 import { getTaskEnvVars } from '@core/features/workspaces/api/node/workspace-env';
 import type {
   WorkspaceIdentity,
@@ -55,8 +58,9 @@ export class TaskSessionLaunchContextResolver {
     input: TaskSessionLaunchContextInput
   ): Promise<Result<TaskSessionLaunchContext, TaskSessionLaunchContextError>> {
     const [task] = await this.dependencies.db
-      .select()
+      .select({ ...getTableColumns(tasks), workspaceConfig: workspaces.config })
       .from(tasks)
+      .leftJoin(workspaces, and(eq(tasks.workspaceId, workspaces.id), liveWorkspaces()))
       .where(
         and(
           eq(tasks.id, input.taskId),
@@ -80,14 +84,6 @@ export class TaskSessionLaunchContextResolver {
         message: `Task ${input.taskId} is not bound to workspace ${input.workspaceId}`,
       });
     }
-
-    const [workspace] = task.workspaceId
-      ? await this.dependencies.db
-          .select({ config: workspaces.config })
-          .from(workspaces)
-          .where(eq(workspaces.id, task.workspaceId))
-          .limit(1)
-      : [];
 
     const project = this.dependencies.projects.requireAttached(input.projectId);
     if (!project.success) return project;
@@ -120,7 +116,7 @@ export class TaskSessionLaunchContextResolver {
 
     return ok({
       workspace: identity,
-      workspaceConfig: workspace?.config ?? undefined,
+      workspaceConfig: task.workspaceConfig ?? undefined,
       tmux: resolveSessionTmux(identity.host, tmux.value),
       shellSetup: projectConfig.data.resolved.shellSetup?.value,
       env: {

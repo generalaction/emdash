@@ -157,14 +157,114 @@ describe('TaskSessionLaunchContextResolver', () => {
     });
     expect(requireAttached).not.toHaveBeenCalled();
   });
+
+  it('returns the live workspace config for a fork pull request workspace', async () => {
+    const workspaceConfig = {
+      version: '2' as const,
+      git: {
+        kind: 'pr-branch' as const,
+        prNumber: 42,
+        headBranch: 'feature/fork-change',
+        headRepositoryUrl: 'https://github.com/example/fork.git',
+        isFork: true,
+      },
+      workspace: { kind: 'new-worktree' as const },
+    };
+    const { resolver, select } = resolverForRow({
+      id: 'task-1',
+      projectId: 'project-1',
+      workspaceId: 'workspace-1',
+      name: 'Fork PR',
+      workspaceConfig,
+    });
+
+    const result = await resolver.resolve({ projectId: 'project-1', taskId: 'task-1' });
+
+    expect(result).toMatchObject({ success: true, data: { workspaceConfig } });
+    expect(select).toHaveBeenCalledOnce();
+  });
+
+  it('leaves workspace config undefined when the task has no live workspace row', async () => {
+    const { resolver } = resolverForRow({
+      id: 'task-1',
+      projectId: 'project-1',
+      workspaceId: 'workspace-1',
+      name: 'Task',
+      workspaceConfig: null,
+    });
+
+    const result = await resolver.resolve({ projectId: 'project-1', taskId: 'task-1' });
+
+    expect(result).toMatchObject({ success: true, data: { workspaceConfig: undefined } });
+  });
 });
 
+function resolverForRow(row: Record<string, unknown>) {
+  const select = vi.fn(() => selecting(row));
+  const resolver = new TaskSessionLaunchContextResolver({
+    db: { select } as never,
+    projects: {
+      requireAttached: vi.fn(() =>
+        ok({
+          repoPath: '/repo',
+          settings: {
+            resolveTmux: vi.fn(async () => ({
+              value: false,
+              provenance: { kind: 'set' as const },
+            })),
+            getStoredGitSettings: vi.fn(async () => ({
+              defaultBranch: { remote: null, branch: 'main' },
+            })),
+            getPlacementContext: vi.fn(async () => ({
+              hostWorktreeRoot: null,
+              builtInWorktreeRoot: '/tmp/worktrees',
+              homeDirectory: '/tmp',
+              hostTmux: null,
+              appDefaultTmux: false,
+            })),
+          },
+          repoFacts: { get: vi.fn(async () => ({ remotes: [], localBranches: ['main'] })) },
+        } as never)
+      ),
+    },
+    runtimes: {
+      client: vi.fn(async () =>
+        ok({
+          workspaceRegistry: {
+            getProjectConfig: vi.fn(async () =>
+              ok({
+                resolved: {
+                  shellSetup: { value: undefined, from: 'built-in' as const },
+                  env: { value: {}, from: 'built-in' as const },
+                },
+              })
+            ),
+          },
+        } as never)
+      ),
+    },
+    workspaceIdentity: {
+      resolve: vi.fn(async () => ({
+        workspaceId: 'workspace-1',
+        projectId: 'project-1',
+        host: { type: 'local', id: 'local' } as const,
+        path: '/repo/worktree',
+      })),
+    },
+  });
+  return { resolver, select };
+}
+
 function selecting<T>(row: T) {
+  const filtered = {
+    where: () => ({
+      limit: async () => [row],
+    }),
+  };
   return {
     from: () => ({
-      where: () => ({
-        limit: async () => [row],
-      }),
+      leftJoin: () => filtered,
+      where: filtered.where,
     }),
   };
 }
