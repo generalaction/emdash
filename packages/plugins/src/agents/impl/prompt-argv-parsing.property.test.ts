@@ -105,6 +105,7 @@ const PLAIN_FORMS: Record<string, string[] | 'stdin' | 'none'> = {
   qoder: [],
   qwen: ['-i'],
   rovo: 'none',
+  trae: 'none',
   zero: 'none',
 };
 const REF = 'reference prompt';
