@@ -7,6 +7,7 @@ import {
   planExecutableLaunch,
   planShellLaunch,
   toChildProcessLaunch,
+  withWindowsSafeExeSearchEnv,
   type FileExists,
   type ProcessTreeTerminator,
 } from '#primitives/exec/node';
@@ -147,12 +148,13 @@ export class ChildAcpProcessHost implements AcpRuntimeProcessHost {
     cwd: string;
   }): Promise<AcpProcessHandle> {
     const platform = this.options.platform ?? process.platform;
+    const env = platform === 'win32' ? withWindowsSafeExeSearchEnv(spec.env, platform) : spec.env;
     const plan = planExecutableLaunch({
       platform,
       command: spec.command,
       args: spec.args,
       cwd: spec.cwd,
-      env: spec.env,
+      env,
       fileExists: this.options.fileExists,
     });
     const launch = toChildProcessLaunch(plan.invocation);
@@ -160,7 +162,7 @@ export class ChildAcpProcessHost implements AcpRuntimeProcessHost {
     const child = spawn(launch.executable, launch.args, {
       cwd: plan.cwd,
       detached: platform !== 'win32',
-      env: spec.env,
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
@@ -177,15 +179,16 @@ export class ChildAcpProcessHost implements AcpRuntimeProcessHost {
     cwd: string;
   }): Promise<AcpTerminalProcess> {
     const platform = this.options.platform ?? process.platform;
+    const env = platform === 'win32' ? withWindowsSafeExeSearchEnv(spec.env, platform) : spec.env;
     const invocation =
       spec.command.kind === 'shell-line'
-        ? planShellLaunch({ platform, commandLine: spec.command.commandLine, env: spec.env })
+        ? planShellLaunch({ platform, commandLine: spec.command.commandLine, env })
         : planExecutableLaunch({
             platform,
             command: spec.command.command,
             args: spec.command.args,
             cwd: spec.cwd,
-            env: spec.env,
+            env,
             fileExists: this.options.fileExists,
           }).invocation;
     const launch = toChildProcessLaunch(invocation);
@@ -193,7 +196,7 @@ export class ChildAcpProcessHost implements AcpRuntimeProcessHost {
     const child = spawn(launch.executable, launch.args, {
       cwd: spec.cwd,
       detached: platform !== 'win32',
-      env: spec.env,
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       windowsVerbatimArguments: launch.windowsVerbatimArguments,

@@ -3,6 +3,18 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
 import { promisify } from 'node:util';
+import {
+  isFullyQualifiedWindowsPath,
+  withWindowsSafeExeSearchEnv,
+} from '@emdash/core/primitives/exec/node';
+
+function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (env[key] !== undefined) return env[key];
+  const lower = key.toLowerCase();
+  return Object.entries(env).find(
+    ([name, value]) => name.toLowerCase() === lower && value !== undefined
+  )?.[1];
+}
 
 const execFileAsync = promisify(execFile);
 const UNINSTALL_ROOT = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
@@ -131,9 +143,12 @@ async function queryUserUninstallRegistry(env: NodeJS.ProcessEnv = process.env):
   const dir = await mkdtemp(join(tmpdir(), 'emdash-uninstall-'));
   try {
     const file = join(dir, 'uninstall.reg');
-    await execFileAsync('reg.exe', ['export', UNINSTALL_ROOT, file, '/y'], {
+    const systemRoot = getWindowsEnvValue(env, 'SystemRoot');
+    const root = systemRoot && isFullyQualifiedWindowsPath(systemRoot) ? systemRoot : 'C:\\Windows';
+    await execFileAsync(`${root}\\System32\\reg.exe`, ['export', UNINSTALL_ROOT, file, '/y'], {
+      cwd: root,
       windowsHide: true,
-      env,
+      env: withWindowsSafeExeSearchEnv(env, 'win32'),
     });
     const data = await readFile(file);
     if (data.length > MAX_REGISTRY_EXPORT_BYTES) throw new Error('Registry export is too large');

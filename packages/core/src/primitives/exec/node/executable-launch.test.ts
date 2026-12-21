@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { planExecutableLaunch } from './executable-launch';
+import { planExecutableLaunch, withWindowsSafeExeSearchEnv } from './executable-launch';
+import { planShellLaunch } from './shell-launch';
 
 describe('planExecutableLaunch', () => {
+  it('falls back from a relative ComSpec to the absolute System32 command shell', () => {
+    expect(
+      planShellLaunch({
+        platform: 'win32',
+        commandLine: 'echo safe',
+        env: { ComSpec: '.\\evil.cmd', SystemRoot: 'C:\\Windows' },
+      })
+    ).toMatchObject({
+      kind: 'windows-command-line',
+      executable: 'C:\\Windows\\System32\\cmd.exe',
+    });
+  });
+
   it('keeps POSIX argv as a direct launch', () => {
     expect(
       planExecutableLaunch({
@@ -279,5 +293,52 @@ describe('planExecutableLaunch', () => {
     });
 
     expect(plan.invocation.executable).toBe('C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('does not search the working directory or relative PATH entries for bare commands', () => {
+    const candidates: string[] = [];
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'git',
+      args: [],
+      cwd: 'C:\\evil-repo',
+      env: { PATH: '.;relative;\\Tools;C:\\safe' },
+      fileExists: (candidate) => {
+        candidates.push(candidate);
+        return candidate === 'C:\\evil-repo\\git.exe';
+      },
+    });
+
+    expect(plan.invocation).toMatchObject({ executable: 'git' });
+    expect(plan.diagnostics).toEqual([{ type: 'command-not-found', command: 'git' }]);
+    expect(candidates).toEqual([
+      'C:\\safe\\git.COM',
+      'C:\\safe\\git.EXE',
+      'C:\\safe\\git.BAT',
+      'C:\\safe\\git.CMD',
+      'C:\\safe\\git',
+    ]);
+  });
+
+  it('treats drive-relative commands as explicit paths', () => {
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'C:tools\\git.exe',
+      args: [],
+      cwd: 'C:\\work',
+      env: { PATH: 'C:\\safe' },
+      fileExists: (candidate) => candidate === 'C:\\work\\tools\\git.exe',
+    });
+
+    expect(plan.invocation).toMatchObject({ executable: 'C:\\work\\tools\\git.exe' });
+  });
+
+  it('removes case variants of the libuv cwd-search opt-out before setting the safe value', () => {
+    expect(
+      withWindowsSafeExeSearchEnv(
+        { Path: 'C:\\safe', noDefaultCurrentDirectoryInExePath: '0', Other: 'x' },
+        'win32'
+      )
+    ).toEqual({ Path: 'C:\\safe', Other: 'x', NoDefaultCurrentDirectoryInExePath: '1' });
   });
 });

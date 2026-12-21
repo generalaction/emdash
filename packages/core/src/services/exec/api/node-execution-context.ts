@@ -5,6 +5,7 @@ import {
   createChildProcessTreeTerminator,
   planExecutableLaunch,
   toChildProcessLaunch,
+  withWindowsSafeExeSearchEnv,
   type FileExists,
 } from '#primitives/exec/node';
 import { createBoundExec } from './bound-exec';
@@ -70,12 +71,14 @@ export class NodeExecutionContext implements IExecutionContext {
     opts: { signal?: AbortSignal } = {}
   ): Promise<ExecStreamingResult> {
     const env = await this.resolveEnv();
+    const spawnEnv =
+      this.platform === 'win32' ? withWindowsSafeExeSearchEnv(env, this.platform) : env;
     const plan = planExecutableLaunch({
       platform: this.platform,
       command,
       args,
       cwd: this.root || undefined,
-      env,
+      env: spawnEnv,
       fileExists: this.fileExists,
     });
     const launch = toChildProcessLaunch(plan.invocation);
@@ -90,7 +93,7 @@ export class NodeExecutionContext implements IExecutionContext {
       const child = spawn(launch.executable, launch.args, {
         cwd: plan.cwd,
         detached: this.platform !== 'win32',
-        env,
+        env: spawnEnv,
         windowsHide: true,
         windowsVerbatimArguments: launch.windowsVerbatimArguments,
       });

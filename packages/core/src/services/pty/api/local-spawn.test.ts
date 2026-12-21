@@ -13,6 +13,23 @@ const powershellProfile: ResolvedPtyShellProfile = {
 };
 
 describe('resolveLocalPtySpawn', () => {
+  it('falls back from a relative ComSpec for Windows shell-line commands', () => {
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: { ComSpec: 'cmd.exe', SystemRoot: 'C:\\Windows' },
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'shell-line', commandLine: 'echo safe' },
+      },
+    });
+
+    expect(resolved.invocation).toMatchObject({
+      kind: 'windows-command-line',
+      executable: 'C:\\Windows\\System32\\cmd.exe',
+    });
+  });
+
   it('keeps plain POSIX argv launches direct', () => {
     expect(
       resolveLocalPtySpawn({
@@ -111,7 +128,7 @@ describe('resolveLocalPtySpawn', () => {
         ],
       },
       cwd: 'C:\\workspace',
-      env: {},
+      env: { NoDefaultCurrentDirectoryInExePath: '1' },
       warnings: [],
     });
   });

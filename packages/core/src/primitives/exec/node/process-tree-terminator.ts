@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
 import { recordSpawn } from '@emdash/shared/perf';
+import { getWindowsEnvValue } from '#primitives/agent-env/api';
+import { isFullyQualifiedWindowsPath, withWindowsSafeExeSearchEnv } from './executable-launch';
 
 const DEFAULT_GRACE_MS = 1_000;
 const POLL_INTERVAL_MS = 20;
@@ -177,11 +179,16 @@ function delay(ms: number): Promise<void> {
 
 function runTaskkill(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    recordSpawn('other', 'taskkill.exe');
+    const systemRoot = getWindowsEnvValue(process.env, 'SystemRoot');
+    const root = systemRoot && isFullyQualifiedWindowsPath(systemRoot) ? systemRoot : 'C:\\Windows';
+    const executable = `${root}\\System32\\taskkill.exe`;
+    recordSpawn('other', executable);
     execFile(
-      'taskkill.exe',
+      executable,
       args,
       {
+        cwd: root,
+        env: withWindowsSafeExeSearchEnv(process.env, 'win32'),
         encoding: 'utf8',
         maxBuffer: 64 * 1024,
         timeout: TASKKILL_TIMEOUT_MS,

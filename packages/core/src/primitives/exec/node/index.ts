@@ -1,6 +1,9 @@
 export {
   planExecutableLaunch,
+  resolveCmdExecutable,
   toChildProcessLaunch,
+  isFullyQualifiedWindowsPath,
+  withWindowsSafeExeSearchEnv,
   type ChildProcessLaunch,
   type ExecutableLaunchDiagnostic,
   type ExecutableLaunchPlan,

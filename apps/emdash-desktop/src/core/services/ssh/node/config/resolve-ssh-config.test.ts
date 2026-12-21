@@ -1,9 +1,11 @@
 import type * as ChildProcessModule from 'node:child_process';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createExecFileSshConfigRunner,
@@ -347,6 +349,54 @@ identityagent \${MISSING_AGENT}
 });
 
 describe('createExecFileSshConfigRunner', () => {
+  function fakeChild(): ChildProcessModule.ChildProcess {
+    const child = new EventEmitter() as ChildProcessModule.ChildProcess;
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    Object.assign(child, {
+      stdout,
+      stderr,
+      kill: vi.fn(),
+    });
+    return child;
+  }
+
+  it('honors an explicit sshPath on Windows', async () => {
+    const child = fakeChild();
+    vi.mocked(spawn).mockImplementationOnce(() => child);
+    const promise = createExecFileSshConfigRunner({
+      platform: 'win32',
+      sshPath: 'C:\\Custom\\ssh.exe',
+      env: { SystemRoot: 'C:\\Windows' },
+    })('corp-dev');
+    (child.stdout as PassThrough).end('hostname dev.internal\n');
+    (child.stderr as PassThrough).end();
+    child.emit('close', 0);
+
+    await expect(promise).resolves.toMatchObject({ stdout: 'hostname dev.internal\n' });
+    expect(vi.mocked(spawn)).toHaveBeenCalledWith(
+      'C:\\Custom\\ssh.exe',
+      ['-G', 'corp-dev'],
+      expect.objectContaining({ cwd: 'C:\\Windows' })
+    );
+  });
+
+  it('does not resolve a bare Windows ssh name from cwd', async () => {
+    const child = fakeChild();
+    vi.mocked(spawn).mockImplementationOnce(() => child);
+    const promise = createExecFileSshConfigRunner({
+      platform: 'win32',
+      sshPath: 'ssh.exe',
+      env: { SystemRoot: 'C:\\Windows', PATH: 'C:\\evil-repo' },
+    })('corp-dev');
+    (child.stdout as PassThrough).end('hostname dev.internal\n');
+    (child.stderr as PassThrough).end();
+    child.emit('close', 0);
+
+    await expect(promise).resolves.toMatchObject({ stdout: 'hostname dev.internal\n' });
+    expect(vi.mocked(spawn).mock.calls.at(-1)?.[0]).toBe('ssh');
+  });
+
   it('resolves config without a Windows console window', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-config-hidden-'));
     const sshPath = join(dir, 'ssh');
