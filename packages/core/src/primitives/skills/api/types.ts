@@ -25,6 +25,8 @@ export interface CatalogSkill {
   frontmatter: SkillFrontmatter;
   installed: boolean;
   localPath?: string;
+  /** Agent skill folders that link to this skill, and those left alone (a different entry). */
+  agentLinks?: { linked: string[]; skipped: string[]; failed: string[] };
 }
 
 export interface CatalogIndex {

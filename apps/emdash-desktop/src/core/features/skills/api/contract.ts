@@ -27,7 +27,7 @@ export const skillsContract = defineContract({
   }),
   remove: fallible({
     input: agentConfigContract.removeSkill.input.extend(hostInputSchema.shape),
-    data: z.object({ skills: installedSkillsSchema }),
+    data: z.object({ skills: installedSkillsSchema, notice: z.string().optional() }),
     error: skillsErrorSchema,
   }),
   create: fallible({
