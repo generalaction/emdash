@@ -20,8 +20,8 @@ const MANAGED_KEYS = [
  * Rovo CLI reads MCP servers from `~/.rovo/mcp.json` (the file `rovo mcp` opens), under
  * `mcpServers`, and each server names its `transport`: `stdio`, `http` or `sse`.
  *
- * Emdash has no SSE transport. An SSE server is read with `type: 'sse'`, which ACP chats send as
- * SSE, and keeps `transport: 'sse'` when it is saved again.
+ * Emdash has no SSE transport: an SSE server is listed as HTTP and keeps `transport: 'sse'` when
+ * it is saved again.
  */
 export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
   return createMcpAdapter({
@@ -36,19 +36,12 @@ export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
       const isUrl =
         server.transport === 'http' ||
         type === 'http' ||
-        type === 'sse' ||
         (typeof server.url === 'string' && typeof server.command !== 'string');
-      const transport = !isUrl
-        ? 'stdio'
-        : type === 'sse' || current?.transport === 'sse'
-          ? 'sse'
-          : 'http';
+      const transport = !isUrl ? 'stdio' : current?.transport === 'sse' ? 'sse' : 'http';
       return { ...preserved, ...fields, transport };
     },
     fromNative(name, raw) {
-      const entry = structuredClone(raw);
-      if (entry.transport === 'sse') entry.type = 'sse';
-      return { name, ...entry } as McpServerRegistration;
+      return { name, ...raw } as McpServerRegistration;
     },
   });
 }

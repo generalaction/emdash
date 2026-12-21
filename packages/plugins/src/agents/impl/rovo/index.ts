@@ -40,6 +40,8 @@ export const plugin = definePlugin(
       kind: 'supported',
       scope: 'global',
       supportedTransports: ['stdio', 'http'],
+      // Rovo applies its own server review and disabled list when it loads the file.
+      agentLoadsConfig: true,
     },
     prompt: {
       kind: 'pty-only',

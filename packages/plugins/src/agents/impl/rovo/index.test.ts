@@ -79,11 +79,12 @@ describe('Rovo terminal command', () => {
 });
 
 describe('Rovo MCP config', () => {
-  it('syncs stdio and HTTP servers', () => {
+  it('syncs stdio and HTTP servers, and leaves loading them in chats to Rovo', () => {
     expect(provider.capabilities.mcp).toEqual({
       kind: 'supported',
       scope: 'global',
       supportedTransports: ['stdio', 'http'],
+      agentLoadsConfig: true,
     });
   });
 
@@ -140,10 +141,7 @@ describe('Rovo MCP config', () => {
     const mcp = provider.behavior.mcp!;
 
     const [legacy] = await mcp.readServers(fs);
-    // ACP chats send a server with `type: 'sse'` as an SSE server.
-    expect(legacy).toMatchObject({ name: 'legacy', type: 'sse' });
-
-    // Emdash has no SSE transport: editing the server hands it back as HTTP.
+    // Emdash has no SSE transport: the server is listed, and handed back, as HTTP.
     const edited = registrationToMcpServer(legacy, ['rovo']);
     expect(edited.transport).toBe('http');
     await mcp.writeServers(fs, [

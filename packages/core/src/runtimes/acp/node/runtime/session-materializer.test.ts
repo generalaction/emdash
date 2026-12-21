@@ -49,6 +49,48 @@ describe('SessionMaterializer', () => {
     await setup.scope.dispose();
   });
 
+  it.each([
+    {
+      agentLoadsConfig: false,
+      sent: [{ name: 'docs', command: 'docs-mcp', args: ['--stdio'], env: [] }],
+    },
+    { agentLoadsConfig: true, sent: [] },
+  ])(
+    'sends MCP servers to new and loaded sessions unless the agent loads its config (agentLoadsConfig: $agentLoadsConfig)',
+    async ({ agentLoadsConfig, sent }) => {
+      const docs = { name: 'docs', command: 'docs-mcp', args: ['--stdio'] };
+      const h = makeAcpHarness({ mcp: { agentLoadsConfig, servers: [docs] } });
+      const loaded = materializerHarness(h);
+      const created = materializerHarness(h, {}, { sessionId: null });
+      try {
+        for (const setup of [loaded, created]) {
+          const result = await setup.materializer.materialize(
+            setup.entry,
+            setup.entry.descriptor,
+            1,
+            setup.scope,
+            setup.controller.signal
+          );
+          expect(result.success).toBe(true);
+        }
+        expect(h.agent.loadSession).toHaveBeenCalledWith(
+          expect.objectContaining({ mcpServers: sent })
+        );
+        expect(h.agent.newSession).toHaveBeenCalledWith(
+          expect.objectContaining({ mcpServers: sent })
+        );
+        // The MCP settings still read the agent's own file either way.
+        expect(await h.deps.agentHost.readMcpServers('claude')).toEqual({
+          success: true,
+          data: [docs],
+        });
+      } finally {
+        await loaded.scope.dispose();
+        await created.scope.dispose();
+      }
+    }
+  );
+
   it("keeps the agent's explanation of a failed load, such as an invalid settings file", async () => {
     const h = makeAcpHarness();
     const secret = `ghp_${'a'.repeat(36)}`;

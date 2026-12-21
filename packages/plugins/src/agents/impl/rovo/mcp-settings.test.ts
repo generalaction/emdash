@@ -1,0 +1,119 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { AgentConfigRuntime } from '@emdash/core/runtimes/agent-config/node';
+import {
+  AgentPluginHost,
+  createPluginRegistry,
+  type CLIAgentPluginProvider,
+} from '@emdash/core/services/agent-plugins/api/plugins';
+import { createLocalPluginFs } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
+import type { IExecutionContext } from '@emdash/core/services/exec/api';
+import { createScope } from '@emdash/shared/concurrency';
+import { noopLogger } from '@emdash/shared/logger';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { provider } from './index';
+
+// The round-trip fixture from the #3814 review, against the real plugin host, agent-config
+// runtime and Rovo plugin, with a temporary home.
+const DOCS_URL = 'https://docs.example.com/mcp?readonly=1';
+const fixture = {
+  mcpServers: {
+    playwright: {
+      command: 'npx',
+      args: ['-y', '@playwright/mcp', '--user-data-dir', '/Users/me/Browser Profiles/mcp'],
+      env: { BROWSER: 'chromium', PROFILE_NAME: 'work profile' },
+      transport: 'stdio',
+      enable_instructions: false,
+    },
+    docs: {
+      url: DOCS_URL,
+      headers: { Authorization: 'Bearer token' },
+      transport: 'http',
+      enable_instructions: true,
+    },
+    legacy: {
+      url: 'https://example.com/v1/sse',
+      transport: 'sse',
+      enable_instructions: false,
+    },
+  },
+};
+
+let home: string;
+let disposers: Array<() => Promise<void>>;
+const mcpFile = () => path.join(home, '.rovo', 'mcp.json');
+
+beforeEach(async () => {
+  home = await mkdtemp(path.join(tmpdir(), 'emdash-rovo-mcp-'));
+  await mkdir(path.join(home, '.rovo'));
+  await writeFile(mcpFile(), JSON.stringify(fixture, null, 2) + '\n');
+  disposers = [];
+});
+
+afterEach(async () => {
+  for (const dispose of disposers) await dispose();
+  await rm(home, { recursive: true, force: true });
+});
+
+describe('Rovo MCP settings', () => {
+  it('lists the servers for MCP settings, while ACP chats leave loading them to Rovo', async () => {
+    const { host } = makeRuntime();
+
+    const read = await host.readMcpServers('rovo');
+
+    expect(read.success && read.data.map((server) => server.name)).toEqual([
+      'playwright',
+      'docs',
+      'legacy',
+    ]);
+    // ACP sessions send no `mcpServers`, so Rovo's review and disabled list still apply.
+    expect(host.get('rovo')?.capabilities.mcp).toMatchObject({ agentLoadsConfig: true });
+  });
+});
+
+function makeRuntime() {
+  const registry = createPluginRegistry<CLIAgentPluginProvider>();
+  registry.register(provider as unknown as CLIAgentPluginProvider);
+  const exec = {
+    supportsLocalSpawn: true,
+    exec: vi.fn(async () => ({ stdout: '', stderr: '' })),
+    execStreaming: vi.fn(async () => ({ exitCode: 0 })),
+    dispose: vi.fn(),
+  } as unknown as IExecutionContext;
+  const scope = createScope({ label: 'rovo-mcp-settings-test', logger: noopLogger });
+  const host = new AgentPluginHost({
+    scope,
+    registry,
+    exec,
+    dependencies: {
+      resolve: async (id) => ({
+        success: true,
+        data: {
+          id,
+          command: 'rovo',
+          path: '/opt/rovo',
+          realpath: '/opt/rovo',
+          source: { kind: 'auto' },
+        },
+      }),
+    },
+    fs: createLocalPluginFs(home),
+    env: async () => ({ HOME: home, PATH: '/bin' }),
+    homeDir: home,
+    platform: 'linux',
+  });
+  const runtime = new AgentConfigRuntime({
+    scope,
+    agentHost: host,
+    ptySpawner: {
+      spawn: () => {
+        throw new Error('not used');
+      },
+    },
+    logger: noopLogger,
+    platform: 'linux',
+  });
+  disposers.push(() => runtime.dispose());
+  return { host, runtime };
+}
