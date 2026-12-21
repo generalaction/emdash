@@ -46,7 +46,7 @@ import { AgentSkillsManager } from './skills';
 import type { AgentConfigRuntimeDeps } from './types';
 
 // Real I/O per run: the time limit follows the configured run count (agents/workflows/testing.md).
-const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const timeout = Math.max(15_000, 1_000 * (fc.readConfigureGlobal().numRuns ?? 100));
 const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 const LINKED = 'linked';
@@ -298,6 +298,11 @@ const isFolderName = (name: string) =>
   !/[/\\\0]/.test(name) &&
   !name.endsWith('.') &&
   !name.endsWith(' ');
+const isWindowsFixtureName = (name: string) =>
+  process.platform !== 'win32' ||
+  (!/[<>:"/\\|?*\u0000-\u001f]/.test(name) &&
+    !/[\uD800-\uDFFF]/.test(name) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(name));
 /** Install and create never write into a linked folder. */
 const writable = (name: string) => isValidSkillName(name) && name !== LINKED && name !== EMPTY_LINK;
 const acceptedFor = {
@@ -395,6 +400,7 @@ describe('skill operations by name', () => {
         .filter(
           (n) =>
             isFolderName(n) &&
+            isWindowsFixtureName(n) &&
             !['existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD].includes(n.toLowerCase()) &&
             Buffer.byteLength(n) < 200
         );

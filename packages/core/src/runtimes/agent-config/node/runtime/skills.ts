@@ -43,6 +43,7 @@ type SkillShInstallRecord = {
 
 export class AgentSkillsManager {
   private list: CatalogSkill[] = [];
+  private refreshQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly deps: AgentConfigRuntimeDeps,
@@ -54,6 +55,15 @@ export class AgentSkillsManager {
   }
 
   async refresh(): Promise<CatalogSkill[]> {
+    const run = this.refreshQueue.then(() => this.refreshNow());
+    this.refreshQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async refreshNow(): Promise<CatalogSkill[]> {
     const installed = await getInstalledSkills(this.deps.agentHost.fs, this.deps.agentHost.homeDir);
     this.publish(installed);
     return installed;
@@ -232,7 +242,10 @@ async function linkOne(
       async (error: unknown) => {
         // Another listing may have made the same link just now.
         const seen = await fs.readlink!(path);
-        if (isOurLink(seen, realRoot, name)) return false;
+        // A concurrent listing may have created our link first. It is still linked from this
+        // operation's point of view, so report success rather than classifying our own link as
+        // skipped.
+        if (isOurLink(seen, realRoot, name)) return true;
         if (await gone(seen)) return null;
         throw error;
       }

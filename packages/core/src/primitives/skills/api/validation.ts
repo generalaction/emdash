@@ -44,10 +44,26 @@ export function isSkillFolderName(name: string): boolean {
   return (
     name !== '' &&
     name !== '.emdash' &&
+    isUnicodeScalarString(name) &&
     !/[/\\\0]/.test(name) &&
     !name.endsWith('.') &&
     !name.endsWith(' ')
   );
+}
+
+/** Node's Windows filesystem bindings cannot encode an unpaired UTF-16 surrogate. */
+function isUnicodeScalarString(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (next < 0xdc00 || next > 0xdfff || Number.isNaN(next)) return false;
+      index++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function parseFrontmatter(content: string): {

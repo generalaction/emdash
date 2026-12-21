@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isValidSkillName, parseFrontmatter, skillNameProblem } from './validation';
+import {
+  isSkillFolderName,
+  isValidSkillName,
+  parseFrontmatter,
+  skillNameProblem,
+} from './validation';
 
 describe('parseFrontmatter', () => {
   it('parses single-line quoted values', () => {
@@ -86,6 +91,14 @@ describe('isValidSkillName', () => {
     ]) {
       expect(isValidSkillName(name)).toBe(false);
     }
+  });
+});
+
+describe('isSkillFolderName', () => {
+  it('rejects unpaired UTF-16 surrogates before filesystem calls', () => {
+    expect(isSkillFolderName(String.fromCharCode(0xd800))).toBe(false);
+    expect(isSkillFolderName(`ok${String.fromCharCode(0xdc00)}`)).toBe(false);
+    expect(isSkillFolderName(`ok${String.fromCodePoint(0x1f600)}`)).toBe(true);
   });
 });
 
