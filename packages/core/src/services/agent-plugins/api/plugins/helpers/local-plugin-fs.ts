@@ -27,7 +27,9 @@ async function retryWindowsTransient<T>(operation: () => Promise<T>, busyOnly = 
       return await operation();
     } catch (error) {
       if (!isWindowsTransient(error, busyOnly) || attempt >= WINDOWS_RETRY_COUNT) throw error;
-      await new Promise<void>((resolve) => setTimeout(resolve, WINDOWS_RETRY_DELAY_MS * (attempt + 1)));
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, WINDOWS_RETRY_DELAY_MS * (attempt + 1))
+      );
     }
   }
 }
