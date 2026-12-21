@@ -210,7 +210,6 @@ describe('removeLink on a junction Windows cannot unlink', () => {
     await expect(fs.removeLink!('skills/gone')).rejects.toMatchObject({ code: 'EPERM' });
   });
 
-
   it.each(['EACCES', 'EPERM'] as const)('does not rmdir when lstat fails with %s', async (code) => {
     const root = mkdtempSync(join(parent, 'junction-'));
     const fs = createLocalPluginFs(root);

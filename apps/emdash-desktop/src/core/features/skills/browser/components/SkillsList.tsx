@@ -6,7 +6,10 @@ import { SkillCard } from '@core/features/skills/browser/components/SkillCard';
 import type { UseSkillsResult } from '@core/features/skills/browser/components/useSkills';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 
-export function uninstallConfirmationDescription(displayName: string, skill: CatalogSkill | undefined): string {
+export function uninstallConfirmationDescription(
+  displayName: string,
+  skill: CatalogSkill | undefined
+): string {
   const linked = skill?.agentLinks?.linked;
   const links = linked?.length
     ? ` and remove Emdash-created links in ${linked.join(' and ')}`

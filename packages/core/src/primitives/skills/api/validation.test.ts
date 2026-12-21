@@ -89,10 +89,19 @@ describe('isValidSkillName', () => {
   });
 });
 
-
 describe('skillNameProblem', () => {
   it('explains Windows device names, including extensions and trailing dots', () => {
-    for (const name of ['con', 'nul', 'aux', 'prn', 'com1', 'lpt9', 'con.txt', 'nul.', 'Lpt1.tar.gz']) {
+    for (const name of [
+      'con',
+      'nul',
+      'aux',
+      'prn',
+      'com1',
+      'lpt9',
+      'con.txt',
+      'nul.',
+      'Lpt1.tar.gz',
+    ]) {
       expect(skillNameProblem(name)).toBe('This name is reserved by Windows.');
     }
   });
