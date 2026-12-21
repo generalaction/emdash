@@ -13,6 +13,10 @@
 - MCP server configs are read, adapted, merged, and written across supported agent ecosystems
 - provider-specific config formats are handled through adapters in `src/main/core/mcp/utils/`
 - the renderer MCP UI manages installed servers and catalog entries
+- ACP chats send each new or loaded session the provider's synced servers as `mcpServers`, except
+  when the provider's MCP capability sets `agentLoadsConfig`. Such an agent loads its own config
+  file and applies its own server review and disable rules, so its sessions get
+  `mcpServers: []` and the chat's MCP list stays empty. Rovo Dev sets it.
 - Chat's MCP list reports configured servers, not inferred connection health. Codex's recognized
   synthetic startup failures are translated by its ACP enrichment hook and displayed on the
   composer MCP trigger/popover instead of opening a transcript turn. Startup errors are scoped to
