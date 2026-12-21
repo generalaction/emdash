@@ -13,8 +13,12 @@ describe('agentAvailability', () => {
 
   it('distinguishes an older workspace server that omits agent links', () => {
     expect(agentAvailability({} as Parameters<typeof agentAvailability>[0])).toBe(
-      'Agent linking is unavailable from this workspace server. Update the remote workspace server to enable agent linking.'
+      'Agent linking is unavailable from this workspace server. Update the workspace server to enable agent linking.'
     );
+  });
+
+  it('describes a missing local skill as unlinked', () => {
+    expect(agentAvailability(undefined)).toBe('Not linked for any agent.');
   });
 
   it('tells an entry that is already there apart from a link that could not be made', () => {

@@ -2,9 +2,9 @@ import type { CatalogSkill } from '@emdash/core/primitives/skills/api';
 
 /** Where a skill was linked for agents, where an existing entry was kept, and what failed. */
 export function agentAvailability(skill: CatalogSkill | undefined): string {
-  if (skill?.agentLinks === undefined) {
-    return 'Agent linking is unavailable from this workspace server. Update the remote workspace server to enable agent linking.';
-  }
+  if (!skill) return 'Not linked for any agent.';
+  if (skill.agentLinks === undefined)
+    return 'Agent linking is unavailable from this workspace server. Update the workspace server to enable agent linking.';
   const { linked = [], skipped = [], failed = [] } = skill.agentLinks;
   const names = linked.map((l) =>
     l === '~/.claude/skills' ? 'Claude Code' : `agents that read ${l}`

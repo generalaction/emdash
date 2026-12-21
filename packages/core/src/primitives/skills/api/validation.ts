@@ -30,7 +30,7 @@ export function skillNameProblem(name: string): string | null {
   // No file name is longer than 255 characters; nothing longer is matched at all.
   if (name.length > 255) return NAME_RULE;
   if (isDeviceName(name)) return 'This name is reserved by Windows.';
-  if (!/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(name) || name.includes('--')) return NAME_RULE;
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(name) || name.includes('--')) return NAME_RULE;
   return null;
 }
 
