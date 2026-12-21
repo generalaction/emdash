@@ -21,7 +21,8 @@ const MANAGED_KEYS = [
  * `mcpServers`, and each server names its `transport`: `stdio`, `http` or `sse`.
  *
  * Emdash has no SSE transport: an SSE server is listed as HTTP and keeps `transport: 'sse'` when
- * it is saved again.
+ * it is saved again. A save keeps the entry's key order, so the file changes only where a field
+ * did.
  */
 export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
   return createMcpAdapter({
@@ -30,15 +31,20 @@ export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
     serversKey: 'mcpServers',
     toNative(server, current) {
       const { name: _name, transport: _transport, type, ...fields } = server;
-      const preserved = current ? structuredClone(current) : {};
-      for (const key of MANAGED_KEYS) delete preserved[key];
-
       const isUrl =
         server.transport === 'http' ||
         type === 'http' ||
         (typeof server.url === 'string' && typeof server.command !== 'string');
       const transport = !isUrl ? 'stdio' : current?.transport === 'sse' ? 'sse' : 'http';
-      return { ...preserved, ...fields, transport };
+      const next: Record<string, unknown> = { ...fields, transport };
+      if (!current) return next;
+
+      const kept = Object.entries(structuredClone(current)).flatMap(([key, value]) => {
+        if (Object.hasOwn(next, key)) return next[key] === undefined ? [] : [[key, next[key]]];
+        return MANAGED_KEYS.includes(key) ? [] : [[key, value]];
+      });
+      const added = Object.entries(next).filter(([key]) => !Object.hasOwn(current, key));
+      return Object.fromEntries([...kept, ...added]);
     },
     fromNative(name, raw) {
       return { name, ...raw } as McpServerRegistration;

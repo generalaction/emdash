@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AgentConfigRuntime } from '@emdash/core/runtimes/agent-config/node';
@@ -57,6 +57,21 @@ afterEach(async () => {
 });
 
 describe('Rovo MCP settings', () => {
+  it('changes only the edited URL in ~/.rovo/mcp.json', async () => {
+    const { runtime } = makeRuntime();
+    const before = await readFile(mcpFile(), 'utf8');
+
+    const docs = (await runtime.mcp.refresh()).find((server) => server.name === 'docs');
+    expect(docs).toMatchObject({ transport: 'http', url: DOCS_URL, providers: ['rovo'] });
+    const editedUrl = 'https://docs.example.com/v2/mcp?readonly=1';
+    const saved = await runtime.mcp.saveServer({ ...docs!, url: editedUrl });
+
+    expect(saved.success).toBe(true);
+    // Args with spaces, env, the query string, `enable_instructions`, the SSE server's transport
+    // and every entry's key order stay as they were.
+    expect(await readFile(mcpFile(), 'utf8')).toBe(before.replace(DOCS_URL, editedUrl));
+  });
+
   it('lists the servers for MCP settings, while ACP chats leave loading them to Rovo', async () => {
     const { host } = makeRuntime();
 
