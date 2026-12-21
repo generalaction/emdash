@@ -16,7 +16,7 @@
  *   the agents' skill folders;
  * - install and create accept only a valid new name (`isValidSkillName`) whose folder is not a
  *   link; remove accepts any one-segment folder name (not empty, `.emdash`, no separator or NUL,
- *   not ending in a dot or a space); a rejected name changes nothing.
+ *   not ending in a dot or a space, and no unpaired UTF-16 surrogate); a rejected name changes nothing.
  * Compatibility law, for every set of folders in the skills directory (any such one-segment name,
  * plain or a link to a folder outside): every folder with a non-empty SKILL.md is listed with the
  * name and description from it, and removing the listed skills removes exactly those folders (for
@@ -39,14 +39,14 @@ import { noopLogger } from '@emdash/shared/logger';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PluginFs } from '#primitives/plugin-fs/api';
-import { isValidSkillName } from '#primitives/skills/api';
+import { isSkillFolderName, isValidSkillName } from '#primitives/skills/api';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers/local-plugin-fs';
 import { createAgentConfigSkillsModel } from '../state/live-models';
 import { AgentSkillsManager } from './skills';
 import type { AgentConfigRuntimeDeps } from './types';
 
 // Real I/O per run: the time limit follows the configured run count (agents/workflows/testing.md).
-const timeout = Math.max(15_000, 1_000 * (fc.readConfigureGlobal().numRuns ?? 100));
+const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 const LINKED = 'linked';
@@ -292,12 +292,7 @@ function outsideSkill(
 }
 
 /** One path segment naming a direct child: what any existing skill folder can be called. */
-const isFolderName = (name: string) =>
-  name !== '' &&
-  name !== '.emdash' &&
-  !/[/\\\0]/.test(name) &&
-  !name.endsWith('.') &&
-  !name.endsWith(' ');
+const isFolderName = (name: string) => isSkillFolderName(name);
 const isWindowsFixtureName = (name: string) =>
   process.platform !== 'win32' ||
   (!/[<>:"/\\|?*\u0000-\u001f]/.test(name) &&

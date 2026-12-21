@@ -49,7 +49,7 @@ import { AgentSkillsManager } from './skills';
 import type { AgentConfigRuntimeDeps } from './types';
 
 // Real I/O per run: the time limit follows the configured run count (agents/workflows/testing.md).
-const timeout = Math.max(15_000, 1_000 * (fc.readConfigureGlobal().numRuns ?? 100));
+const timeout = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
 const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
 const NAMES = ['alpha', 'beta', 'existing', 'taken', 'alias'] as const;
@@ -269,17 +269,7 @@ async function check(m: Model, r: Real, listings: CatalogSkill[][]) {
         else if (slot) expected.skipped.push(label);
         else expected.failed.push(`${label} (${failure})`);
       }
-      // Windows may append a best-effort junction removal error while reporting the unresolved
-      // link. The link classification remains the invariant under test.
-      const actual = skill.agentLinks
-        ? {
-            ...skill.agentLinks,
-            failed: skill.agentLinks.failed.map((failure) =>
-              failure.replace(/; removing it failed: [^)]+/, '')
-            ),
-          }
-        : skill.agentLinks;
-      expect(actual, name).toEqual(expected);
+      expect(skill.agentLinks, name).toEqual(expected);
     }
   }
 }

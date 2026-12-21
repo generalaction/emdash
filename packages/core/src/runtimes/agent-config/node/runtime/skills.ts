@@ -245,7 +245,7 @@ async function linkOne(
         // A concurrent listing may have created our link first. It is still linked from this
         // operation's point of view, so report success rather than classifying our own link as
         // skipped.
-        if (isOurLink(seen, realRoot, name)) return true;
+        if (isOurLink(seen, realRoot, name)) return false;
         if (await gone(seen)) return null;
         throw error;
       }
