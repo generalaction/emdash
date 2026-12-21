@@ -37,6 +37,12 @@ const fixture = {
       transport: 'sse',
       enable_instructions: false,
     },
+    // Rovo reads a server with a command and no `transport` as stdio.
+    local: {
+      command: 'node',
+      args: ['server.js', '--port', '3000'],
+      env: { LOG_LEVEL: 'debug' },
+    },
   },
 };
 
@@ -67,9 +73,33 @@ describe('Rovo MCP settings', () => {
     const saved = await runtime.mcp.saveServer({ ...docs!, url: editedUrl });
 
     expect(saved.success).toBe(true);
-    // Args with spaces, env, the query string, `enable_instructions`, the SSE server's transport
-    // and every entry's key order stay as they were.
+    // Args with spaces, env, the query string, `enable_instructions`, the SSE server's transport,
+    // the server with no transport and every entry's key order stay as they were.
     expect(await readFile(mcpFile(), 'utf8')).toBe(before.replace(DOCS_URL, editedUrl));
+  });
+
+  it('adds no transport to a server that had none, unless it changes kind', async () => {
+    const { runtime } = makeRuntime();
+    const local = (await runtime.mcp.refresh()).find((server) => server.name === 'local');
+    expect(local).toMatchObject({ transport: 'stdio', command: 'node' });
+
+    await runtime.mcp.saveServer({ ...local!, args: ['server.js', '--port', '4000'] });
+    expect(await readServer('local')).toEqual({
+      command: 'node',
+      args: ['server.js', '--port', '4000'],
+      env: { LOG_LEVEL: 'debug' },
+    });
+
+    const { command: _command, args: _args, env: _env, ...rest } = local!;
+    await runtime.mcp.saveServer({
+      ...rest,
+      transport: 'http',
+      url: 'https://local.example.com/mcp',
+    });
+    expect(await readServer('local')).toEqual({
+      url: 'https://local.example.com/mcp',
+      transport: 'http',
+    });
   });
 
   it('lists the servers for MCP settings, while ACP chats leave loading them to Rovo', async () => {
@@ -81,11 +111,16 @@ describe('Rovo MCP settings', () => {
       'playwright',
       'docs',
       'legacy',
+      'local',
     ]);
     // ACP sessions send no `mcpServers`, so Rovo's review and disabled list still apply.
     expect(host.get('rovo')?.capabilities.mcp).toMatchObject({ agentLoadsConfig: true });
   });
 });
+
+async function readServer(name: string) {
+  return JSON.parse(await readFile(mcpFile(), 'utf8')).mcpServers[name];
+}
 
 function makeRuntime() {
   const registry = createPluginRegistry<CLIAgentPluginProvider>();

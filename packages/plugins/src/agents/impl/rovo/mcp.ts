@@ -18,11 +18,12 @@ const MANAGED_KEYS = [
 
 /**
  * Rovo CLI reads MCP servers from `~/.rovo/mcp.json` (the file `rovo mcp` opens), under
- * `mcpServers`, and each server names its `transport`: `stdio`, `http` or `sse`.
+ * `mcpServers`. A server's `transport` is `stdio`, `http` or `sse`, and Rovo reads a server with a
+ * command and no `transport` as stdio.
  *
  * Emdash has no SSE transport: an SSE server is listed as HTTP and keeps `transport: 'sse'` when
- * it is saved again. A save keeps the entry's key order, so the file changes only where a field
- * did.
+ * it is saved again. A server without a `transport` gets none added while it stays a command or
+ * URL server. A save keeps the entry's key order, so the file changes only where a field did.
  */
 export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
   return createMcpAdapter({
@@ -38,6 +39,9 @@ export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
       const transport = !isUrl ? 'stdio' : current?.transport === 'sse' ? 'sse' : 'http';
       const next: Record<string, unknown> = { ...fields, transport };
       if (!current) return next;
+      if (!Object.hasOwn(current, 'transport') && (typeof current.command === 'string') !== isUrl) {
+        delete next.transport;
+      }
 
       const kept = Object.entries(structuredClone(current)).flatMap(([key, value]) => {
         if (Object.hasOwn(next, key)) return next[key] === undefined ? [] : [[key, next[key]]];
