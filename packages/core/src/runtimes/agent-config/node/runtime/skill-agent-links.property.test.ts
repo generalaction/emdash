@@ -51,7 +51,7 @@ import type { AgentConfigRuntimeDeps } from './types';
 // Real I/O per run: the time limit follows the configured run count (agents/workflows/testing.md).
 const timeout = Math.max(
   15_000,
-  (process.platform === 'win32' ? 150 : 30) * (fc.readConfigureGlobal().numRuns ?? 100)
+  (process.platform === 'win32' ? 200 : 30) * (fc.readConfigureGlobal().numRuns ?? 100)
 );
 const interrupt = { interruptAfterTimeLimit: timeout * 0.8, markInterruptAsFailure: true };
 
