@@ -6,6 +6,7 @@ import {
   createChildProcessTreeTerminator,
   planExecutableLaunch,
   toChildProcessLaunch,
+  withWindowsSafeExeSearchEnv,
   type FileExists,
 } from '#primitives/exec/node';
 import {
@@ -83,19 +84,23 @@ class ProcessBoundExec implements BoundExec {
   ): Promise<ChildProcessWithoutNullStreams> {
     const env = await resolveEnv(this.env);
     const composedEnv = composeEnv(env, options.env);
+    const spawnEnv =
+      this.platform === 'win32'
+        ? withWindowsSafeExeSearchEnv(composedEnv, this.platform)
+        : composedEnv;
     const plan = planExecutableLaunch({
       platform: this.platform,
       command: this.file,
       args,
       cwd: options.cwd ?? this.cwd,
-      env: composedEnv,
+      env: spawnEnv,
       fileExists: this.fileExists,
     });
     const launch = toChildProcessLaunch(plan.invocation);
     recordSpawn(classifySpawnPurpose(this.file, args), launch.executable);
     return spawnProcess(launch.executable, launch.args, {
       cwd: plan.cwd,
-      env: composedEnv,
+      env: spawnEnv,
       signal: options.signal,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -115,18 +120,22 @@ class ProcessBoundExec implements BoundExec {
     const env = await resolveEnv(this.env);
     return new Promise((resolve, reject) => {
       const composedEnv = composeEnv(env, options.env);
+      const spawnEnv =
+        this.platform === 'win32'
+          ? withWindowsSafeExeSearchEnv(composedEnv, this.platform)
+          : composedEnv;
       const plan = planExecutableLaunch({
         platform: this.platform,
         command: this.file,
         args,
         cwd: options.cwd ?? this.cwd,
-        env: composedEnv,
+        env: spawnEnv,
         fileExists: this.fileExists,
       });
       const launch = toChildProcessLaunch(plan.invocation);
       const spawnOptions: SpawnOptionsWithoutStdio = {
         cwd: plan.cwd,
-        env: composedEnv,
+        env: spawnEnv,
         detached: this.platform !== 'win32',
         windowsHide: true,
         windowsVerbatimArguments: launch.windowsVerbatimArguments,

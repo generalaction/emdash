@@ -1,7 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { planExecutableLaunch } from './executable-launch';
+import {
+  planExecutableLaunch,
+  resolveCmdExecutable,
+  withWindowsSafeExeSearchEnv,
+} from './executable-launch';
+import { planShellLaunch } from './shell-launch';
 
 describe('planExecutableLaunch', () => {
+  it('rejects a POSIX ComSpec path on a Windows host', () => {
+    expect(
+      resolveCmdExecutable({ ComSpec: '/evil/cmd.exe', SystemRoot: 'C:\\Windows' }, 'win32')
+    ).toBe('C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('falls back from a relative ComSpec to the absolute System32 command shell', () => {
+    expect(
+      planShellLaunch({
+        platform: 'win32',
+        commandLine: 'echo safe',
+        env: { ComSpec: '.\\evil.cmd', SystemRoot: 'C:\\Windows' },
+      })
+    ).toMatchObject({
+      kind: 'windows-command-line',
+      executable: 'C:\\Windows\\System32\\cmd.exe',
+    });
+  });
+
   it('keeps POSIX argv as a direct launch', () => {
     expect(
       planExecutableLaunch({
@@ -57,6 +81,7 @@ describe('planExecutableLaunch', () => {
       },
       cwd: 'C:\\Work Space',
       diagnostics: [],
+      resolvedExecutable: provider,
     });
   });
 
@@ -279,5 +304,79 @@ describe('planExecutableLaunch', () => {
     });
 
     expect(plan.invocation.executable).toBe('C:\\Windows\\System32\\cmd.exe');
+  });
+
+  it('does not search the working directory or relative PATH entries for bare commands', () => {
+    const candidates: string[] = [];
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'git',
+      args: [],
+      cwd: 'C:\\evil-repo',
+      env: { PATH: '.;C:\\Tools' },
+      fileExists: (candidate) => {
+        candidates.push(candidate);
+        return candidate === 'C:\\evil-repo\\git.exe';
+      },
+    });
+
+    expect(plan.invocation).toMatchObject({ executable: 'git' });
+    expect(plan.diagnostics).toEqual([{ type: 'command-not-found', command: 'git' }]);
+    expect(candidates).toEqual([
+      'C:\\Tools\\git.COM',
+      'C:\\Tools\\git.EXE',
+      'C:\\Tools\\git.BAT',
+      'C:\\Tools\\git.CMD',
+      'C:\\Tools\\git',
+    ]);
+  });
+
+  it('continues PATH lookup when an earlier executable check is denied', () => {
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'git',
+      args: [],
+      env: { PATH: 'C:\\blocked;C:\\safe' },
+      fileExists: (candidate) => {
+        if (candidate.startsWith('C:\\blocked\\')) {
+          throw Object.assign(new Error('access denied'), { code: 'EACCES' });
+        }
+        return candidate === 'C:\\safe\\git.EXE';
+      },
+    });
+
+    expect(plan.invocation).toMatchObject({ executable: 'C:\\safe\\git.EXE' });
+    expect(plan.diagnostics).toEqual([]);
+  });
+
+  it('treats drive-relative commands as explicit paths', () => {
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'C:tools\\git.exe',
+      args: [],
+      cwd: 'C:\\work',
+      env: { PATH: 'C:\\safe' },
+      fileExists: (candidate) => candidate === 'C:\\work\\tools\\git.exe',
+    });
+
+    expect(plan.invocation).toMatchObject({ executable: 'C:\\work\\tools\\git.exe' });
+  });
+
+  it('removes case variants of the libuv cwd-search opt-out before setting the safe value', () => {
+    expect(
+      withWindowsSafeExeSearchEnv(
+        { Path: 'C:\\safe', noDefaultCurrentDirectoryInExePath: '0', Other: 'x' },
+        'win32'
+      )
+    ).toEqual({ Path: 'C:\\safe', Other: 'x', NoDefaultCurrentDirectoryInExePath: '1' });
+  });
+
+  it('strips relative and drive-relative Windows PATH entries', () => {
+    expect(
+      withWindowsSafeExeSearchEnv(
+        { PATH: '.;\\tmp\\bin;"C:\\Tools"', Path: 'C:\\Duplicate' },
+        'win32'
+      )
+    ).toEqual({ PATH: '"C:\\Tools"', NoDefaultCurrentDirectoryInExePath: '1' });
   });
 });

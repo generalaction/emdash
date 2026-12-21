@@ -1,6 +1,8 @@
 import { app, dialog } from 'electron';
 import { configureChromiumCommandLine } from '@main/host/chromium-command-line';
 
+if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 // Packaged Electron does not set NODE_ENV, so environment-keyed defaults (such
 // as the wire validation policy) would otherwise resolve to their development
 // behavior. Set it before any other module loads so spawned workers inherit it.

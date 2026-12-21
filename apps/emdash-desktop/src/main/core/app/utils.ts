@@ -1,10 +1,33 @@
 import { exec, execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import {
+  isFullyQualifiedWindowsPath,
+  withWindowsSafeExeSearchEnv,
+} from '@emdash/core/primitives/exec/node';
 import { app } from 'electron';
+
+function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (env[key] !== undefined) return env[key];
+  const lower = key.toLowerCase();
+  return Object.entries(env).find(
+    ([name, value]) => name.toLowerCase() === lower && value !== undefined
+  )?.[1];
+}
 import { buildExternalToolEnv } from '@main/lib/childProcessEnv';
 
 const UNKNOWN_VERSION = 'unknown';
+
+function windowsPowerShellExecutable(): string {
+  const root = getWindowsEnvValue(process.env, 'SystemRoot');
+  const systemRoot = root && isFullyQualifiedWindowsPath(root) ? root : 'C:\\Windows';
+  return `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+
+function externalToolEnv(): NodeJS.ProcessEnv {
+  const env = buildExternalToolEnv();
+  return process.platform === 'win32' ? withWindowsSafeExeSearchEnv(env, 'win32') : env;
+}
 
 export const execCommand = (
   command: string,
@@ -16,7 +39,7 @@ export const execCommand = (
       {
         maxBuffer: opts?.maxBuffer ?? 8 * 1024 * 1024,
         timeout: opts?.timeout ?? 30_000,
-        env: buildExternalToolEnv(),
+        env: externalToolEnv(),
         windowsHide: true,
       },
       (error, stdout) => {
@@ -37,7 +60,7 @@ export const execFileCommand = (
       args,
       {
         timeout: opts?.timeout ?? 30_000,
-        env: buildExternalToolEnv(),
+        env: externalToolEnv(),
       },
       (error) => {
         if (error) return reject(error);
@@ -50,7 +73,7 @@ export const spawnDetachedCommand = (file: string, args: string[]): Promise<void
   new Promise((resolve, reject) => {
     const child = spawn(file, args, {
       detached: true,
-      env: buildExternalToolEnv(),
+      env: externalToolEnv(),
       stdio: 'ignore',
     });
 
@@ -76,7 +99,7 @@ const execFileOutput = (
       {
         maxBuffer: opts?.maxBuffer ?? 8 * 1024 * 1024,
         timeout: opts?.timeout ?? 30_000,
-        env: buildExternalToolEnv(),
+        env: externalToolEnv(),
       },
       (error, stdout, stderr) => {
         if (error) return reject(error);
@@ -127,9 +150,11 @@ const listInstalledFontsWindows = async (): Promise<string[]> => {
     "$fonts = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts';" +
     "$props = $fonts.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' };" +
     "$props | ForEach-Object { ($_.Name -replace '\\s*\\(.*\\)$','').Trim() }";
-  const stdout = await execCommand(`powershell -NoProfile -Command "${script}"`, {
-    timeout: 30_000,
-  });
+  const stdout = await execFileOutput(
+    windowsPowerShellExecutable(),
+    ['-NoProfile', '-Command', script],
+    { timeout: 30_000 }
+  );
   return dedupeAndSortFonts(
     stdout
       .split('\n')
