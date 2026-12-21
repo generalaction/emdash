@@ -17,6 +17,7 @@ export type ExecutableLaunchPlan = {
   invocation: NativeInvocation;
   cwd: string | undefined;
   diagnostics: ExecutableLaunchDiagnostic[];
+  resolvedExecutable?: string;
 };
 
 export type ChildProcessLaunch = {
@@ -65,6 +66,7 @@ export function planExecutableLaunch({
       },
       cwd,
       diagnostics,
+      resolvedExecutable: executable,
     };
   }
 
@@ -212,12 +214,16 @@ function windowsPathExtensions(env: Readonly<NodeJS.ProcessEnv>): string[] {
     .map((extension) => (extension.startsWith('.') ? extension : `.${extension}`));
 }
 
-export function resolveCmdExecutable(env: Readonly<NodeJS.ProcessEnv>): string {
+export function resolveCmdExecutable(
+  env: Readonly<NodeJS.ProcessEnv>,
+  hostPlatform: NodeJS.Platform = process.platform
+): string {
   const comSpec = getWindowsEnvValue(env, 'ComSpec');
   const normalizedComSpec = comSpec ? stripSurroundingDoubleQuotes(comSpec) : undefined;
   if (
     normalizedComSpec &&
-    (isFullyQualifiedWindowsPath(normalizedComSpec) || path.posix.isAbsolute(normalizedComSpec))
+    (isFullyQualifiedWindowsPath(normalizedComSpec) ||
+      (hostPlatform !== 'win32' && path.posix.isAbsolute(normalizedComSpec)))
   ) {
     return normalizedComSpec;
   }

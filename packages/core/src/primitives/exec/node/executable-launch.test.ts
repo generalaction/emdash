@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { planExecutableLaunch, withWindowsSafeExeSearchEnv } from './executable-launch';
+import {
+  planExecutableLaunch,
+  resolveCmdExecutable,
+  withWindowsSafeExeSearchEnv,
+} from './executable-launch';
 import { planShellLaunch } from './shell-launch';
 
 describe('planExecutableLaunch', () => {
+  it('rejects a POSIX ComSpec path on a Windows host', () => {
+    expect(
+      resolveCmdExecutable({ ComSpec: '/evil/cmd.exe', SystemRoot: 'C:\\Windows' }, 'win32')
+    ).toBe('C:\\Windows\\System32\\cmd.exe');
+  });
+
   it('falls back from a relative ComSpec to the absolute System32 command shell', () => {
     expect(
       planShellLaunch({
@@ -71,6 +81,7 @@ describe('planExecutableLaunch', () => {
       },
       cwd: 'C:\\Work Space',
       diagnostics: [],
+      resolvedExecutable: provider,
     });
   });
 

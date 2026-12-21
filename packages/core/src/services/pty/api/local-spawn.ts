@@ -253,13 +253,7 @@ function resolveWindowsSpawn(
             )
           : family === 'windows-cmd'
             ? planned.invocation.rawArguments.replace(/^\/d \/s \/c /i, '')
-            : formatCommandLine(
-                {
-                  command: planned.invocation.executable,
-                  args: [planned.invocation.rawArguments],
-                },
-                family
-              )
+            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family)
         : formatCommandLine({ command, args }, family);
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),

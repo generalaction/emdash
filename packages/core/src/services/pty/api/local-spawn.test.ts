@@ -179,11 +179,23 @@ describe('resolveLocalPtySpawn', () => {
       fileExists: (candidate) => candidate === shim,
     });
 
-    expect(resolved.invocation).toMatchObject({
-      executable: shellProfile.executable,
-    });
-    expect(JSON.stringify(resolved.invocation)).toContain(shim.replaceAll('\\', '\\\\'));
-    expect(JSON.stringify(resolved.invocation)).toContain('run');
+    if (shellProfile.family === 'powershell') {
+      expect(resolved.invocation).toMatchObject({
+        kind: 'argv',
+        executable: shellProfile.executable,
+      });
+      if (resolved.invocation.kind !== 'argv') throw new Error('expected argv invocation');
+      expect(resolved.invocation.argv[2]).toContain(
+        "& 'C:\\Program Files\\Provider\\provider.cmd' run"
+      );
+      expect(resolved.invocation.argv[2]).not.toContain('/d /s /c');
+    } else {
+      expect(resolved.invocation).toMatchObject({
+        executable: shellProfile.executable,
+      });
+      expect(JSON.stringify(resolved.invocation)).toContain(shim.replaceAll('\\', '\\\\'));
+      expect(JSON.stringify(resolved.invocation)).toContain('run');
+    }
   });
 
   it('runs setup and a command in the selected Windows PowerShell profile', () => {
