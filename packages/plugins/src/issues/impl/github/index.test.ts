@@ -78,6 +78,67 @@ describe('github issues plugin', () => {
     });
   });
 
+  it('keeps reading pages when pull requests fill the first one', async () => {
+    const pullRequest = (number: number) => ({
+      number,
+      title: `PR ${number}`,
+      html_url: `https://github.com/acme/widgets/pull/${number}`,
+      state: 'open',
+      pull_request: { url: `https://api.github.com/repos/acme/widgets/pulls/${number}` },
+    });
+    const issue = (number: number) => ({
+      number,
+      title: `Issue ${number}`,
+      html_url: `https://github.com/acme/widgets/issues/${number}`,
+      state: 'open',
+    });
+    const nextPage = {
+      link: '<https://api.github.com/repos/acme/widgets/issues?page=2>; rel="next"',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, [pullRequest(1), pullRequest(2), issue(3)], nextPage)
+      )
+      .mockResolvedValueOnce(jsonResponse(200, [issue(4), issue(5), issue(6)]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await issues.listIssues(host, { repositoryUrl, limit: 3 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.success && result.data.map((item) => item.identifier)).toEqual([
+      '#3',
+      '#4',
+      '#5',
+    ]);
+  });
+
+  it('stops after a few pages when a repository has only pull requests', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        jsonResponse(
+          200,
+          [
+            {
+              number: 1,
+              title: 'PR',
+              html_url: 'https://github.com/acme/widgets/pull/1',
+              state: 'open',
+              pull_request: { url: 'https://api.github.com/repos/acme/widgets/pulls/1' },
+            },
+          ],
+          { link: '<https://api.github.com/repos/acme/widgets/issues?page=2>; rel="next"' }
+        )
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await issues.listIssues(host, { repositoryUrl, limit: 10 });
+
+    expect(result).toEqual({ success: true, data: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('targets a GitHub Enterprise API base URL from credentials', async () => {
     const fetchMock = stubFetch(jsonResponse(200, []));
     const ghesHost = {
