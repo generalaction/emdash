@@ -86,6 +86,28 @@ license: MIT
     expect(frontmatter.license).toBe('MIT');
   });
 
+  it.each([
+    ['a double-quoted value', '"Review code"\n  # Author note', 'Review code'],
+    ['a single-quoted value', "'Review code'\n  # Author note", 'Review code'],
+    ['a plain value', 'Review code\n  # Author note', 'Review code'],
+    ['the key', '\n  # Author note\n  Review code', 'Review code'],
+  ])('skips a comment line after %s', (_, value, expected) => {
+    const { frontmatter } = parseFrontmatter(
+      `---\nname: review\ndescription: ${value}\nlicense: MIT\n---\n`
+    );
+
+    expect(frontmatter.description).toBe(expected);
+    expect(frontmatter.license).toBe('MIT');
+  });
+
+  it('keeps a line starting with "#" inside a quoted value', () => {
+    const { frontmatter } = parseFrontmatter(
+      '---\nname: review\ndescription: "Fixes issue\n  #42 and \\"others\\""\n---\n'
+    );
+
+    expect(frontmatter.description).toBe('Fixes issue #42 and "others"');
+  });
+
   it('decodes line breaks and tabs in double-quoted values', () => {
     const { frontmatter } = parseFrontmatter(
       String.raw`---

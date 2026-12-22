@@ -177,19 +177,29 @@ function parseFlowScalar(
   firstLine: string
 ): { value: string; nextIndex: number } {
   const headerIndent = countIndent(lines[headerIndex]);
-  const continuation: string[] = [];
+  let firstPart = '';
+  let text = firstLine;
   let nextIndex = headerIndex;
 
   for (let i = headerIndex + 1; i < lines.length; i++) {
     const line = lines[i];
     if (line.trim() && countIndent(line) <= headerIndent) break;
-    if (line.trim()) continuation.push(line.trim());
     nextIndex = i;
+    const part = line.trim();
+    // A line starting with "#" is a comment, unless a quoted value is still open.
+    if (!part || (part.startsWith('#') && !hasOpenQuote(text))) continue;
+    firstPart ||= part;
+    text = text ? `${text} ${part}` : part;
   }
 
-  const isList = !firstLine && /^-(?:\s|$)/.test(continuation[0] ?? '');
-  const parts = isList ? [] : [firstLine, ...continuation];
-  return { value: parts.filter(Boolean).join(' '), nextIndex };
+  const isList = !firstLine && /^-(?:\s|$)/.test(firstPart);
+  return { value: isList ? '' : text, nextIndex };
+}
+
+function hasOpenQuote(text: string): boolean {
+  if (text.startsWith('"')) return !/^"(?:[^"\\]|\\.)*"/.test(text);
+  if (text.startsWith("'")) return !/^'(?:[^']|'')*'(?!')/.test(text);
+  return false;
 }
 
 function countIndent(line: string): number {
