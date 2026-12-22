@@ -4,7 +4,7 @@ import path from 'node:path';
 import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { hostSettingsContract, updateHostSettingsInputSchema } from '#runtimes/host-settings/api';
+import { hostSettingsContract } from '#runtimes/host-settings/api';
 import { HostSettingsRuntime } from '#runtimes/host-settings/node/runtime';
 import { createHostSettingsController } from './controller';
 
@@ -114,34 +114,6 @@ describe('host settings contract', () => {
     });
   });
 
-  it('update writes agentEnvPassthrough names and null clears them', async () => {
-    const names = ['LINEAR_PAT', 'SUPABASE_ACCESS_TOKEN'];
-    const updated = await wire.client.update({ agentEnvPassthrough: names });
-    expect(updated).toEqual({
-      success: true,
-      data: { settings: { agentEnvPassthrough: names }, parseError: false },
-    });
-
-    const onDisk = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
-    expect(onDisk).toEqual({ agentEnvPassthrough: names });
-
-    await wire.client.update({ agentEnvPassthrough: null });
-    expect(await wire.client.get()).toEqual({
-      success: true,
-      data: { settings: {}, parseError: false },
-    });
-  });
-
-  it('update input accepts only valid environment variable names for agentEnvPassthrough', () => {
-    const accepts = (names: string[]) =>
-      updateHostSettingsInputSchema.safeParse({ agentEnvPassthrough: names }).success;
-
-    expect(accepts(['LINEAR_PAT', '_X1'])).toBe(true);
-    for (const name of ['', 'BAD-NAME', '1ABC', 'HAS SPACE', 'A=B']) {
-      expect(accepts([name])).toBe(false);
-    }
-  });
-
   it('null clears a field; absent fields stay untouched', async () => {
     await wire.client.update({ shellSetup: 'setup', worktreeRoot: '/worktrees', tmux: false });
     const result = await wire.client.update({ shellSetup: null });
@@ -164,6 +136,27 @@ describe('host settings contract', () => {
 
     const onDisk = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
     expect(onDisk).toEqual({ shellSetup: 'new', futureSetting: { nested: 1 } });
+  });
+
+  it('keeps agentEnvPassthrough in the file without exposing it to clients', async () => {
+    const names = ['LINEAR_PAT'];
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.writeFile(settingsPath, JSON.stringify({ agentEnvPassthrough: names }), 'utf8');
+
+    // A client that saves other settings cannot see, change or drop the host-local key.
+    const input = { tmux: true, agentEnvPassthrough: ['OTHER_TOKEN'] };
+    expect(await wire.client.update(input)).toEqual({
+      success: true,
+      data: { settings: { tmux: true }, parseError: false },
+    });
+    expect(await wire.client.get()).toEqual({
+      success: true,
+      data: { settings: { tmux: true }, parseError: false },
+    });
+    expect(await currentState()).toEqual({ settings: { tmux: true }, parseError: false });
+
+    const onDisk = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
+    expect(onDisk).toEqual({ agentEnvPassthrough: names, tmux: true });
   });
 
   it('an out-of-band file edit shows up in the live model without a verb call', async () => {

@@ -119,10 +119,13 @@ for which variables reach a spawned agent.
 
 A user can add more variable names on one machine with the host settings key
 `agentEnvPassthrough` (for example `["LINEAR_PAT", "SUPABASE_ACCESS_TOKEN"]` in that host's
-`host-settings.json`). The ACP and TUI agent workers read the list before each spawn and copy those
-names from the user shell environment. The file stores names only, never values, and no repository
-file (`.emdash.json`) can set it. A listed name never replaces a key that the built-in allowlist
-already sets, and project environment variables still win over it.
+`host-settings.json`). The ACP and TUI agent workers read the list from that file before each spawn
+and copy those names from the user shell environment. The key is host-local: it is not part of the
+`hostSettings` wire schema, so the settings API cannot read or set it, and saving other host
+settings keeps it. To change it on a remote machine, edit the file on that machine. The file stores
+names only, never values, and no repository file (`.emdash.json`) can set it. A listed name never
+replaces a key that the built-in allowlist already sets, and project environment variables still win
+over it.
 
 [OrcaRouter](https://www.orcarouter.ai) is an OpenAI-compatible gateway that routes to models from
 OpenAI, Anthropic, Google, DeepSeek, Qwen, and more through one API key (`sk-orca-…`). OpenCode

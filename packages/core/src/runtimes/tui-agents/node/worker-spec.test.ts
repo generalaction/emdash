@@ -12,15 +12,16 @@ describe('tuiAgentsWorkerSpec', () => {
       env,
       dependencies: {} as TuiAgentsWorkerSpecInput['dependencies'],
       intentsFilePath: '/data/tui-intents.json',
+      hostSettingsPath: '/data/host-settings.json',
     });
     expect(component.id).toBe('tui-agents');
     expect(options.name).toBe('tui-agents');
     expect(options.env).toBe(env);
     expect(component.requirements).toHaveProperty('userEnv');
-    expect(component.requirements).toHaveProperty('hostSettings');
     expect(options.supervision).toBeUndefined();
     expect(component.configSchema.parse(options.config)).toEqual({
       intentsFilePath: '/data/tui-intents.json',
+      hostSettingsPath: '/data/host-settings.json',
       lifecycle: { session: { kind: 'always' } },
     });
   });

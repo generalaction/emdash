@@ -8,9 +8,9 @@ import { createAcpController } from '#runtimes/acp/node/api/controller';
 import { ChildAcpProcessHost } from '#runtimes/acp/node/node/child-process-host';
 import { AcpRuntime } from '#runtimes/acp/node/runtime/runtime';
 import type { AcpRuntimeDeps } from '#runtimes/acp/node/runtime/types';
-import { readAgentEnvPassthrough } from '#services/agent-plugins/api/agent-env-passthrough';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
+import { readAgentEnvPassthrough } from '#services/agent-plugins/node/agent-env-passthrough';
 import { conversationAttachmentsContract } from '#services/attachments/api';
 import { conversationReportsContract } from '#services/conversation-reports/api';
 import { createConversationLifecycleReporter } from '#services/conversation-reports/node';
@@ -19,7 +19,6 @@ import {
   createHostDependencyResolverFromDependency,
   hostDependencyResolverContract,
 } from '#services/host-dependencies/node';
-import { hostRuntimesDefinitions } from '#services/runtime-broker/api';
 import {
   createFileSessionIntentStore,
   createNoopSessionIntentStore,
@@ -29,6 +28,8 @@ import { userShellEnvContract } from '#services/shell-env/api';
 
 export const acpComponentConfigSchema = z.object({
   intentsFilePath: z.string().min(1).optional(),
+  /** Host settings JSON file; read before each agent spawn for `agentEnvPassthrough`. */
+  hostSettingsPath: z.string().min(1).optional(),
   lifecycle: z
     .object({
       session: idlePolicyConfigSchema.optional(),
@@ -52,7 +53,6 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
       conversations: requireContract(conversationReportsContract),
       attachments: requireContract(conversationAttachmentsContract),
       userEnv: requireContract(userShellEnvContract),
-      hostSettings: requireContract(hostRuntimesDefinitions.hostSettings),
     },
     configSchema: acpComponentConfigSchema,
     create: ({ config, dependencies, instance, logger, scope }) => {
@@ -75,7 +75,7 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
         fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
-        agentEnvPassthrough: () => readAgentEnvPassthrough(dependencies.hostSettings),
+        agentEnvPassthrough: () => readAgentEnvPassthrough(config.hostSettingsPath, runtimeLogger),
       });
       const acp = new AcpRuntime({
         agentHost,

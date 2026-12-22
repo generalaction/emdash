@@ -265,17 +265,8 @@ function startDesktopWorkersWithHost(
     })
   );
   const conversationsReady = timedReady('conversations', conversationsWorker.ready());
-  const hostSettingsWorker = host.create(
-    ...hostSettingsWorkerSpec({
-      executable: desktopWorkerPath('host-settings'),
-      env: process.env,
-      settingsPath: join(app.getPath('userData'), 'host-settings.json'),
-    })
-  );
-  const hostSettingsReady = timedReady('host-settings', hostSettingsWorker.ready());
+  const hostSettingsPath = join(app.getPath('userData'), 'host-settings.json');
   const acpStart = conversationsReady.then(async (conversations) => {
-    // Agent spawns read the host's agentEnvPassthrough names.
-    const hostSettings = await hostSettingsReady;
     const worker = host.create(
       ...acpWorkerSpec({
         pluginRegistry,
@@ -287,9 +278,9 @@ function startDesktopWorkersWithHost(
           conversations,
           attachments: conversations,
           userEnv: userShellEnv,
-          hostSettings,
         },
         intentsFilePath: sessionIntentFilePaths().acp,
+        hostSettingsPath,
       })
     );
     return { client: await worker.ready(), worker };
@@ -378,6 +369,14 @@ function startDesktopWorkersWithHost(
       env: process.env,
     })
   );
+  const hostSettingsWorker = host.create(
+    ...hostSettingsWorkerSpec({
+      executable: desktopWorkerPath('host-settings'),
+      env: process.env,
+      settingsPath: hostSettingsPath,
+    })
+  );
+  const hostSettingsReady = timedReady('host-settings', hostSettingsWorker.ready());
   const scriptsWorker = host.create(
     ...scriptsWorkerSpec({
       executable: desktopWorkerPath('scripts'),
@@ -449,7 +448,6 @@ function startDesktopWorkersWithHost(
   const tuiAgentsReady = timedReady(
     'tui-agents',
     conversationsReady.then(async (conversations) => {
-      const hostSettings = await hostSettingsReady;
       const worker = host.create(
         ...tuiAgentsWorkerSpec({
           pluginRegistry,
@@ -461,9 +459,9 @@ function startDesktopWorkersWithHost(
             conversations,
             userEnv: userShellEnv,
             gitCredentialChannels,
-            hostSettings,
           },
           intentsFilePath: sessionIntentFilePaths().tuiAgents,
+          hostSettingsPath,
         })
       );
       return { client: await worker.ready(), worker };

@@ -7,9 +7,9 @@ import { tuiAgentsContract } from '#runtimes/tui-agents/api';
 import { createTuiAgentsController } from '#runtimes/tui-agents/node/api/controller';
 import { cleanupStalePromptSpills } from '#runtimes/tui-agents/node/runtime/prompt-spill';
 import { TuiAgentsRuntime } from '#runtimes/tui-agents/node/runtime/runtime';
-import { readAgentEnvPassthrough } from '#services/agent-plugins/api/agent-env-passthrough';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
+import { readAgentEnvPassthrough } from '#services/agent-plugins/node/agent-env-passthrough';
 import { conversationReportsContract } from '#services/conversation-reports/api';
 import { createConversationLifecycleReporter } from '#services/conversation-reports/node';
 import { NodeExecutionContext } from '#services/exec/api';
@@ -19,7 +19,6 @@ import {
   hostDependencyResolverContract,
 } from '#services/host-dependencies/node';
 import { NodePtySpawner } from '#services/pty/node';
-import { hostRuntimesDefinitions } from '#services/runtime-broker/api';
 import {
   createFileSessionIntentStore,
   createNoopSessionIntentStore,
@@ -29,6 +28,8 @@ import { userShellEnvContract } from '#services/shell-env/api';
 
 export const tuiAgentsComponentConfigSchema = z.object({
   intentsFilePath: z.string().min(1).optional(),
+  /** Host settings JSON file; read before each agent spawn for `agentEnvPassthrough`. */
+  hostSettingsPath: z.string().min(1).optional(),
   lifecycle: z
     .object({
       session: idlePolicyConfigSchema.optional(),
@@ -50,7 +51,6 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
       hostDependencies: requireContract(hostDependencyResolverContract),
       conversations: requireContract(conversationReportsContract),
       userEnv: requireContract(userShellEnvContract),
-      hostSettings: requireContract(hostRuntimesDefinitions.hostSettings),
       gitCredentialChannels: requireContract(gitCredentialChannelsContract),
     },
     configSchema: tuiAgentsComponentConfigSchema,
@@ -73,7 +73,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
-        agentEnvPassthrough: () => readAgentEnvPassthrough(dependencies.hostSettings),
+        agentEnvPassthrough: () => readAgentEnvPassthrough(config.hostSettingsPath, runtimeLogger),
       });
       const runtime = new TuiAgentsRuntime({
         agentHost,
