@@ -8,6 +8,7 @@ import {
   HELD_INPUT_MAX_CHARS,
   isTerminalGeneratedInput,
   PtySession,
+  REFUSED_BURST_PAUSE_MS,
   type PtySessionOptions,
 } from '../../api/browser/pty/pty-session';
 
@@ -264,21 +265,33 @@ describe('terminal type-ahead while the session starts or re-attaches (#3459)', 
 
   it('never splices held input around keys lost while the Host was unavailable', async () => {
     let usable = true;
+    let now = 1_000;
     const onInputRefused = vi.fn();
-    const h = harness({ holdInputWhileConnecting: true, onInputRefused }, () => usable);
+    const h = harness(
+      { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+      () => usable
+    );
     const connecting = h.session.connect();
     h.type('rm -rf ');
     usable = false;
+    now += 50;
     h.type('build/');
     usable = true;
     const retry = h.session.refreshAttachment();
+    now += 50;
     h.type('*\r');
     await h.attach();
     await Promise.all([connecting, retry]);
     expect(h.sent).toEqual([]);
     expect(onInputRefused).toHaveBeenCalledOnce();
     expect(onInputRefused).toHaveBeenCalledWith('gap');
-    // Ready again: input flows as usual.
+    // Continuous tail immediately after ready is still refused without another warning.
+    now += 50;
+    h.type('tail');
+    expect(h.sent).toEqual([]);
+    expect(onInputRefused).toHaveBeenCalledOnce();
+    // After a pause, fresh input flows as usual.
+    now += REFUSED_BURST_PAUSE_MS;
     h.type('ls\r');
     expect(h.sent).toEqual(['ls\r']);
     h.session.destroy();

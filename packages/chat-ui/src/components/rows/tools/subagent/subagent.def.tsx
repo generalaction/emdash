@@ -14,8 +14,9 @@ const SUBAGENT_STATUS_ROW_H = 24;
 type SpawnSubagentToolNode = Extract<ToolNode, { kind: 'spawn-subagent-tool-call' }>;
 
 export function subagentPhase(
-  item: Pick<ChatSubagentToolCall, 'status' | 'agentId'>
+  item: Pick<ChatSubagentToolCall, 'status' | 'agentId' | 'outcome'>
 ): SubagentPhase {
+  if (item.status === 'error' && item.outcome === 'cancelled') return 'stopped';
   if (item.status === 'done') return 'completed';
   if (item.status === 'error') return 'failed';
   return item.agentId ? 'running' : 'spawning';
@@ -35,6 +36,7 @@ export function subagentFromItem(
 ): ChatSubagentToolCall {
   const agentId = item.agentId || undefined;
   const status = item.status;
+  const outcome = item.outcome;
   const error = 'error' in item && typeof item.error === 'string' ? item.error : undefined;
   const name = item.name || item.title || 'Subagent';
   return {
@@ -42,7 +44,8 @@ export function subagentFromItem(
     id: item.id,
     name,
     status,
-    phase: subagentPhase({ status, agentId }),
+    phase: subagentPhase({ status, agentId, outcome }),
+    outcome,
     agentId,
     background: item.background,
     awaitingPermission: ctx.pendingToolCallIds().has(item.toolCallId),

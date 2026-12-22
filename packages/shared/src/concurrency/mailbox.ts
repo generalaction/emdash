@@ -1,4 +1,4 @@
-import { abortableWait } from '../scheduling';
+import { abortableWait, abortReason } from '../scheduling';
 import {
   createBoundedBuffer,
   type BoundedBuffer,
@@ -120,6 +120,9 @@ class MailboxImpl<T> implements Mailbox<T> {
     if (value === undefined) {
       return Promise.reject(new Error('Mailbox cannot accept undefined values'));
     }
+    if (options.signal?.aborted) {
+      return Promise.reject(abortReason(options.signal, 'Mailbox offer aborted'));
+    }
     if (this.overflow !== 'suspend') return Promise.resolve(this.tryOffer(value));
     const immediate = this.tryOffer(value);
     if (immediate.kind !== 'full') return Promise.resolve(immediate);
@@ -151,6 +154,8 @@ class MailboxImpl<T> implements Mailbox<T> {
   }
 
   drain(limit = Number.POSITIVE_INFINITY): T[] {
+    if (this.iteratorActive)
+      throw new MailboxConsumerError('Mailbox already has an active iterator');
     const values: T[] = [];
     while (values.length < limit) {
       const value = this.buffer.take();
@@ -206,6 +211,9 @@ class MailboxImpl<T> implements Mailbox<T> {
   private takeInternal(options: { signal?: AbortSignal }, fromActiveIterator: boolean): Promise<T> {
     if (this.iteratorActive && !fromActiveIterator) {
       return Promise.reject(new MailboxConsumerError('Mailbox already has an active iterator'));
+    }
+    if (options.signal?.aborted) {
+      return Promise.reject(abortReason(options.signal, 'Mailbox take aborted'));
     }
 
     const value = this.buffer.take();

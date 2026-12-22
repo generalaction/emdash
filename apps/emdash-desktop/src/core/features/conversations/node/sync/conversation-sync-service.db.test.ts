@@ -20,6 +20,7 @@ import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import { sshConnections } from '@core/services/app-db/node/schema';
+import { conversationWireEvents } from '../event-host';
 import { getProviderSettingsService } from '../provider-settings-service';
 import { ConversationSyncService } from './conversation-sync-service';
 
@@ -262,6 +263,46 @@ describe('ConversationSyncService', () => {
       observe.mockRestore();
       service.detachHost(remoteHost);
       await acp.dispose();
+    }
+  });
+
+  it('projects peer titles to linked ACP tabs only after cache commit, once per change', async () => {
+    fixture.sqlite.exec(`
+      INSERT INTO projects (id, name) VALUES ('p','Project');
+      INSERT INTO tasks (id,project_id,name,status) VALUES ('t','p','Task','running');
+    `);
+    registry().register({
+      id: 'c',
+      projectId: 'p',
+      taskId: 't',
+      title: 'Initial',
+      provider: 'codex',
+      type: 'acp',
+      location: 'local',
+    });
+    const emit = vi.spyOn(conversationWireEvents, 'emit').mockImplementation(() => {
+      expect(registry().getLive('c')?.title).toBe('Peer');
+    });
+    try {
+      const record = hostRecord({ conversationId: 'c', title: 'Initial' });
+      setHostRecords(record);
+      await service.attachHost(LOCAL_HOST_REF);
+      setHostRecords({ ...record, title: 'Peer' });
+      await setImmediate();
+      expect(registry().getLive('c')?.title).toBe('Peer');
+      expect(emit).toHaveBeenCalledWith(undefined, {
+        type: 'changed',
+        conversationId: 'c',
+        projectId: 'p',
+        taskId: 't',
+        changes: { title: 'Peer' },
+      });
+      setHostRecords({ ...record, title: 'Peer', lastSessionActivityAt: 100 });
+      await setImmediate();
+      await service.attachHost(LOCAL_HOST_REF);
+      expect(emit).toHaveBeenCalledTimes(1);
+    } finally {
+      emit.mockRestore();
     }
   });
 

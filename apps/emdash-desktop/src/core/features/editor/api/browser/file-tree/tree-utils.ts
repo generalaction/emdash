@@ -41,8 +41,13 @@ export type ChildrenById<T extends VisibleFileNode = RenderableFileNode> = Map<
   readonly T[]
 >;
 
+// Match native root syntax: a leading slash is POSIX unless it starts a UNC share.
+function isPosixAbsolute(path: string): boolean {
+  return path.startsWith('/') && !/^[/\\]{2}[^/\\]+[/\\][^/\\]+/u.test(path);
+}
+
 export function normalizeFileTreePath(path: string): string {
-  const slashPath = path.replace(/\\/g, '/');
+  const slashPath = isPosixAbsolute(path) ? path : path.replace(/\\/g, '/');
   const unc = slashPath.startsWith('//');
   const normalized = `${unc ? '//' : ''}${slashPath.slice(unc ? 2 : 0).replace(/\/+/g, '/')}`;
   if (normalized === '/') return normalized;
@@ -176,5 +181,6 @@ function parentPathForNormalizedPath(path: string): string | null {
 }
 
 function joinPath(root: string, relative: string): string {
-  return relative ? normalizeFileTreePath(`${root}/${relative}`) : normalizeFileTreePath(root);
+  if (!relative) return normalizeFileTreePath(root);
+  return normalizeFileTreePath(root === '/' ? '/' + relative : root + '/' + relative);
 }

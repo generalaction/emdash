@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import {
   tombstoneAttemptEpoch,
   type TombstoneTerminalStop,
@@ -164,6 +164,20 @@ export class ConversationRegistry {
       .set(observation)
       .where(and(eq(conversations.id, id), liveConversations()))
       .run().changes;
+  }
+
+  /** After the missing sweep, every remaining live row in this scope was observed. */
+  stampObservations(hostFilter: SQL, observedAt: string, tx: DrizzleTx): void {
+    tx.update(conversations)
+      .set({ lastObservedAt: observedAt })
+      .where(
+        and(
+          liveConversations(),
+          hostFilter,
+          sql`${conversations.lastObservedAt} IS NOT ${observedAt}`
+        )
+      )
+      .run();
   }
 
   /** Annotation columns only; annotating untracked rows is allowed. */

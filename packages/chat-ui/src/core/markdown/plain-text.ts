@@ -7,18 +7,22 @@
  * This module is PURE: no geometry, no pretext/fonts, no DOM imports.
  */
 
-import type { Block, InlineRun, ProseBlock } from './document';
+import type { Block, InlineRun } from './document';
 
-function inlineRunText(run: InlineRun): string {
+function inlineRunText(run: InlineRun, lineBreak: string): string {
   if (run.kind === 'text') return run.text;
   if (run.kind === 'code') return run.text;
   if (run.kind === 'mention') return run.label;
-  return ''; // break
+  return lineBreak;
 }
 
 export function blockPlainText(block: Block): string {
   if (block.kind === 'prose') {
-    return (block as ProseBlock).runs.map(inlineRunText).join('');
+    const lineBreak =
+      block.variant === 'body' || block.variant === 'quote' || block.variant === 'list-item'
+        ? '\n'
+        : '';
+    return block.runs.map((run) => inlineRunText(run, lineBreak)).join('');
   }
   if (block.kind === 'code') return block.code;
   if (block.kind === 'mermaid') return block.source;

@@ -8,20 +8,12 @@ import type { Block } from '@core/markdown/document';
 import { blockPlainText } from '@core/markdown/plain-text';
 import type { SegmentCtx } from '@core/units';
 import { defineUnit } from '@core/units';
-import { pxTokens } from '@styles/px-tokens';
-import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { Show, createMemo } from 'solid-js';
 import type { ChatMessage } from '@/model';
 import { attachStripHeight, type MessageVars, userInnerWidth } from './metrics';
+import { displayedParse, type DisplayMessage } from './stream-presentation';
 import { UserMessageCard } from './UserMessageCard';
-import {
-  assistantOuter,
-  assistantRoot,
-  assistantVars,
-  footerRow,
-  messageText,
-  srOnly,
-} from './message.css';
+import { assistantOuter, assistantSrOnly, footerRow, messageText, srOnly } from './message.css';
 
 export function messageFromItem(item: ChatMessage, ctx: SegmentCtx): ChatMessage {
   return {
@@ -36,11 +28,13 @@ export function messageFromItem(item: ChatMessage, ctx: SegmentCtx): ChatMessage
 
 // ── Measure ───────────────────────────────────────────────────────────────────
 
-export function measureMessage(item: ChatMessage, ctx: MeasureCtx, vars: MessageVars): number {
+export function measureMessage(item: DisplayMessage, ctx: MeasureCtx, vars: MessageVars): number {
   const { userCardPadY, cardBorder, collapsedMaxH, expandedMaxH } = vars;
-  const blocks = item.streaming
-    ? ctx.caches.parseBlocksStreaming(item.id, item.text)
-    : ctx.caches.parseBlocks(item.id, item.text);
+  const blocks =
+    item[displayedParse]?.blocks ??
+    (item.streaming
+      ? ctx.caches.parseBlocksStreaming(item.id, item.text)
+      : ctx.caches.parseBlocks(item.id, item.text));
 
   if (item.role === 'user') {
     const innerW = userInnerWidth(ctx.width, vars);
@@ -64,7 +58,7 @@ export function measureMessage(item: ChatMessage, ctx: MeasureCtx, vars: Message
   return stack.height + footer;
 }
 
-function AssistantRender(props: { data: ChatMessage; ctx: RenderCtx; vars: MessageVars }) {
+function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: MessageVars }) {
   const mCtx = () => props.ctx.measureCtx?.();
 
   // One frontier Map per mounted instance — persists across streaming chunks
@@ -77,6 +71,8 @@ function AssistantRender(props: { data: ChatMessage; ctx: RenderCtx; vars: Messa
   const parsed = createMemo(() => {
     const ctx = mCtx();
     if (!ctx) return { blocks: [] as Block[], settledCount: 0 };
+    const displayed = props.data[displayedParse];
+    if (displayed) return displayed;
     const blocks = props.data.streaming
       ? ctx.caches.parseBlocksStreaming(props.data.id, props.data.text)
       : ctx.caches.parseBlocks(props.data.id, props.data.text);
@@ -86,10 +82,13 @@ function AssistantRender(props: { data: ChatMessage; ctx: RenderCtx; vars: Messa
     return { blocks, settledCount };
   });
 
+  const isStreaming = createMemo(() => props.data.streaming === true);
+  const settledCount = createMemo(() => parsed().settledCount);
+
   const streamAnimation: StreamAnimation = {
     frontier: new Map(),
-    streaming: () => props.data.streaming === true,
-    settledCount: () => parsed().settledCount,
+    streaming: isStreaming,
+    settledCount,
   };
 
   const stack = createMemo<Measured<StackLayout> | null>(() => {
@@ -102,17 +101,13 @@ function AssistantRender(props: { data: ChatMessage; ctx: RenderCtx; vars: Messa
 
   const totalH = createMemo(() => {
     const ctx = mCtx();
-    if (!ctx) return props.data.role === 'assistant' ? props.vars.footerH : 0;
-    return measureMessage(props.data, ctx, props.vars);
+    const footer = props.data.role === 'assistant' ? props.vars.footerH : 0;
+    return (stack()?.height ?? ctx?.theme.fonts.body.lineHeight ?? 0) + footer;
   });
 
   const plainText = () => {
-    const ctx = mCtx();
-    if (!ctx) return props.data.text;
-    // Use the same parse path as the renderer so we don't trigger a full reparse
-    // during streaming just for the screen-reader text.
-    const parse = props.data.streaming ? ctx.caches.parseBlocksStreaming : ctx.caches.parseBlocks;
-    return parse(props.data.id, props.data.text).map(blockPlainText).join('\n\n');
+    if (!mCtx()) return props.data.text;
+    return parsed().blocks.map(blockPlainText).join('\n\n');
   };
 
   const role = () =>
@@ -120,10 +115,10 @@ function AssistantRender(props: { data: ChatMessage; ctx: RenderCtx; vars: Messa
 
   return (
     <div
-      class={`${assistantOuter} ${messageText({ role: role() })} ${assistantRoot}`}
-      style={assignInlineVars(assistantVars, pxTokens({ height: totalH() }))}
+      class={`${assistantOuter} ${messageText({ role: role() })}`}
+      style={{ height: `${totalH()}px` }}
     >
-      <div class={srOnly}>{plainText()}</div>
+      <div class={`${srOnly} ${assistantSrOnly}`}>{plainText()}</div>
       <StreamContext.Provider value={props.data.streaming ? streamAnimation : null}>
         <Show when={stack()}>{(s) => <BlockStackView node={s()} />}</Show>
       </StreamContext.Provider>

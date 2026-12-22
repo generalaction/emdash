@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { getWindowsEnvValue } from '#primitives/agent-env/api';
 import { formatCommandLine, type NativeInvocation } from '#primitives/exec/api';
@@ -17,6 +17,7 @@ export type ExecutableLaunchPlan = {
   invocation: NativeInvocation;
   cwd: string | undefined;
   diagnostics: ExecutableLaunchDiagnostic[];
+  resolvedExecutable?: string;
 };
 
 export type ChildProcessLaunch = {
@@ -44,7 +45,7 @@ export function planExecutableLaunch({
   cwd,
   env = process.env,
   shellProfile,
-  fileExists = existsSync,
+  fileExists = safeStatFileExists,
 }: PlanExecutableLaunchOptions): ExecutableLaunchPlan {
   if (platform !== 'win32') return directPlan(command, args, cwd);
 
@@ -65,6 +66,7 @@ export function planExecutableLaunch({
       },
       cwd,
       diagnostics,
+      resolvedExecutable: executable,
     };
   }
 
@@ -73,8 +75,7 @@ export function planExecutableLaunch({
     return {
       invocation: {
         kind: 'argv',
-        executable:
-          selectedPowerShell?.executable ?? resolveWindowsPowerShell(env, cwd, fileExists),
+        executable: selectedPowerShell?.executable ?? resolveWindowsPowerShell(env, fileExists),
         argv: [
           selectedPowerShell ? '-NoLogo' : '-NoProfile',
           '-ExecutionPolicy',
@@ -131,25 +132,26 @@ function resolveWindowsExecutable(
   fileExists: FileExists
 ): { path: string; found: boolean } {
   const hasSeparator = command.includes('\\') || command.includes('/');
-  const isAbsolute = path.win32.isAbsolute(command);
+  const isExplicitPath = hasSeparator || /^[A-Za-z]:/.test(command);
   const resolutionCwd = cwd ?? process.cwd();
-  const pathCandidates = hasSeparator
-    ? [isAbsolute ? command : path.win32.resolve(resolutionCwd, command)]
-    : [
-        path.win32.join(resolutionCwd, command),
-        ...windowsPathDirs(env).map((dir) => path.win32.join(dir, command)),
-      ];
+  const pathCandidates = isExplicitPath
+    ? [path.win32.isAbsolute(command) ? command : path.win32.resolve(resolutionCwd, command)]
+    : windowsPathDirs(env).map((dir) => path.win32.join(dir, command));
   const hasExtension = path.win32.extname(command).length > 0;
   const extensions = hasExtension ? [''] : [...windowsPathExtensions(env), ''];
 
   for (const base of pathCandidates) {
     for (const extension of extensions) {
       const candidate = `${base}${extension}`;
-      if (fileExists(candidate)) return { path: candidate, found: true };
+      try {
+        if (fileExists(candidate)) return { path: candidate, found: true };
+      } catch {
+        // A denied directory should not prevent searching later PATH entries.
+      }
     }
   }
 
-  if (hasSeparator && !isAbsolute) {
+  if (isExplicitPath && !path.win32.isAbsolute(command)) {
     return { path: path.win32.resolve(resolutionCwd, command), found: false };
   }
   return { path: command, found: false };
@@ -159,7 +161,48 @@ function windowsPathDirs(env: Readonly<NodeJS.ProcessEnv>): string[] {
   return (getWindowsEnvValue(env, 'PATH') ?? '')
     .split(path.win32.delimiter)
     .map(stripSurroundingDoubleQuotes)
-    .filter(Boolean);
+    .filter(isFullyQualifiedWindowsPath);
+}
+
+export function isFullyQualifiedWindowsPath(value: string): boolean {
+  return path.win32.isAbsolute(value) && path.win32.parse(value).root.length > 1;
+}
+
+export function withWindowsSafeExeSearchEnv(
+  env: Readonly<NodeJS.ProcessEnv> | undefined,
+  platform: NodeJS.Platform
+): Record<string, string> {
+  const safe: Record<string, string> = {};
+  let pathCopied = false;
+  for (const [key, value] of Object.entries(env ?? process.env)) {
+    if (key.toLowerCase() === 'nodefaultcurrentdirectoryinexepath') continue;
+    if (value === undefined) continue;
+    if (platform === 'win32' && key.toLowerCase() === 'path') {
+      if (pathCopied) continue;
+      pathCopied = true;
+      safe[key] = sanitizeWindowsPath(value);
+    } else {
+      safe[key] = value;
+    }
+  }
+  if (platform === 'win32') safe.NoDefaultCurrentDirectoryInExePath = '1';
+  return safe;
+}
+
+function safeStatFileExists(candidate: string): boolean {
+  try {
+    return statSync(candidate, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeWindowsPath(value: string): string {
+  return value
+    .split(path.win32.delimiter)
+    .map((segment) => segment.trim())
+    .filter((segment) => isFullyQualifiedWindowsPath(stripSurroundingDoubleQuotes(segment)))
+    .join(path.win32.delimiter);
 }
 
 function windowsPathExtensions(env: Readonly<NodeJS.ProcessEnv>): string[] {
@@ -171,24 +214,37 @@ function windowsPathExtensions(env: Readonly<NodeJS.ProcessEnv>): string[] {
     .map((extension) => (extension.startsWith('.') ? extension : `.${extension}`));
 }
 
-function resolveCmdExecutable(env: Readonly<NodeJS.ProcessEnv>): string {
+export function resolveCmdExecutable(
+  env: Readonly<NodeJS.ProcessEnv>,
+  hostPlatform: NodeJS.Platform = process.platform
+): string {
   const comSpec = getWindowsEnvValue(env, 'ComSpec');
-  if (comSpec) return stripSurroundingDoubleQuotes(comSpec);
+  const normalizedComSpec = comSpec ? stripSurroundingDoubleQuotes(comSpec) : undefined;
+  if (
+    normalizedComSpec &&
+    (isFullyQualifiedWindowsPath(normalizedComSpec) ||
+      (hostPlatform !== 'win32' && path.posix.isAbsolute(normalizedComSpec)))
+  ) {
+    return normalizedComSpec;
+  }
   const systemRoot = getWindowsEnvValue(env, 'SystemRoot') ?? getWindowsEnvValue(env, 'windir');
-  return systemRoot ? path.win32.join(systemRoot, 'System32', 'cmd.exe') : 'cmd.exe';
+  if (systemRoot && isFullyQualifiedWindowsPath(systemRoot)) {
+    return path.win32.join(systemRoot, 'System32', 'cmd.exe');
+  }
+  return 'C:\\Windows\\System32\\cmd.exe';
 }
 
 function resolveWindowsPowerShell(
   env: Readonly<NodeJS.ProcessEnv>,
-  cwd: string | undefined,
   fileExists: FileExists
 ): string {
   const systemRoot = getWindowsEnvValue(env, 'SystemRoot') ?? getWindowsEnvValue(env, 'windir');
-  const systemPowerShell = systemRoot
-    ? path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    : undefined;
+  const systemPowerShell =
+    systemRoot && isFullyQualifiedWindowsPath(systemRoot)
+      ? path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      : undefined;
   if (systemPowerShell && fileExists(systemPowerShell)) return systemPowerShell;
-  const resolved = resolveWindowsExecutable('powershell.exe', cwd, env, fileExists);
+  const resolved = resolveWindowsExecutable('powershell.exe', undefined, env, fileExists);
   return resolved.found ? resolved.path : 'powershell.exe';
 }
 

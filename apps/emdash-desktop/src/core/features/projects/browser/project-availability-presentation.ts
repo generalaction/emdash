@@ -85,7 +85,8 @@ export function classifyProjectAvailability({
       severity: 'info',
       announcement: 'polite',
       title: `Connection to ${machineName} is slow`,
-      detail: 'Waiting for data. Your work stays open and input is still sent.',
+      detail:
+        'Waiting for a response. Your work stays open, but anything you type now may be lost.',
       progress: true,
       actions: [],
     };
@@ -390,7 +391,9 @@ function issueDetail(
     return 'Automatic recovery will continue. Project data remains available.';
   }
   if (automaticExhausted) {
-    return 'Automatic recovery stopped after six attempts. Retry when access is available.';
+    return host.kind === 'local'
+      ? 'Automatic recovery stopped after six attempts. Retry when access is available.'
+      : 'Automatic recovery stopped. Retry when access is available.';
   }
   return (
     issuePresentationDescriptors[semantic].detail?.(host) ??

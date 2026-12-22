@@ -26,6 +26,7 @@ afterEach(() => {
   setGitExecutableOverride(null);
   Object.defineProperty(process, 'platform', { value: originalPlatform });
   fs.rmSync(tempDir, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 
 function setPlatform(platform: NodeJS.Platform): void {
@@ -63,9 +64,24 @@ describe('resolveGitBin', () => {
 
   it('finds PATHEXT executables on Windows PATH', () => {
     setPlatform('win32');
-    const pathGit = executableGit(path.join(tempDir, 'path-bin'), 'git.exe');
+    const pathGit = 'C:\\path-bin\\git.exe';
+    vi.spyOn(fs, 'statSync').mockImplementation((candidate) => {
+      if (candidate === pathGit) return { isFile: () => true } as fs.Stats;
+      return undefined as never;
+    });
+    vi.spyOn(fs, 'existsSync').mockImplementation((candidate) => candidate === pathGit);
 
-    expect(resolveGitBin({ PATH: path.dirname(pathGit), PATHEXT: '.exe' })).toBe(pathGit);
+    expect(resolveGitBin({ PATH: 'C:\\path-bin', PATHEXT: '.exe' })).toBe(pathGit);
+  });
+
+  it('skips relative and drive-relative Windows PATH entries', () => {
+    setPlatform('win32');
+    const statSync = vi.spyOn(fs, 'statSync');
+    const existsSync = vi.spyOn(fs, 'existsSync');
+
+    expect(resolveGitBin({ PATH: '.;\\tmp\\bin', PATHEXT: '.exe' })).toBe('git');
+    expect(statSync).not.toHaveBeenCalled();
+    expect(existsSync).not.toHaveBeenCalled();
   });
 
   it('uses the local host dependency override when present', () => {

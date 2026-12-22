@@ -62,6 +62,13 @@ export const subagentDotFailed = style([
   },
 ]);
 
+export const subagentDotStopped = style([
+  subagentDot,
+  {
+    background: vars.fgPassive,
+  },
+]);
+
 export const subagentName = style({
   fontSize: vars.typeBodyFontSize,
   color: vars.fgMuted,

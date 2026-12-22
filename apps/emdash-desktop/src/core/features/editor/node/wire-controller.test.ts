@@ -11,6 +11,7 @@ describe('createEditorWireController', () => {
     const editorBuffer = {
       saveBuffer: vi.fn(async () => undefined),
       clearBuffer: vi.fn(async () => undefined),
+      getBuffer: vi.fn(async () => ({ content: 'recovered', baseEtag: 'e1' })),
       listBuffers: vi.fn(async () => [{ uri, content: 'recovered' }]),
     };
     const controller = createEditorWireController({
@@ -18,8 +19,13 @@ describe('createEditorWireController', () => {
       runtimes: { client: vi.fn() },
     });
 
-    await controller.call('saveBuffer', { uri, content: 'draft' });
-    expect(editorBuffer.saveBuffer).toHaveBeenCalledWith(uri, 'draft');
+    await controller.call('saveBuffer', { uri, content: 'draft', baseEtag: 'e1' });
+    expect(editorBuffer.saveBuffer).toHaveBeenCalledWith(uri, 'draft', 'e1');
+
+    await expect(controller.call('getBuffer', { uri })).resolves.toEqual({
+      content: 'recovered',
+      baseEtag: 'e1',
+    });
 
     await controller.call('clearBuffer', { uri });
     expect(editorBuffer.clearBuffer).toHaveBeenCalledWith(uri);

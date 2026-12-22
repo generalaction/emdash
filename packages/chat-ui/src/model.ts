@@ -71,7 +71,7 @@ export type ChatToolCall = {
   parentId?: string;
 };
 
-export type SubagentPhase = 'spawning' | 'running' | 'completed' | 'failed';
+export type SubagentPhase = 'spawning' | 'running' | 'completed' | 'stopped' | 'failed';
 
 export type ChatSubagentToolCall = {
   kind: 'subagent';
@@ -79,6 +79,7 @@ export type ChatSubagentToolCall = {
   name: string;
   status: ToolStatus;
   phase: SubagentPhase;
+  outcome?: 'completed' | 'failed' | 'cancelled';
   agentId?: string;
   background?: boolean;
   awaitingPermission?: boolean;

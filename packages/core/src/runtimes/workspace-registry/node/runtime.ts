@@ -180,6 +180,9 @@ export class WorkspaceRegistryRuntime {
   private muteScans: (id: string) => () => void = () => () => undefined;
   private readonly overlays = new Map<string, WorkspaceRuntimeOverlay>();
   private readonly recordsCell: Cell<WorkspaceRecords>;
+  private scanPublishBatchDepth = 0;
+  private readonly scanPendingIds = new Set<string>();
+  private readonly scanPendingProjectRoots = new Map<string, Set<string>>();
   private readonly projectConfigPokes = pokeChannel<{ workspaceIds?: readonly string[] }>(
     'workspace-registry:project-config'
   );
@@ -367,6 +370,7 @@ export class WorkspaceRegistryRuntime {
         await this.bootConfigHydration;
         const resolved = await this.resolveProjectConfigFor(id);
         return {
+          untrusted: this.store.get(id) ? isUntrustedWorkspace(this.store.get(id)!) : false,
           scripts: {
             prepare: resolved?.resolved.prepare?.value,
             setup: resolved?.resolved.setup?.value,
@@ -446,6 +450,7 @@ export class WorkspaceRegistryRuntime {
       refreshConfig: async (id, workspacePath) => {
         await this.refreshConfig(id, workspacePath);
       },
+      withPublishBatch: (run) => this.withScanPublishBatch(run),
     };
     const scannerDeps: RegistryScannerDeps = {
       git: this.gitContext,
@@ -1266,6 +1271,7 @@ export class WorkspaceRegistryRuntime {
         spec.branch === input.branch &&
         spec.baseRef === (input.baseRef ?? null) &&
         sameGitSetup(spec.gitSetup, input.gitSetup) &&
+        Boolean(spec.untrusted) === Boolean(input.untrusted) &&
         this.store.pathsEqual(existing.path, path.resolve(input.path)) &&
         existing.parentId === input.repositoryId;
       if (!matches) {
@@ -1322,6 +1328,7 @@ export class WorkspaceRegistryRuntime {
         baseRef: input.baseRef ?? null,
         requestedPath: input.path,
         ...(input.gitSetup !== undefined ? { gitSetup: input.gitSetup } : {}),
+        ...(input.untrusted !== undefined ? { untrusted: input.untrusted } : {}),
       },
       lastCreateOutcome: { status: 'started', at: now },
       lifecycle: null,
@@ -1624,7 +1631,8 @@ export class WorkspaceRegistryRuntime {
   /** Overlay writes republish the merged record; an all-empty overlay reads as null. */
   private updateOverlay(
     id: string,
-    mutate: (overlay: WorkspaceRuntimeOverlay) => WorkspaceRuntimeOverlay
+    mutate: (overlay: WorkspaceRuntimeOverlay) => WorkspaceRuntimeOverlay,
+    options?: { deferPublish?: boolean }
   ): void {
     const current = this.overlays.get(id) ?? { creation: null, notices: [], activation: null };
     const next = mutate(current);
@@ -1634,7 +1642,7 @@ export class WorkspaceRegistryRuntime {
       this.overlays.set(id, next);
     }
     const record = this.store.get(id);
-    if (record) this.publish(record);
+    if (record) this.publish(record, options);
   }
 
   private async removeWorkspace(
@@ -1646,7 +1654,10 @@ export class WorkspaceRegistryRuntime {
     return ok(undefined);
   }
 
-  private deleteWorkspaceLocked(input: DeleteWorkspaceInput): void {
+  private deleteWorkspaceLocked(
+    input: DeleteWorkspaceInput,
+    options?: { deferPublish?: boolean }
+  ): void {
     const existing = this.store.get(input.workspaceId);
     const projectRoot = existing ? this.projectRootFor(existing) : null;
     const deleted = this.store.delete(input.workspaceId);
@@ -1654,15 +1665,22 @@ export class WorkspaceRegistryRuntime {
       this.overlays.delete(input.workspaceId);
       this.scanner.evict(input.workspaceId);
       this.configs.delete(input.workspaceId);
-      this.recordsCell.update((previous) => {
-        const next = { ...previous };
-        delete next[input.workspaceId];
-        return next;
-      });
-      this.syncScriptObservers();
-      this.onRecordsChanged?.();
-      if (projectRoot && existing) {
-        this.invalidateProjectConfigForMembershipChange(projectRoot.id, [existing.id]);
+      if (options?.deferPublish && this.scanPublishBatchDepth > 0) {
+        this.scanPendingIds.add(input.workspaceId);
+        if (projectRoot && existing) {
+          this.notePendingProjectRoot(projectRoot.id, existing.id);
+        }
+      } else {
+        this.recordsCell.update((previous) => {
+          const next = { ...previous };
+          delete next[input.workspaceId];
+          return next;
+        });
+        this.syncScriptObservers();
+        this.onRecordsChanged?.();
+        if (projectRoot && existing) {
+          this.invalidateProjectConfigForMembershipChange(projectRoot.id, [existing.id]);
+        }
       }
     } else {
       this.logger.debug?.(`delete of absent workspace '${input.workspaceId}' — idempotent no-op`);
@@ -1710,7 +1728,9 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(() => {
       const current = this.store.get(id);
       if (!current) return;
-      this.saveRecord({ ...current, ...patch } as DurableWorkspaceRecord, now);
+      this.saveRecord({ ...current, ...patch } as DurableWorkspaceRecord, now, {
+        deferPublish: true,
+      });
     });
   }
 
@@ -1733,7 +1753,7 @@ export class WorkspaceRegistryRuntime {
       if (this.store.get(adopted.id)) return false;
       if (this.store.getByPath(adopted.path)) return false;
       this.store.insert(adopted);
-      this.publish(adopted);
+      this.publish(adopted, { deferPublish: true });
       return true;
     });
     if (!accepted) this.configs.delete(adopted.id);
@@ -1745,10 +1765,12 @@ export class WorkspaceRegistryRuntime {
     this.scanner.evict(record.id);
     this.configs.delete(record.id);
     if (record.origin === 'adopted') {
-      this.deleteWorkspaceLocked({ workspaceId: record.id });
+      this.deleteWorkspaceLocked({ workspaceId: record.id }, { deferPublish: true });
       return true;
     }
-    this.saveRecord({ ...record, observedStatus: 'missing', git: null }, now);
+    this.saveRecord({ ...record, observedStatus: 'missing', git: null }, now, {
+      deferPublish: true,
+    });
     return false;
   }
 
@@ -1790,24 +1812,22 @@ export class WorkspaceRegistryRuntime {
     if (!record) return null;
     const repository = this.projectRootFor(record);
     if (!repository) return null;
-    const projectRecords = this.store
-      .list()
-      .filter(
-        (candidate) => candidate.id === repository.id || candidate.parentId === repository.id
-      );
-    const entry = this.configs.get(record.id);
+    // Lifecycle configuration is owned by the project root. A worktree's own
+    // `.emdash.json` is never an execution input.
+    const entry = this.configs.get(repository.id);
     const personalConfig = this.store.getPersonalConfig(repository.id);
     const resolved = resolveProjectConfig({
       personalConfig,
       workspaceConfig: entry?.config ?? {},
       hostSettings: await this.getHostSettings(),
+      untrusted: isUntrustedWorkspace(record),
     });
     return {
       workspaceId: record.id,
       repositoryId: repository.id,
       ...resolved,
       personalConfig,
-      sources: collectProjectConfigSources(projectRecords, this.configs, (path) =>
+      sources: collectProjectConfigSources([repository], this.configs, (path) =>
         this.store.pathKey(path)
       ),
       legacyDesktopSettingsMigrated: this.store.hasMigratedLegacyDesktopSettings(repository.id),
@@ -1860,10 +1880,15 @@ export class WorkspaceRegistryRuntime {
     additionalWorkspaceIds: readonly string[] = []
   ): void {
     const next = this.projectMembershipFingerprint(projectRootId);
-    if (this.projectMembershipFingerprints.get(projectRootId) === next) return;
-    if (next === '[]') this.projectMembershipFingerprints.delete(projectRootId);
-    else this.projectMembershipFingerprints.set(projectRootId, next);
-    this.invalidateProjectConfigForProjectRoot(projectRootId, additionalWorkspaceIds);
+    const changed = this.projectMembershipFingerprints.get(projectRootId) !== next;
+    if (!changed && additionalWorkspaceIds.length === 0) return;
+    if (changed) {
+      if (next === '[]') this.projectMembershipFingerprints.delete(projectRootId);
+      else this.projectMembershipFingerprints.set(projectRootId, next);
+      this.invalidateProjectConfigForProjectRoot(projectRootId, additionalWorkspaceIds);
+    } else {
+      this.projectConfigPokes.poke({ workspaceIds: [...additionalWorkspaceIds] });
+    }
   }
 
   private projectMembershipFingerprint(projectRootId: string): string {
@@ -1885,24 +1910,28 @@ export class WorkspaceRegistryRuntime {
   ): void {
     const record = this.store.get(id);
     if (entry.parseError !== (previous?.parseError ?? false)) {
-      this.updateOverlay(id, (overlay) => ({
-        ...overlay,
-        notices: [
-          ...overlay.notices.filter((notice) => notice.id !== 'config-invalid'),
-          ...(entry.parseError
-            ? [
-                {
-                  id: 'config-invalid',
-                  kind: 'config-invalid' as const,
-                  message: `Could not parse .emdash.json in '${workspacePath}'; using defaults`,
-                  at: this.clock.now(),
-                },
-              ]
-            : []),
-        ],
-      }));
+      this.updateOverlay(
+        id,
+        (overlay) => ({
+          ...overlay,
+          notices: [
+            ...overlay.notices.filter((notice) => notice.id !== 'config-invalid'),
+            ...(entry.parseError
+              ? [
+                  {
+                    id: 'config-invalid',
+                    kind: 'config-invalid' as const,
+                    message: `Could not parse .emdash.json in '${workspacePath}'; using defaults`,
+                    at: this.clock.now(),
+                  },
+                ]
+              : []),
+          ],
+        }),
+        { deferPublish: this.scanPublishBatchDepth > 0 }
+      );
     } else if (record) {
-      this.publish(record);
+      this.publish(record, { deferPublish: this.scanPublishBatchDepth > 0 });
     }
     const projectRoot = record ? this.projectRootFor(record) : null;
     if (projectRoot) this.invalidateProjectConfigForProjectRoot(projectRoot.id);
@@ -1910,31 +1939,43 @@ export class WorkspaceRegistryRuntime {
 
   private onConfigReadError(id: string, error: unknown, workspacePath: string): void {
     const detail = errorMessage(error);
-    this.updateOverlay(id, (overlay) => ({
-      ...overlay,
-      notices: [
-        ...overlay.notices.filter((notice) => notice.id !== 'config-unreadable'),
-        {
-          id: 'config-unreadable',
-          kind: 'config-unreadable',
-          message: `Could not read .emdash.json in '${workspacePath}'; keeping the last valid settings (${detail})`,
-          at: this.clock.now(),
-        },
-      ],
-    }));
+    this.updateOverlay(
+      id,
+      (overlay) => ({
+        ...overlay,
+        notices: [
+          ...overlay.notices.filter((notice) => notice.id !== 'config-unreadable'),
+          {
+            id: 'config-unreadable',
+            kind: 'config-unreadable',
+            message: `Could not read .emdash.json in '${workspacePath}'; keeping the last valid settings (${detail})`,
+            at: this.clock.now(),
+          },
+        ],
+      }),
+      { deferPublish: this.scanPublishBatchDepth > 0 }
+    );
   }
 
   private clearConfigReadError(id: string): void {
     const overlay = this.overlays.get(id);
     if (!overlay?.notices.some((notice) => notice.id === 'config-unreadable')) return;
-    this.updateOverlay(id, (current) => ({
-      ...current,
-      notices: current.notices.filter((notice) => notice.id !== 'config-unreadable'),
-    }));
+    this.updateOverlay(
+      id,
+      (current) => ({
+        ...current,
+        notices: current.notices.filter((notice) => notice.id !== 'config-unreadable'),
+      }),
+      { deferPublish: this.scanPublishBatchDepth > 0 }
+    );
   }
 
   /** Persists a scan result, stamping observation time and bumping updatedAt on change. */
-  private saveRecord(next: DurableWorkspaceRecord, now: number): void {
+  private saveRecord(
+    next: DurableWorkspaceRecord,
+    now: number,
+    options?: { deferPublish?: boolean }
+  ): void {
     const previous = this.store.get(next.id);
     const changed = !previous || !sameRecordEssence(previous, next);
     const record: DurableWorkspaceRecord = {
@@ -1943,7 +1984,7 @@ export class WorkspaceRegistryRuntime {
       lastObservedAt: now,
     };
     this.store.update(record);
-    this.publish(record);
+    this.publish(record, options);
   }
 
   /**
@@ -1984,10 +2025,62 @@ export class WorkspaceRegistryRuntime {
     return next;
   }
 
-  private publish(record: DurableWorkspaceRecord): void {
+  private async withScanPublishBatch<T>(run: () => Promise<T>): Promise<T> {
+    this.scanPublishBatchDepth += 1;
+    try {
+      return await run();
+    } finally {
+      this.scanPublishBatchDepth -= 1;
+      if (this.scanPublishBatchDepth === 0) {
+        await this.enqueue(() => this.flushScanPublishBatch());
+      }
+    }
+  }
+
+  private notePendingProjectRoot(projectRootId: string, removedId?: string): void {
+    let removed = this.scanPendingProjectRoots.get(projectRootId);
+    if (!removed) {
+      removed = new Set();
+      this.scanPendingProjectRoots.set(projectRootId, removed);
+    }
+    if (removedId !== undefined) removed.add(removedId);
+  }
+
+  private flushScanPublishBatch(): void {
+    if (this.disposed) return;
+    if (this.scanPendingIds.size === 0 && this.scanPendingProjectRoots.size === 0) return;
+    const ids = [...this.scanPendingIds];
+    this.scanPendingIds.clear();
+    const projectRoots = new Map(this.scanPendingProjectRoots);
+    this.scanPendingProjectRoots.clear();
+
+    if (ids.length > 0) {
+      this.recordsCell.update((previous) => {
+        const next = { ...previous };
+        for (const id of ids) {
+          const current = this.store.get(id);
+          if (current) next[id] = this.toWire(current);
+          else delete next[id];
+        }
+        return next;
+      });
+    }
+    for (const [projectRootId, removedIds] of projectRoots) {
+      this.invalidateProjectConfigForMembershipChange(projectRootId, [...removedIds]);
+    }
+    this.syncScriptObservers();
+    this.onRecordsChanged?.();
+  }
+
+  private publish(record: DurableWorkspaceRecord, options?: { deferPublish?: boolean }): void {
+    const projectRoot = this.projectRootFor(record);
+    if (options?.deferPublish && this.scanPublishBatchDepth > 0) {
+      this.scanPendingIds.add(record.id);
+      if (projectRoot) this.notePendingProjectRoot(projectRoot.id);
+      return;
+    }
     const wire = this.toWire(record);
     this.recordsCell.update((previous) => ({ ...previous, [record.id]: wire }));
-    const projectRoot = this.projectRootFor(record);
     if (projectRoot) this.invalidateProjectConfigForMembershipChange(projectRoot.id);
     this.syncScriptObservers();
     this.onRecordsChanged?.();
@@ -1995,7 +2088,10 @@ export class WorkspaceRegistryRuntime {
 
   private toWire(record: DurableWorkspaceRecord): WorkspaceRecord {
     const overlay = this.overlays.get(record.id);
-    const configEntry = this.configs.get(record.id);
+    const projectRoot = this.projectRootFor(record);
+    const configEntry = projectRoot
+      ? this.configs.get(projectRoot.id)
+      : this.configs.get(record.id);
     const config = configEntry
       ? {
           scripts: {
@@ -2029,11 +2125,12 @@ export class WorkspaceRegistryRuntime {
       };
       lifecycle = [...(lifecycle ?? []).filter((step) => step.id !== running.id), running];
     }
+    const notices = overlay?.notices ?? [];
     const runtime =
-      overlay !== undefined || lifecycle !== null
+      overlay !== undefined || lifecycle !== null || notices.length > 0
         ? {
             creation: overlay?.creation ?? null,
-            notices: overlay?.notices ?? [],
+            notices,
             activation: overlay?.activation ?? null,
             lifecycle,
           }
@@ -2073,6 +2170,13 @@ function errorMessage(error: unknown): string {
  * records round-trip through JSON, so a field-by-field canonical form is compared
  * instead of the raw objects.
  */
+function isUntrustedWorkspace(record: DurableWorkspaceRecord): boolean {
+  if (record.creation?.untrusted !== undefined) return record.creation.untrusted;
+  return /^refs\/(pull|merge-requests)\//.test(
+    record.creation?.gitSetup?.fetchBranch?.sourceRef ?? ''
+  );
+}
+
 function sameGitSetup(a?: WorkspaceGitSetup, b?: WorkspaceGitSetup): boolean {
   const canonical = (setup?: WorkspaceGitSetup) =>
     setup === undefined

@@ -17,7 +17,7 @@ const ports = vi.hoisted(() => ({
   drop: vi.fn(),
   resetAutomaticStarts: vi.fn(),
   probe: vi.fn(async () => ({ platform: 'posix', home: '/home/test' })),
-  install: vi.fn(async (_options: { signal?: AbortSignal }) => {}),
+  install: vi.fn(async (_options: { signal?: AbortSignal }) => '1.0.0'),
   installedVersion: vi.fn(async () => '1.0.0'),
   start: vi.fn(async () => {}),
   stop: vi.fn(async () => {}),
@@ -97,6 +97,7 @@ describe('Hosts production supervisor ownership', () => {
       ports.install.mockImplementationOnce(async (options) => {
         signal = options.signal;
         await gate.promise;
+        return '1.0.0';
       });
       const pending = fixture.host().server.install();
       const rejected = expect(pending).rejects.toBeDefined();
@@ -132,7 +133,7 @@ describe('Hosts production supervisor ownership', () => {
   });
 
   it('does not coalesce replacement-identity operations with a cancelled predecessor', async () => {
-    const gate = deferred<void>();
+    const gate = deferred<string>();
     ports.install.mockImplementationOnce(async () => gate.promise);
     const old = fixture.host().server.install();
     const rejection = expect(old).rejects.toBeDefined();
@@ -143,14 +144,14 @@ describe('Hosts production supervisor ownership', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(peek(fixture.service.availability('ssh-1')).kind).toBe('ready');
     expect(ports.start).toHaveBeenCalledOnce();
-    gate.resolve();
+    gate.resolve('1.0.0');
     await vi.advanceTimersByTimeAsync(0);
     expect(ports.start).toHaveBeenCalledOnce();
     expect(peek(fixture.service.availability('ssh-1')).kind).toBe('ready');
   });
 
   it('settles a timed-out installer before its adapter returns', async () => {
-    const gate = deferred<void>();
+    const gate = deferred<string>();
     ports.install.mockImplementationOnce(async () => gate.promise);
     const pending = fixture.host().server.install();
     const rejection = expect(pending).rejects.toThrow('timed out');
@@ -160,7 +161,7 @@ describe('Hosts production supervisor ownership', () => {
       kind: 'unavailable',
       recovery: 'manual',
     });
-    gate.resolve();
+    gate.resolve('1.0.0');
     await vi.advanceTimersByTimeAsync(0);
     expect(ports.start).not.toHaveBeenCalled();
   });
@@ -180,7 +181,7 @@ describe('Hosts production supervisor ownership', () => {
   });
 
   it('does not let Connect bypass an in-flight daemon operation', async () => {
-    const gate = deferred<void>();
+    const gate = deferred<string>();
     ports.install.mockImplementationOnce(async () => gate.promise);
     const pending = fixture.host().server.install();
     const rejection = expect(pending).rejects.toBeDefined();
@@ -191,7 +192,7 @@ describe('Hosts production supervisor ownership', () => {
     });
     expect(fixture.peer.opens).toBe(0);
     await fixture.service.lifecycle.disconnect('ssh-1');
-    gate.resolve();
+    gate.resolve('1.0.0');
     await rejection;
   });
 

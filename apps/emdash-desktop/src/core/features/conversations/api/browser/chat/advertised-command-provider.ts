@@ -5,24 +5,22 @@
  * command names.  The singleton `AdvertisedCommandProvider` resolves tokens
  * against the set registered for the given conversation URI, so only commands
  * the agent actually advertises become chips in the transcript.
- *
- * Usage (from AcpChatStore):
- *   registerConversationCommands(conversationId, () => this.commands.map(c => c.name));
- *   // on dispose:
- *   unregisterConversationCommands(conversationId);
  */
 
 import type { ChatCommandMeta, CommandProvider } from '@emdash/chat-ui';
 
-/** Module-level registry: conversationId → live command-name getter. */
-const registry = new Map<string, () => string[]>();
+// Task-scoped stores can overlap during the tab-close grace period after a move.
+// Prefer the newest live registration; each store releases only its own getter.
+const registry = new Map<string, Array<() => string[]>>();
 
 export function registerConversationCommands(uri: string, getNames: () => string[]): void {
-  registry.set(uri, getNames);
+  registry.set(uri, [...(registry.get(uri) ?? []), getNames]);
 }
 
-export function unregisterConversationCommands(uri: string): void {
-  registry.delete(uri);
+export function unregisterConversationCommands(uri: string, getNames: () => string[]): void {
+  const remaining = registry.get(uri)?.filter((owner) => owner !== getNames);
+  if (remaining?.length) registry.set(uri, remaining);
+  else registry.delete(uri);
 }
 
 /**
@@ -32,7 +30,7 @@ export function unregisterConversationCommands(uri: string): void {
 export const advertisedCommandProvider: CommandProvider = {
   resolve(token: string, uri?: string): ChatCommandMeta | null {
     if (!uri) return null;
-    const getNames = registry.get(uri);
+    const getNames = registry.get(uri)?.at(-1);
     if (!getNames) return null;
     const names = getNames();
     if (!names.includes(token)) return null;

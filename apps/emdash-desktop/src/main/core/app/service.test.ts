@@ -472,6 +472,30 @@ describe('AppService.openIn', () => {
     }
   );
 
+  it.each([
+    {
+      platform: 'darwin',
+      app: 'terminal',
+      name: '{{path_raw}}',
+      command: "open -a Terminal '/projects/{{path_raw}}'",
+    },
+    {
+      platform: 'linux',
+      app: 'cursor',
+      name: "it's {{path_raw}} notes",
+      command: "cursor '/projects/it'\\''s {{path_raw}} notes'",
+    },
+  ] as const)('opens a folder whose name contains placeholder text on $platform', async (row) => {
+    setPlatform(row.platform);
+    const target = `/projects/${row.name}`;
+    await appService.openIn({ app: row.app, path: target });
+    expect(mocks.exec).toHaveBeenCalledExactlyOnceWith(
+      row.command,
+      expect.objectContaining({ cwd: target }),
+      expect.any(Function)
+    );
+  });
+
   it.skipIf(process.platform === 'win32')(
     'opens the default Linux terminal through the shell fallback chain',
     async () => {

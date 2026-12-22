@@ -174,6 +174,37 @@ describe('NotificationService', () => {
     );
   });
 
+  it.each([2, 3])(
+    'summarizes a batch of %i grouped events with the unread group count',
+    async (events) => {
+      const clock = new ManualClock();
+      const systemSink = { id: 'system', deliver: vi.fn() };
+      service = new NotificationService({
+        store: new MemoryNotificationStore(),
+        clock,
+        routingContext: routingContext,
+      });
+      service.registerSink(systemSink);
+
+      let latestId = '';
+      for (let i = 0; i < events; i++) latestId = service.publish(input());
+      expect(feed(service)[latestId]?.count).toBe(events);
+
+      clock.runAll();
+
+      await vi.waitFor(() =>
+        expect(systemSink.deliver).toHaveBeenCalledWith(
+          expect.objectContaining({
+            summary: {
+              title: 'Codex - Task',
+              body: `Your agent is waiting for input (${events} notifications)`,
+            },
+          })
+        )
+      );
+    }
+  );
+
   it('emits delivery stream events', () => {
     service = new NotificationService({
       store: new MemoryNotificationStore(),

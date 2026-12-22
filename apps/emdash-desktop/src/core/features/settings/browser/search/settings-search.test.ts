@@ -70,6 +70,25 @@ describe('searchSettings', () => {
     expect(searchSettings('zzz-no-such-setting', FIXTURE_INDEX)).toEqual([]);
   });
 
+  it('treats hyphens in the query like spaces', () => {
+    expect(searchSettings('dark-mode', FIXTURE_INDEX).map((e) => e.id)).toEqual(['color-mode']);
+    expect(searchSettings('terminal-font-size', FIXTURE_INDEX).map((e) => e.id)).toEqual([
+      'terminal-font-size',
+    ]);
+  });
+
+  it('matches hyphenated labels from a spaced query', () => {
+    const index: SettingsSearchEntry[] = [
+      { id: 'auto-push-on-create', label: 'Auto-push on create', tab: 'repository' },
+    ];
+    expect(searchSettings('auto push', index).map((e) => e.id)).toEqual(['auto-push-on-create']);
+    expect(searchSettings('auto-push', index).map((e) => e.id)).toEqual(['auto-push-on-create']);
+  });
+
+  it('returns nothing for a punctuation-only query', () => {
+    expect(searchSettings('---', FIXTURE_INDEX)).toEqual([]);
+  });
+
   it('ignores extra whitespace between tokens', () => {
     expect(searchSettings('  terminal   font  ', FIXTURE_INDEX).map((e) => e.id)).toEqual([
       'terminal-font-size',

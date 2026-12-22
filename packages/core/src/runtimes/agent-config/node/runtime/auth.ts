@@ -28,7 +28,9 @@ import type { AgentConfigRuntimeDeps } from './types';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 30;
-const URL_PATTERN = /https?:\/\/[^\s"'<>]+/i;
+// SGR and charset designations can style just part of a URL without breaking it.
+const INLINE_STYLE_ESCAPES = /(?:\x1b\[|\x9b)[0-?]*m|\x1b[ -/]+[0-~]/g;
+const URL_PATTERN = /https?:\/\/[^\s"'<>\x00-\x1f\x7f-\x9f]+/i;
 
 export type LoginDimensions = {
   cols: number;
@@ -404,10 +406,8 @@ export class AgentAuthManager {
     chunk: string
   ): void {
     if (!this.isCurrentLogin(providerId, generation)) return;
-    const match = URL_PATTERN.exec(chunk);
-    if (!match) return;
-
-    const url = stripTrailingUrlPunctuation(match[0]);
+    const url = extractAuthUrl(chunk);
+    if (!url) return;
     if (seenUrls.has(url)) return;
     seenUrls.add(url);
 
@@ -438,10 +438,15 @@ export class AgentAuthManager {
   }
 
   private publishStatus(providerId: string, status: AgentAuthStatus): void {
-    this.publish(providerId, (current) => ({
-      status,
-      login: status.kind === 'authenticated' ? null : current.login,
-    }));
+    this.publish(providerId, (current) => {
+      // Reconfirming cached credentials is not the end of a running re-login.
+      const reauthRunning =
+        current.status.kind === 'authenticated' && this.loginLeases.has(providerId);
+      return {
+        status,
+        login: status.kind === 'authenticated' && !reauthRunning ? null : current.login,
+      };
+    });
   }
 
   private publish(
@@ -481,6 +486,12 @@ const isTrailingUrlPunctuation = isOneOf('),.;]');
 
 export function stripTrailingUrlPunctuation(url: string): string {
   return trimEndWhile(url, isTrailingUrlPunctuation);
+}
+
+export function extractAuthUrl(chunk: string): string | null {
+  // Keep OSC 8 targets: the first match ends at BEL or ST, before the (possibly wrapped) label.
+  const match = URL_PATTERN.exec(chunk.replace(INLINE_STYLE_ESCAPES, ''));
+  return match ? stripTrailingUrlPunctuation(match[0]) : null;
 }
 
 function statusKeyId({ providerId, epoch, fingerprint }: StatusKey): string {

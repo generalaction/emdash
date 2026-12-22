@@ -162,6 +162,40 @@ describe('project lifecycle config resolver', () => {
     });
   });
 
+  it('skips lifecycle scripts and team shell setup for untrusted worktrees', () => {
+    const resolved = resolveProjectConfig({
+      personalConfig: {
+        scripts: {
+          prepare: 'personal prepare',
+          setup: 'personal setup',
+          run: 'personal run',
+          teardown: 'personal teardown',
+        },
+        autoRunSetup: true,
+        autoRunRun: true,
+      },
+      workspaceConfig: {
+        scripts: {
+          prepare: 'team prepare',
+          setup: 'team setup',
+          run: 'team run',
+          teardown: 'team teardown',
+        },
+        shellSetup: 'team shell',
+      },
+      hostSettings: { shellSetup: 'host shell' },
+      untrusted: true,
+    }).resolved;
+
+    expect(resolved.prepare).toBeUndefined();
+    expect(resolved.setup).toBeUndefined();
+    expect(resolved.run).toBeUndefined();
+    expect(resolved.teardown).toBeUndefined();
+    expect(resolved.shellSetup).toEqual({ value: 'host shell', from: 'host-default' });
+    expect(resolved.autoRunSetup.value).toBe(false);
+    expect(resolved.autoRunRun.value).toBe(false);
+  });
+
   it('uses the host shell default when the workspace has no shell setup', () => {
     const resolved = resolveProjectConfig({
       personalConfig: {},

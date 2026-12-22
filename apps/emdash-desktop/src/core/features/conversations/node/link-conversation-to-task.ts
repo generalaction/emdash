@@ -1,8 +1,10 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
+import { mapConversationRowToConversation } from '@core/features/conversations/api/node/utils';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { tasks } from '@core/services/app-db/node/schema';
+import { conversationWireEvents } from './event-host';
 
 /**
  * The machine page's "link into a task" affordance (spec §8): task links are client
@@ -31,12 +33,26 @@ export async function linkConversationToTask(
     throw new Error(`Task ${input.taskId} was not found in project ${input.projectId}`);
   }
 
-  registry.annotate(input.conversationId, {
-    projectId: input.projectId,
-    taskId: input.taskId,
-  });
+  const { projectId, taskId } = input;
+  if (row.projectId === projectId && row.taskId === taskId) return;
 
-  appDbPokes.conversations.poke({ projectId: input.projectId, taskId: input.taskId });
+  const owner = { projectId, taskId };
+  const conversation = mapConversationRowToConversation({ ...row, ...owner });
+  if (!conversation || registry.annotate(row.id, owner) !== 1) {
+    throw new Error(`Could not link conversation ${row.id} to task ${taskId}`);
+  }
+
+  // Only task membership changed; the host conversation was neither destroyed nor started.
+  if (row.projectId !== null && row.taskId !== null) {
+    conversationWireEvents.emit(undefined, {
+      type: 'deleted',
+      conversationId: row.id,
+      projectId: row.projectId,
+      taskId: row.taskId,
+    });
+  }
+  conversationWireEvents.emit(undefined, { type: 'created', conversation });
+  appDbPokes.conversations.poke(owner);
   if (row.projectId && row.projectId !== input.projectId) {
     appDbPokes.conversations.poke({
       projectId: row.projectId,

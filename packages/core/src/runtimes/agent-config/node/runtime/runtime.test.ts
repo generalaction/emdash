@@ -259,7 +259,7 @@ describe('AgentConfigRuntime', () => {
       expect(created.data[0]?.installId).toBe('reviewer');
       expect(created.data[0]?.description).toBe('Review code changes');
     }
-    expect(removed).toEqual(ok([]));
+    expect(removed).toEqual(ok({ skills: [], notice: undefined }));
     await runtime.dispose();
   });
 
@@ -423,6 +423,28 @@ describe('AgentConfigRuntime', () => {
       expect(runtime.sendLoginInput('claude', 'code\n').success).toBe(false);
     });
     await runtime.dispose();
+  });
+
+  it('keeps a running re-login across an authenticated probe until its exit is refreshed', async ({
+    onTestFinished,
+  }) => {
+    const ptySpawner = makePtySpawner();
+    const { runtime } = makeRuntime({
+      ptySpawner,
+      authCheckStatus: async () => ({ kind: 'authenticated' }),
+    });
+    onTestFinished(() => runtime.dispose());
+    await runtime.refreshAuthStatus('claude');
+    await runtime.startLogin('claude', 'login');
+    const auth = () => runtime.install.getAuth('claude');
+    await runtime.refreshAuthStatus('claude');
+    expect(auth().login?.exit).toBeNull();
+    const exit = { exitCode: 0, signal: null };
+    ptySpawner.processes[0]!.emitExit(exit);
+    expect(auth().login?.exit).toEqual(exit);
+    await vi.waitFor(() =>
+      expect(auth()).toEqual({ status: { kind: 'authenticated' }, login: null })
+    );
   });
 
   it('deduplicates concurrent auth status refreshes', async () => {

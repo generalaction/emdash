@@ -21,8 +21,17 @@ export const HELD_INPUT_MAX_CHARS = 8_192;
  */
 export const HELD_INPUT_MAX_AGE_MS = 30_000;
 
-/** Why held type-ahead was refused: too much, too old, or keys were lost in the middle of it. */
-export type HeldInputRefusal = 'size' | 'age' | 'gap';
+/**
+ * Quiet period after input is refused before new input is accepted as a fresh burst instead of
+ * the tail of the interrupted line (#3489).
+ */
+export const REFUSED_BURST_PAUSE_MS = 1_000;
+
+/**
+ * Why input was refused: a hold cap (too much or too old), a gap in held input, or an unavailable
+ * session.
+ */
+export type HeldInputRefusal = 'size' | 'age' | 'gap' | 'unavailable';
 
 /**
  * Input the terminal generates itself rather than the user typing it: replies to queries in the
@@ -58,7 +67,7 @@ export type PtySessionOptions = {
    * session is ready: terminal type-ahead. Without it such input is dropped.
    */
   holdInputWhileConnecting?: boolean;
-  /** Called once per start or re-attach when a cap makes the session refuse input. */
+  /** Called once per refused burst or hold refusal. */
   onInputRefused?: (reason: HeldInputRefusal) => void;
   now?: () => number;
 };
@@ -70,14 +79,27 @@ export class PtySession {
   private version = 0;
   private lifetime = 0;
   private connectionRequested = false;
+  /** Whether this session has reached 'ready' at least once (initial startup is not an outage). */
+  private hasBeenReady = false;
   /** Input typed while the session cannot send (Host unavailable, re-attaching), per episode. */
   private readonly droppedInput: DroppedInputLog;
+  /** Tail input refused after recovery while a refused burst is still active (#3489). */
+  private readonly guardedInput: DroppedInputLog;
   /** Type-ahead held while connecting (in memory only; never logged). */
   private held: string[] = [];
   private heldChars = 0;
   private heldSince: number | undefined;
+  private heldLastAt: number | undefined;
   /** A cap was hit or keys were lost: refuse input until ready, so a replay never has a gap. */
   private refusing = false;
+  /**
+   * Timestamp of the latest user input refused while unavailable or during a refused burst.
+   * While new input arrives within the pause threshold, it belongs to the same interrupted burst
+   * and is refused so its tail never leaks into the shell as a fragment (#3489).
+   */
+  private refusedBurstLastAt: number | undefined;
+  /** Whether onInputRefused has already been called for the current refusal episode. */
+  private refusedBurstWarned = false;
   /** The latest size requested while not ready, applied once the session is ready. */
   private pendingSize: { cols: number; rows: number } | null = null;
 
@@ -92,18 +114,40 @@ export class PtySession {
   ) {
     this.droppedInput = new DroppedInputLog(
       'PtySession: dropped input while the session was unavailable',
-      { sessionId }
+      { sessionId },
+      () => this.now()
+    );
+    this.guardedInput = new DroppedInputLog(
+      'PtySession: refused remaining typing burst after outage recovery',
+      { sessionId },
+      () => this.now()
     );
     makeAutoObservable<
       this,
-      'droppedInput' | 'held' | 'heldChars' | 'heldSince' | 'refusing' | 'pendingSize' | 'options'
+      | 'hasBeenReady'
+      | 'droppedInput'
+      | 'guardedInput'
+      | 'held'
+      | 'heldChars'
+      | 'heldSince'
+      | 'heldLastAt'
+      | 'refusing'
+      | 'refusedBurstLastAt'
+      | 'refusedBurstWarned'
+      | 'pendingSize'
+      | 'options'
     >(this, {
       pty: false,
+      hasBeenReady: false,
       droppedInput: false,
+      guardedInput: false,
       held: false,
       heldChars: false,
       heldSince: false,
+      heldLastAt: false,
       refusing: false,
+      refusedBurstLastAt: false,
+      refusedBurstWarned: false,
       pendingSize: false,
       options: false,
     });
@@ -121,6 +165,11 @@ export class PtySession {
    */
   get showsTerminal(): boolean {
     return this.status !== 'disconnected' && this.pty !== null;
+  }
+
+  /** Whether ordinary user input (such as Escape) will be forwarded to the PTY right now. */
+  canAcceptUserInput(): boolean {
+    return this.status === 'ready' && this.canConnect() && !this.isInRefusedBurst(this.now());
   }
 
   async connect(): Promise<void> {
@@ -190,6 +239,7 @@ export class PtySession {
               // Report the previous episode before held sends start a new one.
               this.flushInputLogs();
               this.releaseHeld();
+              this.hasBeenReady = true;
               runInAction(() => {
                 this.status = 'ready';
               });
@@ -209,7 +259,12 @@ export class PtySession {
           runInAction(() => {
             this.status = 'disconnected';
           });
-          this.discardHeldInput();
+          if (this.hasBeenReady && this.held.length > 0) {
+            this.refuse('gap');
+            this.refusing = false;
+          } else {
+            this.discardHeldInput();
+          }
         }
       });
     this.connectPromise = promise;
@@ -221,13 +276,41 @@ export class PtySession {
     const pty = new FrontendPty(this.sessionId, undefined, this.onOpenFile, this.onOpenExternal, {
       connect: (terminal) => this.connector.connect(terminal),
       sendInput: (data) => {
+        if (!data) return;
+        if (isTerminalGeneratedInput(data)) {
+          if (this.status === 'ready' && this.canConnect()) {
+            this.connector.sendInput?.(data);
+          } else {
+            this.droppedInput.dropped(data);
+          }
+          return;
+        }
+        const now = this.now();
+        const inRefusedBurst = this.isInRefusedBurst(now);
         if (this.status === 'ready' && this.canConnect()) {
+          if (data === '\x03') {
+            // Deliberate Ctrl+C on a writable, ready PTY ends a refused burst.
+            this.clearRefusedBurst();
+            this.send(data);
+            return;
+          }
+          if (inRefusedBurst) {
+            this.recordGuardedInput(data, now);
+            return;
+          }
           this.send(data);
-        } else if (!this.holdsInput() || isTerminalGeneratedInput(data)) {
-          this.droppedInput.dropped(data);
+        } else if (!this.holdsInput()) {
+          if (!this.hasBeenReady && this.canConnect()) {
+            // Pane is still starting for the first time; drop silently as before (#3489).
+            this.droppedInput.dropped(data);
+          } else {
+            this.recordRefusedInput(data);
+          }
         } else if (!this.canConnect()) {
-          this.droppedInput.dropped(data);
-          this.interrupt();
+          if (this.held.length > 0) this.interrupt();
+          this.recordRefusedInput(data);
+        } else if (this.refusing || inRefusedBurst) {
+          this.recordRefusedInput(data);
         } else {
           this.hold(data);
         }
@@ -242,8 +325,9 @@ export class PtySession {
         }
       },
       dropped: (data) => {
-        this.droppedInput.dropped(data);
-        if (this.holdsInput()) this.interrupt();
+        if (!data) return;
+        if (this.holdsInput() && this.held.length > 0) this.interrupt();
+        this.recordRefusedInput(data);
       },
     });
     runInAction(() => {
@@ -254,17 +338,24 @@ export class PtySession {
 
   private send(data: string): void {
     this.droppedInput.flush();
+    this.guardedInput.flush();
     this.connector.sendInput?.(data);
   }
 
   private hold(data: string): void {
-    if (!this.refusing && this.isHeldTooOld()) this.refuse('age');
-    if (!this.refusing && this.heldChars + data.length > HELD_INPUT_MAX_CHARS) this.refuse('size');
-    if (this.refusing) {
+    const now = this.now();
+    if (this.isHeldTooOld()) {
+      this.refuse('age', now);
       this.droppedInput.dropped(data);
       return;
     }
-    this.heldSince ??= this.now();
+    if (this.heldChars + data.length > HELD_INPUT_MAX_CHARS) {
+      this.refuse('size', now);
+      this.droppedInput.dropped(data);
+      return;
+    }
+    this.heldSince ??= now;
+    this.heldLastAt = now;
     this.held.push(data);
     this.heldChars += data.length;
   }
@@ -274,8 +365,13 @@ export class PtySession {
     const wasRefusing = this.refusing;
     this.refusing = false;
     if (this.isHeldTooOld()) {
+      const lastHeldAt = this.heldLastAt;
       this.discardHeld();
-      if (!wasRefusing) this.options.onInputRefused?.('age');
+      if (!wasRefusing) {
+        if (lastHeldAt !== undefined) this.advanceRefusedBurst(lastHeldAt);
+        this.refusedBurstWarned = true;
+        this.options.onInputRefused?.('age');
+      }
     } else if (this.held.length > 0) {
       const data = this.held.join('');
       this.resetHeld();
@@ -294,11 +390,54 @@ export class PtySession {
     else this.refuse('gap');
   }
 
-  private refuse(reason: HeldInputRefusal): void {
+  private refuse(reason: HeldInputRefusal, burstAt?: number): void {
+    const now = this.now();
+    if (!this.refusing && !this.isInRefusedBurst(now)) {
+      this.refusedBurstWarned = false;
+    }
+    const lastHeldAt = this.heldLastAt;
     this.refusing = true;
-    // Too old, or a gap: what is held is not replayed either.
     if (reason !== 'size') this.discardHeld();
-    this.options.onInputRefused?.(reason);
+    this.advanceRefusedBurst(burstAt ?? lastHeldAt ?? now);
+    if (!this.refusedBurstWarned) {
+      this.refusedBurstWarned = true;
+      this.options.onInputRefused?.(reason);
+    }
+  }
+
+  private recordGuardedInput(data: string, now: number): void {
+    this.guardedInput.dropped(data);
+    this.refusedBurstLastAt = now;
+  }
+
+  private recordRefusedInput(data: string): void {
+    const now = this.now();
+    if (!this.refusing && !this.isInRefusedBurst(now)) {
+      this.refusedBurstWarned = false;
+    }
+    this.droppedInput.dropped(data);
+    this.advanceRefusedBurst(now);
+    if (!this.refusedBurstWarned) {
+      this.refusedBurstWarned = true;
+      this.options.onInputRefused?.('unavailable');
+    }
+  }
+
+  private advanceRefusedBurst(at: number): void {
+    this.refusedBurstLastAt =
+      this.refusedBurstLastAt !== undefined ? Math.max(this.refusedBurstLastAt, at) : at;
+  }
+
+  private isInRefusedBurst(now: number): boolean {
+    return (
+      this.refusedBurstLastAt !== undefined &&
+      now - this.refusedBurstLastAt < REFUSED_BURST_PAUSE_MS
+    );
+  }
+
+  private clearRefusedBurst(): void {
+    this.refusedBurstLastAt = undefined;
+    this.refusedBurstWarned = false;
   }
 
   private isHeldTooOld(): boolean {
@@ -315,19 +454,23 @@ export class PtySession {
     this.held = [];
     this.heldChars = 0;
     this.heldSince = undefined;
+    this.heldLastAt = undefined;
   }
 
   private now(): number {
-    return this.options.now?.() ?? Date.now();
+    return this.options.now?.() ?? performance.now();
   }
 
   private flushInputLogs(): void {
     this.droppedInput.flush();
+    this.guardedInput.flush();
     this.connector.flushInput?.();
   }
 
   dispose() {
+    this.hasBeenReady = false;
     this.discardHeldInput();
+    this.clearRefusedBurst();
     this.pendingSize = null;
     this.flushInputLogs();
     this.version++;

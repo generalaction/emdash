@@ -1,6 +1,7 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
 import { compileWorktreePayload } from '@emdash/core/runtimes/workspace-registry/api';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { conversationEvents } from '@core/features/conversations/api/node/conversation-events';
 import { WorkspaceCreations } from '@core/features/workspaces/api/node/registry-verbs';
 import type { TaskRow } from '@core/services/app-db/node/schema';
 import { createTask as createTaskOperation } from './createTask';
@@ -1023,6 +1024,27 @@ describe('createTask', () => {
       });
       // Host-first ordering: index registration precedes the desktop transaction.
       expect(hostConversations.create.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.transaction.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('emits conversation:created for the initial conversation after the desktop commit', async () => {
+      setupTransactionMock();
+      const created = vi.fn();
+      const off = conversationEvents.on('conversation:created', created);
+      try {
+        const result = await createTask(db, projects, hostIsReachable, worktreeParams);
+        expect(result.success).toBe(true);
+      } finally {
+        off();
+      }
+
+      // Domain listeners such as the search index only learn about conversations via this event.
+      expect(created).toHaveBeenCalledTimes(1);
+      expect(created).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'conv-1', projectId: 'project-1', taskId: 'task-1' })
+      );
+      expect(created.mock.invocationCallOrder[0]).toBeGreaterThan(
         mocks.transaction.mock.invocationCallOrder[0]
       );
     });

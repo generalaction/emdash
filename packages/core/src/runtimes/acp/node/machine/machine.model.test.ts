@@ -37,6 +37,7 @@ const HOLDING = [
   'T8-permission-answered-once',
   'T9-closed-no-pending-permission',
   'T10-agent-turn-only-when-ready',
+  'T11-closed-idle',
 ];
 
 describe('session machine: exhaustive within bounds', () => {
@@ -45,7 +46,7 @@ describe('session machine: exhaustive within bounds', () => {
     { maxPrompts: 3, maxPerms: 2, maxBg: 2 },
     { maxPrompts: 4, maxPerms: 1, maxBg: 1 },
   ])(
-    'holds T1–T10 and QO in every reachable state for %o',
+    'holds T1–T11 and QO in every reachable state for %o',
     (bounds) => {
       const result = explore(bounds);
       expect(result.states).toBeGreaterThan(1000);

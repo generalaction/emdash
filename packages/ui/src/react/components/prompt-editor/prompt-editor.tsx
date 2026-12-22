@@ -206,7 +206,24 @@ export const PromptEditor = forwardRef<PromptEditorRef, EditorViewProps>(
     const commandPopupItems = commandSuggestion.items.map(commandToPopupItem);
     return (
       <>
-        <div ref={attach} className={viewportClassName}>
+        <div
+          ref={attach}
+          className={viewportClassName}
+          onKeyDownCapture={(event) => {
+            // An active suggestion query can have no results. Only a mounted menu owns Escape.
+            if (
+              event.key !== 'Escape' ||
+              !props.onEscape ||
+              disabled ||
+              mentionPopupRef.current ||
+              commandPopupRef.current
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            props.onEscape();
+          }}
+        >
           <div className={cx(styles.editorWrapper, className)}>
             <EditorContent
               key={viewId}
@@ -221,7 +238,7 @@ export const PromptEditor = forwardRef<PromptEditorRef, EditorViewProps>(
             )}
           </div>
         </div>
-        {mentionSuggestion.items.length > 0 && (
+        {!disabled && mentionSuggestion.items.length > 0 && (
           <ComboboxPopup
             ref={mentionPopupRef}
             items={mentionPopupItems}
@@ -234,7 +251,7 @@ export const PromptEditor = forwardRef<PromptEditorRef, EditorViewProps>(
             }}
           />
         )}
-        {commandSuggestion.items.length > 0 && commandPopupOpen !== false && (
+        {!disabled && commandSuggestion.items.length > 0 && commandPopupOpen !== false && (
           <ComboboxPopup
             ref={commandPopupRef}
             items={commandPopupItems}

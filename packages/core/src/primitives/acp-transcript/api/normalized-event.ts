@@ -35,6 +35,14 @@ export type NormalizedToolLocation = {
 
 export type NormalizedToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
 
+// Adapters can interleave individual choices and groups. A restored transcript
+// must accept the same catalog as a live update, even though the SDK types
+// describe only homogeneous lists.
+type SelectConfig = Extract<SessionConfigOption, { type: 'select' }>;
+type TranscriptConfigOption =
+  | Exclude<SessionConfigOption, SelectConfig>
+  | (Omit<SelectConfig, 'options'> & { options: SelectConfig['options'][number][] });
+
 export type NormalizedEvent =
   | { kind: 'mcp_startup_failure'; server: string; error: string }
   | {
@@ -157,7 +165,7 @@ export type NormalizedEvent =
     }
   | {
       kind: 'config';
-      options: ReadonlyArray<SessionConfigOption>;
+      options: ReadonlyArray<TranscriptConfigOption>;
     }
   | {
       kind: 'commands';

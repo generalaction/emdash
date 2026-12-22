@@ -76,6 +76,11 @@ explicit Connect or Retry gets an attempt of its own, even if it lands while an 
 SSH, provisioning, the handshake, the SSH probe or its retry delay; that attempt verifies the daemon
 again, its start is not counted, and it resets the bound, as do Install, Start, Restart and Update.
 A successful Stop pauses automatic recovery; explicit actions resume it.
+After a launcher succeeds or reports that its detached child has not answered yet, both paths
+poll for a handshake from the installed version without starting it again. The operation deadline
+or the supervisor's preparation timeout bounds that wait; losing SSH ends it. Probes spend no
+automatic starts. If SSH interrupts the launch itself, reconnect may need one more launch because
+the first command's result is unknown.
 When the daemon must be installed or the user explicitly requests an update, the desktop downloads
 the channel pointer for its protocol major, then downloads and executes that version's immutable
 `apps/workspace-server/install.sh` on the remote with the selected version pinned. Canary desktops
@@ -150,7 +155,7 @@ The wire contract is versioned with a single [semver](https://semver.org) string
 [`packages/core/src/workspace-server/versions/index.ts`](../../packages/core/src/workspace-server/versions/index.ts):
 
 ```ts
-export const PROTOCOL_VERSION = '13.3.0';
+export const PROTOCOL_VERSION = '13.6.0';
 ```
 
 ### What each component means
@@ -302,6 +307,24 @@ Minors in protocol 13, and what each introduced:
   `refreshMcpServers` and `invalidateAuthStatus` procedures. A settings change only invalidates
   auth status; it never runs the agent CLI. Only the desktop main process fills these fields, from
   Settings; the renderer-facing `agents` and `mcp` contracts have no such fields.
+- **13.4**: ACP cancel can require a matching turn ID, and queue edits acknowledge only a
+  still-queued prompt. The desktop checks the current channel before either operation. A mixed
+  select catalog is sent as groups for 13.3 readers. The picker unwraps only groups marked
+  `ungrouped: true`, leaving provider groups, order and choice values intact.
+- **13.5** adds optional `source` to `conversations.rename`. An explicit ACP `manual`
+  rename protects the conversation title from `provider` projections at the host.
+  Below 13.5 the desktop omits the field on the current channel. Untagged writes
+  remain unconditional and clear protection, so every writer must support attribution.
+  Existing titles remain eligible. A downgraded host can overwrite the title. On upgrade
+  the private claim applies only if its digest still matches the stored title. An identical
+  legacy write cannot be distinguished from an unchanged title.
+
+- **13.6** adds optional `agentLinks` to catalog skills and an optional `notice` to
+  `agent-config.removeSkill`. These fields report agent-folder links and cleanup failures while
+  remaining compatible with 13.5 peers, which omit them. The
+  `workspaceRegistry.createWorktree` input also accepts an optional `untrusted` marker. Against a
+  13.5 server, a 13.6 client fails closed for `untrusted: true` and strips `untrusted: false`
+  before dispatching.
 
 A server below 13.3 ignores the optional environment fields and cannot serve the two 13.3
 procedures; against it the Settings → MCP list fails to load. The first release with protocol 13

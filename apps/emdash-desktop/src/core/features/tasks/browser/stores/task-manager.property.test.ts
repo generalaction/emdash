@@ -219,7 +219,7 @@ class Delete implements fc.AsyncCommand<Model, Real> {
     const store = r.manager.tasks.get(this.id);
     wire.deleteTasks.mockImplementationOnce(async () => {
       if (!this.succeeds) throw new Error('delete failed');
-      return { worktreeErrors: [] };
+      return { worktreeErrors: [], removedWorktreeTaskIds: [] };
     });
     await r.manager.deleteTasks([this.id]).catch(() => undefined);
     if (this.succeeds) m.server.delete(this.id);

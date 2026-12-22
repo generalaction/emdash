@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { POSIX_PATH_PROFILE, WIN32_PATH_PROFILE } from '#primitives/path/api';
 import { WorkspaceRecordStore, type DurableWorkspaceRecord } from './record-store';
 import { workspaceRecords } from './schema';
@@ -126,6 +126,67 @@ describe('workspace registry settings persistence', () => {
         },
       ]);
       expect(records.list()).toHaveLength(2);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('maintains the path index across insert, path move, delete, and collisions without full table scans', async () => {
+    const handle = await workspaceRegistryStore.openTemp();
+    try {
+      handle.db
+        .insert(workspaceRecords)
+        .values([
+          recordRow({ ...repositoryRecord(), id: 'repo-1', path: 'C:\\Alpha', createdAt: 2 }),
+          recordRow({ ...repositoryRecord(), id: 'repo-2', path: 'c:\\alpha', createdAt: 1 }),
+        ])
+        .run();
+
+      const records = new WorkspaceRecordStore(handle, WIN32_PATH_PROFILE);
+      const listSpy = vi.spyOn(records, 'list');
+
+      // Lazy index build + deterministic collision ordering
+      expect(records.recordsAtPath('C:\\ALPHA').map((record) => record.id)).toEqual([
+        'repo-2',
+        'repo-1',
+      ]);
+      expect(records.getByPath('C:\\ALPHA')?.id).toBe('repo-2');
+
+      // Insert after index initialization
+      const inserted = { ...repositoryRecord(), id: 'repo-3', path: 'C:\\Beta', createdAt: 3 };
+      records.insert(inserted);
+      expect(records.getByPath('c:\\beta')?.id).toBe('repo-3');
+
+      // Update with unchanged path keeps index intact
+      records.update({ ...inserted, updatedAt: 4 });
+      expect(records.getByPath('c:\\beta')?.id).toBe('repo-3');
+
+      // Update moving a record's path unindexes the old path and indexes the new path
+      records.update({ ...inserted, path: 'C:\\Gamma', updatedAt: 5 });
+      expect(records.getByPath('c:\\beta')).toBeNull();
+      expect(records.getByPath('c:\\gamma')?.id).toBe('repo-3');
+
+      // Deleting one colliding record leaves the sibling findable; deleting the last clears the bucket
+      const getSpy = vi.spyOn(records, 'get');
+      expect(records.delete('repo-2')).toBe(true);
+      getSpy.mockClear();
+      expect(records.recordsAtPath('c:\\alpha').map((record) => record.id)).toEqual(['repo-1']);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(getSpy).toHaveBeenCalledWith('repo-1');
+
+      expect(records.delete('repo-1')).toBe(true);
+      getSpy.mockClear();
+      expect(records.recordsAtPath('c:\\alpha')).toEqual([]);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(records.delete('does-not-exist')).toBe(false);
+
+      // Updating a non-existent record does not add a phantom entry to the path index
+      records.update({ ...repositoryRecord(), id: 'ghost-id', path: 'C:\\Ghost', updatedAt: 6 });
+      getSpy.mockClear();
+      expect(records.recordsAtPath('c:\\ghost')).toEqual([]);
+      expect(getSpy).not.toHaveBeenCalled();
+
+      expect(listSpy).not.toHaveBeenCalled();
     } finally {
       handle.close();
     }

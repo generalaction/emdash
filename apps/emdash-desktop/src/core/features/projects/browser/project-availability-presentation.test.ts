@@ -303,20 +303,21 @@ describe('slow connection indication', () => {
     expect(
       classifyProjectAvailability({ host: { kind: 'ssh', machineName: 'Orion' }, state: ready })
     ).toBeNull();
-    expect(
-      classifyProjectAvailability({
-        host: { kind: 'ssh', machineName: 'Orion' },
-        state: ready,
-        slow: true,
-      })
-    ).toEqual({
+    const slowBanner = classifyProjectAvailability({
+      host: { kind: 'ssh', machineName: 'Orion' },
+      state: ready,
+      slow: true,
+    });
+    expect(slowBanner).toEqual({
       severity: 'info',
       announcement: 'polite',
       title: 'Connection to Orion is slow',
-      detail: 'Waiting for data. Your work stays open and input is still sent.',
+      detail:
+        'Waiting for a response. Your work stays open, but anything you type now may be lost.',
       progress: true,
       actions: [],
     });
+    expect(slowBanner?.detail.toLowerCase()).not.toContain('still sent');
     expect(
       projectLiveActionDisabledReason({ host: { kind: 'ssh', machineName: 'Orion' }, state: ready })
     ).toBeNull();

@@ -18,7 +18,7 @@ import type { SuggestionOptions } from '@tiptap/suggestion';
 import { SlashCommandPill } from '../slash-command-pill';
 import type { CommandItem } from '../types';
 
-const slashCommandPluginKey = new PluginKey('slashCommand');
+export const slashCommandPluginKey = new PluginKey('slashCommand');
 
 function plainTextInsertContent(text: string) {
   const lines = text.length > 0 ? text.split(/\r?\n/) : [''];

@@ -1,9 +1,15 @@
 import { z } from 'zod';
-import { isSkillFolderName, isValidSkillName } from './validation';
+import { isSkillFolderName, isValidSkillName, skillNameProblem } from './validation';
+
+/** The refusal for an invalid skill name, saying when Windows reserves it. */
+const invalidName = (name: unknown) =>
+  typeof name === 'string' && skillNameProblem(name) === 'This name is reserved by Windows.'
+    ? 'Invalid skill name (reserved by Windows)'
+    : 'Invalid skill name';
 
 /** A skill name as stored on disk: one plain path segment, see `isValidSkillName`. */
 export const skillNameSchema = z.string().refine(isValidSkillName, {
-  message: 'Invalid skill name',
+  error: (issue) => invalidName(issue.input),
 });
 
 /** The folder of an existing skill: one path segment naming a direct child, see `isSkillFolderName`. */
@@ -19,6 +25,8 @@ export const skillFrontmatterSchema = z.object({
   metadata: z.record(z.string(), z.string()).optional(),
   'allowed-tools': z.string().optional(),
 });
+
+const names = z.array(z.string());
 
 export const catalogSkillSchema = z.object({
   id: z.string(),
@@ -38,6 +46,8 @@ export const catalogSkillSchema = z.object({
   frontmatter: skillFrontmatterSchema,
   installed: z.boolean(),
   localPath: z.string().optional(),
+  /** Agent skill folders that link to this skill, and those left alone (a different entry). */
+  agentLinks: z.object({ linked: names, skipped: names, failed: names }).optional(),
 });
 
 export const catalogIndexSchema = z.object({
@@ -58,7 +68,10 @@ export const skillInstallPayloadSchema = z
     iconUrl: z.string().optional(),
   })
   .refine((payload) => isValidSkillName(payload.installId ?? payload.id), {
-    message: 'Invalid skill name',
+    error: (issue) => {
+      const payload = issue.input as { id?: unknown; installId?: unknown };
+      return invalidName(payload.installId ?? payload.id);
+    },
   });
 
 export const createSkillInputSchema = z.object({

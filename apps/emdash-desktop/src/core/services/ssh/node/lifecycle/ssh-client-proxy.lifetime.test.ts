@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { Client, ClientChannel } from 'ssh2';
 import { describe, expect, it, vi } from 'vitest';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { SshClientProxy } from './ssh-client-proxy';
 
 function fakeClient() {
@@ -44,6 +45,33 @@ const operations = {
 };
 
 describe.each(Object.entries(operations))('%s connection lifetime', (_name, start) => {
+  it.each([
+    ['end', undefined],
+    ['error', Object.assign(new Error('Keepalive timeout'), { level: 'client-timeout' })],
+    ['error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
+    ['throw', new Error('Not connected')],
+    ['callback', new Error('No response from server')],
+  ] as const)(
+    'reports client loss (%s, %s) before the manager invalidates the proxy',
+    async (source, error) => {
+      const current = fakeClient();
+      const proxy = new SshClientProxy('test');
+      proxy.update(current.client);
+      if (source === 'throw')
+        current.open.mockImplementation(() => {
+          throw error;
+        });
+      if (source === 'callback')
+        current.open.mockImplementation((...args) => {
+          (args.at(-1) as (error: Error) => void)(error);
+        });
+      const pending = start(proxy);
+      if (source === 'end' || source === 'error') current.client.emit(source, error);
+      await expect(pending).rejects.toBeInstanceOf(SshConnectionFailure);
+      await expect(pending).rejects.toMatchObject({ kind: 'transport' });
+      expect(proxy.isConnected).toBe(true);
+    }
+  );
   it.each(['caller', 'invalidate', 'replace'] as const)(
     'cancels pending acquisition on %s',
     async (cause) => {

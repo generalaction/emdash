@@ -421,6 +421,79 @@ describe('FilesStore', () => {
     await waitFor(() => store.nodes.get('/repo/upload.txt')?.id === 'upload.txt');
   });
 
+  it('leaves no rows behind when uploaded files are deleted', async () => {
+    const { store, cellFor } = setup();
+    await store.start();
+    await waitFor(() => store.rootNodes.length === 2);
+    store.addOptimisticNodes([
+      { path: '/repo/a.txt', type: 'file' },
+      { path: '/repo/b.txt', type: 'file' },
+    ]);
+    cellFor('').set(
+      ready({ 'README.md': 'file', 'a.txt': 'file', 'b.txt': 'file', src: 'directory' })
+    );
+    await waitFor(() => store.nodes.get('/repo/b.txt')?.id === 'b.txt');
+
+    cellFor('').set(ready({ 'README.md': 'file', src: 'directory' }));
+
+    await waitFor(() => store.nodes.get('/repo/b.txt')?.id !== 'b.txt');
+    expect(store.rootNodes.map((node) => node.name)).toEqual(['src', 'README.md']);
+  });
+
+  it('leaves no row under the old name when an upload into a folder is renamed', async () => {
+    const { store, cellFor } = setup();
+    store.setExpandedPaths(['/repo/src']);
+    await store.start();
+    await waitFor(() => store.nodes.has('/repo/src/index.ts'));
+    store.addOptimisticNodes([{ path: '/repo/src/photo.png', type: 'file' }]);
+    cellFor('src').set(ready({ 'index.ts': 'file', 'photo.png': 'file' }));
+    await waitFor(() => store.nodes.get('/repo/src/photo.png')?.id === 'src/photo.png');
+
+    cellFor('src').set(ready({ 'index.ts': 'file', 'logo.png': 'file' }));
+
+    await waitFor(() => store.nodes.has('/repo/src/logo.png'));
+    expect(store.nodes.has('/repo/src/photo.png')).toBe(false);
+  });
+
+  it('keeps an upload row while only another folder lists a file of that name', async () => {
+    const { store, cellFor } = setup();
+    store.setExpandedPaths(['/repo/src']);
+    await store.start();
+    await waitFor(() => store.nodes.has('/repo/src/index.ts'));
+    store.addOptimisticNodes([{ path: '/repo/src/photo.png', type: 'file' }]);
+
+    cellFor('').set(ready({ 'README.md': 'file', 'photo.png': 'file', src: 'directory' }));
+
+    await waitFor(() => store.nodes.has('/repo/photo.png'));
+    expect(store.nodes.get('/repo/src/photo.png')?.id).toMatch(/^pending-upload:/);
+  });
+
+  it('drops the upload row of a file the tree excludes once the listing has it', async () => {
+    const { store, cellFor } = setup();
+    await store.start();
+    await waitFor(() => store.rootNodes.length === 2);
+    store.addOptimisticNodes([{ path: '/repo/.DS_Store', type: 'file' }]);
+    expect(store.nodes.has('/repo/.DS_Store')).toBe(true);
+
+    cellFor('').set(
+      ready({ '.DS_Store': 'file', 'README.md': 'file', 'notes.md': 'file', src: 'directory' })
+    );
+
+    await waitFor(() => store.nodes.has('/repo/notes.md'));
+    expect(store.nodes.has('/repo/.DS_Store')).toBe(false);
+  });
+
+  it('adds no upload row for a file the listing has and the tree excludes', async () => {
+    const { store } = setup({
+      folders: { '': ready({ '.DS_Store': 'file', 'README.md': 'file', src: 'directory' }) },
+    });
+    await store.start();
+    await waitFor(() => store.rootNodes.length === 2);
+
+    expect(store.addOptimisticNodes([{ path: '/repo/.DS_Store', type: 'file' }])).toEqual([]);
+    expect(store.nodes.has('/repo/.DS_Store')).toBe(false);
+  });
+
   it('routes write operations through the stateless fs verbs keyed by ResourceUri', async () => {
     const { store, fsCalls } = setup();
     await store.start();
@@ -447,6 +520,51 @@ describe('FilesStore', () => {
       uri: uri('/repo/src/index.ts'),
       recursive: true,
     });
+  });
+
+  it('keeps literal backslashes when mutating files at a POSIX workspace root', async () => {
+    const { store, fsCalls } = setup({ workspacePath: '/' });
+    const uri = (path: string) => encodeResourceUri(hostFileRefFromNativePath(path));
+
+    await expect(store.rename(String.raw`/a\plain.ts`, String.raw`b\plain.ts`)).resolves.toEqual(
+      ok(undefined)
+    );
+    await expect(store.move(String.raw`/a\plain.ts`, '/', String.raw`b\plain.ts`)).resolves.toEqual(
+      ok(undefined)
+    );
+    await expect(store.copy(String.raw`/a\plain.ts`, '/', String.raw`b\plain.ts`)).resolves.toEqual(
+      ok(undefined)
+    );
+
+    expect(fsCalls.map(({ name, input }) => ({ name, input }))).toEqual([
+      {
+        name: 'rename',
+        input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
+      },
+      {
+        name: 'move',
+        input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
+      },
+      {
+        name: 'copy',
+        input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
+      },
+    ]);
+  });
+
+  it('keeps normal nested mutation joins unchanged', async () => {
+    const { store, fsCalls } = setup();
+    const uri = (path: string) => encodeResourceUri(hostFileRefFromNativePath(path));
+
+    await expect(store.rename('/repo/README.md', 'README2.md')).resolves.toEqual(ok(undefined));
+    await expect(store.move('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
+    await expect(store.copy('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
+
+    expect(fsCalls.map(({ name, input }) => ({ name, input }))).toEqual([
+      { name: 'rename', input: { from: uri('/repo/README.md'), to: uri('/repo/README2.md') } },
+      { name: 'move', input: { from: uri('/repo/README.md'), to: uri('/repo/src/README.md') } },
+      { name: 'copy', input: { from: uri('/repo/README.md'), to: uri('/repo/src/README.md') } },
+    ]);
   });
 
   it('round-trips a UNC root through listing keys and filesystem mutations', async () => {

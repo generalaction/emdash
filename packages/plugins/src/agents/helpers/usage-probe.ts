@@ -3,6 +3,7 @@ import {
   createChildProcessTreeTerminator,
   planExecutableLaunch,
   toChildProcessLaunch,
+  withWindowsSafeExeSearchEnv,
 } from '@emdash/core/primitives/exec/node';
 import type { UsageProbeContext } from '@emdash/core/services/agent-plugins/api/plugins';
 import { runWithTimeout } from '@emdash/shared/scheduling';
@@ -30,17 +31,19 @@ export async function withUsageRpc<T>(
   read: (rpc: Rpc) => Promise<T>
 ): Promise<T> {
   ctx.signal.throwIfAborted();
+  const env =
+    process.platform === 'win32' ? withWindowsSafeExeSearchEnv(ctx.env, process.platform) : ctx.env;
   const plan = planExecutableLaunch({
     platform: process.platform,
     command: ctx.cli,
     args: ['app-server'],
     cwd: ctx.cwd,
-    env: ctx.env,
+    env,
   });
   const launch = toChildProcessLaunch(plan.invocation);
   const child = spawn(launch.executable, launch.args, {
     cwd: plan.cwd,
-    env: ctx.env,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,

@@ -21,13 +21,13 @@
     "tsx": "^4.22.4"
   },
   "engines": {
-    "node": ">=24.0.0",
+    "node": "^24.15.0 || >=26.0.0",
     "pnpm": ">=10.28.0"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "24.14.0",
+      "version": "24.15.0",
       "onFail": "download"
     }
   },
@@ -67,9 +67,16 @@
       "@openai/codex-win32-x64"
     ],
     "overrides": {
+      "@electron/rebuild@4.2.1>node-gyp": "13.2.0",
+      "@electron/universal>@electron/asar": "^4.3.4",
       "@hono/node-server": "^2.1.9",
       "@modelcontextprotocol/sdk": "^1.32.2",
+      "@vanilla-extract/css@1.20.1>css-what": "8.1.0",
+      "@vanilla-extract/css@1.21.3>css-what": "8.1.0",
       "@xmldom/xmldom@<0.8.15": "^0.8.15",
+      "app-builder-lib@26.15.2>tar": "8.1.8",
+      "app-builder-lib@26.18.0>tar": "8.1.8",
+      "app-builder-lib@>=26.0.0>@electron/asar": "^4.3.4",
       "axios": "^1.21.1",
       "baseline-browser-mapping@<2.11.0": "^2.11.39",
       "body-parser@>=2.0.0 <2.4.0": "^2.4.0",
@@ -77,7 +84,9 @@
       "brace-expansion@2": "^2.1.8",
       "brace-expansion@5": "^5.0.13",
       "browserslist@<=4.28.6": "^4.29.6",
-      "dompurify": "^3.4.18",
+      "css-select@5.2.2>css-what": "8.1.0",
+      "dompurify": "^3.5.2",
+      "electron-winstaller>@electron/asar": "^4.3.4",
       "esbuild@<=0.24.2": "^0.25.12",
       "fast-uri@>=3.0.0 <3.1.9": "^3.1.9",
       "follow-redirects": "^1.16.3",
@@ -87,18 +96,23 @@
       "ip-address@<=10.7.3": "^10.7.6",
       "js-yaml@>=4.0.0 <4.3.2": "^4.3.2",
       "katex@<0.18.2": "^0.19.1",
-      "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.10",
       "nanoid@<3.3.18": "^3.3.20",
       "node-abi": "^4.43.0",
-      "node-gyp>undici": "^7.30.2",
+      "node-gyp@12>undici": "^7.30.2",
       "qs@>=6.0.0 <6.16.1": "^6.17.1",
+      "semver@<5.7.3": "^5.7.3",
+      "semver@>=6.0.0 <6.3.2": "^6.3.2",
+      "semver@>=7.0.0 <7.8.6": "^7.8.6",
       "seroval@<1.6.11": "^1.6.12",
       "source-map-js@<1.2.2": "^1.2.4",
-      "tar@<=7.5.20": "^7.5.23",
       "undici@6": "^6.29.1",
       "undici@7": "^7.30.2",
       "vite-node>vite": "^7.3.8",
-      "zod": "^4.6.7"
+      "zod": "^4.6.7",
+      "http-cache-semantics": "4.3.0",
+      "plist": "5.0.1",
+      "parse5": "8.1.1"
     }
   }
 }

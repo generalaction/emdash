@@ -85,12 +85,13 @@ describe('workspace-server installer command', () => {
     });
     const layout = workspaceServerLayout('/home/devuser');
 
-    await installer.install({
+    const installed = await installer.install({
       connectionId: 'ssh-1',
       layout,
       version: '0.1.0-dev.abc123',
     });
 
+    expect(installed).toBe('0.1.0-dev.abc123');
     expect(ensureProxy).toHaveBeenCalledWith('ssh-1');
     expect(exec).toHaveBeenCalledWith(
       buildWorkspaceServerInstallCommand(installBaseUrl, '0.1.0-dev.abc123'),

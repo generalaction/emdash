@@ -142,6 +142,7 @@ describe('deleteTask', () => {
     };
     const telemetry = { capture: vi.fn() };
     const evictFileSearchRoot = vi.fn();
+    const forgetEditorBuffers = vi.fn();
     const dependencies: TaskDeletionDependencies = {
       db: fixture.db,
       runtimes,
@@ -149,8 +150,16 @@ describe('deleteTask', () => {
       getMementosRuntimeClient: async () => mementos as unknown as MementosRuntimeClient,
       telemetry,
       evictFileSearchRoot,
+      forgetEditorBuffers,
     };
-    return { dependencies, sessionCleanup, mementos, telemetry, evictFileSearchRoot };
+    return {
+      dependencies,
+      sessionCleanup,
+      mementos,
+      telemetry,
+      evictFileSearchRoot,
+      forgetEditorBuffers,
+    };
   }
 
   it('deletes desktop rows immediately and removes the worktree through the verb when reachable', async () => {
@@ -198,6 +207,37 @@ describe('deleteTask', () => {
     }
   );
 
+  it.each([
+    ['local', undefined, LOCAL_HOST_REF],
+    ['ssh', 'ssh-1', hostRef('remote', 'ssh-1')],
+  ] as const)(
+    'forgets unsaved-editor backups of a worktree it removed (%s)',
+    async (_label, sshConnectionId, expectedHost) => {
+      await seedTask({ sshConnectionId });
+      const { runtimes } = makeRuntimes();
+      const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
+
+      const result = await deleteTask(dependencies, { taskId: 'task-1' });
+
+      expect(result).toEqual({ success: true, data: { worktreeRemoved: true } });
+      expect(forgetEditorBuffers).toHaveBeenCalledExactlyOnceWith(
+        hostFileRefFromNativePath('/repo/.worktrees/example', sshConnectionId).path,
+        expectedHost
+      );
+    }
+  );
+
+  it('keeps unsaved-editor backups when the worktree stays on disk', async () => {
+    await seedTask();
+    const { runtimes } = makeRuntimes();
+    const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1', deleteWorktree: false });
+
+    expect(result).toEqual({ success: true, data: { worktreeRemoved: false } });
+    expect(forgetEditorBuffers).not.toHaveBeenCalled();
+  });
+
   it('passes deleteBranch through to the verb', async () => {
     await seedTask();
     const { registry, runtimes } = makeRuntimes();
@@ -237,10 +277,11 @@ describe('deleteTask', () => {
       success: false,
       error: { type: 'remove-failed', message: 'Directory not empty' },
     } as never);
-    const { dependencies, telemetry } = makeDependencies(runtimes);
+    const { dependencies, telemetry, forgetEditorBuffers } = makeDependencies(runtimes);
 
     const result = await deleteTask(dependencies, { taskId: 'task-1', deleteBranch: true });
 
+    expect(forgetEditorBuffers).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.type).toBe(WORKTREE_NOT_REMOVED);
@@ -292,13 +333,15 @@ describe('deleteTask', () => {
       workspaceId: 'workspace-1',
     });
     const { registry, runtimes } = makeRuntimes();
-    const { dependencies } = makeDependencies(runtimes);
+    const { dependencies, forgetEditorBuffers } = makeDependencies(runtimes);
 
     const result = await deleteTask(dependencies, { taskId: 'task-1' });
 
     expect(result.success).toBe(true);
     expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
     expect(registry.deleteWorktree).not.toHaveBeenCalled();
+    // The sibling task still uses these files, so their backups stay.
+    expect(forgetEditorBuffers).not.toHaveBeenCalled();
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
   });
 

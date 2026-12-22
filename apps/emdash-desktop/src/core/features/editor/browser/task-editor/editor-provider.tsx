@@ -76,7 +76,7 @@ export const EditorProvider = observer(function EditorProvider({
     editorScopeImplementation
   );
 
-  // Conflict dialog — shown when editorView.pendingConflictPath is set.
+  // Conflict dialog — shown for each path in editorView.pendingConflictPaths.
   const openConflictModal = useOpenModal('conflictDialog');
 
   // The directly-created Monaco editor for this pane.
@@ -225,30 +225,13 @@ export const EditorProvider = observer(function EditorProvider({
   );
 
   // ---------------------------------------------------------------------------
-  // Restore — re-apply crash-recovery buffer content for persisted open tabs.
-  // ---------------------------------------------------------------------------
-  useEffect(() => {
-    if (!taskId) return;
-    void editorView.restoreBuffers();
-    // oxlint-disable-next-line react/exhaustive-deps
-  }, [taskId]);
-
-  // ---------------------------------------------------------------------------
-  // Conflict dialog — reaction on pendingConflictPath shows the modal.
+  // Conflict dialog — one prompt per task, shared by its panes.
   // ---------------------------------------------------------------------------
   useEffect(
     () =>
-      autorun(() => {
-        const filePath = editorView.pendingConflictPath; // reactive
-        if (!filePath) return;
-        if (!editorView.openFilePaths.includes(filePath)) return;
-        void (async () => {
-          const outcome = await openConflictModal({ filePath });
-          if (outcome.success) {
-            void editorView.resolveConflict(outcome.data);
-          }
-        })();
-      }),
+      editorView.attachConflictPrompt((filePath, isFileOpen) =>
+        openConflictModal({ filePath, isFileOpen })
+      ),
     // oxlint-disable-next-line react/exhaustive-deps
     []
   );

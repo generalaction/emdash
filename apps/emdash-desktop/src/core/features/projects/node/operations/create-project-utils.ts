@@ -41,7 +41,8 @@ export async function resolveProjectBaseRef(
 export async function ensureProjectRepository(
   git: GitRuntimeClient,
   path: string,
-  initGitRepository?: boolean
+  initGitRepository?: boolean,
+  picked?: { isRoot(root: string): Promise<boolean>; init(): Promise<boolean> }
 ): Promise<Result<{ rootPath: string; baseRef: string }, CreateProjectError>> {
   const ensured = await git.ensureRepository({
     path: hostPathFromNative(path),
@@ -53,6 +54,22 @@ export async function ensureProjectRepository(
 
   try {
     const rootPath = nativePathFromHost(ensured.data.rootPath);
+    if (picked && !(await picked.isRoot(rootPath))) {
+      if (!initGitRepository)
+        return err({
+          type: 'invalid-directory',
+          path,
+          message: 'The repository root does not match the project path. Choose the folder again.',
+        });
+      // Published hosts consider an enclosing checkout "already initialized". Initialize
+      // the selected folder, then verify its own root before resolving the base branch.
+      try {
+        await picked.init();
+      } catch (error) {
+        return err({ type: 'init-failed', path, message: gitErrorMessage(error) });
+      }
+      return ensureProjectRepository(git, path, false, picked);
+    }
     const repository = repositorySelector(rootPath);
     const baseRef = await resolveProjectBaseRef(git, repository, ensured.data.baseRef);
     return ok({ rootPath, baseRef });

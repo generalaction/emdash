@@ -355,7 +355,7 @@ describe('workspace registry contract', () => {
     });
   });
 
-  it('resolves each worktree team config and preserves personal config on record writes', async () => {
+  it('resolves the project root team config for worktrees and preserves personal config on record writes', async () => {
     const repoPath = await makeRepo(root, 'config-repo');
     await fs.writeFile(
       path.join(repoPath, '.emdash.json'),
@@ -394,9 +394,9 @@ describe('workspace registry contract', () => {
       data: {
         repositoryId: 'ws-config-repo',
         resolved: {
-          preservePatterns: { value: ['worktree/**'], from: 'team' },
+          preservePatterns: { value: ['repo/**'], from: 'team' },
           setup: { value: 'personal setup', from: 'personal' },
-          run: { value: 'worktree run', from: 'team' },
+          run: { value: 'repo run', from: 'team' },
         },
       },
     });
@@ -435,23 +435,18 @@ describe('workspace registry contract', () => {
       data: {
         resolved: {
           setup: { value: 'personal setup', from: 'personal' },
-          run: { value: 'worktree run', from: 'team' },
+          run: { value: 'repo run', from: 'team' },
         },
         personalConfig: { scripts: { setup: 'personal setup' } },
         sources: {
-          preservePatterns: expect.arrayContaining([
+          preservePatterns: [
             expect.objectContaining({
               workspaceId: 'ws-config-repo',
               value: ['repo/**'],
             }),
-            expect.objectContaining({
-              workspaceId: 'ws-config-wt',
-              value: ['worktree/**'],
-            }),
-          ]),
+          ],
           run: expect.arrayContaining([
             expect.objectContaining({ workspaceId: 'ws-config-repo', value: 'repo run' }),
-            expect.objectContaining({ workspaceId: 'ws-config-wt', value: 'worktree run' }),
           ]),
         },
       },
@@ -602,7 +597,7 @@ describe('workspace registry contract', () => {
     }
   });
 
-  it('updates project config sources when project membership changes', async () => {
+  it('keeps project config sources rooted at the repository when membership changes', async () => {
     const repoPath = await makeRepo(root, 'live-membership');
     await fs.writeFile(
       path.join(repoPath, '.emdash.json'),
@@ -633,12 +628,9 @@ describe('workspace registry contract', () => {
 
     try {
       await eventually(async () => {
-        expect(snapshot(current).value?.sources.setup).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({ workspaceId: 'ws-live-membership' }),
-            expect.objectContaining({ workspaceId: 'wt-live-membership' }),
-          ])
-        );
+        expect(snapshot(current).value?.sources.setup).toEqual([
+          expect.objectContaining({ workspaceId: 'ws-live-membership' }),
+        ]);
       });
       await wire.client.deleteWorkspace({ workspaceId: 'wt-live-membership' });
       await eventually(async () => {
@@ -785,7 +777,7 @@ describe('workspace registry contract', () => {
       parentId: 'ws-repo',
       gitAdminName: 'hand-made',
       observedStatus: 'present',
-      config: { scripts: { run: true }, parseError: false },
+      config: { scripts: { run: false }, parseError: false },
     });
 
     // Deleted on disk: the adopted record follows the disk and disappears.

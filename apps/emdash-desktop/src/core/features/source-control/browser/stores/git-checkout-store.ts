@@ -106,6 +106,7 @@ export class GitCheckoutStore {
       hasData: computed,
       isLoading: computed,
       error: computed,
+      statusIssue: computed,
       isPublished: computed,
       remotesKnown: computed,
       remotesLoading: computed,
@@ -227,6 +228,13 @@ export class GitCheckoutStore {
 
   get isLoading(): boolean {
     return !this.hasData && this.syncError === null;
+  }
+
+  /** Only a failed status read makes file membership unknown. Diff metadata is optional. */
+  get statusIssue(): string | undefined {
+    if (this.status?.kind === 'error') return 'Git status unavailable';
+    if (this.status?.kind === 'too-many-files') return TOO_MANY_FILES_MSG;
+    return undefined;
   }
 
   get error(): string | undefined {

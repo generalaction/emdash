@@ -27,8 +27,13 @@ import {
 } from '@core/features/editor/contributions/browser/renderers/html-renderer';
 import { filesWireContract } from '@core/features/files/api';
 import type { FilesClient } from '@core/features/files/api/browser/client';
+import {
+  MAX_IMAGE_PREVIEW_BYTES,
+  readImageFile,
+} from '@core/features/files/api/browser/file-content';
 import { createFilesWireController } from '@core/features/files/node/wire-controller';
 import { DiffContentPreview } from '@core/features/source-control/browser/diff-view/main-panel/diff-file-renderer';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 
 // The renderer's files client, served by the real desktop wire controller and files runtime.
 const filesClient = vi.hoisted(() => ({ current: null as unknown, failRealPath: 0 }));
@@ -146,6 +151,34 @@ describe('workspace resource reader against the files runtime', () => {
     await expect(reader.readImage(path.join(project, 'dot.png'))).resolves.toBe(
       `data:image/png;base64,${PNG_1PX}`
     );
+  });
+
+  it('reads an image larger than the 200 KiB text read default in full', async () => {
+    const file = path.join(project, 'screenshot.png');
+    const bytes = Buffer.alloc(1024 * 1024, Buffer.from(PNG_1PX, 'base64'));
+    await writeFile(file, bytes);
+
+    // The editor's image tab and the image diff call readImageFile directly.
+    await expect(readImageFile(hostFileRefFromNativePath(file))).resolves.toMatchObject({
+      success: true,
+      data: { size: bytes.length, truncated: false },
+    });
+    const url = await createWorkspaceResourceReader(project, undefined).readImage(file);
+    const [header, payload = ''] = (url ?? '').split(',');
+    expect(header).toBe('data:image/png;base64');
+    expect(Buffer.from(payload, 'base64').equals(bytes)).toBe(true);
+  });
+
+  it('treats an image one byte over the image read limit as too large', async () => {
+    const file = path.join(project, 'oversized.png');
+    await writeFile(file, Buffer.alloc(MAX_IMAGE_PREVIEW_BYTES + 1));
+
+    await expect(readImageFile(hostFileRefFromNativePath(file))).resolves.toMatchObject({
+      success: true,
+      data: { size: MAX_IMAGE_PREVIEW_BYTES + 1, truncated: true },
+    });
+    const reader = createWorkspaceResourceReader(project, undefined);
+    await expect(reader.readImage(file)).resolves.toBeNull();
   });
 
   it('treats files that resolve outside the workspace as unreadable', async () => {

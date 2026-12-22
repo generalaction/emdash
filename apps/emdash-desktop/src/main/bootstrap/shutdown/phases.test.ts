@@ -102,7 +102,7 @@ describe('shutdown telemetry session lifecycle', () => {
 
     configureQuitCleanupServices({
       automations: { stop: vi.fn() },
-      editorBuffers: { dispose: vi.fn() },
+      editorBuffers: { dispose: vi.fn(), retryFailedClears: vi.fn() },
       projects: {
         dispose: vi.fn(async () => {}),
         release: vi.fn(async () => {}),

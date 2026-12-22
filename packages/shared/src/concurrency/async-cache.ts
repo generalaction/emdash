@@ -56,7 +56,11 @@ export function createAsyncCache<K, T>(options: CreateAsyncCacheOptions<K, T>): 
       const keyId = options.key(key);
       const entry = entries.get(keyId);
       if (entry?.promise) return entry.promise;
-      if (entry?.hasValue && entry.expiresAt > now()) return Promise.resolve(entry.value as T);
+      if (entry?.hasValue && entry.expiresAt > now()) {
+        // A hit makes the entry the most recently used, so eviction drops colder keys first.
+        touch(keyId, entry);
+        return Promise.resolve(entry.value as T);
+      }
       return load(keyId, key, entry);
     },
     refresh(key): Promise<T> {
@@ -87,8 +91,10 @@ export function createAsyncCache<K, T>(options: CreateAsyncCacheOptions<K, T>): 
         run: undefined,
         promise: undefined,
       };
+      // Re-insert so an overwritten key moves to the most recently used end.
+      entries.delete(keyId);
       entries.set(keyId, entry);
-      evictOverflow();
+      evictOverflow(keyId);
     },
     invalidate(key): void {
       const keyId = options.key(key);
@@ -134,7 +140,7 @@ export function createAsyncCache<K, T>(options: CreateAsyncCacheOptions<K, T>): 
         entry.run = undefined;
         entry.promise = undefined;
         touch(keyId, entry);
-        evictOverflow();
+        evictOverflow(keyId);
         return value;
       })
       .catch((error: unknown) => {
@@ -155,16 +161,12 @@ export function createAsyncCache<K, T>(options: CreateAsyncCacheOptions<K, T>): 
     entries.set(keyId, entry);
   }
 
-  function evictOverflow(): void {
-    while (entries.size > maxEntries) {
-      const oldest = entries.keys().next().value;
-      if (oldest === undefined) return;
-      const entry = entries.get(oldest);
-      if (entry?.promise) {
-        touch(oldest, entry);
-        return;
-      }
-      entries.delete(oldest);
+  function evictOverflow(keepKeyId?: string): void {
+    if (entries.size <= maxEntries) return;
+    for (const [keyId, entry] of entries) {
+      if (entries.size <= maxEntries) return;
+      if (entry.promise || keyId === keepKeyId) continue;
+      entries.delete(keyId);
     }
   }
 

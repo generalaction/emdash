@@ -265,8 +265,8 @@ export class AcpLiveSession {
     return this.client.changeQueuePromptOrder({ conversationId: this.conversationId, ids });
   }
 
-  cancelTurn(): Promise<Result<void, unknown>> {
-    return this.client.cancelTurn({ conversationId: this.conversationId });
+  cancelTurn(expectedTurnId?: string | null): Promise<Result<void, unknown>> {
+    return this.client.cancelTurn({ conversationId: this.conversationId, expectedTurnId });
   }
 
   setOption(configId: string, value: string | boolean) {

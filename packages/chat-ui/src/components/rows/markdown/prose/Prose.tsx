@@ -8,15 +8,10 @@ import {
   MentionIssueIcon,
   MentionSymbolIcon,
 } from '@components/primitives/icons';
-import type {
-  BulletLayout,
-  FragmentLayout,
-  LineLayout,
-  ProseLaidOut,
-} from '@core/layout/layout-types';
+import type { BulletLayout, LineLayout, ProseLaidOut } from '@core/layout/layout-types';
 import { mentionDisplayText } from '@core/markdown/document';
 import type { InlineMention, InlineRun } from '@core/markdown/document';
-import { For, Match, Show, Switch, createMemo, onMount } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, type JSX } from 'solid-js';
 import {
   bulletColor,
   commandChip,
@@ -34,9 +29,117 @@ import {
 } from './prose.css';
 import { streamWord } from '@styles/effects.css';
 
+// ── Compact per-fragment snapshot (no retained paragraph runs[] or slices) ────
+
+type CompactTextRun = {
+  readonly kind: 'text';
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly strike?: boolean;
+  readonly href?: string;
+};
+
+type CompactCodeRun = {
+  readonly kind: 'code';
+};
+
+type CompactBreakRun = {
+  readonly kind: 'break';
+};
+
+type CompactRun = CompactTextRun | CompactCodeRun | InlineMention | CompactBreakRun;
+
+type CompactFragment = {
+  readonly text: string;
+  readonly x: number;
+  readonly run: CompactRun;
+};
+
+const PLAIN_TEXT_RUN: CompactTextRun = Object.freeze({ kind: 'text' });
+const CODE_RUN: CompactCodeRun = Object.freeze({ kind: 'code' });
+const BREAK_RUN: CompactBreakRun = Object.freeze({ kind: 'break' });
+
+/**
+ * Copy a string into a standalone flat string so retained line fragments and
+ * DOM text nodes cannot pin an entire historical paragraph string via V8's
+ * SlicedString backing parent after the source run is replaced.
+ */
+function detachString(s: string): string {
+  const len = s.length;
+  if (len === 0) return '';
+  const CHUNK = 4096;
+  if (len <= CHUNK) {
+    const codes = new Array<number>(len);
+    for (let i = 0; i < len; i++) codes[i] = s.charCodeAt(i);
+    return String.fromCharCode(...codes);
+  }
+  let out = '';
+  for (let offset = 0; offset < len; offset += CHUNK) {
+    const end = Math.min(offset + CHUNK, len);
+    const chunkLen = end - offset;
+    const codes = new Array<number>(chunkLen);
+    for (let i = 0; i < chunkLen; i++) codes[i] = s.charCodeAt(offset + i);
+    out += String.fromCharCode(...codes);
+  }
+  return out;
+}
+
+function toCompactRun(run: InlineRun): CompactRun {
+  if (run.kind === 'text') {
+    if (!run.bold && !run.italic && !run.strike && run.href === undefined) {
+      return PLAIN_TEXT_RUN;
+    }
+    return {
+      kind: 'text',
+      bold: run.bold,
+      italic: run.italic,
+      strike: run.strike,
+      href: run.href !== undefined ? detachString(run.href) : undefined,
+    };
+  }
+  if (run.kind === 'code') return CODE_RUN;
+  if (run.kind === 'break') return BREAK_RUN;
+  return {
+    kind: 'mention',
+    label: detachString(run.label),
+    tone: run.tone !== undefined ? detachString(run.tone) : undefined,
+    id: run.id !== undefined ? detachString(run.id) : undefined,
+    literalBackslash: run.literalBackslash,
+    name: run.name !== undefined ? detachString(run.name) : undefined,
+    mentionKind: run.mentionKind,
+    iconClass: run.iconClass !== undefined ? detachString(run.iconClass) : undefined,
+    iconUrl: run.iconUrl !== undefined ? detachString(run.iconUrl) : undefined,
+  };
+}
+
+function compactRunMatches(compact: CompactRun, run: InlineRun | undefined): boolean {
+  if (!run || compact.kind !== run.kind) return false;
+  if (compact.kind === 'text' && run.kind === 'text') {
+    return (
+      Boolean(compact.bold) === Boolean(run.bold) &&
+      Boolean(compact.italic) === Boolean(run.italic) &&
+      Boolean(compact.strike) === Boolean(run.strike) &&
+      compact.href === run.href
+    );
+  }
+  if (compact.kind === 'mention' && run.kind === 'mention') {
+    return (
+      compact.label === run.label &&
+      compact.id === run.id &&
+      compact.name === run.name &&
+      compact.tone === run.tone &&
+      compact.mentionKind === run.mentionKind &&
+      compact.literalBackslash === run.literalBackslash &&
+      compact.iconClass === run.iconClass &&
+      compact.iconUrl === run.iconUrl
+    );
+  }
+  return true;
+}
+
 // ── Fragment ──────────────────────────────────────────────────────────────────
 
-function fragKey(run: InlineRun, variant: string): string {
+function fragKey(run: CompactRun, variant: string): string {
   if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(variant)) return `pf--${variant}`;
   if (run.kind === 'code') return 'pf--inline-code';
   if (run.kind === 'mention') return 'pf--mention';
@@ -49,11 +152,11 @@ function fragKey(run: InlineRun, variant: string): string {
   return 'pf--body';
 }
 
-function fragVisualClass(run: InlineRun, variant: string): string {
+function fragVisualClass(run: CompactRun, variant: string): string {
   if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(variant)) return '';
   if (run.kind === 'code') return inlineCodeChip;
   if (run.kind === 'mention') {
-    const mention = run as InlineMention;
+    const mention = run;
     // Slash-command chips use a dedicated style.
     if (mention.tone === 'command') return commandChip;
     // Resolved context mentions use per-kind background colors.
@@ -67,44 +170,99 @@ function fragVisualClass(run: InlineRun, variant: string): string {
 
 // ── Word-splitting for streaming animation ────────────────────────────────────
 
-/**
- * Split a fragment's text into alternating word/space runs, preserving
- * `white-space: pre` semantics (no trimming, no merging of spaces).
- * Returns [text, isWord] pairs.
- */
-function splitFragmentWords(text: string): Array<[string, boolean]> {
-  const parts = text.split(/(\s+)/);
-  const result: Array<[string, boolean]> = [];
-  for (const p of parts) {
-    if (p.length === 0) continue;
-    result.push([p, /\S/.test(p)]);
+function isWhitespaceAt(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (code <= 0x20) {
+    return (
+      code === 0x20 ||
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      code === 0x0c ||
+      code === 0x0b
+    );
   }
-  return result;
+  return code >= 0xa0 && /\s/.test(text[index]);
+}
+
+/**
+ * Count non-whitespace words in a text fragment without allocating split arrays.
+ * Matches `text.split(/\s+/).filter((w) => w.length > 0).length` identically.
+ */
+function countFragmentWords(text: string): number {
+  let count = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    if (isWhitespaceAt(text, i)) {
+      inWord = false;
+    } else if (!inWord) {
+      inWord = true;
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Render a streaming text fragment that contains at least one newly-revealed word.
+ * Already-revealed words (and surrounding whitespace) before the frontier are kept
+ * as a single plain-text prefix; words at or past the frontier get `streamWord`
+ * spans while preserving exact `white-space: pre` whitespace.
+ */
+function renderStreamingFragmentNodes(
+  text: string,
+  wordOffset: number,
+  frontier: number
+): JSX.Element[] {
+  const nodes: JSX.Element[] = [];
+  let wordIdx = wordOffset;
+  let plainStart = 0;
+  let i = 0;
+
+  while (i < text.length) {
+    while (i < text.length && isWhitespaceAt(text, i)) i++;
+    if (i >= text.length) break;
+    const wordStart = i;
+    while (i < text.length && !isWhitespaceAt(text, i)) i++;
+    const idx = wordIdx++;
+    if (idx >= frontier) {
+      if (wordStart > plainStart) {
+        nodes.push(text.slice(plainStart, wordStart));
+      }
+      nodes.push(<span class={streamWord}>{text.slice(wordStart, i)}</span>);
+      plainStart = i;
+    }
+  }
+
+  if (plainStart < text.length) {
+    nodes.push(text.slice(plainStart));
+  }
+
+  return nodes;
 }
 
 // ── Fragment ──────────────────────────────────────────────────────────────────
 
 function ProseFragment(props: {
-  run: InlineRun;
-  frag: FragmentLayout;
+  frag: CompactFragment;
   variant: string;
   blockId: string;
   /** Absolute word index of the first word in this fragment (0-based). Set only when streaming. */
   wordOffset?: number;
-  /** Total word count in the block. Set only when streaming. */
-  totalWords?: number;
   /** Frontier: words already revealed on the previous render. Set only when streaming. */
   frontier?: number;
 }) {
   const commands = useCommands();
   const chips = useTheme()().chips;
-  const key = fragKey(props.run, props.variant);
+  const run = props.frag.run;
+  const blockId = props.blockId;
+  const key = fragKey(run, props.variant);
   const moduleCls = [pf, pfVariants[key]].filter(Boolean).join(' ');
-  const visualCls = fragVisualClass(props.run, props.variant);
+  const visualCls = fragVisualClass(run, props.variant);
   const cls = visualCls ? `${moduleCls} ${visualCls}` : moduleCls;
 
-  if (props.run.kind === 'text' && props.run.href) {
-    const href = props.run.href;
+  if (run.kind === 'text' && run.href) {
+    const href = run.href;
     const classification = () => commands().classifyLink?.(href);
 
     const handleClick = (e: MouseEvent) => {
@@ -114,7 +272,7 @@ function ProseFragment(props: {
         commands().onOpenFile?.({
           path: result.path,
           ...(result.line === undefined ? {} : { line: result.line }),
-          itemId: props.blockId,
+          itemId: blockId,
           source: 'prose-link',
         });
       }
@@ -136,8 +294,8 @@ function ProseFragment(props: {
     );
   }
 
-  if (props.run.kind === 'mention' && (props.run as InlineMention).mentionKind) {
-    const mention = props.run as InlineMention;
+  if (run.kind === 'mention' && run.mentionKind) {
+    const mention = run;
     // Mentions are not split; fade as a single unit when streaming.
     const isNew =
       props.wordOffset !== undefined &&
@@ -150,8 +308,9 @@ function ProseFragment(props: {
         id: mention.id ?? mention.label,
         label: mention.label,
         kind: mention.mentionKind,
-        itemId: props.blockId,
+        itemId: blockId,
         source: 'prose-mention',
+        ...(mention.literalBackslash && { literalBackslash: true }),
       });
     };
     const isClickable = () => !!commands().onClickMention;
@@ -217,25 +376,13 @@ function ProseFragment(props: {
   }
 
   // Plain text (body / bold / italic / code chip / plain mention).
-  // When streaming, split into per-word spans and animate the new tail.
-  const isStreaming =
-    props.wordOffset !== undefined &&
-    props.frontier !== undefined &&
-    props.totalWords !== undefined;
-
-  if (isStreaming && props.run.kind === 'text' && !/^\s+$/.test(props.frag.text)) {
-    const wordPairs = splitFragmentWords(props.frag.text);
-    let localIdx = props.wordOffset!;
+  // Only split into animated word spans when this fragment actually contains
+  // words at or past the streaming frontier; already-revealed fragments stay
+  // plain text.
+  if (props.wordOffset !== undefined && props.frontier !== undefined && run.kind === 'text') {
     return (
       <span class={cls} style={{ left: `${props.frag.x}px` }}>
-        <For each={wordPairs}>
-          {([chunk, isWord]) => {
-            if (!isWord) return <>{chunk}</>;
-            const idx = localIdx++;
-            const isNew = idx >= props.frontier!;
-            return isNew ? <span class={streamWord}>{chunk}</span> : <>{chunk}</>;
-          }}
-        </For>
+        {renderStreamingFragmentNodes(props.frag.text, props.wordOffset, props.frontier)}
       </span>
     );
   }
@@ -249,41 +396,38 @@ function ProseFragment(props: {
 
 // ── Line ──────────────────────────────────────────────────────────────────────
 
-function ProseLine(props: {
-  line: LineLayout;
-  lineHeight: number;
-  runs: InlineRun[];
-  variant: string;
-  blockId: string;
-  /** Per-fragment word offsets. Present only when streaming. */
-  fragWordOffsets?: number[];
-  totalWords?: number;
-  frontier?: number;
-}) {
+function renderLineBreak() {
+  return <br />;
+}
+
+function ProseLine(props: { entry: RenderedLine }) {
+  const entry = props.entry;
   return (
     <div
       class={pline}
       style={{
-        top: `${props.line.top}px`,
-        left: `${props.line.left}px`,
-        height: `${props.lineHeight}px`,
+        top: `${entry.top}px`,
+        left: `${entry.left}px`,
+        height: `${entry.lineHeight}px`,
       }}
     >
-      <For each={props.line.fragments}>
-        {(frag, i) => {
-          const run = props.runs[frag.runIndex];
-          return run ? (
-            <ProseFragment
-              run={run}
-              frag={frag}
-              variant={props.variant}
-              blockId={props.blockId}
-              wordOffset={props.fragWordOffsets?.[i()]}
-              totalWords={props.totalWords}
-              frontier={props.frontier}
-            />
-          ) : null;
-        }}
+      {/* A direct br in the flex row makes Chromium resolve drags past the last
+          glyph to the start of the row. Keep the separator out of that hit test. */}
+      {entry.breaksBefore ? (
+        <span aria-hidden="true" style={{ position: 'absolute' }}>
+          {Array.from({ length: entry.breaksBefore }, renderLineBreak)}
+        </span>
+      ) : null}
+      <For each={entry.fragments}>
+        {(frag, i) => (
+          <ProseFragment
+            frag={frag}
+            variant={entry.variant}
+            blockId={entry.blockId}
+            wordOffset={entry.fragWordOffsets?.[i()]}
+            frontier={entry.frontier}
+          />
+        )}
       </For>
     </div>
   );
@@ -295,7 +439,11 @@ function ProseBullet(props: { bullet: BulletLayout }) {
   return (
     <span
       class={`${pbullet} ${bulletColor}`}
-      style={{ left: `${props.bullet.x}px`, top: `${props.bullet.top}px` }}
+      style={{
+        left: `${props.bullet.x}px`,
+        top: `${props.bullet.top}px`,
+        'user-select': 'none',
+      }}
       aria-hidden="true"
     >
       {props.bullet.char}
@@ -307,68 +455,234 @@ function ProseQuoteRail(props: { left: number }) {
   return <div class={`${pquoteRail} ${quoteRailBar}`} style={{ left: `${props.left}px` }} />;
 }
 
+// ── Line equality for incremental Prose updates ───────────────────────────────
+
+type RenderedLine = {
+  readonly breaksBefore: number | undefined;
+  readonly top: number;
+  readonly left: number;
+  readonly lineHeight: number;
+  readonly variant: string;
+  readonly blockId: string;
+  readonly fragments: CompactFragment[];
+  readonly fragWordOffsets: Array<number | undefined> | undefined;
+  readonly frontier: number | undefined;
+  wordCount: number;
+};
+
+function lineContentEqual(
+  prev: RenderedLine,
+  line: LineLayout,
+  lineHeight: number,
+  runs: InlineRun[],
+  variant: string,
+  blockId: string
+): boolean {
+  if (
+    prev.variant !== variant ||
+    prev.blockId !== blockId ||
+    prev.lineHeight !== lineHeight ||
+    prev.breaksBefore !== line.breaksBefore ||
+    prev.top !== line.top ||
+    prev.left !== line.left
+  ) {
+    return false;
+  }
+  const prevFrags = prev.fragments;
+  const nextFrags = line.fragments;
+  let pi = 0;
+  for (let i = 0; i < nextFrags.length; i++) {
+    const nf = nextFrags[i];
+    const run = runs[nf.runIndex];
+    if (!run) continue;
+    if (pi >= prevFrags.length) return false;
+    const pf = prevFrags[pi++];
+    if (pf.text !== nf.text || pf.x !== nf.x) return false;
+    if (!compactRunMatches(pf.run, run)) return false;
+  }
+  return pi === prevFrags.length;
+}
+
+function buildRenderedLine(
+  line: LineLayout,
+  lineHeight: number,
+  runs: InlineRun[],
+  variant: string,
+  blockId: string,
+  rawOffsets: Array<number | undefined> | undefined,
+  frontier: number | undefined,
+  wordCount: number
+): RenderedLine {
+  const srcFrags = line.fragments;
+  const fragments: CompactFragment[] = [];
+  let compactOffsets: Array<number | undefined> | undefined;
+
+  for (let i = 0; i < srcFrags.length; i++) {
+    const nf = srcFrags[i];
+    const run = runs[nf.runIndex];
+    if (!run) continue;
+    const ci = fragments.length;
+    fragments.push({
+      text: detachString(nf.text),
+      x: nf.x,
+      run: toCompactRun(run),
+    });
+    const off = rawOffsets?.[i];
+    if (off !== undefined) {
+      compactOffsets ??= new Array<number | undefined>(srcFrags.length);
+      compactOffsets[ci] = off;
+    }
+  }
+
+  return {
+    breaksBefore: line.breaksBefore,
+    top: line.top,
+    left: line.left,
+    lineHeight,
+    variant,
+    blockId,
+    fragments,
+    fragWordOffsets: compactOffsets,
+    frontier: compactOffsets ? frontier : undefined,
+    wordCount,
+  };
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 export type ProseProps = {
   block: ProseLaidOut;
   runs: InlineRun[];
   variant: string;
+  /** Optional reactive tick used to settle streaming word spans on unchanged blocks. */
+  animPass?: number;
 };
 
 export function Prose(props: ProseProps) {
   const streamAnim = useStreamAnimation();
 
-  // Pre-compute per-fragment word offsets, the block total, and a per-line
-  // base-flat index so that ProseFragment can determine whether each word is
-  // new without scanning the whole block. Rebuilt whenever lines/runs change
-  // (i.e. each streaming tick).
-  //
-  // lineBaseFlat[i] = total fragment count across lines 0…i-1, so a fragment
-  // at (lineIdx, fragIdx) maps to fragWordOffsets[lineBaseFlat[lineIdx] + fragIdx]
-  // in O(1) rather than summing per-line counts on every access (was O(lines^2)).
-  const fragData = createMemo<{
-    fragWordOffsets: number[];
-    lineBaseFlat: number[];
-    totalWords: number;
-    frontier: number;
-  } | null>(() => {
-    if (!streamAnim) return null;
+  // Reconcile lines against the previous render so growing prose blocks keep
+  // unchanged, already-revealed line DOM nodes mounted without retaining old
+  // paragraph-wide `runs[]` arrays or V8 sliced-string backing buffers.
+  let prevRendered: RenderedLine[] = [];
 
-    const offsets: number[] = [];
-    const lineBaseFlat: number[] = [];
-    let cursor = 0;
-
-    for (const line of props.block.lines) {
-      lineBaseFlat.push(offsets.length);
-      for (const frag of line.fragments) {
-        offsets.push(cursor);
-        const run = props.runs[frag.runIndex];
-        if (run && run.kind === 'text' && !/^\s+$/.test(frag.text)) {
-          // Count only non-space words (matching splitFragmentWords logic).
-          const words = frag.text.split(/\s+/).filter((w) => w.length > 0);
-          cursor += words.length;
-        } else if (run && run.kind !== 'text') {
-          // Non-text runs (code chip, mention) count as 1 unit.
-          cursor += 1;
-        }
-        // Pure-whitespace fragments and breaks contribute 0.
+  const rendered = createMemo<{ lines: RenderedLine[]; totalWords: number; blockId: string }>(
+    () => {
+      const block = props.block;
+      const runs = props.runs;
+      const variant = props.variant;
+      const blockId = detachString(block.id);
+      const lineHeight = block.lineHeight;
+      const lines = block.lines;
+      const isStreaming = Boolean(streamAnim?.streaming());
+      if (isStreaming) {
+        // Subscribe to animPass only while streaming so settled blocks drop
+        // finished streamWord spans on the following frame.
+        void props.animPass;
       }
+
+      const frontier = isStreaming && streamAnim ? (streamAnim.frontier.get(block.id) ?? 0) : 0;
+      const nextRendered = new Array<RenderedLine>(lines.length);
+      let cursor = 0;
+
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li];
+        const prev = prevRendered[li];
+
+        if (!isStreaming) {
+          if (
+            prev !== undefined &&
+            prev.fragWordOffsets === undefined &&
+            lineContentEqual(prev, line, lineHeight, runs, variant, blockId)
+          ) {
+            nextRendered[li] = prev;
+          } else {
+            nextRendered[li] = buildRenderedLine(
+              line,
+              lineHeight,
+              runs,
+              variant,
+              blockId,
+              undefined,
+              undefined,
+              -1
+            );
+          }
+          continue;
+        }
+
+        // Fast path while streaming: if this line's geometry, text, and inline
+        // styles are identical to the previous frame AND it already contains zero
+        // streamWord spans AND all of its words are below the frontier, reuse the
+        // exact RenderedLine object so Solid <For> leaves its DOM untouched.
+        if (
+          prev !== undefined &&
+          prev.fragWordOffsets === undefined &&
+          prev.wordCount >= 0 &&
+          cursor + prev.wordCount <= frontier &&
+          lineContentEqual(prev, line, lineHeight, runs, variant, blockId)
+        ) {
+          cursor += prev.wordCount;
+          nextRendered[li] = prev;
+          continue;
+        }
+
+        const frags = line.fragments;
+        let offsetsForLine: Array<number | undefined> | undefined;
+        let lineWords = 0;
+        for (let fi = 0; fi < frags.length; fi++) {
+          const frag = frags[fi];
+          const run = runs[frag.runIndex];
+          let wc = 0;
+          if (run && run.kind === 'text') {
+            wc = countFragmentWords(frag.text);
+          } else if (run && run.kind !== 'break') {
+            // Non-text runs (code chip, mention) count as 1 unit.
+            wc = 1;
+          }
+          if (wc > 0 && cursor + wc > frontier) {
+            offsetsForLine ??= new Array<number | undefined>(frags.length);
+            offsetsForLine[fi] = cursor;
+          }
+          cursor += wc;
+          lineWords += wc;
+        }
+
+        // Also reuse if the previous frame had a cached wordCount of 0 (e.g. from
+        // non-streaming) or had identical content with no streaming spans needed.
+        if (
+          prev !== undefined &&
+          prev.fragWordOffsets === undefined &&
+          offsetsForLine === undefined &&
+          lineContentEqual(prev, line, lineHeight, runs, variant, blockId)
+        ) {
+          prev.wordCount = lineWords;
+          nextRendered[li] = prev;
+        } else {
+          nextRendered[li] = buildRenderedLine(
+            line,
+            lineHeight,
+            runs,
+            variant,
+            blockId,
+            offsetsForLine,
+            frontier,
+            lineWords
+          );
+        }
+      }
+
+      prevRendered = nextRendered;
+      return { lines: nextRendered, totalWords: cursor, blockId };
     }
+  );
 
-    return {
-      fragWordOffsets: offsets,
-      lineBaseFlat,
-      totalWords: cursor,
-      frontier: streamAnim.frontier.get(props.block.id) ?? 0,
-    };
-  });
-
-  // After rendering, advance the frontier so the next chunk only animates
-  // words appended after this render.
-  onMount(() => {
-    if (!streamAnim) return;
-    const d = fragData();
-    if (d) streamAnim.frontier.set(props.block.id, d.totalWords);
+  // After each streaming render commits, advance the frontier so the next
+  // chunk only animates words appended after this render.
+  createEffect(() => {
+    if (!streamAnim?.streaming()) return;
+    const d = rendered();
+    streamAnim.frontier.set(d.blockId, d.totalWords);
   });
 
   return (
@@ -377,27 +691,7 @@ export function Prose(props: ProseProps) {
         <ProseQuoteRail left={(props.block.lines[0]?.left ?? 18) - 10} />
       </Show>
       <Show when={props.block.bullet}>{(bullet) => <ProseBullet bullet={bullet()} />}</Show>
-      <For each={props.block.lines}>
-        {(line, lineIdx) => {
-          const d = fragData();
-          // Build per-fragment offset array for this line using O(1) prefix lookup.
-          const lineFragOffsets = d
-            ? line.fragments.map((_, fi) => d.fragWordOffsets[d.lineBaseFlat[lineIdx()] + fi] ?? 0)
-            : undefined;
-          return (
-            <ProseLine
-              line={line}
-              lineHeight={props.block.lineHeight}
-              runs={props.runs}
-              variant={props.variant}
-              blockId={props.block.id}
-              fragWordOffsets={lineFragOffsets}
-              totalWords={d?.totalWords}
-              frontier={d?.frontier}
-            />
-          );
-        }}
-      </For>
+      <For each={rendered().lines}>{(entry) => <ProseLine entry={entry} />}</For>
     </BlockFrame>
   );
 }

@@ -9,6 +9,7 @@ import {
 } from '@main/core/dependencies/dependency-managers';
 import { getTerminalColorEnv } from '@main/core/terminal-shell/color-env';
 import { withCompensation } from '@main/core/utils/compensation';
+import { getGitExecutable } from '@main/core/utils/exec';
 import { legacyPortOperations } from '@main/db/legacy-port/controller';
 import type { DesktopRuntimes } from '@main/gateway/desktop-runtimes';
 import { setBrowserCorsRelaxationSettings } from '@main/host/browser/browser-profile-session';
@@ -67,6 +68,7 @@ export function createDesktopWireOptions(
     },
     gitlabRepositories: services.gitlabRepositories,
     gitCredentials: services.gitCredentials,
+    getGitExecutable,
     hostAvailability: runtimes.hostAvailability,
     hostOperations: {
       openExternal: ({ url }) => appOperations.openExternal(url),
@@ -83,6 +85,7 @@ export function createDesktopWireOptions(
       shutdownReady: () => appOperations.shutdownReady(),
       openIn: (input) => appOperations.openIn(input),
       checkInstalledApps: () => appOperations.checkInstalledApps(),
+      checkLegacyMsiInstall: () => appOperations.checkLegacyMsiInstall(),
       listInstalledFonts: (input) => appOperations.listInstalledFonts(input),
       openSelectDirectoryDialog: (input) => appOperations.openSelectDirectoryDialog(input),
       openSelectAudioFileDialog: (input) => appOperations.openSelectAudioFileDialog(input),
@@ -101,7 +104,16 @@ export function createDesktopWireOptions(
     },
     hostIsReachable: services.hostIsReachable,
     issueProviders: services.issueProviders,
-    legacyPortOperations,
+    legacyPortOperations: {
+      ...legacyPortOperations,
+      runImport: async (input) => {
+        const result = await legacyPortOperations.runImport(input);
+        // The import clears and refills the live database without entity events, so nothing
+        // else indexes the rows it brings in.
+        if (result.success) services.search.rebuildIndex();
+        return result;
+      },
+    },
     logger: log,
     loggingOperations: {
       writeRendererLog: (input) => writeRendererLogEntry(input),

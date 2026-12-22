@@ -19,7 +19,7 @@ import {
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import type { ConversationTabResource } from './conversation-tab-resource';
+import type { ConversationTab } from './conversation-tab-provider';
 import {
   activeConversationResource,
   activeConversationId as getActiveConversationId,
@@ -41,10 +41,10 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
   // Build session ID list for PaneSizingContextProvider (all open conversation tabs).
   const allSessionIds = useMemo(() => {
     return pane.resolvedTabs
-      .filter(
-        (t): t is typeof t & { resource: ConversationTabResource } => t.kind === 'conversation'
+      .filter((t): t is typeof t & { resource: ConversationTab } => t.kind === 'conversation')
+      .map(
+        (t) => t.resource.store && conversations.sessions.get(t.resource.store.data.id)?.sessionId
       )
-      .map((t) => conversations.sessions.get(t.resource.store.data.id)?.sessionId)
       .filter((id): id is string => Boolean(id));
   }, [pane.resolvedTabs, conversations.sessions]);
 
@@ -114,10 +114,10 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
     }
   }, [isActive, activeConversation, activeConversationSeen]);
 
-  // Ctrl+C reaches the agent only once its session is ready; before that it changes nothing.
+  // Escape reaches the agent only when its session is ready and not refusing an interrupted burst.
   const onInterruptPress = activeConversation
     ? () => {
-        if (activeSession?.status === 'ready') activeConversation.clearWorking();
+        if (activeSession?.canAcceptUserInput()) activeConversation.clearWorking();
       }
     : undefined;
   const hideContextBarTrigger = interfaceSettings?.hideContextBar ?? false;

@@ -8,6 +8,7 @@ import {
   createChildProcessTreeTerminator,
   planExecutableLaunch,
   toChildProcessLaunch,
+  withWindowsSafeExeSearchEnv,
 } from '#primitives/exec/node';
 import type { LanguageServerTransport } from './server-session';
 
@@ -25,12 +26,16 @@ export interface LanguageServerLaunch {
 export async function spawnLanguageServer(
   options: LanguageServerLaunch
 ): Promise<LanguageServerTransport> {
-  const plan = planExecutableLaunch({ platform: process.platform, ...options });
-  const launch = toChildProcessLaunch(plan.invocation);
+  const env =
+    process.platform === 'win32'
+      ? withWindowsSafeExeSearchEnv(options.env, process.platform)
+      : options.env;
+  const safePlan = planExecutableLaunch({ platform: process.platform, ...options, env });
+  const launch = toChildProcessLaunch(safePlan.invocation);
   recordSpawn('other', launch.executable);
   const child = spawn(launch.executable, launch.args, {
-    cwd: options.cwd,
-    env: options.env,
+    cwd: safePlan.cwd,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,

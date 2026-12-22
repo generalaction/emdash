@@ -16,6 +16,7 @@ import { ScriptsRuntime } from '#runtimes/scripts/node/runtime';
 // oxlint-disable-next-line emdash/core-module-boundaries -- see above
 import { ChildProcessPtySpawner } from '#runtimes/scripts/node/script-test-support';
 import { workspaceRegistryContract } from '#runtimes/workspace-registry/api';
+import { WorkspaceRecordStore } from '#runtimes/workspace-registry/node/persistence/record-store';
 import {
   workspaceRegistryStore,
   type WorkspaceRegistryDb,
@@ -263,7 +264,7 @@ describe('workspace registry config live model', () => {
     await configs.dispose();
   });
 
-  it('a worktree with a divergent config activates with its own scripts', async () => {
+  it('a worktree with a divergent config activates with the project root scripts', async () => {
     const repoPath = await makeRepo(root, 'repo');
     await writeConfig(repoPath, { scripts: { prepare: 'echo repo >> ../which' } });
     expect(
@@ -281,7 +282,7 @@ describe('workspace registry config live model', () => {
     });
     expect(created.success).toBe(true);
 
-    // The branch diverges its own config; the scan folds it into the model.
+    // The branch diverges its own config, which is excluded from lifecycle resolution.
     await writeConfig(worktreePath, { scripts: { prepare: 'echo worktree >> ../which' } });
     expect((await wire.client.refresh({ workspaceId: 'wt-diverged' })).success).toBe(true);
 
@@ -289,7 +290,63 @@ describe('workspace registry config live model', () => {
       true
     );
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-repo' })).success).toBe(true);
-    await expect(fs.readFile(path.join(root, 'which'), 'utf8')).resolves.toBe('worktree\nrepo\n');
+    await expect(fs.readFile(path.join(root, 'which'), 'utf8')).resolves.toBe('repo\nrepo\n');
+  });
+
+  it('honors explicit same-repository PR trust and isolates legacy PR records', async () => {
+    const repoPath = await makeRepo(root, 'pr-repo');
+    const markerPath = path.join(root, 'pr-marker');
+    await writeConfig(repoPath, { scripts: { prepare: `echo root >> ${markerPath}` } });
+    expect(
+      (await wire.client.createWorkspace({ workspaceId: 'ws-pr-repo', path: repoPath })).success
+    ).toBe(true);
+
+    const worktrees = new Map<string, string>();
+    for (const workspaceId of ['ws-same-repo-pr', 'ws-fork-pr', 'ws-legacy-pr']) {
+      const worktreePath = path.join(root, workspaceId);
+      const created = await wire.client.createWorktree({
+        workspaceId,
+        repositoryId: 'ws-pr-repo',
+        path: worktreePath,
+        branch: workspaceId,
+        baseRef: 'main',
+        preservePatterns: [],
+      });
+      expect(created.success).toBe(true);
+      worktrees.set(workspaceId, worktreePath);
+      await writeConfig(worktreePath, { scripts: { prepare: `echo worktree >> ${markerPath}` } });
+    }
+
+    const store = new WorkspaceRecordStore(handle);
+    for (const [workspaceId, worktreePath] of worktrees) {
+      const record = store.get(workspaceId);
+      if (!record?.creation) throw new Error(`missing creation record for ${workspaceId}`);
+      const creation = {
+        ...record.creation,
+        gitSetup: { fetchBranch: { remote: 'origin', sourceRef: 'refs/pull/42/head' } },
+        ...(workspaceId === 'ws-same-repo-pr'
+          ? { untrusted: false }
+          : workspaceId === 'ws-fork-pr'
+            ? { untrusted: true }
+            : {}),
+      };
+      store.update({ ...record, path: worktreePath, creation });
+    }
+
+    wire.dispose();
+    runtime.dispose();
+    runtime = new WorkspaceRegistryRuntime({
+      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
+      handle,
+      clock,
+      scripts: scriptsWire.client,
+    });
+    wire = createTestWire(workspaceRegistryContract, createWorkspaceRegistryController(runtime));
+
+    for (const workspaceId of ['ws-same-repo-pr', 'ws-fork-pr', 'ws-legacy-pr']) {
+      expect((await wire.client.activateWorkspace({ workspaceId })).success).toBe(true);
+    }
+    await expect(fs.readFile(markerPath, 'utf8')).resolves.toBe('root\n');
   });
 
   it('an unparseable config degrades to the empty default plus a notice; activation proceeds', async () => {

@@ -59,6 +59,7 @@ const nativeAcpProviders: Array<{
   },
   { id: 'qoder', args: ['--acp'] },
   { id: 'qwen', args: ['--acp', '--experimental-skills'] },
+  { id: 'rovo', args: ['acp'] },
 ];
 
 describe('native ACP provider behaviors', () => {

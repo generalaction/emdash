@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
 import { recordSpawn } from '@emdash/shared/perf';
+import { withWindowsSafeExeSearchEnv } from './executable-launch';
 
 const DEFAULT_GRACE_MS = 1_000;
 const POLL_INTERVAL_MS = 20;
@@ -182,6 +183,7 @@ function runTaskkill(args: string[]): Promise<void> {
       'taskkill.exe',
       args,
       {
+        env: withWindowsSafeExeSearchEnv(process.env, 'win32'),
         encoding: 'utf8',
         maxBuffer: 64 * 1024,
         timeout: TASKKILL_TIMEOUT_MS,

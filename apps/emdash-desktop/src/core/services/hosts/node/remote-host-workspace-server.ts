@@ -2,13 +2,7 @@ import { isNewerRelease, type WireInitializeResult } from '@emdash/core/workspac
 import { ok, err, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
-import {
-  retry,
-  retrySchedules,
-  runWithTimeout,
-  systemClock,
-  type Clock,
-} from '@emdash/shared/scheduling';
+import { runWithTimeout, systemClock, TimeoutError, type Clock } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
@@ -18,6 +12,7 @@ import type { WorkspaceServerDialer } from './workspace-server/connect/wire-conn
 import { workspaceServerLayout, type WorkspaceServerLayout } from './workspace-server/layout';
 import {
   WorkspaceServerDaemonError,
+  rethrowSshFailure,
   type RemoteWorkspaceServerDaemon,
 } from './workspace-server/provision/daemon-control';
 import {
@@ -28,6 +23,7 @@ import {
   WorkspaceServerInstallError,
   type WorkspaceServerInstaller,
 } from './workspace-server/provision/installer';
+import { launchAndWait } from './workspace-server/provision/launch-and-wait';
 import { sshWorkspaceServerTarget } from './workspace-server/targets';
 
 export type HostServerAction =
@@ -42,7 +38,7 @@ export type HostServerAction =
 /** Captured before queueing: an operation never migrates to a replacement Host identity. */
 export type HostServerOperationOwner = {
   scope: Scope;
-  before(action: HostServerAction, signal: AbortSignal): Promise<void>;
+  before(action: HostServerAction, signal: AbortSignal): Promise<AbortSignal | void>;
   settled(action: HostServerAction, result: Result<void, unknown>): void;
 };
 
@@ -75,7 +71,6 @@ type LatestVersionCacheEntry = {
   checkedAt: number;
 };
 
-const serverReadyRetrySchedule = retrySchedules.sequence([100, 250, 500, 1_000, 2_000]);
 const latestVersionCacheTtlMs = 5 * 60_000;
 
 export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
@@ -105,7 +100,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
 
   install(): Promise<void> {
     const connectionId = this.deps.connectionId;
-    return this.serialized(connectionId, 'install', async (signal) => {
+    return this.serialized(connectionId, 'install', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
       const layout = await this.resolveLayout(signal);
@@ -114,25 +109,20 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         status: 'booting',
         detail: 'Installing workspace server',
       });
-      await this.deps.installer.install({ connectionId, layout, signal });
-      throwIfAborted(signal);
-      const version = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      const version = await this.deps.installer.install({ connectionId, layout, signal });
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'booting',
         version,
         detail: 'Starting workspace server',
       });
-      await this.deps.daemon.start(connectionId, layout, signal);
-      throwIfAborted(signal);
-      await this.publishWhenReady(connectionId, layout, signal);
-      throwIfAborted(signal);
+      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
     });
   }
 
   start(): Promise<void> {
     const connectionId = this.deps.connectionId;
-    return this.serialized(connectionId, 'start', async (signal) => {
+    return this.serialized(connectionId, 'start', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
       const { layout, version } = await this.resolveInstalled(connectionId, signal);
@@ -142,10 +132,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         version,
         detail: 'Starting workspace server',
       });
-      await this.deps.daemon.start(connectionId, layout, signal);
-      throwIfAborted(signal);
-      await this.publishWhenReady(connectionId, layout, signal);
-      throwIfAborted(signal);
+      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
     });
   }
 
@@ -174,7 +161,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
 
   restart(): Promise<void> {
     const connectionId = this.deps.connectionId;
-    return this.serialized(connectionId, 'restart', async (signal) => {
+    return this.serialized(connectionId, 'restart', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
       const { layout, version } = await this.resolveInstalled(connectionId, signal);
@@ -186,23 +173,20 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       });
       await this.deps.wire.invalidateConnection(connectionId);
       throwIfAborted(signal);
-      await this.deps.daemon.stop(connectionId, layout, signal).catch(() => {});
+      await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'booting',
         version,
         detail: 'Restarting workspace server',
       });
-      await this.deps.daemon.start(connectionId, layout, signal);
-      throwIfAborted(signal);
-      await this.publishWhenReady(connectionId, layout, signal);
-      throwIfAborted(signal);
+      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
     });
   }
 
   update(): Promise<void> {
     const connectionId = this.deps.connectionId;
-    return this.serialized(connectionId, 'update', async (signal) => {
+    return this.serialized(connectionId, 'update', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
       const layout = await this.resolveLayout(signal);
@@ -211,9 +195,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         status: 'booting',
         detail: 'Updating workspace server',
       });
-      await this.deps.installer.install({ connectionId, layout, signal });
-      throwIfAborted(signal);
-      const version = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      const version = await this.deps.installer.install({ connectionId, layout, signal });
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'shutting-down',
@@ -222,17 +204,14 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       });
       await this.deps.wire.invalidateConnection(connectionId);
       throwIfAborted(signal);
-      await this.deps.daemon.stop(connectionId, layout, signal).catch(() => {});
+      await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
         status: 'booting',
         version,
         detail: 'Restarting workspace server',
       });
-      await this.deps.daemon.start(connectionId, layout, signal);
-      throwIfAborted(signal);
-      await this.publishWhenReady(connectionId, layout, signal);
-      throwIfAborted(signal);
+      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
     });
   }
 
@@ -308,17 +287,21 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     return { layout, version };
   }
 
-  private async publishWhenReady(
+  private async startAndVerify(
     connectionId: string,
     layout: WorkspaceServerLayout,
-    signal: AbortSignal
+    version: string,
+    signal: AbortSignal,
+    noteFailure: (message: string) => void
   ): Promise<void> {
     const target = sshWorkspaceServerTarget(connectionId, layout);
-    const handshake = await retry(() => this.deps.wire.dialOnce(target, { signal }), {
-      clock: this.clock,
-      schedule: serverReadyRetrySchedule,
+    const handshake = await launchAndWait({
+      launch: () => this.deps.daemon.start(connectionId, layout, signal),
+      probe: () => this.deps.wire.dialOnce(target, { signal }),
+      version,
       signal,
-      shouldRetry: (error) => !(error instanceof WorkspaceServerProtocolError),
+      clock: this.clock,
+      noteFailure,
     });
     throwIfAborted(signal);
     this.publishHealthy(connectionId, handshake);
@@ -397,7 +380,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   private serialized(
     connectionId: string,
     action: HostServerAction,
-    operation: (signal: AbortSignal) => Promise<void>
+    operation: (signal: AbortSignal, noteFailure: (message: string) => void) => Promise<void>
   ): Promise<void> {
     const owner = this.deps.owner?.();
     const scope = owner?.scope ?? this.deps.scope;
@@ -409,19 +392,28 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       .then(async () => {
         const result = await scope
           .run(`${action}:${connectionId}`, async (signal) => {
+            let lastFailure: string | undefined;
             try {
               await runWithTimeout(
-                async (inner) => {
-                  await owner?.before(action, inner);
+                async (deadline) => {
+                  const inner = (await owner?.before(action, deadline)) ?? deadline;
                   throwIfAborted(inner);
-                  await operation(inner);
+                  await operation(inner, (message) => {
+                    lastFailure = message;
+                  });
                   throwIfAborted(inner);
                 },
                 { signal, clock: this.clock, timeoutMs: 120_000 }
               );
               return ok<void>();
             } catch (error) {
-              return err(error);
+              return err(
+                error instanceof TimeoutError && lastFailure
+                  ? new WorkspaceServerDaemonError(`${error.message}: ${lastFailure}`, {
+                      cause: error,
+                    })
+                  : error
+              );
             }
           })
           .value();

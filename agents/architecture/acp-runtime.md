@@ -178,6 +178,14 @@ queue and protects the session before releasing dispatch. Preparation or persist
 the queue retryable, including after worker restart. The dispatch commit is conservative: a crash
 after it can leave delivery uncertain and must not automatically resend the initial queue. This
 does not make accepted live queues durable or introduce a prompt outbox.
+Prompts the agent exited without getting, which the runtime hands back to the composer, are the
+one exception: the handle writes them to the intent under `heldPrompts` as soon as the set
+changes, and to a suspended intent, so quitting before the composer takes them back loses
+nothing. Only the fields the composer restores are written (visible text and attachment
+references); hidden context such as linked issue bodies and draft review comments stays in
+memory. A write is acknowledged only after it succeeds, and quitting retries a failed removal,
+so a restart cannot resurrect a prompt the composer already took back. Prompts still queued while
+the agent runs are not written, because teardown delivers them.
 The runtime reports provider session identity and resume outcomes through the host conversation
 index. Interactive callers therefore never persist lifecycle response data themselves.
 
@@ -376,9 +384,11 @@ While a rematerialized session's provider config catalog is pending, the handle 
 retained catalog to avoid transiently removing its controls. A ready catalog atomically replaces
 all retained model, effort, mode, and collaboration-mode groups; explicit empty or unsupported
 groups are authoritative and must not fall back to retained values. Successful `newSession` and
-`loadSession` handshakes end the pending phase; omitted or null config options produce a ready empty
-catalog. Available commands have a separate readiness lifecycle and are retained independently
-while materialization is pending.
+`loadSession` handshakes end the pending phase. A catalog in the response supersedes earlier
+configuration notifications, including when the response explicitly gives `[]` or `null`. If the
+response omits the catalog, use the last catalog received on this activation, or an empty catalog
+if none arrived. Available commands have a separate readiness lifecycle and are retained
+independently while materialization is pending.
 
 On worker boot, every valid persisted intent is restored only as a lightweight suspended index row;
 the worker never starts a provider from disk. The first desktop `attach` hydrates a handle using a

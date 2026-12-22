@@ -24,6 +24,7 @@ import {
 import { protocolUpgradeMessage } from '@emdash/core/workspace-server';
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { joinFileTreePath } from '@emdash/ui/react/components';
 import {
   observe,
   pin,
@@ -79,7 +80,7 @@ export type FolderView =
   | { status: 'ready'; entries: Readonly<ListingEntries> }
   | { status: 'error'; message: string };
 
-type PendingUploadNode = { node: RenderableFileNode };
+type PendingUploadNode = { node: RenderableFileNode; folder: PortableRelativePath };
 type FolderSubscription = { scope: Scope; member: ListingMember };
 type ViewData = {
   nodes: Map<string, RenderableFileNode>;
@@ -363,7 +364,7 @@ export class FilesStore {
   rename(path: string, nextName: string): Promise<Result<void, TreeMutationError>> {
     const absolute = this.resolveWorkspacePath(path);
     const parent = parentPathFromPath(absolute) ?? this.rootPath;
-    const nextPath = normalizeFileTreePath(`${parent}/${nextName}`);
+    const nextPath = joinFileTreePath(parent, nextName);
     return this.runFsMutation((client) =>
       client.fs.rename({ from: this.uriFor(absolute), to: this.uriFor(nextPath) })
     );
@@ -376,7 +377,7 @@ export class FilesStore {
   ): Promise<Result<void, TreeMutationError>> {
     const source = this.resolveWorkspacePath(sourcePath);
     const targetDir = this.resolveWorkspacePath(targetDirPath);
-    const target = normalizeFileTreePath(`${targetDir}/${newName ?? basenameFromPath(source)}`);
+    const target = joinFileTreePath(targetDir, newName ?? basenameFromPath(source));
     return this.runFsMutation((client) =>
       client.fs.move({ from: this.uriFor(source), to: this.uriFor(target) })
     );
@@ -389,7 +390,7 @@ export class FilesStore {
   ): Promise<Result<void, TreeMutationError>> {
     const source = this.resolveWorkspacePath(sourcePath);
     const targetDir = this.resolveWorkspacePath(targetDirPath);
-    const target = normalizeFileTreePath(`${targetDir}/${newName ?? basenameFromPath(source)}`);
+    const target = joinFileTreePath(targetDir, newName ?? basenameFromPath(source));
     return this.runFsMutation((client) =>
       client.fs.copy({ from: this.uriFor(source), to: this.uriFor(target) })
     );
@@ -408,8 +409,13 @@ export class FilesStore {
           parentPath === this.rootPath ? null : this.viewData.pathToId.get(parentPath);
         if (parentPath !== this.rootPath && parentId === undefined) continue;
         const name = basenameFromPath(absolute);
+        const folder = parentOf(this.relative(absolute));
+        // Listed already, but hidden by an exclusion: replacing the file changes
+        // no listing, so a placeholder added here would never be retired.
+        if (this.isListed(folder, name)) continue;
         const id = `pending-upload:${this.nextPendingUploadId++}`;
         this.pendingUploadNodes.set(id, {
+          folder,
           node: {
             id,
             path: absolute,
@@ -614,7 +620,10 @@ export class FilesStore {
       member.states.listing,
       (current) => {
         if (this.subscriptions.get(path)?.member !== member) return;
-        runInAction(() => this.folders.set(path, folderView(current)));
+        runInAction(() => {
+          this.folders.set(path, folderView(current));
+          this.retireListedUploads(path);
+        });
       },
       { scope, immediate: true }
     );
@@ -714,6 +723,24 @@ export class FilesStore {
       if (pending.node.path === path) return id;
     }
     return undefined;
+  }
+
+  /**
+   * Drops the placeholders of uploads the folder's listing now has. The listing
+   * owns those rows from then on, so deleting or renaming the file leaves none.
+   */
+  private retireListedUploads(folder: PortableRelativePath): void {
+    for (const [id, pending] of this.pendingUploadNodes) {
+      if (pending.folder === folder && this.isListed(folder, pending.node.name)) {
+        this.pendingUploadNodes.delete(id);
+      }
+    }
+  }
+
+  /** Whether the folder's live listing has `name`, shown or excluded from the tree. */
+  private isListed(folder: PortableRelativePath, name: string): boolean {
+    const view = this.folders.get(folder);
+    return view?.status === 'ready' && listingEntry(view.entries, name) !== undefined;
   }
 
   private resolveWorkspacePath(input: string): string {

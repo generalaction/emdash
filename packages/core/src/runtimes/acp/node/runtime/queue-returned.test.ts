@@ -1,13 +1,13 @@
 /**
  * Minimal variant (issue #3614): queued prompts the agent exited without getting are returned
- * once, in order, held in the runtime's memory until the composer removes them. What this
- * variant loses is pinned down at the end.
+ * once, in order, held until the composer removes them. They are written with the conversation's
+ * intent, so a restart keeps them. What still behaves as before is pinned down at the end.
  */
 import { createScope } from '@emdash/shared/concurrency';
 import { deferred } from '@emdash/shared/testing';
 import { observe, peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
-import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
+import { FakeAcpAgent, makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
 import { AcpRuntime } from './runtime';
 
 const CONVERSATION = 'conv-returned';
@@ -75,7 +75,7 @@ async function handedSilently() {
     queued.h.agent.closeConnection();
     handed.reject(new Error('ACP connection closed'));
   };
-  return { ...queued, close };
+  return { ...queued, close, handed };
 }
 
 describe('kept: returned once, in order, when the agent exits', () => {
@@ -151,6 +151,269 @@ describe('kept: returned once, in order, when the agent exits', () => {
   });
 });
 
+const missingSession = { code: -32002, data: { sessionId: 'session-1' } };
+
+describe('the adapter lives but the CLI session is gone', () => {
+  it.each([{ queue: [] }, { queue: ['queued'] }])(
+    'delivers the first follow-up after the provider reports its session exited (queue: $queue)',
+    async ({ queue }) => {
+      const agent = new FakeAcpAgent();
+      const exited = new Error('session process died');
+      const h = makeAcpHarness({
+        acpBehavior: {
+          buildSpawn: () => ({ command: '/fake/adapter', args: [] }),
+          connect: agent.behavior.connect,
+          isPromptSessionTerminated: (error) => error === exited,
+        },
+      });
+      const rt = new AcpRuntime(h.deps);
+      const turn = deferred<{ stopReason: 'end_turn' }>();
+      const delivered: string[] = [];
+      agent.prompt.mockReturnValueOnce(turn.promise).mockImplementation(async (request) => {
+        if (!agent.loadSession.mock.calls.length) throw missingSession;
+        delivered.push(request.prompt[0].text);
+        return { stopReason: 'end_turn' };
+      });
+      try {
+        await rt.startSession(makeStartInput({ conversationId: CONVERSATION }), 'resume');
+        await rt.sendPrompt(CONVERSATION, { text: 'first' });
+        for (const text of queue) await rt.sendPrompt(CONVERSATION, { text });
+        turn.reject(exited);
+        await vi.waitFor(() => expect(state(rt)?.isGenerating).toBe(false));
+        expect(agent.loadSession).not.toHaveBeenCalled();
+        expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+          data: { turns: [{ items: [{ text: 'first' }], outcome: { reason: 'prompt_failed' } }] },
+        });
+        await rt.sendPrompt(CONVERSATION, { text: 'follow-up' });
+        await vi.waitFor(() => expect(delivered).toEqual(['follow-up']));
+        expect(returnedTexts(rt)).toEqual(queue);
+        expect(agent.prompt).toHaveBeenCalledTimes(2);
+        expect(agent.loadSession).toHaveBeenCalledOnce();
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
+
+  it('returns the refused head and the rest in order, then resumes only on the next send', async () => {
+    const { rt, h, turn } = await workingWithTwoQueued();
+    const [head, tail] = state(rt)!.queuedPrompts;
+    const attachments = [{ type: 'attachment', id: 'asset', mimeType: 'image/png' }] as const;
+    rt.editQueuedPrompt(CONVERSATION, head!.id, { text: 'A', attachments: [...attachments] });
+    rt.editQueuedPrompt(CONVERSATION, tail!.id, { text: 'B edited', hiddenContext: 'context' });
+    const queued = state(rt)!.queuedPrompts;
+    const seen = publishedReturns(rt);
+    // The real Claude adapter rejects the interrupted turn with an internal error;
+    // only the subsequent prompt RPC identifies the missing session unambiguously.
+    h.agent.prompt.mockRejectedValueOnce(new Error('adapter', { cause: missingSession }));
+    turn.reject(
+      Object.assign(new Error('The Claude Agent process exited unexpectedly'), { code: -32603 })
+    );
+    try {
+      await vi.waitFor(() => expect(state(rt)?.suspended).toBe(true));
+      expect(state(rt)?.returnedPrompts).toEqual(queued);
+      expect(seen).toEqual([['A', 'B edited']]);
+      expect(sentTexts(h)).toEqual(['first', 'A']);
+      expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+        data: {
+          kind: 'available',
+          turns: [
+            { items: [{ text: 'first' }], outcome: { kind: 'error', reason: 'prompt_failed' } },
+          ],
+        },
+      });
+      expect(h.agent.loadSession).not.toHaveBeenCalled();
+      expect(h.lastChild.kill).not.toHaveBeenCalled();
+      for (const prompt of queued) rt.deleteQueuedPrompt(CONVERSATION, prompt.id);
+      await rt.sendPrompt(CONVERSATION, { text: 'next' });
+      expect(h.agent.loadSession).toHaveBeenCalledOnce();
+      expect(sentTexts(h)).toEqual(['first', 'A', 'next']);
+      expect(h.children).toHaveLength(1);
+    } finally {
+      await rt.dispose();
+    }
+  });
+
+  it('returns a refused manual prompt without committing its optimistic user turn or retiring a sibling', async () => {
+    const h = makeAcpHarness();
+    const rt = new AcpRuntime(h.deps);
+    try {
+      await rt.startSession(makeStartInput({ conversationId: CONVERSATION }), 'resume');
+      h.agent.newSession.mockResolvedValueOnce({ sessionId: 'sibling-session' });
+      await rt.startSession(makeStartInput({ conversationId: 'sibling' }), 'resume');
+      const observedCommitted: number[] = [];
+      const scope = createScope();
+      observe(
+        rt.sessionLiveModels(CONVERSATION)!.states.state,
+        ({ value }) => {
+          const seq = value?.transcript?.lastCommittedTurnSeq;
+          if (seq != null) observedCommitted.push(seq);
+        },
+        { scope }
+      );
+      // Some providers also reject closeSession for an unknown session. It cannot
+      // serve as a prerequisite for the next load.
+      h.agent.closeSession.mockRejectedValueOnce(missingSession);
+      h.agent.prompt.mockRejectedValueOnce({ code: -32002, data: { uri: 'session-1' } });
+      await rt.sendPrompt(CONVERSATION, { text: 'manual' });
+      await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['manual']));
+      expect(observedCommitted).toEqual([]);
+      expect(h.agent.closeSession).not.toHaveBeenCalled();
+      rt.deleteQueuedPrompt(CONVERSATION, state(rt)!.returnedPrompts![0]!.id);
+      await rt.sendPrompt('sibling', { text: 'still here' });
+      expect(h.agent.loadSession).not.toHaveBeenCalled();
+      await rt.sendPrompt(CONVERSATION, { text: 'resubmitted' });
+      expect(h.agent.loadSession).toHaveBeenCalledOnce();
+      expect(sentTexts(h)).toEqual(['manual', 'still here', 'resubmitted']);
+      await scope.dispose();
+    } finally {
+      await rt.dispose();
+    }
+  });
+
+  it.each(['exit first', 'refusal first'])(
+    'returns one batch when the adapter also exits: %s',
+    async (order) => {
+      const { rt, h, handed } = await handedSilently();
+      const seen = publishedReturns(rt);
+      const stop = vi.spyOn(rt.manager, 'stop');
+      try {
+        if (order === 'exit first') h.lastChild.emitExit(1);
+        handed.reject(missingSession);
+        if (order === 'refusal first') queueMicrotask(() => h.lastChild.emitExit(1));
+        await vi.waitFor(() => expect(state(rt)?.suspended).toBe(true));
+        expect(seen).toEqual([['queued one', 'queued two']]);
+        expect(sentTexts(h)).toEqual(['first', 'queued one']);
+        expect(stop).toHaveBeenCalledOnce();
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
+
+  it('returns an in-flight manual refusal before its queue when exit is reported first', async () => {
+    const { rt, h, turn } = await workingWithTwoQueued();
+    const seen = publishedReturns(rt);
+    try {
+      h.lastChild.emitExit(1);
+      await turns(1); // process exit and the prompt rejection arrive on different IO callbacks
+      turn.reject(missingSession);
+      await vi.waitFor(() => expect(state(rt)?.suspended).toBe(true));
+      expect(seen).toEqual([['first', 'queued one', 'queued two']]);
+    } finally {
+      await rt.dispose();
+    }
+  });
+
+  it('retracts a refusal that settles after the adapter-exit hand-back window', async () => {
+    const { rt, h, handed } = await handedSilently();
+    try {
+      h.lastChild.emitExit(1);
+      await vi.waitFor(() => expect(state(rt)?.suspended).toBe(true), { timeout: 3000 });
+      expect(returnedTexts(rt)).toEqual(['queued two']);
+      handed.reject(missingSession);
+      await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued one', 'queued two']));
+      expect(state(rt)?.transcript).toMatchObject({ activeTurn: null, lastCommittedTurnSeq: 0 });
+      expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+        data: { kind: 'available', turns: [{ items: [{ text: 'first' }] }] },
+      });
+    } finally {
+      await rt.dispose();
+    }
+  });
+
+  it('does not return a dequeued prompt the provider answered before losing the session', async () => {
+    const { rt, h, handed } = await handedSilently();
+    try {
+      await h.client().sessionUpdate({
+        sessionId: 'session-1',
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Started' },
+        },
+      });
+      handed.reject(missingSession);
+      await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['queued two']));
+      expect(sentTexts(h)).toEqual(['first', 'queued one']);
+      expect(await rt.loadHistory(CONVERSATION)).toMatchObject({
+        data: {
+          kind: 'available',
+          turns: [
+            { items: [{ text: 'first' }] },
+            {
+              items: [{ text: 'queued one' }, { text: 'Started' }],
+              outcome: { kind: 'error', reason: 'prompt_failed' },
+            },
+          ],
+        },
+      });
+    } finally {
+      await rt.dispose();
+    }
+  });
+
+  it.each([false, true])(
+    'retracts a first refusal (provider echoed: %s) and can replace the unused session',
+    async (echo) => {
+      const h = makeAcpHarness();
+      const rt = new AcpRuntime(h.deps);
+      const turn = deferred<{ stopReason: 'end_turn' }>();
+      try {
+        await rt.startSession(makeStartInput({ conversationId: CONVERSATION }), 'resume');
+        h.agent.prompt.mockReturnValueOnce(turn.promise);
+        await rt.sendPrompt(CONVERSATION, { text: 'first manual' });
+        expect(state(rt)?.transcript?.activeTurn?.items[0]).toMatchObject({ text: 'first manual' });
+        if (echo)
+          await h.client().sessionUpdate({
+            sessionId: 'session-1',
+            update: {
+              sessionUpdate: 'user_message_chunk',
+              messageId: 'provider-echo',
+              content: { type: 'text', text: 'first manual' },
+            },
+          });
+        turn.reject(missingSession);
+        await vi.waitFor(() => expect(returnedTexts(rt)).toEqual(['first manual']));
+        expect
+          .soft(state(rt)?.transcript)
+          .toMatchObject({ lastCommittedTurnSeq: null, activeTurn: null });
+        expect
+          .soft(await rt.loadHistory(CONVERSATION))
+          .toMatchObject({ data: { kind: 'available', turns: [] } });
+        h.agent.loadSession.mockRejectedValueOnce(missingSession);
+        h.agent.newSession.mockResolvedValueOnce({ sessionId: 'replacement' });
+        expect(await rt.sendPrompt(CONVERSATION, { text: 'try again' })).toMatchObject({
+          success: true,
+        });
+        expect(h.agent.prompt.mock.calls.at(-1)?.[0].sessionId).toBe('replacement');
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
+
+  it.each([
+    { code: -32002, data: { uri: '/missing/file' } },
+    { code: -32002, data: { uri: 'file:///missing.ts', sessionId: 'session-1' } },
+    { code: -32002, data: { uri: 'mcp://docs/resource', sessionId: 'session-1' } },
+    { code: -32002, data: { uri: 'other-session', sessionId: 'session-1' } },
+    { code: -32002, data: { sessionId: 'other' } },
+    { code: -32002, message: 'Resource not found' },
+    { code: -32603, data: { sessionId: 'session-1' } },
+  ])('ordinary turn failure ($code, $data) still drains the queue normally', async (error) => {
+    const { rt, h, turn } = await workingWithTwoQueued();
+    try {
+      turn.reject(error);
+      await vi.waitFor(() => expect(sentTexts(h)).toEqual(['first', 'queued one', 'queued two']));
+      expect(returnedTexts(rt)).toEqual([]);
+      expect(state(rt)?.lifecycle).toBe('ready');
+      expect(h.agent.loadSession).not.toHaveBeenCalled();
+    } finally {
+      await rt.dispose();
+    }
+  });
+});
+
 describe('what this variant loses or leaves as before', () => {
   it('a renderer reload alone loses nothing: the runtime still holds them', async () => {
     const { rt, kill } = await workingWithTwoQueued();
@@ -160,17 +423,21 @@ describe('what this variant loses or leaves as before', () => {
     await rt.dispose();
   });
 
-  it.each(['app quit', 'runtime restart'])('LOST: %s before the chat has taken them', async () => {
-    const { h, rt, input, kill } = await workingWithTwoQueued();
-    await kill();
-    await rt.dispose(); // both end the runtime process that held them
-    const relaunched = new AcpRuntime(h.deps);
-    await relaunched.reconcile();
-    await relaunched.attachSession({ ...input, sessionId: 'session-1' });
-    expect(state(relaunched)?.returnedPrompts).toBeUndefined();
-    expect(sentTexts(h)).toEqual(['first']);
-    await relaunched.dispose();
-  });
+  it.each(['app quit', 'runtime restart'])(
+    '%s before the chat has taken them keeps them',
+    async () => {
+      const { h, rt, input, kill } = await workingWithTwoQueued();
+      await kill();
+      await rt.dispose(); // both end the runtime process that held them
+      const relaunched = new AcpRuntime(h.deps);
+      await relaunched.reconcile();
+      await relaunched.attachSession({ ...input, sessionId: 'session-1' });
+      // Held with the conversation's intent, so the next run publishes them again.
+      expect(returnedTexts(relaunched)).toEqual(['queued one', 'queued two']);
+      expect(sentTexts(h)).toEqual(['first']);
+      await relaunched.dispose();
+    }
+  );
 
   it('as on main: stopping the chat with messages queued sends them into the teardown', async () => {
     const { h, rt, turn, first } = await workingWithTwoQueued();

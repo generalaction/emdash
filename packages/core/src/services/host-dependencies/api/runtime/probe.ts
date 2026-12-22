@@ -1,3 +1,4 @@
+import { err, ok, type Result } from '@emdash/shared';
 import type { IExecutionContext } from '#primitives/exec/api';
 import type { HostElevation, Platform, ProbeResult } from '#primitives/host-dependencies/api';
 
@@ -25,24 +26,32 @@ export async function resolveAllCommandPaths(
   ctx: IExecutionContext,
   platform?: Platform
 ): Promise<string[]> {
-  const plat = targetPlatform(platform);
+  const result = await probeCommandPaths(command, ctx, platform);
+  return result.success ? result.data : [];
+}
+
+/** Unlike the best-effort resolver, distinguish a completed miss from a failed lookup. */
+export async function probeCommandPaths(
+  command: string,
+  ctx: Pick<IExecutionContext, 'exec'>,
+  platform?: Platform,
+  firstOnly = false
+): Promise<Result<string[], string>> {
+  const windows = targetPlatform(platform) === 'windows';
+  const file = windows ? 'where' : 'which';
+  const args = windows || firstOnly ? [command] : ['-a', command];
   try {
-    if (plat === 'windows') {
-      const { stdout } = await ctx.exec('where', [command], { timeout: WHICH_TIMEOUT_MS });
-      return stdout
+    const { stdout } = await ctx.exec(file, args, { timeout: WHICH_TIMEOUT_MS });
+    return ok(
+      stdout
         .trim()
         .split('\n')
         .map((s) => s.trim())
-        .filter(Boolean);
-    }
-    const { stdout } = await ctx.exec('which', ['-a', command], { timeout: WHICH_TIMEOUT_MS });
-    return stdout
-      .trim()
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
+        .filter(Boolean)
+    );
+  } catch (error) {
+    if (error instanceof Error && 'exitCode' in error && error.exitCode === 1) return ok([]);
+    return err(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -53,7 +62,7 @@ export async function resolveAllCommandPaths(
  */
 export async function resolveCommandPath(
   command: string,
-  ctx: IExecutionContext,
+  ctx: Pick<IExecutionContext, 'exec'>,
   platform?: Platform
 ): Promise<string | null> {
   const resolveCmd = targetPlatform(platform) === 'windows' ? 'where' : 'which';
@@ -73,7 +82,7 @@ export async function resolveCommandPath(
  */
 export async function resolveRealpath(
   resolvedPath: string,
-  ctx: IExecutionContext,
+  ctx: Pick<IExecutionContext, 'exec'>,
   platform?: Platform
 ): Promise<string> {
   if (targetPlatform(platform) === 'windows') return resolvedPath;
@@ -123,7 +132,7 @@ export async function runVersionProbe(
  * - POSIX: distinguishes root from passwordless sudo and unavailable elevation.
  */
 export async function probeHostElevation(
-  exec: IExecutionContext,
+  exec: Pick<IExecutionContext, 'exec'>,
   platform: NodeJS.Platform = process.platform
 ): Promise<HostElevation | null> {
   if (platform === 'win32') return null;

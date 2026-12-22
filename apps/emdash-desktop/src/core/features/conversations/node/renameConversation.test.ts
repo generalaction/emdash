@@ -1,3 +1,5 @@
+import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { deferred } from '@emdash/shared/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostConversationMutationDeps } from './host-mutation';
 import { renameConversation } from './renameConversation';
@@ -16,6 +18,7 @@ vi.mock('@core/services/app-db/node/pokes', () => ({
 }));
 
 type FakeRow = {
+  type?: 'acp' | 'pty';
   projectId: string | null;
   taskId: string | null;
   location: 'local' | 'remote';
@@ -30,6 +33,7 @@ describe('renameConversation', () => {
 
   it('renames through the host verb and caches the acknowledged title', async () => {
     const { deps, host, cacheWrites } = fakeDeps({
+      type: 'pty',
       projectId: 'project-1',
       taskId: 'task-1',
       location: 'local',
@@ -52,6 +56,56 @@ describe('renameConversation', () => {
       undefined,
       expect.objectContaining({ changes: { title: 'Trimmed by host' } })
     );
+  });
+
+  it('never replays delayed ACP acknowledgements into the mirror or open tabs', async () => {
+    const { deps, host, cacheWrites } = fakeDeps({
+      type: 'acp',
+      projectId: 'p',
+      taskId: 't',
+      location: 'local',
+      sshConnectionId: null,
+    });
+    const delayed = deferred<Awaited<ReturnType<typeof host.rename>>>();
+    const sent = deferred<void>();
+    host.rename.mockImplementationOnce(() => {
+      sent.resolve();
+      return delayed.promise;
+    });
+    const provider = renameConversation(deps, 'c', 'Early', {
+      host: LOCAL_HOST_REF,
+      signal: new AbortController().signal,
+    });
+    await sent.promise;
+    await renameConversation(deps, 'c', 'Later');
+    delayed.resolve({ success: true, data: { conversationId: 'c', title: 'Early', updatedAt: 1 } });
+    await provider;
+    expect(cacheWrites).toEqual([]);
+    expect(emitWire).not.toHaveBeenCalled();
+    expect(emitEvent).not.toHaveBeenCalled();
+    expect(host.rename.mock.calls).toEqual([
+      [{ conversationId: 'c', title: 'Early', source: 'provider' }],
+      [{ conversationId: 'c', title: 'Later', source: 'manual' }],
+    ]);
+  });
+
+  it('drops provider projections for a retired attachment or a different host', async () => {
+    const { deps, host } = fakeDeps({
+      type: 'acp',
+      projectId: 'p',
+      taskId: 't',
+      location: 'local',
+      sshConnectionId: null,
+    });
+    await renameConversation(deps, 'c', 'Old', {
+      host: LOCAL_HOST_REF,
+      signal: AbortSignal.abort(),
+    });
+    await renameConversation(deps, 'c', 'Other', {
+      host: { type: 'remote', id: 'peer' },
+      signal: new AbortController().signal,
+    });
+    expect(host.rename).not.toHaveBeenCalled();
   });
 
   it('refuses the rename when the remote host is unreachable', async () => {

@@ -1,9 +1,21 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { Duplex, type Readable, type Writable } from 'node:stream';
 import {
   ProcessTreeTerminator,
+  isFullyQualifiedWindowsPath,
+  planExecutableLaunch,
+  withWindowsSafeExeSearchEnv,
   type ProcessTreeTerminatorOptions,
 } from '@emdash/core/primitives/exec/node';
+
+function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (env[key] !== undefined) return env[key];
+  const lower = key.toLowerCase();
+  return Object.entries(env).find(
+    ([name, value]) => name.toLowerCase() === lower && value !== undefined
+  )?.[1];
+}
 
 type SshChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
@@ -24,8 +36,51 @@ export interface TransportResult {
 export type SpawnProcess = (
   command: string,
   args: string[],
-  options: { shell?: boolean; stdio: ['pipe', 'pipe', 'pipe']; windowsHide: boolean }
+  options: {
+    shell?: boolean;
+    stdio: ['pipe', 'pipe', 'pipe'];
+    windowsHide: boolean;
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+  }
 ) => SshChild;
+
+function windowsSshExecutable(): string {
+  const planned = planExecutableLaunch({
+    platform: 'win32',
+    command: 'ssh',
+    args: [],
+    env: process.env,
+  });
+  if (planned.diagnostics.length === 0 && planned.invocation.kind === 'argv') {
+    return planned.invocation.executable;
+  }
+  const root = getWindowsEnvValue(process.env, 'SystemRoot');
+  const systemRoot = root && isFullyQualifiedWindowsPath(root) ? root : 'C:\\Windows';
+  const fallback = `${systemRoot}\\System32\\OpenSSH\\ssh.exe`;
+  return safeStatFileExists(fallback)
+    ? fallback
+    : planned.invocation.kind === 'argv'
+      ? planned.invocation.executable
+      : 'ssh';
+}
+
+function safeStatFileExists(candidate: string): boolean {
+  try {
+    return statSync(candidate, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function windowsSpawnOptions(): { cwd?: string; env?: NodeJS.ProcessEnv } {
+  if (process.platform !== 'win32') return {};
+  const root = getWindowsEnvValue(process.env, 'SystemRoot');
+  return {
+    cwd: root && isFullyQualifiedWindowsPath(root) ? root : 'C:\\Windows',
+    env: withWindowsSafeExeSearchEnv(process.env, 'win32'),
+  };
+}
 
 type TerminableProcess = {
   pid?: number;
@@ -303,7 +358,11 @@ export function spawnProxyJump(
 ): TransportResult {
   const args = buildProxyJumpArgs(jumpSpec, destHost, destPort);
   return createTransport(
-    spawnProcess('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    spawnProcess(process.platform === 'win32' ? windowsSshExecutable() : 'ssh', args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...windowsSpawnOptions(),
+    })
   );
 }
 
@@ -322,6 +381,11 @@ export function spawnProxyCommandWithShell(
 ): TransportResult {
   const expanded = expandProxyCommandTokens(command, tokens);
   return createTransport(
-    spawnProcess(expanded, [], { shell: true, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    spawnProcess(expanded, [], {
+      shell: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...windowsSpawnOptions(),
+    })
   );
 }

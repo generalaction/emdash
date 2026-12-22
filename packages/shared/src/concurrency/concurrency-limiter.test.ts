@@ -3,6 +3,19 @@ import { deferred } from '../testing';
 import { createConcurrencyLimiter } from './concurrency-limiter';
 
 describe('ConcurrencyLimiter', () => {
+  it('releases the slot to a queued caller when an operation rejects', async () => {
+    const limiter = createConcurrencyLimiter(1);
+    const signal = new AbortController().signal;
+    const work = deferred<void>();
+    const first = limiter.run(signal, () => work.promise);
+    const next = vi.fn(async () => 'next');
+    const waiting = limiter.run(signal, next);
+    expect(next).not.toHaveBeenCalled();
+    work.reject(new Error('probe failed'));
+    await expect(first).rejects.toThrow('probe failed');
+    await expect(waiting).resolves.toBe('next');
+  });
+
   it('queues excess operations in FIFO order', async () => {
     const limiter = createConcurrencyLimiter(1);
     const releaseFirst = deferred<void>();

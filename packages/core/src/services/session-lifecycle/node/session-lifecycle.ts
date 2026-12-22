@@ -242,6 +242,44 @@ export function createSessionLifecycle<TResume, TCtx>(
     });
   }
 
+  /**
+   * Writes the payload and keeps the intent suspended in one write: a suspended conversation
+   * that re-writes what it holds (prompts it never handed to the agent) must not look active
+   * again, or the next boot would try to resume it.
+   */
+  async function writeSuspendedIntentState(
+    key: string,
+    cause: string
+  ): Promise<Result<void, SessionIntentError>> {
+    if (!conversation) return ok();
+    let outcome: Result<void, SessionIntentError> = ok();
+    await enqueueIntentWrite(key, async () => {
+      try {
+        const active = conversation.activePayload(key);
+        if (!active) return;
+        outcome = await conversation.intents.saveIntentState({
+          conversationId: key,
+          payload: active.payload,
+          sessionId: active.sessionId,
+          suspendedCause: cause,
+        });
+        if (!outcome.success) {
+          logger.warn(`${name}: failed to persist suspended session intent state`, {
+            conversationId: key,
+            error: outcome.error,
+          });
+        }
+      } catch (error) {
+        outcome = err({ type: 'io', message: String(error) });
+        logger.warn(`${name}: failed to persist suspended session intent state`, {
+          conversationId: key,
+          error: String(error),
+        });
+      }
+    });
+    return outcome;
+  }
+
   function writeRemovedIntent(key: string): void {
     if (!conversation) return;
     enqueueIntentWrite(key, async () => {
@@ -480,8 +518,10 @@ export function createSessionLifecycle<TResume, TCtx>(
     providerSessionId(_key, input) {
       reports.providerSessionId(input);
     },
-    saveIntent(key) {
-      void writeActiveIntent(key);
+    saveIntent(key, suspendedCause) {
+      return suspendedCause === undefined
+        ? writeActiveIntent(key)
+        : writeSuspendedIntentState(key, suspendedCause);
     },
     persistIntent: writeActiveIntent,
     drainIntents,

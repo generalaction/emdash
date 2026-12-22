@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
 import type { ConversationRecord } from '../../api/schemas';
@@ -12,6 +13,12 @@ import type { ConversationsDb } from './store';
 
 type Row = typeof conversationRecords.$inferSelect;
 
+// Bind the claim to the exact stored text without retaining a second copy of an old title.
+// Including the conversation ID keeps equal titles on different rows from sharing a digest.
+function titleDigest(id: string, title: string): string {
+  return createHash('sha256').update(JSON.stringify(id)).update(title).digest('hex');
+}
+
 export class ConversationRecordStore {
   constructor(private readonly handle: StoreHandle<ConversationsDb>) {}
 
@@ -19,24 +26,29 @@ export class ConversationRecordStore {
     return this.handle.db.select().from(conversationRecords).all().map(rowToRecord);
   }
 
-  get(id: string): ConversationRecord | null {
+  get(id: string): { record: ConversationRecord; manualTitle: boolean } | null {
     const row = this.handle.db
       .select()
       .from(conversationRecords)
       .where(eq(conversationRecords.id, id))
       .get();
-    return row ? rowToRecord(row) : null;
+    if (!row) return null;
+    // A downgraded host can change the title without maintaining the claim. Treat a
+    // mismatch as unclaimed so the next mutation clears it, including lifecycle writes.
+    const manualTitle =
+      row.manualTitleDigest !== null && row.manualTitleDigest === titleDigest(row.id, row.title);
+    return { record: rowToRecord(row), manualTitle };
   }
 
   insert(record: ConversationRecord): void {
     this.handle.db.insert(conversationRecords).values(recordToRow(record)).run();
   }
 
-  update(record: ConversationRecord): void {
+  update(record: ConversationRecord, manualTitle: boolean): void {
     const { id, ...columns } = recordToRow(record);
     this.handle.db
       .update(conversationRecords)
-      .set(columns)
+      .set({ ...columns, manualTitleDigest: manualTitle ? titleDigest(id, record.title) : null })
       .where(eq(conversationRecords.id, id))
       .run();
   }
@@ -71,7 +83,7 @@ function rowToRecord(row: Row): ConversationRecord {
   };
 }
 
-function recordToRow(record: ConversationRecord): Row {
+function recordToRow(record: ConversationRecord): typeof conversationRecords.$inferInsert {
   return {
     id: record.conversationId,
     provider: record.provider,

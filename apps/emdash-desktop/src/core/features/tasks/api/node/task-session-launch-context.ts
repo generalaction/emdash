@@ -1,14 +1,19 @@
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, ok, type Result } from '@emdash/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { ProjectAttachmentError } from '@core/features/projects/api';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { resolveProjectEffectiveSettings } from '@core/features/projects/api/node/settings/effective-settings';
+import {
+  liveWorkspaces,
+  workspaceRegistryTable as workspaces,
+} from '@core/features/workspaces/api/node/registry';
 import { getTaskEnvVars } from '@core/features/workspaces/api/node/workspace-env';
 import type {
   WorkspaceIdentity,
   WorkspaceIdentityService,
 } from '@core/features/workspaces/api/node/workspace-identity-service';
+import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { tasks } from '@core/services/app-db/node/schema';
 
@@ -17,6 +22,7 @@ export type TaskSessionLaunchContext = Readonly<{
   tmux: boolean;
   shellSetup?: string;
   env: Readonly<Record<string, string>>;
+  workspaceConfig?: WorkspaceConfig;
 }>;
 
 export type TaskSessionLaunchContextInput = Readonly<{
@@ -52,8 +58,9 @@ export class TaskSessionLaunchContextResolver {
     input: TaskSessionLaunchContextInput
   ): Promise<Result<TaskSessionLaunchContext, TaskSessionLaunchContextError>> {
     const [task] = await this.dependencies.db
-      .select()
+      .select({ ...getTableColumns(tasks), workspaceConfig: workspaces.config })
       .from(tasks)
+      .leftJoin(workspaces, and(eq(tasks.workspaceId, workspaces.id), liveWorkspaces()))
       .where(
         and(
           eq(tasks.id, input.taskId),
@@ -109,6 +116,7 @@ export class TaskSessionLaunchContextResolver {
 
     return ok({
       workspace: identity,
+      workspaceConfig: task.workspaceConfig ?? undefined,
       tmux: resolveSessionTmux(identity.host, tmux.value),
       shellSetup: projectConfig.data.resolved.shellSetup?.value,
       env: {

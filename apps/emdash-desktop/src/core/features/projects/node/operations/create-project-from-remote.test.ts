@@ -31,6 +31,7 @@ describe('createProjectFromRemote', () => {
   const dependencies = {
     db: {} as never,
     runtimes: { client },
+    pickedFolderGit: vi.fn(),
     mintCloneCredentials: vi.fn(async () => undefined),
   };
 

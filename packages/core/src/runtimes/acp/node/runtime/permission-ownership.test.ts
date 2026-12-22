@@ -5,6 +5,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
+import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
 import { FakeAcpAgent, makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
@@ -110,7 +111,7 @@ async function workingChat() {
     turn.resolve({ stopReason: 'end_turn' });
     await vi.waitFor(() => expect(c.state().activeTurnId).toBeNull());
   };
-  return { ...c, endTurn };
+  return { ...c, endTurn, turn };
 }
 
 async function workingChatWithChild() {
@@ -120,6 +121,58 @@ async function workingChatWithChild() {
 }
 
 describe('permission requests and the session that owns them', () => {
+  it.each([
+    { children: 1, permission: true, partial: false },
+    { children: 1, permission: false, partial: true },
+    { children: 0, permission: true, partial: false },
+    { children: 2, permission: true, partial: true },
+    { children: 1, permission: false, partial: false },
+  ])(
+    'a lost session retains only stopped children ($children children, permission: $permission, partial output: $partial)',
+    async ({ children, permission, partial }) => {
+      const { rt, agent, ask, pending, state, turn, update } = await workingChat();
+      try {
+        if (partial)
+          await update('agent_message_chunk', { content: { type: 'text', text: 'Started' } });
+        const ids = Array.from({ length: children }, (_, i) => `child-${i + 1}`);
+        for (const id of ids)
+          await update('subagent_update', { sessionId: id, state: { state: 'running' } });
+        const rows = ids.map((sessionId) => ({ kind: 'subagent-session', sessionId }));
+        const messages = partial ? [{ text: 'work' }, { text: 'Started' }] : [{ text: 'work' }];
+        expect(state().transcript?.activeTurn?.items).toMatchObject([
+          ...messages,
+          ...rows.map((row) => ({ ...row, state: 'running' })),
+        ]);
+        const requests = permission ? ['session-1', ...ids].map(ask) : [];
+        await vi.waitFor(() => expect(pending()).toHaveLength(requests.length));
+        await rt.sendPrompt('conv-a', { text: 'not sent' });
+        turn.reject({ code: -32002, data: { sessionId: 'session-1' } });
+        await vi.waitFor(() => expect(state().suspended).toBe(true));
+        expect(await Promise.all(requests)).toEqual(requests.map(() => CANCELLED));
+        expect(pending()).toEqual([]);
+        for (const sessionId of ids) expect(agent.cancel).toHaveBeenCalledWith({ sessionId });
+        const interrupted = partial || permission;
+        const failed = {
+          outcome: { kind: 'error', reason: 'prompt_failed' },
+          items: [
+            ...messages,
+            ...rows.map((row) => ({ ...row, state: 'idle', outcome: 'cancelled' })),
+          ],
+        };
+        expect(await rt.loadHistory('conv-a')).toMatchObject({
+          data: { kind: 'available', turns: interrupted ? [failed] : [] },
+        });
+        const returned = peek(rt.sessionLiveModels('conv-a')!.states.state)?.returnedPrompts;
+        expect(returned?.map((p) => p.text)).toEqual(
+          interrupted ? ['not sent'] : ['work', 'not sent']
+        );
+        expect(agent.prompt).toHaveBeenCalledOnce();
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
+
   it('a running background subagent’s request stays answerable after the parent turn', async () => {
     const { rt, ask, pending, endTurn } = await workingChatWithChild();
     const own = ask('session-1');

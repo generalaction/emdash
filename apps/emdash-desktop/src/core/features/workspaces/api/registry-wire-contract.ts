@@ -10,6 +10,7 @@ import {
   workspaceNotFoundErrorSchema,
   workspaceRecordSchema,
 } from '@emdash/core/runtimes/workspace-registry/api';
+import type { CreateWorktreeInput } from '@emdash/core/runtimes/workspace-registry/api';
 import { runtimeResolveErrorSchema } from '@emdash/core/services/runtime-broker/api';
 import { defineContract, fallible, procedure } from '@emdash/wire/rpc';
 import { z } from 'zod';
@@ -77,10 +78,12 @@ export const workspaceRegistryWireContract = defineContract({
     input: hostInput.extend({
       repositoryId: z.string().min(1),
       branch: z.string().min(1),
-      baseRef: z.string().min(1),
+      baseRef: z.string().min(1).optional(),
       path: z.string().min(1),
       preservePatterns: z.array(z.string()).optional(),
       publish: z.object({ remote: z.string().min(1) }).optional(),
+      untrusted: z.boolean().optional(),
+      gitSetup: z.custom<NonNullable<CreateWorktreeInput['gitSetup']>>().optional(),
       config: z.custom<WorkspaceConfig>().optional(),
     }),
     data: workspaceRecordSchema,

@@ -13,6 +13,28 @@ import { ChatComposer } from './index';
 afterEach(cleanup);
 
 describe('ChatComposer', () => {
+  it('identifies send and delete by queue position, not by repeated prompt text', () => {
+    const send = vi.fn();
+    const remove = vi.fn();
+    const { getByRole } = render(
+      <ChatComposer
+        onSubmit={vi.fn()}
+        onEditQueuedPrompt={vi.fn()}
+        onReorderQueuedPrompts={vi.fn()}
+        onSendQueuedPromptNow={send}
+        onDeleteQueuedPrompt={remove}
+        queuedPrompts={[
+          { id: 'a', text: 'repeat' },
+          { id: 'b', text: 'repeat' },
+        ]}
+      />
+    );
+    fireEvent.click(getByRole('button', { name: 'Send queued prompt 2 now' }));
+    fireEvent.click(getByRole('button', { name: 'Delete queued prompt 1' }));
+    expect(send).toHaveBeenCalledWith('b');
+    expect(remove).toHaveBeenCalledWith('a');
+  });
+
   it('shows startup failures on the MCP trigger and affected server, including while disabled', async () => {
     const { getByRole, findByRole, queryByText, getByText } = render(
       <ChatComposer

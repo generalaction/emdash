@@ -1,3 +1,4 @@
+import { deferred } from '@emdash/shared/testing';
 import {
   comparer,
   intercept,
@@ -64,6 +65,11 @@ import type {
   TerminalStore,
 } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
 import { taskTabView } from '@core/features/workbench/api/browser/task-tab-registry';
+import type {
+  TabEntry,
+  TabHandle,
+} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import { paneDropTargetId } from '@core/primitives/workbench-shell/browser/tabs/pane-drop-target';
 import { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import type {
@@ -81,6 +87,49 @@ const testCtx = {
 function createLayout(opts?: { onActiveTabChange?: (tabId: string | undefined) => void }) {
   return new PaneLayoutStore(taskTabView.registry, testCtx, undefined, opts);
 }
+
+it('routes a resource close to its current pane, preserving veto, force and programmatic disposal', async () => {
+  const handles = new Map<string, TabHandle>();
+  const decision = deferred<boolean>();
+  const onBeforeClose = vi.fn().mockResolvedValueOnce(false).mockReturnValue(decision.promise);
+  const onClose = vi.fn();
+  const registry = createTabRegistry([
+    {
+      kind: 'test',
+      resourceKey: (state: { name: string }) => state.name,
+      initialize(entry: TabEntry<{ name: string }>, handle: TabHandle) {
+        handles.set(entry.state.name, handle);
+        return { dispose() {}, onClose };
+      },
+      onBeforeClose,
+      dispose() {},
+      TabBarItem: () => null,
+      TabBarItemDragPreview: () => null,
+      TabContent: () => null,
+    },
+  ]);
+  const layout = new PaneLayoutStore(registry, testCtx);
+  try {
+    layout.open('test', { name: 'first' });
+    layout.open('test', { name: 'second' });
+    const first = handles.get('first')!;
+    const second = handles.get('second')!;
+    layout.splitRight();
+    expect(await second.close()).toBe(false);
+    expect(layout.focusedPane.tabOrder).toEqual([second.tabId]);
+    const pending = first.close();
+    layout.moveTab(first.tabId, layout.groups[0].paneId, layout.activePaneId);
+    decision.resolve(true);
+    expect(await pending).toBe(true);
+    expect(layout.focusedPane.tabOrder).toEqual([second.tabId]);
+    expect(await second.close({ force: true })).toBe(true);
+    expect(layout.focusedPane.tabOrder).toEqual([]);
+    expect(onBeforeClose).toHaveBeenCalledTimes(2);
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    layout.dispose();
+  }
+});
 
 const emptyDocument: PaneLayoutSnapshotDocument = {
   version: '2',

@@ -47,7 +47,7 @@ Inside `apps/emdash-desktop/`:
 ## Build & Development Commands
 
 The only prerequisite is any `pnpm` on PATH: the root `package.json` pins
-`packageManager: pnpm@10.28.2` and `devEngines.runtime` node `24.14.0` with
+`packageManager: pnpm@10.28.2` and `devEngines.runtime` node `24.15.0` with
 `onFail: "download"`, so pnpm provisions the pinned toolchain itself (no nvm or
 corepack). The committed `mise.toml` is an optional convenience for mise users.
 Root scripts are powered by Nx and run package targets in dependency order with
@@ -357,7 +357,7 @@ pnpm run test
   directory project-root record; worktrees resolve against their project root's personal config.
 - Read registry-owned config through the keyed `projectConfig` live model or `getProjectConfig`.
   It exposes raw personal/team layers, team-file sources, and one `{ value, from }` result per
-  field. Applicable precedence is personal > that workspace's `.emdash.json` > host default >
+  field. Applicable precedence is personal > the project root's `.emdash.json` > host default >
   built-in; arrays replace rather than merge.
 - Per-host defaults (`shellSetup`, `worktreeRoot`, `tmux`) live in the host-settings
   runtime (`packages/core/src/runtimes/host-settings/`), stored as JSON in the host's

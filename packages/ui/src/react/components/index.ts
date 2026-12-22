@@ -11,6 +11,7 @@ export type {
   ComposerNotice,
   ComposerNoticeVariant,
   ComposerQueuedPrompt,
+  ComposerQueuedPromptEdit,
   ContextUsage,
   MentionItem,
   MentionKind,

@@ -126,13 +126,18 @@ function ComboboxContent({
   );
 }
 
-function ComboboxList({ className, children, ...props }: ComboboxPrimitive.List.Props) {
+function ComboboxList({
+  className,
+  children,
+  scrollChaining = false,
+  ...props
+}: ComboboxPrimitive.List.Props & { scrollChaining?: boolean }) {
   return (
     <ScrollContainer
       maxHeight="min(18rem, calc(var(--available-height) - 2.25rem))"
       padding={2}
       className={styles.comboboxListScroller}
-      viewportClassName={styles.comboboxListViewport}
+      viewportClassName={scrollChaining ? undefined : styles.comboboxListViewport}
     >
       <ComboboxPrimitive.List
         data-slot="combobox-list"

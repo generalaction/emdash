@@ -1,5 +1,10 @@
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
-import type { TabResource } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type {
+  TabHandle,
+  TabResource,
+} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import { closeTabOnMembershipLoss } from '../close-tab-on-membership-loss';
+import { renameConversationWithFeedback } from '../rename-conversation';
 import type { AcpChatStore } from './acp-chat-store';
 import { closeSubagentTabs } from './acp-subagent-tabs';
 
@@ -11,15 +16,21 @@ import { closeSubagentTabs } from './acp-subagent-tabs';
  * This resource simply exposes the store and bootstraps it on activate.
  */
 export class AcpChatTabResource implements TabResource {
-  readonly store: AcpChatStore;
+  private readonly stopWatchingMembership: () => void;
 
-  constructor(store: AcpChatStore) {
-    this.store = store;
+  constructor(
+    readonly store: AcpChatStore,
+    handle: TabHandle
+  ) {
+    this.stopWatchingMembership = closeTabOnMembershipLoss(
+      store.taskId,
+      store.conversationId,
+      handle
+    );
   }
 
   dispose(): void {
-    // AcpChatResourceManager owns the store lifetime.
-    // The manager disposes the store after grace when the last tab is closed.
+    this.stopWatchingMembership();
   }
 
   onClose(context?: { keptTabId?: string }): void {
@@ -49,8 +60,10 @@ export class AcpChatTabResource implements TabResource {
   }
 
   rename(name: string): void {
-    void conversationRegistry
-      .get(this.store.taskId)
-      ?.renameConversation(this.store.conversationId, name);
+    renameConversationWithFeedback(
+      conversationRegistry.get(this.store.taskId),
+      this.store.conversationId,
+      name
+    );
   }
 }

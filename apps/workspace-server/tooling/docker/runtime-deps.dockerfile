@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG NODE_VERSION=24.14.0
+ARG NODE_VERSION=24.15.0
 FROM node:${NODE_VERSION}-bookworm AS build
 
 RUN apt-get update \
@@ -8,8 +8,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /runtime-deps
-COPY package.json ./package.json
-RUN npm install --omit=dev --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund \
+  && npm rebuild --ignore-scripts=false @parcel/watcher node-pty
 
 FROM scratch
 COPY --from=build /runtime-deps/node_modules /node_modules

@@ -2,22 +2,31 @@ import { reaction } from 'mobx';
 import { act, forwardRef, useImperativeHandle, useRef, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PtySession } from '@core/features/terminals/api/browser/pty/pty-session';
+import {
+  PtySession,
+  REFUSED_BURST_PAUSE_MS,
+} from '@core/features/terminals/api/browser/pty/pty-session';
 import { ConversationsPanel } from './conversations-panel';
 
 // The TUI-agent view's own focus logic runs for real against a real PtySession re-attach; the
 // task, pane and settings context around it are stubbed, and xterm is a focusable textarea.
-const state = vi.hoisted(() => ({ session: null as unknown }));
+const state = vi.hoisted(() => ({
+  session: null as unknown,
+  onInterruptPress: undefined as (() => void) | undefined,
+  hostReady: true,
+  now: 10_000,
+  sent: [] as string[],
+}));
 
 vi.mock('@core/features/terminals/contributions/browser/pty/pty-pane', () => ({
-  PtyPane: forwardRef<{ focus: () => void }, { sessionId: string }>(function PtyPane(
-    { sessionId },
-    ref
-  ) {
-    const input = useRef<HTMLTextAreaElement>(null);
-    useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }));
-    return <textarea ref={input} data-testid="agent-input" data-session={sessionId} />;
-  }),
+  PtyPane: forwardRef<{ focus: () => void }, { sessionId: string; onInterruptPress?: () => void }>(
+    function PtyPane({ sessionId, onInterruptPress }, ref) {
+      state.onInterruptPress = onInterruptPress;
+      const input = useRef<HTMLTextAreaElement>(null);
+      useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }));
+      return <textarea ref={input} data-testid="agent-input" data-session={sessionId} />;
+    }
+  ),
 }));
 vi.mock('@core/features/terminals/contributions/browser/pty/pane-sizing-context', () => ({
   PaneSizingContextProvider: ({ children }: { children: ReactNode }) => children,
@@ -52,11 +61,12 @@ vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
 vi.mock('@core/manifests/browser/project-availability-ui', () => ({
   projectAvailabilityUi: { getLiveActionDisabledReason: () => null },
 }));
+const clearWorking = vi.hoisted(() => vi.fn());
 const conversation = {
   data: { id: 'conversation-1' },
   seen: true,
   markSeen: () => {},
-  clearWorking: () => {},
+  clearWorking,
 };
 vi.mock('@core/primitives/workbench-shell/browser/tabs/pane-context', () => ({
   usePaneContext: () => ({
@@ -99,10 +109,22 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
     outside = document.createElement('button');
     outside.textContent = 'elsewhere';
     document.body.append(outside, host);
-    session = new PtySession('agent-session-1', undefined, undefined, undefined, {
-      connect: () => () => {},
-      sendInput: () => {},
-    });
+    clearWorking.mockClear();
+    state.hostReady = true;
+    state.now = 10_000;
+    state.sent = [];
+    session = new PtySession(
+      'agent-session-1',
+      undefined,
+      undefined,
+      undefined,
+      {
+        connect: () => () => {},
+        sendInput: (data) => state.sent.push(data),
+      },
+      () => state.hostReady,
+      { now: () => state.now }
+    );
     state.session = session;
     await session.connect();
     root = createRoot(host);
@@ -154,5 +176,26 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
     await reattach();
 
     expect(document.activeElement).toBe(outside);
+  });
+
+  it('only clears agent working status on Escape when Escape is actually accepted by the PTY (#3489)', async () => {
+    // Outage drops typed input and arms the post-recovery refused-burst guard.
+    state.hostReady = false;
+    session.pty?.reportDroppedInput('stop');
+    state.hostReady = true;
+    state.now += 100;
+
+    // Escape right after recovery is refused by PtySession, so the panel must NOT mark the agent idle.
+    state.onInterruptPress?.();
+    session.pty?.sendInput('\x1b');
+    expect(clearWorking).not.toHaveBeenCalled();
+    expect(state.sent).toEqual([]);
+
+    // After the quiet period expires, Escape reaches the PTY and clears working status.
+    state.now += REFUSED_BURST_PAUSE_MS;
+    state.onInterruptPress?.();
+    session.pty?.sendInput('\x1b');
+    expect(clearWorking).toHaveBeenCalledOnce();
+    expect(state.sent).toEqual(['\x1b']);
   });
 });

@@ -85,10 +85,12 @@ export function createWorkspaceRegistryWireController(
             workspaceId: mintId(),
             repositoryId: spec.repositoryId,
             branch: spec.branch,
-            baseRef: spec.baseRef,
             path: spec.path,
             preservePatterns: spec.preservePatterns ?? [],
+            ...(spec.baseRef !== undefined && { baseRef: spec.baseRef }),
             ...(spec.publish !== undefined && { publish: spec.publish }),
+            ...(spec.untrusted !== undefined && { untrusted: spec.untrusted }),
+            ...(spec.gitSetup !== undefined && { gitSetup: spec.gitSetup }),
           });
           if (result.success) {
             const claimed = claimMirrorRow(options.db, host, result.data, config);

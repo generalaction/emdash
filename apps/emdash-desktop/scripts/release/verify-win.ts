@@ -12,11 +12,11 @@ if (process.platform !== 'win32') {
 step('Verify Windows code signatures');
 
 const files = readdirSync(RELEASE_DIR).filter(
-  (f) => f.startsWith(ARTIFACT_PREFIX) && (f.endsWith('.exe') || f.endsWith('.msi'))
+  (f) => f.startsWith(ARTIFACT_PREFIX) && f.endsWith('.exe')
 );
 
 if (files.length === 0) {
-  fail('No .exe or .msi files found in release/ to verify');
+  fail('No .exe files found in release/ to verify');
 }
 
 let failed = false;

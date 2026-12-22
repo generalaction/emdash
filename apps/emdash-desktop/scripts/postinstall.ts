@@ -24,7 +24,14 @@ function getPnpmCommand(extraArgs: string[]): { command: string; args: string[] 
 // can stay Electron-compiled at all times. The absolute --dir keeps the
 // install anchored regardless of cwd.
 const sideProjectDir = path.join(appRoot, 'tooling', 'node-deps');
-const pnpm = getPnpmCommand(['--dir', sideProjectDir, 'install']);
+// Release deploy enables injection for its own install. This independent
+// workspace has a non-injected lockfile, even when called from that deploy.
+const pnpm = getPnpmCommand([
+  '--dir',
+  sideProjectDir,
+  '--config.inject-workspace-packages=false',
+  'install',
+]);
 const toolingInstall = spawnSync(pnpm.command, pnpm.args, {
   stdio: 'inherit',
   cwd: appRoot,

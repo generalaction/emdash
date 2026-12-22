@@ -141,9 +141,10 @@ function createWorld(): World {
   class TrackedAcpChat extends AcpChatTabResource {
     constructor(
       store: AcpChatStore,
+      handle: TabHandle,
       readonly uid: number
     ) {
-      super(store);
+      super(store, handle);
     }
     override dispose(): void {
       disposed(this.uid);
@@ -196,7 +197,10 @@ function createWorld(): World {
       kind: 'acp-chat',
       mount: 'single',
       resourceKey: (state: { conversationId: string }) => state.conversationId,
-      initialize: (entry: { tabId: string; state: { conversationId: string } }) => {
+      initialize: (
+        entry: { tabId: string; state: { conversationId: string } },
+        handle: TabHandle
+      ) => {
         const { conversationId } = entry.state;
         const store = {
           projectId: 'project',
@@ -205,7 +209,7 @@ function createWorld(): World {
           bootstrap() {},
         };
         const uid = track('acp-chat', entry.tabId, conversationId);
-        return new TrackedAcpChat(store as unknown as AcpChatStore, uid);
+        return new TrackedAcpChat(store as unknown as AcpChatStore, handle, uid);
       },
       dispose() {},
       ...view,

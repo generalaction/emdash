@@ -98,6 +98,7 @@ describe('GitHub connect-and-resume', () => {
       dismiss: vi.fn<() => void>(),
       setCloseGuard: vi.fn<(active: boolean) => void>(),
       hasActiveCloseGuard: false,
+      isClosing: () => false,
     };
     host = document.createElement('div');
     document.body.appendChild(host);

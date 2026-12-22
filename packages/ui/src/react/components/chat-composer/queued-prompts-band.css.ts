@@ -65,7 +65,7 @@ export const list = style({
 export const row = style({
   display: 'grid',
   position: 'relative',
-  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
   alignItems: 'center',
   gap: '0.5rem',
   minHeight: '1.875rem',
@@ -73,7 +73,6 @@ export const row = style({
   paddingLeft: '0.25rem',
   paddingRight: '0.25rem',
   outline: 'none',
-  cursor: 'text',
   selectors: {
     '&:hover': { backgroundColor: vars.surfaceHover },
     '&:focus-within': { backgroundColor: vars.surfaceHover },
@@ -149,24 +148,11 @@ export const dragHandleIcon = style({
 
 export const promptText = style({
   minWidth: 0,
-  border: 0,
-  backgroundColor: 'transparent',
-  padding: 0,
-  color: 'inherit',
-  font: 'inherit',
-  textAlign: 'left',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
   lineHeight: 1.375,
-  outline: 'none',
-  cursor: 'text',
-  selectors: {
-    '&:focus-visible': {
-      textDecoration: 'underline',
-      textUnderlineOffset: '2px',
-    },
-  },
+  userSelect: 'text',
 });
 
 export const emptyText = style({
@@ -175,51 +161,19 @@ export const emptyText = style({
 });
 
 export const actions = style({
-  position: 'absolute',
-  right: '0.125rem',
-  top: '50%',
-  transform: 'translateY(-50%)',
   display: 'flex',
   alignItems: 'center',
   gap: '0.125rem',
-  paddingLeft: '0.75rem',
-  backgroundColor: vars.surfaceHover,
-  opacity: 0,
-  pointerEvents: 'none',
-  transition: 'opacity 120ms',
-  selectors: {
-    [`${row}:hover &`]: { opacity: 1, pointerEvents: 'auto' },
-    [`${row}:focus-within &`]: { opacity: 1, pointerEvents: 'auto' },
-  },
 });
 
-export const editArea = style({
+export const editStatus = style({
+  gridColumn: '2 / -1',
   display: 'flex',
   alignItems: 'center',
-  gap: '0.375rem',
+  justifyContent: 'space-between',
+  flexWrap: 'wrap',
+  columnGap: '0.5rem',
   minWidth: 0,
-});
-
-export const editInput = style({
-  flex: 1,
-  minWidth: 0,
-  resize: 'vertical',
-  maxHeight: '7rem',
-  border: `1px solid ${vars.border}`,
-  borderRadius: tokenVars.radiusMd,
-  paddingLeft: '0.5rem',
-  paddingRight: '0.5rem',
-  paddingTop: '0.375rem',
-  paddingBottom: '0.375rem',
-  backgroundColor: vars.surfaceBaseEmphasis,
-  color: vars.foreground,
-  font: 'inherit',
-  lineHeight: 1.375,
-  outline: 'none',
-  selectors: {
-    '&:focus': {
-      borderColor: vars.border1,
-      boxShadow: `0 0 0 1px ${vars.border1}`,
-    },
-  },
+  color: vars.foregroundMuted,
+  fontSize: tokenVars.textXs,
 });

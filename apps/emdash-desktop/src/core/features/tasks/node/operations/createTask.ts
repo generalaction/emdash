@@ -5,6 +5,7 @@ import { compileWorktreePayload } from '@emdash/core/runtimes/workspace-registry
 import { err, ok, type Result } from '@emdash/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { conversationWireEvents } from '@core/features/conversations/api/node';
+import { conversationEvents } from '@core/features/conversations/api/node/conversation-events';
 import {
   buildHostConversationCreateInput,
   compensateHostConversationRecord,
@@ -247,6 +248,7 @@ export async function prepareCreateTask(
       path: workspacePath,
       preservePatterns: compiled.preservePatterns,
       ...(gitPlan.publish !== undefined && { publish: gitPlan.publish }),
+      ...(gitPlan.untrusted !== undefined && { untrusted: gitPlan.untrusted }),
       ...(gitPlan.gitSetup !== undefined && { gitSetup: gitPlan.gitSetup }),
     };
   }
@@ -390,6 +392,7 @@ export function finalizeCreateTask(
   if (convRow) {
     initialConversation = mapConversationRowToConversation(convRow) ?? undefined;
     if (initialConversation) {
+      conversationEvents._emit('conversation:created', initialConversation);
       conversationWireEvents.emit(undefined, {
         type: 'created',
         conversation: initialConversation,

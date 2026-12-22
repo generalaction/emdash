@@ -55,6 +55,7 @@ export type RegistryWorktreeSpec = {
   path: string;
   preservePatterns: string[];
   publish?: WorktreeGitPlan['publish'];
+  untrusted?: boolean;
   /** The compiled PR-preset git setup block, passed through to the verb verbatim. */
   gitSetup?: WorktreeGitPlan['gitSetup'];
 };
@@ -98,6 +99,7 @@ export async function createWorktreeThroughRegistry(
     path: spec.path,
     preservePatterns: spec.preservePatterns,
     ...(spec.publish !== undefined && { publish: spec.publish }),
+    ...(spec.untrusted !== undefined && { untrusted: spec.untrusted }),
     ...(spec.gitSetup !== undefined && { gitSetup: spec.gitSetup }),
   });
   if (!created.success) {

@@ -8,6 +8,7 @@ import {
 import { useTheme } from '@core/primitives/theme/browser';
 import { BrowserShortcutForwarding, KeybindingDispatcherMount } from '@renderer/lib/keybindings';
 import { WorkspaceContentLayout, WorkspaceLayout } from '@renderer/lib/layout/workspace-layout';
+import { LegacyMsiNotice } from './legacy-msi-notice';
 
 export function Workspace() {
   useTheme();
@@ -18,14 +19,19 @@ export function Workspace() {
     <WindowScope>
       <BrowserShortcutForwarding />
       <KeybindingDispatcherMount />
-      <WorkspaceLayout
-        leftSidebar={<LeftSidebar />}
-        mainContent={
-          <WrapView {...params}>
-            <WorkspaceContentLayout titlebarSlot={<TitlebarSlot />} mainPanel={<MainPanel />} />
-          </WrapView>
-        }
-      />
+      <div className="flex h-full min-h-0 flex-col">
+        <LegacyMsiNotice />
+        <div className="min-h-0 flex-1">
+          <WorkspaceLayout
+            leftSidebar={<LeftSidebar />}
+            mainContent={
+              <WrapView {...params}>
+                <WorkspaceContentLayout titlebarSlot={<TitlebarSlot />} mainPanel={<MainPanel />} />
+              </WrapView>
+            }
+          />
+        </div>
+      </div>
       <Toaster />
     </WindowScope>
   );

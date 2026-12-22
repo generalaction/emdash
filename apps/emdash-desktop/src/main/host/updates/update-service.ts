@@ -8,6 +8,7 @@ import { updateEvents } from '@core/features/updates/node';
 import { IS_CANARY, UPDATE_CHANNEL } from '@core/primitives/app-identity/api/app-identity';
 import { resolveAppVersion } from '@main/core/app/utils';
 import { log } from '@main/lib/logger';
+import { canInstallSilently } from './silent-install';
 import { formatUpdaterError, getUpdaterErrorDetails, sanitizeUpdaterLogArgs } from './utils';
 
 let autoUpdater: typeof _electronUpdater.autoUpdater | undefined;
@@ -22,6 +23,23 @@ const ALLOW_DOWNGRADE = false;
 const CHECK_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const STARTUP_DELAY_MS = 30 * 1000; // 30 seconds
 const INSTALL_RESTART_GUARD_TIMEOUT_MS = 2 * 60 * 1000;
+const SILENT_CHECK_TIMEOUT_MS = 5 * 1000;
+
+/** Whether an install may run without the wizard. An error or a slow check means no. */
+async function shouldInstallSilently(): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(resolve, SILENT_CHECK_TIMEOUT_MS, false);
+  });
+  try {
+    return await Promise.race([canInstallSilently(), timeout]);
+  } catch (error) {
+    log.warn('Silent install check failed, not installing silently', { error });
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface UpdateState {
   status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
@@ -56,6 +74,7 @@ export class UpdateService implements Disposable {
   private initialized = false;
   private active = false;
   private installRequested = false;
+  private installOnQuitCheck = 0;
   private installRestartGuardTimer?: NodeJS.Timeout;
   private notificationPublisher?: UpdateNotificationPublisher;
 
@@ -93,7 +112,7 @@ export class UpdateService implements Disposable {
   private setupAutoUpdater(): void {
     const autoUpdater = getAutoUpdater();
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoInstallOnAppQuit = process.platform !== 'win32';
     autoUpdater.autoRunAppAfterInstall = true;
     autoUpdater.allowPrerelease = ALLOW_PRERELEASE;
     autoUpdater.allowDowngrade = ALLOW_DOWNGRADE;
@@ -223,6 +242,7 @@ export class UpdateService implements Disposable {
     this.updateState.status = 'downloading';
     this.currentDownloadPromise = Promise.resolve()
       .then(async () => {
+        this.decideInstallOnQuit();
         await getAutoUpdater().downloadUpdate();
       })
       .catch((error: unknown) => this.handleError(error))
@@ -233,6 +253,27 @@ export class UpdateService implements Disposable {
       type: 'downloading',
       version: this.updateState.availableVersion,
     });
+  }
+
+  /**
+   * Quitting after a download always installs silently, so on Windows it stays off until the check
+   * allows it. electron-updater adds its quit handler when a download finishes, and only if the
+   * flag is on by then. The download does not wait for the check.
+   */
+  private decideInstallOnQuit(): void {
+    if (process.platform !== 'win32') return;
+    this.disableInstallOnQuit();
+    const check = this.installOnQuitCheck;
+    void shouldInstallSilently().then((silent) => {
+      if (check === this.installOnQuitCheck) getAutoUpdater().autoInstallOnAppQuit = silent;
+    });
+  }
+
+  /** Also drops a running check. Windows only: the macOS updater reads the flag on Restart. */
+  private disableInstallOnQuit(): void {
+    if (process.platform !== 'win32') return;
+    this.installOnQuitCheck++;
+    getAutoUpdater().autoInstallOnAppQuit = false;
   }
 
   private get hasPendingUpdate(): boolean {
@@ -283,6 +324,8 @@ export class UpdateService implements Disposable {
       );
     }
 
+    // A quit while Restart is still checking must not install silently.
+    this.disableInstallOnQuit();
     this.installRequested = true;
     this.updateState.status = 'installing';
     updateEvents.emit(undefined, { type: 'installing' });
@@ -319,13 +362,15 @@ export class UpdateService implements Disposable {
       rollback('quitAndInstall timed out before app quit; allowing retry');
     }, INSTALL_RESTART_GUARD_TIMEOUT_MS);
 
-    setTimeout(() => {
+    const install = async () => {
+      const silent = await shouldInstallSilently();
       try {
-        getAutoUpdater().quitAndInstall(false, true);
+        getAutoUpdater().quitAndInstall(silent, true);
       } catch (error) {
         rollback(`quitAndInstall threw: ${formatUpdaterError(error)}`);
       }
-    }, 250);
+    };
+    setTimeout(() => void install(), 250);
   }
 
   async fetchReleaseNotes(): Promise<string | null> {

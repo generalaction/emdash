@@ -13,6 +13,23 @@ const powershellProfile: ResolvedPtyShellProfile = {
 };
 
 describe('resolveLocalPtySpawn', () => {
+  it('falls back from a relative ComSpec for Windows shell-line commands', () => {
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: { ComSpec: 'cmd.exe', SystemRoot: 'C:\\Windows' },
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'shell-line', commandLine: 'echo safe' },
+      },
+    });
+
+    expect(resolved.invocation).toMatchObject({
+      kind: 'windows-command-line',
+      executable: 'C:\\Windows\\System32\\cmd.exe',
+    });
+  });
+
   it('keeps plain POSIX argv launches direct', () => {
     expect(
       resolveLocalPtySpawn({
@@ -87,6 +104,100 @@ describe('resolveLocalPtySpawn', () => {
     });
   });
 
+  it('preserves the planned PowerShell argv when shell setup wraps a ps1 file', () => {
+    const script = 'C:\\Program Files\\Provider\\provider.ps1';
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: {},
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'argv', command: script, args: ['run', 'hello world'] },
+        shellSetup: '$env:COREPACK_HOME = "C:\\Corepack"',
+        shellProfile: powershellProfile,
+      },
+      fileExists: (candidate) => candidate === script,
+    });
+
+    expect(resolved.invocation).toMatchObject({
+      kind: 'argv',
+      executable: powershellProfile.executable,
+    });
+    if (resolved.invocation.kind !== 'argv') throw new Error('expected argv invocation');
+    expect(resolved.invocation.argv[2]).toContain('-File');
+    expect(resolved.invocation.argv[2]).toContain(script);
+    expect(resolved.invocation.argv[2]).toContain('hello world');
+  });
+
+  it('preserves executable argv when shell setup wraps a native Windows command', () => {
+    const executable = 'C:\\Program Files\\Provider\\provider.exe';
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: {},
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'argv', command: executable, args: ['run'] },
+        shellSetup: '$env:COREPACK_HOME = "C:\\Corepack"',
+        shellProfile: powershellProfile,
+      },
+      fileExists: (candidate) => candidate === executable,
+    });
+
+    expect(resolved.invocation).toMatchObject({
+      kind: 'argv',
+      executable: powershellProfile.executable,
+    });
+    if (resolved.invocation.kind !== 'argv') throw new Error('expected argv invocation');
+    expect(resolved.invocation.argv[2]).toContain(executable);
+    expect(resolved.invocation.argv[2]).toContain('run');
+  });
+
+  it.each([
+    {
+      name: 'cmd',
+      shellProfile: {
+        ...powershellProfile,
+        family: 'windows-cmd' as const,
+        executable: 'C:\\Windows\\System32\\cmd.exe',
+        commandArgs: ['/d', '/s', '/c'],
+      },
+    },
+    { name: 'PowerShell', shellProfile: powershellProfile },
+  ])('preserves a $name cmd shim when shell setup wraps it', ({ shellProfile }) => {
+    const shim = 'C:\\Program Files\\Provider\\provider.cmd';
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'argv', command: shim, args: ['run'] },
+        shellSetup: '$env:COREPACK_HOME = "C:\\Corepack"',
+        shellProfile,
+      },
+      fileExists: (candidate) => candidate === shim,
+    });
+
+    if (shellProfile.family === 'powershell') {
+      expect(resolved.invocation).toMatchObject({
+        kind: 'argv',
+        executable: shellProfile.executable,
+      });
+      if (resolved.invocation.kind !== 'argv') throw new Error('expected argv invocation');
+      expect(resolved.invocation.argv[2]).toContain(
+        "& 'C:\\Program Files\\Provider\\provider.cmd' run"
+      );
+      expect(resolved.invocation.argv[2]).not.toContain('/d /s /c');
+    } else {
+      expect(resolved.invocation).toMatchObject({
+        executable: shellProfile.executable,
+      });
+      expect(JSON.stringify(resolved.invocation)).toContain(shim.replaceAll('\\', '\\\\'));
+      expect(JSON.stringify(resolved.invocation)).toContain('run');
+    }
+  });
+
   it('runs setup and a command in the selected Windows PowerShell profile', () => {
     const resolved = resolveLocalPtySpawn({
       platform: 'win32',
@@ -111,7 +222,7 @@ describe('resolveLocalPtySpawn', () => {
         ],
       },
       cwd: 'C:\\workspace',
-      env: {},
+      env: { NoDefaultCurrentDirectoryInExePath: '1' },
       warnings: [],
     });
   });

@@ -21,6 +21,7 @@ export interface ModalController<
   dismiss(): void;
   setCloseGuard(active: boolean): void;
   readonly hasActiveCloseGuard: boolean;
+  isClosing(): boolean;
 }
 
 export interface ModalApi<TCatalog extends AnyModalCatalog> {
@@ -61,6 +62,7 @@ export function createModalApi<TCatalog extends AnyModalCatalog>(
       dismiss: controller.dismiss,
       setCloseGuard: controller.setCloseGuard,
       hasActiveCloseGuard: controller.hasActiveCloseGuard,
+      isClosing: controller.isClosing,
     };
   }) as ModalApi<TCatalog>['useModalController'];
 

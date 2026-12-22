@@ -36,6 +36,7 @@ import {
   type PackageTarget,
   type PackageAdapterAssetInfo,
 } from './package-helpers.ts';
+import { runtimeInstallPlan, verifyRuntimeDependencies } from './runtime-deps.ts';
 
 const expectedEntryBundleNames = [
   'acp-runtime.mjs',
@@ -146,10 +147,23 @@ async function packageTarget(options: {
       extractNodeDistribution(nodeVersion, target, temporaryDirectory),
       extractRipgrepDistribution(target, temporaryDirectory),
     ]);
+    const plan = runtimeInstallPlan(target);
+    const stagingDirectory = join(temporaryDirectory, 'runtime-deps');
+    await mkdir(stagingDirectory);
+    await writeFile(join(stagingDirectory, 'package.json'), JSON.stringify(plan.manifest));
+    await copyFile(
+      join(runtimeDepsDirectory, 'package-lock.json'),
+      join(stagingDirectory, 'package-lock.json')
+    );
     const runtimeNodeModules =
       target.os === 'darwin'
-        ? await installDarwinRuntimeDependencies(nodeDistributionDirectory, temporaryDirectory)
-        : await buildLinuxRuntimeDependencies(nodeVersion, target, temporaryDirectory);
+        ? await installDarwinRuntimeDependencies(nodeDistributionDirectory, stagingDirectory)
+        : await buildLinuxRuntimeDependencies(
+            nodeVersion,
+            target,
+            temporaryDirectory,
+            stagingDirectory
+          );
     const artifactDirectory = await assembleArtifact({
       target,
       packageMetadata,
@@ -162,6 +176,10 @@ async function packageTarget(options: {
       adapterAssets,
       temporaryDirectory,
     });
+    verifyRuntimeDependencies(artifactDirectory, plan.expected);
+    process.stdout.write(
+      `Verified ${plan.expected.size} locked runtime packages for ${target.id}\n`
+    );
     const archivePath = join(
       artifactsDirectory,
       artifactArchiveName(packageMetadata.version, target)
@@ -444,30 +462,30 @@ async function sha256File(path: string): Promise<string> {
 
 async function installDarwinRuntimeDependencies(
   nodeDistributionDirectory: string,
-  temporaryDirectory: string
+  stagingDirectory: string
 ): Promise<string> {
-  const stagingDirectory = join(temporaryDirectory, 'darwin-runtime-deps');
   const nodeBinDirectory = join(nodeDistributionDirectory, 'bin');
   const nodePath = join(nodeBinDirectory, 'node');
   const npmPath = join(nodeDistributionDirectory, 'lib/node_modules/npm/bin/npm-cli.js');
   const existingPath = process.env['PATH'];
 
-  await mkdir(stagingDirectory, { recursive: true });
-  await copyFile(
-    join(runtimeDepsDirectory, 'package.json'),
-    join(stagingDirectory, 'package.json')
+  const options = {
+    cwd: stagingDirectory,
+    env: {
+      ...process.env,
+      PATH: existingPath === undefined ? nodeBinDirectory : `${nodeBinDirectory}:${existingPath}`,
+      npm_config_update_notifier: 'false',
+    },
+  };
+  await runCommand(
+    nodePath,
+    [npmPath, 'ci', '--omit=dev', '--omit=optional', '--ignore-scripts', '--no-audit', '--no-fund'],
+    options
   );
   await runCommand(
     nodePath,
-    [npmPath, 'install', '--omit=dev', '--no-audit', '--no-fund', '--package-lock=false'],
-    {
-      cwd: stagingDirectory,
-      env: {
-        ...process.env,
-        PATH: existingPath === undefined ? nodeBinDirectory : `${nodeBinDirectory}:${existingPath}`,
-        npm_config_update_notifier: 'false',
-      },
-    }
+    [npmPath, 'rebuild', '--ignore-scripts=false', '@parcel/watcher', 'node-pty'],
+    options
   );
   const nodeModules = join(stagingDirectory, 'node_modules');
   // Upstream node-pty tarballs ship the macOS spawn-helper prebuild without the executable bit;
@@ -485,7 +503,8 @@ async function installDarwinRuntimeDependencies(
 async function buildLinuxRuntimeDependencies(
   nodeVersion: string,
   target: PackageTarget,
-  temporaryDirectory: string
+  temporaryDirectory: string,
+  stagingDirectory: string
 ): Promise<string> {
   if (target.dockerPlatform === undefined) {
     throw new Error(`Target ${target.id} does not define a Docker platform`);
@@ -506,7 +525,7 @@ async function buildLinuxRuntimeDependencies(
     `NODE_VERSION=${nodeVersion}`,
     '--output',
     `type=local,dest=${outputDirectory}`,
-    runtimeDepsDirectory,
+    stagingDirectory,
   ]);
 
   const nodeModules = join(outputDirectory, 'node_modules');

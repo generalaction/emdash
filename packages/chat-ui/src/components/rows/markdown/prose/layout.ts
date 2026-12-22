@@ -138,8 +138,13 @@ export function layoutProse(
   const lines: LineLayout[] = [];
   let globalLine = 0;
   let maxRight = 0;
+  const preserveBreaks = block.variant === 'body' || isQuote || isListItem;
+  let breaksBefore = 0;
 
   for (const seg of segments) {
+    // Each segment boundary is a source break. Consume it only on the first
+    // painted line, carrying any blank segments across to the next one.
+    if (preserveBreaks && seg !== segments[0]) breaksBefore++;
     if (seg.length === 0) {
       // Blank line (consecutive breaks or leading/trailing break).
       globalLine++;
@@ -166,7 +171,12 @@ export function layoutProse(
       }
 
       maxRight = Math.max(maxRight, textLeft + x);
-      lines.push({ top: globalLine * lineHeight, left: textLeft, fragments: frags });
+      const row: LineLayout = { top: globalLine * lineHeight, left: textLeft, fragments: frags };
+      if (breaksBefore) {
+        row.breaksBefore = breaksBefore;
+        breaksBefore = 0;
+      }
+      lines.push(row);
       globalLine++;
     });
   }

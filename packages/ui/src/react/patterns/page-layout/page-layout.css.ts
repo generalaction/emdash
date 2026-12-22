@@ -29,7 +29,16 @@ export const outer = style({
   overflow: 'hidden',
 });
 
+// Below 44rem the standard grid leaves less than 23rem for page content.
+// Keep the titlebar clear and place the menu in the sticky header’s 2.5rem inset.
+export const narrowSidebar = 'page-with-sidebar (width < 44rem)';
+export const responsive = style({ container: 'page-with-sidebar / inline-size' });
+
 export const scroll = style({
+  '@container': {
+    [narrowSidebar]: { marginTop: '2.5rem' },
+  },
+  selectors: { [`${responsive} > &`]: { scrollPaddingTop: '9rem' } },
   height: '100%',
   overflowX: 'hidden',
   overflowY: 'auto',
@@ -49,6 +58,9 @@ export const containerGrid = style({
   display: 'grid',
   gridTemplateColumns: '13rem minmax(0, 1fr)',
   gap: '2rem',
+  '@container': {
+    [narrowSidebar]: { gridTemplateColumns: 'minmax(0, 1fr)', paddingInline: 0, gap: 0 },
+  },
 });
 
 /** Single centered column (Automations style). */
@@ -85,6 +97,9 @@ export const content = recipe({
     width: '100%',
     paddingLeft: '1rem',
     paddingRight: '1rem',
+    '@container': {
+      [narrowSidebar]: { gridArea: '1 / 1' },
+    },
   },
   variants: {
     maxWidth: {

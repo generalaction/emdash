@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Logger } from '@emdash/shared/logger';
 import type {
   Position,
   ServerCapabilities,
@@ -7,6 +8,7 @@ import type {
 import { z } from 'zod';
 import { applyDocumentEdit, positionAtOffset } from '../api/document-edits';
 import { lspDiagnosticSchema, type LspDocumentEdit } from '../api/schemas';
+import { documentUriKey } from './protocol-values';
 
 export class StaleQueryError extends Error {}
 
@@ -67,7 +69,9 @@ export class LanguageServerSession {
       connect: () => Promise<LanguageServerTransport>;
       onState?: (state: ServerSessionState) => void;
       initializationOptions?: unknown;
-    }
+      logger?: Logger;
+    },
+    private readonly windows = process.platform === 'win32'
   ) {}
 
   start(): Promise<void> {
@@ -94,7 +98,7 @@ export class LanguageServerSession {
   }): Promise<void> {
     return this.enqueue(async () => {
       await this.start();
-      const previous = this.documents.get(change.uri);
+      const previous = this.documents.get(documentUriKey(change.uri, this.windows));
       if (
         !previous ||
         previous.version !== change.baseVersion ||
@@ -107,7 +111,8 @@ export class LanguageServerSession {
   }
 
   private async writeDocument(document: TextDocumentItem, edit?: LspDocumentEdit): Promise<void> {
-    const previous = this.documents.get(document.uri);
+    const key = documentUriKey(document.uri, this.windows);
+    const previous = this.documents.get(key);
     if (previous && document.version <= previous.version) {
       if (
         document.version === previous.version &&
@@ -117,15 +122,19 @@ export class LanguageServerSession {
         return;
       throw new Error('Document version is stale or has conflicting content');
     }
+    const canonicalDocument =
+      previous && previous.languageId === document.languageId
+        ? { ...document, uri: previous.uri }
+        : { ...document };
     const transport = this.requireTransport();
-    this.documents.set(document.uri, { ...document });
-    this.clearDiagnostics(document.uri);
+    this.documents.set(key, canonicalDocument);
+    this.clearDiagnostics(previous?.uri ?? canonicalDocument.uri);
     try {
       if (!previous) {
-        await transport.notify('textDocument/didOpen', { textDocument: document });
-      } else if (previous.languageId !== document.languageId) {
-        await transport.notify('textDocument/didClose', { textDocument: { uri: document.uri } });
-        await transport.notify('textDocument/didOpen', { textDocument: document });
+        await transport.notify('textDocument/didOpen', { textDocument: canonicalDocument });
+      } else if (previous.languageId !== canonicalDocument.languageId) {
+        await transport.notify('textDocument/didClose', { textDocument: { uri: previous.uri } });
+        await transport.notify('textDocument/didOpen', { textDocument: canonicalDocument });
       } else {
         const sync = this.current.capabilities.textDocumentSync;
         const kind = typeof sync === 'number' ? sync : sync?.change;
@@ -133,7 +142,7 @@ export class LanguageServerSession {
           throw new Error('Language server does not support document changes');
         const change =
           kind === 1
-            ? { text: document.text }
+            ? { text: canonicalDocument.text }
             : {
                 range: edit
                   ? {
@@ -141,38 +150,43 @@ export class LanguageServerSession {
                       end: positionAtOffset(previous.text, edit.start + edit.deleteCount),
                     }
                   : { start: { line: 0, character: 0 }, end: endPosition(previous.text) },
-                text: edit?.text ?? document.text,
+                text: edit?.text ?? canonicalDocument.text,
               };
         await transport.notify('textDocument/didChange', {
-          textDocument: { uri: document.uri, version: document.version },
+          textDocument: { uri: canonicalDocument.uri, version: canonicalDocument.version },
           contentChanges: [change],
         });
       }
     } catch (error) {
-      if (previous) this.documents.set(document.uri, previous);
-      else this.documents.delete(document.uri);
+      if (previous) this.documents.set(key, previous);
+      else this.documents.delete(key);
       throw error;
     }
   }
 
   closeDocument(uri: string): Promise<void> {
     return this.enqueue(async () => {
-      if (!this.documents.delete(uri)) return;
-      this.clearDiagnostics(uri);
+      const key = documentUriKey(uri, this.windows);
+      const document = this.documents.get(key);
+      if (!document) return;
+      this.documents.delete(key);
+      this.clearDiagnostics(document.uri);
       if (this.transport && this.current.phase === 'ready') {
-        await this.transport.notify('textDocument/didClose', { textDocument: { uri } });
+        await this.transport.notify('textDocument/didClose', {
+          textDocument: { uri: document.uri },
+        });
       }
     });
   }
 
   documentSaved(uri: string, savedText: string): Promise<void> {
     return this.enqueue(async () => {
-      const document = this.documents.get(uri);
+      const document = this.documents.get(documentUriKey(uri, this.windows));
       const sync = this.current.capabilities.textDocumentSync;
       const save = typeof sync === 'object' ? sync.save : undefined;
       if (!document || !save || !this.transport) return;
       await this.transport.notify('textDocument/didSave', {
-        textDocument: { uri },
+        textDocument: { uri: document.uri },
         ...(typeof save === 'object' && save.includeText ? { text: savedText } : {}),
       });
     });
@@ -186,18 +200,20 @@ export class LanguageServerSession {
     signal?: AbortSignal,
     context?: { includeDeclaration: boolean }
   ): Promise<unknown> {
-    const transport = await this.enqueue(async () => {
+    const key = documentUriKey(uri, this.windows);
+    const { transport, openUri } = await this.enqueue(async () => {
       signal?.throwIfAborted();
       await this.start();
-      if (this.documents.get(uri)?.version !== version)
+      const document = this.documents.get(key);
+      if (document?.version !== version)
         throw new StaleQueryError('Query document version is not synchronized');
-      return this.requireTransport();
+      return { transport: this.requireTransport(), openUri: document.uri };
     });
     const generation = this.current.generation;
     const result = await transport.request(
       method,
       {
-        textDocument: { uri },
+        textDocument: { uri: openUri },
         position,
         ...(context ? { context } : {}),
       },
@@ -207,7 +223,7 @@ export class LanguageServerSession {
       this.lifetime.signal.aborted ||
       this.transport !== transport ||
       generation !== this.current.generation ||
-      this.documents.get(uri)?.version !== version
+      this.documents.get(key)?.version !== version
     ) {
       throw new StaleQueryError('Query document version or server generation changed');
     }
@@ -320,17 +336,19 @@ export class LanguageServerSession {
     const parsed = diagnosticsSchema.safeParse(params);
     if (!parsed.success) return;
     const diagnostics = parsed.data;
-    const document = this.documents.get(diagnostics.uri);
-    if (
-      !document ||
-      (diagnostics.version !== undefined && diagnostics.version !== document.version)
-    )
+    const document = this.documents.get(documentUriKey(diagnostics.uri, this.windows));
+    if (!document) {
+      this.options.logger?.debug('Ignoring diagnostics for an unopened document', {
+        uri: diagnostics.uri,
+      });
       return;
+    }
+    if (diagnostics.version !== undefined && diagnostics.version !== document.version) return;
     this.publish({
       ...this.current,
       diagnostics: [
-        ...this.current.diagnostics.filter((d) => d.uri !== diagnostics.uri),
-        diagnostics,
+        ...this.current.diagnostics.filter((d) => d.uri !== document.uri),
+        { ...diagnostics, uri: document.uri },
       ],
     });
   }

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
@@ -8,7 +8,8 @@ import {
   parseAbsolute,
   type ResourceUri,
 } from '@emdash/core/primitives/path/api';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createEditorBufferService,
   editorBufferDatabasePath,
@@ -61,6 +62,34 @@ describe('EditorBufferService', () => {
 
     await service.clearBuffer(uri);
     await expect(service.listBuffers()).resolves.toEqual([]);
+  });
+
+  it('returns one buffer with the disk version its edit started from', async () => {
+    const uri = uriFor('/repo/src/index.ts');
+    await expect(service.getBuffer(uri)).resolves.toBeNull();
+
+    await service.saveBuffer(uri, 'edited', 'sha256:abc');
+    await expect(service.getBuffer(uri)).resolves.toEqual({
+      content: 'edited',
+      baseEtag: 'sha256:abc',
+    });
+
+    await service.saveBuffer(uri, 'edited again');
+    await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'edited again' });
+  });
+
+  it('clears buffers under a root only, on that root host', async () => {
+    const inside = uriFor('/repo/src/index.ts');
+    const sibling = uriFor('/repo-other/src/index.ts');
+    const remote = uriFor('/repo/src/index.ts', REMOTE_HOST);
+    await service.saveBuffer(inside, 'a');
+    await service.saveBuffer(sibling, 'b');
+    await service.saveBuffer(remote, 'c');
+
+    await service.clearBuffersUnder(uriFor('/repo'));
+
+    const left = await service.listBuffers();
+    expect(left.map((buffer) => buffer.uri).sort()).toEqual([sibling, remote].sort());
   });
 
   it('lists buffers under a root ResourceUri prefix only', async () => {
@@ -131,6 +160,195 @@ describe('EditorBufferService', () => {
     await service.pruneStale();
 
     await expect(service.listBuffers()).resolves.toEqual([{ uri: fresh, content: 'fresh' }]);
+  });
+
+  describe('a store that cannot be opened never stops the app', () => {
+    it('recreates a corrupt file and keeps working', async () => {
+      service.dispose();
+      await writeFile(databasePath, 'this is not a database file, just bytes');
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'kept');
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'kept' });
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
+
+    it('leaves a read-only store alone and runs without backups', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'precious');
+      service.dispose();
+      const old = editorBufferSqliteStore.open(databasePath);
+      old.connection.exec('PRAGMA user_version = 1');
+      old.close();
+      await chmod(databasePath, 0o444);
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      expect(logger.error).toHaveBeenCalledOnce();
+      service.dispose();
+      await chmod(databasePath, 0o644);
+      const raw = new Database(databasePath, { readonly: true });
+      // Untouched: still the old schema version, with the row.
+      expect(raw.pragma('user_version', { simple: true })).toBe(1);
+      expect(raw.prepare('SELECT content FROM editor_buffers').all()).toEqual([
+        { content: 'precious' },
+      ]);
+      raw.close();
+      service = createEditorBufferService({ databasePath });
+    });
+
+    it('keeps a locked healthy store and its rows, and starts without backups', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'precious');
+      service.dispose();
+      // Another process (a second instance, a scanner) holds the file exclusively.
+      const holder = new Database(databasePath, { timeout: 0 });
+      holder.pragma('locking_mode = EXCLUSIVE');
+      holder.exec('BEGIN EXCLUSIVE');
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      expect(logger.error).toHaveBeenCalledOnce();
+      holder.exec('ROLLBACK');
+      holder.close();
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'precious' });
+    });
+
+    it('turns backups off when the file cannot be created at all', async () => {
+      service.dispose();
+      // A directory where the file should be: it can be neither opened nor removed.
+      await rm(databasePath, { force: true });
+      await mkdir(databasePath);
+      await writeFile(join(databasePath, 'keep'), 'x');
+      const logger = { error: vi.fn() };
+
+      service = createEditorBufferService({ databasePath, logger });
+
+      const uri = uriFor('/repo/file.ts');
+      await expect(service.saveBuffer(uri, 'lost')).resolves.toBeUndefined();
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+      await expect(service.clearBuffersUnder(uriFor('/repo'))).resolves.toBeUndefined();
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('another process holding the lock never blocks or loses a clear', () => {
+    const BOUND_MS = 300;
+    let holder: Database.Database | undefined;
+    const lock = () => {
+      // Like a second instance in the middle of a write: it holds the write lock.
+      holder = new Database(databasePath, { timeout: 1_000 });
+      holder.exec('BEGIN EXCLUSIVE');
+    };
+    const unlock = () => {
+      holder?.exec('ROLLBACK');
+      holder?.close();
+      holder = undefined;
+    };
+    const timed = async (call: () => unknown) => {
+      const started = performance.now();
+      await call();
+      return performance.now() - started;
+    };
+
+    afterEach(() => {
+      unlock();
+    });
+
+    it('refuses each write within the bound instead of blocking, and logs once', async () => {
+      service.dispose();
+      const logger = { error: vi.fn() };
+      service = createEditorBufferService({ databasePath, logger });
+      const uri = uriFor('/repo/file.ts');
+      lock();
+      const refused = (call: () => Promise<void>) => timed(() => call().catch(() => undefined));
+
+      expect(await refused(() => service.saveBuffer(uri, 'typed'))).toBeLessThan(BOUND_MS);
+      expect(await refused(() => service.saveBuffer(uri, 'typed more'))).toBeLessThan(BOUND_MS);
+      await expect(service.saveBuffer(uri, 'again')).rejects.toThrow();
+      expect(await timed(() => service.clearBuffer(uri))).toBeLessThan(BOUND_MS);
+      expect(logger.error).toHaveBeenCalledOnce();
+    });
+
+    it('never offers back text whose clear failed, and clears it once the lock is gone', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'discarded');
+      lock();
+
+      await service.clearBuffer(uri);
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+
+      unlock();
+      await service.saveBuffer(uriFor('/repo/other.ts'), 'other');
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+    });
+
+    it('retries a failed clear at quit, within the bound while still locked', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'discarded');
+      lock();
+      await service.clearBuffer(uri);
+
+      expect(await timed(() => service.retryFailedClears())).toBeLessThan(BOUND_MS);
+
+      unlock();
+      expect(service.retryFailedClears()).toBe(true);
+      service.dispose();
+      service = createEditorBufferService({ databasePath });
+      await expect(service.getBuffer(uri)).resolves.toBeNull();
+    });
+
+    it('reads an existing backup within the bound while writes are refused', async () => {
+      const other = uriFor('/repo/other.ts');
+      await service.saveBuffer(other, 'unsaved elsewhere');
+      lock();
+      await expect(service.saveBuffer(uriFor('/repo/file.ts'), 'typed')).rejects.toThrow();
+
+      let read: unknown;
+      expect(await timed(async () => (read = await service.getBuffer(other)))).toBeLessThan(
+        BOUND_MS
+      );
+      expect(read).toEqual({ content: 'unsaved elsewhere' });
+    });
+
+    it('never lets a retried folder clear remove a backup written after it', async () => {
+      const old = uriFor('/repo/wt/a.ts');
+      await service.saveBuffer(old, 'old task edit');
+      lock();
+      await service.clearBuffersUnder(uriFor('/repo/wt')); // the task was deleted; queued
+      unlock();
+
+      // The worktree path is reused and a file there is edited.
+      const fresh = uriFor('/repo/wt/b.ts');
+      await service.saveBuffer(fresh, 'new edit');
+      service.retryFailedClears();
+
+      await expect(service.getBuffer(fresh)).resolves.toEqual({ content: 'new edit' });
+      await expect(service.getBuffer(old)).resolves.toBeNull();
+    });
+
+    it('forgets a failed clear once a newer backup for the same file is written', async () => {
+      const uri = uriFor('/repo/file.ts');
+      await service.saveBuffer(uri, 'old');
+      lock();
+      await service.clearBuffer(uri);
+      unlock();
+
+      await service.saveBuffer(uri, 'newer');
+
+      await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'newer' });
+    });
   });
 
   it('drops and recreates the store on a user_version mismatch', async () => {

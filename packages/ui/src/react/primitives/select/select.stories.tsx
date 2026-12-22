@@ -119,3 +119,28 @@ export const ContentSizing: Story = {
     </Box>
   ),
 };
+
+export const SideOpeningCollisionFallback: Story = {
+  parameters: { layout: 'padded' },
+  render: () => (
+    <Box display="flex" justifyContent="flex-end">
+      <Box className={s.w48}>
+        <Select.Root defaultValue="default">
+          <Select.Trigger>
+            <Select.Value />
+          </Select.Trigger>
+          <Select.Content
+            side="right"
+            align="start"
+            collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'end' }}
+            width="content-at-least-trigger"
+          >
+            <Select.Item value="default">Default</Select.Item>
+            <Select.Item value="reviewer">Code reviewer</Select.Item>
+            <Select.Item value="architect">System architect</Select.Item>
+          </Select.Content>
+        </Select.Root>
+      </Box>
+    </Box>
+  ),
+};

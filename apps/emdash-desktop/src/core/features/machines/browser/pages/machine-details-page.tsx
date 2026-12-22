@@ -160,16 +160,20 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
   const connectMachine = async () => {
     try {
       await machinesStore.connect(machine.id);
-    } catch {
-      toast.error('Could not request a Machine connection');
+    } catch (error) {
+      toast.error('Could not request a Machine connection', {
+        description: error instanceof Error ? error.message : String(error),
+      });
     }
   };
 
   const retryMachine = async () => {
     try {
       await machinesStore.retry(machine.id);
-    } catch {
-      toast.error('Could not retry the Machine connection');
+    } catch (error) {
+      toast.error('Could not retry the Machine connection', {
+        description: error instanceof Error ? error.message : String(error),
+      });
     }
   };
 

@@ -1,5 +1,6 @@
 import { abortableWait, systemClock, TimeoutError } from '@emdash/shared/scheduling';
 import type { Client, ClientChannel } from 'ssh2';
+import { channelFailure, transportFailure } from './transport-error';
 
 /** Owns acquisition only. Once resolved, the caller owns the channel. */
 export function openChannel(
@@ -18,8 +19,9 @@ export function openChannel(
     const timer = systemClock.schedule(timeoutMs, () => fail(new TimeoutError(timeoutMs)), {
       unref: true,
     });
-    const onClose = () => fail(new Error(`SSH connection closed while opening ${kind} channel`));
-    const onError = (error: Error) => fail(error);
+    const onClose = () =>
+      fail(transportFailure(`SSH connection closed while opening ${kind} channel`));
+    const onError = (error: Error) => fail(transportFailure(error));
     client.once('close', onClose);
     client.once('end', onClose);
     client.once('error', onError);
@@ -32,13 +34,13 @@ export function openChannel(
         finished = true;
         if (error) {
           channel?.destroy();
-          reject(error);
+          reject(channelFailure(error));
         } else {
           resolve(channel);
         }
       });
     } catch (error) {
-      fail(error);
+      fail(channelFailure(error));
     }
     return () => {
       finished = true;

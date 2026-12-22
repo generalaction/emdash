@@ -22,15 +22,76 @@ export function normalizePaths(s: string): string {
   );
 }
 
-export function serializeError(e: Error, seen = new WeakSet<object>()): Record<string, unknown> {
+const MAX_NODES = 4096;
+const TRUNCATED = '[Truncated]';
+
+type Budget = { remaining: number };
+
+function serializeErrorWithBudget(
+  e: Error,
+  seen: WeakSet<object>,
+  budget: Budget
+): Record<string, unknown> {
   // An error reachable from its own cause chain would otherwise recurse until the stack overflows.
   seen.add(e);
-  return {
-    name: e.name,
-    message: e.message,
-    stack: e.stack ? normalizePaths(e.stack) : undefined,
-    ...(e.cause ? { cause: prepareFields(e.cause, seen) } : {}),
-  };
+  try {
+    return {
+      name: e.name,
+      message: e.message,
+      stack: e.stack ? normalizePaths(e.stack) : undefined,
+      ...(e.cause ? { cause: prepareValue(e.cause, seen, budget) } : {}),
+    };
+  } finally {
+    seen.delete(e);
+  }
+}
+
+export function serializeError(e: Error, seen = new WeakSet<object>()): Record<string, unknown> {
+  return serializeErrorWithBudget(e, seen, { remaining: MAX_NODES });
+}
+
+function prepareValue(value: unknown, seen: WeakSet<object>, budget: Budget): unknown {
+  if (isSecret(value)) return REDACTED;
+  if (budget.remaining <= 0) return TRUNCATED;
+  budget.remaining -= 1;
+  if (value instanceof Error) {
+    return seen.has(value) ? '[Circular]' : serializeErrorWithBudget(value, seen, budget);
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[Circular]';
+    seen.add(value);
+    try {
+      const out: unknown[] = [];
+      for (const item of value) {
+        if (budget.remaining <= 0) {
+          out.push(isSecret(item) ? REDACTED : TRUNCATED);
+          break;
+        }
+        out.push(prepareValue(item, seen, budget));
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value && typeof value === 'object') {
+    if (seen.has(value)) return '[Circular]';
+    seen.add(value);
+    try {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (budget.remaining <= 0) {
+          out[k] = isSecret(v) ? REDACTED : TRUNCATED;
+          break;
+        }
+        out[k] = prepareValue(v, seen, budget);
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return value;
 }
 
 /**
@@ -42,17 +103,5 @@ export function serializeError(e: Error, seen = new WeakSet<object>()): Record<s
  *   - primitives → pass through
  */
 export function prepareFields(value: unknown, seen = new WeakSet<object>()): unknown {
-  if (isSecret(value)) return REDACTED;
-  if (value instanceof Error) return seen.has(value) ? '[Circular]' : serializeError(value, seen);
-  if (Array.isArray(value)) return value.map((v) => prepareFields(v, seen));
-  if (value && typeof value === 'object') {
-    if (seen.has(value)) return '[Circular]';
-    seen.add(value);
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = prepareFields(v, seen);
-    }
-    return out;
-  }
-  return value;
+  return prepareValue(value, seen, { remaining: MAX_NODES });
 }

@@ -29,6 +29,8 @@ export const hostServerStateSchema = z.object({
 
 const hostServerRuntimeSchema = z.record(z.string(), hostServerStateSchema);
 const connectionInputSchema = z.object({ connectionId: z.string().min(1) });
+// Main bounds the launch/readiness wait after dequeueing; a Wire deadline starts at the click.
+const serverBoot = { input: connectionInputSchema, output: z.void(), callTimeoutMs: 0 };
 const remoteHostRefSchema = hostRefSchema.transform((host, context) => {
   if (host.type === 'remote') return { type: 'remote' as const, id: host.id };
   context.addIssue({ code: 'custom', message: 'A remote Host is required' });
@@ -72,9 +74,9 @@ export const hostsContract = defineContract({
     },
   }),
   refreshServerState: procedure({ input: refreshServerStateInputSchema, output: z.void() }),
-  installServer: procedure({ input: connectionInputSchema, output: z.void() }),
-  startServer: procedure({ input: connectionInputSchema, output: z.void() }),
+  installServer: procedure(serverBoot),
+  startServer: procedure(serverBoot),
   stopServer: procedure({ input: connectionInputSchema, output: z.void() }),
-  restartServer: procedure({ input: connectionInputSchema, output: z.void() }),
-  updateServer: procedure({ input: connectionInputSchema, output: z.void() }),
+  restartServer: procedure(serverBoot),
+  updateServer: procedure(serverBoot),
 });

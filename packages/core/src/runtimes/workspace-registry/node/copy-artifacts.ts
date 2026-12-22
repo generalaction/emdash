@@ -16,7 +16,7 @@ import {
 import path from 'node:path';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { RegistryGitContext } from './git-context';
-import { resolvePreservedEntries, type PreservedEntries } from './preserve-patterns';
+import { matchPreservePatterns, topLevelEntries, type PreservedEntries } from './preserve-patterns';
 
 /** How long a cancelled `cp` gets to exit after SIGTERM before it is killed. */
 export const CP_KILL_GRACE_MS = 2_000;
@@ -84,7 +84,7 @@ export async function executeCopyArtifacts(
 
   let preserved: PreservedEntries;
   try {
-    preserved = await resolvePreservedEntries(input.repositoryPath, input.preservePatterns);
+    preserved = await matchPreservePatterns(input.repositoryPath, input.preservePatterns);
   } catch (error) {
     return { status: 'failed', message: `Could not resolve preserve patterns: ${message(error)}` };
   }
@@ -95,7 +95,7 @@ export async function executeCopyArtifacts(
 
   let accepted: string[];
   try {
-    accepted = await filterIgnored(input.git, input.repositoryPath, candidates);
+    accepted = topLevelEntries(await filterIgnored(input.git, input.repositoryPath, candidates));
   } catch (error) {
     return { status: 'failed', message: `Could not filter preserved matches: ${message(error)}` };
   }

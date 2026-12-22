@@ -5,14 +5,8 @@ import {
   type WireInitializeResult,
 } from '@emdash/core/workspace-server';
 import type { Scope } from '@emdash/shared/concurrency';
-import {
-  retry,
-  retrySchedules,
-  systemClock,
-  throwIfAborted,
-  TimeoutError,
-  type Clock,
-} from '@emdash/shared/scheduling';
+import { systemClock, throwIfAborted, TimeoutError, type Clock } from '@emdash/shared/scheduling';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { SshWorkspaceServerTarget } from '../../../api/targets';
 import type { HostStateModel } from '../../state-model';
 import { WorkspaceServerProtocolError } from '../connect/protocol';
@@ -26,6 +20,7 @@ import {
   WorkspaceServerInstallError,
   type WorkspaceServerInstaller,
 } from './installer';
+import { launchAndWait } from './launch-and-wait';
 
 export type WorkspaceServerProvisionErrorCode =
   | 'connection-failed'
@@ -75,7 +70,6 @@ type DialOutcome =
   | { kind: 'server-outdated'; error: WorkspaceServerProtocolError }
   | { kind: 'unreachable'; error: unknown };
 
-const daemonReadyRetrySchedule = retrySchedules.sequence([100, 250, 500, 1_000, 2_000]);
 /** A server that keeps stopping is started automatically at most this often. */
 export const AUTOMATIC_START_LIMIT = 3;
 export const AUTOMATIC_START_WINDOW_MS = 10 * 60_000;
@@ -84,11 +78,9 @@ export class WorkspaceServerProvisioner {
   private run: EnsureRun | undefined;
   private target: SshWorkspaceServerTarget | undefined;
   private automaticStarts: number[] = [];
-  private readonly dialOnce: WorkspaceServerDialer['dialOnce'];
   private readonly clock: Clock;
 
   constructor(private readonly deps: WorkspaceServerProvisionerDeps) {
-    this.dialOnce = (target, options) => deps.wire.dialOnce(target, options);
     this.clock = deps.clock ?? systemClock;
   }
 
@@ -256,12 +248,12 @@ export class WorkspaceServerProvisioner {
       }
       // Every automatic start counts, including one that installs or repairs first.
       if (!explicit) this.countAutomaticStart(damaged);
-      if (major !== protocolMajor()) await this.install(connectionId, layout, signal, version);
+      const expected =
+        installed !== undefined && major === protocolMajor()
+          ? installed
+          : await this.install(connectionId, layout, signal, version);
       throwIfAborted(signal);
-      await this.start(connectionId, layout, signal);
-      throwIfAborted(signal);
-
-      const handshake = await this.waitUntilReady(target, signal);
+      const handshake = await this.startAndVerify('start', layout, target, expected, signal);
       throwIfAborted(signal);
       this.publishHealthy(connectionId, handshake);
       return target;
@@ -323,6 +315,7 @@ export class WorkspaceServerProvisioner {
       availableVersion = await this.deps.installer.availableVersion(connectionId, signal);
     } catch (error) {
       throwIfAborted(signal);
+      if (error instanceof SshConnectionFailure) throw error;
       this.deps.logger?.warn('Could not resolve latest workspace-server dev version', {
         connectionId,
         error: error instanceof Error ? error.message : String(error),
@@ -336,9 +329,7 @@ export class WorkspaceServerProvisioner {
     if (availableVersion === handshake.server.appVersion) return null;
     await this.install(connectionId, layout, signal, availableVersion);
     throwIfAborted(signal);
-    await this.restart(connectionId, layout, signal);
-    throwIfAborted(signal);
-    return await this.waitUntilReady(target, signal);
+    return this.startAndVerify('restart', layout, target, availableVersion, signal);
   }
 
   private async install(
@@ -346,13 +337,13 @@ export class WorkspaceServerProvisioner {
     layout: WorkspaceServerLayout,
     signal: AbortSignal,
     version?: string
-  ): Promise<void> {
+  ): Promise<string> {
     this.deps.model.set(connectionId, {
       status: 'booting',
       detail: 'Installing workspace server',
     });
     try {
-      await this.deps.installer.install({ connectionId, layout, signal, version });
+      return await this.deps.installer.install({ connectionId, layout, signal, version });
     } catch (error) {
       if (error instanceof WorkspaceServerInstallError) {
         throw provisionError(error.code, error.message, error);
@@ -361,55 +352,32 @@ export class WorkspaceServerProvisioner {
     }
   }
 
-  private async start(
-    connectionId: string,
+  private async startAndVerify(
+    action: 'start' | 'restart',
     layout: WorkspaceServerLayout,
-    signal: AbortSignal
-  ): Promise<void> {
-    this.deps.model.set(connectionId, {
-      status: 'booting',
-      detail: 'Starting workspace server',
-    });
-    try {
-      await this.deps.daemon.start(connectionId, layout, signal);
-    } catch (error) {
-      throw provisionError('daemon-start-failed', 'Could not start the workspace server', error);
-    }
-  }
-
-  private async restart(
-    connectionId: string,
-    layout: WorkspaceServerLayout,
-    signal: AbortSignal
-  ): Promise<void> {
-    this.deps.model.set(connectionId, {
-      status: 'booting',
-      detail: 'Restarting workspace server',
-    });
-    try {
-      await this.deps.daemon.restart(connectionId, layout, signal);
-    } catch (error) {
-      throw provisionError('daemon-start-failed', 'Could not restart the workspace server', error);
-    }
-  }
-
-  private async waitUntilReady(
     target: SshWorkspaceServerTarget,
+    version: string,
     signal: AbortSignal
   ): Promise<WireInitializeResult> {
+    const connectionId = target.sshConnectionId;
+    this.deps.model.set(connectionId, {
+      status: 'booting',
+      detail: action === 'start' ? 'Starting workspace server' : 'Restarting workspace server',
+    });
     try {
-      return await retry(() => this.dialOnce(target, { signal }), {
-        clock: this.clock,
-        schedule: daemonReadyRetrySchedule,
+      return await launchAndWait({
+        launch: () => this.deps.daemon[action](connectionId, layout, signal),
+        probe: () => this.deps.wire.dialOnce(target, { signal }),
+        version,
         signal,
-        shouldRetry: (error) => !(error instanceof WorkspaceServerProtocolError),
+        clock: this.clock,
       });
     } catch (error) {
       throwIfAborted(signal);
       if (error instanceof WorkspaceServerProtocolError) throw protocolError(error);
       throw provisionError(
         'daemon-start-failed',
-        'The workspace server did not become ready',
+        `Could not ${action} the workspace server`,
         error
       );
     }
@@ -420,10 +388,11 @@ export class WorkspaceServerProvisioner {
     signal: AbortSignal
   ): Promise<DialOutcome> {
     try {
-      const handshake = await this.dialOnce(target, { signal });
+      const handshake = await this.deps.wire.dialOnce(target, { signal });
       return { kind: 'ready', handshake };
     } catch (error) {
       throwIfAborted(signal);
+      if (error instanceof SshConnectionFailure) throw error;
       if (!(error instanceof WorkspaceServerProtocolError)) {
         return { kind: 'unreachable', error };
       }

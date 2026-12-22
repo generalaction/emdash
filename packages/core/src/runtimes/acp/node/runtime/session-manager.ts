@@ -6,7 +6,7 @@ import type {
   SessionNotification,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import type { Result, Serializable } from '@emdash/shared';
+import type { Result } from '@emdash/shared';
 import { err, ok, toSerializedError } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
@@ -26,6 +26,7 @@ import type {
   AcpSessionStartMode,
   HistoryPage,
   NormalizedEvent,
+  QueuedPrompt,
   SessionState,
   TerminalState,
 } from '#runtimes/acp/api';
@@ -63,7 +64,7 @@ import type {
   SessionSnapshotJudgment,
 } from '#services/session-lifecycle/api';
 import { createSessionLifecycle } from '#services/session-lifecycle/node';
-import { ConversationHandle } from './conversation-handle';
+import { buildPersistedIntentPayload, ConversationHandle } from './conversation-handle';
 import type { ActivationStartError, SessionRecord } from './conversation-types';
 import { persistedIntentV1Schema } from './session-intent-schemas';
 import { SessionMaterializer } from './session-materializer';
@@ -102,6 +103,8 @@ const UNSENT_SETTLE_MS = 500;
 type SuspendedIntentEntry = {
   unstarted: boolean;
   initialQueueConsumed: boolean;
+  /** Prompts the intent held when it was last written, restored as returned prompts. */
+  heldPrompts: readonly QueuedPrompt[];
   descriptor: AcpStartInput;
   retained: RetainedPresentation;
   summary: SuspendedIntentListEntry;
@@ -160,7 +163,10 @@ export class SessionManager {
         this.publishSubagent(record.input.conversationId, sessionId),
       onRecordClosed: (record) => {
         if (!record.conversation.isCurrentRecord(record)) return;
-        void this.stop(record.input.conversationId, 'process-exited');
+        void this.stop(
+          record.input.conversationId,
+          record.cell.sessionGone ? 'session-gone' : 'process-exited'
+        );
       },
       discardRecord: (record) => {
         record.conversation.discardProvisional(record);
@@ -396,6 +402,7 @@ export class SessionManager {
       if (!entry.isCurrent()) return acpErr.conversationNotFound(input.conversationId);
       const preserved = await entry.preserveSession(lease.value);
       if (!preserved.success) return this.mapWakeError(preserved.error);
+      if (lease.value.cell.sessionGone) return acpErr.invalidState('The agent session has ended.');
       this.lifecycle.recordInput(input.conversationId);
       if (input.placement === 'queue') {
         const state = lease.value.cell.sessionState;
@@ -422,7 +429,9 @@ export class SessionManager {
       return acpErr.conversationNotFound(conversationId);
     }
     const record = this.readyRecord(conversationId);
-    return record ? record.cell.editQueuedPrompt(id, input) : ok();
+    return record
+      ? record.cell.editQueuedPrompt(id, input)
+      : acpErr.invalidState('Prompt is no longer queued');
   }
 
   removeQueuedPrompt(conversationId: string, id: string): Result<void, AcpDeleteQueuedPromptError> {
@@ -444,12 +453,22 @@ export class SessionManager {
       return acpErr.conversationNotFound(conversationId);
     }
     const record = this.readyRecord(conversationId);
-    return record ? record.cell.reorderQueue(ids) : ok();
+    if (record) return record.cell.reorderQueue(ids);
+    return ids.length === 0 ? ok() : acpErr.invalidState('Prompt is no longer queued');
   }
 
-  async cancel(conversationId: string): Promise<Result<void, AcpCancelTurnError>> {
+  async cancel(
+    conversationId: string,
+    expectedTurnId?: string | null
+  ): Promise<Result<void, AcpCancelTurnError>> {
     const record = this.readyRecord(conversationId);
-    if (!record) return ok();
+    if (!record) {
+      return expectedTurnId === undefined ? ok() : acpErr.invalidState('Chat session is not ready');
+    }
+    if (expectedTurnId !== undefined) {
+      const current = record.cell.sessionState;
+      if (!current.canCancel || current.activeTurnId !== expectedTurnId) return ok();
+    }
     // Which children this Stop covers is fixed now, before anything is awaited: the router
     // marks the parent calls reported so far and claims the active children they started.
     // Children whose run becomes known later are checked against that mark by the router.
@@ -499,12 +518,12 @@ export class SessionManager {
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {
     const ending = this.retained.get(conversationId);
-    const record = ending?.readyRecord();
-    if (ending && record && cause === 'process-exited') {
+    const record = cause === 'session-gone' ? ending?.currentRecord() : ending?.readyRecord();
+    if (ending && record && (cause === 'process-exited' || cause === 'session-gone')) {
       // The prompt in flight is known unsent only once its request fails: wait for the pipe to
       // close (bounded), then return all of them at once and in order. One found later was in
       // flight, so ahead of the others.
-      await record.cell.settleQueuedSend(UNSENT_SETTLE_MS);
+      if (cause === 'process-exited') await record.cell.settlePendingSend(UNSENT_SETTLE_MS);
       const taken = record.cell.takeUnsentPrompts((late) =>
         ending.returnPrompts(late, taken[0]?.id)
       );
@@ -639,12 +658,13 @@ export class SessionManager {
     limit = 50,
     subagentSessionId?: string
   ): HistoryPage {
-    const record = this.readyRecord(conversationId);
-    if (!record || record.cell.sessionState.transcript === null) return { kind: 'unavailable' };
+    const entry = this.retained.get(conversationId);
+    const record = entry?.readyRecord();
+    if (record?.cell.sessionState.transcript === null) return { kind: 'unavailable' };
     const transcript =
       subagentSessionId === undefined
-        ? record.cell.transcript
-        : record.cell.subagents.get(subagentSessionId);
+        ? (record?.cell.finalHistory ?? record?.cell.transcript ?? entry?.suspendedHistory)
+        : record?.cell.subagents.get(subagentSessionId);
     if (!transcript) return { kind: 'unavailable' };
     const turns = transcript.history;
     const filtered = before === undefined ? turns : turns.filter((turn) => turn.seq < before);
@@ -660,10 +680,13 @@ export class SessionManager {
   }
 
   getSessionState(conversationId: string): SessionState {
-    return (
-      this.retained.get(conversationId)?.sessionState() ??
-      (this.suspendedIntents.has(conversationId) ? suspendedSessionState : closedSessionState)
-    );
+    const retained = this.retained.get(conversationId)?.sessionState();
+    if (retained) return retained;
+    const indexed = this.suspendedIntents.get(conversationId);
+    if (!indexed) return closedSessionState;
+    return indexed.heldPrompts.length > 0
+      ? { ...suspendedSessionState, returnedPrompts: [...indexed.heldPrompts] }
+      : suspendedSessionState;
   }
 
   getTerminals(conversationId: string): TerminalState[] {
@@ -779,6 +802,11 @@ export class SessionManager {
 
   async dispose(): Promise<void> {
     this.lifecycle.dispose();
+    // Queued intent writes build their payload from the live handle, which stops answering once
+    // disposed. Settle them first, or a write queued just before the app quits (the prompts the
+    // runtime still holds) silently writes nothing. The final drain still covers writes that
+    // teardown itself enqueues.
+    await this.lifecycle.drainIntents();
     const entries = [...this.retained.values()];
     await Promise.all(entries.map((entry) => entry.dispose()));
     for (const entry of entries) this.removeHandle(entry);
@@ -869,6 +897,7 @@ export class SessionManager {
       everMaterialized?: boolean;
       retained?: RetainedPresentation;
       unstarted?: boolean;
+      heldPrompts?: readonly QueuedPrompt[];
     } = { suspended: false }
   ): ConversationHandle {
     const projection = this.sessionHost.models(input.conversationId);
@@ -879,7 +908,13 @@ export class SessionManager {
         releaseProjection,
         listProjector: this.listProjector,
         terminals: this.terminals,
-        saveIntent: () => this.lifecycle.saveIntent(input.conversationId),
+        saveIntent: (suspendedCause) =>
+          this.lifecycle.saveIntent(input.conversationId, suspendedCause),
+        onHeldPromptsPersistError: (error) =>
+          this.deps.logger.warn('SessionManager: failed to persist held prompts', {
+            conversationId: input.conversationId,
+            error: String(error),
+          }),
         persistIntent: (prepare) => this.lifecycle.persistIntent(input.conversationId, prepare),
         materialize: (scope) => this.startActivation(entry, scope),
         interruptRecord: (record) => this.interruptRecord(record),
@@ -925,7 +960,8 @@ export class SessionManager {
       options.consumed ?? !input.initialQueue?.length,
       options.everMaterialized ?? (options.suspended || input.sessionId !== null),
       options.retained,
-      options.unstarted
+      options.unstarted,
+      options.heldPrompts
     );
     this.retained.set(input.conversationId, entry);
     if (options.suspended) entry.initializeSuspended();
@@ -950,6 +986,13 @@ export class SessionManager {
       unstarted:
         descriptor.sessionId === null ||
         (parsed.data.unstarted === true && descriptor.sessionId === parsed.data.sessionId),
+      // Persisted held prompts carry only what the composer restores. Rebuild the runtime
+      // QueuedPrompt timestamps the live model expects from the intent's own write time.
+      heldPrompts: (parsed.data.heldPrompts ?? []).map((prompt) => ({
+        ...prompt,
+        createdAt: intent.updatedAt,
+        updatedAt: intent.updatedAt,
+      })),
       descriptor,
       retained: { ...presentation, configured },
       summary: {
@@ -972,6 +1015,7 @@ export class SessionManager {
       everMaterialized: indexed.descriptor.sessionId !== null,
       retained: indexed.retained,
       unstarted: indexed.unstarted,
+      heldPrompts: indexed.heldPrompts,
     });
   }
 
@@ -988,12 +1032,13 @@ export class SessionManager {
     intent: SessionIntent,
     indexed: SuspendedIntentEntry
   ): Promise<void> {
-    const payload = persistedIntentPayload(
-      indexed.descriptor,
-      indexed.retained,
-      indexed.unstarted,
-      indexed.initialQueueConsumed
-    );
+    const payload = buildPersistedIntentPayload({
+      descriptor: indexed.descriptor,
+      retained: indexed.retained,
+      unstarted: indexed.unstarted,
+      initialQueueConsumed: indexed.initialQueueConsumed,
+      heldPrompts: indexed.heldPrompts,
+    });
     if (
       intent.status === 'suspended' &&
       JSON.stringify(intent.payload) === JSON.stringify(payload)
@@ -1107,6 +1152,16 @@ export class SessionManager {
   }
 
   private async interruptRecord(record: SessionRecord): Promise<void> {
+    if (record.cell.sessionGone) {
+      // The parent no longer exists. Waiting for its close RPC to succeed could block
+      // every subsequent restore on this healthy, possibly shared connection.
+      const children = this.router.requestStop(
+        this.routeOwner(record),
+        record.input.conversationId
+      );
+      void this.cancelChildren(record, children);
+      return;
+    }
     void record.cell
       .cancel()
       .then((result) => {
@@ -1165,25 +1220,6 @@ export class SessionManager {
         break;
     }
   }
-}
-
-function persistedIntentPayload(
-  descriptor: AcpStartInput,
-  retained: RetainedPresentation,
-  unstarted: boolean,
-  initialQueueConsumed: boolean
-): Serializable {
-  return {
-    version: '1',
-    conversationId: descriptor.conversationId,
-    providerId: descriptor.providerId,
-    cwd: descriptor.cwd,
-    sessionId: descriptor.sessionId,
-    unstarted,
-    initialQueueConsumed,
-    configured: retained.configured,
-    presentation: retained,
-  } as unknown as Serializable;
 }
 
 function isUnambiguousStartError(error: unknown): error is ActivationStartError {

@@ -25,7 +25,7 @@ export function selectCachedProviderOptions(
   );
 }
 
-/** Shared by task creation and active chat; all callbacks carry actual provider config ids. */
+/** Maps the task-creation catalog to composer controls, preserving provider config ids. */
 export function providerComposerOptions(
   options: ProviderConfigOption[],
   values: ProviderOptionValues,

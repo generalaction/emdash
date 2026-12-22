@@ -4,6 +4,7 @@ import path from 'node:path';
 import { PROTOCOL_VERSION } from '@emdash/core/workspace-server';
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { SshClientProxy } from '@core/primitives/ssh/api/node/ssh-client-proxy';
 import { RemoteHostProbe } from './host-probe';
 import { CONTROL_READ_FRAME } from './installer';
@@ -56,6 +57,17 @@ describe('RemoteHostProbe', () => {
       expect.objectContaining({ timeoutMs: 10_000 })
     );
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not try Windows after the platform probe loses SSH', async () => {
+    const lost = new SshConnectionFailure(
+      'transport',
+      'SSH connection closed while running command'
+    );
+    const exec = vi.fn<Exec>().mockRejectedValue(lost);
+    const probe = new RemoteHostProbe('ssh-1', { ensureProxy: async () => proxyOf(exec) });
+    await expect(probe.probe()).rejects.toBe(lost);
+    expect(exec).toHaveBeenCalledTimes(1);
   });
 
   it('classifies Windows POSIX compatibility shells before reading HOME', async () => {

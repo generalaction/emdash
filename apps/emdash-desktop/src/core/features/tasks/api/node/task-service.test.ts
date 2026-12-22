@@ -124,7 +124,7 @@ it('does not repeat Host creation when a retry overlaps an already-committed tas
 describe('TaskService offline desktop mutations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    operationMocks.deleteTask.mockResolvedValue(ok<void>());
+    operationMocks.deleteTask.mockResolvedValue(ok({ worktreeRemoved: true }));
     operationMocks.archiveTask.mockResolvedValue(undefined);
   });
 
@@ -157,6 +157,8 @@ describe('TaskService offline desktop mutations', () => {
 
     await expect(service.deleteTasks('project-1', ['task-1', 'task-2'])).resolves.toEqual({
       worktreeErrors: ['worktree stayed'],
+      // Only task-2's worktree was removed from disk.
+      removedWorktreeTaskIds: ['task-2'],
     });
     expect(deleted).toHaveBeenCalledTimes(2);
   });

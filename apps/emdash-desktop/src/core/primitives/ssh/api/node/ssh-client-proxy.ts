@@ -45,6 +45,9 @@ export interface SshClientProxy {
   /** True while an active connection is held. */
   readonly isConnected: boolean;
 
+  /** Aborted when this physical connection is lost or replaced, even between commands. */
+  readonly connectionSignal: AbortSignal;
+
   /**
    * Opens a TCP channel on the current connection (10s acquisition timeout by default).
    * Cancellation or connection replacement rejects the open and disposes late channels.

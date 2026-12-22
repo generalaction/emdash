@@ -8,6 +8,13 @@
       "when": 1785887497941,
       "tag": "0000_cuddly_exiles",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797313160234,
+      "tag": "0001_big_warstar",
+      "breakpoints": true
     }
   ]
 }
