@@ -1,13 +1,16 @@
-import { parse as parseTOML } from 'smol-toml';
+import { parse as parseTOML, stringify as stringifyTOML } from 'smol-toml';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import {
   ampMcpAdapter,
   bobMcpAdapter,
   codexMcpAdapter,
+  copilotMcpAdapter,
   createMcpAdapter,
   crushMcpAdapter,
+  cursorMcpAdapter,
   droidMcpAdapter,
+  geminiMcpAdapter,
   grokMcpAdapter,
   mimocodeMcpAdapter,
   opencodeMcpAdapter,
@@ -42,6 +45,31 @@ function jsonFile(data: unknown): string {
 }
 
 // ── createMcpAdapter (single path) ──────────────────────────────────────────
+
+describe('createMcpAdapter name precedence', () => {
+  it('uses the outer config key when a custom fromNative spreads raw after name', async () => {
+    const adapter = createMcpAdapter({
+      configPath: '.test/mcp.json',
+      format: 'json',
+      serversKey: 'mcpServers',
+      toNative: (server) => {
+        const { name: _name, ...rest } = server;
+        return rest;
+      },
+      fromNative: (name, raw) => ({ name, ...raw }),
+    });
+    const fs = createMemoryFs({
+      '.test/mcp.json': jsonFile({
+        mcpServers: { local: { name: 'docs', command: 'node' }, docs: { url: 'old' } },
+      }),
+    });
+
+    await expect(adapter.readServers(fs)).resolves.toEqual([
+      { name: 'local', command: 'node' },
+      { name: 'docs', url: 'old' },
+    ]);
+  });
+});
 
 describe('createMcpAdapter (single path)', () => {
   const adapter = passthroughMcpAdapter('.test/mcp.json');
@@ -107,6 +135,60 @@ describe('createMcpAdapter (single path)', () => {
     const result = await adapter.readServers(fs);
     expect(result.map((r) => r.name)).toEqual(['keep']);
   });
+});
+
+describe('built-in adapters preserve outer server keys', () => {
+  const cases = [
+    ['passthrough', passthroughMcpAdapter('passthrough.json'), 'json', 'mcpServers'],
+    ['cursor', cursorMcpAdapter('cursor.json'), 'json', 'mcpServers'],
+    ['bob', bobMcpAdapter('bob.json'), 'json', 'mcpServers'],
+    ['codex', codexMcpAdapter('codex.toml'), 'toml', 'mcp_servers'],
+    ['grok', grokMcpAdapter('grok.toml'), 'toml', 'mcp_servers'],
+    ['gemini', geminiMcpAdapter('gemini.json'), 'json', 'mcpServers'],
+    ['opencode', opencodeMcpAdapter('opencode.json', []), 'json', 'mcp'],
+    ['copilot', copilotMcpAdapter('copilot.json', []), 'json', 'mcpServers'],
+    ['amp', ampMcpAdapter('amp.json', []), 'json', 'amp.mcpServers'],
+    ['crush', crushMcpAdapter('crush.json'), 'json', 'mcp'],
+  ] as const;
+
+  it.each(cases)(
+    '%s keeps colliding native name values separate',
+    async (_id, adapter, format, key) => {
+      const native = {
+        local: { command: 'node', name: 'docs' },
+        docs: { url: 'https://old.example/mcp', name: '' },
+        empty: { command: 'node-empty', name: 123 },
+        numeric: { command: 'node-numeric', name: 'docs' },
+      } as Record<string, Record<string, unknown>>;
+      if (_id === 'opencode') {
+        native.local = { type: 'local', command: ['node'], name: 'docs' };
+        native.docs = { type: 'remote', url: 'https://old.example/mcp', name: '' };
+      } else if (_id === 'gemini') {
+        native.docs = { httpUrl: 'https://old.example/mcp', name: '' };
+      } else if (_id === 'codex' || _id === 'grok') {
+        native.docs = { url: 'https://old.example/mcp', name: '' };
+      }
+      const parsed = { [key]: native };
+      const content = format === 'json' ? jsonFile(parsed) : stringifyTOML(parsed);
+      const fs = createMemoryFs({ [`${_id}.${format === 'json' ? 'json' : 'toml'}`]: content });
+
+      const servers = await adapter.readServers(fs);
+      expect(servers.map((server) => server.name)).toEqual(['local', 'docs', 'empty', 'numeric']);
+      const edited = servers.map((server) =>
+        server.name === 'docs' ? { ...server, url: 'https://new.example/mcp' } : server
+      );
+      await adapter.writeServers(fs, edited);
+      const reread = await adapter.readServers(fs);
+      expect(reread.map((server) => server.name)).toEqual(['local', 'docs', 'empty', 'numeric']);
+      expect(reread.find((server) => server.name === 'docs')?.url).toBe('https://new.example/mcp');
+      if (_id === 'bob') {
+        const output = JSON.parse((await fs.read('bob.json'))!) as Record<string, unknown>;
+        expect((output.mcpServers as Record<string, Record<string, unknown>>).local.name).toBe(
+          'docs'
+        );
+      }
+    }
+  );
 });
 
 // ── legacyReadPaths: merge semantics ────────────────────────────────────────
