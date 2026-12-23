@@ -272,19 +272,27 @@ async function linkOne(
 
 /** Links `name` into `dirs`; anything else at the path is kept (skipped), failures are reported. */
 async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs: AgentDir[]) {
-  const result = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
   const resolveSkillPath = createSkillPathResolver(fs, name);
-  for (const { label, dir } of dirs) {
-    try {
-      const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`, true, resolveSkillPath);
-      (linked ? result.linked : result.skipped).push(label);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === 'EEXIST') result.skipped.push(label);
-      else result.failed.push(`${label} (${code})`);
-    }
-  }
-  return result;
+  const results = await Promise.all(
+    dirs.map(async ({ label, dir }) => {
+      try {
+        const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`, true, resolveSkillPath);
+        return { label, linked, failed: undefined };
+      } catch (error) {
+        const code = errorCode(error);
+        return { label, linked: false, failed: code === 'EEXIST' ? undefined : code };
+      }
+    })
+  );
+  return results.reduce(
+    (result, { label, linked, failed }) => {
+      if (failed) result.failed.push(`${label} (${failed})`);
+      else if (linked) result.linked.push(label);
+      else result.skipped.push(label);
+      return result;
+    },
+    { linked: [] as string[], skipped: [] as string[], failed: [] as string[] }
+  );
 }
 
 function createSkillPathResolver(
