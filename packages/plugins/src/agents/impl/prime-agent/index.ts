@@ -151,7 +151,7 @@ export const provider = registerPluginBehavior(plugin, {
         entry.timeout = entry.callTimeoutMs;
         delete entry.callTimeoutMs;
       }
-      return { name, ...entry, transport: type, type };
+      return { ...entry, transport: type, type, name };
     },
   }),
   plugins: createFileDropPlugin({
