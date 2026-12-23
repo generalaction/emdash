@@ -18,6 +18,13 @@ function stripQuotes(value: string): string {
 }
 
 /**
+ * Rewrites the `Keyword=value` spelling that ssh_config allows to `Keyword value`.
+ */
+function normalizeSeparator(line: string): string {
+  return line.replace(/^([a-z]+)\s*=\s*/i, '$1 ');
+}
+
+/**
  * Expands a leading `~` or `~/` to the user's home directory.
  */
 function expandTilde(filePath: string): string {
@@ -59,7 +66,7 @@ async function readSshConfigWithIncludes(
   const expandedLines: string[] = [];
 
   for (const line of content.split('\n')) {
-    const includeMatch = line.trim().match(/^Include\s+(.+)$/i);
+    const includeMatch = normalizeSeparator(line.trim()).match(/^Include\s+(.+)$/i);
     if (!includeMatch) {
       expandedLines.push(line);
       continue;
@@ -113,7 +120,7 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
   };
 
   for (const line of lines) {
-    const trimmed = line.trim();
+    const trimmed = normalizeSeparator(line.trim());
 
     // Skip empty lines and comments
     if (!trimmed || trimmed.startsWith('#')) continue;
@@ -128,6 +135,14 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
         .map(stripQuotes)
         .filter((host) => host && !host.includes('*') && !host.includes('?'));
       currentConfig = currentAliases.length > 0 ? {} : null;
+      continue;
+    }
+
+    // A Match block ends the Host block; its settings belong to no single alias.
+    if (/^Match\s/i.test(trimmed)) {
+      flushCurrentHost();
+      currentAliases = [];
+      currentConfig = null;
       continue;
     }
 

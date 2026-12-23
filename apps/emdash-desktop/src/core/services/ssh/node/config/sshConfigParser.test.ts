@@ -61,6 +61,46 @@ Host plain
     ]);
   });
 
+  it('does not apply Match block settings to the preceding host', () => {
+    const hosts = parseSshConfigContent(`
+Host work
+  HostName work.example.com
+  User me
+
+Match originalhost bastion
+  HostName bastion.internal
+  User admin
+
+Host other
+  HostName other.example.com
+`);
+
+    expect(hosts).toEqual([
+      { host: 'work', hostname: 'work.example.com', user: 'me' },
+      { host: 'other', hostname: 'other.example.com' },
+    ]);
+  });
+
+  it('reads options written as Keyword=value', () => {
+    const hosts = parseSshConfigContent(`
+Host = build
+  HostName=build.example.com
+  User = ci
+  Port=2222
+  ProxyCommand=nc -x proxy=1 %h %p
+`);
+
+    expect(hosts).toEqual([
+      {
+        host: 'build',
+        hostname: 'build.example.com',
+        user: 'ci',
+        port: 2222,
+        proxyCommand: 'nc -x proxy=1 %h %p',
+      },
+    ]);
+  });
+
   it('keeps aliases without an explicit user so ssh -G can resolve them later', () => {
     const hosts = parseSshConfigContent(`
 Host corp-dev
