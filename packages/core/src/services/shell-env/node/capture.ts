@@ -27,18 +27,18 @@ export function parseEnvOutput(raw: string): Record<string, string> {
 
 /**
  * A value can contain newlines (a PEM key, JSON, an exported bash function), so entries are read
- * NUL-separated. Plain `env` follows for systems whose `env` has no `-0`, and the leading NUL cuts
- * off anything the shell's startup files printed.
+ * NUL-separated, or line by line where `env` has no `-0`. The marker cuts off anything the shell's
+ * startup files printed.
  */
-const CAPTURE_COMMAND = "printf '\\0'; env -0; env";
+const MARKER = '__EMDASH_SHELL_ENV__';
+const CAPTURE_COMMAND = `printf '\\0${MARKER}\\0'; env -0 || env`;
 
 function parseCaptureOutput(raw: string): Record<string, string> {
-  const [, ...entries] = raw.split('\0');
-  const plain = entries.pop() ?? raw;
-  if (entries.length === 0) return parseEnvOutput(plain);
+  const output = raw.split(`\0${MARKER}\0`).pop() ?? raw;
+  if (!output.includes('\0')) return parseEnvOutput(output);
 
   const result: Record<string, string> = {};
-  for (const entry of entries) {
+  for (const entry of output.split('\0')) {
     const eq = entry.indexOf('=');
     const key = entry.slice(0, Math.max(eq, 0));
     if (/^[A-Za-z_]\w*$/.test(key)) result[key] = entry.slice(eq + 1);

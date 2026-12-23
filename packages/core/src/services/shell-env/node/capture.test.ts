@@ -69,7 +69,7 @@ describe('captureShellEnv', () => {
     });
     expect(spawnSyncMock).toHaveBeenCalledWith(
       '/bin/bash',
-      ['-ilc', "printf '\\0'; env -0; env"],
+      ['-ilc', "printf '\\0__EMDASH_SHELL_ENV__\\0'; env -0 || env"],
       expect.objectContaining({
         detached: true,
         env: expect.objectContaining({
@@ -89,7 +89,7 @@ describe('captureShellEnv', () => {
       error: undefined,
       status: 0,
       stderr: 'env: illegal option -- 0',
-      stdout: 'Welcome\n\0PATH=/usr/bin\nFOO=bar\n',
+      stdout: 'Welcome\0\n\0__EMDASH_SHELL_ENV__\0PATH=/usr/bin\nFOO=bar\n',
     });
 
     const result = await captureShellEnv({ baseEnv: { SHELL: '/bin/bash' } });

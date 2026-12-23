@@ -1,8 +1,12 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureShellEnv } from './capture';
+
+const envSupportsNul = spawnSync('env', ['-0'], { stdio: 'ignore' }).status === 0;
+const KEY = '-----BEGIN KEY-----\nMIIB\nQUJD==\n-----END KEY-----';
 
 // Runs a real login shell; `capture.test.ts` covers the options and errors with a mocked spawn.
 describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell', () => {
@@ -16,16 +20,40 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
     await rm(home, { recursive: true, force: true });
   });
 
-  it('keeps values that contain newlines and ignores startup output', async () => {
-    const key = '-----BEGIN KEY-----\nMIIB\nQUJD==\n-----END KEY-----';
-    await writeFile(path.join(home, '.profile'), 'echo "TIP=printed at startup"\n');
-
+  async function capture(profile: string): Promise<Record<string, string>> {
+    await writeFile(path.join(home, '.profile'), `echo "TIP=printed at startup"\n${profile}`);
     const result = await captureShellEnv({
-      baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh', DEPLOY_KEY: key },
+      baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh', DEPLOY_KEY: KEY, ONE: '1' },
     });
+    if (!result.success) throw new Error('capture failed');
+    return result.data.env;
+  }
 
-    expect(result.success && result.data.env).toMatchObject({ HOME: home, DEPLOY_KEY: key });
-    expect(result.success && Object.keys(result.data.env)).not.toContain('QUJD');
-    expect(result.success && Object.keys(result.data.env)).not.toContain('TIP');
+  it('reads variables and ignores startup output', async () => {
+    const env = await capture('');
+
+    expect(env).toMatchObject({ HOME: home, ONE: '1' });
+    expect(env).not.toHaveProperty('TIP');
+  });
+
+  it.skipIf(!envSupportsNul)('keeps values that contain newlines', async () => {
+    const env = await capture('');
+
+    expect(env.DEPLOY_KEY).toBe(KEY);
+    expect(env).not.toHaveProperty('QUJD');
+  });
+
+  it('falls back to lines when env has no -0', async () => {
+    const bin = path.join(home, 'bin');
+    await mkdir(bin);
+    await writeFile(
+      path.join(bin, 'env'),
+      '#!/bin/sh\n[ "$1" = -0 ] && exit 1\nexec /usr/bin/env "$@"\n',
+      { mode: 0o755 }
+    );
+    const env = await capture(`PATH="${bin}:$PATH"\n`);
+
+    expect(env).toMatchObject({ HOME: home, ONE: '1', DEPLOY_KEY: '-----BEGIN KEY-----' });
+    expect(env).not.toHaveProperty('TIP');
   });
 });
