@@ -73,13 +73,13 @@ describe('AgentSkillsManager skill reads', () => {
     await firstBatchReady;
     expect(peakReads).toBe(SKILL_READ_CONCURRENCY);
     const releasedNames: string[] = [];
-    for (const read of firstBatch.toReversed()) {
+    for (const read of [...firstBatch].reverse()) {
       releasedNames.push(read.name);
       read.resolve();
     }
     const skills = await refresh;
 
-    expect(releasedNames).toEqual(names.slice(0, SKILL_READ_CONCURRENCY).toReversed());
+    expect(releasedNames).toEqual(names.slice(0, SKILL_READ_CONCURRENCY).reverse());
     expect(skills).toHaveLength(SKILL_COUNT);
     expect(skills.map((skill) => skill.installId)).toEqual(names);
   });
