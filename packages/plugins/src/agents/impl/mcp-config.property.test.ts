@@ -15,6 +15,7 @@
  * - 324c9305c0 (#2641) OpenCode wrote every MCP server as enabled, re-enabling disabled ones
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   mcpServerToRegistration,
@@ -202,7 +203,7 @@ function findServerMap(value: unknown): Record<string, Record<string, unknown>> 
 
 describe('MCP config adapters', () => {
   it('keeps colliding outer keys distinct through AgentConfigRuntime and AgentPluginHost', async () => {
-    const home = await mkdtemp(path.join(process.cwd(), '.tmp-mcp-runtime-'));
+    const home = await mkdtemp(path.join(tmpdir(), 'emdash-mcp-runtime-'));
     const scope = createScope({ label: 'mcp-config-key-regression', logger: noopLogger });
     const exec = {
       supportsLocalSpawn: true,

@@ -3,12 +3,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import {
   ampMcpAdapter,
-  copilotMcpAdapter,
-  cursorMcpAdapter,
   bobMcpAdapter,
   codexMcpAdapter,
+  copilotMcpAdapter,
   createMcpAdapter,
   crushMcpAdapter,
+  cursorMcpAdapter,
   droidMcpAdapter,
   geminiMcpAdapter,
   grokMcpAdapter,
@@ -168,7 +168,7 @@ describe('built-in adapters preserve outer server keys', () => {
       } else if (_id === 'codex' || _id === 'grok') {
         native.docs = { url: 'https://old.example/mcp', name: '' };
       }
-      const parsed = key === 'amp.mcpServers' ? { [key]: native } : { [key]: native };
+      const parsed = { [key]: native };
       const content = format === 'json' ? jsonFile(parsed) : stringifyTOML(parsed);
       const fs = createMemoryFs({ [`${_id}.${format === 'json' ? 'json' : 'toml'}`]: content });
 
