@@ -225,19 +225,9 @@ async function linkOne(
   realRoot: string,
   name: string,
   path: string,
-  retry = true
+  retry = true,
+  resolveSkillPath = createSkillPathResolver(fs, name)
 ): Promise<boolean> {
-  let skillPath: string | null | undefined;
-  const resolveSkillPath = async (strict = false): Promise<string | null> => {
-    if (skillPath !== undefined) return skillPath;
-    try {
-      skillPath = await fs.realpath!(`${SKILLS_ROOT}/${name}`);
-    } catch (error) {
-      if (strict) throw error;
-      skillPath = null;
-    }
-    return skillPath;
-  };
   const gone = async (seen: string | null) => retry && seen === null && !(await fs.exists(path));
   const current = await fs.readlink!(path);
   let made = false;
@@ -259,12 +249,14 @@ async function linkOne(
         throw error;
       }
     );
-    if (result === null) return linkOne(fs, realRoot, name, path, false);
+    if (result === null) return linkOne(fs, realRoot, name, path, false, resolveSkillPath);
     made = result;
   } else {
     const seen = current ?? (await fs.readlink!(path));
     if (!isOurLink(seen, realRoot, name)) {
-      return (await gone(seen)) ? linkOne(fs, realRoot, name, path, false) : false;
+      return (await gone(seen))
+        ? linkOne(fs, realRoot, name, path, false, resolveSkillPath)
+        : false;
     }
   }
   if (!(await leadsToSkill(fs, path, await resolveSkillPath()))) {
@@ -281,9 +273,10 @@ async function linkOne(
 /** Links `name` into `dirs`; anything else at the path is kept (skipped), failures are reported. */
 async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs: AgentDir[]) {
   const result = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
+  const resolveSkillPath = createSkillPathResolver(fs, name);
   for (const { label, dir } of dirs) {
     try {
-      const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`);
+      const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`, true, resolveSkillPath);
       (linked ? result.linked : result.skipped).push(label);
     } catch (error) {
       const code = errorCode(error);
@@ -292,6 +285,27 @@ async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs
     }
   }
   return result;
+}
+
+function createSkillPathResolver(
+  fs: PluginFs,
+  name: string
+): (strict?: boolean) => Promise<string | null> {
+  let attempted = false;
+  let value: string | null = null;
+  let failure: unknown;
+  return async (strict = false) => {
+    if (!attempted) {
+      attempted = true;
+      try {
+        value = await fs.realpath!(`${SKILLS_ROOT}/${name}`);
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (failure && strict) throw failure;
+    return value;
+  };
 }
 
 /**
