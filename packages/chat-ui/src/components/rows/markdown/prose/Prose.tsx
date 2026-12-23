@@ -41,6 +41,7 @@ type CompactTextRun = {
 
 type CompactCodeRun = {
   readonly kind: 'code';
+  readonly href?: string;
 };
 
 type CompactBreakRun = {
@@ -97,7 +98,9 @@ function toCompactRun(run: InlineRun): CompactRun {
       href: run.href !== undefined ? detachString(run.href) : undefined,
     };
   }
-  if (run.kind === 'code') return CODE_RUN;
+  if (run.kind === 'code') {
+    return run.href === undefined ? CODE_RUN : { kind: 'code', href: detachString(run.href) };
+  }
   if (run.kind === 'break') return BREAK_RUN;
   return {
     kind: 'mention',
@@ -122,6 +125,7 @@ function compactRunMatches(compact: CompactRun, run: InlineRun | undefined): boo
       compact.href === run.href
     );
   }
+  if (compact.kind === 'code' && run.kind === 'code') return compact.href === run.href;
   if (compact.kind === 'mention' && run.kind === 'mention') {
     return (
       compact.label === run.label &&
@@ -154,7 +158,7 @@ function fragKey(run: CompactRun, variant: string): string {
 
 function fragVisualClass(run: CompactRun, variant: string): string {
   if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(variant)) return '';
-  if (run.kind === 'code') return inlineCodeChip;
+  if (run.kind === 'code') return run.href ? `${inlineCodeChip} ${linkFragment}` : inlineCodeChip;
   if (run.kind === 'mention') {
     const mention = run;
     // Slash-command chips use a dedicated style.
@@ -261,7 +265,7 @@ function ProseFragment(props: {
   const visualCls = fragVisualClass(run, props.variant);
   const cls = visualCls ? `${moduleCls} ${visualCls}` : moduleCls;
 
-  if (run.kind === 'text' && run.href) {
+  if ((run.kind === 'text' || run.kind === 'code') && run.href) {
     const href = run.href;
     const classification = () => commands().classifyLink?.(href);
 

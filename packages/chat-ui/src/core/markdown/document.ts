@@ -29,6 +29,7 @@ export type InlineText = {
 export type InlineCode = {
   kind: 'code';
   text: string;
+  href?: string;
 };
 
 /** Mention chip — rendered with badge-style chrome (padding + bg). */
