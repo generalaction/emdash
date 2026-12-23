@@ -1,5 +1,6 @@
 import { basename, dirname, join } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
+import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
 import {
   generateSkillMd,
   isSkillFolderName,
@@ -15,6 +16,9 @@ import type { PluginFs } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
 const SKILLS_ROOT = '.agentskills';
+const SKILL_READ_CONCURRENCY = 16;
+const SKILL_READ_LIMITER = createConcurrencyLimiter(SKILL_READ_CONCURRENCY);
+const NEVER_ABORTED = new AbortController().signal;
 const EMDASH_META = `${SKILLS_ROOT}/.emdash`;
 const SKILLSH_INSTALLS_PATH = `${EMDASH_META}/skillssh-installs.json`;
 /** Agents' own skill folders a skill is linked into; Claude Code's only when `~/.claude` exists. */
@@ -207,10 +211,8 @@ function samePath(a: string, b: string): boolean {
 }
 
 /** Whether the link at `path` leads to the skill (a junction to a network path does not). */
-async function leadsToSkill(fs: PluginFs, path: string, name: string): Promise<boolean> {
-  const [link, skill] = await Promise.all(
-    [path, `${SKILLS_ROOT}/${name}`].map((p) => fs.realpath!(p).catch(() => null))
-  );
+async function leadsToSkill(fs: PluginFs, path: string, skill: string | null): Promise<boolean> {
+  const link = await fs.realpath!(path).catch(() => null);
   return link !== null && skill !== null && samePath(link, skill);
 }
 
@@ -227,14 +229,15 @@ async function linkOne(
   realRoot: string,
   name: string,
   path: string,
-  retry = true
+  retry = true,
+  resolveSkillPath = createSkillPathResolver(fs, name)
 ): Promise<boolean> {
   const gone = async (seen: string | null) => retry && seen === null && !(await fs.exists(path));
   const current = await fs.readlink!(path);
   let made = false;
   if (current === null && !(await fs.exists(path))) {
     // Windows cannot follow a junction to a network path, so none is made there.
-    if (isNetworkPath((await fs.realpath!(`${SKILLS_ROOT}/${name}`)) ?? '')) {
+    if (isNetworkPath((await resolveSkillPath(true)) ?? '')) {
       throw Object.assign(new Error(NETWORK), { code: NETWORK });
     }
     const result = await fs.symlink!(join(realRoot, name), path).then(
@@ -250,15 +253,17 @@ async function linkOne(
         throw error;
       }
     );
-    if (result === null) return linkOne(fs, realRoot, name, path, false);
+    if (result === null) return linkOne(fs, realRoot, name, path, false, resolveSkillPath);
     made = result;
   } else {
     const seen = current ?? (await fs.readlink!(path));
     if (!isOurLink(seen, realRoot, name)) {
-      return (await gone(seen)) ? linkOne(fs, realRoot, name, path, false) : false;
+      return (await gone(seen))
+        ? linkOne(fs, realRoot, name, path, false, resolveSkillPath)
+        : false;
     }
   }
-  if (!(await leadsToSkill(fs, path, name))) {
+  if (!(await leadsToSkill(fs, path, await resolveSkillPath()))) {
     let code = 'link does not resolve';
     if (made)
       await fs.removeLink!(path).catch(
@@ -271,18 +276,53 @@ async function linkOne(
 
 /** Links `name` into `dirs`; anything else at the path is kept (skipped), failures are reported. */
 async function linkIntoAgents(fs: PluginFs, realRoot: string, name: string, dirs: AgentDir[]) {
-  const result = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
-  for (const { label, dir } of dirs) {
-    try {
-      const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`);
-      (linked ? result.linked : result.skipped).push(label);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === 'EEXIST') result.skipped.push(label);
-      else result.failed.push(`${label} (${code})`);
+  const resolveSkillPath = createSkillPathResolver(fs, name);
+  const results = await Promise.all(
+    dirs.map(async ({ label, dir }) => {
+      try {
+        const linked = await linkOne(fs, realRoot, name, `${dir}/${name}`, true, resolveSkillPath);
+        return { label, linked, failed: undefined };
+      } catch (error) {
+        const code = errorCode(error);
+        return { label, linked: false, failed: code === 'EEXIST' ? undefined : code };
+      }
+    })
+  );
+  return results.reduce(
+    (result, { label, linked, failed }) => {
+      if (failed) result.failed.push(`${label} (${failed})`);
+      else if (linked) result.linked.push(label);
+      else result.skipped.push(label);
+      return result;
+    },
+    { linked: [] as string[], skipped: [] as string[], failed: [] as string[] }
+  );
+}
+
+function createSkillPathResolver(
+  fs: PluginFs,
+  name: string
+): (strict?: boolean) => Promise<string | null> {
+  let attempted = false;
+  let value: string | null = null;
+  let failure: unknown;
+  let pending: Promise<void> | undefined;
+  return async (strict = false) => {
+    if (!attempted) {
+      attempted = true;
+      pending = fs.realpath!(`${SKILLS_ROOT}/${name}`).then(
+        (resolved) => {
+          value = resolved;
+        },
+        (error: unknown) => {
+          failure = error;
+        }
+      );
     }
-  }
-  return result;
+    await pending;
+    if (failure && strict) throw failure;
+    return value;
+  };
 }
 
 /**
@@ -339,16 +379,20 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const hasClaude = realRoot !== null && (await fs.exists('.claude').catch(() => false));
   const dirs = AGENT_SKILL_DIRS.filter((d) => !d.requires || hasClaude);
   const skills: CatalogSkill[] = [];
-  for (const entry of entries) {
-    if (!isSkillFolderName(entry)) continue;
-    const dir = `${SKILLS_ROOT}/${entry}`;
-    // A skill's SKILL.md is read even through a link, whether the folder or the file is the link;
-    // writes and deletes never follow links.
-    const content = await fs.read(`${dir}/SKILL.md`);
-    if (!content) continue;
-    const parsed = parseFrontmatter(content);
+  const records = await Promise.all(
+    entries.map(async (entry) => {
+      if (!isSkillFolderName(entry)) return null;
+      const content = await SKILL_READ_LIMITER.run(NEVER_ABORTED, () =>
+        fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`)
+      );
+      if (!content) return null;
+      return { entry, content, parsed: parseFrontmatter(content), record: provenance[entry] };
+    })
+  );
+  for (const item of records) {
+    if (!item) continue;
+    const { entry, content, parsed, record } = item;
     const source = provenance[entry] ? 'skillssh' : 'local';
-    const record = provenance[entry];
     skills.push({
       id: record?.catalogSkillId ?? entry,
       installId: entry,

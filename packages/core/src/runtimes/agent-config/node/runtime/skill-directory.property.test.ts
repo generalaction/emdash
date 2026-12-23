@@ -120,27 +120,32 @@ afterAll(async () => {
  */
 async function addFixedSkills(skills: string): Promise<void> {
   const present = new Set(await readdir(skills).catch(() => [] as string[]));
-  if (!present.has('existing')) {
-    await mkdir(path.join(skills, 'existing'), { recursive: true });
-    await writeFile(path.join(skills, 'existing', 'SKILL.md'), '---\nname: existing\n---\n');
-  }
-  if (!present.has(LINKED)) {
-    await symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED));
-  }
-  if (!present.has(EMPTY_LINK)) {
-    await symlink(path.join('..', '..', 'outside', 'emptydir'), path.join(skills, EMPTY_LINK));
-  }
-  if (!present.has(FILE_LINK)) {
-    await mkdir(path.join(skills, FILE_LINK), { recursive: true });
-    await symlink(
-      path.join('..', '..', '..', 'outside', 'file-skill.md'),
-      path.join(skills, FILE_LINK, 'SKILL.md')
-    );
-  }
-  if (!present.has(EMPTY_MD)) {
-    await mkdir(path.join(skills, EMPTY_MD), { recursive: true });
-    await writeFile(path.join(skills, EMPTY_MD, 'SKILL.md'), '');
-  }
+  await Promise.all([
+    present.has('existing')
+      ? undefined
+      : mkdir(path.join(skills, 'existing'), { recursive: true }).then(() =>
+          writeFile(path.join(skills, 'existing', 'SKILL.md'), '---\nname: existing\n---\n')
+        ),
+    present.has(LINKED)
+      ? undefined
+      : symlink(path.join('..', '..', 'outside', 'linkdir'), path.join(skills, LINKED)),
+    present.has(EMPTY_LINK)
+      ? undefined
+      : symlink(path.join('..', '..', 'outside', 'emptydir'), path.join(skills, EMPTY_LINK)),
+    present.has(FILE_LINK)
+      ? undefined
+      : mkdir(path.join(skills, FILE_LINK), { recursive: true }).then(() =>
+          symlink(
+            path.join('..', '..', '..', 'outside', 'file-skill.md'),
+            path.join(skills, FILE_LINK, 'SKILL.md')
+          )
+        ),
+    present.has(EMPTY_MD)
+      ? undefined
+      : mkdir(path.join(skills, EMPTY_MD), { recursive: true }).then(() =>
+          writeFile(path.join(skills, EMPTY_MD, 'SKILL.md'), '')
+        ),
+  ]);
 }
 
 /**
@@ -236,38 +241,43 @@ async function resolveFrom(home: string, p: string): Promise<string> {
 
 async function readsOutside(home: string, reads: string[]): Promise<string[]> {
   const skills = await realpath(path.join(home, '.agentskills'));
-  const outside: string[] = [];
-  for (const p of reads) {
-    // Listing may read a direct child's own SKILL.md through a link the user placed there.
-    const [root, child, file, ...rest] = p.split('/');
-    if (p === '.agents/skills' || p === '.claude/skills') continue;
-    if (
-      root === '.agentskills' &&
-      isFolderName(child ?? '') &&
-      file === 'SKILL.md' &&
-      !rest.length
-    ) {
-      continue;
-    }
-    const real = await resolveFrom(home, p);
-    if (real !== skills && !real.startsWith(skills + path.sep)) outside.push(p);
-  }
-  return outside;
+  const outside = await Promise.all(
+    reads.map(async (p) => {
+      // Listing may read a direct child's own SKILL.md through a link the user placed there.
+      const [root, child, file, ...rest] = p.split('/');
+      if (p === '.agents/skills' || p === '.claude/skills') return null;
+      if (
+        root === '.agentskills' &&
+        isFolderName(child ?? '') &&
+        file === 'SKILL.md' &&
+        !rest.length
+      ) {
+        return null;
+      }
+      const real = await resolveFrom(home, p);
+      return real !== skills && !real.startsWith(skills + path.sep) ? p : null;
+    })
+  );
+  return outside.filter((p): p is string => p !== null);
 }
 
 /** Every entry under `root` (links not followed): relative path -> content or link target. */
 async function snapshot(root: string): Promise<Map<string, string>> {
   const entries = new Map<string, string>();
   async function walk(dir: string): Promise<void> {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      const rel = path.relative(root, full);
-      if (entry.isSymbolicLink()) entries.set(rel, `-> ${await readlink(full)}`);
-      else if (entry.isDirectory()) {
-        entries.set(rel, '<dir>');
-        await walk(full);
-      } else entries.set(rel, await readFile(full, 'utf-8'));
-    }
+    const children = await Promise.all(
+      (await readdir(dir, { withFileTypes: true })).map(async (entry) => {
+        const full = path.join(dir, entry.name);
+        const rel = path.relative(root, full);
+        if (entry.isSymbolicLink()) return [rel, `-> ${await readlink(full)}`] as const;
+        if (entry.isDirectory()) {
+          await walk(full);
+          return [rel, '<dir>'] as const;
+        }
+        return [rel, await readFile(full, 'utf-8')] as const;
+      })
+    );
+    for (const [rel, value] of children) entries.set(rel, value);
   }
   await walk(root);
   return entries;
@@ -416,25 +426,27 @@ describe('skill operations by name', () => {
             const { root, manager, skillsRel, realSkills } = shared[linkedRoot ? 1 : 0]!;
             const skills = path.join(root, skillsRel);
             const fixed = new Set(['.emdash', 'existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD]);
-            for (const entry of await readdir(skills)) {
-              if (!fixed.has(entry)) {
-                await rm(path.join(skills, entry), { recursive: true, force: true });
-              }
-            }
+            await Promise.all(
+              (await readdir(skills))
+                .filter((entry) => !fixed.has(entry))
+                .map((entry) => rm(path.join(skills, entry), { recursive: true, force: true }))
+            );
             await addFixedSkills(skills);
             const run = runs++;
 
-            for (const [i, { name, link }] of folders.entries()) {
-              const target = link
-                ? path.join(root, 'outside', `r${run}-t${i}`)
-                : path.join(skills, name);
-              await mkdir(target, { recursive: true });
-              await writeFile(
-                path.join(target, 'SKILL.md'),
-                `---\nname: s${i}\ndescription: d${i}\n---\n`
-              );
-              if (link) await symlink(target, path.join(skills, name));
-            }
+            await Promise.all(
+              folders.map(async ({ name, link }, i) => {
+                const target = link
+                  ? path.join(root, 'outside', `r${run}-t${i}`)
+                  : path.join(skills, name);
+                await mkdir(target, { recursive: true });
+                await writeFile(
+                  path.join(target, 'SKILL.md'),
+                  `---\nname: s${i}\ndescription: d${i}\n---\n`
+                );
+                if (link) await symlink(target, path.join(skills, name));
+              })
+            );
             // Every folder but `.emdash` with a non-empty SKILL.md (links included) is listed,
             // labelled with its frontmatter name and description.
             const expectedList = [
@@ -459,9 +471,11 @@ describe('skill operations by name', () => {
 
             // Removing every listed skill removes exactly those folders (a link, not its target).
             const before = await snapshot(root);
-            for (const name of names) {
-              expect((await manager.removeSkill(name)).success, name).toBe(true);
-            }
+            await Promise.all(
+              names.map(async (name) => {
+                expect((await manager.removeSkill(name)).success, name).toBe(true);
+              })
+            );
             // ...and our links for them in the agent folders; users' own entries stay.
             const removed = (rel: string, value: string) =>
               names.some((name) => {
