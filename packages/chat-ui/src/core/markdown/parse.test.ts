@@ -487,3 +487,24 @@ describe('math delimiters', () => {
     expect(runs.every((r) => r.kind !== 'text' || !r.text.includes('\n'))).toBe(true);
   });
 });
+
+describe('ordered list numbers', () => {
+  const markers = (markdown: string) =>
+    parseMarkdownToBlocks('m', markdown)
+      .filter((block): block is ProseBlock => block.kind === 'prose')
+      .map((block) => block.marker);
+
+  it('numbers items from the list start and leaves bullet lists unmarked', () => {
+    expect(markers('1. one\n2. two\n3. three')).toEqual(['1.', '2.', '3.']);
+    expect(markers('9. nine\n10. ten')).toEqual(['9.', '10.']);
+    expect(markers('1. one\n   - nested\n2. two')).toEqual(['1.', undefined, '2.']);
+  });
+
+  it('keeps counting across a code block and marks only the first paragraph of an item', () => {
+    expect(markers('1. install\n\n   ```sh\n   pnpm i\n   ```\n\n   then wait\n2. run')).toEqual([
+      '1.',
+      '',
+      '2.',
+    ]);
+  });
+});

@@ -6,7 +6,7 @@ exports[`streaming block snapshots > fences 1`] = `"0f3d96c6a01b47d8018a347a4bf9
 
 exports[`streaming block snapshots > longLine 1`] = `"3be58e406cfa4e1d552da89c5267124d9b23f300e5fcfbfc37289c7b07a1afda"`;
 
-exports[`streaming block snapshots > mixed 1`] = `"a5e1d407b5bbb05ffc986ceeed1a3993a66ef59b2d305ce6698812057c572126"`;
+exports[`streaming block snapshots > mixed 1`] = `"6ce5d61dce462a2fa8806f3b7bb3a32ffd98819f4b5a8e86b8f8ec2d9d713ea2"`;
 
 exports[`streaming block snapshots > paragraph 1`] = `"60ab456cb5e90faf713315f310249e664eb0cbe47cbca89bb729d15ef2b2ba1b"`;
 

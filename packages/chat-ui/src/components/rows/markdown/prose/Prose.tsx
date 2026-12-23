@@ -442,6 +442,7 @@ function ProseBullet(props: { bullet: BulletLayout }) {
       style={{
         left: `${props.bullet.x}px`,
         top: `${props.bullet.top}px`,
+        transform: props.bullet.alignEnd ? 'translate(-100%, -50%)' : undefined,
         'user-select': 'none',
       }}
       aria-hidden="true"

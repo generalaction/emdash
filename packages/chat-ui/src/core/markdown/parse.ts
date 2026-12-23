@@ -27,6 +27,7 @@ import type {
   Image,
   InlineCode,
   Link,
+  List,
   ListItem,
   Parent,
   PhrasingContent,
@@ -299,9 +300,11 @@ function blockToBlocks(
     }
 
     case 'list': {
-      const list = node as Parent;
+      const list = node as List;
+      let number = list.start ?? 1;
       for (const child of list.children) {
         const item = child as ListItem;
+        let marker = list.ordered ? `${number++}.` : undefined;
         for (const itemChild of (item as Parent).children) {
           if (itemChild.type === 'paragraph') {
             const runs = phrasingsToRuns((itemChild as Parent).children as PhrasingContent[]);
@@ -312,7 +315,9 @@ function blockToBlocks(
                 variant: 'list-item',
                 runs,
                 depth,
+                ...(marker !== undefined && { marker }),
               } satisfies ProseBlock);
+              if (marker) marker = '';
             }
           } else {
             blocks.push(
