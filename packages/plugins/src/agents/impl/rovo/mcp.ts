@@ -51,7 +51,7 @@ export function rovoMcpAdapter(configPath = '.rovo/mcp.json') {
       return Object.fromEntries([...kept, ...added]);
     },
     fromNative(name, raw) {
-      return { name, ...raw } as McpServerRegistration;
+      return { ...raw, name } as McpServerRegistration;
     },
   });
 }

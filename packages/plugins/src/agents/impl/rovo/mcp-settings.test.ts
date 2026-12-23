@@ -78,6 +78,25 @@ describe('Rovo MCP settings', () => {
     expect(await readFile(mcpFile(), 'utf8')).toBe(before.replace(DOCS_URL, editedUrl));
   });
 
+  it('keeps Rovo server keys distinct when a nested name matches another key', async () => {
+    const { runtime } = makeRuntime();
+    const mcpServers = {
+      local: { ...fixture.mcpServers.local, name: 'docs' },
+      docs: fixture.mcpServers.docs,
+    };
+    const before = JSON.stringify({ mcpServers }, null, 2) + '\n';
+    await writeFile(mcpFile(), before);
+
+    const servers = await runtime.mcp.refresh();
+    const docs = servers.find((server) => server.name === 'docs');
+    const editedUrl = 'https://docs.example.com/v2/mcp';
+    const saved = await runtime.mcp.saveServer({ ...docs!, url: editedUrl });
+
+    expect(saved.success).toBe(true);
+    expect(await readFile(mcpFile(), 'utf8')).toBe(before.replace(DOCS_URL, editedUrl));
+    expect(servers.map((server) => server.name)).toEqual(['local', 'docs']);
+  });
+
   it('adds no transport to a server that had none, unless it changes kind', async () => {
     const { runtime } = makeRuntime();
     const local = (await runtime.mcp.refresh()).find((server) => server.name === 'local');

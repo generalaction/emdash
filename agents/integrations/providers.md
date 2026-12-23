@@ -182,7 +182,8 @@ you select an OrcaRouter model from the OpenCode model picker.
   Emdash never passes `--accept-license` or `--trust`; auto-trusted worktrees are recorded in
   `~/.bob/trustedFolders.json`, and MCP servers sync to `~/.bob/settings/mcp.json`.
 - Rovo Dev runs `rovo run` in terminal mode and `rovo acp` in chat mode. MCP servers sync to
-  `~/.rovo/mcp.json`, the file `rovo mcp` opens, and each new one names its `transport`. An SSE
+  `~/.rovo/mcp.json`, the file `rovo mcp` opens, and each new one names its `transport`.
+  The key in `mcpServers` identifies the server. A nested `name` is preserved as metadata. An SSE
   server keeps `transport: "sse"` when it is saved again. A command server with no `transport`
   is stdio to Rovo, so a server without one gets none added while it stays a command or URL
   server. Chats send `rovo acp` no `mcpServers` (`agentLoadsConfig`): Rovo loads the file itself,
