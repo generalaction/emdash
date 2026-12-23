@@ -1,3 +1,4 @@
+import type { StatOptions } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,12 +14,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
   return {
     ...actual,
-    lstat: vi.fn(async (input: string) => {
+    lstat: vi.fn(async (input: string, options?: StatOptions) => {
       const folder = path.dirname(input);
       const name = path.basename(input).toLowerCase();
       const names = await actual.readdir(folder).catch(() => []);
       const stored = names.find((entry) => entry.toLowerCase() === name);
-      return actual.lstat(stored === undefined ? input : path.join(folder, stored));
+      return actual.lstat(stored === undefined ? input : path.join(folder, stored), options);
     }),
   };
 });

@@ -119,6 +119,30 @@ describe('RootListings', () => {
     await vi.waitFor(() => expect(names(peek(state))).toEqual(['README.md', 'notes.md']));
   });
 
+  it('rereads the folder when one batch holds two spellings of a new name', async () => {
+    const { rootPath, listings, watcher } = await createHarness();
+    await writeFile(path.join(rootPath, 'notes.md'), '');
+    const { state } = await acquire(listings, '');
+    // A case-insensitive disk finds the folder under both spellings.
+    const readEntry = ListingReader.prototype.readEntry;
+    vi.spyOn(ListingReader.prototype, 'readEntry').mockImplementation(function (
+      this: ListingReader,
+      entryPath,
+      canonical
+    ) {
+      const stored = entryPath === 'Docs' ? relativePath('docs') : entryPath;
+      return readEntry.call(this, stored, canonical);
+    });
+
+    await mkdir(path.join(rootPath, 'docs'));
+    watcher.emit([
+      { kind: 'create', path: path.join(rootPath, 'Docs') },
+      { kind: 'create', path: path.join(rootPath, 'docs') },
+    ]);
+
+    await vi.waitFor(() => expect(names(peek(state))).toEqual(['docs', 'notes.md']));
+  });
+
   it('does not publish when a file only changed its content', async () => {
     const { rootPath, listings, watcher } = await createHarness();
     await writeFile(path.join(rootPath, 'notes.md'), 'one');

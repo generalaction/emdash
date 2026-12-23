@@ -357,7 +357,7 @@ export class RootListings {
         if (existing && sameEntry(existing, read.data.entry)) continue;
         // A case-insensitive disk finds an entry under any spelling, so only a reread shows
         // which spelling is stored.
-        if (!existing && hasOtherSpelling(previous.entries, name)) {
+        if (!existing && hasOtherSpelling(entries ?? previous.entries, name)) {
           await this.relist(folder);
           return;
         }

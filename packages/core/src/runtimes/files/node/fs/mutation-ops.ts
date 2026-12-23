@@ -1,4 +1,4 @@
-import type { Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
@@ -168,7 +168,7 @@ async function destinationAvailable(
   movingFrom?: string
 ): Promise<Result<void, FsError>> {
   try {
-    const existing = await lstat(absolutePath);
+    const existing = await lstat(absolutePath, { bigint: true });
     if (movingFrom && (await isRespelling(movingFrom, existing, absolutePath))) return ok<void>();
     return err({ type: 'already-exists', path: relativePath });
   } catch (error) {
@@ -184,10 +184,10 @@ async function destinationAvailable(
  */
 async function isRespelling(
   source: string,
-  destination: Stats,
+  destination: BigIntStats,
   destinationPath: string
 ): Promise<boolean> {
-  const current = await lstat(source);
+  const current = await lstat(source, { bigint: true });
   if (current.dev !== destination.dev || current.ino !== destination.ino) return false;
   const names = await readdir(path.dirname(destinationPath));
   return !names.includes(path.basename(destinationPath));
