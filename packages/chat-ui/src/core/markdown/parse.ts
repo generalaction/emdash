@@ -340,7 +340,7 @@ function blockToBlocks(
                 depth,
                 ...(marker !== undefined && { marker: inline ? '' : marker }),
               } satisfies ProseBlock);
-              if (marker) marker = '';
+              marker = '';
             }
           } else {
             const inner = blockToBlocks(
