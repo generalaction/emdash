@@ -20,6 +20,7 @@ import type { CommandProvider } from './command-provider';
 import type { InlineMention, InlineRun, InlineText, ProseBlock, RuleBlock } from './document';
 import type { MentionProvider } from './mention-provider';
 import { parseMarkdownToBlocks } from './parse';
+import { blockPlainText } from './plain-text';
 
 // Stub provider that resolves any token it receives as a 'file' mention so
 // every matched token becomes a pill without needing a registry of known paths.
@@ -485,5 +486,39 @@ describe('math delimiters', () => {
       { kind: 'text', text: 'd = e + f' },
     ]);
     expect(runs.every((r) => r.kind !== 'text' || !r.text.includes('\n'))).toBe(true);
+  });
+});
+
+describe('ordered list numbers', () => {
+  const markers = (markdown: string) =>
+    parseMarkdownToBlocks('m', markdown)
+      .filter((block): block is ProseBlock => block.kind === 'prose')
+      .map((block) => block.marker);
+
+  it('numbers items from the list start and leaves bullet lists unmarked', () => {
+    expect(markers('1. one\n2. two\n3. three')).toEqual(['1.', '2.', '3.']);
+    expect(markers('9. nine\n10. ten')).toEqual(['9.', '10.']);
+    expect(markers('1. one\n   - nested\n2. two')).toEqual(['1.', undefined, '2.']);
+  });
+
+  it('keeps counting across a code block and marks only the first paragraph of an item', () => {
+    expect(markers('1. install\n\n   ```sh\n   pnpm i\n   ```\n\n   then wait\n2. run')).toEqual([
+      '1.',
+      '',
+      '2.',
+    ]);
+  });
+
+  it('puts the number into the text of a heading and when it is too wide for the indent', () => {
+    const texts = (markdown: string) =>
+      parseMarkdownToBlocks('m', markdown).map((block) => blockPlainText(block).trim());
+
+    expect(texts('1. ## Install\n\n   Run it\n2. ## Use')).toEqual([
+      '1. Install',
+      'Run it',
+      '2. Use',
+    ]);
+    expect(markers('2024. A good year')).toEqual(['']);
+    expect(texts('2024. A good year')).toEqual(['2024. A good year']);
   });
 });

@@ -29,7 +29,7 @@ import type {
 } from '@core/layout/layout-types';
 import type { InlineRun, ProseBlock } from '@core/markdown/document';
 import { runsToRichItems } from '@core/measure/to-rich-items';
-import { BLOCKQUOTE_INDENT, LIST_BULLET_GAP, LIST_INDENT } from './geometry';
+import { BLOCKQUOTE_INDENT, LIST_BULLET_GAP, LIST_INDENT, LIST_NUMBER_GAP } from './geometry';
 
 type PrepareRichInlineFn = (items: RichInlineItem[]) => PreparedRichInline;
 
@@ -184,7 +184,14 @@ export function layoutProse(
   const height = globalLine * lineHeight;
 
   let bullet: BulletLayout | undefined;
-  if (isListItem) {
+  if (isListItem && block.marker) {
+    bullet = {
+      x: textLeft - LIST_NUMBER_GAP,
+      top: lineHeight / 2,
+      char: block.marker,
+      alignEnd: true,
+    };
+  } else if (isListItem && block.marker === undefined) {
     bullet = {
       // Anchor at the indent line; the renderer centers the glyph on this point
       // (translate(-50%, -50%)) for true horizontal + vertical centering.

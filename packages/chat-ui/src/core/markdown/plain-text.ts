@@ -22,7 +22,8 @@ export function blockPlainText(block: Block): string {
       block.variant === 'body' || block.variant === 'quote' || block.variant === 'list-item'
         ? '\n'
         : '';
-    return block.runs.map((run) => inlineRunText(run, lineBreak)).join('');
+    const text = block.runs.map((run) => inlineRunText(run, lineBreak)).join('');
+    return block.marker ? `${block.marker} ${text}` : text;
   }
   if (block.kind === 'code') return block.code;
   if (block.kind === 'mermaid') return block.source;

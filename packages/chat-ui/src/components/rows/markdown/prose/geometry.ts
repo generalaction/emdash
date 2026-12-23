@@ -13,3 +13,6 @@ export const BLOCKQUOTE_INDENT = 16;
 
 /** Gap from bullet center-anchor to list item text start (px). */
 export const LIST_BULLET_GAP = 12;
+
+/** Gap from the end of an ordered list number to list item text start (px). */
+export const LIST_NUMBER_GAP = 4;
