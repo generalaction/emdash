@@ -306,16 +306,14 @@ function createSkillPathResolver(
   return async (strict = false) => {
     if (!attempted) {
       attempted = true;
-      pending = fs
-        .realpath!(`${SKILLS_ROOT}/${name}`)
-        .then(
-          (resolved) => {
-            value = resolved;
-          },
-          (error: unknown) => {
-            failure = error;
-          }
-        );
+      pending = fs.realpath!(`${SKILLS_ROOT}/${name}`).then(
+        (resolved) => {
+          value = resolved;
+        },
+        (error: unknown) => {
+          failure = error;
+        }
+      );
     }
     await pending;
     if (failure && strict) throw failure;

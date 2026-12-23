@@ -239,45 +239,55 @@ function settle(m: Model, r: Real) {
 
 /** The agent folders on disk equal the model; each listed skill reports its locations. */
 async function check(m: Model, r: Real, listings: CatalogSkill[][]) {
-  await Promise.all(locs(m).map(async (loc) => {
-    const dir = path.join(r.home, LOCATIONS[loc]!.rel);
-    const names = await readdir(dir).catch(() => [] as string[]);
-    const expected = [...m.agents.keys()].filter((k) => k.startsWith(`${loc}/`));
-    expect(names.map((n) => keyOf(loc, n)).sort()).toEqual(expected.sort());
-    await Promise.all(names.map(async (name) => {
-      const full = path.join(dir, name);
-      const stat = await lstat(full);
-      const target = stat.isSymbolicLink() ? await readlink(full) : null;
-      const actual: Slot | 'file' =
-        target === path.join(r.realStore, name)
-          ? 'ours'
-          : target !== null
-            ? { link: target }
-            : stat.isDirectory()
-              ? { dir: await readFile(path.join(full, 'SKILL.md'), 'utf-8') }
-              : 'file';
-      expect(actual, `${loc}/${name}`).toEqual(m.agents.get(keyOf(loc, name)));
-    }));
-  }));
+  await Promise.all(
+    locs(m).map(async (loc) => {
+      const dir = path.join(r.home, LOCATIONS[loc]!.rel);
+      const names = await readdir(dir).catch(() => [] as string[]);
+      const expected = [...m.agents.keys()].filter((k) => k.startsWith(`${loc}/`));
+      expect(names.map((n) => keyOf(loc, n)).sort()).toEqual(expected.sort());
+      await Promise.all(
+        names.map(async (name) => {
+          const full = path.join(dir, name);
+          const stat = await lstat(full);
+          const target = stat.isSymbolicLink() ? await readlink(full) : null;
+          const actual: Slot | 'file' =
+            target === path.join(r.realStore, name)
+              ? 'ours'
+              : target !== null
+                ? { link: target }
+                : stat.isDirectory()
+                  ? { dir: await readFile(path.join(full, 'SKILL.md'), 'utf-8') }
+                  : 'file';
+          expect(actual, `${loc}/${name}`).toEqual(m.agents.get(keyOf(loc, name)));
+        })
+      );
+    })
+  );
   if (!m.withClaude) expect(await lstat(path.join(r.home, '.claude')).catch(() => null)).toBeNull();
   for (const listed of listings) {
     // An unreadable store lists as empty (no error is shown yet).
     if (m.unreadable) expect(listed).toEqual([]);
-    await Promise.all(listed.map(async (skill) => {
-      const name = skill.installId ?? '';
-      const expected = { linked: [] as string[], skipped: [] as string[], failed: [] as string[] };
-      for (const loc of locs(m)) {
-        const slot = m.agents.get(keyOf(loc, name));
-        const { label } = LOCATIONS[loc]!;
-        const failure = m.failing.has(loc) ? m.failing.get(loc) : NO_RESOLVE;
-        // A link that does not resolve is reported as failed, ours or newly made (then removed).
-        if (slot === 'ours' && !m.broken.has(loc)) expected.linked.push(label);
-        else if (slot === 'ours') expected.failed.push(`${label} (${NO_RESOLVE})`);
-        else if (slot) expected.skipped.push(label);
-        else expected.failed.push(`${label} (${failure})`);
-      }
-      expect(skill.agentLinks, name).toEqual(expected);
-    }));
+    await Promise.all(
+      listed.map(async (skill) => {
+        const name = skill.installId ?? '';
+        const expected = {
+          linked: [] as string[],
+          skipped: [] as string[],
+          failed: [] as string[],
+        };
+        for (const loc of locs(m)) {
+          const slot = m.agents.get(keyOf(loc, name));
+          const { label } = LOCATIONS[loc]!;
+          const failure = m.failing.has(loc) ? m.failing.get(loc) : NO_RESOLVE;
+          // A link that does not resolve is reported as failed, ours or newly made (then removed).
+          if (slot === 'ours' && !m.broken.has(loc)) expected.linked.push(label);
+          else if (slot === 'ours') expected.failed.push(`${label} (${NO_RESOLVE})`);
+          else if (slot) expected.skipped.push(label);
+          else expected.failed.push(`${label} (${failure})`);
+        }
+        expect(skill.agentLinks, name).toEqual(expected);
+      })
+    );
   }
 }
 
