@@ -471,11 +471,9 @@ describe('skill operations by name', () => {
 
             // Removing every listed skill removes exactly those folders (a link, not its target).
             const before = await snapshot(root);
-            await Promise.all(
-              names.map(async (name) => {
-                expect((await manager.removeSkill(name)).success, name).toBe(true);
-              })
-            );
+            for (const name of names) {
+              expect((await manager.removeSkill(name)).success, name).toBe(true);
+            }
             // ...and our links for them in the agent folders; users' own entries stay.
             const removed = (rel: string, value: string) =>
               names.some((name) => {
