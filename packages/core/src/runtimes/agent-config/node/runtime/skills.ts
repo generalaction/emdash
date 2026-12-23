@@ -361,6 +361,7 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const realRoot = await linkRoot(fs);
   const hasClaude = realRoot !== null && (await fs.exists('.claude').catch(() => false));
   const dirs = AGENT_SKILL_DIRS.filter((d) => !d.requires || hasClaude);
+  const skills: CatalogSkill[] = [];
   const records = await Promise.all(
     entries.map(async (entry) => {
       if (!isSkillFolderName(entry)) return null;
@@ -369,33 +370,29 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
       return { entry, content, parsed: parseFrontmatter(content), record: provenance[entry] };
     })
   );
-  const skills = (
-    await Promise.all(
-      records.map(async (item): Promise<CatalogSkill | null> => {
-        if (!item) return null;
-        const { entry, content, parsed, record } = item;
-        const source = provenance[entry] ? 'skillssh' : 'local';
-        return {
-          id: record?.catalogSkillId ?? entry,
-          installId: entry,
-          displayName: parsed.frontmatter.name || entry,
-          description: parsed.frontmatter.description || '',
-          source,
-          sourceRef: record?.sourceRef,
-          catalogSkillId: record?.catalogSkillId,
-          skillShPath: record?.skillShPath,
-          skillMdContent: content,
-          frontmatter: parsed.frontmatter,
-          installed: true,
-          localPath: `${homeDir}/${SKILLS_ROOT}/${entry}`,
-          agentLinks:
-            realRoot && isValidSkillName(entry)
-              ? await linkIntoAgents(fs, realRoot, entry, dirs)
-              : undefined,
-        };
-      })
-    )
-  ).filter((skill): skill is CatalogSkill => skill !== null);
+  for (const item of records) {
+    if (!item) continue;
+    const { entry, content, parsed, record } = item;
+    const source = provenance[entry] ? 'skillssh' : 'local';
+    skills.push({
+      id: record?.catalogSkillId ?? entry,
+      installId: entry,
+      displayName: parsed.frontmatter.name || entry,
+      description: parsed.frontmatter.description || '',
+      source,
+      sourceRef: record?.sourceRef,
+      catalogSkillId: record?.catalogSkillId,
+      skillShPath: record?.skillShPath,
+      skillMdContent: content,
+      frontmatter: parsed.frontmatter,
+      installed: true,
+      localPath: `${homeDir}/${SKILLS_ROOT}/${entry}`,
+      agentLinks:
+        realRoot && isValidSkillName(entry)
+          ? await linkIntoAgents(fs, realRoot, entry, dirs)
+          : undefined,
+    });
+  }
   if (realRoot) await removeOrphanLinks(fs, realRoot).catch(() => {});
   return skills;
 }
