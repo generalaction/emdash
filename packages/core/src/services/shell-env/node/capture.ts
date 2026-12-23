@@ -25,6 +25,27 @@ export function parseEnvOutput(raw: string): Record<string, string> {
   return result;
 }
 
+/**
+ * A value can contain newlines (a PEM key, JSON, an exported bash function), so entries are read
+ * NUL-separated. Plain `env` follows for systems whose `env` has no `-0`, and the leading NUL cuts
+ * off anything the shell's startup files printed.
+ */
+const CAPTURE_COMMAND = "printf '\\0'; env -0; env";
+
+function parseCaptureOutput(raw: string): Record<string, string> {
+  const [, ...entries] = raw.split('\0');
+  const plain = entries.pop() ?? raw;
+  if (entries.length === 0) return parseEnvOutput(plain);
+
+  const result: Record<string, string> = {};
+  for (const entry of entries) {
+    const eq = entry.indexOf('=');
+    const key = entry.slice(0, Math.max(eq, 0));
+    if (/^[A-Za-z_]\w*$/.test(key)) result[key] = entry.slice(eq + 1);
+  }
+  return result;
+}
+
 export async function captureShellEnv(
   options: CaptureShellEnvOptions = {}
 ): Promise<Result<ShellEnvCapture, ShellEnvCaptureError>> {
@@ -52,7 +73,7 @@ export async function captureShellEnv(
     stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
   };
   recordSpawn('shell', shell);
-  const result = spawnSync(shell, ['-ilc', 'env'], shellEnvProbeOptions);
+  const result = spawnSync(shell, ['-ilc', CAPTURE_COMMAND], shellEnvProbeOptions);
 
   if (result.error) {
     return err({
@@ -71,7 +92,7 @@ export async function captureShellEnv(
   }
 
   return ok({
-    env: withoutCaptureGuard(parseEnvOutput(result.stdout)),
+    env: withoutCaptureGuard(parseCaptureOutput(result.stdout)),
     source: 'login-shell',
     capturedAt: now(),
   });
