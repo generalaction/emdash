@@ -302,15 +302,22 @@ function createSkillPathResolver(
   let attempted = false;
   let value: string | null = null;
   let failure: unknown;
+  let pending: Promise<void> | undefined;
   return async (strict = false) => {
     if (!attempted) {
       attempted = true;
-      try {
-        value = await fs.realpath!(`${SKILLS_ROOT}/${name}`);
-      } catch (error) {
-        failure = error;
-      }
+      pending = fs
+        .realpath!(`${SKILLS_ROOT}/${name}`)
+        .then(
+          (resolved) => {
+            value = resolved;
+          },
+          (error: unknown) => {
+            failure = error;
+          }
+        );
     }
+    await pending;
     if (failure && strict) throw failure;
     return value;
   };
