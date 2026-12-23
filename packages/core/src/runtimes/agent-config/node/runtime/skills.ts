@@ -207,10 +207,8 @@ function samePath(a: string, b: string): boolean {
 }
 
 /** Whether the link at `path` leads to the skill (a junction to a network path does not). */
-async function leadsToSkill(fs: PluginFs, path: string, name: string): Promise<boolean> {
-  const [link, skill] = await Promise.all(
-    [path, `${SKILLS_ROOT}/${name}`].map((p) => fs.realpath!(p).catch(() => null))
-  );
+async function leadsToSkill(fs: PluginFs, path: string, skill: string | null): Promise<boolean> {
+  const link = await fs.realpath!(path).catch(() => null);
   return link !== null && skill !== null && samePath(link, skill);
 }
 
@@ -229,12 +227,23 @@ async function linkOne(
   path: string,
   retry = true
 ): Promise<boolean> {
+  let skillPath: string | null | undefined;
+  const resolveSkillPath = async (strict = false): Promise<string | null> => {
+    if (skillPath !== undefined) return skillPath;
+    try {
+      skillPath = await fs.realpath!(`${SKILLS_ROOT}/${name}`);
+    } catch (error) {
+      if (strict) throw error;
+      skillPath = null;
+    }
+    return skillPath;
+  };
   const gone = async (seen: string | null) => retry && seen === null && !(await fs.exists(path));
   const current = await fs.readlink!(path);
   let made = false;
   if (current === null && !(await fs.exists(path))) {
     // Windows cannot follow a junction to a network path, so none is made there.
-    if (isNetworkPath((await fs.realpath!(`${SKILLS_ROOT}/${name}`)) ?? '')) {
+    if (isNetworkPath((await resolveSkillPath(true)) ?? '')) {
       throw Object.assign(new Error(NETWORK), { code: NETWORK });
     }
     const result = await fs.symlink!(join(realRoot, name), path).then(
@@ -258,7 +267,7 @@ async function linkOne(
       return (await gone(seen)) ? linkOne(fs, realRoot, name, path, false) : false;
     }
   }
-  if (!(await leadsToSkill(fs, path, name))) {
+  if (!(await leadsToSkill(fs, path, await resolveSkillPath()))) {
     let code = 'link does not resolve';
     if (made)
       await fs.removeLink!(path).catch(
@@ -339,16 +348,18 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const hasClaude = realRoot !== null && (await fs.exists('.claude').catch(() => false));
   const dirs = AGENT_SKILL_DIRS.filter((d) => !d.requires || hasClaude);
   const skills: CatalogSkill[] = [];
-  for (const entry of entries) {
-    if (!isSkillFolderName(entry)) continue;
-    const dir = `${SKILLS_ROOT}/${entry}`;
-    // A skill's SKILL.md is read even through a link, whether the folder or the file is the link;
-    // writes and deletes never follow links.
-    const content = await fs.read(`${dir}/SKILL.md`);
-    if (!content) continue;
-    const parsed = parseFrontmatter(content);
+  const records = await Promise.all(
+    entries.map(async (entry) => {
+      if (!isSkillFolderName(entry)) return null;
+      const content = await fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`);
+      if (!content) return null;
+      return { entry, content, parsed: parseFrontmatter(content), record: provenance[entry] };
+    })
+  );
+  for (const item of records) {
+    if (!item) continue;
+    const { entry, content, parsed, record } = item;
     const source = provenance[entry] ? 'skillssh' : 'local';
-    const record = provenance[entry];
     skills.push({
       id: record?.catalogSkillId ?? entry,
       installId: entry,
