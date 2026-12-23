@@ -228,6 +228,8 @@ export function passthroughMcpAdapter(configPath: string, legacyReadPaths?: stri
     serversKey: 'mcpServers',
     toNative(s) {
       const { name: _n, ...rest } = s;
+      // `oauth: false` is an OpenCode opt-out; Claude skips a server whose oauth is not an object.
+      if (rest.oauth === false) delete rest.oauth;
       return rest as Record<string, unknown>;
     },
     fromNative(name, raw) {
@@ -340,6 +342,8 @@ export function codexMcpAdapter(configPath = '.codex/config.toml') {
       delete entry.name;
       delete entry.transport;
       delete entry.type;
+      // Codex fails to load its whole config when oauth is not a table.
+      if (entry.oauth === false) delete entry.oauth;
 
       if (isHttp && entry.headers && !entry.http_headers) {
         entry.http_headers = entry.headers;

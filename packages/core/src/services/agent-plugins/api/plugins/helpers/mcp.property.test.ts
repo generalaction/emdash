@@ -104,6 +104,16 @@ const HTTP_DROPPED: Record<string, Array<keyof McpServer>> = {
   bob: ['env'],
 };
 
+/** Adapters whose agents reject `oauth: false`, so they leave the opt-out out. */
+const OAUTH_FALSE_DROPPED = new Set(['passthrough', 'codex', 'droid']);
+
+function droppedFields(id: string, s: McpServer): Array<keyof McpServer> {
+  if (s.transport !== 'http') return [];
+  const dropped = [...(HTTP_DROPPED[id] ?? [])];
+  if (s.oauth === false && OAUTH_FALSE_DROPPED.has(id)) dropped.push('oauth');
+  return dropped;
+}
+
 function memoryFs(initial: Record<string, string> = {}): PluginFs & { files: Map<string, string> } {
   const files = new Map(Object.entries(initial));
   return {
@@ -215,7 +225,7 @@ describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format, key }) => {
           const back = await readCanonical(adapter, fs);
           expect([...back.keys()].sort()).toEqual(servers.map((s) => s.name).sort());
           for (const s of servers) {
-            const dropped = s.transport === 'http' ? (HTTP_DROPPED[id] ?? []) : [];
+            const dropped = droppedFields(id, s);
             expect(canonical(back.get(s.name)!, dropped)).toEqual(canonical(s, dropped));
           }
         }),
@@ -255,7 +265,7 @@ describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format, key }) => {
             const expected = [...existing.filter((e) => e.name !== saved.name), saved];
             expect([...after.keys()].sort()).toEqual(expected.map((e) => e.name).sort());
             for (const e of expected) {
-              const dropped = e.transport === 'http' ? (HTTP_DROPPED[id] ?? []) : [];
+              const dropped = droppedFields(id, e);
               expect(canonical(after.get(e.name)!, dropped)).toEqual(canonical(e, dropped));
             }
             const parsed = parseFile(format, fs.files.get(CONFIG_PATH)!);

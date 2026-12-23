@@ -232,6 +232,22 @@ describe('createMcpAdapter with multiple legacyReadPaths', () => {
   });
 });
 
+// ── Passthrough adapter ─────────────────────────────────────────────────────
+
+describe('passthroughMcpAdapter', () => {
+  it('leaves out an oauth: false opt-out, which Claude rejects', async () => {
+    const adapter = passthroughMcpAdapter('.claude.json');
+    const fs = createMemoryFs();
+
+    await adapter.writeServers(fs, [
+      { name: 'docs', type: 'http', url: 'https://example.com/mcp', oauth: false },
+    ]);
+
+    const parsed = JSON.parse((await fs.read('.claude.json'))!) as Record<string, unknown>;
+    expect(parsed.mcpServers).toEqual({ docs: { type: 'http', url: 'https://example.com/mcp' } });
+  });
+});
+
 // ── Droid adapter ───────────────────────────────────────────────────────────
 
 describe('droidMcpAdapter', () => {
@@ -477,6 +493,24 @@ describe('codexMcpAdapter', () => {
     expect(servers.docs.transport).toBeUndefined();
     expect(servers.docs.headers).toBeUndefined();
     expect(servers.docs.http_headers).toEqual({ Authorization: 'Bearer token' });
+  });
+
+  it('leaves out an oauth: false opt-out, which Codex cannot parse', async () => {
+    const fs = createMemoryFs();
+
+    await adapter.writeServers(fs, [
+      {
+        name: 'docs',
+        transport: 'http',
+        type: 'http',
+        url: 'https://example.com/mcp',
+        oauth: false,
+      },
+    ]);
+
+    const parsed = parseTOML((await fs.read('.codex/config.toml'))!) as Record<string, unknown>;
+    const servers = parsed.mcp_servers as Record<string, Record<string, unknown>>;
+    expect(servers.docs).toEqual({ url: 'https://example.com/mcp' });
   });
 
   it('reads Codex HTTP headers into the canonical headers field', async () => {
