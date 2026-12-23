@@ -1,4 +1,16 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ok } from '@emdash/shared';
@@ -11,6 +23,7 @@ import type { IWatchService, WatchEvent, WatchOptions } from '#services/fs-watch
 import { createFilesController } from './controller';
 
 const roots: string[] = [];
+const NAMES_FOLD_CASE = await namesFoldCase();
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
@@ -119,6 +132,64 @@ describe('files runtime fs mutations', () => {
       await dispose();
     }
   });
+
+  it.skipIf(!NAMES_FOLD_CASE)('renames when only the letter case changes', async () => {
+    const dir = await makeDir();
+    await writeFile(path.join(dir, 'Readme.md'), 'hello\n');
+    await writeFile(path.join(dir, 'notes.md'), 'notes\n');
+    const { connection, dispose } = await makeRuntime({ watcher: new SilentWatcher() });
+    const key = { root: runtimeRoot(dir), path: relativePath('') };
+    const listed = async () => {
+      const listing = (await connection.api.listing.state(key, 'listing').snapshot()).data;
+      if (listing.status !== 'ready') return [];
+      return Object.keys(listing.entries).map(listingEntryName).sort();
+    };
+
+    try {
+      expect(await listed()).toEqual(['Readme.md', 'notes.md']);
+      await expect(
+        connection.api.fs.rename({
+          from: runtimeRoot(path.join(dir, 'Readme.md')),
+          to: runtimeRoot(path.join(dir, 'README.md')),
+        })
+      ).resolves.toEqual({ success: true, data: undefined });
+      expect((await readdir(dir)).sort()).toEqual(['README.md', 'notes.md']);
+      expect(await listed()).toEqual(['README.md', 'notes.md']);
+
+      // A different file that only matches by case is still not replaced.
+      await expect(
+        connection.api.fs.rename({
+          from: runtimeRoot(path.join(dir, 'notes.md')),
+          to: runtimeRoot(path.join(dir, 'readme.md')),
+        })
+      ).resolves.toMatchObject({ success: false, error: { type: 'already-exists' } });
+      await expect(readFile(path.join(dir, 'README.md'), 'utf8')).resolves.toBe('hello\n');
+    } finally {
+      await dispose();
+    }
+  });
+
+  it.skipIf(NAMES_FOLD_CASE)(
+    'does not rename onto a hard link that differs only by case',
+    async () => {
+      const dir = await makeDir();
+      await writeFile(path.join(dir, 'a.txt'), 'shared\n');
+      await link(path.join(dir, 'a.txt'), path.join(dir, 'A.txt'));
+      const { connection, dispose } = await makeRuntime();
+
+      try {
+        await expect(
+          connection.api.fs.rename({
+            from: runtimeRoot(path.join(dir, 'a.txt')),
+            to: runtimeRoot(path.join(dir, 'A.txt')),
+          })
+        ).resolves.toMatchObject({ success: false, error: { type: 'already-exists' } });
+        expect((await readdir(dir)).sort()).toEqual(['A.txt', 'a.txt']);
+      } finally {
+        await dispose();
+      }
+    }
+  );
 
   it('writes whole files with etag preconditions preserved', async () => {
     const dir = await makeDir();
@@ -363,5 +434,19 @@ class SilentWatcher implements IWatchService {
 
   async dispose(): Promise<void> {
     this.entries.clear();
+  }
+}
+
+/** Whether this file system treats names that differ only by case as one name. */
+async function namesFoldCase(): Promise<boolean> {
+  const probe = await mkdtemp(path.join(tmpdir(), 'emdash-files-case-'));
+  try {
+    await writeFile(path.join(probe, 'A'), '');
+    return await lstat(path.join(probe, 'a')).then(
+      () => true,
+      () => false
+    );
+  } finally {
+    await rm(probe, { recursive: true, force: true });
   }
 }

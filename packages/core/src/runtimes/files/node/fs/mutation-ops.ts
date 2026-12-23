@@ -1,4 +1,5 @@
-import { cp, lstat, mkdir, open, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
+import { cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { PortableRelativePath } from '#primitives/path/api';
@@ -72,7 +73,8 @@ export async function moveBetweenRoots(
   if (!destination.success) return destination;
   const available = await destinationAvailable(
     destination.data.absolutePath,
-    destination.data.path
+    destination.data.path,
+    source.data.absolutePath
   );
   if (!available.success) return available;
   return from.root.runFileMutation(source.data.absolutePath, async () => {
@@ -162,14 +164,31 @@ export async function deleteInRoot(
 
 async function destinationAvailable(
   absolutePath: string,
-  relativePath: string
+  relativePath: string,
+  movingFrom?: string
 ): Promise<Result<void, FsError>> {
   try {
-    await lstat(absolutePath);
+    const existing = await lstat(absolutePath, { bigint: true });
+    if (movingFrom && (await isRespelling(movingFrom, existing, absolutePath))) return ok<void>();
     return err({ type: 'already-exists', path: relativePath });
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
       ? ok<void>()
       : err(toFsError(error, relativePath));
   }
+}
+
+/**
+ * True when `destination` is found only because the file system ignores case (or Unicode form)
+ * and it is the source entry itself, as when renaming `Foo.ts` to `foo.ts` on macOS or Windows.
+ */
+async function isRespelling(
+  source: string,
+  destination: BigIntStats,
+  destinationPath: string
+): Promise<boolean> {
+  const current = await lstat(source, { bigint: true });
+  if (current.dev !== destination.dev || current.ino !== destination.ino) return false;
+  const names = await readdir(path.dirname(destinationPath));
+  return !names.includes(path.basename(destinationPath));
 }

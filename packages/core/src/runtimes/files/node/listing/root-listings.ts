@@ -13,6 +13,7 @@ import {
 import {
   listingEntry,
   listingEntryKey,
+  listingEntryName,
   type FolderListing,
   type ListingEntries,
   type ListingEntry,
@@ -354,6 +355,12 @@ export class RootListings {
       const existing = listingEntry(previous.entries, name);
       if (read.success) {
         if (existing && sameEntry(existing, read.data.entry)) continue;
+        // A case-insensitive disk finds an entry under any spelling, so only a reread shows
+        // which spelling is stored.
+        if (!existing && hasOtherSpelling(entries ?? previous.entries, name)) {
+          await this.relist(folder);
+          return;
+        }
         entries ??= { ...previous.entries };
         entries[listingEntryKey(name)] = read.data.entry;
       } else if (existing) {
@@ -436,6 +443,16 @@ function sameListing(left: FolderListing, right: FolderListing): boolean {
   const keys = Object.keys(left.entries) as ListingEntryKey[];
   if (keys.length !== Object.keys(right.entries).length) return false;
   return keys.every((key) => right.entries[key] === left.entries[key]);
+}
+
+/** Whether `entries` lists `name` under another case or Unicode form. */
+function hasOtherSpelling(entries: ListingEntries, name: string): boolean {
+  const folded = foldName(name);
+  return Object.keys(entries).some((key) => foldName(listingEntryName(key)) === folded);
+}
+
+function foldName(name: string): string {
+  return name.normalize('NFC').toLowerCase();
 }
 
 function entryOf(listing: FolderListing, name: string): ListingEntry | undefined {
