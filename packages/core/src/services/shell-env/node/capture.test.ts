@@ -69,7 +69,7 @@ describe('captureShellEnv', () => {
     });
     expect(spawnSyncMock).toHaveBeenCalledWith(
       '/bin/bash',
-      ['-ilc', 'env'],
+      ['-ilc', "printf '\\0__EMDASH_SHELL_ENV__\\0'; env -0 || env"],
       expect.objectContaining({
         detached: true,
         env: expect.objectContaining({
@@ -80,6 +80,21 @@ describe('captureShellEnv', () => {
         stdio: ['ignore', 'pipe', 'pipe'],
       })
     );
+  });
+
+  it('reads plain env output when env does not support -0', async () => {
+    userInfoMock.mockReturnValueOnce({ shell: '/bin/bash' });
+    existsSyncMock.mockReturnValue(true);
+    spawnSyncMock.mockReturnValueOnce({
+      error: undefined,
+      status: 0,
+      stderr: 'env: illegal option -- 0',
+      stdout: 'Welcome\0\n\0__EMDASH_SHELL_ENV__\0PATH=/usr/bin\nFOO=bar\n',
+    });
+
+    const result = await captureShellEnv({ baseEnv: { SHELL: '/bin/bash' } });
+
+    expect(result.success && result.data.env).toEqual({ PATH: '/usr/bin', FOO: 'bar' });
   });
 
   it('returns a capture error when the shell exits non-zero', async () => {
