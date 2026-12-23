@@ -92,7 +92,7 @@ export type ProseBlock = {
   runs: InlineRun[];
   /** Nesting depth (for list items and blockquotes). */
   depth?: number;
-  /** Number of an ordered list item (`2.`), empty for its further paragraphs. Bullet when absent. */
+  /** Number (`2.`) or checkbox (`☑`) of a list item, empty for its further paragraphs. Bullet when absent. */
   marker?: string;
 };
 

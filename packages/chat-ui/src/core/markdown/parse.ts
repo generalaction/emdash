@@ -246,6 +246,12 @@ function withInlineNumber(marker: string, runs: InlineRun[]): InlineRun[] {
   return [{ kind: 'text', text: `${marker} ` }, ...runs];
 }
 
+/** Checkbox of a task list item (`- [x]`), undefined for other items. */
+function taskCheckbox(item: ListItem): string | undefined {
+  if (typeof item.checked !== 'boolean') return undefined;
+  return item.checked ? '☑' : '☐';
+}
+
 // ── mdast node → Block[] ────────────────────────────────────────────────────
 
 function blockToBlocks(
@@ -312,10 +318,14 @@ function blockToBlocks(
       let number = list.start ?? 1;
       for (const child of list.children) {
         const item = child as ListItem;
-        let marker = list.ordered ? `${number++}.` : undefined;
+        const checkbox = taskCheckbox(item);
+        let marker = list.ordered ? `${number++}.` : checkbox;
         for (const itemChild of (item as Parent).children) {
           if (itemChild.type === 'paragraph') {
             const runs = phrasingsToRuns((itemChild as Parent).children as PhrasingContent[]);
+            if (list.ordered && checkbox && itemChild === item.children[0]) {
+              runs.unshift({ kind: 'text', text: `${checkbox} ` });
+            }
             if (runs.length > 0) {
               const inline = marker !== undefined && marker.length > MAX_MARKER_LENGTH;
               blocks.push({

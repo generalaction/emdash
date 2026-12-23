@@ -78,3 +78,22 @@ describe('ordered list numbers', () => {
     expect(elementWithText(host, '•')).toBeTruthy();
   });
 });
+
+describe('task list checkboxes', () => {
+  it('shows the state of each task in front of its text', async () => {
+    const host = mountMessage('- [x] Write the parser\n- [ ] Ship it\n- Plain item');
+    await nextPaint();
+
+    const checked = elementWithText(host, '☑').getBoundingClientRect();
+    const unchecked = elementWithText(host, '☐').getBoundingClientRect();
+    const done = elementWithText(host, 'Write the parser').getBoundingClientRect();
+    const open = elementWithText(host, 'Ship it').getBoundingClientRect();
+    expect(checked.right).toBeLessThan(done.left);
+    expect(checked.left).toBeGreaterThanOrEqual(host.getBoundingClientRect().left);
+    expect(checked.top).toBeLessThan(done.bottom);
+    expect(checked.bottom).toBeGreaterThan(done.top);
+    expect(unchecked.right).toBeLessThan(open.left);
+    expect(unchecked.top).toBeGreaterThan(done.top);
+    expect(elementWithText(host, '•')).toBeTruthy();
+  });
+});
