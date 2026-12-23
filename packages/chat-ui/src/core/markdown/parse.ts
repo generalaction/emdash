@@ -238,6 +238,14 @@ function mergeAdjacentTextRuns(runs: InlineRun[]): InlineRun[] {
   return merged;
 }
 
+/** Longest number that fits into the indent of a list item, such as `100.`. */
+const MAX_MARKER_LENGTH = 4;
+
+/** Puts a list number into the text, where the margin has no place for it. */
+function withInlineNumber(marker: string, runs: InlineRun[]): InlineRun[] {
+  return [{ kind: 'text', text: `${marker} ` }, ...runs];
+}
+
 // ── mdast node → Block[] ────────────────────────────────────────────────────
 
 function blockToBlocks(
@@ -309,20 +317,31 @@ function blockToBlocks(
           if (itemChild.type === 'paragraph') {
             const runs = phrasingsToRuns((itemChild as Parent).children as PhrasingContent[]);
             if (runs.length > 0) {
+              const inline = marker !== undefined && marker.length > MAX_MARKER_LENGTH;
               blocks.push({
                 kind: 'prose',
                 id: nextId(),
                 variant: 'list-item',
-                runs,
+                runs: inline && marker ? withInlineNumber(marker, runs) : runs,
                 depth,
-                ...(marker !== undefined && { marker }),
+                ...(marker !== undefined && { marker: inline ? '' : marker }),
               } satisfies ProseBlock);
               if (marker) marker = '';
             }
           } else {
-            blocks.push(
-              ...blockToBlocks(itemChild as BlockContent, messageId, counter, depth + 1, false)
+            const inner = blockToBlocks(
+              itemChild as BlockContent,
+              messageId,
+              counter,
+              depth + 1,
+              false
             );
+            const [first] = inner;
+            if (marker && itemChild.type === 'heading' && first?.kind === 'prose') {
+              first.runs = withInlineNumber(marker, first.runs);
+              marker = '';
+            }
+            blocks.push(...inner);
           }
         }
       }
