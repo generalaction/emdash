@@ -1,5 +1,6 @@
 import { basename, dirname, join } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
+import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
 import {
   generateSkillMd,
   isSkillFolderName,
@@ -15,6 +16,9 @@ import type { PluginFs } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
 const SKILLS_ROOT = '.agentskills';
+const SKILL_READ_CONCURRENCY = 16;
+const SKILL_READ_LIMITER = createConcurrencyLimiter(SKILL_READ_CONCURRENCY);
+const NEVER_ABORTED = new AbortController().signal;
 const EMDASH_META = `${SKILLS_ROOT}/.emdash`;
 const SKILLSH_INSTALLS_PATH = `${EMDASH_META}/skillssh-installs.json`;
 /** Agents' own skill folders a skill is linked into; Claude Code's only when `~/.claude` exists. */
@@ -378,7 +382,9 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const records = await Promise.all(
     entries.map(async (entry) => {
       if (!isSkillFolderName(entry)) return null;
-      const content = await fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`);
+      const content = await SKILL_READ_LIMITER.run(NEVER_ABORTED, () =>
+        fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`)
+      );
       if (!content) return null;
       return { entry, content, parsed: parseFrontmatter(content), record: provenance[entry] };
     })
