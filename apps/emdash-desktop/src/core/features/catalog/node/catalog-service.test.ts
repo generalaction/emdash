@@ -103,6 +103,15 @@ describe('CatalogService', () => {
       name: 'Playwright',
       defaultConfig: { command: 'npx' },
     });
+    expect(catalog.find((entry) => entry.key === 'claude_mem')).toMatchObject({
+      name: 'Claude-Mem',
+      docsUrl: 'https://github.com/thedotmack/claude-mem',
+      defaultConfig: {
+        command: 'npx',
+        args: ['-y', 'claude-mem@17.18.1', 'mcp'],
+      },
+      credentialKeys: [],
+    });
   });
 
   describe('Skills.sh page description fallback', () => {

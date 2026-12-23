@@ -588,4 +588,14 @@ export const catalogData: Record<string, CatalogEntryDef> = {
     docsUrl: 'https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/',
     credentialKeys: [],
   },
+  claude_mem: {
+    config: {
+      command: 'npx',
+      args: ['-y', 'claude-mem@17.18.1', 'mcp'],
+    },
+    name: 'Claude-Mem',
+    description: 'Persistent cross-session memory with 3-step progressive disclosure recall',
+    docsUrl: 'https://github.com/thedotmack/claude-mem',
+    credentialKeys: [],
+  },
 };
