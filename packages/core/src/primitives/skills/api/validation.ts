@@ -95,7 +95,9 @@ export function parseFrontmatter(content: string): {
       value = blockValue;
       i = nextIndex;
     } else {
-      value = unquoteYamlValue(value);
+      const { value: flowValue, nextIndex } = parseFlowScalar(lines, i, value);
+      value = unquoteYamlValue(flowValue);
+      i = nextIndex;
     }
     if (key) frontmatter[key] = value;
   }
@@ -164,14 +166,56 @@ function parseBlockScalar(
   return { value: normalizedLines.join('\n').trim(), nextIndex };
 }
 
+/**
+ * A plain or quoted value. It may start on the line after its key and continue over more indented
+ * lines, whose breaks become spaces. The more indented lines are consumed either way, so the keys
+ * of a nested value such as `metadata:` never replace the skill's own.
+ */
+function parseFlowScalar(
+  lines: string[],
+  headerIndex: number,
+  firstLine: string
+): { value: string; nextIndex: number } {
+  const headerIndent = countIndent(lines[headerIndex]);
+  let firstPart = '';
+  let text = firstLine;
+  let nextIndex = headerIndex;
+
+  for (let i = headerIndex + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() && countIndent(line) <= headerIndent) break;
+    nextIndex = i;
+    const part = line.trim();
+    // A line starting with "#" is a comment, unless a quoted value is still open.
+    if (!part || (part.startsWith('#') && !hasOpenQuote(text))) continue;
+    firstPart ||= part;
+    text = text ? `${text} ${part}` : part;
+  }
+
+  const isList = !firstLine && /^-(?:\s|$)/.test(firstPart);
+  return { value: isList ? '' : text, nextIndex };
+}
+
+function hasOpenQuote(text: string): boolean {
+  if (text.startsWith('"')) return !/^"(?:[^"\\]|\\.)*"/.test(text);
+  if (text.startsWith("'")) return !/^'(?:[^']|'')*'(?!')/.test(text);
+  return false;
+}
+
 function countIndent(line: string): number {
   return line.match(/^\s*/)?.[0].length ?? 0;
 }
 
+const YAML_ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+
 function unquoteYamlValue(value: string): string {
   const wasDoubleQuoted = value.startsWith('"') && value.endsWith('"');
   const wasSingleQuoted = value.startsWith("'") && value.endsWith("'");
-  if (wasDoubleQuoted) return value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  if (wasDoubleQuoted) {
+    return value
+      .slice(1, -1)
+      .replace(/\\(["\\nrt])/g, (_, char: string) => YAML_ESCAPES[char] ?? char);
+  }
   if (wasSingleQuoted) return value.slice(1, -1).replace(/''/g, "'");
   return value;
 }

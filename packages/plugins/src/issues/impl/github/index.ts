@@ -8,8 +8,10 @@ import { toGitHubIntegrationError } from '../../../integrations/impl/github/erro
 import { resolveGitHubRepository } from '../../../integrations/impl/github/repo-resolver';
 import { clampIssueLimit, normalizeSearchTerm } from '../../helpers/provider-inputs';
 import { defineIssuesPlugin, registerIssuesPluginBehavior } from '../../plugin';
-import type { IssueListResult, IssueQueryOpts, IssueSearchOpts } from '../../types';
+import type { IssueData, IssueListResult, IssueQueryOpts, IssueSearchOpts } from '../../types';
 import { toIssueData } from './mapper';
+
+const MAX_LIST_PAGES = 3;
 
 export async function listIssues(
   host: ConnectedIntegrationHostContext,
@@ -23,17 +25,32 @@ export async function listIssues(
 
   const octokit = createGitHubClient(parsedCredentials.data);
 
+  const limit = clampIssueLimit(opts.limit, 50, 100);
+  const found: IssueData[] = [];
+
   try {
-    const { data } = await octokit.rest.issues.listForRepo({
+    // This endpoint also returns pull requests, and they count toward each page,
+    // so read a few pages until enough issues are found.
+    const pages = octokit.paginate.iterator(octokit.rest.issues.listForRepo, {
       owner: repository.data.owner,
       repo: repository.data.repo,
       state: 'open',
-      per_page: clampIssueLimit(opts.limit, 50, 100),
+      per_page: limit,
       sort: 'updated',
       direction: 'desc',
     });
 
-    return ok(data.filter((issue) => !issue.pull_request).map(toIssueData));
+    let pageCount = 0;
+    for await (const { data } of pages) {
+      for (const issue of data) {
+        if (issue.pull_request) continue;
+        found.push(toIssueData(issue));
+        if (found.length === limit) return ok(found);
+      }
+      if (++pageCount === MAX_LIST_PAGES) break;
+    }
+
+    return ok(found);
   } catch (error) {
     host.log.warn('GitHub listIssues failed', { error });
     return err(toGitHubIntegrationError(error, 'Unable to fetch GitHub issues.'));

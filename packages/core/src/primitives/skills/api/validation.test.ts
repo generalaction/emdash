@@ -53,6 +53,90 @@ description: >
     expect(frontmatter.description).toBe('Edit documentation. Keep the prose direct.');
   });
 
+  it('parses a description that starts on the line after its key', () => {
+    const { frontmatter } = parseFrontmatter(`---
+name: composition-patterns
+description:
+  Patterns that scale. Use when: refactoring components,
+  or designing reusable APIs.
+license: MIT
+---
+`);
+
+    expect(frontmatter.description).toBe(
+      'Patterns that scale. Use when: refactoring components, or designing reusable APIs.'
+    );
+    expect(frontmatter.license).toBe('MIT');
+  });
+
+  it.each([
+    [
+      'plain',
+      'Scan skills for "issues",\n  or audit a skill.',
+      'Scan skills for "issues", or audit a skill.',
+    ],
+    ['double-quoted', '"Scan \\"skills\\",\r\n\r\n  or audit."', 'Scan "skills", or audit.'],
+    ['single-quoted', "'Scan it''s\n    skills.'", "Scan it's skills."],
+  ])('joins a %s description that continues on indented lines', (_, value, expected) => {
+    const { frontmatter } = parseFrontmatter(
+      `---\nname: scanner\ndescription: ${value}\nlicense: MIT\n---\n`
+    );
+
+    expect(frontmatter.description).toBe(expected);
+    expect(frontmatter.license).toBe('MIT');
+  });
+
+  it.each([
+    ['a double-quoted value', '"Review code"\n  # Author note', 'Review code'],
+    ['a single-quoted value', "'Review code'\n  # Author note", 'Review code'],
+    ['a plain value', 'Review code\n  # Author note', 'Review code'],
+    ['the key', '\n  # Author note\n  Review code', 'Review code'],
+  ])('skips a comment line after %s', (_, value, expected) => {
+    const { frontmatter } = parseFrontmatter(
+      `---\nname: review\ndescription: ${value}\nlicense: MIT\n---\n`
+    );
+
+    expect(frontmatter.description).toBe(expected);
+    expect(frontmatter.license).toBe('MIT');
+  });
+
+  it('keeps a line starting with "#" inside a quoted value', () => {
+    const { frontmatter } = parseFrontmatter(
+      '---\nname: review\ndescription: "Fixes issue\n  #42 and \\"others\\""\n---\n'
+    );
+
+    expect(frontmatter.description).toBe('Fixes issue #42 and "others"');
+  });
+
+  it('decodes line breaks and tabs in double-quoted values', () => {
+    const { frontmatter } = parseFrontmatter(
+      String.raw`---
+name: sdk
+description: "First line\nSecond\tline in C:\\new"
+---
+`
+    );
+
+    expect(frontmatter.description).toBe('First line\nSecond\tline in C:\\new');
+  });
+
+  it('keeps nested keys and lists out of the top-level fields', () => {
+    const { frontmatter } = parseFrontmatter(`---
+name: docs
+description: Edit documentation.
+allowed-tools:
+  - Read
+metadata:
+  name: nested
+  description: Nested description
+---
+`);
+
+    expect(frontmatter.name).toBe('docs');
+    expect(frontmatter.description).toBe('Edit documentation.');
+    expect(frontmatter['allowed-tools']).toBe('');
+  });
+
   it('continues parsing fields after a block scalar', () => {
     const { frontmatter } = parseFrontmatter(`---
 name: docs
