@@ -37,16 +37,27 @@ describe('AgentSkillsManager skill reads', () => {
     );
 
     const localFs = createLocalPluginFs(home);
+    const firstBatch: Array<{ name: string; resolve: () => void }> = [];
+    let resolveFirstBatch!: () => void;
+    const firstBatchReady = new Promise<void>((resolve) => {
+      resolveFirstBatch = resolve;
+    });
     let activeReads = 0;
     let peakReads = 0;
     const fs: PluginFs = {
       ...localFs,
+      list: async (dirPath) => (dirPath === '.agentskills' ? [...names] : localFs.list(dirPath)),
       read: async (filePath) => {
         if (!filePath.endsWith('/SKILL.md')) return localFs.read(filePath);
         activeReads += 1;
         peakReads = Math.max(peakReads, activeReads);
         try {
-          await new Promise((resolve) => setTimeout(resolve, 2));
+          if (firstBatch.length < SKILL_READ_CONCURRENCY) {
+            await new Promise<void>((resolve) => {
+              firstBatch.push({ name: filePath.split('/')[1]!, resolve });
+              if (firstBatch.length === SKILL_READ_CONCURRENCY) resolveFirstBatch();
+            });
+          }
           return await localFs.read(filePath);
         } finally {
           activeReads -= 1;
@@ -58,9 +69,17 @@ describe('AgentSkillsManager skill reads', () => {
       logger: noopLogger,
     } as unknown as AgentConfigRuntimeDeps;
 
-    const skills = await new AgentSkillsManager(deps, createAgentConfigSkillsModel()).refresh();
+    const refresh = new AgentSkillsManager(deps, createAgentConfigSkillsModel()).refresh();
+    await firstBatchReady;
+    expect(peakReads).toBe(SKILL_READ_CONCURRENCY);
+    const releasedNames: string[] = [];
+    for (const read of firstBatch.toReversed()) {
+      releasedNames.push(read.name);
+      read.resolve();
+    }
+    const skills = await refresh;
 
-    expect(peakReads).toBeLessThanOrEqual(SKILL_READ_CONCURRENCY);
+    expect(releasedNames).toEqual(names.slice(0, SKILL_READ_CONCURRENCY).toReversed());
     expect(skills).toHaveLength(SKILL_COUNT);
     expect(skills.map((skill) => skill.installId)).toEqual(names);
   });
