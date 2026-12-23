@@ -2,7 +2,8 @@
  * Properties of every provider's MCP config adapter, for every set of canonical MCP servers (any
  * names, including `__proto__` and `constructor`, any field values) and every config file the user
  * already has:
- * - writing the servers and reading them back gives the same canonical servers;
+ * - writing the servers and reading them back gives the same canonical servers (agents that reject
+ *   `oauth: false` leave it out);
  * - the user's other settings in the file survive the write;
  * - removing one server removes exactly that server and keeps everything else;
  * - writing the same servers twice leaves the same file;
@@ -48,6 +49,9 @@ const adapters = pluginRegistry
   .filter((plugin) => plugin.capabilities.mcp.kind === 'supported' && plugin.behavior.mcp)
   .map((plugin) => plugin.metadata.id)
   .filter((id) => !KNOWN_LIVE.has(id));
+
+/** Agents that reject `oauth: false`, so their adapters leave the opt-out out. */
+const OAUTH_FALSE_DROPPED = new Set(['codex', 'claude', 'droid']);
 
 const text = fc.string({ unit: 'grapheme', minLength: 1, maxLength: 12 });
 const word = fc.stringMatching(/^[A-Za-z_][A-Za-z0-9_]{0,10}$/);
@@ -111,6 +115,14 @@ function parseFile(path: string, content: string): Record<string, unknown> {
     : (JSON.parse(content) as Record<string, unknown>);
 }
 
+/** The servers an adapter is expected to read back after writing `servers`. */
+function expected(id: string, servers: McpServer[]): McpServer[] {
+  if (!OAUTH_FALSE_DROPPED.has(id)) return canonical(servers);
+  return canonical(
+    servers.map(({ oauth, ...server }) => (oauth === false ? server : { ...server, oauth }))
+  );
+}
+
 function canonical(servers: Array<{ name: string } & Record<string, unknown>>): McpServer[] {
   return (
     servers
@@ -168,7 +180,7 @@ describe('MCP config adapters', () => {
           await mcp.writeServers(fs, servers.map(mcpServerToRegistration));
           const written = store.get(path)!;
 
-          expect(canonical(await mcp.readServers(fs))).toEqual(canonical(servers));
+          expect(canonical(await mcp.readServers(fs))).toEqual(expected(id, servers));
           const parsed = parseFile(path, written);
           for (const [key, value] of Object.entries(settings)) {
             expect(parsed[key]).toEqual(value);
@@ -187,7 +199,10 @@ describe('MCP config adapters', () => {
           const removed = servers[pick % servers.length];
           await mcp.removeServer(fs, removed.name);
           expect(canonical(await mcp.readServers(fs))).toEqual(
-            canonical(servers.filter((server) => server.name !== removed.name))
+            expected(
+              id,
+              servers.filter((server) => server.name !== removed.name)
+            )
           );
           const afterRemove = parseFile(path, store.get(path)!);
           for (const [key, value] of Object.entries(settings)) {
