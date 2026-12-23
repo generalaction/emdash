@@ -137,9 +137,16 @@ describe('files runtime fs mutations', () => {
     const dir = await makeDir();
     await writeFile(path.join(dir, 'Readme.md'), 'hello\n');
     await writeFile(path.join(dir, 'notes.md'), 'notes\n');
-    const { connection, dispose } = await makeRuntime();
+    const { connection, dispose } = await makeRuntime({ watcher: new SilentWatcher() });
+    const key = { root: runtimeRoot(dir), path: relativePath('') };
+    const listed = async () => {
+      const listing = (await connection.api.listing.state(key, 'listing').snapshot()).data;
+      if (listing.status !== 'ready') return [];
+      return Object.keys(listing.entries).map(listingEntryName).sort();
+    };
 
     try {
+      expect(await listed()).toEqual(['Readme.md', 'notes.md']);
       await expect(
         connection.api.fs.rename({
           from: runtimeRoot(path.join(dir, 'Readme.md')),
@@ -147,6 +154,7 @@ describe('files runtime fs mutations', () => {
         })
       ).resolves.toEqual({ success: true, data: undefined });
       expect((await readdir(dir)).sort()).toEqual(['README.md', 'notes.md']);
+      expect(await listed()).toEqual(['README.md', 'notes.md']);
 
       // A different file that only matches by case is still not replaced.
       await expect(
