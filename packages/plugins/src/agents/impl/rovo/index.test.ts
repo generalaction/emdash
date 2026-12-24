@@ -69,6 +69,12 @@ describe('Rovo terminal command', () => {
     expect(args).toEqual(['run', '--yolo']);
   });
 
+  it('passes the conversation model without turning the TUI prompt into a one-shot run', () => {
+    const args = buildCommand({ model: 'auto', autoApprove: true, initialPrompt: 'review' }).args;
+
+    expect(args).toEqual(['run', '--yolo', '--model', 'auto']);
+  });
+
   it('keeps user extra args after the subcommand', () => {
     expect(buildCommand({ extraArgs: ['--model', 'auto'] }).args).toEqual([
       'run',
