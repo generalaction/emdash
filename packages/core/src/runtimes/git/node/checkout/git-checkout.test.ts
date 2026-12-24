@@ -52,7 +52,12 @@ async function makeCheckout(existingRepo?: string) {
     gitCommonDir: gitDir,
     objectStoreDir: path.join(gitDir, 'objects'),
   } as CheckoutIdentity;
-  const exec = createBoundExec({ file: 'git', cwd: repo });
+  // LC_ALL=C keeps Git's diagnostics English, as in production.
+  const exec = createBoundExec({
+    file: 'git',
+    cwd: repo,
+    env: { ...process.env, LC_ALL: 'C' },
+  });
   const checkout = new GitCheckout({ identity, exec });
   const cleanup = async () => {
     await rm(repo, { recursive: true, force: true });
@@ -382,6 +387,38 @@ describe('GitCheckout', () => {
       expect(result.error.conflictedFiles).toEqual(
         expect.arrayContaining(quotedPaths.map((filePath) => gitPath(filePath)))
       );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('reports a pull that merges into conflicts as a conflict', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+    const commit = async (content: string) => {
+      await writeFile(path.join(repo, 'shared.txt'), content, 'utf8');
+      await git('add', '--', 'shared.txt');
+      await git('commit', '-m', content.trim());
+    };
+    try {
+      await git('config', 'pull.rebase', 'false');
+      await commit('base\n');
+      await git('branch', 'other');
+      await commit('main\n');
+      await git('checkout', 'other');
+      await commit('other\n');
+      await git('checkout', 'main');
+      await git('config', 'branch.main.remote', '.');
+      await git('config', 'branch.main.merge', 'refs/heads/other');
+
+      await expect(checkout.pull()).resolves.toMatchObject({
+        success: false,
+        error: {
+          type: 'conflict',
+          message: expect.stringContaining('CONFLICT (content): Merge conflict in shared.txt'),
+          conflictedFiles: [gitPath('shared.txt')],
+        },
+      });
     } finally {
       await cleanup();
     }

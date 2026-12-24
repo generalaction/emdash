@@ -14,6 +14,7 @@ describe('Git execution errors', () => {
     expect(gitFailure(execError('fatal: failed', 1, 'fallback'))).toEqual({
       exitCode: 1,
       message: 'fatal: failed',
+      stdout: 'fallback',
       stderr: 'fatal: failed',
     });
 

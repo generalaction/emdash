@@ -83,6 +83,10 @@ export const checkoutFailures = {
     const failure = gitFailure(error);
     const message = failure.message.toLowerCase();
     if (message.includes('conflict')) return gitErr.conflict(failure.message, conflictedFiles);
+    // A merge names its conflicts on stdout; stderr then holds only the fetch progress.
+    if (failure.stdout.includes('CONFLICT (')) {
+      return gitErr.conflict(failure.stdout.trim(), conflictedFiles);
+    }
     if (
       message.includes('there is no tracking information') ||
       message.includes('no tracking information') ||
