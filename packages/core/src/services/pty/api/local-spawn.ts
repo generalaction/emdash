@@ -134,6 +134,22 @@ function formatArgvForShell(
   }
 }
 
+/**
+ * `line`, run once the setup succeeds. For the sh family, braces end the setup with a newline,
+ * so a setup that ends in `;` or a comment cannot swallow the line. csh has no braces, and fish
+ * only from 4.0.
+ */
+function afterShellSetup(
+  setup: string,
+  line: string,
+  profile: ResolvedPtyShellProfile | undefined
+): string {
+  if ((profile?.family ?? 'posix') !== 'posix' || profile?.resolvedShellId === 'fish') {
+    return `${setup} && ${line}`;
+  }
+  return `{ ${setup}\n} && ${line}`;
+}
+
 function wrapCmdExeCommandLine(commandLine: string): string {
   return commandLine.startsWith('"') ? `"${commandLine}"` : commandLine;
 }
@@ -300,9 +316,13 @@ function resolvePosixSpawn(
       return {
         invocation: argvInvocation(shell, [
           ...setupWrapperArgs,
-          `${intent.shellSetup} && ${execLine(
-            formatArgvForShell({ command: shell, args: interactiveArgs }, intent.shellProfile)
-          )}`,
+          afterShellSetup(
+            intent.shellSetup,
+            execLine(
+              formatArgvForShell({ command: shell, args: interactiveArgs }, intent.shellProfile)
+            ),
+            intent.shellProfile
+          ),
         ]),
         cwd: intent.cwd,
         warnings: [],
@@ -342,7 +362,7 @@ function resolvePosixSpawn(
       ? intent.command.commandLine
       : argvToPosixShellLine(intent, intent.command.command, intent.command.args);
   const fullCommandLine = intent.shellSetup
-    ? `${intent.shellSetup} && ${commandLine}`
+    ? afterShellSetup(intent.shellSetup, commandLine, intent.shellProfile)
     : commandLine;
 
   return {

@@ -131,6 +131,67 @@ describe('resolveLocalPtySpawn with a shell setup, through real shells', () => {
   }
 });
 
+describe('resolveLocalPtySpawn with a shell setup of any shape, through sh shells', () => {
+  const SETUPS = [
+    'export EMDASH_SETUP=ran;',
+    'export EMDASH_SETUP=ran # the setup',
+    'export EMDASH_SETUP=ran   ',
+    'true\nexport EMDASH_SETUP=ran\n',
+    'export EMDASH_SETUP=ran\n# done',
+  ];
+  const env = { PATH: process.env.PATH ?? '/usr/bin', HOME: home };
+
+  for (const name of ['sh', 'bash', 'zsh', 'dash']) {
+    const path = locate(name);
+    describe.skipIf(!path)(name, () => {
+      it.each(SETUPS)('runs the command after the setup %j', (setup) => {
+        const command = resolveLocalPtySpawn({
+          intent: {
+            kind: 'run-command',
+            cwd: home,
+            command: { kind: 'argv', command: PRINTER[0]!, args: [...PRINTER.slice(1), 'arg'] },
+            shellSetup: setup,
+            shellProfile: profile(name, 'posix', path!, []),
+          },
+          platform: 'linux',
+          env,
+        });
+        expect(run(command)).toEqual(['ran', 'arg']);
+
+        const shell = resolveLocalPtySpawn({
+          intent: {
+            kind: 'interactive-shell',
+            cwd: home,
+            shellSetup: setup,
+            shellProfile: profile(name, 'posix', path!, ['-c', PRINTER[2]!, name, 'arg']),
+          },
+          platform: 'linux',
+          env,
+        });
+        expect(run(shell)).toEqual(['ran', 'arg']);
+      });
+
+      it('still skips the command and fails when the setup fails', () => {
+        const { invocation } = resolveLocalPtySpawn({
+          intent: {
+            kind: 'run-command',
+            cwd: home,
+            command: { kind: 'argv', command: PRINTER[0]!, args: PRINTER.slice(1) },
+            shellSetup: 'false;',
+            shellProfile: profile(name, 'posix', path!, []),
+          },
+          platform: 'linux',
+          env,
+        });
+        if (invocation.kind !== 'argv') throw new Error('expected an argv invocation');
+        const out = spawnSync(invocation.executable, invocation.argv, { encoding: 'utf8', env });
+        expect(out.stdout).toBe('');
+        expect(out.status).toBe(1);
+      });
+    });
+  }
+});
+
 describe('resolveLocalPtySpawn for csh, read by the reference csh reader', () => {
   const TCSH = '/usr/bin/tcsh';
 
