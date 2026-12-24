@@ -11,7 +11,9 @@ import type { McpServerRegistration } from '#services/agent-plugins/api/plugins/
 const UNSAFE_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === 'object' && !Array.isArray(value);
+  return (
+    value != null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
+  );
 }
 
 function ownValue(obj: unknown, key: string): unknown {
@@ -135,12 +137,12 @@ export function createMcpAdapter(shape: McpConfigShape) {
       const parsed = parseMcpFile(content, shape.format);
       const servers = getServers(parsed, serversKey, serversKeyIsLiteral);
       if (!isRecord(servers)) return new Map();
-      return new Map(
-        Object.entries(servers).map(([name, raw]) => [
-          name,
-          { ...shape.fromNative(name, raw as Record<string, unknown>), name },
-        ])
-      );
+      const registrations = new Map<string, McpServerRegistration>();
+      for (const [name, raw] of Object.entries(servers)) {
+        if (!isRecord(raw)) continue;
+        registrations.set(name, { ...shape.fromNative(name, raw), name });
+      }
+      return registrations;
     } catch {
       return new Map();
     }
@@ -201,6 +203,14 @@ export function createMcpAdapter(shape: McpConfigShape) {
       const currentServers = getServers(parsed);
       if (currentServers !== undefined && !isRecord(currentServers)) {
         throw new Error(`Expected an object at '${shape.serversKey}' in ${shape.configPath}`);
+      }
+      // A full rewrite would discard entries skipped while listing servers.
+      for (const [name, entry] of Object.entries(currentServers ?? {})) {
+        if (!isRecord(entry)) {
+          throw new Error(
+            `Expected an object at '${shape.serversKey}.${name}' in ${shape.configPath}`
+          );
+        }
       }
       // Object.fromEntries defines own properties, so any server name is stored as data.
       const native = Object.fromEntries(
