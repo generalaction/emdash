@@ -138,12 +138,14 @@ function myersDiff(a: string[], b: string[]): EditOp[] {
  * Pure — no internal cache. Memoization lives in ChatCaches (core/caches.ts).
  */
 export function computeDiffRows(oldText: string | null, newText: string): DiffRow[] {
+  // A newline at the end closes the last line, so it only gets a row when one side lacks it.
+  const dropFinalNewline = newText.endsWith('\n') && (oldText === null || oldText.endsWith('\n'));
+  const bLines = (dropFinalNewline ? newText.slice(0, -1) : newText).split('\n');
   if (oldText === null) {
-    return newText.split('\n').map((text, i) => ({ type: 'add' as const, text, newIdx: i }));
+    return bLines.map((text, i) => ({ type: 'add' as const, text, newIdx: i }));
   }
 
-  const aLines = oldText.split('\n');
-  const bLines = newText.split('\n');
+  const aLines = (dropFinalNewline ? oldText.slice(0, -1) : oldText).split('\n');
   const ops = myersDiff(aLines, bLines);
 
   return ops.map((op) => {
