@@ -11,16 +11,19 @@ import { ExecError } from '#services/exec/api';
 export type GitFailure = Readonly<{
   exitCode: number | null;
   message: string;
+  stdout: string;
   stderr: string;
 }>;
 
 /** Normalizes an expected Git process failure and rethrows every other exception. */
 export function gitFailure(error: unknown): GitFailure {
   if (!(error instanceof ExecError)) throw error;
+  const stdout = redactSecrets(error.stdout);
   const stderr = redactSecrets(error.stderr);
   return {
     exitCode: error.exitCode,
-    message: stderr.trim() || redactSecrets(error.stdout.trim()) || error.message,
+    message: stderr.trim() || stdout.trim() || error.message,
+    stdout,
     stderr,
   };
 }
