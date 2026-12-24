@@ -31,7 +31,7 @@ export const McpServersList: React.FC<McpServersListProps> = ({
       description: `This will remove "${serverName}" from all agents. This action cannot be undone.`,
       confirmLabel: 'Remove',
     }).then((outcome) => {
-      if (outcome.success) void mcp.removeServer(serverName);
+      if (outcome.success) mcp.removeServer(serverName);
     });
   };
 

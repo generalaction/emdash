@@ -90,9 +90,7 @@ export function useMcps(host: HostRef) {
   });
 
   const removeServer = useCallback(
-    async (serverName: string) => {
-      await removeMutation.mutateAsync(serverName);
-    },
+    (serverName: string) => removeMutation.mutate(serverName),
     [removeMutation]
   );
 
