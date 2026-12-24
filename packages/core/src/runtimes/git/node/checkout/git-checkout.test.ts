@@ -65,6 +65,42 @@ async function makeCheckout(existingRepo?: string) {
   return { repo, checkout, cleanup, exec };
 }
 
+type FileEdits = Record<string, string | null>;
+
+/**
+ * A checkout whose branch, remote and directory names all mention conflicts, with `theirs` pushed
+ * but not yet fetched and `ours` committed locally. A `null` edit deletes the file.
+ */
+async function makeConflictNamedCheckout(theirs: FileEdits, ours?: FileEdits) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-git-pull-')));
+  const origin = path.join(root, 'conflict-resolver.git');
+  const repo = path.join(root, 'my merge conflict repo');
+  await execFileAsync('git', ['init', '--bare', origin]);
+  await rename(await makeRepo(), repo);
+  const { checkout } = await makeCheckout(repo);
+  const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+  const commit = async (edits: FileEdits, message: string) => {
+    for (const [filePath, content] of Object.entries(edits)) {
+      if (content === null) await rm(path.join(repo, filePath));
+      else await writeFile(path.join(repo, filePath), content, 'utf8');
+    }
+    await git('add', '--all');
+    await git('commit', '-m', message);
+  };
+
+  await git('config', 'pull.rebase', 'false');
+  await git('remote', 'add', 'origin', origin);
+  await git('checkout', '-b', 'fix/conflict-check');
+  await commit(theirs, 'theirs');
+  await git('push', '--set-upstream', 'origin', 'fix/conflict-check');
+  await git('reset', '--hard', 'HEAD^');
+  await git('update-ref', 'refs/remotes/origin/fix/conflict-check', 'HEAD');
+  if (ours) await commit(ours, 'ours');
+
+  const cleanup = () => rm(root, { recursive: true, force: true });
+  return { repo, checkout, git, cleanup };
+}
+
 function okStatus(model: CheckoutStatusState): Extract<CheckoutStatusState, { kind: 'ok' }> {
   expect(model.kind).toBe('ok');
   if (model.kind !== 'ok') throw new Error(`expected ok status, got ${model.kind}`);
@@ -418,6 +454,147 @@ describe('GitCheckout', () => {
           message: expect.stringContaining('CONFLICT (content): Merge conflict in shared.txt'),
           conflictedFiles: [gitPath('shared.txt')],
         },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it.each<{ label: string; theirs: FileEdits; ours: FileEdits; messages: string[] }>([
+    {
+      label: 'content',
+      theirs: { 'tracked.txt': 'theirs\n' },
+      ours: { 'tracked.txt': 'ours\n' },
+      messages: ['CONFLICT (content): Merge conflict in tracked.txt'],
+    },
+    {
+      label: 'add/add',
+      theirs: { 'new.txt': 'theirs\n' },
+      ours: { 'new.txt': 'ours\n' },
+      messages: ['CONFLICT (add/add): Merge conflict in new.txt'],
+    },
+    {
+      label: 'modify/delete',
+      theirs: { 'tracked.txt': null },
+      ours: { 'tracked.txt': 'ours\n' },
+      messages: ['CONFLICT (modify/delete): tracked.txt deleted in'],
+    },
+    {
+      label: 'binary',
+      theirs: { 'tracked.txt': 'theirs\0' },
+      ours: { 'tracked.txt': 'ours\0' },
+      messages: ['CONFLICT (content): Merge conflict in tracked.txt'],
+    },
+    {
+      label: 'multi-file',
+      theirs: { 'new.txt': 'theirs\n', 'tracked.txt': 'theirs\n' },
+      ours: { 'new.txt': 'ours\n', 'tracked.txt': 'ours\n' },
+      messages: [
+        'CONFLICT (add/add): Merge conflict in new.txt',
+        'CONFLICT (content): Merge conflict in tracked.txt',
+      ],
+    },
+  ])(
+    'reports the $label conflicts of a merge, not its fetch progress',
+    async ({ theirs, ours, messages }) => {
+      const { checkout, cleanup } = await makeConflictNamedCheckout(theirs, ours);
+      try {
+        const result = await checkout.pull();
+        expect(result).toMatchObject({
+          success: false,
+          error: { type: 'conflict', conflictedFiles: Object.keys(ours).map(gitPath) },
+        });
+        if (result.success || result.error.type !== 'conflict') return;
+        for (const message of messages) expect(result.error.message).toContain(message);
+        expect(result.error.message).not.toContain('origin/fix/conflict-check');
+      } finally {
+        await cleanup();
+      }
+    }
+  );
+
+  it.each([
+    { rebase: 'true', advice: 'true' },
+    { rebase: 'true', advice: 'false' },
+    { rebase: 'merges', advice: 'true' },
+    { rebase: 'merges', advice: 'false' },
+  ])(
+    'reports the conflicts of a rebase (pull.rebase=$rebase, advice.mergeConflict=$advice)',
+    async ({ rebase, advice }) => {
+      const { checkout, git, cleanup } = await makeConflictNamedCheckout(
+        { 'tracked.txt': 'theirs\n' },
+        { 'tracked.txt': 'ours\n' }
+      );
+      try {
+        await git('config', 'pull.rebase', rebase);
+        await git('config', 'advice.mergeConflict', advice);
+
+        const result = await checkout.pull();
+        expect(result).toMatchObject({
+          success: false,
+          error: {
+            type: 'conflict',
+            message: expect.stringContaining('CONFLICT (content): Merge conflict in tracked.txt'),
+            conflictedFiles: [gitPath('tracked.txt')],
+          },
+        });
+        expect(JSON.stringify(result)).not.toContain('origin/fix/conflict-check');
+      } finally {
+        await cleanup();
+      }
+    }
+  );
+
+  it('reports a pull into an already conflicted checkout as a conflict', async () => {
+    const { checkout, cleanup } = await makeConflictNamedCheckout(
+      { 'tracked.txt': 'theirs\n' },
+      { 'tracked.txt': 'ours\n' }
+    );
+    try {
+      await checkout.pull();
+
+      await expect(checkout.pull()).resolves.toMatchObject({
+        success: false,
+        error: {
+          type: 'conflict',
+          message: expect.stringContaining('you have unmerged files'),
+          conflictedFiles: [gitPath('tracked.txt')],
+        },
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('does not mistake names that mention conflicts for a conflict', async () => {
+    const { repo, checkout, git, cleanup } = await makeConflictNamedCheckout({
+      'tracked.txt': 'theirs\n',
+    });
+    try {
+      await writeFile(path.join(repo, 'tracked.txt'), 'uncommitted\n', 'utf8');
+      await expect(checkout.pull()).resolves.toMatchObject({
+        success: false,
+        error: { type: 'git_error', message: expect.stringContaining('would be overwritten') },
+      });
+
+      await git('commit', '--all', '-m', 'ours');
+      await git('config', 'pull.ff', 'only');
+      await expect(checkout.pull()).resolves.toMatchObject({
+        success: false,
+        error: { type: 'git_error', message: expect.stringContaining('fast-forward') },
+      });
+
+      await git('branch', '--unset-upstream');
+      await expect(checkout.pull()).resolves.toMatchObject({
+        success: false,
+        error: { type: 'no_upstream' },
+      });
+
+      await git('branch', '--set-upstream-to', 'origin/fix/conflict-check');
+      await git('remote', 'set-url', 'origin', path.join(repo, 'missing-conflict.git'));
+      await expect(checkout.pull()).resolves.toMatchObject({
+        success: false,
+        error: { type: 'git_error', message: expect.stringContaining('missing-conflict.git') },
       });
     } finally {
       await cleanup();

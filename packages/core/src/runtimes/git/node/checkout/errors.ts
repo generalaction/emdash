@@ -59,6 +59,13 @@ export function assertSafeGitRemoteUrl(value: string): void {
   }
 }
 
+/**
+ * The diagnostics Git prints when a pull stops on conflicts, anchored to the start of a line: Git
+ * also echoes branch names, remote URLs, paths and commit subjects that may mention a conflict.
+ */
+const CONFLICT_DIAGNOSTIC =
+  /^(?:CONFLICT \(|Automatic merge failed; fix conflicts|hint: Resolve all conflicts manually|error: Pulling is not possible because you have unmerged files|fatal: Exiting because of an unresolved conflict)/m;
+
 export const checkoutFailures = {
   command(error: unknown): Err<GitCommandError> {
     if (error instanceof InvalidCheckoutPathError) {
@@ -82,11 +89,11 @@ export const checkoutFailures = {
   pull(error: unknown, conflictedFiles?: PortableRelativePath[]): Err<PullError> {
     const failure = gitFailure(error);
     const message = failure.message.toLowerCase();
-    if (message.includes('conflict')) return gitErr.conflict(failure.message, conflictedFiles);
-    // A merge names its conflicts on stdout; stderr then holds only the fetch progress.
-    if (failure.stdout.includes('CONFLICT (')) {
-      return gitErr.conflict(failure.stdout.trim(), conflictedFiles);
-    }
+    // Git names the conflicts on stdout; stderr then holds only fetch progress and advice.
+    const conflict = [failure.stdout, failure.message].find((output) =>
+      CONFLICT_DIAGNOSTIC.test(output)
+    );
+    if (conflict !== undefined) return gitErr.conflict(conflict.trim(), conflictedFiles);
     if (
       message.includes('there is no tracking information') ||
       message.includes('no tracking information') ||
