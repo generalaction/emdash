@@ -28,22 +28,31 @@ export function OwnerSelector({
   provider: 'github' | 'gitlab';
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLowerCase();
+  const matchingOwners = owners.filter((item) =>
+    item.label.toLowerCase().includes(normalizedQuery)
+  );
 
   return (
     <Combobox.Root
-      items={owners}
+      items={matchingOwners}
+      // Base UI's own filter keeps the old query when reopened during the close animation.
+      filter={null}
+      inputValue={query}
+      onInputValueChange={setQuery}
       value={owner}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) setQuery('');
+        setOpen(nextOpen);
+      }}
       onValueChange={(nextOwner: OwnerOption | null) => {
         if (!nextOwner) return;
         onOwnerChange(nextOwner);
         setOpen(false);
       }}
       isItemEqualToValue={(a: OwnerOption, b: OwnerOption) => a.value === b.value}
-      filter={(item: OwnerOption, query: string) =>
-        item.label.toLowerCase().includes(query.toLowerCase())
-      }
       autoHighlight
     >
       <Combobox.Trigger
@@ -80,8 +89,9 @@ export function OwnerSelector({
         </div>
         <Combobox.Separator />
         <Combobox.Input showTrigger={false} placeholder="Search owners..." />
+        <Combobox.Empty>No owners found.</Combobox.Empty>
         <Combobox.List>
-          {owners.map((item) => (
+          {(item: OwnerOption) => (
             <Combobox.Item key={item.value} value={item}>
               <span className="flex min-w-0 items-center gap-2">
                 {item.avatarUrl ? (
@@ -98,8 +108,7 @@ export function OwnerSelector({
                 <span className="min-w-0 truncate">{item.label}</span>
               </span>
             </Combobox.Item>
-          ))}
-          <Combobox.Empty>No owners found.</Combobox.Empty>
+          )}
         </Combobox.List>
       </Combobox.Content>
     </Combobox.Root>
