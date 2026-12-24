@@ -8,7 +8,7 @@ import {
 import type { AgentConfigMcpError } from '#runtimes/agent-config/api';
 import type { AgentConfigMcpModel } from '#runtimes/agent-config/node/state/live-models';
 import { publishLiveModelState } from '#runtimes/agent-config/node/state/live-models';
-import type { AgentEnv } from '#services/agent-plugins/api/plugins';
+import type { AgentEnv, AgentHostError } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
 /** Provider id → env, resolved per call by the desktop main process. */
@@ -51,11 +51,17 @@ export class AgentMcpConfigManager {
     try {
       return await this.withWriteLock(async () => {
         const selectedProviders = new Set(server.providers);
+        const failures: string[] = [];
         for (const provider of this.getMcpProviders()) {
           const agentId = provider.metadata.id;
           const env = providerEnvs?.[agentId];
-          const read = await this.deps.agentHost.readMcpServers(agentId, env);
-          let regs = read.success ? read.data : [];
+          const read = await settle(() => this.deps.agentHost.readMcpServers(agentId, env));
+          if (!read.success) {
+            // Writing without the current entries would drop them, so never write here.
+            if (selectedProviders.has(agentId)) failures.push(`${agentId}: ${read.error}`);
+            continue;
+          }
+          let regs = read.data;
           const idx = regs.findIndex((reg) => reg.name === server.name);
           if (selectedProviders.has(agentId)) {
             const next = mcpServerToRegistration(server);
@@ -67,11 +73,12 @@ export class AgentMcpConfigManager {
             // Nothing changes for this provider: leave its file as it is.
             continue;
           }
-          const write = await this.deps.agentHost.writeMcpServers(agentId, regs, env);
-          if (!write.success) throw new Error(agentHostErrorMessage(write.error));
+          const write = await settle(() => this.deps.agentHost.writeMcpServers(agentId, regs, env));
+          if (!write.success) failures.push(`${agentId}: ${write.error}`);
         }
+        // Some providers may have changed even when others failed: publish what is on disk.
         await this.readAndPublish(providerEnvs);
-        return ok();
+        return failures.length > 0 ? err(toIoError(failures.join('; '))) : ok();
       });
     } catch (error) {
       return err(toIoError(error));
@@ -84,14 +91,17 @@ export class AgentMcpConfigManager {
   ): Promise<Result<void, AgentConfigMcpError>> {
     try {
       return await this.withWriteLock(async () => {
+        const failures: string[] = [];
         for (const provider of this.getMcpProviders()) {
           const agentId = provider.metadata.id;
           const env = providerEnvs?.[agentId];
-          const result = await this.deps.agentHost.removeMcpServer(agentId, name, env);
-          if (!result.success) throw new Error(agentHostErrorMessage(result.error));
+          const result = await settle(() =>
+            this.deps.agentHost.removeMcpServer(agentId, name, env)
+          );
+          if (!result.success) failures.push(`${agentId}: ${result.error}`);
         }
         await this.readAndPublish(providerEnvs);
-        return ok();
+        return failures.length > 0 ? err(toIoError(failures.join('; '))) : ok();
       });
     } catch (error) {
       return err(toIoError(error));
@@ -126,10 +136,14 @@ export class AgentMcpConfigManager {
             return err({ type: 'invalid-state', message });
           }
         }
-        const result = await this.deps.agentHost.removeMcpServer(providerId, name, env);
-        if (!result.success) throw new Error(agentHostErrorMessage(result.error));
-        await this.readAndPublish(providerEnvs);
-        return ok();
+        try {
+          const result = await this.deps.agentHost.removeMcpServer(providerId, name, env);
+          if (!result.success) throw new Error(agentHostErrorMessage(result.error));
+          return ok();
+        } finally {
+          // A failed removal may still have changed one of the provider's files.
+          await this.readAndPublish(providerEnvs);
+        }
       });
     } catch (error) {
       return err(toIoError(error));
@@ -161,10 +175,12 @@ export class AgentMcpConfigManager {
     const serversByName = new Map<string, { server: McpServer; providers: Set<string> }>();
     for (const provider of this.getMcpProviders()) {
       const agentId = provider.metadata.id;
-      const result = await this.deps.agentHost.readMcpServers(agentId, providerEnvs?.[agentId]);
+      const result = await settle(() =>
+        this.deps.agentHost.readMcpServers(agentId, providerEnvs?.[agentId])
+      );
       if (!result.success) {
         this.deps.logger.warn(`Failed to read MCP config for ${agentId}:`, {
-          error: agentHostErrorMessage(result.error),
+          error: result.error,
         });
         continue;
       }
@@ -218,8 +234,24 @@ export class AgentMcpConfigManager {
   }
 }
 
+/** Runs one provider's config operation; the host throws on filesystem and adapter failures. */
+async function settle<T>(
+  operation: () => Promise<Result<T, AgentHostError>>
+): Promise<Result<T, string>> {
+  try {
+    const result = await operation();
+    return result.success ? result : err(agentHostErrorMessage(result.error));
+  } catch (error) {
+    return err(toErrorMessage(error));
+  }
+}
+
 function toIoError(error: unknown): AgentConfigMcpError {
-  return { type: 'io', message: error instanceof Error ? error.message : String(error) };
+  return { type: 'io', message: toErrorMessage(error) };
+}
+
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function agentHostErrorMessage(error: { type: string; message?: string }): string {
