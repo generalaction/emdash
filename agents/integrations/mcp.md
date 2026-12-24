@@ -13,7 +13,8 @@
 - MCP server configs are read, adapted, merged, and written across supported agent ecosystems
 - provider-specific config formats are handled through adapters in `src/main/core/mcp/utils/`
 - The shared MCP adapter expects an object for the config root and the server map. It skips
-  malformed maps when listing servers and refuses to overwrite them on save.
+  malformed maps and individual non-object entries when listing servers. A save refuses to
+  overwrite a malformed map or an entry skipped from the list.
 - the renderer MCP UI manages installed servers and catalog entries
 - ACP chats send each new or loaded session the provider's synced servers as `mcpServers`, except
   when the provider's MCP capability sets `agentLoadsConfig`. Such an agent loads its own config
