@@ -97,3 +97,18 @@ describe('task list checkboxes', () => {
     expect(elementWithText(host, '•')).toBeTruthy();
   });
 });
+
+describe('bullet lists', () => {
+  it('draws one bullet for an item with two paragraphs', async () => {
+    const host = mountMessage('- First item\n\n  More on the first item\n\n- Second item');
+    await nextPaint();
+
+    const bullets = [...host.querySelectorAll('span[aria-hidden="true"]')].filter(
+      (element) => element.textContent === '•'
+    );
+    expect(bullets).toHaveLength(2);
+    const first = elementWithText(host, 'First item').getBoundingClientRect();
+    const more = elementWithText(host, 'More on the first item').getBoundingClientRect();
+    expect(more.left).toBeCloseTo(first.left, 0);
+  });
+});

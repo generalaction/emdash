@@ -521,6 +521,11 @@ describe('ordered list numbers', () => {
     ]);
   });
 
+  it('gives the further paragraphs of a bullet item no bullet of their own', () => {
+    expect(markers('- one\n\n  more on one\n\n- two')).toEqual([undefined, '', undefined]);
+    expect(markers('- one\n\n  - nested\n\n  more on one')).toEqual([undefined, undefined, '']);
+  });
+
   it('puts the number into the text of a heading and when it is too wide for the indent', () => {
     const texts = (markdown: string) =>
       parseMarkdownToBlocks('m', markdown).map((block) => blockPlainText(block).trim());
