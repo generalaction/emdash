@@ -63,6 +63,7 @@ export const provider = registerPluginBehavior(plugin, {
       buildStandardCommand(ctx, {
         defaultArgs: ['run'],
         autoApproveFlag: '--yolo',
+        modelFlag: '--model',
       }),
   },
   mcp: rovoMcpAdapter(),
