@@ -534,3 +534,24 @@ describe('ordered list numbers', () => {
     expect(texts('2024. A good year')).toEqual(['2024. A good year']);
   });
 });
+
+describe('task list checkboxes', () => {
+  const texts = (markdown: string) =>
+    parseMarkdownToBlocks('m', markdown).map((block) => blockPlainText(block));
+
+  it('shows which items are checked', () => {
+    expect(texts('- [x] done\n- [ ] open\n- plain')).toEqual(['☑ done', '☐ open', 'plain']);
+  });
+
+  it('keeps the number of a numbered task', () => {
+    expect(texts('1. [x] done\n2. [ ] open')).toEqual(['1. ☑ done', '2. ☐ open']);
+  });
+
+  it('marks only the first paragraph of a task', () => {
+    expect(texts('- [x] done\n\n  with a note\n- [ ] open')).toEqual([
+      '☑ done',
+      'with a note',
+      '☐ open',
+    ]);
+  });
+});
