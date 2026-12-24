@@ -101,6 +101,72 @@ Host = build
     ]);
   });
 
+  it('ignores trailing comments the way ssh does', () => {
+    const hosts = parseSshConfigContent(`
+Host work # laptop
+  HostName 10.0.0.1 # office
+  User alice\t# me
+  Port 2222 #alt
+  IdentityFile "~/.ssh/my #key" # quoted
+  ProxyCommand nc %h %p # kept
+
+Match originalhost bastion # jump box
+  User admin
+
+Host tagged
+  User a#b
+  HostName=10.0.0.2 # office
+  IdentityFile '~/.ssh/team #2' # quoted
+
+Host spaced
+  User a\\ #b # escaped space
+`);
+
+    expect(hosts).toEqual([
+      {
+        host: 'work',
+        hostname: '10.0.0.1',
+        user: 'alice',
+        port: 2222,
+        identityFile: expect.stringMatching(/\/\.ssh\/my #key$/),
+        proxyCommand: 'nc %h %p # kept',
+      },
+      {
+        host: 'tagged',
+        hostname: '10.0.0.2',
+        user: 'a#b',
+        identityFile: expect.stringMatching(/\/\.ssh\/team #2$/),
+      },
+      { host: 'spaced', user: 'a\\ #b' },
+    ]);
+  });
+
+  it('ends the host block at a Host line whose patterns are all commented out', () => {
+    const hosts = parseSshConfigContent(`
+Host work
+  HostName work.internal
+  User me
+
+Host # old-box
+  HostName old.internal
+  User root
+`);
+
+    expect(hosts).toEqual([{ host: 'work', hostname: 'work.internal', user: 'me' }]);
+  });
+
+  it('does not list negated Host patterns', () => {
+    const hosts = parseSshConfigContent(`
+Host * !github.com
+  User bob
+
+Host work !work2
+  HostName work.internal
+`);
+
+    expect(hosts).toEqual([{ host: 'work', hostname: 'work.internal' }]);
+  });
+
   it('keeps aliases without an explicit user so ssh -G can resolve them later', () => {
     const hosts = parseSshConfigContent(`
 Host corp-dev
@@ -206,6 +272,20 @@ Host second
         hostname: 'second.internal',
         user: 'shared',
         identityAgent: expect.stringContaining('/.ssh/shared-agent.sock'),
+      },
+    ]);
+  });
+
+  it('ignores a trailing comment on an Include line', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-config-comment-'));
+    await writeFile(join(dir, 'config'), 'Include work.conf # home.conf\n', 'utf-8');
+    await writeFile(join(dir, 'work.conf'), 'Host work-alias\n  HostName work.internal\n', 'utf-8');
+    await writeFile(join(dir, 'home.conf'), 'Host home-alias\n  HostName home.internal\n', 'utf-8');
+
+    expect(await parseSshConfigFileAt(join(dir, 'config'))).toEqual([
+      {
+        host: 'work-alias',
+        hostname: 'work.internal',
       },
     ]);
   });
