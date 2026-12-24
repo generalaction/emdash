@@ -631,7 +631,7 @@ describe('createGitController', () => {
     }
   });
 
-  it('settles a revertAll so the status is clean when revertAll resolves', async () => {
+  it('settles a revertAll so the status has only staged changes when revertAll resolves', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
     const { client: git, dispose } = makeClient(runtime);
@@ -665,12 +665,12 @@ describe('createGitController', () => {
       const after = await status.snapshot();
       expect(after.data.kind).toBe('ok');
       if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
-      expect(after.data.entries[gitPath('tracked.txt')]).toBeUndefined();
+      expect(after.data.summary).toMatchObject({ staged: 1, unstaged: 0, untracked: 0 });
       expect(after.data.entries[gitPath('untracked.txt')]).toBeUndefined();
       await expect(index.snapshot()).resolves.toMatchObject({
-        data: { kind: 'text', content: 'before\n' },
+        data: { kind: 'text', content: 'staged\n' },
       });
-      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('staged\n');
       await expect(readFile(path.join(repo, 'untracked.txt'), 'utf8')).rejects.toThrow();
     } finally {
       dispose();

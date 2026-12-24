@@ -1087,6 +1087,69 @@ describe('GitCheckout', () => {
     }
   });
 
+  it('keeps staged changes when it reverts everything else', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await writeFile(path.join(repo, 'tracked.txt'), 'staged\n', 'utf8');
+      await writeFile(path.join(repo, 'new.txt'), 'staged\n', 'utf8');
+      await execFileAsync('git', ['add', '-A'], { cwd: repo });
+      await writeFile(path.join(repo, 'tracked.txt'), 'dirty\n', 'utf8');
+      await rm(path.join(repo, 'new.txt'));
+      await writeFile(path.join(repo, 'junk.txt'), 'junk\n', 'utf8');
+
+      expect((await checkout.revertAll()).success).toBe(true);
+
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('staged\n');
+      await expect(readFile(path.join(repo, 'new.txt'), 'utf8')).resolves.toBe('staged\n');
+      expect(okStatus(await checkout.getStatus()).entries).toEqual({
+        'tracked.txt': expect.objectContaining({ index: 'modified', worktree: 'unmodified' }),
+        'new.txt': expect.objectContaining({ index: 'added', worktree: 'unmodified' }),
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('restores a file whose deletion is staged while it is still on disk', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      // Leaves the index empty, so there is no tracked file to check out either.
+      await execFileAsync('git', ['rm', '-r', '--cached', '.'], { cwd: repo });
+      await writeFile(path.join(repo, 'tracked.txt'), 'dirty\n', 'utf8');
+
+      expect((await checkout.revertAll()).success).toBe(true);
+
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
+      expect(okStatus(await checkout.getStatus()).entries).toEqual({});
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('resets a checkout with unresolved conflicts to HEAD', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });
+    try {
+      await git('checkout', '-b', 'other');
+      await writeFile(path.join(repo, 'tracked.txt'), 'theirs\n', 'utf8');
+      await git('commit', '-am', 'theirs');
+      await git('checkout', '-');
+      await writeFile(path.join(repo, 'tracked.txt'), 'ours\n', 'utf8');
+      await git('commit', '-am', 'ours');
+      await expect(git('merge', 'other')).rejects.toThrow();
+
+      expect((await checkout.revertAll()).success).toBe(true);
+
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('ours\n');
+      expect(okStatus(await checkout.getStatus())).toMatchObject({
+        entries: {},
+        operation: 'none',
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
   // `[id].tsx` (a Next.js dynamic route) is also a pathspec glob that matches `i.tsx`.
   describe.skipIf(process.platform === 'win32')('file names with glob characters', () => {
     async function makeGlobCheckout() {
