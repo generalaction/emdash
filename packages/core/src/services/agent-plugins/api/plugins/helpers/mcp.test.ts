@@ -89,6 +89,37 @@ describe('createMcpAdapter (single path)', () => {
     expect(result[0].command).toBe('npx');
   });
 
+  it.each([
+    ['an array at the root', '[{"theme":"dark"}]'],
+    ['an array of servers', '{"mcpServers":[{"command":"keep"}]}'],
+    ['a string instead of a server map', '{"mcpServers":"keep"}'],
+  ])('refuses to overwrite a config with %s', async (_, content) => {
+    const fs = createMemoryFs({ '.test/mcp.json': content });
+
+    expect(await adapter.readServers(fs)).toEqual([]);
+    await expect(adapter.writeServers(fs, [{ name: 'docs', command: 'node' }])).rejects.toThrow(
+      /expected an object/i
+    );
+    expect(await fs.read('.test/mcp.json')).toBe(content);
+  });
+
+  it('preserves an array in the middle of a server key path', async () => {
+    const nested = createMcpAdapter({
+      configPath: '.test/mcp.json',
+      format: 'json',
+      serversKey: 'settings.mcpServers',
+      toNative: ({ name: _name, ...rest }) => rest,
+      fromNative: (name, raw) => ({ name, ...raw }),
+    });
+    const content = '{"settings":["keep"]}';
+    const fs = createMemoryFs({ '.test/mcp.json': content });
+
+    await expect(nested.writeServers(fs, [{ name: 'docs', command: 'node' }])).rejects.toThrow(
+      /expected an object/i
+    );
+    expect(await fs.read('.test/mcp.json')).toBe(content);
+  });
+
   it('writeServers preserves unrelated top-level keys', async () => {
     const fs = createMemoryFs({
       '.test/mcp.json': jsonFile({ mcpServers: {}, otherKey: 'preserved' }),
