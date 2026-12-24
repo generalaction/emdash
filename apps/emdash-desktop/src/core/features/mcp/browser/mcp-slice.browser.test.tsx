@@ -1,14 +1,18 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { McpServer } from '@emdash/core/primitives/mcp/api';
-import { ok } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
+import { toast } from '@emdash/ui/react/primitives';
 import { defineContract } from '@emdash/wire/rpc';
 import { cell, expose } from '@emdash/wire/state';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page } from 'vitest/browser';
 import { getMcpClient } from '@core/features/mcp/api/browser/client';
 import { seedSliceWire } from '@core/primitives/wire/browser/testing';
 import { mcpContract, mcpDomain } from '../api';
+import { useMcps } from './components/useMcps';
 import {
   resetInstalledMcpServersLiveModelForTests,
   useInstalledMcpServersLiveModel,
@@ -44,7 +48,7 @@ describe('mcp slice through the wire seam', () => {
         savedInputs.push(input);
         return ok(undefined);
       },
-      removeServer: async () => ok(undefined),
+      removeServer: async () => err({ type: 'io', message: 'Read-only configuration' }),
       removeForAgent: async () => ok(undefined),
       listForAgent: async () => ok({ servers: [fakeServer('for-agent')] }),
     });
@@ -69,6 +73,34 @@ describe('mcp slice through the wire seam', () => {
 
     const listed = await client.listForAgent({ host: LOCAL_HOST_REF, providerId: 'claude' });
     expect(listed).toEqual(ok({ servers: [fakeServer('for-agent')] }));
+  });
+
+  it('reports a failed removal once without an unhandled rejection', async () => {
+    const queries = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('error');
+    function RemoveButton() {
+      const { removeServer } = useMcps(LOCAL_HOST_REF);
+      return <button onClick={() => removeServer('context7')}>Remove</button>;
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={queries}>
+            <RemoveButton />
+          </QueryClientProvider>
+        );
+      });
+      await page.getByRole('button', { name: 'Remove' }).click();
+      await vi.waitFor(() =>
+        expect(notify).toHaveBeenCalledExactlyOnceWith('Failed to remove server', {
+          description: 'Read-only configuration',
+        })
+      );
+    } finally {
+      notify.mockRestore();
+      queries.clear();
+    }
   });
 
   it('streams live-model updates into the slice hook', async () => {
