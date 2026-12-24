@@ -15,6 +15,9 @@
 - The shared MCP adapter expects an object for the config root and the server map. It skips
   malformed maps when listing servers and refuses to overwrite them on save.
 - the renderer MCP UI manages installed servers and catalog entries
+- Removing a server across providers stops on the first error. Earlier removals remain in
+  effect. The manager attempts to refresh the installed list before returning the original
+  error, so the list can reflect which providers still have the server.
 - ACP chats send each new or loaded session the provider's synced servers as `mcpServers`, except
   when the provider's MCP capability sets `agentLoadsConfig`. Such an agent loads its own config
   file and applies its own server review and disable rules, so its sessions get

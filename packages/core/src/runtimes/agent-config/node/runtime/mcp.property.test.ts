@@ -16,6 +16,7 @@
  */
 import { ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
+import { peek } from '@emdash/wire/state';
 import fc from 'fast-check';
 import { parse as parseTOML } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
@@ -54,7 +55,7 @@ function memoryFs(): PluginFs & { files: Map<string, string> } {
   };
 }
 
-function makeManager(fs: PluginFs) {
+function makeManager(fs: PluginFs, model = createAgentConfigMcpModel()) {
   const providers = IDS.map((id) => ({
     metadata: { id },
     capabilities: { mcp: { kind: 'supported' } },
@@ -64,6 +65,10 @@ function makeManager(fs: PluginFs) {
     getAll: () => providers,
     get: (id: string) => providers.find((p) => p.metadata.id === id),
     readMcpServers: async (id: ProviderId) => ok(await PROVIDERS[id].readServers(fs)),
+    removeMcpServer: async (id: ProviderId, name: string) => {
+      await PROVIDERS[id].removeServer(fs, name);
+      return ok();
+    },
     writeMcpServers: async (
       id: ProviderId,
       regs: Parameters<(typeof PROVIDERS)[ProviderId]['writeServers']>[1]
@@ -73,7 +78,7 @@ function makeManager(fs: PluginFs) {
     },
   };
   const deps = { agentHost, logger: noopLogger } as unknown as AgentConfigRuntimeDeps;
-  return new AgentMcpConfigManager(deps, createAgentConfigMcpModel());
+  return new AgentMcpConfigManager(deps, model);
 }
 
 const name = fc.constantFrom('a', 'b', 'c');
@@ -221,6 +226,44 @@ describe('AgentMcpConfigManager', () => {
         }
       )
     );
+  });
+
+  it('publishes the remaining providers when a removal fails partway through', async () => {
+    const fs = memoryFs();
+    const model = createAgentConfigMcpModel();
+    const manager = makeManager(fs, model);
+    await manager.saveServer({ name: 'docs', transport: 'stdio', command: 'npx', providers: IDS });
+    expect(peek(model.states.list)[0]?.providers).toEqual(IDS);
+
+    const write = fs.write;
+    fs.write = async (path, content) => {
+      if (path === 'beta.toml') throw new Error('cannot remove from beta');
+      return write(path, content);
+    };
+
+    await expect(manager.removeServer('docs')).resolves.toEqual({
+      success: false,
+      error: { type: 'io', message: 'cannot remove from beta' },
+    });
+    expect(storedNative(fs, 'alpha', 'docs')).toBeUndefined();
+    expect(storedNative(fs, 'beta', 'docs')).toBeDefined();
+    expect(storedNative(fs, 'gamma', 'docs')).toBeDefined();
+    expect(peek(model.states.list)[0]?.providers).toEqual(['beta', 'gamma']);
+  });
+
+  it('preserves the removal error when refreshing the provider list also fails', async () => {
+    const fs = memoryFs();
+    const manager = makeManager(fs);
+    let reads = 0;
+    fs.read = async () => {
+      throw new Error(++reads === 1 ? 'removal failed' : 'refresh failed');
+    };
+
+    await expect(manager.removeServer('docs')).resolves.toEqual({
+      success: false,
+      error: { type: 'io', message: 'removal failed' },
+    });
+    expect(reads).toBe(2);
   });
 
   it('leaves the files of unselected providers without the server untouched', async () => {

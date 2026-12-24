@@ -84,11 +84,20 @@ export class AgentMcpConfigManager {
   ): Promise<Result<void, AgentConfigMcpError>> {
     try {
       return await this.withWriteLock(async () => {
-        for (const provider of this.getMcpProviders()) {
-          const agentId = provider.metadata.id;
-          const env = providerEnvs?.[agentId];
-          const result = await this.deps.agentHost.removeMcpServer(agentId, name, env);
-          if (!result.success) throw new Error(agentHostErrorMessage(result.error));
+        try {
+          for (const provider of this.getMcpProviders()) {
+            const agentId = provider.metadata.id;
+            const env = providerEnvs?.[agentId];
+            const result = await this.deps.agentHost.removeMcpServer(agentId, name, env);
+            if (!result.success) throw new Error(agentHostErrorMessage(result.error));
+          }
+        } catch (error) {
+          // Earlier providers may already have removed the server. Refresh before releasing
+          // the write lock, but keep the original error if the config is still unreadable.
+          await this.readAndPublish(providerEnvs).catch(() => {
+            this.deps.logger.warn('Failed to refresh MCP servers after a removal error');
+          });
+          throw error;
         }
         await this.readAndPublish(providerEnvs);
         return ok();
