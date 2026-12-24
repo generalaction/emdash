@@ -13,6 +13,7 @@ import {
   withWindowsSafeExeSearchEnv,
   type FileExists,
 } from '#primitives/exec/node';
+import { terminalShellBasename, terminalShellFamily } from '#primitives/terminal-shell/api';
 import { buildTmuxShellLine } from './tmux-commands';
 
 export type ResolvedPtyShellProfile = {
@@ -135,19 +136,20 @@ function formatArgvForShell(
 }
 
 /**
- * `line`, run once the setup succeeds. For the sh family, braces end the setup with a newline,
- * so a setup that ends in `;` or a comment cannot swallow the line. csh has no braces, and fish
- * only from 4.0.
+ * `line`, run once the setup succeeds. For the sh family the setup stays at the top level and
+ * ends at a newline, so a setup that ends in `;` or a comment cannot swallow the line, and
+ * `set -e` and aliases behave as in a script. csh and fish keep `&&`.
  */
 function afterShellSetup(
   setup: string,
   line: string,
+  shell: string,
   profile: ResolvedPtyShellProfile | undefined
 ): string {
-  if ((profile?.family ?? 'posix') !== 'posix' || profile?.resolvedShellId === 'fish') {
-    return `${setup} && ${line}`;
-  }
-  return `{ ${setup}\n} && ${line}`;
+  const family = profile?.family ?? terminalShellFamily(shell);
+  const shellId = profile?.resolvedShellId ?? terminalShellBasename(shell);
+  if (family !== 'posix' || shellId === 'fish') return `${setup} && ${line}`;
+  return `${setup}\ncase $? in 0) ;; *) exit $? ;; esac\n${line}`;
 }
 
 function wrapCmdExeCommandLine(commandLine: string): string {
@@ -321,6 +323,7 @@ function resolvePosixSpawn(
             execLine(
               formatArgvForShell({ command: shell, args: interactiveArgs }, intent.shellProfile)
             ),
+            shell,
             intent.shellProfile
           ),
         ]),
@@ -362,7 +365,7 @@ function resolvePosixSpawn(
       ? intent.command.commandLine
       : argvToPosixShellLine(intent, intent.command.command, intent.command.args);
   const fullCommandLine = intent.shellSetup
-    ? afterShellSetup(intent.shellSetup, commandLine, intent.shellProfile)
+    ? afterShellSetup(intent.shellSetup, commandLine, shell, intent.shellProfile)
     : commandLine;
 
   return {
