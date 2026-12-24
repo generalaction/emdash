@@ -460,7 +460,7 @@ describe('GitCheckout', () => {
     }
   });
 
-  it.each([
+  it.each<{ label: string; theirs: FileEdits; ours: FileEdits; messages: string[] }>([
     {
       label: 'content',
       theirs: { 'tracked.txt': 'theirs\n' },
