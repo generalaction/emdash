@@ -131,14 +131,18 @@ const McpDrawerContent: React.FC<McpDrawerContentProps> = ({
       const v = form.state.values;
       const filledHeaders = v.headerEntries.filter((e) => e.key && e.value);
       const filledEnv = v.envEntries.filter((e) => e.key && e.value);
+      // One argument per line cannot represent empty arguments or embedded newlines.
+      const args =
+        mode.type === 'edit' && v.args === initial.args
+          ? mode.server.args
+          : v.args.trim()
+            ? v.args.split('\n').filter((a) => a.length > 0)
+            : undefined;
       const server: McpServer = {
         name: v.name,
         transport: v.transport,
         command: v.transport === 'stdio' ? v.command : undefined,
-        args:
-          v.transport === 'stdio' && v.args.trim()
-            ? v.args.split('\n').filter((a) => a.length > 0)
-            : undefined,
+        args: v.transport === 'stdio' ? args : undefined,
         url: v.transport === 'http' ? v.url : undefined,
         headers: filledHeaders.length
           ? Object.fromEntries(filledHeaders.map((e) => [e.key, e.value]))
