@@ -145,7 +145,11 @@ export const checkoutFailures = {
   },
 
   isPathNotMatched(error: unknown): boolean {
-    return gitFailure(error).message.includes('did not match any files');
+    return /did not match any file(?:s|\(s\))/u.test(gitFailure(error).message);
+  },
+
+  isUnmergedPath(error: unknown): boolean {
+    return /path '.*' is unmerged/u.test(gitFailure(error).message);
   },
 
   isMissingIndexEntry(error: unknown): boolean {

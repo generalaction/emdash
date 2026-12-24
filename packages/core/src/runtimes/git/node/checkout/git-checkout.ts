@@ -146,12 +146,26 @@ export class GitCheckout {
     });
   }
 
+  /**
+   * Discards every unstaged change: tracked files return to their staged content, untracked
+   * files are removed. With unresolved conflicts there is no staged content to return to, so
+   * the checkout is reset to HEAD.
+   */
   async revertAll(): Promise<Result<void, GitCommandError>> {
     return this.commandMutation(async () => {
       try {
-        await this.exec.exec(['reset', '--hard', 'HEAD']);
+        await this.exec.exec(['checkout', '--', '.']);
       } catch (error) {
-        if (!checkoutFailures.isUnbornHead(error)) throw error;
+        if (checkoutFailures.isUnmergedPath(error)) {
+          await this.exec.exec(['reset', '--hard', 'HEAD']);
+        } else if (!checkoutFailures.isPathNotMatched(error)) {
+          throw error;
+        }
+      }
+      // Removed from the index but still on disk: restored as in `revert`, not cleaned.
+      const headOnlyPaths = await this.getUntrackedHeadPaths();
+      if (headOnlyPaths.length > 0) {
+        await this.exec.exec([LITERAL_PATHSPECS, 'checkout', 'HEAD', '--', ...headOnlyPaths]);
       }
       await this.exec.exec(['clean', '-fd']);
     });
@@ -342,6 +356,27 @@ export class GitCheckout {
   private async getIndexedPaths(paths: string[]): Promise<string[]> {
     const { stdout } = await this.exec.exec([LITERAL_PATHSPECS, 'ls-files', '-z', '--', ...paths]);
     return [...new Set(stdout.split('\0').filter(Boolean))];
+  }
+
+  /** Paths whose deletion is staged while a file is still there. */
+  private async getUntrackedHeadPaths(): Promise<string[]> {
+    const { stdout: deleted } = await this.exec.exec([
+      'diff',
+      '--cached',
+      '--name-only',
+      '--no-renames',
+      '--diff-filter=D',
+      '-z',
+    ]);
+    if (!deleted) return [];
+    const { stdout: untracked } = await this.exec.exec([
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+    ]);
+    const untrackedPaths = new Set(untracked.split('\0'));
+    return deleted.split('\0').filter((filePath) => filePath && untrackedPaths.has(filePath));
   }
 
   private async getHeadPaths(paths: string[]): Promise<string[]> {
