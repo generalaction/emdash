@@ -1,12 +1,18 @@
-import type { Octokit } from '@octokit/rest';
+import { Octokit } from '@octokit/rest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ConnectedIntegrationHostContext,
   IntegrationHostContext,
 } from '../../../integrations/host';
+import { createGitHubClient } from '../../../integrations/impl/github/client';
 import { createRepository, deleteRepository, listOwners, probeHost } from './index';
 
 const octokit = vi.hoisted(() => ({
+  paginate: vi.fn(
+    async (method: (params: unknown) => Promise<{ data: unknown }>, params: unknown) => {
+      return (await method(params)).data;
+    }
+  ),
   rest: {
     users: { getAuthenticated: vi.fn() },
     orgs: { listForAuthenticatedUser: vi.fn() },
@@ -70,6 +76,30 @@ describe('GitHub repository plugin', () => {
           },
         ],
       });
+    });
+
+    it('lists organizations past the first page', async () => {
+      const orgs = (from: number, count: number) =>
+        Array.from({ length: count }, (_, i) => ({ login: `org-${from + i}`, avatar_url: '' }));
+      const json = (body: unknown, headers: Record<string, string> = {}) =>
+        new Response(JSON.stringify(body), {
+          headers: { 'content-type': 'application/json', ...headers },
+        });
+      const fetch = vi.fn(async (url: string) => {
+        if (url.endsWith('/user')) return json({ login: 'testuser', avatar_url: '' });
+        if (url.includes('page=2')) return json(orgs(100, 5));
+        return json(orgs(0, 100), {
+          link: '<https://api.github.com/user/orgs?per_page=100&page=2>; rel="next"',
+        });
+      });
+      vi.mocked(createGitHubClient).mockReturnValueOnce(new Octokit({ request: { fetch } }));
+
+      const result = await listOwners(connected);
+
+      expect(result.success && result.data.map((owner) => owner.login)).toEqual([
+        'testuser',
+        ...orgs(0, 105).map((org) => org.login),
+      ]);
     });
 
     it('returns the user alone when organization listing fails', async () => {

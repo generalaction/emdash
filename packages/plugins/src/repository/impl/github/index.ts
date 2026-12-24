@@ -39,7 +39,9 @@ export async function listOwners(
       { login: user.login, type: 'User', avatarUrl: user.avatar_url },
     ];
     try {
-      const { data: orgs } = await client.data.rest.orgs.listForAuthenticatedUser();
+      const orgs = await client.data.paginate(client.data.rest.orgs.listForAuthenticatedUser, {
+        per_page: 100,
+      });
       for (const org of orgs) {
         owners.push({ login: org.login, type: 'Organization', avatarUrl: org.avatar_url });
       }
