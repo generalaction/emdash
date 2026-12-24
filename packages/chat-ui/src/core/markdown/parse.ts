@@ -129,7 +129,11 @@ function phrasingsToRuns(
       }
 
       case 'inlineCode': {
-        runs.push({ kind: 'code', text: (node as InlineCode).value } satisfies ICode);
+        runs.push({
+          kind: 'code',
+          text: (node as InlineCode).value,
+          ...(opts.href !== undefined && { href: opts.href }),
+        } satisfies ICode);
         break;
       }
 

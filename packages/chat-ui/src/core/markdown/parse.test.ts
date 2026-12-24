@@ -393,6 +393,18 @@ describe('blockquote paragraphs → variant: quote', () => {
   });
 });
 
+describe('links around inline code', () => {
+  it('keeps the link target on the code run', () => {
+    expect(firstProseRuns('Open [`src/app.ts` now](src/app.ts), not `other`')).toEqual([
+      { kind: 'text', text: 'Open ' },
+      { kind: 'code', text: 'src/app.ts', href: 'src/app.ts' },
+      { kind: 'text', text: ' now', href: 'src/app.ts' },
+      { kind: 'text', text: ', not ' },
+      { kind: 'code', text: 'other' },
+    ]);
+  });
+});
+
 describe('reference-style links and images', () => {
   const linkRun = (runs: InlineRun[]): InlineText | undefined =>
     runs.find((r): r is InlineText => r.kind === 'text' && r.href !== undefined);

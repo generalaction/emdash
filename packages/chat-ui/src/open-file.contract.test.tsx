@@ -125,6 +125,40 @@ describe('open-file command contract', () => {
     });
   });
 
+  it('opens the target of a link whose label is inline code', async () => {
+    const onOpenFile = vi.fn();
+    const host = mount(
+      [
+        {
+          kind: 'message',
+          id: 'message-1',
+          role: 'assistant',
+          text: 'See [`src/app.ts`](src/app.ts) and [`docs`](https://example.com/docs), not `plain`.',
+        },
+      ],
+      {
+        classifyLink: (href) =>
+          href === 'src/app.ts' ? { kind: 'workspace-file', path: href } : { kind: 'external' },
+        onOpenFile,
+      }
+    );
+    await nextPaint();
+
+    const links = [...host.querySelectorAll<HTMLElement>('a[href]')];
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['src/app.ts', 'src/app.ts'],
+      ['docs', 'https://example.com/docs'],
+    ]);
+
+    expect(dispatchLinkClick(links[0])).toBe(true);
+    expect(onOpenFile).toHaveBeenCalledWith({
+      path: 'src/app.ts',
+      itemId: 'message-1#0',
+      source: 'prose-link',
+    });
+    expect(dispatchLinkClick(links[1])).toBe(false);
+  });
+
   it('routes diff, file-operation, and resource file rows through onOpenFile', async () => {
     const onOpenFile = vi.fn();
     const host = mount(
