@@ -577,7 +577,9 @@ describe('TuiAgentsRuntime', () => {
     expect(invocation.argv[1]).toContain('/bin/bash -lc');
     expect(invocation.argv[1]).toContain('tmux -u attach-session');
     expect(invocation.argv[1]).toMatch(/workspace-[a-f0-9]{10}/u);
-    expect(invocation.argv[1]).toContain('source ~/.profile && agent run');
+    expect(invocation.argv[1]).toContain(
+      'source ~/.profile\ncase $? in 0) ;; *) exit $? ;; esac\nagent run'
+    );
     expect(invocation.argv[1]).toContain('hello world');
   });
 

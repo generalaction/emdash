@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -131,6 +131,95 @@ describe('resolveLocalPtySpawn with a shell setup, through real shells', () => {
   }
 });
 
+describe('resolveLocalPtySpawn with a shell setup of any shape, through sh shells', () => {
+  const env = { PATH: process.env.PATH ?? '/usr/bin', HOME: home };
+  writeFileSync(join(home, 'aliases.sh'), 'alias ready="export EMDASH_SETUP=ran"\n');
+
+  // Each setup and what the command then prints for `$EMDASH_SETUP`.
+  const RUNS: [setup: string, mark: string][] = [
+    ['export EMDASH_SETUP=ran', 'ran'],
+    ['export EMDASH_SETUP=ran;', 'ran'],
+    ['export EMDASH_SETUP=ran # the setup', 'ran'],
+    ['export EMDASH_SETUP=ran   ', 'ran'],
+    ['true\nexport EMDASH_SETUP=ran\n', 'ran'],
+    ['export EMDASH_SETUP=ran\n# done', 'ran'],
+    ['export EMDASH_SETUP=ran\r\n', 'ran\r'],
+    ['set -u\nexport EMDASH_SETUP=ran', 'ran'],
+    ['set -e\ntrue\nexport EMDASH_SETUP=ran', 'ran'],
+    ['# disabled', ''],
+    ['   ', ''],
+    ['\n', ''],
+  ];
+  // Each failing setup and the exit status it must end with, without running the command.
+  const FAILS: [setup: string, status: number | 'nonzero'][] = [
+    ['false', 1],
+    ['false;', 1],
+    ['false # the setup', 1],
+    ['(exit 2)', 2],
+    ['emdash-missing-command', 127],
+    ['set -e\nfalse\nexport EMDASH_SETUP=ran', 1],
+    ['set -u\necho "$EMDASH_UNSET"\nexport EMDASH_SETUP=ran', 'nonzero'],
+  ];
+
+  function spawnWith(name: string, path: string, setup: string, interactive: boolean) {
+    return resolveLocalPtySpawn({
+      intent: interactive
+        ? {
+            kind: 'interactive-shell',
+            cwd: home,
+            shellSetup: setup,
+            shellProfile: profile(name, 'posix', path, ['-c', PRINTER[2]!, name, 'arg']),
+          }
+        : {
+            kind: 'run-command',
+            cwd: home,
+            command: { kind: 'argv', command: PRINTER[0]!, args: [...PRINTER.slice(1), 'arg'] },
+            shellSetup: setup,
+            shellProfile: profile(name, 'posix', path, []),
+          },
+      platform: 'linux',
+      env,
+    });
+  }
+
+  function exitOf(spawn: ReturnType<typeof resolveLocalPtySpawn>) {
+    const { invocation } = spawn;
+    if (invocation.kind !== 'argv') throw new Error('expected an argv invocation');
+    return spawnSync(invocation.executable, invocation.argv, { encoding: 'utf8', cwd: home, env });
+  }
+
+  for (const name of ['sh', 'bash', 'zsh', 'dash']) {
+    const path = locate(name);
+    describe.skipIf(!path)(name, () => {
+      it.each(RUNS)('runs the command after the setup %j', (setup, mark) => {
+        expect(run(spawnWith(name, path!, setup, false))).toEqual([mark, 'arg']);
+        expect(run(spawnWith(name, path!, setup, true))).toEqual([mark, 'arg']);
+      });
+
+      it.each(FAILS)('skips the command and keeps the status of the setup %j', (setup, status) => {
+        for (const interactive of [false, true]) {
+          const out = exitOf(spawnWith(name, path!, setup, interactive));
+          expect(out.stdout).toBe('');
+          if (status === 'nonzero') expect(out.status).not.toBe(0);
+          else expect(out.status).toBe(status);
+        }
+      });
+    });
+  }
+
+  // bash reads a script line by line, so an alias defined or sourced in the setup works later in it.
+  describe.skipIf(!locate('bash'))('bash aliases', () => {
+    it.each([
+      'shopt -s expand_aliases\nalias ready="export EMDASH_SETUP=ran"\nready',
+      'shopt -s expand_aliases\n. ./aliases.sh\nready',
+    ])('runs the command after the setup %j', (setup) => {
+      const bash = locate('bash')!;
+      expect(run(spawnWith('bash', bash, setup, false))).toEqual(['ran', 'arg']);
+      expect(run(spawnWith('bash', bash, setup, true))).toEqual(['ran', 'arg']);
+    });
+  });
+});
+
 describe('resolveLocalPtySpawn for csh, read by the reference csh reader', () => {
   const TCSH = '/usr/bin/tcsh';
 
@@ -232,6 +321,26 @@ describe('resolveLocalPtySpawn for csh, read by the reference csh reader', () =>
       'bang!',
       '',
     ]);
+  });
+
+  it('keeps `&&` for csh and fish when only SHELL names them', () => {
+    for (const shell of [TCSH, '/bin/csh', '/usr/bin/fish']) {
+      const { invocation } = resolveLocalPtySpawn({
+        intent: {
+          kind: 'run-command',
+          cwd: home,
+          command: { kind: 'shell-line', commandLine: 'echo ok' },
+          shellSetup: 'true',
+        },
+        platform: 'linux',
+        env: { PATH: '/usr/bin', SHELL: shell },
+      });
+      expect(invocation).toEqual({
+        kind: 'argv',
+        executable: shell,
+        argv: ['-c', 'true && echo ok'],
+      });
+    }
   });
 });
 

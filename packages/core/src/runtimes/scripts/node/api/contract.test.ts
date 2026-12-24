@@ -540,7 +540,7 @@ describe('scripts runtime contract', () => {
       });
       const { invocation } = spawner.specs[0]!;
       expect(invocation.kind === 'argv' ? invocation.argv.at(-1) : null).toBe(
-        'source /supplied/profile && echo supplied command'
+        'source /supplied/profile\ncase $? in 0) ;; *) exit $? ;; esac\necho supplied command'
       );
       expect(readFile).not.toHaveBeenCalled();
     } finally {
