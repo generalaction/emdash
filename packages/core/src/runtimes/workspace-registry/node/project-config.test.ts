@@ -5,6 +5,8 @@ import {
   applyPersonalProjectConfigPatch,
   collectProjectConfigSources,
   resolveProjectConfig,
+  teamConfigDigest,
+  withheldTeamScripts,
 } from './project-config';
 
 function record(
@@ -133,11 +135,14 @@ describe('project lifecycle config resolver', () => {
   });
 
   it('resolves each field personal > team > host default > built-in with provenance', () => {
+    const commands = { setup: 'team setup', run: 'team run', shellSetup: 'team shell' };
+    const digest = teamConfigDigest(commands) ?? undefined;
     const resolved = resolveProjectConfig({
       personalConfig: {
         env: { CLAUDE_CONFIG_DIR: '/tmp/claude-project' },
         scripts: { setup: 'personal setup' },
         autoRunSetup: false,
+        approvedTeamConfigDigest: digest,
       },
       workspaceConfig: {
         scripts: { setup: 'team setup', run: 'team run' },
@@ -159,6 +164,89 @@ describe('project lifecycle config resolver', () => {
         autoRunSetup: { value: false, from: 'personal' },
         autoRunRun: { value: false, from: 'built-in' },
       },
+      teamConfig: { status: 'approved', digest, commands },
+    });
+  });
+
+  describe('team config approval', () => {
+    const team = {
+      preservePatterns: ['.env.sample'],
+      scripts: { prepare: 'p', setup: 's', run: 'r', teardown: 't' },
+      shellSetup: 'source team',
+    };
+    const digest = teamConfigDigest({ ...team.scripts, shellSetup: team.shellSetup })!;
+    const resolve = (
+      workspaceConfig: Parameters<typeof resolveProjectConfig>[0]['workspaceConfig'],
+      personalConfig: Parameters<typeof resolveProjectConfig>[0]['personalConfig'] = {},
+      untrusted = false
+    ) =>
+      resolveProjectConfig({
+        personalConfig,
+        workspaceConfig,
+        hostSettings: { shellSetup: 'source host' },
+        untrusted,
+      });
+
+    it('skips every team command while pending and keeps preserve patterns', () => {
+      const { resolved, teamConfig } = resolve(team);
+      for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) {
+        expect(resolved[script]).toBeUndefined();
+      }
+      expect(resolved.shellSetup).toEqual({ value: 'source host', from: 'host-default' });
+      expect(resolved.preservePatterns).toEqual({ value: ['.env.sample'], from: 'team' });
+      expect(teamConfig).toEqual({
+        status: 'pending',
+        digest,
+        commands: { ...team.scripts, shellSetup: team.shellSetup },
+      });
+    });
+
+    it('keeps personal scripts while pending and reports only the withheld ones', () => {
+      const pending = resolve(team, { scripts: { setup: 'mine' } });
+      expect(pending.resolved.setup).toEqual({ value: 'mine', from: 'personal' });
+      expect(withheldTeamScripts(pending)).toEqual(['prepare', 'run', 'teardown']);
+
+      const approved = resolve(team, { approvedTeamConfigDigest: digest });
+      expect(withheldTeamScripts(approved)).toEqual([]);
+      expect(approved.resolved.shellSetup).toEqual({ value: 'source team', from: 'team' });
+    });
+
+    it('needs no approval when every command is blank', () => {
+      for (const config of [
+        {},
+        { preservePatterns: ['.env'] },
+        { scripts: {} },
+        { scripts: { prepare: '', setup: '  ', run: '\n\t', teardown: '' }, shellSetup: ' ' },
+      ]) {
+        const { resolved, teamConfig } = resolve(config);
+        expect(teamConfig).toEqual({ status: 'none', digest: null, commands: {} });
+        for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) {
+          expect(resolved[script]?.value ?? '').toBe('');
+        }
+      }
+    });
+
+    it('identifies commands by field and exact text, not by file formatting', () => {
+      expect(teamConfigDigest({ setup: 'x' })).toMatch(/^[0-9a-f]{64}$/);
+      expect(resolve({ scripts: { setup: 'x', run: '' } }).teamConfig.digest).toBe(
+        resolve({ scripts: { setup: 'x' }, preservePatterns: ['a'] }).teamConfig.digest
+      );
+      const digests = [
+        { setup: 'x' },
+        { run: 'x' },
+        { shellSetup: 'x' },
+        { setup: 'x ' },
+        { setup: 'x', run: 'x' },
+      ].map(teamConfigDigest);
+      expect(new Set(digests).size).toBe(digests.length);
+    });
+
+    it('does not let approval loosen the restrictions on an untrusted worktree', () => {
+      const { resolved } = resolve(team, { approvedTeamConfigDigest: digest }, true);
+      for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) {
+        expect(resolved[script]).toBeUndefined();
+      }
+      expect(resolved.shellSetup).toEqual({ value: 'source host', from: 'host-default' });
     });
   });
 

@@ -24,6 +24,7 @@ describe('personal project config payload codec', () => {
       env: { CLAUDE_CONFIG_DIR: '/tmp/claude-project' },
       autoRunSetup: false,
       autoRunRun: true,
+      approvedTeamConfigDigest: 'digest',
     };
     expect(
       parsePersonalProjectConfigPayload(serializePersonalProjectConfigPayload(personalConfig))

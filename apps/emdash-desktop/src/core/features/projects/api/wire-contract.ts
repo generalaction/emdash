@@ -203,6 +203,15 @@ export const projectsWireContract = defineContract({
     }),
     output: z.custom<Result<MigrateProjectConfigResult, ProjectSettingsError>>(),
   }),
+  /** `digest` is the one shown with the commands; anything else on disk is refused. */
+  approveTeamConfig: procedure({
+    input: z.object({ projectId: z.string(), digest: z.string().min(1) }),
+    output: z.custom<Result<void, ProjectSettingsError>>(),
+  }),
+  revokeTeamConfigApproval: procedure({
+    input: projectIdInputSchema,
+    output: z.custom<Result<void, ProjectSettingsError>>(),
+  }),
   countProjectsUsingProviderAccount: procedure({
     input: z.object({ providerId: z.string(), accountId: z.string() }),
     output: z.number(),

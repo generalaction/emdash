@@ -41,6 +41,7 @@ describe('TaskSessionLaunchContextResolver', () => {
           shellSetup: { value: shellSetup, from: 'team' as const },
           env: { value: projectEnv, from: 'personal' as const },
         },
+        teamConfig: { status: 'approved' as const, digest: 'd', commands: { shellSetup } },
       })
     );
     const settings = {
@@ -199,7 +200,68 @@ describe('TaskSessionLaunchContextResolver', () => {
   });
 });
 
-function resolverForRow(row: Record<string, unknown>) {
+const TASK_ROW = {
+  id: 'task-1',
+  projectId: 'project-1',
+  workspaceId: 'workspace-1',
+  name: 'Task',
+  workspaceConfig: null,
+};
+
+describe('TaskSessionLaunchContextResolver team shell setup', () => {
+  const env = { value: {}, from: 'built-in' };
+  const resolveWith = async (projectConfig: unknown) => {
+    const { resolver } = resolverForRow(TASK_ROW, projectConfig);
+    const result = await resolver.resolve({ projectId: 'project-1', taskId: 'task-1' });
+    if (!result.success) throw new Error(result.error.type);
+    return result.data;
+  };
+
+  it('replaces a team value from a Host that cannot ask for approval', async () => {
+    expect(
+      await resolveWith({ resolved: { shellSetup: { value: 'source team', from: 'team' }, env } })
+    ).toMatchObject({ shellSetup: 'source host', teamConfigBlocked: true });
+  });
+
+  it('keeps the Host value when only other team commands are blocked on an older Host', async () => {
+    expect(
+      await resolveWith({
+        resolved: {
+          setup: { value: 'x', from: 'team' },
+          shellSetup: { value: 'source resolved-host', from: 'host-default' },
+          env,
+        },
+      })
+    ).toMatchObject({ shellSetup: 'source resolved-host', teamConfigBlocked: true });
+  });
+
+  it('is unaffected on an older Host when the project has no team commands', async () => {
+    expect(
+      await resolveWith({
+        resolved: { shellSetup: { value: 'source host', from: 'host-default' }, env },
+      })
+    ).toMatchObject({ shellSetup: 'source host', teamConfigBlocked: false });
+  });
+
+  it('uses the already gated value of a current Host', async () => {
+    expect(
+      await resolveWith({
+        resolved: { shellSetup: { value: 'source host', from: 'host-default' }, env },
+        teamConfig: { status: 'pending', digest: 'd', commands: { shellSetup: 'source team' } },
+      })
+    ).toMatchObject({ shellSetup: 'source host', teamConfigBlocked: true });
+  });
+});
+
+function resolverForRow(
+  row: Record<string, unknown>,
+  projectConfig: unknown = {
+    resolved: {
+      shellSetup: { value: undefined, from: 'built-in' as const },
+      env: { value: {}, from: 'built-in' as const },
+    },
+  }
+) {
   const select = vi.fn(() => selecting(row));
   const resolver = new TaskSessionLaunchContextResolver({
     db: { select } as never,
@@ -231,14 +293,10 @@ function resolverForRow(row: Record<string, unknown>) {
       client: vi.fn(async () =>
         ok({
           workspaceRegistry: {
-            getProjectConfig: vi.fn(async () =>
-              ok({
-                resolved: {
-                  shellSetup: { value: undefined, from: 'built-in' as const },
-                  env: { value: {}, from: 'built-in' as const },
-                },
-              })
-            ),
+            getProjectConfig: vi.fn(async () => ok(projectConfig)),
+          },
+          hostSettings: {
+            get: vi.fn(async () => ok({ settings: { shellSetup: 'source host' } })),
           },
         } as never)
       ),

@@ -1,3 +1,8 @@
+import {
+  emdashExecutableConfig,
+  parseEmdashConfig,
+  type EmdashExecutableConfig,
+} from '@emdash/core/primitives/emdash-config/api';
 import type { PersonalProjectConfig } from '@emdash/core/runtimes/workspace-registry/api';
 import { ok, type Result } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
@@ -10,15 +15,25 @@ import {
   CONFIG_FILE,
   parseWorkspaceConfigObject,
   patchShareableProjectSettingsFields,
+  writeWorkspaceConfigFile,
 } from './workspace-config-file';
+
+export type SharedProjectConfig = {
+  fields: ShareableProjectSettingsWriteField[];
+  /** Every command in the written file. */
+  commands: EmdashExecutableConfig;
+  /** The commands among them that were already in the file and are not part of this share. */
+  keptCommands: EmdashExecutableConfig;
+};
 
 export async function shareProjectSettingsToConfig(
   target: ProjectSettingsResolvedTarget,
   fields: ShareableProjectSettingsWriteField[],
   personalConfig: PersonalProjectConfig
-): Promise<Result<ShareableProjectSettingsWriteField[], UpdateProjectSettingsError>> {
+): Promise<Result<SharedProjectConfig, UpdateProjectSettingsError>> {
   try {
     let config: Record<string, unknown>;
+    let existingEtag: string | undefined;
     try {
       const exists = await target.files.client.fs.exists(fileKey(target.files, target.configPath));
       if (!exists.success) {
@@ -35,6 +50,12 @@ export async function shareProjectSettingsToConfig(
           log.warn('Failed to read project config before writing', content.error);
           return writeConfigFailed(message);
         }
+        if (content.data.binary) {
+          log.warn('Project config was not a text file before writing', {
+            path: target.configPath,
+          });
+          return writeConfigFailed(`Could not read existing ${CONFIG_FILE}: not a text file.`);
+        }
         if (content.data.truncated) {
           const message = `Could not read existing ${CONFIG_FILE}: file was truncated.`;
           log.warn('Project config was truncated before writing', {
@@ -43,6 +64,15 @@ export async function shareProjectSettingsToConfig(
           });
           return writeConfigFailed(message);
         }
+        if (!content.data.etag) {
+          log.warn('Project config was read without a version before writing', {
+            path: target.configPath,
+          });
+          return writeConfigFailed(
+            `Could not read existing ${CONFIG_FILE}: its version is unknown.`
+          );
+        }
+        existingEtag = content.data.etag;
         config = parseWorkspaceConfigObject(content.data.content);
       } else {
         config = {};
@@ -55,17 +85,24 @@ export async function shareProjectSettingsToConfig(
 
     const writtenFields = patchShareableProjectSettingsFields(config, personalConfig, fields);
 
-    const written = await target.files.client.fs.writeFile({
-      ...fileKey(target.files, target.configPath),
-      content: `${JSON.stringify(config, null, 2)}\n`,
-      precondition: { kind: 'overwrite' },
-    });
+    const content = `${JSON.stringify(config, null, 2)}\n`;
+    const written = await writeWorkspaceConfigFile(
+      target.files,
+      target.configPath,
+      content,
+      existingEtag
+    );
     if (!written.success) {
       log.warn('Failed to write project config to repo', written.error);
       return writeConfigFailed(`Could not write ${CONFIG_FILE}: ${fsErrorMessage(written.error)}`);
     }
 
-    return ok(writtenFields);
+    const commands = emdashExecutableConfig(parseEmdashConfig(content).data);
+    const keptCommands = { ...commands };
+    for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) {
+      if (writtenFields.includes(`scripts.${script}`)) delete keptCommands[script];
+    }
+    return ok({ fields: writtenFields, commands, keptCommands });
   } catch (error) {
     log.warn('Failed to write project config to repo', { error });
     return writeConfigFailed(errorMessage(error));

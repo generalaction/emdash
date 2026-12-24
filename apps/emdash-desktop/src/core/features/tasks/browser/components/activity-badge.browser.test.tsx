@@ -88,6 +88,16 @@ describe('ActivityBadgeView', () => {
     expect(badge()).toBeNull();
   });
 
+  it('shows a skipped script with its reason, without a retry', async () => {
+    await render([step('setup', 'skipped', { message: 'Needs approval' })]);
+    expect(badge()!.dataset.activityState).toBe('settled');
+    await openPopover();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.textContent).toContain('Needs approval');
+    expect(rows()[0]!.textContent).not.toContain('Running setup scripts');
+    expect(rows()[0]!.textContent).not.toContain('Retry');
+  });
+
   it('shows a spinner while any step runs and error emphasis once one failed', async () => {
     await render([
       step('create-worktree', 'succeeded'),

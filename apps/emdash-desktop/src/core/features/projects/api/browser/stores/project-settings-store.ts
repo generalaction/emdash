@@ -21,6 +21,7 @@ import {
   type ProjectSettingsError,
   type ProjectSettingsPage,
 } from '../../project-settings-page';
+import { teamConfigBlock, type TeamConfigBlock } from '../../team-config';
 import { projectsWireContract } from '../../wire-contract';
 import { getProjectsWireClient } from '../client';
 import type { ProjectHostAccess } from './project-context';
@@ -68,6 +69,7 @@ export class ProjectSettingsStore {
       durableDomains: computed,
       hostDomains: computed,
       domains: computed,
+      teamConfigBlock: computed,
     });
     this._hostStateDisposer = reaction(
       () => this.host.state.kind,
@@ -110,6 +112,11 @@ export class ProjectSettingsStore {
       ...domains,
       ...projectConfigDomainsFromState(this._projectConfig, domains.lifecycle.writeTargets),
     };
+  }
+
+  /** Why the repository's `.emdash.json` commands are being skipped, from the live config. */
+  get teamConfigBlock(): TeamConfigBlock | null {
+    return this._projectConfig ? teamConfigBlock(this._projectConfig) : null;
   }
 
   get configMigrations(): ProjectConfigMigration[] | null {
@@ -173,6 +180,15 @@ export class ProjectSettingsStore {
       this.pageData.setValue(result.data.page);
     }
     return result;
+  }
+
+  /** The live project config carries the new state back; there is no page to apply. */
+  async approveTeamConfig(digest: string): Promise<Result<void, ProjectSettingsError>> {
+    return (await getProjectsWireClient()).approveTeamConfig({ projectId: this.projectId, digest });
+  }
+
+  async revokeTeamConfigApproval(): Promise<Result<void, ProjectSettingsError>> {
+    return (await getProjectsWireClient()).revokeTeamConfigApproval({ projectId: this.projectId });
   }
 
   dispose(): void {

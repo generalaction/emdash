@@ -1,7 +1,7 @@
 import { workspaceRegistryContract } from '@emdash/core/runtimes/workspace-registry/api';
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
-import { defineContract } from '@emdash/wire/rpc';
+import { defineContract, WireError } from '@emdash/wire/rpc';
 import { createTestWire } from '@emdash/wire/testing';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
@@ -116,6 +116,27 @@ describe('deleteWorkspaceThroughRegistry', () => {
     expect(registry.deleteWorktree).not.toHaveBeenCalled();
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeUndefined();
   });
+
+  it.each(['worktree', 'directory'] as const)(
+    'reports a %s removal the Host is too old for and keeps the row',
+    async (kind) => {
+      await seedWorktree(kind);
+      const { registry, runtimes } = makeRuntimes();
+      const refusal = new WireError('CONTRACT_MISMATCH', 'Update it', { delivery: 'not-sent' });
+      registry.deleteWorktree.mockRejectedValue(refusal);
+      registry.deleteWorkspace.mockRejectedValue(refusal);
+
+      const result = await deleteWorkspaceThroughRegistry(fixture.db, runtimes, 'workspace-1');
+
+      expect(result).toEqual({
+        success: false,
+        error: { type: 'delete-failed', message: 'Update it' },
+      });
+      const row = createWorkspaceRegistry(fixture.db).getLive('workspace-1');
+      expect(row).toBeDefined();
+      expect(row?.deletionTombstone).toBeNull();
+    }
+  );
 
   describe('slow host removal', () => {
     /** A real Wire host whose `deleteWorktree` runs a slow teardown until finished. */

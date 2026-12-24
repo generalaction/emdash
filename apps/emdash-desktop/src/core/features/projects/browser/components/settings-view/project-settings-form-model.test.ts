@@ -71,6 +71,7 @@ function domains(): ProjectSettingsDomains {
       },
       sources: { prepare: [], setup: [], run: [], teardown: [] },
       writeTargets: [],
+      teamConfigBlock: null,
     },
     fileHandling: {
       personal: { preservePatterns: ['.env.local'] },

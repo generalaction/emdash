@@ -59,6 +59,10 @@ export function createProjectOperations(dependencies: ProjectOperationDependenci
       projectSettings.shareProjectSettingsToConfig(projectId, request),
     migrateProjectConfig: (projectId: string, request: MigrateProjectConfigRequest) =>
       projectSettings.migrateProjectConfig(projectId, request),
+    approveTeamConfig: (projectId: string, digest: string) =>
+      projectSettings.approveTeamConfig(projectId, digest),
+    revokeTeamConfigApproval: (projectId: string) =>
+      projectSettings.revokeTeamConfigApproval(projectId),
     countProjectsUsingProviderAccount: (providerId: string, accountId: string) =>
       countProjectsUsingProviderAccount(db, providerId, accountId),
     updateProjectConnection: (projectId: string, connectionId: string) =>

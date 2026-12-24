@@ -17,6 +17,7 @@ import {
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { WorkspaceScanScheduler } from '#runtimes/workspace-registry/node/scan/scheduler';
+import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { WORKSPACE_USAGE_TTL_MS } from '#runtimes/workspace-registry/node/usage-cache';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
 import * as execApi from '#services/exec/api';
@@ -367,6 +368,7 @@ describe('workspace registry contract', () => {
     expect(
       (await wire.client.createWorkspace({ workspaceId: 'ws-config-repo', path: repoPath })).success
     ).toBe(true);
+    await approveCurrentTeamConfig(wire.client, 'ws-config-repo');
 
     const worktreePath = await makeWorktree(repoPath, root, 'config-wt');
     await fs.writeFile(
@@ -461,6 +463,7 @@ describe('workspace registry contract', () => {
       JSON.stringify({ scripts: { setup: 'team setup' } })
     );
     await wire.client.createWorkspace({ workspaceId: 'ws-live-config', path: workspacePath });
+    await approveCurrentTeamConfig(wire.client, 'ws-live-config');
 
     const configs = remote(workspaceRegistryContract.projectConfig, wire.client.projectConfig);
     const current = configs({ workspaceId: 'ws-live-config' }).states.current;
@@ -541,6 +544,14 @@ describe('workspace registry contract', () => {
       JSON.stringify({ scripts: { setup: 'second setup' } })
     );
     await wire.client.refresh({ workspaceId: 'ws-live-team' });
+    await eventually(async () => {
+      expect(snapshot(current).value?.teamConfig).toMatchObject({
+        status: 'pending',
+        commands: { setup: 'second setup' },
+      });
+    });
+    expect(snapshot(current).value?.resolved.setup).toBeUndefined();
+    await approveCurrentTeamConfig(wire.client, 'ws-live-team');
 
     try {
       await eventually(async () => {

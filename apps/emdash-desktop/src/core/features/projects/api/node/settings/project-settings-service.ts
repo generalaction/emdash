@@ -1,3 +1,9 @@
+import {
+  EMDASH_EXECUTABLE_FIELDS,
+  emdashExecutableConfig,
+  sameExecutableConfig,
+  type EmdashExecutableConfig,
+} from '@emdash/core/primitives/emdash-config/api';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { ProjectConfigState } from '@emdash/core/runtimes/workspace-registry/api';
 import { err, ok, type Result } from '@emdash/shared';
@@ -228,7 +234,19 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
             `Personal settings were not cleared.`,
         });
       }
-      const cleared = await this.clearPersonalShareableFields(project.data, result.data);
+      // Sharing is the user's own edit, but it must not approve commands that were already in
+      // the file and that nobody reviewed. Those leave the whole config pending.
+      const { commands, keptCommands } = result.data;
+      const before = config.data.teamConfig;
+      const reviewed = before?.status === 'approved' ? before.commands : {};
+      if (
+        EMDASH_EXECUTABLE_FIELDS.every(
+          (field) => keptCommands[field] === undefined || keptCommands[field] === reviewed[field]
+        )
+      ) {
+        await this.approveWrittenCommands(project.data, refreshed.data, commands);
+      }
+      const cleared = await this.clearPersonalShareableFields(project.data, result.data.fields);
       if (!cleared.success) {
         log.warn('Failed to clear shareable project settings', cleared.error);
         return err({
@@ -271,11 +289,75 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
       clearPersonalFields: (fields) => this.clearPersonalShareableFields(project.data, fields),
     });
     if (!result.success) return result;
+    if (request.destination === 'shared') {
+      const refreshed = await project.data.workspaceRegistry.refreshProjectConfig({
+        workspaceId: config.data.repositoryId,
+      });
+      if (refreshed.success) {
+        await this.approveWrittenCommands(
+          project.data,
+          refreshed.data,
+          emdashExecutableConfig(result.data.settings)
+        );
+      } else {
+        log.warn('Failed to refresh imported project config', refreshed.error);
+      }
+    }
 
     const page = await this.getProjectSettingsPage(projectId);
     if (!page.success) return page;
     this.emitSettingsChanged(projectId);
     return ok({ page: page.data, migration: result.data });
+  }
+
+  async approveTeamConfig(
+    projectId: string,
+    digest: string
+  ): Promise<Result<void, ProjectSettingsError>> {
+    const project = this.dependencies.projects.requireAttached(projectId);
+    if (!project.success) return project;
+    const workspaceId = project.data.project.repositoryWorkspaceId;
+    if (!workspaceId) return err({ type: 'error' });
+    const result = await project.data.workspaceRegistry.approveTeamConfig({ workspaceId, digest });
+    if (!result.success) {
+      if (result.error.type === 'workspace-not-found') return err(result.error);
+      return err({ type: 'team-config-approval-failed', message: result.error.message });
+    }
+    this.emitSettingsChanged(projectId);
+    return ok(undefined);
+  }
+
+  async revokeTeamConfigApproval(projectId: string): Promise<Result<void, ProjectSettingsError>> {
+    const project = this.dependencies.projects.requireAttached(projectId);
+    if (!project.success) return project;
+    const workspaceId = project.data.project.repositoryWorkspaceId;
+    if (!workspaceId) return err({ type: 'error' });
+    const result = await project.data.workspaceRegistry.revokeTeamConfigApproval({ workspaceId });
+    if (!result.success) return err(result.error);
+    this.emitSettingsChanged(projectId);
+    return ok(undefined);
+  }
+
+  /**
+   * Approves commands the user just wrote to `.emdash.json` from Emdash. `refreshed` must show
+   * exactly those commands. If it does not, or the Host refuses, the config stays pending and
+   * the user reviews it like any other change.
+   */
+  private async approveWrittenCommands(
+    project: ProjectProvider,
+    refreshed: ProjectConfigState,
+    written: EmdashExecutableConfig
+  ): Promise<void> {
+    const team = refreshed.teamConfig;
+    if (team?.status !== 'pending' || team.digest === null) return;
+    if (!sameExecutableConfig(team.commands, written)) return;
+    const approved = await project.workspaceRegistry.approveTeamConfig({
+      workspaceId: refreshed.repositoryId,
+      digest: team.digest,
+    });
+    if (!approved.success) {
+      log.warn('Could not approve the written project config', approved.error);
+    }
   }
 
   private async requireProjectRecord(

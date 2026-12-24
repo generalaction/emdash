@@ -1,3 +1,8 @@
+import {
+  emdashExecutableConfig,
+  type EmdashExecutableConfig,
+} from '@emdash/core/primitives/emdash-config/api';
+import type { WritePrecondition } from '@emdash/core/runtimes/files/api';
 import { err, ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
@@ -15,6 +20,8 @@ vi.mock('@emdash/shared/logger', () => ({
 }));
 
 const repoPath = '/repo';
+
+const etagOf = (content: string) => `etag:${content}`;
 
 function createFs(initialFiles: Record<string, string>) {
   const files = new Map(
@@ -39,7 +46,7 @@ function createFs(initialFiles: Record<string, string>) {
         content,
         truncated: false,
         totalSize: Buffer.byteLength(content),
-        etag: 'test-etag',
+        etag: etagOf(content),
       })
     );
   });
@@ -53,10 +60,38 @@ function createFs(initialFiles: Record<string, string>) {
       fs: {
         exists: ({ path }: AbsoluteKey) => exists(nativePathFromHost(path)),
         readText: ({ path }: AbsoluteKey) => readText(nativePathFromHost(path)),
-        writeFile: ({ path, content }: AbsoluteKey & { content: string }) =>
-          writeText(nativePathFromHost(path), content).then((result) =>
-            result.success ? ok(undefined) : result
-          ),
+        // Like a real host: writing needs an existing file, uploading without overwrite a missing one.
+        upload: async (
+          { path, overwrite }: AbsoluteKey & { overwrite?: boolean },
+          file: { source: AsyncIterable<Uint8Array> }
+        ) => {
+          const filePath = nativePathFromHost(path);
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of file.source) chunks.push(chunk);
+          if (files.has(filePath) && !overwrite) {
+            return err({ type: 'already-exists' as const, path: filePath });
+          }
+          return writeText(filePath, Buffer.concat(chunks).toString('utf8'));
+        },
+        writeFile: async ({
+          path,
+          content,
+          precondition,
+        }: AbsoluteKey & { content: string; precondition: WritePrecondition }) => {
+          const filePath = nativePathFromHost(path);
+          const current = files.get(filePath);
+          if (current === undefined) return err({ type: 'not-found' as const, path: filePath });
+          if (precondition.kind === 'etag' && precondition.etag !== etagOf(current)) {
+            return err({
+              type: 'etag-mismatch' as const,
+              path: filePath,
+              expected: precondition.etag,
+              actual: etagOf(current),
+            });
+          }
+          await writeText(filePath, content);
+          return ok(undefined);
+        },
       },
     } as never,
     repoPath
@@ -88,8 +123,15 @@ async function migrateProjectConfigFromProvider(
   request: {
     provider: 'conductor' | 'superset' | 'paseo' | 'codex';
     destination: 'local' | 'shared';
+    /** Defaults to what the import dialog would have shown. */
+    reviewedCommands?: EmdashExecutableConfig;
   }
 ) {
+  const shown = (await inspectProjectConfigMigrations(project)).find(
+    (migration) => migration.provider === request.provider
+  );
+  const reviewedCommands =
+    request.reviewedCommands ?? emdashExecutableConfig(shown?.settings ?? {});
   const settings = project.settings as {
     get?: () => Promise<Record<string, unknown>>;
     update?: (settings: Record<string, unknown>) => Promise<{ success: boolean }>;
@@ -97,34 +139,38 @@ async function migrateProjectConfigFromProvider(
     patchPersonalConfig?: (patch: Record<string, unknown>) => Promise<{ success: boolean }>;
     clearPersonalFields?: (fields: string[]) => Promise<{ success: boolean }>;
   };
-  return migrateProjectConfigFromProviderWithWriter(project, request, {
-    patchPersonalConfig: async (patch) => {
-      if (settings.patchPersonalConfig) {
-        const result = await settings.patchPersonalConfig(patch);
-        return result.success ? ok() : err({ type: 'error' as const });
-      }
-      const current = (await settings.get?.()) ?? {};
-      const result = await settings.update?.({
-        ...current,
-        ...patch,
-        ...(patch.scripts
-          ? {
-              scripts: {
-                ...((current.scripts as Record<string, unknown> | undefined) ?? {}),
-                ...patch.scripts,
-              },
-            }
-          : {}),
-      });
-      return result?.success !== false ? ok() : err({ type: 'error' as const });
-    },
-    clearPersonalFields: async (fields) => {
-      const result = settings.clearPersonalFields
-        ? await settings.clearPersonalFields(fields)
-        : await settings.patch?.({ clearShareableFields: fields });
-      return result?.success !== false ? ok() : err({ type: 'error' as const });
-    },
-  });
+  return migrateProjectConfigFromProviderWithWriter(
+    project,
+    { ...request, reviewedCommands },
+    {
+      patchPersonalConfig: async (patch) => {
+        if (settings.patchPersonalConfig) {
+          const result = await settings.patchPersonalConfig(patch);
+          return result.success ? ok() : err({ type: 'error' as const });
+        }
+        const current = (await settings.get?.()) ?? {};
+        const result = await settings.update?.({
+          ...current,
+          ...patch,
+          ...(patch.scripts
+            ? {
+                scripts: {
+                  ...((current.scripts as Record<string, unknown> | undefined) ?? {}),
+                  ...patch.scripts,
+                },
+              }
+            : {}),
+        });
+        return result?.success !== false ? ok() : err({ type: 'error' as const });
+      },
+      clearPersonalFields: async (fields) => {
+        const result = settings.clearPersonalFields
+          ? await settings.clearPersonalFields(fields)
+          : await settings.patch?.({ clearShareableFields: fields });
+        return result?.success !== false ? ok() : err({ type: 'error' as const });
+      },
+    }
+  );
 }
 
 describe('config migration', () => {
@@ -153,6 +199,10 @@ describe('config migration', () => {
         label: 'Conductor',
         files: ['conductor.json', '.worktreeinclude'],
         fields: ['scripts.setup', 'scripts.run', 'scripts.teardown', 'preservePatterns'],
+        settings: {
+          scripts: { setup: 'pnpm install', run: 'pnpm dev', teardown: 'pnpm cleanup' },
+          preservePatterns: ['.env', '.env.local', '!*.example'],
+        },
         unsupportedFields: ['runScriptMode', 'enterpriseDataPrivacy'],
       },
     ]);
@@ -210,6 +260,7 @@ describe('config migration', () => {
         label: 'Conductor',
         files: ['conductor.json'],
         fields: ['scripts.setup'],
+        settings: { scripts: { setup: 'pnpm install' } },
         unsupportedFields: [],
       },
     ]);
@@ -274,6 +325,13 @@ describe('config migration', () => {
         label: 'Superset',
         files: ['.superset/config.json'],
         fields: ['scripts.setup', 'scripts.run', 'scripts.teardown'],
+        settings: {
+          scripts: {
+            setup: 'bun install\ncp "$SUPERSET_ROOT_PATH/.env" .env',
+            run: './.superset/run.sh',
+            teardown: 'docker-compose down',
+          },
+        },
         unsupportedFields: [],
       },
     ]);
@@ -386,6 +444,12 @@ describe('config migration', () => {
         label: 'Paseo',
         files: ['paseo.json'],
         fields: ['scripts.setup', 'scripts.teardown'],
+        settings: {
+          scripts: {
+            setup: 'npm ci\ncp "$PASEO_SOURCE_CHECKOUT_PATH/.env" .env\nnpm run db:migrate',
+            teardown: 'npm run db:drop || true',
+          },
+        },
         unsupportedFields: [
           'scripts.test.command',
           'scripts.web.command',
@@ -517,6 +581,12 @@ describe('config migration', () => {
         label: 'Codex',
         files: ['.codex/environments/environment.toml'],
         fields: ['scripts.setup', 'scripts.teardown'],
+        settings: {
+          scripts: {
+            setup: 'npm install\n        npm run build',
+            teardown: 'docker compose down',
+          },
+        },
         unsupportedFields: ['actions.Run.command', 'actions.Run.icon'],
       },
     ]);
@@ -657,6 +727,41 @@ describe('config migration', () => {
       },
     });
     expect(fs.writeText).not.toHaveBeenCalled();
+  });
+
+  it.each(['local', 'shared'] as const)(
+    'writes nothing to %s settings when the commands changed after they were shown',
+    async (destination) => {
+      const fs = createFs({ 'conductor.json': JSON.stringify({ scripts: { setup: 'swapped' } }) });
+      const patchPersonalConfig = vi.fn().mockResolvedValue({ success: true });
+
+      const result = await migrateProjectConfigFromProvider(
+        createProject(fs, { patchPersonalConfig }),
+        { provider: 'conductor', destination, reviewedCommands: { setup: 'pnpm install' } }
+      );
+
+      expect(result).toMatchObject({
+        success: false,
+        error: { message: expect.stringContaining('changed after they were shown') },
+      });
+      expect(fs.writeText).not.toHaveBeenCalled();
+      expect(patchPersonalConfig).not.toHaveBeenCalled();
+    }
+  );
+
+  it('leaves the personal layer alone when a shared import only partly succeeds', async () => {
+    const fs = createFs({ 'conductor.json': JSON.stringify({ scripts: { setup: 'x' } }) });
+    const patchPersonalConfig = vi.fn();
+    const result = await migrateProjectConfigFromProvider(
+      createProject(fs, {
+        patchPersonalConfig,
+        clearPersonalFields: vi.fn().mockResolvedValue({ success: false }),
+      }),
+      { provider: 'conductor', destination: 'shared' }
+    );
+
+    expect(result.success).toBe(false);
+    expect(patchPersonalConfig).not.toHaveBeenCalled();
   });
 
   it('returns an error for unknown providers', async () => {

@@ -6,7 +6,7 @@ import {
 import { err, ok } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
 import { createManualClock, deferred } from '@emdash/shared/testing';
-import { defineContract } from '@emdash/wire/rpc';
+import { defineContract, WireError } from '@emdash/wire/rpc';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateTaskParams } from '@core/primitives/tasks/api';
@@ -190,6 +190,36 @@ describe('TaskService offline desktop mutations', () => {
     );
     expect(projects.requireAttached).not.toHaveBeenCalled();
   });
+});
+
+it('reports a reprovision the Host is too old for without recreating the worktree', async () => {
+  operationMocks.createWorkspaceRegistry.mockReturnValue({
+    getLive: () => ({
+      id: 'workspace-1',
+      kind: 'worktree',
+      path: '/repo/.worktrees/task',
+      parentId: 'repository',
+      config: {
+        version: '2',
+        git: { kind: 'use-branch', branchName: 'task' },
+        workspace: { kind: 'new-worktree' },
+      },
+    }),
+  });
+  const { projects, service } = makeService();
+  const deleteWorktree = vi.fn(async () => {
+    throw new WireError('CONTRACT_MISMATCH', 'Update it', { delivery: 'not-sent' });
+  });
+  const createWorktree = vi.fn();
+  projects.requireAttached.mockReturnValue(
+    ok({ workspaceRegistry: { deleteWorktree, createWorktree } }) as never
+  );
+
+  await expect(service.reprovisionWorkspace('workspace-1', { removeFirst: true })).resolves.toEqual(
+    err({ type: 'delete-failed', message: 'Update it' })
+  );
+  expect(deleteWorktree).toHaveBeenCalledWith({ workspaceId: 'workspace-1', deleteBranch: false });
+  expect(createWorktree).not.toHaveBeenCalled();
 });
 
 describe('TaskService workspace activation', () => {

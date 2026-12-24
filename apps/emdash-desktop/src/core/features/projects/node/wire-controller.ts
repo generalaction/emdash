@@ -67,6 +67,10 @@ export function createProjectsWireController(
         projectOperations.shareProjectSettingsToConfig(projectId, request),
       migrateProjectConfig: ({ projectId, request }) =>
         projectOperations.migrateProjectConfig(projectId, request),
+      approveTeamConfig: ({ projectId, digest }) =>
+        projectOperations.approveTeamConfig(projectId, digest),
+      revokeTeamConfigApproval: ({ projectId }) =>
+        projectOperations.revokeTeamConfigApproval(projectId),
       countProjectsUsingProviderAccount: ({ providerId, accountId }) =>
         projectOperations.countProjectsUsingProviderAccount(providerId, accountId),
       updateProjectConnection: ({ projectId, connectionId }) =>

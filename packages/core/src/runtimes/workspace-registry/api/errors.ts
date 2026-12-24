@@ -11,6 +11,15 @@ export const workspaceNotFoundErrorSchema = z.object({
 });
 export type WorkspaceNotFoundError = z.infer<typeof workspaceNotFoundErrorSchema>;
 
+export const approveTeamConfigErrorSchema = z.discriminatedUnion('type', [
+  workspaceNotFoundErrorSchema,
+  /** `.emdash.json` could not be read or parsed, so there is nothing to compare against. */
+  z.object({ type: z.literal('team-config-unreadable'), message: z.string() }),
+  /** The commands on disk are not the reviewed ones. */
+  z.object({ type: z.literal('team-config-changed'), message: z.string() }),
+]);
+export type ApproveTeamConfigError = z.infer<typeof approveTeamConfigErrorSchema>;
+
 /** runScript failures: unknown workspace, missing configuration, or executor rejection. */
 export const runScriptErrorSchema = z.union([
   workspaceNotFoundErrorSchema,

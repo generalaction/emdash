@@ -133,7 +133,12 @@ export type ConfigFileWatcher = {
 export function watchConfigFile(
   filePath: string,
   onChange: () => void,
-  options?: { debounceMs?: number; caseSensitive?: boolean }
+  options?: {
+    debounceMs?: number;
+    caseSensitive?: boolean;
+    /** The watch failed and is closed; no further changes are reported. */
+    onError?: (error: unknown) => void;
+  }
 ): ConfigFileWatcher {
   const debounceMs = options?.debounceMs ?? 100;
   const fileName = path.basename(filePath);
@@ -156,13 +161,18 @@ export function watchConfigFile(
       if (!disposed) onChange();
     }, debounceMs);
   });
-  return {
-    dispose() {
-      disposed = true;
-      if (timer) clearTimeout(timer);
-      watcher.close();
-    },
+  const dispose = () => {
+    disposed = true;
+    if (timer) clearTimeout(timer);
+    watcher.close();
   };
+  // Without a listener a watch error (e.g. the directory was removed) would be thrown.
+  watcher.on('error', (error) => {
+    if (disposed) return;
+    dispose();
+    options?.onError?.(error);
+  });
+  return { dispose };
 }
 
 function isErrno(error: unknown, code: string): boolean {

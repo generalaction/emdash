@@ -29,6 +29,7 @@ const controllerDeps = {
       ok({
         workspace: identity,
         tmux: false,
+        teamConfigBlocked: false,
         env: {},
       })
     ),
@@ -211,6 +212,7 @@ describe('createTerminalsWireController', () => {
       ok({
         workspace: identity,
         tmux: true,
+        teamConfigBlocked: false,
         shellSetup: 'source .workspace-env',
         env: { EMDASH_DEFAULT_BRANCH: 'main' },
       })

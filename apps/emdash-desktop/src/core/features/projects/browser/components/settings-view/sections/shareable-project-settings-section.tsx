@@ -23,6 +23,7 @@ import {
   type ShareableFieldDescriptor,
 } from '../shareable-project-settings-fields';
 import { ShareableSettingTitle } from '../shareable-setting-title';
+import { TeamConfigApproval, type TeamConfigApprovalActions } from '../team-config-approval';
 
 type ShareableSettingsSectionProps = {
   lifecycleForm: LifecycleFormState;
@@ -40,7 +41,7 @@ type ShareableSettingsSectionProps = {
   lifecycle: ProjectLifecycleDomainSnapshot;
   fileHandling: ProjectFileHandlingDomainSnapshot;
   hostActionReason: string | null;
-};
+} & TeamConfigApprovalActions;
 
 function titleCase(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
@@ -166,6 +167,8 @@ export function ShareableSettingsSection({
   lifecycle,
   fileHandling,
   hostActionReason,
+  approveTeamConfig,
+  revokeTeamConfigApproval,
 }: ShareableSettingsSectionProps) {
   const topLevelFields = SHAREABLE_FIELD_DESCRIPTORS.filter((descriptor) => !descriptor.group);
   const lifecycleFields = SHAREABLE_FIELD_DESCRIPTORS.filter(
@@ -248,6 +251,13 @@ export function ShareableSettingsSection({
             <span> for the full project config reference.</span>
           </Field.Description>
         </Field.Root>
+
+        <TeamConfigApproval
+          teamConfig={lifecycle.teamConfig}
+          teamConfigBlock={lifecycle.teamConfigBlock}
+          approveTeamConfig={approveTeamConfig}
+          revokeTeamConfigApproval={revokeTeamConfigApproval}
+        />
 
         {lifecycleFields.map((descriptor) => (
           <ShareableField

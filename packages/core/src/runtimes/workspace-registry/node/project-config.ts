@@ -1,11 +1,19 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
-import type { EmdashConfig, EmdashScriptsConfig } from '#primitives/emdash-config/api';
+import {
+  EMDASH_EXECUTABLE_FIELDS,
+  emdashExecutableConfig,
+  type EmdashConfig,
+  type EmdashExecutableConfig,
+  type EmdashScriptsConfig,
+} from '#primitives/emdash-config/api';
 import type {
   ImportLegacyLifecycleSettingsInput,
   PatchPersonalProjectConfigInput,
   PersonalProjectConfig,
   ProjectConfigSources,
   ResolvedProjectConfig,
+  TeamConfigState,
 } from '../api';
 import type { WorkspaceConfigEntry } from './config-model';
 import type { DurableWorkspaceRecord } from './persistence/record-store';
@@ -16,12 +24,56 @@ export const BUILT_IN_PRESERVE_PATTERNS: readonly string[] = [];
 
 export type ProjectConfigHostDefaults = { shellSetup?: string };
 
+/** Shown wherever a team command is skipped for lack of approval. */
+export const TEAM_CONFIG_PENDING_MESSAGE = 'Needs approval in Project Settings';
+
+/** SHA-256 over the commands in a fixed field order; null when there are none. */
+export function teamConfigDigest(commands: EmdashExecutableConfig): string | null {
+  const fields = EMDASH_EXECUTABLE_FIELDS.map((field) => [field, commands[field] ?? null]);
+  if (fields.every(([, command]) => command === null)) return null;
+  return createHash('sha256')
+    .update(JSON.stringify(Object.fromEntries(fields)))
+    .digest('hex');
+}
+
+function resolveTeamConfig(
+  config: EmdashConfig,
+  approvedDigest: string | undefined
+): TeamConfigState {
+  const commands = emdashExecutableConfig(config);
+  const digest = teamConfigDigest(commands);
+  if (digest === null) return { status: 'none', digest, commands };
+  return { status: digest === approvedDigest ? 'approved' : 'pending', digest, commands };
+}
+
+/** Team scripts that would run if the config were approved; empty unless it is pending. */
+export function withheldTeamScripts(config: {
+  resolved: ResolvedProjectConfig;
+  teamConfig?: TeamConfigState;
+}): (keyof EmdashScriptsConfig)[] {
+  const { resolved, teamConfig } = config;
+  if (teamConfig?.status !== 'pending') return [];
+  return (['prepare', 'setup', 'run', 'teardown'] as const).filter(
+    (script) => teamConfig.commands[script] !== undefined && resolved[script] === undefined
+  );
+}
+
+/**
+ * The one place team commands become executable. Every executor (activation, teardown,
+ * manual runs, session shell setup, automations) takes its commands from this result, so
+ * a config that is not approved is stripped here and nowhere else.
+ */
 export function resolveProjectConfig(input: {
   personalConfig: PersonalProjectConfig;
   workspaceConfig: EmdashConfig;
   hostSettings: ProjectConfigHostDefaults;
   untrusted?: boolean;
-}): { resolved: ResolvedProjectConfig } {
+}): { resolved: ResolvedProjectConfig; teamConfig: TeamConfigState } {
+  const teamConfig = resolveTeamConfig(
+    input.workspaceConfig,
+    input.personalConfig.approvedTeamConfigDigest
+  );
+  const teamCommandsAllowed = teamConfig.status !== 'pending';
   const personalPreservePatterns = input.personalConfig.preservePatterns;
   const teamPreservePatterns = input.workspaceConfig.preservePatterns;
   const resolved = {
@@ -41,15 +93,15 @@ export function resolveProjectConfig(input: {
     const team = input.workspaceConfig.scripts?.[script];
     if (personal !== undefined) {
       resolved[script] = { value: personal, from: 'personal' };
-    } else if (team !== undefined) {
-      resolved[script] = { value: team, from: 'team' };
+    } else if (team !== undefined && teamCommandsAllowed) {
+      resolved[script] = { value: teamConfig.commands[script] ?? '', from: 'team' };
     }
   }
 
   const teamShellSetup = input.workspaceConfig.shellSetup;
   const hostShellSetup = input.hostSettings.shellSetup;
-  if (teamShellSetup !== undefined) {
-    resolved.shellSetup = { value: teamShellSetup, from: 'team' };
+  if (teamShellSetup !== undefined && teamCommandsAllowed) {
+    resolved.shellSetup = { value: teamConfig.commands.shellSetup ?? '', from: 'team' };
   } else if (hostShellSetup !== undefined) {
     resolved.shellSetup = { value: hostShellSetup, from: 'host-default' };
   }
@@ -74,7 +126,7 @@ export function resolveProjectConfig(input: {
     resolved.autoRunRun = { value: false, from: 'built-in' };
   }
 
-  return { resolved };
+  return { resolved, teamConfig };
 }
 
 /**

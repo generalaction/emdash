@@ -40,15 +40,13 @@ const SCRIPT_STEP_IDS: ReadonlySet<WorkspaceLifecycleStepInfo['id']> = new Set([
   'teardown',
 ]);
 
-const STATUS_ICONS: Record<
-  Exclude<WorkspaceLifecycleStepInfo['status'], 'skipped'>,
-  ScriptStatusKind
-> = {
+const STATUS_ICONS: Record<WorkspaceLifecycleStepInfo['status'], ScriptStatusKind> = {
   pending: 'waiting',
   running: 'in-progress',
   succeeded: 'success',
   failed: 'error',
   cancelled: 'cancelled',
+  skipped: 'cancelled',
 };
 
 function stepDescription(step: WorkspaceLifecycleStepInfo): string {
@@ -128,13 +126,12 @@ export function ActivityBadgeView({
   retryingScript = null,
   now = Date.now(),
 }: ActivityBadgeViewProps) {
-  // fetch-refs is durable but advisory — never displayed; skipped steps are hidden.
+  // fetch-refs is durable but advisory — never displayed. Skipped steps are hidden, except
+  // scripts that say why they did not run.
   const visible = steps.filter(
-    (
-      step
-    ): step is WorkspaceLifecycleStepInfo & {
-      status: Exclude<WorkspaceLifecycleStepInfo['status'], 'skipped'>;
-    } => step.id !== 'fetch-refs' && step.status !== 'skipped'
+    (step) =>
+      step.id !== 'fetch-refs' &&
+      (step.status !== 'skipped' || (SCRIPT_STEP_IDS.has(step.id) && step.message !== undefined))
   );
   if (visible.length === 0) return null;
 
@@ -176,7 +173,7 @@ export function ActivityBadgeView({
                   )}
                 </span>
                 <span className="w-full truncate text-left text-[11px] text-foreground-muted">
-                  {stepDescription(step)}
+                  {step.status === 'skipped' ? step.message : stepDescription(step)}
                 </span>
                 {step.status === 'failed' && step.message ? (
                   <span className="w-full truncate text-left text-[11px] text-foreground-destructive">

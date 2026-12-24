@@ -11,6 +11,7 @@ import { SettingsPanel } from '@core/features/projects/browser/components/settin
 import { TaskList } from '@core/features/projects/browser/components/task-view/task-list';
 import { ProjectWorkspacesView } from '@core/features/projects/browser/components/workspaces-view/project-workspaces-view';
 import type { ProjectView } from '@core/features/projects/browser/stores/project-view';
+import { TeamConfigNotice } from '@core/features/projects/contributions/browser/team-config-notice';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
@@ -52,6 +53,7 @@ export const ActiveProject = observer(function ActiveProject() {
       : projectViewItems;
   return (
     <div className="flex min-h-0 w-full flex-col gap-6">
+      {activeView !== 'settings' && <TeamConfigNotice projectId={projectId} />}
       <PillTabs
         items={items}
         value={activeView}

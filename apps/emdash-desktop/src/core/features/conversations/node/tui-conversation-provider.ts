@@ -153,7 +153,8 @@ export class TuiConversationProvider implements ConversationProvider {
       launchContext.data.workspaceConfig.git.isFork === true;
     const trustWorkspace =
       !isUntrustedForkPr &&
-      (conversation.autoApprove === true || taskSettings?.autoTrustWorktrees === true);
+      (conversation.autoApprove === true ||
+        (taskSettings?.autoTrustWorktrees === true && !launchContext.data.teamConfigBlocked));
     const providerVars = {
       ...(providerConfig?.env ?? {}),
       ...colorEnv,

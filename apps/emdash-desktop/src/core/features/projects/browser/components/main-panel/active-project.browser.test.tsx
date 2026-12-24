@@ -10,12 +10,14 @@ import { ActiveProject } from './active-project';
 const state = vi.hoisted(() => ({
   view: undefined as ProjectViewStore | undefined,
   provider: 'github',
+  teamConfigBlock: null as string | null,
+  navigate: vi.fn(),
 }));
 
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   asAvailableProject: () => ({ project: { id: 'project-1' } }),
   getProjectManagerStore: () => undefined,
-  getProjectSettingsStore: () => undefined,
+  getProjectSettingsStore: () => ({ teamConfigBlock: state.teamConfigBlock }),
   getProjectStore: () => ({}),
   getProjectViewStore: () => state.view,
 }));
@@ -26,6 +28,7 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
 
 vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
   useCurrentViewParams: () => ({ params: { projectId: 'project-1' } }),
+  useNavigate: () => ({ navigate: state.navigate }),
 }));
 
 vi.mock('@core/features/projects/browser/components/pr-view/pr-view', () => ({
@@ -60,6 +63,8 @@ describe('ActiveProject section state', () => {
 
   beforeEach(() => {
     state.provider = 'github';
+    state.teamConfigBlock = null;
+    state.navigate.mockClear();
     handle = createHandle('settings');
     state.view = new ProjectViewStore(handle);
     host = document.createElement('div');
@@ -83,6 +88,29 @@ describe('ActiveProject section state', () => {
     expect(tabs.map((tab) => tab.textContent)).not.toContain(
       provider === 'gitlab' ? 'Pull Requests' : 'Merge Requests'
     );
+  });
+
+  it.each([
+    ['approval-required', 'Review commands'],
+    ['host-outdated', 'Open settings'],
+  ])('shows skipped commands (%s) outside settings and leads there', async (block, action) => {
+    const notice = () => host.querySelector<HTMLElement>('[data-team-config-notice]');
+    handle.update((value) => ({ ...value, activeView: 'tasks' }));
+    await act(async () => root.render(<ActiveProject />));
+    expect(notice()).toBeNull();
+    await act(async () => root.render(null));
+
+    state.teamConfigBlock = block;
+    await act(async () => root.render(<ActiveProject />));
+    expect(notice()?.dataset.teamConfigNotice).toBe(block);
+    const button = notice()?.querySelector('button');
+    expect(button?.textContent).toBe(action);
+
+    // Settings has the review itself, so the notice would only repeat it.
+    await act(async () => button?.click());
+    expect(handle.value.activeView).toBe('settings');
+    expect(state.navigate).toHaveBeenCalledOnce();
+    expect(notice()).toBeNull();
   });
 
   it('starts from persisted selection and switches sections without changing the URL', async () => {

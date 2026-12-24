@@ -20,6 +20,7 @@ import {
 } from '@core/features/workspaces/api/node/registry';
 import { tombstoneWorkspaceRow } from '@core/features/workspaces/api/node/registry/workspace-tombstones';
 import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
+import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import type { MutationAck, MutationError } from '@core/primitives/wire/api/mutations';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
@@ -187,10 +188,16 @@ async function removeWorkspaceThroughRegistry(
       });
     }
     const verb = client.data.workspaceRegistry;
-    const removed =
-      params.workspace.kind === 'worktree'
-        ? await verb.deleteWorktree({ workspaceId, deleteBranch: params.deleteBranch ?? false })
-        : await verb.deleteWorkspace({ workspaceId });
+    let removed: Result<void, DeleteVerbError>;
+    try {
+      removed =
+        params.workspace.kind === 'worktree'
+          ? await verb.deleteWorktree({ workspaceId, deleteBranch: params.deleteBranch ?? false })
+          : await verb.deleteWorkspace({ workspaceId });
+    } catch (error) {
+      if (!isContractMismatch(error)) throw error;
+      return err({ type: 'delete-failed', message: error.message });
+    }
     if (!removed.success) {
       if (removed.error.type === 'host-unreachable') {
         return err({

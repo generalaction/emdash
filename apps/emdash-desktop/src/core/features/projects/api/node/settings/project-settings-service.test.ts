@@ -12,7 +12,15 @@ const sharingMocks = vi.hoisted(() => ({
     sourceWorkspaceId: 'repo-1',
     files: {},
   })),
-  write: vi.fn(async () => ({ success: true as const, data: ['scripts.setup'] as const })),
+  write: vi.fn(async () => ({
+    success: true as const,
+    data: {
+      fields: ['scripts.setup'],
+      commands: { setup: 'old setup' } as Record<string, string>,
+      keptCommands: {} as Record<string, string>,
+    },
+  })),
+  migrate: vi.fn(),
 }));
 
 vi.mock('../../../node/settings/sharing/project-settings-target-resolver', () => ({
@@ -38,6 +46,11 @@ const registryMocks = vi.hoisted(() => ({
 vi.mock('@core/features/workspaces/api/node/registry', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createWorkspaceRegistry: () => ({ getLive: registryMocks.getLive }),
+}));
+
+vi.mock('../../../node/settings/sharing/config-migration', () => ({
+  inspectProjectConfigMigrations: vi.fn(async () => []),
+  migrateProjectConfigFromProvider: sharingMocks.migrate,
 }));
 
 vi.mock('../../../node/settings/sharing/share-project-settings-to-config', () => ({
@@ -87,6 +100,8 @@ function fixture() {
   const patchPersonalProjectConfig = vi.fn(async () => ok(configState()));
   const refreshProjectConfig = vi.fn(async () => ok(configState()));
   const getProjectConfig = vi.fn(async () => ok(configState()));
+  const approveTeamConfig = vi.fn(async () => ok(configState()));
+  const revokeTeamConfigApproval = vi.fn(async () => ok(configState()));
   const createWorkspace = vi.fn(async () => ok({} as never));
   const configSource = {};
   const projectConfigState = vi.fn(() => ({
@@ -129,6 +144,8 @@ function fixture() {
       createWorkspace,
       patchPersonalProjectConfig,
       refreshProjectConfig,
+      approveTeamConfig,
+      revokeTeamConfigApproval,
       projectConfig: { state: projectConfigState },
     },
   };
@@ -167,6 +184,8 @@ function fixture() {
     readDurable,
     patchPersonalProjectConfig,
     refreshProjectConfig,
+    approveTeamConfig,
+    revokeTeamConfigApproval,
     getProjectConfig,
     createWorkspace,
     projectConfigState,
@@ -177,7 +196,10 @@ function fixture() {
 beforeEach(() => {
   vi.clearAllMocks();
   registryMocks.getLive.mockReturnValue({ kind: 'repository' });
-  sharingMocks.write.mockResolvedValue({ success: true, data: ['scripts.setup'] });
+  sharingMocks.write.mockResolvedValue({
+    success: true,
+    data: { fields: ['scripts.setup'], commands: { setup: 'old setup' }, keptCommands: {} },
+  });
 });
 
 describe('ProjectSettingsService personal lifecycle writes', () => {
@@ -508,6 +530,98 @@ describe('ProjectSettingsService sharing orchestration', () => {
     );
     expect(refreshProjectConfig).not.toHaveBeenCalled();
     expect(patchPersonalProjectConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProjectSettingsService team config approval', () => {
+  const withTeam = (status: 'pending' | 'approved', commands: Record<string, string>) =>
+    ok({ ...configState(), teamConfig: { status, digest: 'on-disk', commands } }) as never;
+  const share = (service: ProjectSettingsService) =>
+    service.shareProjectSettingsToConfig('project-1', {
+      target: { type: 'project' },
+      fields: ['scripts.setup'],
+    });
+
+  it('approves exactly the commands it shared', async () => {
+    const { service, refreshProjectConfig, approveTeamConfig } = fixture();
+    refreshProjectConfig.mockResolvedValueOnce(withTeam('pending', { setup: 'old setup' }));
+
+    expect((await share(service)).success).toBe(true);
+    expect(approveTeamConfig).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'repo-1',
+      digest: 'on-disk',
+    });
+  });
+
+  it('leaves the config pending when the file is not what it wrote', async () => {
+    const { service, refreshProjectConfig, approveTeamConfig } = fixture();
+    refreshProjectConfig.mockResolvedValueOnce(withTeam('pending', { setup: 'someone else' }));
+
+    expect((await share(service)).success).toBe(true);
+    expect(approveTeamConfig).not.toHaveBeenCalled();
+  });
+
+  it('does not approve unreviewed commands that were already in the file', async () => {
+    const { service, getProjectConfig, refreshProjectConfig, approveTeamConfig } = fixture();
+    const written = { setup: 'old setup', prepare: 'theirs' };
+    sharingMocks.write.mockResolvedValue({
+      success: true,
+      data: {
+        fields: ['scripts.setup'],
+        commands: written,
+        keptCommands: { prepare: 'theirs' },
+      },
+    });
+    getProjectConfig.mockResolvedValue(withTeam('pending', { prepare: 'theirs' }));
+    refreshProjectConfig.mockResolvedValue(withTeam('pending', written));
+    expect((await share(service)).success).toBe(true);
+    expect(approveTeamConfig).not.toHaveBeenCalled();
+
+    // Once they were approved, sharing one more command keeps the approval going.
+    getProjectConfig.mockResolvedValue(withTeam('approved', { prepare: 'theirs' }));
+    expect((await share(service)).success).toBe(true);
+    expect(approveTeamConfig).toHaveBeenCalledOnce();
+  });
+
+  it('approves a shared import, and nothing for a failed or personal one', async () => {
+    const { service, getProjectConfig, refreshProjectConfig, approveTeamConfig } = fixture();
+    getProjectConfig.mockResolvedValue(ok({ ...configState(), personalConfig: {} }) as never);
+    refreshProjectConfig.mockResolvedValue(withTeam('pending', { setup: 'npm ci' }));
+    const migration = { settings: { scripts: { setup: 'npm ci' } } };
+    const migrate = (destination: 'local' | 'shared') =>
+      service.migrateProjectConfig('project-1', {
+        provider: 'codex',
+        destination,
+        reviewedCommands: { setup: 'npm ci' },
+      });
+
+    sharingMocks.migrate.mockResolvedValueOnce(ok(migration));
+    expect((await migrate('local')).success).toBe(true);
+    sharingMocks.migrate.mockResolvedValueOnce(err({ type: 'write-config-failed', message: 'x' }));
+    expect((await migrate('shared')).success).toBe(false);
+    expect(approveTeamConfig).not.toHaveBeenCalled();
+
+    sharingMocks.migrate.mockResolvedValueOnce(ok(migration));
+    expect((await migrate('shared')).success).toBe(true);
+    expect(approveTeamConfig).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'repo-1',
+      digest: 'on-disk',
+    });
+  });
+
+  it('passes the reviewed digest through and reports a refusal', async () => {
+    const { service, approveTeamConfig, revokeTeamConfigApproval } = fixture();
+    expect(await service.approveTeamConfig('project-1', 'reviewed')).toEqual(ok(undefined));
+    expect(approveTeamConfig).toHaveBeenCalledWith({ workspaceId: 'repo-1', digest: 'reviewed' });
+
+    approveTeamConfig.mockResolvedValueOnce(
+      err({ type: 'team-config-changed', message: 'changed' }) as never
+    );
+    expect(await service.approveTeamConfig('project-1', 'stale')).toEqual(
+      err({ type: 'team-config-approval-failed', message: 'changed' })
+    );
+    expect(await service.revokeTeamConfigApproval('project-1')).toEqual(ok(undefined));
+    expect(revokeTeamConfigApproval).toHaveBeenCalledWith({ workspaceId: 'repo-1' });
   });
 });
 

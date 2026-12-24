@@ -24,6 +24,8 @@ export function createWorkspaceRegistryController(runtime: WorkspaceRegistryRunt
     getProjectConfig: (input) => runtime.getProjectConfig(input),
     refreshProjectConfig: (input) => runtime.refreshProjectConfig(input),
     patchPersonalProjectConfig: (input) => runtime.patchPersonalProjectConfig(input),
+    approveTeamConfig: (input) => runtime.approveTeamConfig(input),
+    revokeTeamConfigApproval: (input) => runtime.revokeTeamConfigApproval(input),
     importLegacyLifecycleSettings: (input) => runtime.importLegacyLifecycleSettings(input),
     activateWorkspace: (input) => runtime.activateWorkspace(input),
     cleanArtifacts: (input) => runtime.cleanArtifacts(input),

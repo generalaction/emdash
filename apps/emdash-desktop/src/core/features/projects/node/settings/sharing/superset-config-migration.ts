@@ -75,6 +75,7 @@ function toSupersetMigration(data: SupersetMigrationData): ProjectConfigMigratio
     label: 'Superset',
     files: data.files,
     fields: data.fields,
+    settings: data.settings,
     unsupportedFields: data.unsupportedFields,
   };
 }

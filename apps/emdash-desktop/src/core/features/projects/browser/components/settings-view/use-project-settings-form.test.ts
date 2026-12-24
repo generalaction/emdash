@@ -36,6 +36,7 @@ function domains(setup: string): ProjectSettingsDomains {
       },
       sources: { prepare: [], setup: [], run: [], teardown: [] },
       writeTargets: [],
+      teamConfigBlock: null,
     },
     fileHandling: {
       personal: {},

@@ -266,3 +266,156 @@ it('sends the exact legacy rename on earlier channels and restores attribution a
     await scope.dispose();
   }
 });
+
+it('refuses calls that would run team commands on 13.6 and leaves everything else alone', async () => {
+  const scope = createScope();
+  const requests: string[] = [];
+  let version = '13.6.0';
+  let resolved: Record<string, unknown> | null = {};
+  const registry = workspaceWireContract.workspaceRegistry;
+  const contract = defineContract({
+    initialize: workspaceWireContract.initialize,
+    workspaceRegistry: defineContract({
+      getProjectConfig: registry.getProjectConfig,
+      activateWorkspace: registry.activateWorkspace,
+      runScript: registry.runScript,
+      deactivateWorkspace: registry.deactivateWorkspace,
+      deleteWorkspace: registry.deleteWorkspace,
+      deleteWorktree: registry.deleteWorktree,
+    }),
+  });
+  const base = {
+    preservePatterns: { value: ['.env'], from: 'team' },
+    env: { value: {}, from: 'built-in' },
+    autoRunSetup: { value: true, from: 'built-in' },
+    autoRunRun: { value: false, from: 'built-in' },
+  };
+  const notFound = { type: 'workspace-not-found' as const, workspaceId: 'w' };
+  const connection = new HostRuntimeConnection({
+    scope,
+    clock: systemClock,
+    openTimeoutMs: 2000,
+    initializeTimeoutMs: 2000,
+    healthTimeoutMs: 2000,
+    onDisconnect() {},
+    onRequestTimeout() {},
+    open: async () => {
+      const { left, right } = memoryTransportPair();
+      scope.add(
+        right.onMessage((message) => {
+          if (message.kind === 'call' && message.path !== 'initialize') {
+            requests.push(message.path.replace('workspaceRegistry.', ''));
+          }
+        })
+      );
+      scope.add(
+        serve(
+          right,
+          createController(contract, {
+            initialize: ({ protocolVersion }) => {
+              const result = negotiateProtocol(protocolVersion, version);
+              if (!result.compatible) throw new Error('incompatible major');
+              return ok({
+                ...result,
+                protocolVersion: version,
+                server: { appVersion: 'test', daemonId: 'test', startedAt: 0 },
+              });
+            },
+            workspaceRegistry: {
+              getProjectConfig: () => {
+                if (resolved === null) throw new Error('config read failed');
+                return ok({
+                  workspaceId: 'w',
+                  repositoryId: 'w',
+                  resolved: { ...base, ...resolved },
+                  personalConfig: {},
+                  sources: {
+                    preservePatterns: [],
+                    prepare: [],
+                    setup: [],
+                    run: [],
+                    teardown: [],
+                    shellSetup: [],
+                  },
+                  legacyDesktopSettingsMigrated: true,
+                } as never);
+              },
+              activateWorkspace: () => err(notFound),
+              runScript: () => err(notFound),
+              deactivateWorkspace: () => ok(undefined),
+              deleteWorkspace: () => ok(undefined),
+              deleteWorktree: () => ok(undefined),
+            },
+          })
+        )
+      );
+      return left;
+    },
+  });
+  const target = { kind: 'ssh', sshConnectionId: 'test', socketPath: '/test' } as const;
+  const client = connection.client.workspaceRegistry;
+  const start = {
+    activateWorkspace: () => client.activateWorkspace({ workspaceId: 'w' }),
+    runScript: () => client.runScript({ workspaceId: 'w', script: 'run', provenance: 'manual' }),
+  };
+  const teardown = {
+    deactivateWorkspace: () => client.deactivateWorkspace({ workspaceId: 'w' }),
+    deleteWorkspace: () => client.deleteWorkspace({ workspaceId: 'w' }),
+    deleteWorktree: () => client.deleteWorktree({ workspaceId: 'w', deleteBranch: false }),
+  };
+  const all = { ...start, ...teardown };
+  const expectRefused = async (calls: Record<string, () => Promise<unknown>>) => {
+    for (const call of Object.values(calls)) {
+      await expect(call()).rejects.toMatchObject({
+        code: 'CONTRACT_MISMATCH',
+        delivery: 'not-sent',
+        message: expect.stringContaining('Update this machine’s workspace server'),
+      });
+      expect(requests.splice(0)).toEqual(['getProjectConfig']);
+    }
+  };
+  const expectSent = async (calls: Record<string, () => Promise<unknown>>) => {
+    for (const [name, call] of Object.entries(calls)) {
+      await call();
+      expect(requests.splice(0)).toEqual(['getProjectConfig', name]);
+    }
+  };
+  try {
+    await connection.establish(target, scope.signal);
+    for (const field of ['prepare', 'setup', 'run', 'teardown', 'shellSetup']) {
+      resolved = { [field]: { value: 'x', from: 'team' } };
+      await expectRefused(start);
+      await (field === 'teardown' ? expectRefused : expectSent)(teardown);
+    }
+    // A personal teardown would still run behind the team shell setup.
+    resolved = {
+      teardown: { value: 'mine', from: 'personal' },
+      shellSetup: { value: 'x', from: 'team' },
+    };
+    await expectRefused(all);
+    // No team commands: personal, host and blank team values all keep working.
+    resolved = {
+      setup: { value: 'mine', from: 'personal' },
+      run: { value: '', from: 'team' },
+      teardown: { value: 'mine', from: 'personal' },
+      shellSetup: { value: 'source host', from: 'host-default' },
+    };
+    await expectSent(all);
+    // A config that cannot be read is not treated as safe.
+    resolved = null;
+    for (const call of Object.values(all)) {
+      await expect(call()).rejects.toThrow();
+      expect(requests.splice(0)).toEqual(['getProjectConfig']);
+    }
+
+    // The decision follows the current channel: an updated Host does its own gating.
+    version = '13.7.0';
+    await connection.establish(target, scope.signal);
+    for (const [name, call] of Object.entries(all)) {
+      await call();
+      expect(requests.splice(0)).toEqual([name]);
+    }
+  } finally {
+    await scope.dispose();
+  }
+});

@@ -25,6 +25,7 @@ describe('buildTaskProviders', () => {
               path: '/remote/worktree',
             },
             tmux: false,
+            teamConfigBlocked: false,
             env: {},
           }),
       },

@@ -1,4 +1,7 @@
-import type { EmdashConfig } from '@emdash/core/primitives/emdash-config/api';
+import type {
+  EmdashConfig,
+  EmdashExecutableConfig,
+} from '@emdash/core/primitives/emdash-config/api';
 import type { Result } from '@emdash/shared';
 import z from 'zod';
 import { normalizeBranchPrefix } from '@core/primitives/tasks/api';
@@ -128,6 +131,8 @@ export type ProjectConfigMigration = {
   label: string;
   files: string[];
   fields: ShareableProjectSettingsWriteField[];
+  /** The values to import, shown before the import runs. */
+  settings: ShareableProjectSettings;
   unsupportedFields: string[];
 };
 
@@ -136,4 +141,6 @@ export type ProjectConfigMigrationDestination = 'local' | 'shared';
 export type MigrateProjectConfigRequest = {
   provider: ProjectConfigMigrationProvider;
   destination: ProjectConfigMigrationDestination;
+  /** The commands shown to the user; the import is refused if the source no longer matches. */
+  reviewedCommands: EmdashExecutableConfig;
 };

@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { deferred, type Deferred } from '@emdash/shared/testing';
@@ -834,6 +836,64 @@ describe('WorkspaceScanScheduler', () => {
       expect(watcher.roots.size).toBe(0);
     } finally {
       await scheduler.dispose();
+    }
+  });
+});
+
+describe('project root config watch', () => {
+  it('reports edits of an idle root, not of worktrees, and stops with the root', async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'scheduler-config-')));
+    const target = (id: string, kind: ScanTarget['kind']): ScanTarget => ({
+      id,
+      kind,
+      path: path.join(root, id),
+      parentId: kind === 'worktree' ? 'repo' : null,
+      gitAdminName: null,
+      observedStatus: 'present',
+      lastObservedAt: 0,
+    });
+    let targets = [
+      target('repo', 'repository'),
+      target('dir', 'directory'),
+      target('wt', 'worktree'),
+    ];
+    for (const { path: dir } of targets) await mkdir(dir);
+    const changed: string[] = [];
+    const scheduler = new WorkspaceScanScheduler({
+      watcher: null,
+      execute: async () => {},
+      listTargets: () => targets,
+      isActive: () => false,
+      onConfigFileChange: (id) => changed.push(id),
+    });
+    const edit = async (id: string) => {
+      // Editors and git replace the file instead of writing into it.
+      const file = path.join(root, id, '.emdash.json');
+      await writeFile(`${file}.tmp`, '{}');
+      await rename(`${file}.tmp`, file);
+    };
+    try {
+      await scheduler.start();
+      // Every new watch starts with a reread.
+      expect(changed.splice(0)).toEqual(['repo', 'dir']);
+      scheduler.syncWatches();
+      expect(changed).toEqual([]);
+
+      await edit('wt');
+      await writeFile(path.join(root, 'repo', 'other.json'), '{}');
+      await edit('repo');
+      await edit('dir');
+      await vi.waitFor(() => expect([...changed].sort()).toEqual(['dir', 'repo']));
+
+      changed.length = 0;
+      targets = [{ ...targets[0]!, observedStatus: 'missing' }, targets[1]!];
+      scheduler.syncWatches();
+      await edit('repo');
+      await edit('dir');
+      await vi.waitFor(() => expect(changed).toEqual(['dir']));
+    } finally {
+      await scheduler.dispose();
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

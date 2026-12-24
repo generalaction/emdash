@@ -7,6 +7,7 @@ export {
 export { workspaceRegistryContract, type WorkspaceRegistryContract } from './contract';
 export {
   activateWorkspaceErrorSchema,
+  approveTeamConfigErrorSchema,
   cleanArtifactsErrorSchema,
   createWorkspaceErrorSchema,
   createWorktreeErrorSchema,
@@ -17,6 +18,7 @@ export {
   updateWorktreeErrorSchema,
   workspaceNotFoundErrorSchema,
   type ActivateWorkspaceError,
+  type ApproveTeamConfigError,
   type CleanArtifactsError,
   type CreateWorkspaceError,
   type CreateWorktreeError,
@@ -29,6 +31,7 @@ export {
 } from './errors';
 export {
   activateWorkspaceInputSchema,
+  approveTeamConfigInputSchema,
   cleanArtifactsInputSchema,
   createWorkspaceInputSchema,
   createWorktreeInputSchema,
@@ -48,7 +51,9 @@ export {
   refreshWorkspacesInputSchema,
   retryableLifecycleStepSchema,
   retryStepInputSchema,
+  revokeTeamConfigApprovalInputSchema,
   runScriptInputSchema,
+  teamConfigStateSchema,
   updateWorktreeInputSchema,
   workspaceCreateOutcomeSchema,
   workspaceCreationSchema,
@@ -71,6 +76,7 @@ export {
   workspaceUsageErrorSchema,
   workspaceUsageSchema,
   type ActivateWorkspaceInput,
+  type ApproveTeamConfigInput,
   type CleanArtifactsInput,
   type CreateWorkspaceInput,
   type CreateWorktreeInput,
@@ -90,7 +96,9 @@ export {
   type RefreshWorkspacesInput,
   type RetryableLifecycleStep,
   type RetryStepInput,
+  type RevokeTeamConfigApprovalInput,
   type RunScriptInput,
+  type TeamConfigState,
   type UpdateWorktreeInput,
   type WorkspaceCreateOutcome,
   type WorkspaceCreation,

@@ -135,8 +135,10 @@ export async function migrateAncientProjectConfig({
 
   if (legacy && !shareableAlreadyMigrated) {
     if ((await git?.isFileCleanlyTracked(configPath)) === false) {
-      const legacyShareable = emdashConfigSchema.parse(legacy);
-      nextShareable = legacyShareable;
+      // Commands stay in the file: copied into personal settings, they would run without the
+      // approval that `.emdash.json` commands need.
+      const { preservePatterns } = emdashConfigSchema.parse(legacy);
+      nextShareable = preservePatterns === undefined ? {} : { preservePatterns };
     }
   }
 
