@@ -38,8 +38,13 @@ const storedRemovalAttempt = defineVersionedSchema()
   .initial('1', z.object({ version: z.literal('1'), value: workspaceRemovalAttemptSchema }))
   .build();
 
-const personalProjectConfigV1Schema = personalProjectConfigSchema.omit({ env: true });
+const personalProjectConfigV1Schema = personalProjectConfigSchema.omit({
+  env: true,
+  approvedTeamConfigDigest: true,
+});
 
+// approvedTeamConfigDigest is an optional addition to v2. A new version would make this column
+// unreadable to an older server after a downgrade; without the field it is simply unapproved.
 const storedPersonalProjectConfig = defineVersionedSchema()
   .initial('1', z.object({ version: z.literal('1'), value: personalProjectConfigV1Schema }))
   .version(

@@ -22,6 +22,7 @@ import {
   type WorkspaceRegistryDb,
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
+import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
 import type { ObservedScriptRun, ScriptRunsObserver } from '../scripts-plane';
 import { createWorkspaceRegistryController } from './controller';
@@ -126,6 +127,7 @@ describe('workspace registry activation lifecycle', () => {
       path: workspacePath,
     });
     expect(created.success).toBe(true);
+    await approveCurrentTeamConfig(wire.client, `ws-${name}`);
     if (scripts.run) {
       const toggled = await wire.client.patchPersonalProjectConfig({
         workspaceId: `ws-${name}`,

@@ -1,3 +1,4 @@
+import type { WritePrecondition } from '@emdash/core/runtimes/files/api';
 import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nativePathFromHost } from '@core/primitives/desktop-runtime/api';
@@ -36,6 +37,8 @@ vi.mock('@emdash/shared/logger', () => {
 const repoPath = '/repo';
 const configPath = `${repoPath}/.emdash.json`;
 
+const etagOf = (content: string) => `etag:${content}`;
+
 function createMemoryFileSystem(initialFiles: Record<string, string> = {}) {
   const files = new Map(
     Object.entries(initialFiles).map(([filePath, content]) => [
@@ -56,7 +59,7 @@ function createMemoryFileSystem(initialFiles: Record<string, string> = {}) {
       content,
       truncated: false,
       totalSize: Buffer.byteLength(content),
-      etag: 'test-etag',
+      etag: etagOf(content),
     });
   });
   const writeText = vi.fn(async (filePath: string, content: string) => {
@@ -67,10 +70,43 @@ function createMemoryFileSystem(initialFiles: Record<string, string> = {}) {
     readText(nativePathFromHost(path))
   );
   const writeFile = vi.fn(
-    ({ path, content }: { path: Parameters<typeof nativePathFromHost>[0]; content: string }) =>
-      writeText(nativePathFromHost(path), content).then((result) =>
-        result.success ? ok(undefined) : result
-      )
+    async ({
+      path,
+      content,
+      precondition,
+    }: {
+      path: Parameters<typeof nativePathFromHost>[0];
+      content: string;
+      precondition: WritePrecondition;
+    }) => {
+      const filePath = nativePathFromHost(path);
+      const current = files.get(filePath);
+      if (current === undefined) return err({ type: 'not-found' as const, path: filePath });
+      if (precondition.kind === 'etag' && precondition.etag !== etagOf(current)) {
+        return err({
+          type: 'etag-mismatch' as const,
+          path: filePath,
+          expected: precondition.etag,
+          actual: etagOf(current),
+        });
+      }
+      await writeText(filePath, content);
+      return ok(undefined);
+    }
+  );
+  const upload = vi.fn(
+    async (
+      { path, overwrite }: { path: Parameters<typeof nativePathFromHost>[0]; overwrite?: boolean },
+      file: { source: AsyncIterable<Uint8Array> }
+    ) => {
+      const filePath = nativePathFromHost(path);
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of file.source) chunks.push(chunk);
+      if (files.has(filePath) && !overwrite) {
+        return err({ type: 'already-exists' as const, path: filePath });
+      }
+      return writeText(filePath, Buffer.concat(chunks).toString('utf8'));
+    }
   );
   const scope = filesClientScope(
     {
@@ -78,6 +114,8 @@ function createMemoryFileSystem(initialFiles: Record<string, string> = {}) {
         exists: ({ path }: { path: Parameters<typeof nativePathFromHost>[0] }) =>
           exists(nativePathFromHost(path)),
         readText: clientReadText,
+        // Like a real host: writing needs an existing file, uploading without overwrite a missing one.
+        upload,
         writeFile,
       },
     } as never,
@@ -143,7 +181,11 @@ describe('shareProjectSettingsToConfig', () => {
 
     expect(result).toEqual({
       success: true,
-      data: ['preservePatterns', 'scripts.setup', 'scripts.run'],
+      data: {
+        fields: ['preservePatterns', 'scripts.setup', 'scripts.run'],
+        commands: { setup: 'pnpm install', run: 'pnpm dev' },
+        keptCommands: {},
+      },
     });
     expect(write).toHaveBeenCalledWith(
       configPath,
@@ -174,7 +216,11 @@ describe('shareProjectSettingsToConfig', () => {
 
     expect(result).toEqual({
       success: true,
-      data: ['preservePatterns', 'scripts.prepare', 'scripts.run'],
+      data: {
+        fields: ['preservePatterns', 'scripts.prepare', 'scripts.run'],
+        commands: { prepare: 'pnpm install', run: 'pnpm dev' },
+        keptCommands: {},
+      },
     });
     expect(JSON.parse(fileSystem.content('.emdash.json') ?? '{}')).toEqual({
       preservePatterns: [],
@@ -220,16 +266,43 @@ describe('shareProjectSettingsToConfig', () => {
       { preservePatterns: ['.env.local'] }
     );
 
-    expect(result).toEqual({ success: true, data: ['preservePatterns'] });
+    expect(result).toEqual({
+      success: true,
+      data: { fields: ['preservePatterns'], commands: {}, keptCommands: {} },
+    });
     expect(write).toHaveBeenCalledWith(
       configPath,
       `${JSON.stringify({ preservePatterns: ['.env.local'] }, null, 2)}\n`
     );
   });
 
-  it('returns an error when the filesystem reports an unsuccessful write', async () => {
-    const fileSystem = createMemoryFileSystem();
-    vi.mocked(fileSystem.client.fs.writeFile).mockResolvedValue(
+  it('reports commands that were already in the file separately from the shared ones', async () => {
+    const fileSystem = createMemoryFileSystem({
+      '.emdash.json': JSON.stringify({
+        shellSetup: 'source theirs',
+        scripts: { prepare: 'theirs', run: 'old' },
+      }),
+    });
+    const result = await shareProjectSettingsToConfig(projectTarget(fileSystem), ['scripts.run'], {
+      scripts: { run: 'mine' },
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        commands: { prepare: 'theirs', run: 'mine', shellSetup: 'source theirs' },
+        keptCommands: { prepare: 'theirs', shellSetup: 'source theirs' },
+      },
+    });
+    if (result.success) expect(result.data.keptCommands).not.toHaveProperty('run');
+  });
+
+  it.each([
+    ['upload', {}],
+    ['writeFile', { '.emdash.json': '{}' }],
+  ] as const)('returns an error when %s is unsuccessful', async (method, initialFiles) => {
+    const fileSystem = createMemoryFileSystem(initialFiles);
+    vi.mocked(fileSystem.client.fs[method]).mockResolvedValue(
       err({ type: 'io' as const, path: '.emdash.json', message: 'permission denied' })
     );
 

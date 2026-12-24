@@ -68,6 +68,7 @@ function toPaseoMigration(data: PaseoMigrationData): ProjectConfigMigration | nu
     label: 'Paseo',
     files: data.files,
     fields: data.fields,
+    settings: data.settings,
     unsupportedFields: data.unsupportedFields,
   };
 }

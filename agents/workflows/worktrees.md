@@ -75,6 +75,9 @@
 - `shellSetup` (per-workspace override of the host-settings default; the per-project DB
   field was retired)
 
+The `scripts.*` commands and `shellSetup` run only after approval on each host; see
+[Team Command Approval](../architecture/settings.md#team-command-approval).
+
 Base project settings are DB-backed Project Settings, not runtime `.emdash.json` keys:
 
 - `worktreeDirectory`

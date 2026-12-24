@@ -105,6 +105,8 @@ export const SettingsPanel = observer(function SettingsPanel() {
       save={(s) => store.save(s)}
       writeConfigToRepo={(request) => store.writeConfigToRepo(request)}
       migrateProjectConfig={(request) => store.migrateProjectConfig(request)}
+      approveTeamConfig={(digest) => store.approveTeamConfig(digest)}
+      revokeTeamConfigApproval={() => store.revokeTeamConfigApproval()}
     />
   );
 });
@@ -144,6 +146,7 @@ function unavailableSettingsDomains(
       },
       sources: { prepare: [], setup: [], run: [], teardown: [] },
       writeTargets: [],
+      teamConfigBlock: null,
     },
     fileHandling: {
       personal: {},

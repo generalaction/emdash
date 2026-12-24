@@ -4,6 +4,7 @@ import { and, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { ProjectAttachmentError } from '@core/features/projects/api';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { resolveProjectEffectiveSettings } from '@core/features/projects/api/node/settings/effective-settings';
+import { teamConfigBlock } from '@core/features/projects/api/team-config';
 import {
   liveWorkspaces,
   workspaceRegistryTable as workspaces,
@@ -16,11 +17,14 @@ import type {
 import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { tasks } from '@core/services/app-db/node/schema';
+import { hostSettingsDefaults } from '@core/services/runtime-broker/node/host-settings';
 
 export type TaskSessionLaunchContext = Readonly<{
   workspace: WorkspaceIdentity;
   tmux: boolean;
   shellSetup?: string;
+  /** The project's `.emdash.json` commands are being skipped, `shellSetup` included. */
+  teamConfigBlocked: boolean;
   env: Readonly<Record<string, string>>;
   workspaceConfig?: WorkspaceConfig;
 }>;
@@ -114,13 +118,23 @@ export class TaskSessionLaunchContextResolver {
       });
     }
 
+    const { resolved } = projectConfig.data;
+    const blocked = teamConfigBlock(projectConfig.data);
+    // A 13.7 Host has already removed an unapproved value. An older one returns it, so the
+    // desktop falls back to the Host default itself.
+    const shellSetup =
+      blocked === 'host-outdated' && resolved.shellSetup?.from === 'team'
+        ? (await hostSettingsDefaults(runtime.data.hostSettings)).shellSetup
+        : resolved.shellSetup?.value;
+
     return ok({
       workspace: identity,
       workspaceConfig: task.workspaceConfig ?? undefined,
       tmux: resolveSessionTmux(identity.host, tmux.value),
-      shellSetup: projectConfig.data.resolved.shellSetup?.value,
+      shellSetup,
+      teamConfigBlocked: blocked !== null,
       env: {
-        ...projectConfig.data.resolved.env.value,
+        ...resolved.env.value,
         ...getTaskEnvVars({
           taskId: task.id,
           taskName: task.name,

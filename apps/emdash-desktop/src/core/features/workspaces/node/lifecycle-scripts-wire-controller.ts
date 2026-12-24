@@ -1,6 +1,9 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { ScriptRunNotFoundError } from '@emdash/core/runtimes/scripts/api';
-import type { WorkspaceNotFoundError } from '@emdash/core/runtimes/workspace-registry/api';
+import type {
+  RunScriptError,
+  WorkspaceNotFoundError,
+} from '@emdash/core/runtimes/workspace-registry/api';
 import type {
   HostRuntimesClient,
   RuntimeBroker,
@@ -14,6 +17,7 @@ import {
   lifecycleScriptsWireContract,
   type LifecycleScriptsWireContract,
 } from '@core/features/workspaces/api/lifecycle-scripts-wire-contract';
+import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
 
 export type LifecycleScriptsIdentity = Readonly<{
@@ -48,8 +52,19 @@ export function createLifecycleScriptsWireController(
           .asLiveSource()
       ),
     start: ({ workspaceId, script, provenance }) =>
-      withRuntime(options, workspaceId, missingWorkspace, (client) =>
-        client.workspaceRegistry.runScript({ workspaceId, script, provenance })
+      withRuntime(
+        options,
+        workspaceId,
+        missingWorkspace,
+        async (client): Promise<Result<void, RunScriptError>> => {
+          try {
+            return await client.workspaceRegistry.runScript({ workspaceId, script, provenance });
+          } catch (error) {
+            // Refused because the Host is too old; the message says what to do.
+            if (!isContractMismatch(error)) throw error;
+            return err({ type: 'script-not-configured', message: error.message });
+          }
+        }
       ),
     stop: ({ workspaceId, script }) =>
       withRuntime(options, workspaceId, missingRun, (client, identity) =>

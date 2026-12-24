@@ -1,3 +1,7 @@
+import {
+  emdashExecutableConfig,
+  sameExecutableConfig,
+} from '@emdash/core/primitives/emdash-config/api';
 import { err, ok, type Result } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
@@ -8,9 +12,9 @@ import type {
   ShareableProjectSettingsWriteField,
 } from '@core/primitives/project-settings/api';
 import type { UpdateProjectSettingsError } from '@core/primitives/projects/api';
-import { fileKey, fsErrorMessage } from '@core/services/runtime-broker/node/files';
+import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import type { ProjectConfigMigrationWriter } from './config-migration';
-import { CONFIG_FILE } from './workspace-config-file';
+import { CONFIG_FILE, writeWorkspaceConfigFile } from './workspace-config-file';
 
 type ScriptField = Extract<ShareableProjectSettingsWriteField, `scripts.${string}`>;
 
@@ -72,6 +76,14 @@ export async function applyProjectConfigMigration(
   migration: ProjectConfigMigration,
   writer: ProjectConfigMigrationWriter
 ): Promise<Result<ProjectConfigMigration, UpdateProjectSettingsError>> {
+  // The source files can change after they were shown. Both destinations end up running these
+  // commands, so nothing is written unless they are still the reviewed ones.
+  if (!sameExecutableConfig(emdashExecutableConfig(data.settings), request.reviewedCommands)) {
+    return writeConfigFailed(
+      `The ${migration.label} commands changed after they were shown. Close this and review them again.`
+    );
+  }
+
   if (request.destination === 'local') {
     const updateResult = await writer.patchPersonalConfig({
       ...(data.settings.preservePatterns !== undefined
@@ -83,12 +95,13 @@ export async function applyProjectConfigMigration(
     return ok(migration);
   }
 
-  const configPath = projectPath(project, CONFIG_FILE);
-  const written = await project.files.client.fs.writeFile({
-    ...fileKey(project.files, configPath),
-    content: `${JSON.stringify(data.settings, null, 2)}\n`,
-    precondition: { kind: 'overwrite' },
-  });
+  // An existing file was refused before the import started; creating it fails if one appeared since.
+  const written = await writeWorkspaceConfigFile(
+    project.files,
+    projectPath(project, CONFIG_FILE),
+    `${JSON.stringify(data.settings, null, 2)}\n`,
+    undefined
+  );
   if (!written.success) {
     return writeConfigFailed(`Could not write ${CONFIG_FILE}: ${fsErrorMessage(written.error)}`);
   }

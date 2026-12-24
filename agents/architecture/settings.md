@@ -13,15 +13,15 @@ committed and shared.
 
 | Field | Owning store | Effective precedence | Resolver | Main execution consumers |
 | --- | --- | --- | --- | --- |
-| `scripts.prepare` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` > unset | `resolveProjectConfig()` in `packages/core/src/runtimes/workspace-registry/node/project-config.ts` | Workspace registry creation/lifecycle sequencing in `packages/core/src/runtimes/workspace-registry/node/runtime.ts` |
-| `scripts.setup` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` > unset | `resolveProjectConfig()` | Workspace registry activation and lifecycle sequencing |
-| `scripts.run` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` > unset | `resolveProjectConfig()` | Workspace registry activation and lifecycle sequencing |
-| `scripts.teardown` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` > unset | `resolveProjectConfig()` | Workspace registry deactivation and lifecycle sequencing |
+| `scripts.prepare` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` (once approved) > unset | `resolveProjectConfig()` in `packages/core/src/runtimes/workspace-registry/node/project-config.ts` | Workspace registry creation/lifecycle sequencing in `packages/core/src/runtimes/workspace-registry/node/runtime.ts` |
+| `scripts.setup` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` (once approved) > unset | `resolveProjectConfig()` | Workspace registry activation and lifecycle sequencing |
+| `scripts.run` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` (once approved) > unset | `resolveProjectConfig()` | Workspace registry activation and lifecycle sequencing |
+| `scripts.teardown` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` (once approved) > unset | `resolveProjectConfig()` | Workspace registry deactivation and lifecycle sequencing |
 | `autoRunSetup` | Workspace registry host-local personal config | host-local personal > built-in `true` | `resolveProjectConfig()` | Workspace registry activation gate and lifecycle sequencing |
 | `autoRunRun` | Workspace registry host-local personal config | host-local personal > built-in `false` | `resolveProjectConfig()` | Workspace registry activation gate and lifecycle sequencing |
 | `preservePatterns` | Workspace registry host-local personal config; team `.emdash.json` | host-local personal > project root's `.emdash.json` > built-in `[]`; arrays replace | `resolveProjectConfig()` | Worktree create/update copy-artifact steps |
 | `env` | Workspace registry host-local personal config | host-local personal > unset | `resolveProjectConfig()` | Task terminals, lifecycle scripts, and TUI/ACP agent launches |
-| `shellSetup` | Project root's `.emdash.json`; host settings JSON | project root's `.emdash.json` > host default > unset | `resolveProjectConfig()` | Workspace lifecycle script launches and task-session launch context resolution |
+| `shellSetup` | Project root's `.emdash.json`; host settings JSON | project root's `.emdash.json` (once approved) > host default > unset | `resolveProjectConfig()` | Workspace lifecycle script launches and task-session launch context resolution |
 | `tmux` | Desktop project-settings DB override; host settings JSON; desktop app setting `project.tmuxByDefault` | stored project override > host default > app default | `resolveTmux()` in `apps/emdash-desktop/src/core/primitives/project-settings/api/effective-settings.ts` | Task-session launch context resolution and project-session teardown |
 | `worktreeRoot` | Desktop project-settings DB override; host settings JSON; built-in host path | stored project override > host default > `<host-home>/emdash/worktrees` | `resolveWorktreeRoot()` in `apps/emdash-desktop/src/core/primitives/project-settings/api/effective-settings.ts` | `WorkspacePlacementResolver`, task creation, and destination previews |
 | `defaultBranch` | Desktop project-settings DB; live repository facts | valid stored branch > remote HEAD > well-known remote branch > well-known local branch > unavailable | `resolveEffectiveSettings()` / `resolveEffectiveGitSettings()` in `apps/emdash-desktop/src/core/primitives/project-settings/api/effective-settings.ts` | Task and terminal environment, task creation, automation deployment, source-control UI |
@@ -31,6 +31,37 @@ committed and shared.
 | `branchPrefix` | Desktop project-settings DB override (normalized on read and write; an empty string means no prefix, and no stored value means inherit); desktop app setting `project.branchPrefix` | stored project override > app default | `resolveBranchPrefix()` in `apps/emdash-desktop/src/core/primitives/project-settings/api/effective-settings.ts` | Generated task branch names in the create-task modal and automation editor (`useBranchName()`), and the project settings view |
 | `agentGitCredentials` | Desktop project-settings DB | stored project choice > built-in `effective-account` | `getStoredGitSettings()` plus `DEFAULT_AGENT_GIT_CREDENTIALS` | `createGitCredentialsService()` for TUI and terminal session credentials, and for Emdash's own Git operation credentials (`system` skips the Emdash helper; `none` restricts sessions only) |
 | `watcherExclude` | Local desktop app settings for the local worker; host settings JSON for remote workspace servers | worker-specific stored value > shared built-in exclusion list. With “Sync local settings” enabled, the desktop value is copied to the remote host (last writer wins; this is synchronization, not a precedence layer). | Files, Git, and workspace-registry worker construction in `apps/emdash-desktop/src/main/gateway/desktop-workers.ts` and `apps/workspace-server/src/gateway/workspace-workers.ts` | Files runtime watchers, Git checkout and workspace-registry working-tree watchers (through the `workspaceContentWatchIgnore` profile in `fs-watch`), and file-search exclusion policy |
+
+## Team Command Approval
+
+The commands in the project root's `.emdash.json` (`scripts.prepare`, `scripts.setup`, `scripts.run`,
+`scripts.teardown` and `shellSetup`) run only after they were approved on that host.
+
+- `resolveProjectConfig()` is the only gate. Until approval it leaves every `from: 'team'` command out
+  of `resolved`; personal scripts and the host-default `shellSetup` still apply, and
+  `preservePatterns` is unaffected. Consumers take commands from one resolved snapshot and pass them
+  on as values. Do not add a second gate, and never read commands from `sources` or
+  `teamConfig.commands` to run them: those exist for display.
+- `teamConfig` on the project config state is `none` (no commands; blank ones do not count),
+  `pending` or `approved`, with the exact commands and their digest: SHA-256 over the five fields.
+- `approvedTeamConfigDigest` is stored in the project root's personal config on the host that runs the
+  commands. It is not synced between hosts and is not a user setting. Existing projects start pending.
+- `approveTeamConfig` is compare-and-set against a new read of the file. It is refused if the file
+  cannot be read or parsed; the live model's last good value never backs an approval.
+- Any change to the five fields makes the project pending again. The host watches the file in every
+  project root, so this does not wait for the next scan; if the watch fails, the scan's polling floor
+  applies, and until then only the approved text can run. Skipped scripts are recorded as
+  skipped lifecycle steps with a reason, and the project and task views show a notice.
+- Approval covers the text in `.emdash.json`, not the scripts and programs those commands call.
+- Commands the user writes from Emdash are approved by digest after the write: sharing settings, and
+  importing another tool's config after its commands were shown. Sharing does not approve commands
+  that were already in the file and still pending.
+- Never copy commands from the file into personal config without showing them to the user first:
+  personal commands run without approval. The attachment migrations import only `preservePatterns`
+  from `.emdash.json`.
+- Fork worktrees stay stricter: approval never lets them run lifecycle scripts or team `shellSetup`.
+- `autoTrustWorktrees` does not apply while team commands are blocked. This is an interim limit, not a
+  trust decision about the repository.
 
 ## Domain Boundaries
 

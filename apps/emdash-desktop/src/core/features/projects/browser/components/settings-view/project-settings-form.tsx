@@ -20,9 +20,10 @@ import type {
 import { ProjectSettingsFooter } from './project-settings-footer';
 import { BaseProjectSettingsSection } from './sections/base-project-settings-section';
 import { ShareableSettingsSection } from './sections/shareable-project-settings-section';
+import type { TeamConfigApprovalActions } from './team-config-approval';
 import { useProjectSettingsForm } from './use-project-settings-form';
 
-export interface ProjectSettingsFormProps {
+export interface ProjectSettingsFormProps extends TeamConfigApprovalActions {
   projectId: string;
   projectType: Project['type'];
   domains: ProjectSettingsDomains;
@@ -54,6 +55,8 @@ export const ProjectSettingsForm = observer(function ProjectSettingsForm({
   save,
   writeConfigToRepo,
   migrateProjectConfig,
+  approveTeamConfig,
+  revokeTeamConfigApproval,
 }: ProjectSettingsFormProps) {
   const repo = getGitRepositoryStore(projectId);
   const remotes = repo?.remotes ?? EMPTY_REMOTES;
@@ -117,6 +120,8 @@ export const ProjectSettingsForm = observer(function ProjectSettingsForm({
               importDisabled={formModel.importDisabled}
               openImportConfigModal={formModel.openImportConfigModal}
               hostActionReason={hostActionReason}
+              approveTeamConfig={approveTeamConfig}
+              revokeTeamConfigApproval={revokeTeamConfigApproval}
             />
           )}
         </Field.Group>

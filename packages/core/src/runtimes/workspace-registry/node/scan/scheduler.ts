@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
+import { EMDASH_CONFIG_FILE } from '#primitives/emdash-config/api';
 import { nativePathIdentityKey } from '#primitives/path/api';
+import { watchConfigFile, type ConfigFileWatcher } from '#services/config-model/node';
 import {
   gitMetadataWatchProfile,
   workspaceContentWatchIgnore,
@@ -48,6 +50,8 @@ export type WorkspaceScanSchedulerOptions = {
    * debounce; idle ones rely on the polling floor.
    */
   isActive: (id: string) => boolean;
+  /** Rereads one project root's `.emdash.json`; called when that file may have changed. */
+  onConfigFileChange?: (id: string) => void;
   watchIgnore?: readonly string[];
   clock?: Clock;
   logger?: Logger;
@@ -84,6 +88,7 @@ export class WorkspaceScanScheduler {
   private readonly execute: (request: ScanRequest) => Promise<void>;
   private readonly listTargets: () => ScanTarget[];
   private readonly isActive: (id: string) => boolean;
+  private readonly onConfigFileChange: ((id: string) => void) | undefined;
   private readonly clock: Clock;
   private readonly logger: Logger;
   private readonly debounceMs: number;
@@ -93,6 +98,7 @@ export class WorkspaceScanScheduler {
   private readonly gitMetadataWatch: GitMetadataWatchProfile;
 
   private readonly watches = new Map<string, WatchHandle>();
+  private readonly configWatches = new Map<string, { path: string; watcher: ConfigFileWatcher }>();
   private readonly pending = new Map<string, PendingScan>();
   /** Refcounted self-suppression: ids the registry is actively writing into. */
   private readonly muted = new Map<string, number>();
@@ -107,6 +113,7 @@ export class WorkspaceScanScheduler {
     this.execute = options.execute;
     this.listTargets = options.listTargets;
     this.isActive = options.isActive;
+    this.onConfigFileChange = options.onConfigFileChange;
     this.clock = options.clock ?? systemClock;
     this.logger = options.logger ?? noopLogger;
     this.debounceMs = options.debounceMs ?? DEFAULT_SCAN_DEBOUNCE_MS;
@@ -132,6 +139,7 @@ export class WorkspaceScanScheduler {
     if (this.disposed) return Promise.resolve();
     const targets = this.listTargets();
     this.targetsById = new Map(targets.map((target) => [target.id, target]));
+    this.reconcileConfigWatches(targets);
     if (this.watcher === null) return Promise.resolve();
     const desired = new Map<string, { target: ScanTarget; gitDir: boolean }>();
     const readiness: Promise<void>[] = [];
@@ -194,6 +202,48 @@ export class WorkspaceScanScheduler {
   }
 
   /**
+   * Watches `.emdash.json` in every present project root, active or not. Its commands need
+   * approval, so an edit has to be seen before the next activation, not at the next poll. Each
+   * watch covers one directory without recursion; if it fails, the polling floor still applies.
+   */
+  private reconcileConfigWatches(targets: readonly ScanTarget[]): void {
+    const onChange = this.onConfigFileChange;
+    if (!onChange) return;
+    const roots = new Map(
+      targets
+        .filter((target) => target.kind !== 'worktree' && target.observedStatus === 'present')
+        .map((target) => [target.id, target.path])
+    );
+    for (const [id, watch] of this.configWatches) {
+      if (roots.get(id) === watch.path) continue;
+      this.configWatches.delete(id);
+      watch.watcher.dispose();
+    }
+    for (const [id, rootPath] of roots) {
+      if (this.configWatches.has(id)) continue;
+      const onError = (error: unknown) => {
+        this.logger.warn?.(`config watch for '${rootPath}' failed: ${String(error)}`);
+        this.configWatches.delete(id);
+      };
+      try {
+        const watcher = watchConfigFile(
+          path.join(rootPath, EMDASH_CONFIG_FILE),
+          () => onChange(id),
+          {
+            onError,
+          }
+        );
+        this.configWatches.set(id, { path: rootPath, watcher });
+      } catch (error) {
+        onError(error);
+        continue;
+      }
+      // Covers an edit between the last read and the watch.
+      onChange(id);
+    }
+  }
+
+  /**
    * Self-inflicted scan suppression (spec: scan minimization): while the registry
    * writes into a workspace (artifact copy) or a repository's git dir (background
    * fetch/push), its watcher-driven requests are dropped. The holder requests one
@@ -217,6 +267,8 @@ export class WorkspaceScanScheduler {
     if (this.pollTimer !== null) clearInterval(this.pollTimer);
     for (const pending of this.pending.values()) clearTimeout(pending.timer);
     this.pending.clear();
+    for (const { watcher } of this.configWatches.values()) watcher.dispose();
+    this.configWatches.clear();
     const handles = [...this.watches.values()];
     this.watches.clear();
     await Promise.allSettled(handles.map((handle) => handle.release()));

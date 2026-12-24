@@ -77,6 +77,7 @@ function toCodexMigration(data: CodexMigrationData): ProjectConfigMigration | nu
     label: 'Codex',
     files: data.files,
     fields: data.fields,
+    settings: data.settings,
     unsupportedFields: data.unsupportedFields,
   };
 }

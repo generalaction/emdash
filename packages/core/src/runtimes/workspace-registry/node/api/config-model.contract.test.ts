@@ -22,6 +22,7 @@ import {
   type WorkspaceRegistryDb,
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
+import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
 import { createWorkspaceRegistryController } from './controller';
 
@@ -149,6 +150,8 @@ describe('workspace registry config live model', () => {
       },
     });
 
+    await approveCurrentTeamConfig(wire.client, 'ws-created');
+
     await writeConfig(workspacePath, { scripts: { run: 'edited run' } });
     const resolved = await wire.client.getProjectConfig({ workspaceId: 'ws-created' });
     expect(resolved).toMatchObject({
@@ -164,6 +167,7 @@ describe('workspace registry config live model', () => {
     expect(
       (await wire.client.createWorkspace({ workspaceId: 'ws-booted', path: workspacePath })).success
     ).toBe(true);
+    await approveCurrentTeamConfig(wire.client, 'ws-booted');
 
     wire.dispose();
     runtime.dispose();
@@ -207,6 +211,7 @@ describe('workspace registry config live model', () => {
     // A settled scan (what the working-tree watcher requests) refreshes the model;
     // the next activation sees the edit without a restart.
     expect((await wire.client.refresh({ workspaceId: 'ws-plain' })).success).toBe(true);
+    await approveCurrentTeamConfig(wire.client, 'ws-plain');
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-plain' })).success).toBe(true);
     await expect(fs.readFile(path.join(workspacePath, 'which-config'), 'utf8')).resolves.toBe(
       'ran\n'
@@ -242,6 +247,7 @@ describe('workspace registry config live model', () => {
       success: true,
       data: { resolved: { setup: { value: 'echo B > activation-command', from: 'personal' } } },
     });
+    await approveCurrentTeamConfig(wire.client, 'ws-shared');
     const cleared = await wire.client.patchPersonalProjectConfig({
       workspaceId: 'ws-shared',
       patch: { scripts: { setup: null } },
@@ -270,6 +276,7 @@ describe('workspace registry config live model', () => {
     expect(
       (await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath })).success
     ).toBe(true);
+    await approveCurrentTeamConfig(wire.client, 'ws-repo');
 
     const worktreePath = path.join(root, 'diverged');
     const created = await wire.client.createWorktree({
@@ -300,6 +307,7 @@ describe('workspace registry config live model', () => {
     expect(
       (await wire.client.createWorkspace({ workspaceId: 'ws-pr-repo', path: repoPath })).success
     ).toBe(true);
+    await approveCurrentTeamConfig(wire.client, 'ws-pr-repo');
 
     const worktrees = new Map<string, string>();
     for (const workspaceId of ['ws-same-repo-pr', 'ws-fork-pr', 'ws-legacy-pr']) {
@@ -386,6 +394,7 @@ describe('workspace registry config live model', () => {
       (await wire.client.createWorkspace({ workspaceId: 'ws-transient', path: workspacePath }))
         .success
     ).toBe(true);
+    await approveCurrentTeamConfig(wire.client, 'ws-transient');
 
     await fs.rm(configPath);
     await fs.mkdir(configPath);
@@ -406,11 +415,8 @@ describe('workspace registry config live model', () => {
     await fs.rename(replacement, configPath);
     expect((await wire.client.refresh({ workspaceId: 'ws-transient' })).success).toBe(true);
 
-    const recovered = await wire.client.getProjectConfig({ workspaceId: 'ws-transient' });
-    expect(recovered).toMatchObject({
-      success: true,
-      data: { resolved: { run: { value: 'second', from: 'team' } } },
-    });
+    const recovered = await approveCurrentTeamConfig(wire.client, 'ws-transient');
+    expect(recovered.resolved.run).toEqual({ value: 'second', from: 'team' });
     expect((await listRecords())['ws-transient']?.runtime?.notices ?? []).toEqual([]);
   });
 

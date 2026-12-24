@@ -3,6 +3,7 @@ import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { type EmdashScriptsConfig } from '#primitives/emdash-config/api';
 import type { WorkspaceRuntimeOverlay } from '../api/schemas';
 import { readWorkspaceConfig } from './config-model';
+import { TEAM_CONFIG_PENDING_MESSAGE } from './project-config';
 import { DEFAULT_SCRIPT_TIMEOUT_MS, type WorkspaceScriptRunner } from './scripts-plane';
 
 type WorkspaceActivation = NonNullable<WorkspaceRuntimeOverlay['activation']>;
@@ -16,6 +17,8 @@ export type ActivationLifecycleConfig = {
   autoRunSetup: boolean;
   autoRunRun: boolean;
   untrusted?: boolean;
+  /** Scripts left out of `scripts` until the team config is approved. */
+  withheldScripts?: readonly LifecycleScript[];
 };
 
 /** A durable transition of one activation script's lifecycle step. */
@@ -43,11 +46,11 @@ export type WorkspaceActivationManagerOptions = {
   resetScriptSteps: (id: string, scripts: ScriptStepScript[]) => void | Promise<void>;
   /**
    * Durable step write for the one case observation cannot see: a script that never
-   * started (run after a failed setup) settles as skipped. Every actual run's step
-   * transitions come from the registry's observation of the scripts runtime — the
-   * single step-writer (spec: activation-scripts-via-terminals).
+   * started (run after a failed setup, or a command that is not approved) settles as
+   * skipped. Every actual run's step transitions come from the registry's observation of
+   * the scripts runtime — the single step-writer (spec: activation-scripts-via-terminals).
    */
-  recordScriptStep: (id: string, script: ScriptStepScript, state: WorkspaceScriptStepState) => void;
+  recordScriptStep: (id: string, script: LifecycleScript, state: WorkspaceScriptStepState) => void;
   /** Persists lastActivatedAt — the only durable trace of an activation. */
   recordActivated: (id: string, at: number) => Promise<void>;
   /**
@@ -138,11 +141,19 @@ export class WorkspaceActivationManager {
     if (policy.untrusted) {
       for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) delete scripts[script];
     }
+    const withheld = new Set(policy.withheldScripts);
+    if (!policy.autoRunSetup) withheld.delete('setup');
+    if (!policy.autoRunRun) withheld.delete('run');
     // Overwrite, not append: the durable timeline shows this activation's runs only.
     await this.options.resetScriptSteps(
       id,
-      (['prepare', 'setup', 'run'] as const).filter((script) => scripts[script])
+      (['prepare', 'setup', 'run'] as const).filter(
+        (script) => scripts[script] || withheld.has(script)
+      )
     );
+    for (const script of ['prepare', 'setup', 'run'] as const) {
+      if (withheld.has(script)) this.recordWithheld(id, script);
+    }
     const controller = new AbortController();
     const state: ActiveState = {
       workspacePath,
@@ -214,6 +225,7 @@ export class WorkspaceActivationManager {
     let teardownFailure: { message: string } | null = null;
     try {
       const policy = await this.resolveLifecycleConfig(id, workspacePath);
+      if (policy.withheldScripts?.includes('teardown')) this.recordWithheld(id, 'teardown');
       if (policy.untrusted || !policy.scripts.teardown) return { teardownFailure: null };
       const outcome = await this.runner.run({
         id: 'teardown',
@@ -330,6 +342,13 @@ export class WorkspaceActivationManager {
     }
     this.options.setNotice(id, script, outcome.message);
     return 'failed';
+  }
+
+  private recordWithheld(id: string, script: LifecycleScript): void {
+    this.options.recordScriptStep(id, script, {
+      status: 'skipped',
+      message: TEAM_CONFIG_PENDING_MESSAGE,
+    });
   }
 
   private isCurrent(id: string, state: ActiveState): boolean {

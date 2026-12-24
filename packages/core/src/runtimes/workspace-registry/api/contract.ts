@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { workspaceAttachmentsContract } from '#services/attachments/api';
 import {
   activateWorkspaceErrorSchema,
+  approveTeamConfigErrorSchema,
   cleanArtifactsErrorSchema,
   createWorkspaceErrorSchema,
   createWorktreeErrorSchema,
@@ -15,6 +16,7 @@ import {
 } from './errors';
 import {
   activateWorkspaceInputSchema,
+  approveTeamConfigInputSchema,
   cleanArtifactsInputSchema,
   createWorkspaceInputSchema,
   createWorktreeInputSchema,
@@ -28,6 +30,7 @@ import {
   projectConfigStateSchema,
   refreshWorkspacesInputSchema,
   retryStepInputSchema,
+  revokeTeamConfigApprovalInputSchema,
   runScriptInputSchema,
   updateWorktreeInputSchema,
   workspaceRecordSchema,
@@ -92,6 +95,25 @@ export const workspaceRegistryContract = defineContract({
   /** Sole write path for repository-owned personal lifecycle settings. */
   patchPersonalProjectConfig: fallible({
     input: patchPersonalProjectConfigInputSchema,
+    data: projectConfigStateSchema,
+    error: workspaceNotFoundErrorSchema,
+  }),
+
+  /**
+   * Approves the commands in the project root's `.emdash.json` on this host. Compare-and-set:
+   * the file is read again, and the approval is refused when it cannot be read or parsed or
+   * when its commands no longer match `digest`. Approval ends when those commands change; it
+   * does not cover scripts or programs the commands call. Added in protocol 13.7.
+   */
+  approveTeamConfig: fallible({
+    input: approveTeamConfigInputSchema,
+    data: projectConfigStateSchema,
+    error: approveTeamConfigErrorSchema,
+  }),
+
+  /** Withdraws the approval; commands already running are not stopped. Added in 13.7. */
+  revokeTeamConfigApproval: fallible({
+    input: revokeTeamConfigApprovalInputSchema,
     data: projectConfigStateSchema,
     error: workspaceNotFoundErrorSchema,
   }),

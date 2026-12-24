@@ -59,6 +59,7 @@ function toConductorMigration(data: ConductorMigrationData): ProjectConfigMigrat
     label: 'Conductor',
     files: data.files,
     fields: data.fields,
+    settings: data.settings,
     unsupportedFields: data.unsupportedFields,
   };
 }

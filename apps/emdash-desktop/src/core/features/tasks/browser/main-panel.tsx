@@ -2,6 +2,7 @@ import { Button, Resizable, toast, useCollapsiblePanelBinding } from '@emdash/ui
 import { Loader2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
+import { TeamConfigNotice } from '@core/features/projects/contributions/browser/team-config-notice';
 import {
   getTaskManagerStore,
   getTaskStore,
@@ -165,7 +166,14 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
     return <MissingWorkspaceState />;
   }
 
-  return <ReadyTaskMainPanel />;
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <TeamConfigNotice projectId={projectId} />
+      <div className="min-h-0 flex-1">
+        <ReadyTaskMainPanel />
+      </div>
+    </div>
+  );
 });
 
 function MissingWorkspaceState({

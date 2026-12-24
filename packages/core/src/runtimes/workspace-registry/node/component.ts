@@ -106,6 +106,7 @@ export const workspaceRegistryComponent = defineWireComponent({
       execute: (request) => runtime.scanner.executeScanRequest(request),
       listTargets: () => runtime.scanTargets(),
       isActive: (id) => runtime.isWorkspaceActive(id),
+      onConfigFileChange: (id) => void runtime.rereadConfigFile(id),
       watchIgnore: config.watchIgnore,
       logger,
     });

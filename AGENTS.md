@@ -357,7 +357,9 @@ pnpm run test
   directory project-root record; worktrees resolve against their project root's personal config.
 - Read registry-owned config through the keyed `projectConfig` live model or `getProjectConfig`.
   It exposes raw personal/team layers, team-file sources, and one `{ value, from }` result per
-  field. Applicable precedence is personal > the project root's `.emdash.json` > host default >
+  field. Commands from `.emdash.json` resolve only after approval on that host; see
+  [Team Command Approval](agents/architecture/settings.md#team-command-approval).
+  Applicable precedence is personal > the project root's `.emdash.json` > host default >
   built-in; arrays replace rather than merge.
 - Per-host defaults (`shellSetup`, `worktreeRoot`, `tmux`) live in the host-settings
   runtime (`packages/core/src/runtimes/host-settings/`), stored as JSON in the host's

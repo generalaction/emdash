@@ -3,10 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EmdashConfig } from '#primitives/emdash-config/api';
+import { emdashExecutableConfig, type EmdashConfig } from '#primitives/emdash-config/api';
 import type { PersonalProjectConfig } from '../api';
 import { readWorkspaceConfig } from './config-model';
-import { resolveProjectConfig } from './project-config';
+import { resolveProjectConfig, teamConfigDigest } from './project-config';
 
 /*
  * Laws:
@@ -18,7 +18,9 @@ import { resolveProjectConfig } from './project-config';
  *   For each generated choice of which layers define each field, the resolved field
  *   carries the value and the name of the highest layer that defines it (absent when no
  *   layer does), and adding or removing a definition in a layer below that one never
- *   changes the field.
+ *   changes the field. This assumes an approved team file.
+ * - Approval: without one, no field resolves to a team command, and every field resolves as if
+ *   the team file had no commands at all.
  * Run count and seed come from tooling/vitest/setup-fast-check.mjs.
  *
  * Guards:
@@ -276,7 +278,10 @@ function buildInputs(defs: Definitions): Inputs {
 function resolve(defs: Definitions): Record<string, unknown> {
   const { personal, team, host } = buildInputs(defs);
   return resolveProjectConfig({
-    personalConfig: personal,
+    personalConfig: {
+      ...personal,
+      approvedTeamConfigDigest: teamConfigDigest(emdashExecutableConfig(team)) ?? undefined,
+    },
     workspaceConfig: team,
     hostSettings: host,
   }).resolved as Record<string, unknown>;
@@ -293,6 +298,31 @@ function winner(field: FieldSpec, defs: Definitions): { value: unknown; from: La
   }
   return undefined;
 }
+
+describe('project config approval (property)', () => {
+  it('an unapproved team file resolves as if it had no commands', () => {
+    fc.assert(
+      fc.property(
+        definitions,
+        fc.oneof(fc.constant(undefined), fc.string()),
+        (defs, approvedTeamConfigDigest) => {
+          const { personal, team, host } = buildInputs(defs);
+          const resolveWith = (workspaceConfig: EmdashConfig) =>
+            resolveProjectConfig({
+              personalConfig: { ...personal, approvedTeamConfigDigest },
+              workspaceConfig,
+              hostSettings: host,
+            });
+          const actual = resolveWith(team);
+          expect(actual.resolved).toEqual(
+            resolveWith({ preservePatterns: team.preservePatterns }).resolved
+          );
+          expect(actual.teamConfig.commands).toEqual(emdashExecutableConfig(team));
+        }
+      )
+    );
+  });
+});
 
 describe('project config precedence (property)', () => {
   it('each field comes from the highest layer that defines it', () => {

@@ -2,6 +2,7 @@ import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { ManualClock } from '@emdash/shared/testing';
+import { WireError } from '@emdash/wire/rpc';
 import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
@@ -206,6 +207,38 @@ describe('workspace deletion sweep (integration)', () => {
     await createService().sweepHost(LOCAL_HOST_REF);
     expect(hostVerbs.deleteWorktree).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['worktree', 'directory'] as const)(
+    'a %s removal the Host is too old for stops with the update message until Retry',
+    async (kind) => {
+      seedTombstonedWorktree('wt-old-host', { kind });
+      const verb = kind === 'worktree' ? hostVerbs.deleteWorktree : hostVerbs.deleteWorkspace;
+      verb.mockRejectedValueOnce(
+        new WireError('CONTRACT_MISMATCH', 'Update it', { delivery: 'not-sent' })
+      );
+      // The service reports thrown removals through onError, which fails the test here.
+      const service = createService();
+
+      await service.sweepHost(LOCAL_HOST_REF);
+      expect(verb).toHaveBeenCalledTimes(1);
+      expect(
+        createWorkspaceRegistry(fixture.db).getLive('wt-old-host')?.deletionTombstone
+      ).toMatchObject({ terminalStop: { epoch: 0, stage: 'teardown', message: 'Update it' } });
+
+      await clock.advanceBy(24 * 60 * 60_000);
+      await service.sweepHost(LOCAL_HOST_REF);
+      await createService().sweepHost(LOCAL_HOST_REF);
+      expect(verb).toHaveBeenCalledTimes(1);
+
+      const wire = createWorkspaceRegistryWireController({
+        db: fixture.db,
+        runtimes: broker() as never,
+        sweep: service,
+      });
+      await wire.call('retryWorkspaceRemoval', { workspaceId: 'wt-old-host' });
+      await vi.waitFor(() => expect(verb).toHaveBeenCalledTimes(2));
+    }
+  );
 
   it('the Retry wire verb durably advances the epoch: sync and restarts never resurrect the stop', async () => {
     seedTombstonedWorktree('wt-stuck');

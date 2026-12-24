@@ -53,6 +53,7 @@ import type {
   Task,
 } from '@core/primitives/tasks/api';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
+import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import { compileWorktreeGitPlan } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
@@ -361,7 +362,19 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     workspaceId: string,
     signal: AbortSignal | undefined
   ): Promise<Result<void, ProvisionWorkspaceError>> {
-    const activated = await registry.activateWorkspace({ workspaceId }, { signal });
+    let activated: Awaited<ReturnType<typeof registry.activateWorkspace>>;
+    try {
+      activated = await registry.activateWorkspace({ workspaceId }, { signal });
+    } catch (error) {
+      // The connection refuses calls the Host is too old for; its message says what to do.
+      if (!isContractMismatch(error)) throw error;
+      return err({
+        type: 'setup-failed',
+        stepKind: 'activate-workspace',
+        stepErrorType: 'host-outdated',
+        message: error.message,
+      });
+    }
     if (activated.success) return ok(undefined);
     if (activated.error.type === 'workspace-missing') {
       return err({ type: 'missing-workspace' });
@@ -478,10 +491,14 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       });
     }
     if (options.removeFirst) {
-      const removed = await attached.data.workspaceRegistry.deleteWorktree({
-        workspaceId,
-        deleteBranch: false,
-      });
+      const { workspaceRegistry } = attached.data;
+      let removed: Awaited<ReturnType<typeof workspaceRegistry.deleteWorktree>>;
+      try {
+        removed = await workspaceRegistry.deleteWorktree({ workspaceId, deleteBranch: false });
+      } catch (error) {
+        if (!isContractMismatch(error)) throw error;
+        return err({ type: 'delete-failed', message: error.message });
+      }
       if (!removed.success) {
         return err({ type: 'delete-failed', message: `Removal failed (${removed.error.type}).` });
       }

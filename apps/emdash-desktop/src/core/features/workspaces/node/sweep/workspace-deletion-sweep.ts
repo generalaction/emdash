@@ -10,6 +10,7 @@ import {
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
 import { tombstoneAttemptEpoch } from '@core/primitives/reconcile/api/tombstone-attempts';
+import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { hostIdentityFilter } from '@core/services/reconcile-sweep/node/host-identity-filter';
@@ -73,13 +74,20 @@ export function createWorkspaceDeletionSweepKind(options: {
       const verbs = client.data.workspaceRegistry;
       // Identity-keyed removal: the verb targets the frozen record UUID, so a new
       // record at the old path is never touched and an absent id is a no-op success.
-      const removed =
-        row.kind === 'worktree'
-          ? await verbs.deleteWorktree({
-              workspaceId: tombstone.targetRecordId,
-              deleteBranch: tombstone.options.deleteBranch,
-            })
-          : await verbs.deleteWorkspace({ workspaceId: tombstone.targetRecordId });
+      let removed: Awaited<ReturnType<typeof verbs.deleteWorktree>>;
+      try {
+        removed =
+          row.kind === 'worktree'
+            ? await verbs.deleteWorktree({
+                workspaceId: tombstone.targetRecordId,
+                deleteBranch: tombstone.options.deleteBranch,
+              })
+            : await verbs.deleteWorkspace({ workspaceId: tombstone.targetRecordId });
+      } catch (error) {
+        // Refused because the Host is too old: stop until the user updates it and retries.
+        if (!isContractMismatch(error)) throw error;
+        return { failed: { class: 'terminal', stage: 'teardown', message: error.message } };
+      }
       if (!removed.success) {
         if (removed.error.type === 'host-unreachable') return 'unreachable';
         return { failed: deleteVerbFailure(removed.error) };
