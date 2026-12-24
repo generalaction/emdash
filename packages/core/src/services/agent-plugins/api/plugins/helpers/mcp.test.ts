@@ -242,6 +242,33 @@ describe('createMcpAdapter with legacyReadPaths', () => {
     expect((legacyParsed.mcpServers as Record<string, unknown>).gone).toBeUndefined();
   });
 
+  it.each(['.canonical/mcp.json', '.legacy/mcp.json'])(
+    'reports a failed write when removing a server from %s',
+    async (path) => {
+      const content = jsonFile({ mcpServers: { docs: { command: 'docs' } } });
+      const fs = createMemoryFs({ [path]: content });
+      const failure = new Error('read-only filesystem');
+      fs.write = async () => {
+        throw failure;
+      };
+
+      await expect(adapter.removeServer(fs, 'docs')).rejects.toBe(failure);
+      expect(await fs.read(path)).toBe(content);
+    }
+  );
+
+  it('still skips malformed legacy data when removing a server', async () => {
+    const fs = createMemoryFs({
+      '.canonical/mcp.json': jsonFile({ mcpServers: { docs: { command: 'docs' } } }),
+      '.legacy/mcp.json': '{',
+    });
+
+    await adapter.removeServer(fs, 'docs');
+
+    expect(await adapter.readServers(fs)).toEqual([]);
+    expect(await fs.read('.legacy/mcp.json')).toBe('{');
+  });
+
   it('removeServer is a no-op if server does not exist in either path', async () => {
     const fs = createMemoryFs({
       '.canonical/mcp.json': jsonFile({ mcpServers: { keep: { command: 'k' } } }),
