@@ -10,9 +10,9 @@ import {
   AgentPluginHost,
   createPluginRegistry,
   type CLIAgentPluginProvider,
-  type IHooksBehavior,
   type IPlugins,
 } from '#services/agent-plugins/api/plugins';
+import type { IHooksBehavior } from '#services/agent-plugins/api/plugins/capabilities/hooks';
 import { configRoots, envConfigRoot } from '#services/agent-plugins/api/plugins/helpers';
 import { AgentHookInstaller } from './hook-installer';
 

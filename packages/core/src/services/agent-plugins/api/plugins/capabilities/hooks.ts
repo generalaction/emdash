@@ -5,7 +5,6 @@ import type { ConfigRootContext } from '../helpers/config-root';
 import { HOOK_EVENTS } from './hooks-types';
 import type { CanonicalHookEvent, HookRegistration } from './hooks-types';
 
-export type { CanonicalHookEvent, HookEvent, NotificationType } from './hooks-types';
 export { HOOK_EVENTS } from './hooks-types';
 
 export type IHooksBehavior = {

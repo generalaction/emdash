@@ -435,32 +435,22 @@ function sortShellAvailability(entries: TerminalShellAvailability[]): TerminalSh
  */
 export function createNodeTerminalShellResolver(
   options: {
-    platform?: NodeJS.Platform;
     env?: NodeJS.ProcessEnv;
-    fileExists?: FileExists;
-    readDirNames?: ReadDirNames;
   } = {}
 ): TerminalShellResolver {
-  const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   return {
     resolveWithSystemFallback: ({ intent, onFallback }) =>
       resolveTerminalShellWithSystemFallback({
         intent,
-        platform,
         env,
-        fileExists: options.fileExists,
-        readDirNames: options.readDirNames,
         onFallback: onFallback
           ? (error) => onFallback({ shell: error.shell, message: error.message })
           : undefined,
       }),
     getAvailability: () =>
       getLocalTerminalShellAvailability({
-        platform,
         env,
-        fileExists: options.fileExists,
-        readDirNames: options.readDirNames,
       }),
   };
 }
