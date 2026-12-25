@@ -1,4 +1,5 @@
 import { ManualClock } from '@emdash/shared/testing';
+import { LOCAL_HOST_REF } from '#primitives/host/api';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';

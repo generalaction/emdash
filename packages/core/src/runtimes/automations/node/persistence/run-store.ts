@@ -294,3 +294,7 @@ function validateLimit(limit: number, label: string): void {
     throw new RangeError(`${label} must be a positive safe integer: ${limit}`);
   }
 }
+
+function changesAsNumber(changes: number | bigint): number {
+  return typeof changes === 'bigint' ? Number(changes) : changes;
+}
