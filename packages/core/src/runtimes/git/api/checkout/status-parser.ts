@@ -1,13 +1,5 @@
 export const MAX_STATUS_FILES = 10_000;
 
-export class TooManyFilesChangedError extends Error {
-  override readonly name = 'TooManyFilesChangedError';
-
-  constructor() {
-    super('Too many changed files');
-  }
-}
-
 export type FileStatus = {
   x: string;
   y: string;
@@ -42,12 +34,6 @@ export class StatusParser {
     }
 
     this.lastRaw = raw.slice(index);
-  }
-
-  reset(): void {
-    this.lastRaw = '';
-    this.result = [];
-    this.tooManyFiles = false;
   }
 
   private parseEntry(raw: string, index: number): number | undefined {

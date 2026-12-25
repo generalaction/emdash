@@ -6,7 +6,6 @@ import {
   toExpectedStoreError,
 } from './error-mapping';
 import { hostAbsolutePathFromNative } from './native-paths';
-import { RootWatchError } from './path/index/errors';
 
 describe('file-search error mapping', () => {
   const root = hostAbsolutePathFromNative('/workspace');
@@ -62,10 +61,7 @@ describe('file-search error mapping', () => {
     expect(
       toExpectedRootOrIndexError(
         root,
-        new RootWatchError(
-          'File-search watcher could not attach to the root',
-          new Error('watch backend unavailable')
-        ),
+        Object.assign(new Error('watch backend unavailable'), { code: 'EIO' }),
         'fallback',
         'path-index'
       )
@@ -73,10 +69,7 @@ describe('file-search error mapping', () => {
     expect(
       toExpectedRootOrIndexError(
         root,
-        new RootWatchError(
-          'File-search watcher could not be created for the root',
-          Object.assign(new Error('root disappeared'), { code: 'ENOENT' })
-        ),
+        Object.assign(new Error('root disappeared'), { code: 'ENOENT' }),
         'fallback',
         'root'
       )

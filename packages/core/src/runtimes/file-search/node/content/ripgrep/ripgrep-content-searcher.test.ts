@@ -2,11 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import {
   CONTENT_SEARCH_MAX_PREVIEW_LENGTH,
   type ContentSearchProgress,
 } from '#runtimes/file-search/api';
-import { DefaultFileSearchExclusions } from '../../exclusions';
 import { hostAbsolutePathFromNative } from '../../native-paths';
 import { createTempRoots } from '../../testing/paths';
 import { RipgrepContentSearcher } from './ripgrep-content-searcher';
@@ -459,6 +459,6 @@ function createSearcher(
 ): RipgrepContentSearcher {
   return new RipgrepContentSearcher({
     ...options,
-    exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+    exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
   });
 }

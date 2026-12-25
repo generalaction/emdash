@@ -120,10 +120,6 @@ export class RootIndex {
     return this.options.exclusions;
   }
 
-  get watcherHealth(): WatchSupervisorHealth {
-    return this.supervisor.health;
-  }
-
   get watcherHealthChanges(): Readable<WatchSupervisorHealth> {
     return this.supervisor.healthChanges;
   }

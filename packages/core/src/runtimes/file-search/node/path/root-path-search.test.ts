@@ -1,7 +1,7 @@
 import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import type { HostAbsolutePath } from '#primitives/path/api';
-import { DefaultFileSearchExclusions } from '../exclusions';
 import { hostAbsolutePathFromNative } from '../native-paths';
 import { createRegisteredRoot } from '../root/registered-root';
 import { NoopWatchService } from '../testing/watch';
@@ -107,7 +107,7 @@ function createRoot(
     indexStore: store,
     watcher: new NoopWatchService(),
     scanner: options.scanner ?? new EmptyScanner(),
-    exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+    exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
     exclusionsFingerprint: '[]',
     scope,
     scanLimiter: createConcurrencyLimiter(1),

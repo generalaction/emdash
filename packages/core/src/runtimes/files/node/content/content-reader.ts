@@ -5,13 +5,13 @@ import { contentUnavailableCode, type FileContentModel, type FsError } from '#ru
 import { toFsError } from '#runtimes/files/node/api/errors';
 import {
   etagForStat,
+  BINARY_SNIFF_BYTES,
+  isBinarySample,
   mimeTypeForPath,
   normalizeMaxBytes,
   readStrongSnapshot,
 } from '#runtimes/files/node/fs/metadata';
 import type { RootPathPolicy } from '#runtimes/files/node/fs/path-policy';
-
-const BINARY_SAMPLE_BYTES = 8 * 1024;
 
 export class ContentReader {
   constructor(
@@ -66,7 +66,7 @@ export class ContentReader {
             readonly: !(await isWritable(resolved.data.realPath)),
           };
           const content = decodeUtf8(bytes);
-          if (isBinary(bytes.subarray(0, BINARY_SAMPLE_BYTES)) || content === null) {
+          if (isBinarySample(bytes.subarray(0, BINARY_SNIFF_BYTES)) || content === null) {
             return {
               ...base,
               kind: 'binary',
@@ -88,13 +88,6 @@ export class ContentReader {
     }
     throw new Error('ContentReader exhausted its read attempts');
   }
-}
-
-function isBinary(sample: Uint8Array): boolean {
-  if (sample.length >= 3 && sample[0] === 0xef && sample[1] === 0xbb && sample[2] === 0xbf) {
-    return false;
-  }
-  return sample.includes(0);
 }
 
 function decodeUtf8(bytes: Uint8Array): string | null {
