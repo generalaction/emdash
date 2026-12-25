@@ -146,6 +146,9 @@ describe('parseRepositoryRef remote URL forms', () => {
     ['git@github.com:owner/repo', 'github.com', 'owner/repo'],
     ['git@github.com:/owner/repo/', 'github.com', 'owner/repo'],
     ['git@gitlab.com:group/sub/repo.git', 'gitlab.com', 'group/sub/repo'],
+    // The user is optional: it can come from `User` in the SSH config.
+    ['github.com:owner/repo.git', 'github.com', 'owner/repo'],
+    ['gitlab.com:group/sub/repo', 'gitlab.com', 'group/sub/repo'],
     // Trailing slashes are trimmed before `.git` is stripped: `repo.git/` is `repo`.
     ['https://github.com/owner/repo.git/', 'github.com', 'owner/repo'],
     ['git@github.com:owner/repo.git/', 'github.com', 'owner/repo'],
@@ -177,6 +180,12 @@ describe('parseRepositoryRef remote URL forms', () => {
     'git@github.com:',
     'git@h:///',
     '////',
+    // Local paths and remote helpers also contain a colon.
+    'C:/repos/owner/repo',
+    'C:\\repos\\owner\\repo',
+    './owner:x/repo/sub',
+    '/srv/git:x/repo/sub',
+    'ext::ssh host /owner/repo',
   ])('rejects %s', (input) => {
     expect(parseRepositoryRef(input)).toBeNull();
   });
@@ -185,6 +194,7 @@ describe('parseRepositoryRef remote URL forms', () => {
   // quadratic work about 64x, regardless of how fast the machine is.
   it.each([
     ['scp', (slashes: string) => `git@github.com:a${slashes}b`],
+    ['scp without a user', (slashes: string) => `github.com:a${slashes}b`],
     ['https', (slashes: string) => `https://github.com/a${slashes}b`],
   ])(
     'parses %s remotes with long slash runs in linear time',

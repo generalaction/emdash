@@ -3,8 +3,8 @@
  * host and slug.
  *
  * Law: for every host, owner/repository path of one-segment names (none ending in `.git`), and
- * https, scp (`git@host:path`) and ssh remote forms, the endings `""`, `.git`, `/`, `//`, `.git/`
- * and `.git//` parse to the same result as the plain path.
+ * https, scp (`git@host:path` and `host:path`) and ssh remote forms, the endings `""`, `.git`, `/`,
+ * `//`, `.git/` and `.git//` parse to the same result as the plain path.
  *
  * Guards:
  * - 5f21b7f0b1 fix(repository): read a remote ending in .git/ as the same repository: `.git` was
@@ -24,6 +24,7 @@ const segment = fc
 const remote = fc.constantFrom(
   (host: string, path: string) => `https://${host}/${path}`,
   (host: string, path: string) => `git@${host}:${path}`,
+  (host: string, path: string) => `${host}:${path}`,
   (host: string, path: string) => `ssh://git@${host}/${path}`
 );
 

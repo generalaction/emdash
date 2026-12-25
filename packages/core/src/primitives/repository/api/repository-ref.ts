@@ -66,7 +66,9 @@ export function parseRepositoryRef(
   if (!value) return null;
 
   if (!value.includes('://')) {
-    const scpMatch = /^[^@\s]+@([^:\s]+):(.+)$/.exec(value);
+    // Without a user, a one-letter host is a Windows drive and `host::` names a remote helper.
+    const scpMatch =
+      /^[^@\s]+@([^:\s]+):(.+)$/.exec(value) ?? /^([^@:/\\\s]{2,}):(?!:)(.+)$/.exec(value);
     if (scpMatch) return toRepositoryRef(scpMatch[1], scpMatch[2]);
   }
 
