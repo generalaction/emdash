@@ -13,7 +13,6 @@ import {
   observeWorkspaceGit,
   observeWorkspaceGitRefs,
   type ObserveWorkspaceGitOptions,
-  type ObserveWorkspaceGitRefsOptions,
   type UntrackedLinesCache,
   type WorktreeListing,
 } from './observe-git';
@@ -50,8 +49,7 @@ export type RegistryScannerObserve = {
   ): Promise<WorkspaceGitObservations | null>;
   refs(
     workspacePath: string,
-    previous: WorkspaceGitObservations | null,
-    options?: ObserveWorkspaceGitRefsOptions
+    previous: WorkspaceGitObservations | null
   ): Promise<WorkspaceGitObservations | null>;
 };
 
@@ -93,9 +91,9 @@ export class RegistryScanner {
     this.landing = landing;
     this.git = deps.git;
     this.observe = deps.observe ?? {
-      full: (workspacePath, listing) => observeWorkspaceGit(deps.git, workspacePath, listing),
-      refs: (workspacePath, previous, options) =>
-        observeWorkspaceGitRefs(deps.git, workspacePath, previous, options),
+      full: (workspacePath, listing, options) =>
+        observeWorkspaceGit(deps.git, workspacePath, listing, options),
+      refs: (workspacePath, previous) => observeWorkspaceGitRefs(deps.git, workspacePath, previous),
     };
     this.clock = deps.clock ?? systemClock;
     this.logger = deps.logger ?? noopLogger;

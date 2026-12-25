@@ -1,10 +1,14 @@
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRegistryGitContext } from '../git-context';
 import type { DurableWorkspaceRecord } from '../persistence/record-store';
 import { RegistryScanner, type ScanLanding } from './scanner';
+
+const runGit = promisify(execFile);
 
 // The scanner in isolation (spec: registry-runtime-carveout): everything it
 // learns lands through the ScanLanding port, so a fake landing observes the whole
@@ -78,6 +82,66 @@ describe('RegistryScanner', () => {
     await fs.mkdir(workspacePath, { recursive: true });
     return record({ id, path: workspacePath });
   }
+
+  async function git(cwd: string, ...args: string[]): Promise<void> {
+    await runGit('git', args, { cwd });
+  }
+
+  it('passes full-observation caches through the default observe seam', async () => {
+    const repositoryPath = path.join(root, 'repo');
+    const firstWorktreePath = path.join(root, 'worktree-one');
+    const secondWorktreePath = path.join(root, 'worktree-two');
+    await fs.mkdir(repositoryPath, { recursive: true });
+    await git(repositoryPath, 'init', '--initial-branch=main');
+    await git(repositoryPath, 'config', 'user.email', 'test@example.com');
+    await git(repositoryPath, 'config', 'user.name', 'Test');
+    await fs.writeFile(path.join(repositoryPath, 'tracked.txt'), 'tracked\n');
+    await git(repositoryPath, 'add', '.');
+    await git(repositoryPath, 'commit', '-m', 'init');
+    await git(repositoryPath, 'remote', 'add', 'origin', 'https://example.com/repo.git');
+    await git(repositoryPath, 'config', 'branch.main.remote', 'origin');
+    await git(repositoryPath, 'config', 'branch.main.merge', 'refs/heads/main');
+    await git(repositoryPath, 'worktree', 'add', '-q', '-b', 'one', firstWorktreePath);
+    await git(repositoryPath, 'worktree', 'add', '-q', '-b', 'two', secondWorktreePath);
+    for (const [worktreePath, branch] of [
+      [firstWorktreePath, 'one'],
+      [secondWorktreePath, 'two'],
+    ] as const) {
+      await git(worktreePath, 'config', `branch.${branch}.remote`, 'origin');
+      await git(worktreePath, 'config', `branch.${branch}.merge`, 'refs/heads/main');
+    }
+
+    const repository = record({ id: 'repo', kind: 'repository', path: repositoryPath });
+    const firstWorktree = record({
+      id: 'worktree-one',
+      path: firstWorktreePath,
+      parentId: repository.id,
+    });
+    const secondWorktree = record({
+      id: 'worktree-two',
+      path: secondWorktreePath,
+      parentId: repository.id,
+    });
+    const { landing } = fakeLanding([repository, firstWorktree, secondWorktree]);
+    const gitContext = createRegistryGitContext();
+    const originalExec = gitContext.exec;
+    let remoteUrlLookups = 0;
+    gitContext.exec = (cwd, options) => {
+      const bound = originalExec(cwd, options);
+      return {
+        ...bound,
+        exec: async (args, execOptions) => {
+          if (args[0] === 'remote' && args[1] === 'get-url') remoteUrlLookups += 1;
+          return bound.exec(args, execOptions);
+        },
+      };
+    };
+
+    const scanner = new RegistryScanner(landing, { git: gitContext });
+    await scanner.executeScanRequest({ kind: 'repository', id: repository.id });
+
+    expect(remoteUrlLookups).toBe(1);
+  });
 
   it('loads config before publishing a present standalone scan observation', async () => {
     const target = await standaloneRecord('ws-configured');

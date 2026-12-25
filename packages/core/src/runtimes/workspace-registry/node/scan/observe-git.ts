@@ -47,10 +47,6 @@ export type ObserveWorkspaceGitOptions = {
   remoteUrlCache?: RemoteUrlCache;
 };
 
-export type ObserveWorkspaceGitRefsOptions = {
-  remoteUrlCache?: RemoteUrlCache;
-};
-
 export type WorktreeListing = {
   path: string;
   isMain: boolean;
@@ -154,8 +150,7 @@ export async function observeWorkspaceGit(
 export async function observeWorkspaceGitRefs(
   git: RegistryGitContext,
   workspacePath: string,
-  previous: WorkspaceGitObservations | null,
-  _options: ObserveWorkspaceGitRefsOptions = {}
+  previous: WorkspaceGitObservations | null
 ): Promise<WorkspaceGitObservations | null> {
   await git.locks.whenUnlocked(workspacePath);
   const exec = git.exec(workspacePath);
@@ -165,7 +160,7 @@ export async function observeWorkspaceGitRefs(
       readHeadOid(exec),
       readDivergence(exec),
     ]);
-    const identity = await readBranchIdentity(exec, branch, undefined);
+    const identity = await readBranchIdentity(exec, branch);
     return {
       branch,
       dirty: previous?.dirty ?? false,
@@ -220,7 +215,7 @@ type BranchIdentity = {
 async function readBranchIdentity(
   exec: BoundExec,
   branch: string | null,
-  remoteUrlCache: RemoteUrlCache | undefined
+  remoteUrlCache?: RemoteUrlCache
 ): Promise<BranchIdentity> {
   if (branch === null) return { upstream: null, prBreadcrumb: null };
   let stdout: string;
