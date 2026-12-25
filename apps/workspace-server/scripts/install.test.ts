@@ -144,6 +144,67 @@ describe('workspace-server install.sh', () => {
     }
   }, 30_000);
 
+  it.each([
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+  ] as const)(
+    'exits on %s without continuing the install',
+    async (signal, status) => {
+      if (process.platform === 'win32') return;
+      const fixture = await createFixture({ os: 'Linux', machine: 'x86_64', downloadDelay: 1 });
+      const versionDir = resolve(
+        fixture.home,
+        '.emdash/workspace-server/versions',
+        fixture.version
+      );
+      const child = spawn('sh', fixture.args, {
+        env: fixture.env,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      const resultPromise = waitForExit(child);
+
+      try {
+        await waitForLog(fixture.logs.curl, (lines) => lines.length > 0);
+        child.kill(signal);
+        const result = await resultPromise;
+        expect(result.status, result.stderr).toBe(status);
+        await expect(access(versionDir)).rejects.toThrow();
+      } finally {
+        child.kill('SIGKILL');
+        await fixture.cleanup();
+      }
+    },
+    30_000
+  );
+
+  it('waits for a slow incumbent lock for more than seven seconds', async (ctx) => {
+    if (process.platform === 'win32') ctx.skip();
+    const fixture = await createFixture({ os: 'Linux', machine: 'x86_64', downloadDelay: 12 });
+    const holder = spawn('sh', fixture.args, {
+      env: fixture.env,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const holderResultPromise = waitForExit(holder);
+
+    try {
+      await waitForLog(fixture.logs.curl, (lines) => lines.length > 0);
+      const contender = spawn('sh', fixture.args, {
+        env: fixture.env,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      const contenderResult = await waitForExit(contender);
+      const holderResult = await holderResultPromise;
+      expect(holderResult.status, holderResult.stderr).toBe(0);
+      expect(contenderResult.status, contenderResult.stderr).toBe(0);
+      expect(await readlink(resolve(fixture.home, '.emdash/workspace-server/current'))).toBe(
+        'versions/' + fixture.version
+      );
+    } finally {
+      holder.kill('SIGKILL');
+      await fixture.cleanup();
+    }
+  }, 45_000);
+
   it('reclaims an old lock without a pid file', async (ctx) => {
     if (process.platform === 'win32') ctx.skip();
     const fixture = await createFixture({ os: 'Linux', machine: 'x86_64' });

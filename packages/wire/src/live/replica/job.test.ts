@@ -1,10 +1,11 @@
 import { ok } from '@emdash/shared';
 import { deferred, waitFor } from '@emdash/shared/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { LiveSnapshot } from '../../api/channel';
 import type { LiveClientHandle, LiveJobClientHandle } from '../../api/client';
 import { defineContract, liveJob } from '../../api/define';
+import { WireError } from '../../api/protocol';
 import { createTestWire } from '../../testing';
 import { type LiveJobContext } from '../job';
 import { createLiveJobReplicaCache, ReplicaJob, type ReplicaJobState } from './job';
@@ -134,6 +135,54 @@ describe('ReplicaJob attach failures', () => {
     await job.ready;
     attach.reject(new Error('attach failed'));
     await expect(job.result).rejects.toThrow('attach failed');
+    await expect(job.dispose()).resolves.toBeUndefined();
+  });
+
+  it('fails a live job when reattach fails permanently', async () => {
+    const state = {
+      status: 'running' as const,
+      startedAt: 0,
+      progress: [],
+      progressCount: 0,
+    };
+    const snapshot: LiveSnapshot<typeof state> = {
+      generation: 1,
+      sequence: 0,
+      timestamp: 0,
+      data: state,
+    };
+    const detach = vi.fn();
+    let onReattachError: ((error: WireError, context: { retrying: boolean }) => void) | undefined;
+    const handle = {
+      topic: 'build:job-1',
+      snapshot: async () => snapshot,
+      attach: async (
+        _push: (update: never) => void,
+        options?: {
+          onReattachError?: (error: WireError, context: { retrying: boolean }) => void;
+        }
+      ) => {
+        onReattachError = options?.onReattachError;
+        return detach;
+      },
+      asLiveSource: () => ({
+        snapshot: async () => snapshot,
+        subscribe: async () => () => {},
+      }),
+    } as unknown as LiveClientHandle<typeof state>;
+    const jobHandle = {
+      kind: 'liveJobClientHandle' as const,
+      def: api.build,
+      start: async () => ({ jobId: 'job-1' }),
+      cancel: async () => {},
+      handle: () => handle,
+    } as unknown as LiveJobClientHandle<typeof api.build>;
+    const job = new ReplicaJob(jobHandle, 'job-1');
+
+    await job.ready;
+    onReattachError?.(new WireError('HANDLER_ERROR', 'reattach failed'), { retrying: false });
+    await expect(job.result).rejects.toThrow('reattach failed');
+    await waitFor(() => detach.mock.calls.length === 1);
     await expect(job.dispose()).resolves.toBeUndefined();
   });
 });

@@ -206,7 +206,11 @@ trap - EXIT HUP INT TERM
 
 mkdir -p -- "$root"
 attempt=0
+lock_wait_deadline=$(( $(date +%s) + 30 ))
 while :; do
+  if [ "$(date +%s)" -ge "$lock_wait_deadline" ]; then
+    fail 42 "timed out waiting for install lock"
+  fi
   if [ -r "$lock_pid_file" ]; then
     lock_pid=$(cat "$lock_pid_file" 2>/dev/null || true)
   else
@@ -245,28 +249,7 @@ while :; do
     rm -rf -- "$lock_candidate"
   fi
 
-  stale_lock=
-  if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null; then
-    stale_lock=$lock.stale.$$.$attempt
-  elif [ -z "$lock_pid" ] && find "$lock" -prune -mmin +1 -print 2>/dev/null | grep -q .; then
-    stale_lock=$lock.stale.$$.$attempt
-  fi
-  if [ -n "$stale_lock" ] && mv -- "$lock" "$stale_lock" 2>/dev/null; then
-    moved_pid=
-    if [ -r "$stale_lock/pid" ]; then
-      moved_pid=$(cat "$stale_lock/pid" 2>/dev/null || true)
-    fi
-    if [ "$moved_pid" = "$lock_pid" ] && { [ -z "$moved_pid" ] || ! kill -0 "$moved_pid" 2>/dev/null; }; then
-      rm -rf -- "$stale_lock"
-    else
-      mv -- "$stale_lock" "$lock" 2>/dev/null || rm -rf -- "$stale_lock"
-    fi
-    continue
-  fi
   attempt=$((attempt + 1))
-  if [ "$attempt" -ge 120 ]; then
-    fail 42 "timed out waiting for install lock"
-  fi
   sleep 0.05
 done
 

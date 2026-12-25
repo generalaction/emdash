@@ -1,4 +1,4 @@
-import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { createScope, type Run, type RunExit, type Scope } from '@emdash/shared/concurrency';
 import { retrySchedules, TimeoutError } from '@emdash/shared/scheduling';
 import { createManualClock, createStubLogger, deferred } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
@@ -479,6 +479,9 @@ describe('WireWorkerHost and WorkerSlot', () => {
     const secondClient = await secondReady;
     await expect(heldPing).resolves.toBe('pong:stopped');
     await expect(secondClient.ping('again')).resolves.toBe('pong:again');
+    await flush();
+    await expect(worker.ready()).resolves.toBe(secondClient);
+    expect(spawner.processes).toHaveLength(2);
 
     await host.dispose();
     expect(worker.state.kind).toBe('disposed');
@@ -527,6 +530,118 @@ describe('WireWorkerHost and WorkerSlot', () => {
 
     expect(worker.state.kind).toBe('idle');
     await flush();
+    expect(spawner.processes).toHaveLength(2);
+    await host.dispose();
+  });
+
+  it('does not clear a replacement supervisor after the old one finishes', async () => {
+    let firstSupervisor = true;
+    let releaseFirstSupervisor: (() => void) | undefined;
+    let firstSupervisorExit: Promise<unknown> | undefined;
+    const baseScope = createScope({ label: 'root' });
+    function wrapScope(base: Scope): Scope {
+      const run = <A>(
+        label: string,
+        operation: (signal: AbortSignal) => A | Promise<A>,
+        options?: { onFailure?: 'report' | 'close-scope' }
+      ): Run<A> => {
+        if (label !== 'supervise' || !firstSupervisor) {
+          return base.run(label, operation, options);
+        }
+        firstSupervisor = false;
+        const controller = new AbortController();
+        let cancelReason: unknown;
+        let resolveExit!: (exit: RunExit<A>) => void;
+        const exit = new Promise<RunExit<A>>((resolve) => {
+          resolveExit = resolve;
+        });
+        firstSupervisorExit = exit;
+        releaseFirstSupervisor = () => controller.abort(cancelReason);
+        void Promise.resolve()
+          .then(() => operation(controller.signal))
+          .then(
+            (value) => {
+              resolveExit(
+                controller.signal.aborted
+                  ? { kind: 'cancelled', reason: controller.signal.reason }
+                  : { kind: 'success', value }
+              );
+            },
+            (error: unknown) => {
+              resolveExit(
+                controller.signal.aborted
+                  ? { kind: 'cancelled', reason: controller.signal.reason }
+                  : { kind: 'failure', error }
+              );
+            }
+          );
+        return {
+          label,
+          startedAt: Date.now(),
+          signal: controller.signal,
+          exit,
+          cancel(reason) {
+            cancelReason = reason;
+          },
+          async value() {
+            const result = await exit;
+            if (result.kind === 'success') return result.value;
+            if (result.kind === 'failure') throw result.error;
+            throw result.reason;
+          },
+        };
+      };
+      return new Proxy(base, {
+        get(target, property, receiver) {
+          if (property === 'run') return run;
+          if (property === 'child') return (label?: string) => wrapScope(target.child(label));
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    }
+    const scope = wrapScope(baseScope);
+    const baseSpawner = new FakeWorkerProcessSpawner();
+    const spawner = {
+      spawn: async (...args: Parameters<FakeWorkerProcessSpawner['spawn']>) => {
+        if (baseSpawner.processes.length >= 2) {
+          throw new Error('unexpected duplicate worker supervisor');
+        }
+        return baseSpawner.spawn(...args);
+      },
+      get processes() {
+        return baseSpawner.processes;
+      },
+      latest: () => baseSpawner.latest(),
+    };
+    const host = createWireWorkerHost({ scope, processSpawner: spawner });
+    const worker = host.create(apiComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+    });
+
+    const firstReady = worker.ready();
+    await flush();
+    void startChild(spawner.latest());
+    await firstReady;
+    spawner.latest().kill = () => {};
+
+    await worker.stop();
+    const secondReady = worker.ready();
+    await waitFor(() => spawner.processes.length === 2);
+    void startChild(spawner.latest());
+    await secondReady;
+    releaseFirstSupervisor?.();
+    if (!firstSupervisorExit) throw new Error('supervisor did not start');
+    await firstSupervisorExit;
+    await flush();
+
+    await worker.stop();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(worker.state.kind).toBe('idle');
     expect(spawner.processes).toHaveLength(2);
     await host.dispose();
   });

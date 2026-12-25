@@ -1014,9 +1014,9 @@ const PII_PATTERNS: Redaction[] = [
   redactIpAddresses,
   // A MAC address is a hardware identifier, not an IP address: masked with its own label.
   redactMacAddresses,
-  [/\/Users\/[^\s/"]+/gi, '/Users/[REDACTED_USER]'],
-  [/\/home\/[^\s/"]+/g, '/home/[REDACTED_USER]'],
-  [/([A-Z]:\\+Users\\+)[^\s\\"]+/gi, '$1[REDACTED_USER]'],
+  [/\/Users\/(?:[^\s/"]|"(?![,}\]:\s]|$))+/gi, '/Users/[REDACTED_USER]'],
+  [/\/home\/(?:[^\s/"]|"(?![,}\]:\s]|$))+/g, '/home/[REDACTED_USER]'],
+  [/([A-Z]:\\+Users\\+)(?:[^\s\\"]|"(?![,}\]:\s]|$))+/gi, '$1[REDACTED_USER]'],
 ];
 
 function applyRedactions(value: string, redactions: Redaction[]): string {
