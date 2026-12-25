@@ -199,10 +199,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   );
 });
 
-// ---------------------------------------------------------------------------
-// HTML processing
-// ---------------------------------------------------------------------------
-
 /**
  * Parses the raw HTML, replaces supported relative resources (CSS link,
  * script src, img src, and source src) with data: URLs of content fetched from the

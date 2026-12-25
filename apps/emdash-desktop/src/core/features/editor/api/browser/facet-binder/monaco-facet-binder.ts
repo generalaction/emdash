@@ -36,10 +36,6 @@ export class MonacoFacetBinder implements FacetHandleBinder {
 
   constructor(private readonly loadMonaco: () => Promise<typeof monaco>) {}
 
-  // ---------------------------------------------------------------------------
-  // FacetHandleBinder
-  // ---------------------------------------------------------------------------
-
   async createHandle(descriptor: FacetDescriptor): Promise<FacetHandle> {
     const decoded = decodeResourceUri(descriptor.uri);
     if (!decoded.success) {
@@ -76,10 +72,6 @@ export class MonacoFacetBinder implements FacetHandleBinder {
     return new MonacoFacetHandle(this, uri, entry.model, descriptor.facet.kind !== 'buffer');
   }
 
-  // ---------------------------------------------------------------------------
-  // Model access (ticket 07's editor components)
-  // ---------------------------------------------------------------------------
-
   /** The live ITextModel at a codec-produced facet URI, if any. */
   modelFor(uri: string): monaco.editor.ITextModel | undefined {
     return this.models.get(uri)?.model;
@@ -93,10 +85,6 @@ export class MonacoFacetBinder implements FacetHandleBinder {
       if (editor.getModel() === entry.model) editor.updateOptions({ readOnly });
     }
   }
-
-  // ---------------------------------------------------------------------------
-  // Editor attach/detach + view state
-  // ---------------------------------------------------------------------------
 
   /**
    * Attaches the model at `uri` to a code editor: saves view state for
@@ -154,10 +142,6 @@ export class MonacoFacetBinder implements FacetHandleBinder {
     const viewState = editor.saveViewState();
     if (viewState) this.viewStates.set(uri, viewState);
   }
-
-  // ---------------------------------------------------------------------------
-  // Handle release
-  // ---------------------------------------------------------------------------
 
   /** Called by handles on dispose; the last release disposes the model. */
   releaseHandle(uri: string): void {
@@ -225,8 +209,7 @@ class MonacoFacetHandle implements FacetHandle {
     this.applyingSetText = true;
     try {
       if (this.readonlyFacet) {
-        // No user edits to preserve on read-only mirrors; a full setValue
-        // matches the legacy registry's disk/git update path.
+        // No user edits to preserve on read-only mirrors.
         this.model.setValue(text);
         return;
       }

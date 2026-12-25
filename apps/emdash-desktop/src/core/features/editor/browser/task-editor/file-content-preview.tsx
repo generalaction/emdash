@@ -9,9 +9,8 @@ interface FileContentPreviewProps {
 /**
  * Renders the preview for a file tab by routing on tab.fileKind via FILE_CONTENT_TYPES.
  *
- * Only mounted when the container (FileContent) determines showPreview is true, which
- * means this component's wrapper div never covers Monaco in source mode — fixing the
- * pointer-events bug from the old always-mounted overlay approach.
+ * Mounted by FileContent only while showPreview is true: its absolute inset-0 wrapper would
+ * otherwise cover Monaco and block pointer events in source mode.
  */
 export const FileContentPreview = observer(function FileContentPreview({
   tab,

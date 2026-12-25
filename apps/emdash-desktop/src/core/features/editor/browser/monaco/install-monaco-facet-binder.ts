@@ -6,7 +6,7 @@ let installed: MonacoFacetBinder | null = null;
 
 /**
  * Registers the Monaco facet binder with the app-global OpenFileStore
- * (migration stage 2, spec §11). Idempotent — the renderer bootstrap calls
+ * (spec §11). Idempotent — the renderer bootstrap calls
  * it once and editor components reuse the returned binder for attach/detach
  * and view-state APIs. Monaco loads lazily through `monacoBootstrap.init()`
  * on first handle creation; an init failure rejects handle creation and the
