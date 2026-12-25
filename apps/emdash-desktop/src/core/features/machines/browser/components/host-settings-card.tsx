@@ -2,17 +2,21 @@ import { normalizeExclusionPatterns } from '@emdash/core/primitives/exclusion-po
 import { SettingsCard } from '@emdash/ui/react/patterns';
 import { Field, Input, Separator, Switch, Textarea, toast } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { detectPlatformContext } from '@core/primitives/keybindings/api';
 import { getMachinesStore } from '../../contributions/app-stores';
 import { useHostSettings } from '../use-host-settings';
+
+type TextField = 'shellSetup' | 'worktreeRoot' | 'watcherExclude';
 
 /**
  * Per-host defaults (host-settings runtime): shellSetup, worktree root, tmux, and
  * watcher exclusions, plus the desktop-side "Sync local settings" toggle for
  * remote machines. Text fields commit on blur; switches commit immediately.
  * External edits to the host's settings file stream in through the live model
- * while a field is not focused.
+ * while a field has no draft: one starts on typing and ends when it is saved, so
+ * text whose save failed stays. Key the card by machine, or drafts would follow
+ * the user to another one.
  */
 export const HostSettingsCard = observer(function HostSettingsCard({
   machineId,
@@ -28,50 +32,47 @@ export const HostSettingsCard = observer(function HostSettingsCard({
     : undefined;
   const syncLocalSettings = machine?.syncLocalSettings ?? false;
   const tmuxSupported = machineId !== undefined || detectPlatformContext().os !== 'windows';
-  const [shellSetup, setShellSetup] = useState('');
-  const [worktreeRoot, setWorktreeRoot] = useState('');
-  const [watcherExclude, setWatcherExclude] = useState('');
-  const [editing, setEditing] = useState<'shellSetup' | 'worktreeRoot' | 'watcherExclude' | null>(
-    null
-  );
+  const [drafts, setDrafts] = useState<Partial<Record<TextField, string>>>({});
+  const stored: Record<TextField, string> = {
+    shellSetup: settings?.shellSetup ?? '',
+    worktreeRoot: settings?.worktreeRoot ?? '',
+    watcherExclude: settings?.watcherExclude?.join('\n') ?? '',
+  };
+  const textOf = (field: TextField) => drafts[field] ?? stored[field];
+  const setDraft = (field: TextField, value: string) =>
+    setDrafts((current) => ({ ...current, [field]: value }));
+  /** Ends a draft unless the user typed something else meanwhile. */
+  const endDraft = (field: TextField, value: string) =>
+    setDrafts((current) =>
+      current[field] === value ? { ...current, [field]: undefined } : current
+    );
 
-  const watcherExcludeStored = settings?.watcherExclude?.join('\n') ?? '';
-  useEffect(() => {
-    if (editing !== 'shellSetup') setShellSetup(settings?.shellSetup ?? '');
-  }, [settings?.shellSetup, editing]);
-  useEffect(() => {
-    if (editing !== 'worktreeRoot') setWorktreeRoot(settings?.worktreeRoot ?? '');
-  }, [settings?.worktreeRoot, editing]);
-  useEffect(() => {
-    if (editing !== 'watcherExclude') setWatcherExclude(watcherExcludeStored);
-  }, [watcherExcludeStored, editing]);
-
-  const commit = async (patch: Parameters<typeof update>[0]) => {
+  const commit = async (patch: Parameters<typeof update>[0]): Promise<boolean> => {
     try {
       await update(patch);
+      return true;
     } catch (error) {
       toast.error('Failed to save host settings', {
         description: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
   };
 
-  const commitText = (field: 'shellSetup' | 'worktreeRoot', value: string) => {
-    setEditing(null);
+  const commitText = async (field: 'shellSetup' | 'worktreeRoot', value: string) => {
     const trimmed = value.trim();
-    if (trimmed === (settings?.[field] ?? '')) return;
-    void commit({ [field]: trimmed || null });
+    if (trimmed === stored[field] || (await commit({ [field]: trimmed || null }))) {
+      endDraft(field, value);
+    }
   };
 
-  const commitWatcherExclude = (value: string) => {
-    setEditing(null);
+  const commitWatcherExclude = async (value: string) => {
     const normalized = normalizeExclusionPatterns(value.split(/\r?\n/u));
-    if (normalized.join('\n') === watcherExcludeStored) {
-      setWatcherExclude(watcherExcludeStored);
-      return;
-    }
     // Empty clears back to "unset" so the host falls back to the default excludes.
-    void commit({ watcherExclude: normalized.length > 0 ? normalized : null });
+    const patch = { watcherExclude: normalized.length > 0 ? normalized : null };
+    if (normalized.join('\n') === stored.watcherExclude || (await commit(patch))) {
+      endDraft('watcherExclude', value);
+    }
   };
 
   const toggleSyncLocalSettings = async (checked: boolean) => {
@@ -111,11 +112,10 @@ export const HostSettingsCard = observer(function HostSettingsCard({
           </Field.Description>
           <Textarea
             placeholder={'nvm use\nsource .envrc'}
-            value={shellSetup}
+            value={textOf('shellSetup')}
             disabled={disabled}
-            onFocus={() => setEditing('shellSetup')}
-            onChange={(event) => setShellSetup(event.target.value)}
-            onBlur={(event) => commitText('shellSetup', event.target.value)}
+            onChange={(event) => setDraft('shellSetup', event.target.value)}
+            onBlur={(event) => void commitText('shellSetup', event.target.value)}
           />
         </Field.Root>
 
@@ -129,11 +129,10 @@ export const HostSettingsCard = observer(function HostSettingsCard({
           </Field.Description>
           <Input
             placeholder="~/emdash/worktrees"
-            value={worktreeRoot}
+            value={textOf('worktreeRoot')}
             disabled={disabled}
-            onFocus={() => setEditing('worktreeRoot')}
-            onChange={(event) => setWorktreeRoot(event.target.value)}
-            onBlur={(event) => commitText('worktreeRoot', event.target.value)}
+            onChange={(event) => setDraft('worktreeRoot', event.target.value)}
+            onBlur={(event) => void commitText('worktreeRoot', event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.currentTarget.blur();
             }}
@@ -197,17 +196,14 @@ export const HostSettingsCard = observer(function HostSettingsCard({
                 rows={4}
                 spellCheck={false}
                 className="font-mono text-xs"
-                value={watcherExclude}
+                value={syncLocalSettings ? stored.watcherExclude : textOf('watcherExclude')}
                 disabled={disabled}
                 readOnly={syncLocalSettings}
-                onFocus={() => {
-                  if (!syncLocalSettings) setEditing('watcherExclude');
-                }}
                 onChange={(event) => {
-                  if (!syncLocalSettings) setWatcherExclude(event.target.value);
+                  if (!syncLocalSettings) setDraft('watcherExclude', event.target.value);
                 }}
                 onBlur={(event) => {
-                  if (!syncLocalSettings) commitWatcherExclude(event.target.value);
+                  if (!syncLocalSettings) void commitWatcherExclude(event.target.value);
                 }}
               />
             </Field.Root>
