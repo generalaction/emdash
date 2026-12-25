@@ -169,6 +169,62 @@ describe('CatalogService', () => {
     });
   });
 
+  describe('refreshing the skills catalog', () => {
+    const listing = (names: string[]) =>
+      JSON.stringify(names.map((name) => ({ name, type: 'dir' })));
+    const openai = 'https://api.github.com/repos/openai/skills/contents/skills/.curated';
+    const openaiSystem = 'https://api.github.com/repos/openai/skills/contents/skills/.system';
+    const anthropic = 'https://api.github.com/repos/anthropics/skills/contents/skills';
+    const serve = (listings: Record<string, string[]>) => {
+      httpRoutes = (url) =>
+        listings[url] ? { status: 200, body: listing(listings[url]) } : { status: 503 };
+    };
+    const ids = (catalog: { skills: { id: string }[] }) => catalog.skills.map(({ id }) => id);
+
+    it('partial refresh keeps the failed source', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      const service = new CatalogService();
+      serve({ [openai]: ['one'], [openaiSystem]: [], [anthropic]: ['two'] });
+      expect(ids(await service.refreshSkillsCatalog())).toEqual(['one', 'two']);
+
+      serve({ [openai]: ['one', 'three'], [openaiSystem]: [] });
+      expect(ids(await service.refreshSkillsCatalog())).toEqual(['one', 'three', 'two']);
+      // Also after a restart, from the copy on disk.
+      expect(ids(await new CatalogService().getSkillsCatalog())).toEqual(['one', 'three', 'two']);
+    });
+
+    it('keeps the system skills when only their listing fails', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      const service = new CatalogService();
+      serve({ [openai]: ['one'], [openaiSystem]: ['installer'], [anthropic]: ['two'] });
+      await service.refreshSkillsCatalog();
+
+      serve({ [openai]: ['one'], [anthropic]: ['two'] });
+      expect(ids(await service.refreshSkillsCatalog())).toEqual(['one', 'installer', 'two']);
+    });
+
+    it('refreshes without system skills when their folder does not exist', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      httpRoutes = (url) =>
+        url === openai ? { status: 200, body: listing(['one']) } : { status: 404 };
+
+      const catalog = await new CatalogService().refreshSkillsCatalog();
+      expect(catalog.skills.filter(({ source }) => source === 'openai')).toMatchObject([
+        { id: 'one' },
+      ]);
+    });
+
+    it('keeps the whole catalog when both sources fail', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      const service = new CatalogService();
+      serve({ [openai]: ['one'], [openaiSystem]: [], [anthropic]: ['two'] });
+      const before = await service.refreshSkillsCatalog();
+
+      serve({});
+      expect(await service.refreshSkillsCatalog()).toBe(before);
+    });
+  });
+
   describe('Skills.sh page description fallback', () => {
     function serveSkillShPage(metaContent: string) {
       const requested: string[] = [];

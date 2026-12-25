@@ -157,14 +157,28 @@ export class CatalogService {
 
   async refreshSkillsCatalog(): Promise<CatalogIndex> {
     try {
-      const [openaiSkills, anthropicSkills] = await Promise.allSettled([
+      const previous = await this.getSkillsCatalog();
+      const results = await Promise.allSettled([
         this.fetchOpenAICatalog(),
         this.fetchAnthropicCatalog(),
       ]);
+      if (results.every(({ status }) => status === 'rejected')) {
+        log.warn('Failed to refresh skills catalog, using cached catalog', {
+          errors: results.map((result) => result.status === 'rejected' && result.reason),
+        });
+        return previous;
+      }
 
-      const allSkills: CatalogSkill[] = [];
-      if (openaiSkills.status === 'fulfilled') allSkills.push(...openaiSkills.value);
-      if (anthropicSkills.status === 'fulfilled') allSkills.push(...anthropicSkills.value);
+      // A source that failed keeps the skills it had.
+      const allSkills = (['openai', 'anthropic'] as const).flatMap((source, index) => {
+        const result = results[index]!;
+        if (result.status === 'fulfilled') return result.value;
+        log.warn('Failed to refresh a skills source, keeping its cached skills', {
+          source,
+          error: result.reason,
+        });
+        return previous.skills.filter((skill) => skill.source === source);
+      });
 
       const seen = new Set<string>();
       const skills = allSkills.filter((skill) => {
@@ -172,7 +186,7 @@ export class CatalogService {
         seen.add(skill.id);
         return true;
       });
-      if (skills.length === 0) return this.getSkillsCatalog();
+      if (skills.length === 0) return previous;
 
       const catalog: CatalogIndex = {
         version: CATALOG_VERSION,
@@ -576,7 +590,11 @@ export class CatalogService {
     const rawBase = 'https://raw.githubusercontent.com/openai/skills/main/skills';
     const [curatedData, systemData] = await Promise.all([
       httpsGet(`${baseUrl}/.curated`),
-      httpsGet(`${baseUrl}/.system`).catch(() => '[]'),
+      httpsGet(`${baseUrl}/.system`).catch((error: unknown) => {
+        // The folder is optional. Any other failure must not read as "no system skills".
+        if (error instanceof HttpStatusError && error.statusCode === 404) return '[]';
+        throw error;
+      }),
     ]);
     const entries = [
       ...(JSON.parse(curatedData) as Array<{ name: string; type: string; html_url?: string }>).map(
