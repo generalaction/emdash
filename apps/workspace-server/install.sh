@@ -270,7 +270,6 @@ while :; do
   sleep 0.05
 done
 
-printf '%s\n' "$$" > "$lock_pid_file"
 release_lock() {
   if [ "$(cat "$lock_pid_file" 2>/dev/null || true)" != "$$" ]; then
     return
