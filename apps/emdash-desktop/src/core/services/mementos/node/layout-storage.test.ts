@@ -1,4 +1,4 @@
-import { defineMemento, mementosWireContract } from '@core/primitives/mementos/api';
+import { defineMemento } from '@core/primitives/mementos/api';
 import { createLayoutStorage } from '@core/primitives/mementos/browser/layout-storage';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { defineSubject } from '@core/primitives/subjects/api';

@@ -1,6 +1,6 @@
 import { defineChromeStore } from '@core/primitives/chrome-stores/api';
 import { createChromeStore } from '@core/primitives/chrome-stores/browser';
-import { defineMemento, mementosWireContract } from '@core/primitives/mementos/api';
+import { defineMemento } from '@core/primitives/mementos/api';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { defineSubject } from '@core/primitives/subjects/api';
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';

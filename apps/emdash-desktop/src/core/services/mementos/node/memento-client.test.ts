@@ -1,4 +1,4 @@
-import { defineMemento, mementosWireContract } from '@core/primitives/mementos/api';
+import { defineMemento } from '@core/primitives/mementos/api';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { sanitizedMemento } from '@core/primitives/mementos/browser/sanitized';
 import { defineSubject } from '@core/primitives/subjects/api';
