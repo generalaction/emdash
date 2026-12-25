@@ -5,7 +5,7 @@ import {
   type GitRemote,
 } from '@emdash/core/runtimes/git/api';
 import { describe, expect, it } from 'vitest';
-import { buildRendererRepoFacts } from './renderer-repo-facts';
+import { buildRepoFacts } from './repo-facts';
 
 const origin: GitRemote = { name: 'origin', url: 'git@github.com:example/repo.git' };
 const fork: GitRemote = { name: 'fork', url: 'https://ghe.example.com/me/repo.git' };
@@ -33,9 +33,9 @@ const branches: GitBranch[] = [
   },
 ];
 
-describe('buildRendererRepoFacts', () => {
+describe('buildRepoFacts', () => {
   it('maps the repository live model to resolver repo facts', () => {
-    const facts = buildRendererRepoFacts({
+    const facts = buildRepoFacts({
       remotes: [origin, fork],
       branches,
       remoteHeads: [
@@ -64,13 +64,13 @@ describe('buildRendererRepoFacts', () => {
   });
 
   it('degrades to null head branches when the remote HEAD is unknown', () => {
-    const facts = buildRendererRepoFacts({ remotes: [origin], branches, remoteHeads: [] });
+    const facts = buildRepoFacts({ remotes: [origin], branches, remoteHeads: [] });
 
     expect(facts.remotes[0].headBranch).toBeNull();
   });
 
   it('produces empty facts for a repository without remotes or refs', () => {
-    expect(buildRendererRepoFacts({ remotes: [], branches: [], remoteHeads: [] })).toEqual({
+    expect(buildRepoFacts({ remotes: [], branches: [], remoteHeads: [] })).toEqual({
       remotes: [],
       localBranches: [],
     });

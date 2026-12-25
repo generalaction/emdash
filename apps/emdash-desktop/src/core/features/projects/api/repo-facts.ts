@@ -9,14 +9,14 @@ import {
 import type { RepoFacts, RepoRemoteFacts } from '@core/primitives/project-settings/api';
 
 /**
- * Maps the synced repository live model (`GitRepositoryStore` data) to the
- * blessed resolver's `RepoFacts` (spec: github-git-settings §2). Mirrors the
- * node-side loader (`features/projects/node/settings/repo-facts.ts`): remote
+ * Maps the synced repository live model to the blessed resolver's `RepoFacts`
+ * (spec: github-git-settings §2), for the renderer's `GitRepositoryStore` and the
+ * node-side cache (`features/projects/node/settings/repo-facts.ts`) alike. Remote
  * HEADs come from the refs state's `refs/remotes/<remote>/HEAD` symbolic refs.
  * When a remote's HEAD is unknown the resolver degrades to the well-known
  * branch candidates.
  */
-export function buildRendererRepoFacts(args: {
+export function buildRepoFacts(args: {
   remotes: GitRemote[];
   branches: GitBranch[];
   remoteHeads: GitRemoteHead[];
