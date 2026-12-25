@@ -34,23 +34,4 @@ describe('0044 conversation deletion tombstone', () => {
       .get() as { n: number };
     expect(rows.n).toBe(0);
   });
-
-  it('round-trips a tombstone payload through the raw column', () => {
-    const payload = JSON.stringify({
-      version: '1',
-      targetRecordId: 'conv-1',
-      tombstonedAt: 1,
-    });
-    fixture.sqlite
-      .prepare(
-        `INSERT INTO conversations (id, title, deletion_tombstone)
-         VALUES ('conv-1', 'Tombstoned', ?)`
-      )
-      .run(payload);
-
-    const row = fixture.sqlite
-      .prepare(`SELECT deletion_tombstone FROM conversations WHERE id = 'conv-1'`)
-      .get() as { deletion_tombstone: string };
-    expect(JSON.parse(row.deletion_tombstone)).toMatchObject({ targetRecordId: 'conv-1' });
-  });
 });

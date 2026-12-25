@@ -17,8 +17,10 @@ vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
   useWorkspaceViewParams: () => ({ params: {} }),
 }));
 vi.mock('@core/primitives/theme/browser', () => ({ useTheme: () => undefined }));
-vi.mock('@renderer/lib/keybindings', () => ({
+vi.mock('@renderer/lib/keybindings/browser-shortcut-forwarding', () => ({
   BrowserShortcutForwarding: () => null,
+}));
+vi.mock('@renderer/lib/keybindings/keybinding-dispatcher-mount', () => ({
   KeybindingDispatcherMount: () => null,
 }));
 vi.mock('@renderer/lib/layout/workspace-layout', () => ({

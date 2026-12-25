@@ -7,12 +7,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { initializeDatabase } from '@main/db/initialize';
 
 /**
- * Replays a populated released database through the entire unreleased chain.
+ * Replays a populated database at migration 0019 through every later migration.
  *
  * Migrations 0000–0019 are byte-identical to the released chain (see
  * migration-identity.test.ts), so applying exactly those and inserting rows
- * against the resulting schema reproduces a real user's database at the
- * released tip. The baseline is generated here — no checked-in fixture —
+ * against the resulting schema reproduces a real user's database at 0019, the
+ * released tip when this test was written. The baseline is generated here — no checked-in fixture —
  * then initializeDatabase() applies everything after 0019 with the same
  * runner the production app uses.
  *
@@ -333,7 +333,7 @@ function seedReleasedData(sqlite: Database.Database): void {
   );
 }
 
-describe('populated 0019 database replayed through the unreleased chain', () => {
+describe('populated 0019 database replayed through every later migration', () => {
   let sqlite: Database.Database;
 
   // Built once: every assertion below is read-only over the migrated database.
@@ -490,9 +490,14 @@ describe('populated 0019 database replayed through the unreleased chain', () => 
   });
 
   it('keeps all tasks alive and bound to their projects', () => {
-    const rows = sqlite
-      .prepare(`SELECT id, project_id, deleted_at FROM tasks WHERE deleted_at IS NULL ORDER BY id`)
-      .all() as Array<{ id: string; project_id: string }>;
-    expect(rows.map((row) => row.id)).toEqual([TASK_ALPHA_ID, TASK_BETA_ID, TASK_GAMMA_ID]);
+    const rows = sqlite.prepare(`SELECT id, project_id FROM tasks ORDER BY id`).all() as Array<{
+      id: string;
+      project_id: string;
+    }>;
+    expect(rows).toEqual([
+      { id: TASK_ALPHA_ID, project_id: PROJECT_LOCAL_ID },
+      { id: TASK_BETA_ID, project_id: PROJECT_REMOTE_LINKED_ID },
+      { id: TASK_GAMMA_ID, project_id: PROJECT_REMOTE_UNLINKED_ID },
+    ]);
   });
 });

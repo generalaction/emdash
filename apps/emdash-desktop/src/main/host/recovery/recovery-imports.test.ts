@@ -49,7 +49,7 @@ const FORBIDDEN_PATTERNS: RegExp[] = [
   /^@core\/features\/updates/,
 ];
 
-// Two levels up from src/main: the app's src/ directory, for the @main/@core aliases.
+// One level up from src/main: the app's src/ directory, for the @main/@core aliases.
 const SRC = resolve(SRC_MAIN, '..');
 
 /** Resolves an app-local specifier to a source file; packages and node builtins → null. */

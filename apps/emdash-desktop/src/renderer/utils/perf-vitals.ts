@@ -31,7 +31,6 @@ export type StartRendererPerfVitalsDeps = {
   observe: RendererPerfObserve;
   capture(report: RendererPerfVitalsReport): void;
   clock?: Clock;
-  intervalMs?: number;
 };
 
 export type RendererPerfVitals = {
@@ -55,7 +54,7 @@ export async function startRendererPerfVitals(
   if (!sampled) return inactive;
 
   const clock = deps.clock ?? systemClock;
-  const intervalMs = deps.intervalMs ?? RENDERER_PERF_VITALS_INTERVAL_MS;
+  const intervalMs = RENDERER_PERF_VITALS_INTERVAL_MS;
 
   let longTasks = 0;
   let longTaskTotalMs = 0;
@@ -129,7 +128,6 @@ function performanceObserve(
   options: { type: 'longtask' | 'event'; durationThreshold?: number },
   callback: (entries: readonly RendererPerfEntry[]) => void
 ): () => void {
-  if (typeof PerformanceObserver === 'undefined') return () => {};
   try {
     const observer = new PerformanceObserver((list) => {
       callback(list.getEntries() as unknown as readonly RendererPerfEntry[]);

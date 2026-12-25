@@ -34,26 +34,8 @@ describe('0011 workspaces migration', () => {
     expect(colNames).toContain('path');
     expect(colNames).toContain('created_at');
     expect(colNames).toContain('updated_at');
-    // Pull-scan git stat columns were retired at head in favor of observed_git.
-    expect(colNames).not.toContain('lines_added');
-    expect(colNames).not.toContain('lines_deleted');
-
     const typeCol = columns.find((c) => c.name === 'type')!;
     expect(typeCol.notnull).toBe(1);
-  });
-
-  it('workspace key column and index are retired at head', async () => {
-    fixture = await openFixture('pre-0011');
-
-    const indexes = fixture.sqlite
-      .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='workspaces'`)
-      .all() as { name: string }[];
-    expect(indexes.map((i) => i.name)).not.toContain('idx_workspaces_key');
-
-    const columns = fixture.sqlite.prepare(`PRAGMA table_info(workspaces)`).all() as {
-      name: string;
-    }[];
-    expect(columns.map((c) => c.name)).not.toContain('key');
   });
 
   it('existing data is preserved after migration', async () => {

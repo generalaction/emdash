@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
+import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files/node';
 import type { IWatchService } from '@emdash/core/services/fs-watch/api';
@@ -390,11 +390,7 @@ function decodeDataUrl(url: string): string {
 }
 
 function localUri(nativePath: string) {
-  const parsed = parseAbsolute(nativePath, {
-    profile: { style: path.sep === '\\' ? 'win32' : 'posix', unicodeNormalization: 'preserve' },
-  });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return encodeResourceUri(hostFileRef(LOCAL_HOST_REF, parsed.data));
+  return encodeResourceUri(hostFileRefFromNativePath(nativePath));
 }
 
 class NoopWatcher implements IWatchService {

@@ -3,15 +3,12 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { resetAppDbForTests, setAppDb } from '@main/db/instance';
 
-export function installAppDbTestInstance(
-  createDatabase: () => AppDb,
-  createSqlite: () => Database.Database = () => ({}) as Database.Database
-): void {
+export function installAppDbTestInstance(createDatabase: () => AppDb): void {
   beforeEach(() => {
     resetAppDbForTests();
     setAppDb({
       db: createDatabase(),
-      sqlite: createSqlite(),
+      sqlite: {} as Database.Database,
       close: vi.fn(),
     });
   });

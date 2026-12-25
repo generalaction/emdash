@@ -3,13 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, unlink, writeFile } from 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import {
-  encodeResourceUri,
-  hostFileRef,
-  parseAbsolute,
-  type ResourceUri,
-} from '@emdash/core/primitives/path/api';
+import { encodeResourceUri, type ResourceUri } from '@emdash/core/primitives/path/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files/node';
 import { gitContract } from '@emdash/core/runtimes/git/api';
@@ -22,6 +16,7 @@ import type { Controller } from '@emdash/wire/rpc';
 import { afterEach, describe, expect, it } from 'vitest';
 import { filesWireContract } from '@core/features/files/api';
 import { createFilesWireController } from '@core/features/files/node/wire-controller';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api/paths';
 
 const execFileAsync = promisify(execFile);
 
@@ -401,14 +396,7 @@ async function readGitContent(
 }
 
 function localUri(nativePath: string): ResourceUri {
-  const parsed = parseAbsolute(nativePath, {
-    profile: {
-      style: path.sep === '\\' ? 'win32' : 'posix',
-      unicodeNormalization: 'preserve',
-    },
-  });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return encodeResourceUri(hostFileRef(LOCAL_HOST_REF, parsed.data));
+  return encodeResourceUri(hostFileRefFromNativePath(nativePath));
 }
 
 class ManualWatcher implements IWatchService {

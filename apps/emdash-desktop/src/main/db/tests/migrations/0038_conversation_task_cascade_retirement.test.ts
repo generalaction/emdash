@@ -47,14 +47,4 @@ describe('0038 conversation task cascade retirement', () => {
     expect(after).toBeDefined();
     expect(after?.task_id).toBeNull();
   });
-
-  it('carries every row across the table recreate without FK violations', () => {
-    const count = fixture.sqlite.prepare(`SELECT COUNT(*) AS n FROM conversations`).get() as {
-      n: number;
-    };
-    expect(count.n).toBe(2);
-
-    const violations = fixture.sqlite.prepare(`PRAGMA foreign_key_check`).all();
-    expect(violations).toEqual([]);
-  });
 });

@@ -1,5 +1,5 @@
 /**
- * PR #3607 (Greptile, round 3): the ownership guard must only decide which workspaces are
+ * PR #3607: the ownership guard must only decide which workspaces are
  * removed, not which sessions are stopped. Project A is deleted while project B (the same
  * folder added again) claims A's repository row and reuses A's worktree. A's sessions in
  * those workspaces (terminal, TUI agent, ACP agent; in the worktree and in the repository
@@ -22,19 +22,9 @@ import {
   resolveLifecycleSessionTargets,
   type SessionCleanupDependencies,
 } from '@main/core/runtime/operations/session-cleanup';
+import { provenanceConfig } from './project-delete.test-helper';
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
-
-const provenanceConfig = JSON.stringify({
-  version: '2',
-  git: {
-    kind: 'create-branch',
-    branchName: 'feature/example',
-    fromBranch: { type: 'local', branch: 'main' },
-    pushBranch: false,
-  },
-  workspace: { kind: 'new-worktree' },
-});
 
 describe('deleteProject ends the deleted project’s sessions in workspaces it keeps', () => {
   let fixture: Fixture;

@@ -7,55 +7,7 @@ import {
   isPrimaryMouseButton,
 } from '@core/features/terminals/api/browser/pty/file-link-provider';
 import { findFileLinks } from '@core/features/terminals/browser/pty/file-link-detection';
-
-/** A row of cells like xterm's: wide characters take two, and the row is padded to the width. */
-class MockBufferLine {
-  readonly length: number;
-  private readonly cells: Array<{ chars: string; width: number }>;
-
-  constructor(
-    text: string,
-    readonly isWrapped = false,
-    cols = 80
-  ) {
-    this.cells = Array.from(text).flatMap((chars) =>
-      /\p{Script=Han}/u.test(chars)
-        ? [
-            { chars, width: 2 },
-            { chars: '', width: 0 },
-          ]
-        : [{ chars, width: 1 }]
-    );
-    while (this.cells.length < cols) this.cells.push({ chars: '', width: 1 });
-    this.length = this.cells.length;
-  }
-
-  getCell(index: number) {
-    const cell = this.cells[index];
-    return cell && { getChars: () => cell.chars, getWidth: () => cell.width };
-  }
-
-  translateToString(trimRight = false): string {
-    let end = this.cells.length;
-    while (trimRight && end > 0 && this.cells[end - 1]?.chars === '') {
-      if (this.cells[end - 1]?.width === 0) break;
-      end -= 1;
-    }
-    return this.cells
-      .slice(0, end)
-      .filter((cell) => cell.width > 0)
-      .map((cell) => cell.chars || ' ')
-      .join('');
-  }
-}
-
-function makeBuffer(lines: MockBufferLine[]) {
-  return {
-    getLine(index: number): MockBufferLine | undefined {
-      return lines[index];
-    },
-  };
-}
+import { MockBufferLine, makeBuffer } from './xterm-buffer.test-helper';
 
 describe('file link provider', () => {
   it('detects one path across wrapped terminal lines', () => {

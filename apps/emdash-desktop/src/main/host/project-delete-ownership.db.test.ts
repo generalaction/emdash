@@ -1,5 +1,5 @@
 /**
- * PR #3607 review round 2: the ownership guard in `deleteProject`.
+ * PR #3607: the ownership guard in `deleteProject`.
  *
  * Law, stated without the code's own helpers: deleting a project never untracks,
  * tombstones or deletes a workspace that a live project, a live task of a live project or
@@ -18,22 +18,12 @@ import {
   type ProjectDeletionDependencies,
 } from '@core/features/projects/node/operations/deleteProject';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
+import { provenanceConfig } from './project-delete.test-helper';
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 type Sqlite = Fixture['sqlite'];
 
 const NUM_RUNS = Number(process.env.FC_NUM_RUNS ?? 100);
-
-const provenanceConfig = JSON.stringify({
-  version: '2',
-  git: {
-    kind: 'create-branch',
-    branchName: 'feature/example',
-    fromBranch: { type: 'local', branch: 'main' },
-    pushBranch: false,
-  },
-  workspace: { kind: 'new-worktree' },
-});
 
 /** A valid stored automation task config naming `workspaceId`, compact or pretty-printed. */
 function automationTaskConfig(workspaceId: string, spaced: boolean): string {
@@ -97,7 +87,7 @@ function makeDependencies(sqlite: Sqlite, db: Fixture['db'], disk: Set<string>, 
   const client = {
     workspaceRegistry: {
       // No hook here: once the host is removing a directory, a re-add that reuses that same
-      // directory is the window this PR leaves open (see the report).
+      // directory is the window this PR leaves open.
       deleteWorktree: vi.fn(async ({ workspaceId }: { workspaceId: string }) => {
         const row = allWorkspaces(sqlite).find((w) => w.id === workspaceId);
         if (row) disk.delete(realPath(row));
@@ -147,7 +137,7 @@ function liveState(sqlite: Sqlite, id: string) {
     .get(id) as { live: number } | undefined;
 }
 
-describe('deleteProject ownership guard (#3607 round 2)', () => {
+describe('deleteProject ownership guard (#3607)', () => {
   let fixture: Fixture;
   beforeAll(async () => {
     fixture = await openFixture('empty');

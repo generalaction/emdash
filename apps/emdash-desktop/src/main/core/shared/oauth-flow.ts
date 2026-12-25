@@ -51,10 +51,6 @@ export async function executeOAuthFlow(
   return exchangeCode(exchangeUrl, state, code, codeVerifier);
 }
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
 interface LoopbackOptions {
   authorizeUrl: string;
   successRedirectUrl: string;

@@ -21,7 +21,7 @@ or shell-profile code.
   reconnecting Wire client over SSH streamlocal forwarding
 - `src/main/core/wire-workers/` — desktop-local wire runtime workers for local
   projects while remote runtimes are served by the workspace server
-- `src/main/utils/remoteOpenIn.ts` and `src/main/utils/shellEscape.ts` — external
+- `src/main/utils/remoteOpenIn.ts` and `(removed shellEscape.ts)` — external
   SSH URL/command helpers that intentionally bypass workspace-server runtimes
 
 ## Authentication And Storage

@@ -1,5 +1,5 @@
 /**
- * COUNTEREXAMPLE (invariants/5, P1b): deleting a project that has an automation attached
+ * COUNTEREXAMPLE (P1b): deleting a project that has an automation attached
  * never completes — no interruption needed. Reproduced in the running app (main and
  * v1.2.13): the confirmation says the automation "will be detached", the delete leaves
  * the project tombstoned forever with its conversations and settings rows, the

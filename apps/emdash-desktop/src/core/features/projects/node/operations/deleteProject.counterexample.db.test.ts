@@ -1,5 +1,5 @@
 /**
- * COUNTEREXAMPLE (invariants/5, P1): an interrupted project delete is never completed.
+ * COUNTEREXAMPLE (P1): an interrupted project delete is never completed.
  *
  * Invariant: once `deleteProject` tombstones a project (`deleted_at` set), the project
  * row and every row that points at it are eventually removed — by this call or by a retry.

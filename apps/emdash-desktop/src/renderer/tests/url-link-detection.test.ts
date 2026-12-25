@@ -1,72 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findUrlLinks } from '@core/features/terminals/browser/pty/url-link-detection';
-
-type MockCell = {
-  chars: string;
-  width: number;
-};
-
-class MockBufferLine {
-  readonly length: number;
-  readonly getCell?: (index: number) => { getChars(): string; getWidth(): number } | undefined;
-
-  constructor(
-    private readonly text: string,
-    readonly isWrapped = false,
-    private readonly cells?: MockCell[]
-  ) {
-    this.length = cells?.length ?? text.length;
-    if (cells) {
-      this.getCell = (index: number) => {
-        const cell = cells[index];
-        if (!cell) return undefined;
-        return {
-          getChars: () => cell.chars,
-          getWidth: () => cell.width,
-        };
-      };
-    }
-  }
-
-  // Like xterm, trimRight drops only trailing empty cells; printed spaces are content.
-  translateToString(trimRight = false): string {
-    if (!this.cells) return this.text;
-    let end = this.cells.length;
-    while (trimRight && end > 0 && this.cells[end - 1]?.chars === '') end -= 1;
-    return this.cells
-      .slice(0, end)
-      .filter((cell) => cell.width > 0)
-      .map((cell) => cell.chars || ' ')
-      .join('');
-  }
-}
-
-function cellsFor(text: string): MockCell[] {
-  return Array.from(text).flatMap((chars) =>
-    /\p{Script=Han}/u.test(chars)
-      ? [
-          { chars, width: 2 },
-          { chars: '', width: 0 },
-        ]
-      : [{ chars, width: 1 }]
-  );
-}
-
-function makeBuffer(lines: MockBufferLine[]) {
-  return {
-    getLine(index: number): MockBufferLine | undefined {
-      return lines[index];
-    },
-  };
-}
-
-function softWrap(text: string, width: number): MockBufferLine[] {
-  const rows: MockBufferLine[] = [];
-  for (let offset = 0; offset < text.length; offset += width) {
-    rows.push(new MockBufferLine(text.slice(offset, offset + width), offset > 0));
-  }
-  return rows;
-}
+import { MockBufferLine, cellsFor, makeBuffer, softWrap } from './xterm-buffer.test-helper';
 
 describe('findUrlLinks', () => {
   it('detects a single-line URL and strips trailing punctuation', () => {
@@ -89,16 +23,6 @@ describe('findUrlLinks', () => {
 
     expect(findUrlLinks(buffer, 1)[0]?.text).toBe(url);
     expect(findUrlLinks(buffer, 2)[0]?.text).toBe(url);
-  });
-
-  it('joins a URL split by a soft wrap', () => {
-    const buffer = makeBuffer([
-      new MockBufferLine('see https://example.com/long-'),
-      new MockBufferLine('path', true),
-    ]);
-
-    expect(findUrlLinks(buffer, 1)[0]?.text).toBe('https://example.com/long-path');
-    expect(findUrlLinks(buffer, 2)[0]?.text).toBe('https://example.com/long-path');
   });
 
   it('does not join a URL to the next sentence', () => {

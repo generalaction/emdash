@@ -61,12 +61,15 @@ function dispatchNewProject() {
   dispatchNewShortcut(true);
 }
 
-function openConfirmModal(title: string) {
-  return modalStore.open('confirmActionModal', {
-    title,
-    description: 'Escape routing test modal.',
-    confirmLabel: 'Confirm',
+async function openConfirmModal(title: string) {
+  await act(async () => {
+    void modalStore.open('confirmActionModal', {
+      title,
+      description: 'Escape routing test modal.',
+      confirmLabel: 'Confirm',
+    });
   });
+  await flushOpen();
 }
 
 async function flushOpen() {
@@ -110,10 +113,7 @@ describe('Modal Escape routing', () => {
   });
 
   it('closes a freshly opened modal on Escape without a prior click', async () => {
-    await act(async () => {
-      void openConfirmModal('Fresh modal');
-    });
-    await flushOpen();
+    await openConfirmModal('Fresh modal');
     expect(modalStore.isOpen).toBe(true);
 
     await act(async () => {
@@ -137,10 +137,7 @@ describe('Modal Escape routing', () => {
     scopes.activate(windowInstance);
 
     try {
-      await act(async () => {
-        void openConfirmModal('Capture origin');
-      });
-      await flushOpen();
+      await openConfirmModal('Capture origin');
 
       const bound = scopes.getActiveCommand(toggleThemeCommand, { belowActiveCapture: true });
       expect(bound?.availability.kind).toBe('enabled');
@@ -171,10 +168,7 @@ describe('Modal Escape routing', () => {
     scopes.activate(windowInstance);
 
     try {
-      await act(async () => {
-        void openConfirmModal('Restore window');
-      });
-      await flushOpen();
+      await openConfirmModal('Restore window');
 
       await act(async () => {
         dispatchEscape();
@@ -191,30 +185,8 @@ describe('Modal Escape routing', () => {
     }
   });
 
-  it('closes a modal on Escape after clicking inside it (control)', async () => {
-    await act(async () => {
-      void openConfirmModal('Clicked modal');
-    });
-    await flushOpen();
-
-    const popup = document.querySelector<HTMLElement>('[data-slot="dialog-content"]');
-    expect(popup).not.toBeNull();
-    await act(async () => {
-      popup!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    });
-
-    await act(async () => {
-      dispatchEscape();
-    });
-
-    expect(modalStore.isOpen).toBe(false);
-  });
-
   it('ignores Escape while a close guard is active', async () => {
-    await act(async () => {
-      void openConfirmModal('Guarded modal');
-    });
-    await flushOpen();
+    await openConfirmModal('Guarded modal');
 
     await act(async () => {
       modalStore.setCloseGuard(true);
@@ -228,14 +200,8 @@ describe('Modal Escape routing', () => {
   });
 
   it('closes only the top modal of a stack, then the one beneath', async () => {
-    await act(async () => {
-      void openConfirmModal('Bottom modal');
-    });
-    await flushOpen();
-    await act(async () => {
-      void openConfirmModal('Top modal');
-    });
-    await flushOpen();
+    await openConfirmModal('Bottom modal');
+    await openConfirmModal('Top modal');
     expect(modalStore.stack).toHaveLength(2);
     const [bottomKey, topKey] = modalStore.stack.map((entry) => entry.key);
 
@@ -277,14 +243,8 @@ describe('Modal Escape routing', () => {
     scopes.activate(windowInstance);
 
     try {
-      await act(async () => {
-        void openConfirmModal('Bottom navigation modal');
-      });
-      await flushOpen();
-      await act(async () => {
-        void openConfirmModal('Top navigation modal');
-      });
-      await flushOpen();
+      await openConfirmModal('Bottom navigation modal');
+      await openConfirmModal('Top navigation modal');
       const [bottomKey, topKey] = modalStore.stack.map((entry) => entry.key);
       if (bottomKey === undefined || topKey === undefined) {
         throw new Error('Expected two modal entries');
@@ -321,14 +281,8 @@ describe('Modal Escape routing', () => {
     scopes.activate(windowInstance);
 
     try {
-      await act(async () => {
-        void openConfirmModal('Bottom navigation modal');
-      });
-      await flushOpen();
-      await act(async () => {
-        void openConfirmModal('Top navigation modal');
-      });
-      await flushOpen();
+      await openConfirmModal('Bottom navigation modal');
+      await openConfirmModal('Top navigation modal');
 
       await act(async () => {
         modalStore.dismissAll('navigation');

@@ -10,8 +10,8 @@ const USER_DATA_DIR_NAME = 'emdash';
  * the Electron `app` module. This is pinned to the shared `emdash` directory
  * regardless of product identity.
  *
- * Pass this result as `userDataPath` to `resolveDatabasePath()` when running
- * outside of Electron (e.g. drizzle-kit CLI).
+ * Pass this result to `defaultDbFilePath()` when running outside of Electron (e.g. the
+ * drizzle-kit CLI).
  */
 export function resolveDefaultUserDataPath(): string {
   const home = process.env.HOME ?? homedir();

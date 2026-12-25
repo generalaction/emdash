@@ -467,6 +467,24 @@ describe('redactPii', () => {
     expect(redactPii('/home/bob/work')).toContain('[REDACTED_USER]');
   });
 
+  it('keeps diagnostic path tails and redacts host and AWS labels', () => {
+    const redacted = redactAll(
+      [
+        'win C:\\Users\\carol\\repo',
+        'remote git@github.com',
+        'AKIAABCDEFGHIJKLMNOP',
+        'mac /Users/alice/projects/emdash',
+        'linux /home/bob/work/repo',
+      ].join('\n')
+    );
+
+    expect(redacted).toContain('C:\\Users\\[REDACTED_USER]\\repo');
+    expect(redacted).toContain('git@[REDACTED_HOST]');
+    expect(redacted).toContain('[REDACTED_AWS_KEY]');
+    expect(redacted).toContain('/Users/[REDACTED_USER]/projects/emdash');
+    expect(redacted).toContain('/home/[REDACTED_USER]/work/repo');
+  });
+
   it('redacts IPv4 addresses', () => {
     expect(redactPii('192.168.1.25')).toContain('[REDACTED_IP]');
   });

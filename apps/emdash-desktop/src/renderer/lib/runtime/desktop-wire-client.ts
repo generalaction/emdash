@@ -11,10 +11,6 @@ export function getDesktopWireClient(): Promise<DesktopWireClient> {
   return clientPromise;
 }
 
-export function resetDesktopWireClient(): void {
-  clientPromise = null;
-}
-
 async function createDesktopWireClient(): Promise<DesktopWireClient> {
   return createDesktopWireClientForConnection(await getWireConnection());
 }

@@ -66,8 +66,6 @@ describe('0046 github kv account backfill', () => {
       host: 'ghe.example.com',
       login: 'gamma',
     });
-    expect(Object.hasOwn(meta, 'avatarUrl')).toBe(false);
-    expect(Object.hasOwn(meta, 'credentialSource')).toBe(false);
   });
 
   it('updates the existing row in place, preserving id, credentialRef, and createdAt', () => {

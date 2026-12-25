@@ -1,6 +1,6 @@
 import { Button } from '@emdash/ui/react/primitives';
 import { motion, type Variants } from 'framer-motion';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import IconLight from '@/assets/images/emdash/icon-light.png';
 import YTBanner from '@/assets/images/ytbanner.webp';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
@@ -25,7 +25,7 @@ export function WelcomeScreen({ onGetStarted }: WelcomeScreenProps) {
   const [isShortcutPressed, setIsShortcutPressed] = useState(false);
   const shortcutPressTimeoutRef = useRef<number | null>(null);
 
-  const handleGetStarted = useCallback(() => {
+  const handleGetStarted = () => {
     if (shortcutPressTimeoutRef.current !== null) {
       window.clearTimeout(shortcutPressTimeoutRef.current);
       shortcutPressTimeoutRef.current = null;
@@ -33,23 +33,20 @@ export function WelcomeScreen({ onGetStarted }: WelcomeScreenProps) {
 
     setIsShortcutPressed(false);
     onGetStarted();
-  }, [onGetStarted]);
+  };
 
-  const handleConfirmKeyDown = useCallback(
-    (event: KeyboardEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
+  const handleConfirmKeyDown = (event: KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
 
-      if (shortcutPressTimeoutRef.current !== null) return;
+    if (shortcutPressTimeoutRef.current !== null) return;
 
-      setIsShortcutPressed(true);
-      shortcutPressTimeoutRef.current = window.setTimeout(() => {
-        handleGetStarted();
-      }, SHORTCUT_PRESS_DURATION_MS);
-    },
-    [handleGetStarted]
-  );
+    setIsShortcutPressed(true);
+    shortcutPressTimeoutRef.current = window.setTimeout(() => {
+      handleGetStarted();
+    }, SHORTCUT_PRESS_DURATION_MS);
+  };
   useChordKeydown(confirmHotkey ?? 'Mod+Enter', handleConfirmKeyDown, {
     capture: true,
     enabled: confirmHotkey !== null,
@@ -80,7 +77,7 @@ export function WelcomeScreen({ onGetStarted }: WelcomeScreenProps) {
       y: 0,
       transition: {
         duration: 0.9,
-        ease: [0.25, 0.1, 0.25, 1] as [number, number, number, number], // Properly typed cubic-bezier
+        ease: [0.25, 0.1, 0.25, 1],
       },
     },
   };

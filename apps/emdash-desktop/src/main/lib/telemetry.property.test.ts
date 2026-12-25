@@ -73,7 +73,6 @@ const BASE_KEYS = new Set([
 const ALLOWLIST = new Set([
   'active_view',
   'active_main_panel',
-  'active_right_panel',
   'focused_region',
   'view',
   'from_view',

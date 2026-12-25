@@ -218,7 +218,7 @@ describe('AcpSubagentStore', () => {
         },
       ],
       availableCommands: [],
-    } as SessionConfigState);
+    });
     h.info.set({
       kind: 'subagent-session',
       id: 'turn:subagent:child-1',

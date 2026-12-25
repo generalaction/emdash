@@ -10,5 +10,3 @@ const inner = initProcessLogging({
 });
 
 export const log = createVariadicAdapter(inner);
-
-export type Logger = typeof log;

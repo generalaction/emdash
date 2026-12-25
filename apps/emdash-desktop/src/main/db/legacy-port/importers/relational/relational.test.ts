@@ -690,98 +690,45 @@ describe('legacy-port table passes', () => {
       )
       .run('proj-legacy-claude', 'Legacy Claude', '/legacy/repo', 'main', 0, null, null);
 
-    legacyDb
-      .prepare(
-        `INSERT INTO tasks (id, project_id, name, status, branch, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        'task-legacy-chat',
+    const insertTask = legacyDb.prepare(
+      `INSERT INTO tasks (id, project_id, name, status, branch, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    for (const task of [
+      ['task-legacy-chat', 'Legacy Task Chat', 'feature/legacy-chat'],
+      ['task-legacy-main', 'Legacy Task Main', 'feature/legacy-main'],
+      ['task-legacy-invalid', 'Legacy Task Invalid', 'feature/legacy-invalid'],
+      ['task-legacy-collision', 'Legacy Task Collision', 'feature/legacy-collision'],
+      ['task-legacy-wt', 'Legacy Task WT', 'feature/legacy-wt'],
+    ]) {
+      insertTask.run(
+        task[0],
         'proj-legacy-claude',
-        'Legacy Task Chat',
+        task[1],
         'running',
-        'feature/legacy-chat',
+        task[2],
         '2026-01-03T12:00:00.000Z'
       );
-    legacyDb
-      .prepare(
-        `INSERT INTO tasks (id, project_id, name, status, branch, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        'task-legacy-main',
-        'proj-legacy-claude',
-        'Legacy Task Main',
-        'running',
-        'feature/legacy-main',
-        '2026-01-03T12:00:00.000Z'
-      );
-    legacyDb
-      .prepare(
-        `INSERT INTO tasks (id, project_id, name, status, branch, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        'task-legacy-invalid',
-        'proj-legacy-claude',
-        'Legacy Task Invalid',
-        'running',
-        'feature/legacy-invalid',
-        '2026-01-03T12:00:00.000Z'
-      );
-    legacyDb
-      .prepare(
-        `INSERT INTO tasks (id, project_id, name, status, branch, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        'task-legacy-collision',
-        'proj-legacy-claude',
-        'Legacy Task Collision',
-        'running',
-        'feature/legacy-collision',
-        '2026-01-03T12:00:00.000Z'
-      );
-    legacyDb
-      .prepare(
-        `INSERT INTO tasks (id, project_id, name, status, branch, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        'task-legacy-wt',
-        'proj-legacy-claude',
-        'Legacy Task WT',
-        'running',
-        'feature/legacy-wt',
-        '2026-01-03T12:00:00.000Z'
-      );
+    }
 
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run('conv-legacy-chat', 'task-legacy-chat', 'Legacy Claude Chat', 'claude');
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run(
-        'conv-legacy-chat-duplicate',
-        'task-legacy-chat',
-        'Legacy Claude Chat Duplicate',
-        'claude'
-      );
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run('conv-legacy-main', 'task-legacy-main', 'Legacy Claude Main', 'claude');
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run('conv-legacy-invalid', 'task-legacy-invalid', 'Legacy Claude Invalid', 'claude');
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run('conv-legacy-collision', 'task-legacy-collision', 'Legacy Claude Collision', 'claude');
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run(
+    const insertConversation = legacyDb.prepare(
+      `INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`
+    );
+    for (const conversation of [
+      ['conv-legacy-chat', 'task-legacy-chat', 'Legacy Claude Chat', 'claude'],
+      ['conv-legacy-chat-duplicate', 'task-legacy-chat', 'Legacy Claude Chat Duplicate', 'claude'],
+      ['conv-legacy-main', 'task-legacy-main', 'Legacy Claude Main', 'claude'],
+      ['conv-legacy-invalid', 'task-legacy-invalid', 'Legacy Claude Invalid', 'claude'],
+      ['conv-legacy-collision', 'task-legacy-collision', 'Legacy Claude Collision', 'claude'],
+      [
         'conv-wt-legacy-wt-1776065417596',
         'task-legacy-wt',
         'Legacy Claude Optimistic Alias',
-        'claude'
-      );
-    legacyDb
-      .prepare(`INSERT INTO conversations (id, task_id, title, provider) VALUES (?, ?, ?, ?)`)
-      .run('conv-legacy-codex', 'task-legacy-chat', 'Legacy Codex Conversation', 'codex');
+        'claude',
+      ],
+      ['conv-legacy-codex', 'task-legacy-chat', 'Legacy Codex Conversation', 'codex'],
+    ]) {
+      insertConversation.run(...conversation);
+    }
 
     const remap = createRemapTables();
     portSshConnections({ appDb, legacyDb, remap });

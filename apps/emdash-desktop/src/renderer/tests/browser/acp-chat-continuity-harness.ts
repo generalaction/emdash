@@ -165,7 +165,6 @@ export function createContinuityHarness(
 
   return {
     store,
-    parent,
     loadHistory,
     attach,
     sendPrompt,

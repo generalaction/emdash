@@ -8,7 +8,6 @@ export type UpdateOperations = {
   quitAndInstall(): void;
   openLatestRelease(): Promise<void>;
   getState(): DesktopUpdateState;
-  fetchReleaseNotes(): Promise<string | null>;
   formatError(error: unknown): string;
 };
 
@@ -52,13 +51,6 @@ export function createUpdatesWireController(updateOperations: UpdateOperations):
     getState: async () => {
       try {
         return { success: true as const, data: updateOperations.getState() };
-      } catch (error) {
-        return { success: false as const, error: updateOperations.formatError(error) };
-      }
-    },
-    getReleaseNotes: async () => {
-      try {
-        return { success: true as const, data: await updateOperations.fetchReleaseNotes() };
       } catch (error) {
         return { success: false as const, error: updateOperations.formatError(error) };
       }

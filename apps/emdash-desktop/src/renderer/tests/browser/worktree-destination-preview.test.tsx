@@ -113,7 +113,7 @@ describe('WorktreeDestinationPreviewView', () => {
     // the stale value and the fallback.
     expect(host.textContent).toContain('/home/me/emdash/worktrees/');
     expect(host.textContent).toContain("'relative/never-works' is not usable");
-    expect(host.textContent).toContain('/home/me/emdash/worktrees');
+    expect(host.textContent).toContain('falling back to /home/me/emdash/worktrees');
   });
 
   it('renders nothing when the config does not create a new worktree', async () => {

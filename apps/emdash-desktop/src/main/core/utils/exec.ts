@@ -19,12 +19,6 @@ import type { CommandRunner } from '@core/primitives/command-runner/api/command-
 
 const execFileAsync = promisify(execFile);
 
-export type {
-  CommandRunner,
-  CommandRunnerOptions,
-  CommandRunnerResult,
-} from '@core/primitives/command-runner/api/command-runner';
-
 export const runLocalCommand: CommandRunner = async (command, args = [], opts = {}) => {
   recordSpawn(classifySpawnPurpose(command, args), command);
   const { stdout, stderr } = await execFileAsync(command, args, {
@@ -95,38 +89,9 @@ export function resolveGitBin(env: NodeJS.ProcessEnv = process.env): string {
   return 'git';
 }
 
-/** Initial fallback path for Git before the host dependency probe completes. */
+/** Git executable used for local and remote commands. */
 export const GIT_EXECUTABLE = resolveGitBin();
 
-let localGitExecutableOverride: string | null = null;
-const remoteGitExecutableOverrides = new Map<string, string>();
-
-export function setGitExecutableOverride(executable: string | null, connectionId?: string): void {
-  if (connectionId) {
-    if (executable) remoteGitExecutableOverrides.set(connectionId, executable);
-    else remoteGitExecutableOverrides.delete(connectionId);
-    return;
-  }
-
-  localGitExecutableOverride = executable;
-}
-
-/** Current Git executable selected by the host dependency system, with startup fallback. */
 export function getGitExecutable(connectionId?: string): string {
-  if (connectionId) return remoteGitExecutableOverrides.get(connectionId) ?? 'git';
-  return localGitExecutableOverride ?? GIT_EXECUTABLE;
-}
-
-export function isMissingGitExecutableError(error: unknown): boolean {
-  const err = error as NodeJS.ErrnoException | undefined;
-  return (
-    err?.code === 'ENOENT' &&
-    (err.path === 'git' || err.path === GIT_EXECUTABLE || err.path === localGitExecutableOverride)
-  );
-}
-
-export function missingGitExecutableError(): Error {
-  return new Error(
-    'Git is not installed or Emdash cannot find it. Install Git, then restart Emdash.'
-  );
+  return connectionId ? 'git' : GIT_EXECUTABLE;
 }

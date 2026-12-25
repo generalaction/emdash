@@ -151,8 +151,3 @@ function isWithinPayloadLimit(payload: unknown): boolean {
     return false;
   }
 }
-
-/** Exported for diagnostic attachment (used in the diagnostics controller). */
-export function redactDiagnosticLog(value: string): string {
-  return redactAll(value);
-}

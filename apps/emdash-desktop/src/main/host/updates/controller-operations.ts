@@ -17,6 +17,5 @@ export const updateOperations: UpdateOperations = {
     }, 500);
   },
   getState: () => updateService.getState(),
-  fetchReleaseNotes: () => updateService.fetchReleaseNotes(),
   formatError: formatUpdaterError,
 };

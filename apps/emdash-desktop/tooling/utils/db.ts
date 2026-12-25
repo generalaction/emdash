@@ -45,27 +45,11 @@ export async function openFixture(
   // Create a temp file so each test gets an isolated writable copy.
   const tmpPath = path.join(os.tmpdir(), `emdash-test-${name}-${crypto.randomUUID()}.db`);
 
-  if (name === 'empty') {
-    // Start from scratch — create an empty database and apply all migrations.
-    const sqlite = new Database(tmpPath);
-    sqlite.pragma('journal_mode = WAL');
-    sqlite.pragma('busy_timeout = 5000');
-    await initializeDatabase(sqlite);
-    return {
-      db: drizzle(sqlite, { schema }),
-      sqlite,
-      close: () => {
-        sqlite.close();
-        for (const suffix of ['', '-wal', '-shm']) {
-          fs.rmSync(`${tmpPath}${suffix}`, { force: true });
-        }
-      },
-    };
+  // The empty fixture intentionally runs every migration from an empty file.
+  if (name !== 'empty') {
+    const fixturePath = path.join(fixturesDir, `${name}.db`);
+    fs.copyFileSync(fixturePath, tmpPath);
   }
-
-  // Copy the committed fixture to the temp path, then open the copy.
-  const fixturePath = path.join(fixturesDir, `${name}.db`);
-  fs.copyFileSync(fixturePath, tmpPath);
 
   const sqlite = new Database(tmpPath);
   sqlite.pragma('journal_mode = WAL');

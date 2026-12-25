@@ -53,43 +53,26 @@ async function readHostSessionSummary(
     return result.data;
   });
   const [acpSessions, tuiSessions, terminals] = await Promise.all([
-    readWithDeadline(
-      `${key} ACP`,
-      async () => {
-        const snapshot = await (await client).acp.sessions.state(undefined, 'list').snapshot();
-        return Object.values(snapshot.data).filter(
-          (session) => session.lifecycle === 'working' || session.isGenerating
-        ).length;
-      },
-      0
-    ),
-    readWithDeadline(
-      `${key} TUI`,
-      async () => {
-        const snapshot = await (
-          await client
-        ).tuiAgents.sessions
-          .state(undefined, 'list')
-          .snapshot();
-        return Object.values(snapshot.data).filter((session) => session.status === 'running')
-          .length;
-      },
-      0
-    ),
+    readWithDeadline(`${key} ACP`, async () => {
+      const snapshot = await (await client).acp.sessions.state(undefined, 'list').snapshot();
+      return Object.values(snapshot.data).filter(
+        (session) => session.lifecycle === 'working' || session.isGenerating
+      ).length;
+    }),
+    readWithDeadline(`${key} TUI`, async () => {
+      const snapshot = await (await client).tuiAgents.sessions.state(undefined, 'list').snapshot();
+      return Object.values(snapshot.data).filter((session) => session.status === 'running').length;
+    }),
     isLocalHostRef(host)
-      ? readWithDeadline(
-          `${key} terminals`,
-          async () => {
-            const snapshot = await (
-              await client
-            ).terminals.sessions
-              .state(undefined, 'list')
-              .snapshot();
-            return Object.values(snapshot.data).filter((session) => session.status === 'running')
-              .length;
-          },
-          0
-        )
+      ? readWithDeadline(`${key} terminals`, async () => {
+          const snapshot = await (
+            await client
+          ).terminals.sessions
+            .state(undefined, 'list')
+            .snapshot();
+          return Object.values(snapshot.data).filter((session) => session.status === 'running')
+            .length;
+        })
       : Promise.resolve({ value: 0, incomplete: false }),
   ]);
 
@@ -106,27 +89,23 @@ interface DeadlineRead<T> {
   incomplete: boolean;
 }
 
-async function readWithDeadline<T>(
+async function readWithDeadline(
   name: string,
-  read: () => Promise<T>,
-  fallback: T
-): Promise<DeadlineRead<T>> {
+  read: () => Promise<number>
+): Promise<DeadlineRead<number>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const pending = read().then((value) => ({ value, incomplete: false }));
     void pending.catch(() => undefined);
     return await Promise.race([
       pending,
-      new Promise<DeadlineRead<T>>((resolve) => {
-        timer = setTimeout(
-          () => resolve({ value: fallback, incomplete: true }),
-          SESSION_READ_DEADLINE_MS
-        );
+      new Promise<DeadlineRead<number>>((resolve) => {
+        timer = setTimeout(() => resolve({ value: 0, incomplete: true }), SESSION_READ_DEADLINE_MS);
       }),
     ]);
   } catch (error) {
     log.warn(`quit: failed to read ${name} sessions`, { error: String(error) });
-    return { value: fallback, incomplete: true };
+    return { value: 0, incomplete: true };
   } finally {
     if (timer) clearTimeout(timer);
   }
