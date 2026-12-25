@@ -19,8 +19,7 @@ import { git, eventually } from './registry-test-support';
 // Composition of the injected git budget with the runtime (spec:
 // registry-runtime-carveout, git context): the runtime owns its RegistryGitContext,
 // tests inject one, and the schedule's core promise — creation-tier work overflows
-// into headroom — holds end-to-end through the wire. Impossible to assert under the
-// former process-global singletons.
+// into headroom — holds end-to-end through the wire.
 
 describe('workspace registry git context composition', () => {
   let root: string;

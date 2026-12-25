@@ -48,7 +48,6 @@ export {
   automationRunTriggerKindSchema,
   type AutomationRun,
   type AutomationRunError,
-  type AutomationRunErrorStep,
   type AutomationRunId,
   type AutomationRunStatus,
   type AutomationRunTriggerKind,
@@ -86,8 +85,6 @@ export {
   type ListRunsInput,
   type ListRunsResult,
   type RemoveInput,
-  type RunEventsEvent,
-  type RunEventsKey,
   type StartRunInput,
   type StartRunResult,
 } from './schemas';

@@ -43,9 +43,6 @@ export type FileSearchRuntimeOptions = Readonly<{
   watcher: IWatchService;
   ripgrepPath?: string;
   env?: EnvSource;
-  maxConcurrentScans?: number;
-  maxConcurrentContentSearches?: number;
-  maxConcurrentWatchStarts?: number;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -75,15 +72,9 @@ export class FileSearchRuntime {
     try {
       const defaultContentExclusions = new DefaultFileSearchExclusions();
       const scanner = new NodePathScanner();
-      const scanLimiter = createConcurrencyLimiter(
-        options.maxConcurrentScans ?? DEFAULT_MAX_CONCURRENT_SCANS
-      );
-      const watchLimiter = createConcurrencyLimiter(
-        options.maxConcurrentWatchStarts ?? DEFAULT_MAX_CONCURRENT_WATCH_STARTS
-      );
-      this.contentLimiter = createConcurrencyLimiter(
-        options.maxConcurrentContentSearches ?? DEFAULT_MAX_CONCURRENT_CONTENT_SEARCHES
-      );
+      const scanLimiter = createConcurrencyLimiter(DEFAULT_MAX_CONCURRENT_SCANS);
+      const watchLimiter = createConcurrencyLimiter(DEFAULT_MAX_CONCURRENT_WATCH_STARTS);
+      this.contentLimiter = createConcurrencyLimiter(DEFAULT_MAX_CONCURRENT_CONTENT_SEARCHES);
       this.contentSearcher = new RipgrepContentSearcher({
         executable: options.ripgrepPath,
         env: options.env ?? (async () => process.env),

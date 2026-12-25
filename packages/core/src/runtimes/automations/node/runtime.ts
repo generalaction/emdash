@@ -46,7 +46,6 @@ export type AutomationsRuntimeOptions = {
   clock?: Clock;
   logger?: Logger;
   tickIntervalMs?: number;
-  maxConcurrentRuns?: number;
 };
 
 export class AutomationsRuntime {
@@ -89,7 +88,6 @@ export class AutomationsRuntime {
       clock: this.clock,
       logger,
       tickIntervalMs: options.tickIntervalMs,
-      maxConcurrentRuns: options.maxConcurrentRuns,
       onRunChanged,
     });
   }

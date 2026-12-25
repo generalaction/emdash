@@ -3,7 +3,6 @@ import type { StoreHandle } from '#primitives/sqlite-store/api';
 import type { AutomationId, AutomationSchedule } from '../../api/deployment';
 import {
   automationRunSchema,
-  automationRunStatusSchema,
   type AutomationRun,
   type AutomationRunId,
   type AutomationRunStatus,
@@ -11,8 +10,6 @@ import {
 import { parseRunPayload, serializeRunPayload } from './payload-codecs';
 import { automationJournal, automationRuns } from './schema';
 import type { AutomationsDb } from './store';
-
-const IMMUTABLE_RUN_KEYS = ['id', 'automationId', 'seq'] as const;
 
 export class AutomationRunStore {
   constructor(private readonly handle: StoreHandle<AutomationsDb>) {}
@@ -77,23 +74,11 @@ export class AutomationRunStore {
 
   transitionRun(
     id: AutomationRunId,
-    from: AutomationRunStatus | AutomationRunStatus[],
-    patch: Partial<AutomationRun>
+    from: AutomationRunStatus[],
+    patch: Partial<Omit<AutomationRun, 'id' | 'automationId' | 'seq'>>
   ): AutomationRun | null {
-    for (const key of IMMUTABLE_RUN_KEYS) {
-      if (Object.prototype.hasOwnProperty.call(patch, key)) {
-        throw new TypeError(`Run transition patch cannot change ${key}`);
-      }
-    }
-
-    const fromStatuses = Array.isArray(from) ? from : [from];
-    const parsedStatuses = automationRunStatusSchema.array().min(1).parse(fromStatuses);
-
     return this.handle.transaction(() => {
-      const statusCondition =
-        parsedStatuses.length === 1
-          ? eq(automationRuns.status, parsedStatuses[0])
-          : inArray(automationRuns.status, parsedStatuses);
+      const statusCondition = inArray(automationRuns.status, from);
 
       const row = this.handle.db
         .select({ payload: automationRuns.payload })
@@ -140,9 +125,6 @@ export class AutomationRunStore {
   }
 
   listDueScheduledRuns(now: number, limit: number): AutomationRun[] {
-    if (!Number.isSafeInteger(now)) {
-      throw new RangeError(`Scheduler timestamp must be a safe integer: ${now}`);
-    }
     validateLimit(limit, 'Scheduled run limit');
     return this.handle.db
       .select({ payload: automationRuns.payload })
@@ -174,11 +156,10 @@ export class AutomationRunStore {
 
   listRunsInStatuses(statuses: AutomationRunStatus[]): AutomationRun[] {
     if (statuses.length === 0) return [];
-    const parsedStatuses = automationRunStatusSchema.array().parse(statuses);
     return this.handle.db
       .select({ payload: automationRuns.payload })
       .from(automationRuns)
-      .where(inArray(automationRuns.status, parsedStatuses))
+      .where(inArray(automationRuns.status, statuses))
       .orderBy(automationRuns.seq)
       .all()
       .map(({ payload }) => parseRunPayload(payload));
@@ -223,7 +204,7 @@ export class AutomationRunStore {
 
     const conditions = [eq(automationRuns.automationId, input.automationId)];
     if (input.status !== undefined) {
-      conditions.push(eq(automationRuns.status, automationRunStatusSchema.parse(input.status)));
+      conditions.push(eq(automationRuns.status, input.status));
     } else {
       conditions.push(ne(automationRuns.status, 'scheduled'));
     }
@@ -299,17 +280,15 @@ export class AutomationRunStore {
     return row ? parseRunPayload(row.payload) : null;
   }
 
-  deleteRunsForAutomation(automationId: AutomationId): number {
-    return this.handle.transaction(() => {
-      const result = this.handle.db
+  deleteRunsForAutomation(automationId: AutomationId): void {
+    this.handle.transaction(() => {
+      this.handle.db
         .delete(automationRuns)
         .where(eq(automationRuns.automationId, automationId))
         .run();
-      return changesAsNumber(result.changes);
     });
   }
 }
-
 function validateLimit(limit: number, label: string): void {
   if (!Number.isSafeInteger(limit) || limit <= 0) {
     throw new RangeError(`${label} must be a positive safe integer: ${limit}`);

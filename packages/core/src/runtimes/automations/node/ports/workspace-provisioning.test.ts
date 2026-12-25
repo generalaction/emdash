@@ -331,23 +331,8 @@ describe('createWorkspacePortFromDependency', () => {
 
   it('reuses an existing use-branch worktree after a path conflict', async () => {
     let createAttempts = 0;
-    const existing = {
-      ...stubRecord('run-reuse', expectedUseBranchPath, 'worktree'),
-      parentId: 'repo-existing',
-      lastCreateOutcome: { status: 'succeeded' as const, at: 1 },
-      git: {
-        branch: 'feature/x',
-        dirty: true,
-        diffStats: null,
-        ahead: null,
-        behind: null,
-        locked: false,
-        prunable: false,
-        headOid: null,
-        upstream: null,
-        prBreadcrumb: null,
-      },
-    };
+    const existing = reusableRecord();
+    existing.git!.dirty = true;
     const wire = registryWire({
       createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
       records: { [existing.id]: existing },
@@ -359,10 +344,7 @@ describe('createWorkspacePortFromDependency', () => {
       },
     });
     const port = portFor(wire);
-    const workspace = {
-      ...worktreeConfig,
-      git: { kind: 'use-branch' as const, branchName: 'feature/x' },
-    };
+    const workspace = useBranchConfig();
     const provision = () =>
       port.provision({
         workspace,
@@ -379,7 +361,6 @@ describe('createWorkspacePortFromDependency', () => {
         ok({ workspace: existingWorkspacePath(), branchName: 'feature/x' })
       );
       expect(wire.calls.refresh).toEqual([{ workspaceId: 'run-reuse' }]);
-      expect(existing.git?.dirty).toBe(true);
       expect(wire.calls.createWorktree).toHaveLength(2);
     } finally {
       await wire.dispose();

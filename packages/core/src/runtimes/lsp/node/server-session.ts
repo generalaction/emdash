@@ -68,7 +68,6 @@ export class LanguageServerSession {
       rootUri: string;
       connect: () => Promise<LanguageServerTransport>;
       onState?: (state: ServerSessionState) => void;
-      initializationOptions?: unknown;
       logger?: Logger;
     },
     private readonly windows = process.platform === 'win32'

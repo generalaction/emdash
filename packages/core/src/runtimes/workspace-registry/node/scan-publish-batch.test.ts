@@ -17,8 +17,14 @@ import {
   type WorkspaceRegistryDb,
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
-import { RegistryScanner } from '#runtimes/workspace-registry/node/scan/scanner';
+import {
+  RegistryScanner,
+  type RegistryScannerDeps,
+  type RegistryScannerObserve,
+  type ScanLanding,
+} from '#runtimes/workspace-registry/node/scan/scanner';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { eventually } from './registry-test-support';
 
 function initGitRepo(repoPath: string): void {
   execFileSync('git', ['init', '--initial-branch=main'], { cwd: repoPath });
@@ -31,17 +37,9 @@ async function snapshotOf(source: LiveSource): Promise<WorkspaceRecords> {
   return (await source.snapshot()).data as WorkspaceRecords;
 }
 
-async function eventually(assertion: () => void | Promise<void>, timeoutMs = 5_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    }
-  }
+function scannerObserving(full: RegistryScannerObserve['full']) {
+  return (landing: ScanLanding, deps: RegistryScannerDeps) =>
+    new RegistryScanner(landing, { ...deps, observe: { full, refs: async () => null } });
 }
 
 describe('workspace registry scan publish batching', () => {
@@ -78,9 +76,9 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      onRecordsChanged: () => {
-        recordsChangedCalls += 1;
-      },
+    });
+    runtime.setOnRecordsChanged(() => {
+      recordsChangedCalls += 1;
     });
 
     const createdRepo = await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
@@ -159,22 +157,15 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      createScanner: (landing, deps) =>
-        new RegistryScanner(landing, {
-          ...deps,
-          observe: {
-            full: async (workspacePath) => {
-              if (pauseSecond && workspacePath === wt2) {
-                secondStarted = true;
-                await new Promise<void>((resolve) => {
-                  secondGate.release = resolve;
-                });
-              }
-              return null;
-            },
-            refs: async () => null,
-          },
-        }),
+      createScanner: scannerObserving(async (workspacePath) => {
+        if (pauseSecond && workspacePath === wt2) {
+          secondStarted = true;
+          await new Promise<void>((resolve) => {
+            secondGate.release = resolve;
+          });
+        }
+        return null;
+      }),
     });
 
     await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
@@ -283,17 +274,10 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      createScanner: (landing, deps) =>
-        new RegistryScanner(landing, {
-          ...deps,
-          observe: {
-            full: async (workspacePath) => {
-              if (workspacePath === wt2) throw new Error('boom mid-scan');
-              return null;
-            },
-            refs: async () => null,
-          },
-        }),
+      createScanner: scannerObserving(async (workspacePath) => {
+        if (workspacePath === wt2) throw new Error('boom mid-scan');
+        return null;
+      }),
     });
 
     await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
@@ -328,22 +312,15 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      createScanner: (landing, deps) =>
-        new RegistryScanner(landing, {
-          ...deps,
-          observe: {
-            full: async (workspacePath) => {
-              if (pauseOnRepo && workspacePath === repoPath) {
-                repoPaused = true;
-                await new Promise<void>((resolve) => {
-                  repoGate.release = resolve;
-                });
-              }
-              return null;
-            },
-            refs: async () => null,
-          },
-        }),
+      createScanner: scannerObserving(async (workspacePath) => {
+        if (pauseOnRepo && workspacePath === repoPath) {
+          repoPaused = true;
+          await new Promise<void>((resolve) => {
+            repoGate.release = resolve;
+          });
+        }
+        return null;
+      }),
     });
 
     const wire = createTestWire(
@@ -431,25 +408,18 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      onRecordsChanged: () => {
-        if (disposed) recordsChangedAfterDispose += 1;
-      },
-      createScanner: (landing, deps) =>
-        new RegistryScanner(landing, {
-          ...deps,
-          observe: {
-            full: async (workspacePath) => {
-              if (workspacePath === wt2) {
-                paused = true;
-                await new Promise<void>((resolve) => {
-                  gate.release = resolve;
-                });
-              }
-              return null;
-            },
-            refs: async () => null,
-          },
-        }),
+      createScanner: scannerObserving(async (workspacePath) => {
+        if (workspacePath === wt2) {
+          paused = true;
+          await new Promise<void>((resolve) => {
+            gate.release = resolve;
+          });
+        }
+        return null;
+      }),
+    });
+    runtime.setOnRecordsChanged(() => {
+      if (disposed) recordsChangedAfterDispose += 1;
     });
 
     await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
@@ -474,22 +444,15 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      createScanner: (landing, deps) =>
-        new RegistryScanner(landing, {
-          ...deps,
-          observe: {
-            full: async (workspacePath) => {
-              if (workspacePath === wt2) {
-                pausedErr = true;
-                await new Promise<void>((_resolve, reject) => {
-                  errGate.reject = reject;
-                });
-              }
-              return null;
-            },
-            refs: async () => null,
-          },
-        }),
+      createScanner: scannerObserving(async (workspacePath) => {
+        if (workspacePath === wt2) {
+          pausedErr = true;
+          await new Promise<void>((_resolve, reject) => {
+            errGate.reject = reject;
+          });
+        }
+        return null;
+      }),
     });
 
     await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
@@ -520,9 +483,9 @@ describe('workspace registry scan publish batching', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       clock: new ManualClock(10_000),
-      onRecordsChanged: () => {
-        recordsChangedCalls += 1;
-      },
+    });
+    runtime.setOnRecordsChanged(() => {
+      recordsChangedCalls += 1;
     });
 
     await runtime.createWorkspace({ workspaceId: 'repo-1', path: repoPath });

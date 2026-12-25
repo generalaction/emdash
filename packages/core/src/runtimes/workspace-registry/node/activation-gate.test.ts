@@ -25,7 +25,13 @@ function manager(options: {
     recordScriptStep: () => undefined,
     recordActivated: async () => undefined,
     awaitArtifacts: options.awaitArtifacts,
-    readScripts: async () => options.scripts,
+    resolveLifecycleConfig: async () => ({
+      scripts: options.scripts,
+      shellSetup: '',
+      env: {},
+      autoRunSetup: true,
+      autoRunRun: true,
+    }),
     runner,
   });
 }

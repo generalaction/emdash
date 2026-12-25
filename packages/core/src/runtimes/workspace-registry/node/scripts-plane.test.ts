@@ -209,7 +209,7 @@ describe('createScriptsPlaneRunner', () => {
       command: 'pnpm install',
       shellSetup: '',
       env: {},
-    } as never);
+    });
 
     expect(outcome).toMatchObject({ status: 'cancelled' });
     expect(wait).not.toHaveBeenCalled();
