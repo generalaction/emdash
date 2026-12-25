@@ -95,7 +95,6 @@ describe('file palette provider', () => {
         title: 'button.tsx',
         subtitle: 'src/components/button.tsx',
         resource: hit.resource,
-        relativePath: hit.relativePath,
         projectId: 'project-1',
         taskId: 'task-1',
         relevance: { band: 'exact', score: 1 },

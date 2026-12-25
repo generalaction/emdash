@@ -288,7 +288,7 @@ pnpm run test
   Electron/browser primitive cannot fit the Wire path.
 - Access task and Project MobX stores through selectors and task view hooks:
   `getTaskStore`, `asProvisioned`, `taskViewKind`, `getTaskManagerStore`,
-  `getProjectStore`, `asAvailableProject`, `getProjectHostAccess`, `useTaskViewKind`, `useWorkspace`,
+  `getProjectStore`, `asAvailableProject`, `getProjectHostAccess`, `useWorkspace`,
   `useWorkspaceId`, `useDevServers`, `useWorkspaceViewModel`, `useConversations`,
   and `useTerminals`.
 - Never use `asProvisioned(...)!` or `asAvailableProject(...)!`; use explicit null checks.

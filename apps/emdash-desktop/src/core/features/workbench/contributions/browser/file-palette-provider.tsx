@@ -1,4 +1,4 @@
-import type { PortableRelativePath, ResourceUri } from '@emdash/core/primitives/path/api';
+import type { ResourceUri } from '@emdash/core/primitives/path/api';
 import { Command } from 'cmdk';
 import React from 'react';
 import { FileIcon } from '@core/features/editor/contributions/browser/file-icon';
@@ -19,7 +19,6 @@ const FILE_SEARCH_LIMIT = 20;
 
 export interface FilePaletteMatch extends PaletteProviderMatch {
   readonly resource: ResourceUri;
-  readonly relativePath: PortableRelativePath;
   readonly projectId: string;
   readonly taskId: string;
 }
@@ -60,7 +59,6 @@ export function createFilePaletteProviderDef({
             title: hit.filename,
             subtitle: hit.relativePath,
             resource: hit.resource,
-            relativePath: hit.relativePath,
             projectId,
             taskId,
             relevance,

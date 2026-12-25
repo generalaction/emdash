@@ -10,7 +10,6 @@ import {
   Copy,
   ExternalLink,
   FileDiff,
-  Files,
   FolderOpen,
   FolderPlus,
   GitPullRequest,
@@ -19,7 +18,6 @@ import {
   MessageSquarePlus,
   MessageSquareShare,
   Palette,
-  PanelBottom,
   PanelRight,
   Pin,
   RefreshCw,
@@ -50,9 +48,7 @@ export const COMMAND_ICONS = {
   'message-square': MessageSquare,
   'message-square-share': MessageSquareShare,
   palette: Palette,
-  files: Files,
   terminal: Terminal,
-  'panel-bottom': PanelBottom,
   'panel-right': PanelRight,
   'square-terminal': SquareTerminal,
   globe: Globe,
@@ -69,8 +65,6 @@ export const COMMAND_ICONS = {
   'chevron-down': ChevronDown,
   'chevron-up': ChevronUp,
 } satisfies Record<string, LucideIcon>;
-
-export type CommandIconKey = keyof typeof COMMAND_ICONS;
 
 export function getCommandIcon(iconKey: string | undefined): LucideIcon | undefined {
   if (!iconKey) return undefined;
