@@ -75,7 +75,7 @@ export function AccountTab() {
 
   if (isLoading) {
     return (
-      <div className="text-muted-foreground flex items-center gap-2 text-sm">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
         Loading account...
       </div>
@@ -85,7 +85,7 @@ export function AccountTab() {
   // After a failed refetch, `session` still holds the last session that was read.
   const readError = isError ? (
     <div className="flex flex-col gap-3">
-      <p className="text-destructive text-xs">Could not read your Emdash account.</p>
+      <p className="text-xs text-destructive">Could not read your Emdash account.</p>
       <Button
         type="button"
         variant="secondary"
@@ -112,8 +112,8 @@ export function AccountTab() {
               className="h-10 w-10 rounded-full border border-border/60"
             />
           ) : (
-            <div className="bg-muted flex h-12 w-12 items-center justify-center rounded-full border border-border/60">
-              <User className="text-muted-foreground h-6 w-6" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-full border border-border/60 bg-muted">
+              <User className="h-6 w-6 text-muted-foreground" />
             </div>
           )}
           <div className="min-w-0 flex-1">
@@ -140,11 +140,11 @@ export function AccountTab() {
         {readError}
         <div>
           <p className="text-sm font-medium text-foreground">Session expired</p>
-          <p className="text-muted-foreground text-xs">
+          <p className="text-xs text-muted-foreground">
             Sign in again to reconnect your Emdash account.
           </p>
         </div>
-        {error && <p className="text-destructive text-xs">{error}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
         {serverAvailable === false ? (
           <ServerUnavailableMessage />
         ) : (
@@ -167,11 +167,11 @@ export function AccountTab() {
       {readError}
       <div>
         <p className="text-sm font-medium text-foreground">Emdash Account</p>
-        <p className="text-muted-foreground text-xs">
+        <p className="text-xs text-muted-foreground">
           Create an Emdash account to automatically connect GitHub using OAuth2.
         </p>
       </div>
-      {error && <p className="text-destructive text-xs">{error}</p>}
+      {error && <p className="text-xs text-destructive">{error}</p>}
       {serverAvailable === false ? (
         <ServerUnavailableMessage />
       ) : (

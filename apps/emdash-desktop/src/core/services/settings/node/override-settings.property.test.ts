@@ -75,7 +75,7 @@ async function check(model: Model, real: Real): Promise<void> {
   for (const id of PROVIDERS) {
     expect(await real.getItem(id)).toEqual(model.get(id));
   }
-  expect(Object.keys(await real.getRawOverrides()).sort()).toEqual([...model.keys()].sort());
+  expect(Object.keys(await real.getAll()).sort()).toEqual([...model.keys()].sort());
 }
 
 class Save implements fc.AsyncCommand<Model, Real> {

@@ -253,9 +253,8 @@ function summarize(items: AppNotification[]) {
   const latest = items[items.length - 1];
   if (!latest) return { title: '', body: '' };
 
-  // publish() folds earlier unread entries of the group into each new entry, so the latest
-  // item already carries the unread total; summing the batch would double-count.
-  const count = latest.count;
+  // Each delivery batch is independent, even though publish() folds unread entries in the feed.
+  const count = items.length;
   if (count <= 1) return { title: latest.title, body: latest.body };
   return {
     title: latest.title,

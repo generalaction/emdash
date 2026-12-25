@@ -66,6 +66,7 @@ export const provider = registerPluginBehavior(plugin, {
         initialPromptFlag: '--task',
         // Checked against junie: it reads the word after `--task` as the prompt, whatever it starts with.
         promptForm: 'as-is',
+        resumeFlag: '--session-id',
         sessionIdFlag: '--session-id',
       }),
   },

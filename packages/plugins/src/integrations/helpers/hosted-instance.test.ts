@@ -29,6 +29,12 @@ describe('hasKnownNetworkErrorCode', () => {
     expect(hasKnownNetworkErrorCode({ code: 'EOTHER' })).toBe(false);
     expect(hasKnownNetworkErrorCode({})).toBe(false);
   });
+
+  it('recognises fetch errors with the code on cause', () => {
+    expect(
+      hasKnownNetworkErrorCode(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))
+    ).toBe(true);
+  });
 });
 
 describe('checkRemoteHostMatchesInstance', () => {

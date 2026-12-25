@@ -1,5 +1,6 @@
 import { createScope } from '@emdash/shared/concurrency';
 import { deferred } from '@emdash/shared/testing';
+import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import {
@@ -96,6 +97,31 @@ describe('Host supervisor lifecycle policy', () => {
     driver.supervisor.revalidate('online');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(establish).toHaveBeenCalledTimes(attempts);
+    expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'blocked' });
+  });
+
+  it('does not let a stale intent-read failure clear a failed explicit Connect block', async () => {
+    await driver.dispose();
+    const establish = vi.fn(async () => {
+      throw new SshConnectionFailure('authentication', 'Credentials rejected');
+    });
+    driver = createSupervisorDriver(peer, {
+      intent: {
+        read: async () => {
+          throw new Error('intent unavailable');
+        },
+        write: async () => {},
+      },
+      ssh: { connected: () => false, establish, reset() {}, probe: async () => {} },
+    });
+
+    await expect(driver.managed.restore()).rejects.toThrow('intent unavailable');
+    await expect(driver.connect()).resolves.toMatchObject({ success: false });
+    expect(establish).toHaveBeenCalledOnce();
+
+    await driver.managed.restore();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(establish).toHaveBeenCalledOnce();
     expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'blocked' });
   });
 
@@ -270,6 +296,28 @@ describe('Host supervisor lifecycle policy', () => {
     driver.revalidate('online');
     await vi.advanceTimersByTimeAsync(60_000);
     expect(peer.opens).toBe(opens);
+  });
+
+  it('clears an intent-read block after a later intent read succeeds', async () => {
+    await driver.dispose();
+    let reads = 0;
+    driver = createSupervisorDriver(peer, {
+      intent: {
+        read: async () => {
+          reads += 1;
+          if (reads === 1) throw new Error('intent unavailable');
+          return true;
+        },
+        write: async () => {},
+      },
+    });
+
+    await expect(driver.managed.restore()).rejects.toThrow('intent unavailable');
+    expect(peek(driver.supervisor.state)).toMatchObject({ kind: 'blocked', layer: 'ssh' });
+
+    await expect(driver.managed.restore()).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peek(driver.supervisor.state).kind).not.toBe('blocked');
   });
 
   it('serializes intent writes so a delayed Connect cannot reverse Disconnect', async () => {
