@@ -524,9 +524,7 @@ function HarnessWrapper(args: HarnessArgs) {
 
 // ── Meta + exports ────────────────────────────────────────────────────────────
 
-type Args = HarnessArgs;
-
-const meta: Meta<Args> = {
+const meta: Meta<HarnessArgs> = {
   title: 'Repro/TabSwitching',
   parameters: { layout: 'centered' },
   render: (args) => <HarnessWrapper {...args} />,
@@ -572,7 +570,7 @@ const meta: Meta<Args> = {
 };
 export default meta;
 
-type Story = StoryObj<Args>;
+type Story = StoryObj<HarnessArgs>;
 
 /**
  * Manual tab switching — click the tab buttons to switch while streaming.

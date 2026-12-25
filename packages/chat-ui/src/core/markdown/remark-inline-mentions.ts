@@ -47,11 +47,10 @@ export function remarkInlineMentions() {
         if (index == null || !parent) return;
         const prev = parent.children[index - 1];
         if (prev?.type !== 'text') return;
-        const textNode = prev as Text;
-        if (!textNode.value.endsWith('@')) return;
+        if (!prev.value.endsWith('@')) return;
 
         // Strip the trailing '@' from the preceding text.
-        textNode.value = textNode.value.slice(0, -1);
+        prev.value = prev.value.slice(0, -1);
 
         const source = String(file.value);
         const label = writtenLabel(node, source) ?? toString(node);
@@ -83,8 +82,7 @@ export function remarkInlineMentions() {
     visit(tree, 'text', (node: Text, index: number | undefined, parent: Parent | undefined) => {
       if (index == null || !parent) return;
       const replacements = splitTextNode(node.value, mentionProvider, commandProvider, uri);
-      if (replacements.length === 1 && (replacements[0] as { type: string }).type === 'text')
-        return;
+      if (replacements.length === 1 && replacements[0].type === 'text') return;
       parent.children.splice(index, 1, ...(replacements as typeof parent.children));
       // Return the new index to skip re-visiting the injected nodes.
       return [SKIP, index + replacements.length] as [typeof SKIP, number];

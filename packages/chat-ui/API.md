@@ -171,7 +171,7 @@ invalidates geometry caches on font load or typography changes.
 | `sharedCaches` | `SharedCaches` | Content-addressed caches shared across conversations. |
 | `measureEpoch` | `() => number` | Reactive accessor. Bump to invalidate all geometry caches. |
 | `bumpEpoch()` | `void` | Bump `measureEpoch`. Call after font or typography changes. |
-| `dispose()` | `void` | Dispose reactive root. Safe to call after all views are disposed. |
+| `dispose()` | `void` | Stop reacting to late font loads. Safe to call after all views are disposed. |
 
 ---
 

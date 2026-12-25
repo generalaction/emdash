@@ -3,10 +3,8 @@ import type {
   ChatItem,
   ChatPlanEntry,
   ChatResourceLink,
-  ChatRole,
   FileOpKind,
   ResourceTarget,
-  ToolStatus,
   TranscriptTurn,
 } from './model';
 
@@ -516,7 +514,7 @@ export function generateMockTranscript(
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'user' as ChatRole,
+        role: 'user',
         text: words(rng, 4, 16) + '?',
       });
     } else if (slot === 1) {
@@ -535,8 +533,8 @@ export function generateMockTranscript(
       items.push({
         kind: 'file-op',
         id: `fo-${i}`,
-        op: 'read' as FileOpKind,
-        status: 'done' as ToolStatus,
+        op: 'read',
+        status: 'done',
         ops: [{ path: pick(rng, FILE_PATHS) }],
       });
     } else if (slot === 3) {
@@ -544,7 +542,7 @@ export function generateMockTranscript(
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'assistant' as ChatRole,
+        role: 'assistant',
         text: assistantBody(i, 0, () => bodyFor(rng, i)),
       });
     } else if (slot === 4) {
@@ -554,7 +552,7 @@ export function generateMockTranscript(
         kind: 'execute',
         id: `exec-${i}`,
         command: pick(rng, COMMANDS),
-        status: isError ? 'error' : ('done' as ToolStatus),
+        status: isError ? 'error' : 'done',
       });
     } else if (slot === 5) {
       // ── file-op multi edit (2-8 paths) ───────────────────────────────────
@@ -563,8 +561,8 @@ export function generateMockTranscript(
       items.push({
         kind: 'file-op',
         id: `fo-${i}`,
-        op: 'edit' as FileOpKind,
-        status: 'done' as ToolStatus,
+        op: 'edit',
+        status: 'done',
         ops,
       });
     } else if (slot === 6) {
@@ -573,7 +571,7 @@ export function generateMockTranscript(
         kind: 'tool',
         id: `tool-${i}`,
         name: pick(rng, GENERIC_TOOL_NAMES),
-        status: 'done' as ToolStatus,
+        status: 'done',
         inputSummary: pick(rng, GENERIC_TOOL_SUMMARIES),
       });
     } else if (slot === 7) {
@@ -592,7 +590,7 @@ export function generateMockTranscript(
         path,
         oldText: sample.oldText,
         newText: sample.newText,
-        status: 'done' as ToolStatus,
+        status: 'done',
       });
     } else if (slot === 8) {
       // ── diff new file (oldText null) ──────────────────────────────────────
@@ -604,14 +602,14 @@ export function generateMockTranscript(
         path,
         oldText: null,
         newText: sample.newText,
-        status: 'done' as ToolStatus,
+        status: 'done',
       });
     } else if (slot === 9) {
       // ── assistant message (varied markdown, offset phase from slot 3) ─────
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'assistant' as ChatRole,
+        role: 'assistant',
         text: assistantBody(i, 7, () => bodyFor(rng, i + 3)),
       });
     } else if (slot === 10) {
@@ -621,7 +619,7 @@ export function generateMockTranscript(
         kind: 'file-op',
         id: `fo-${i}`,
         op,
-        status: 'done' as ToolStatus,
+        status: 'done',
         ops: [{ path: pick(rng, FILE_PATHS) }],
       });
     } else if (slot === 11) {
@@ -631,8 +629,8 @@ export function generateMockTranscript(
       items.push({
         kind: 'file-op',
         id: `fo-${i}`,
-        op: 'edit' as FileOpKind,
-        status: 'error' as ToolStatus,
+        op: 'edit',
+        status: 'error',
         ops,
       });
     } else if (slot === 12) {
@@ -640,7 +638,7 @@ export function generateMockTranscript(
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'assistant' as ChatRole,
+        role: 'assistant',
         text: assistantBody(i, 13, () => heavyBodyFor(rng, i)),
       });
     } else if (slot === 13) {
