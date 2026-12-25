@@ -94,6 +94,7 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     try {
       pushResult = git.isPublished ? await git.push() : await git.publishCurrentBranch();
     } catch (error) {
+      // The commit already landed, so report this as a failed push, not a failed commit.
       toast.error(`Failed to push: ${errorMessage(error)}`);
       draft.setPhase('idle');
       return;

@@ -105,7 +105,7 @@ export class DraftCommentsStore {
     }
   }
 
-  clear(): void {
+  private clear(): void {
     this.commentsById.clear();
   }
 

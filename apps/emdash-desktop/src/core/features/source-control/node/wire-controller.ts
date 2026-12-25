@@ -60,7 +60,6 @@ export type CreateSourceControlWireControllerOptions = Readonly<{
 }>;
 
 export type PushRemoteDecision =
-  | { kind: 'pass' }
   | { kind: 'force'; remote: string }
   | { kind: 'refuse'; remote: string };
 
@@ -74,7 +73,6 @@ export function decidePushRemote(
   storedPin: string,
   remoteNames: readonly string[] | null
 ): PushRemoteDecision {
-  if (!storedPin) return { kind: 'pass' };
   if (remoteNames === null) return { kind: 'force', remote: storedPin };
   return remoteNames.includes(storedPin)
     ? { kind: 'force', remote: storedPin }
@@ -389,7 +387,6 @@ export async function pinnedPushRemotePatch<Rest extends object>(
       message: `Pinned push remote "${decision.remote}" no longer exists.`,
     });
   }
-  if (decision.kind === 'pass') return ok(rest);
   return ok(
     guard === 'publish'
       ? { ...rest, remote: decision.remote }

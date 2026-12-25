@@ -34,8 +34,11 @@ export interface DiffFacetSides {
 const EMPTY_SIDES: DiffFacetSides = { original: null, modified: null };
 
 /**
- * Holds OpenFileStore leases for both sides of one diff:
- * resolves the file's identity at the renderer edge and acquires one lease per side.
+ * Holds OpenFileStore leases for both sides of one diff (spec §6, Stage 3):
+ * maps the diff group to facet specs, resolves the file's identity at the
+ * renderer edge, and acquires one lease per side for the component's
+ * lifetime. Releasing on side identity change or unmount is safe across
+ * quick flips — the store's linger keeps the content warm.
  *
  * Both sides key on the same path: the diff data carries a single path per
  * change (renames do not surface the old path), matching the legacy

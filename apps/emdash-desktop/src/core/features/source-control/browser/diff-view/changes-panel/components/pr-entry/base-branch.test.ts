@@ -6,69 +6,34 @@ const originRemote = { name: 'origin', url: 'git@github.com:owner/repo.git' };
 const upstreamRemote = { name: 'upstream', url: 'git@github.com:upstream/repo.git' };
 
 describe('resolveInitialBaseBranch', () => {
-  it('prefers the task source branch when it exists', () => {
-    const branches: GitBranchRef[] = [
-      { type: 'remote', remote: originRemote, branch: 'main' },
-      { type: 'local', branch: 'release/v2' },
-      { type: 'local', branch: 'main' },
-    ];
-    const defaultBranch: GitBranchRef = { type: 'local', branch: 'main' };
-
-    expect(
-      resolveInitialBaseBranch(
-        branches,
-        { type: 'local', branch: 'release/v2' },
-        defaultBranch,
-        'origin'
-      )
-    ).toEqual({
-      type: 'local',
-      branch: 'release/v2',
-    });
-  });
-
-  it('preserves the source branch remote when multiple remotes share the branch name', () => {
+  it('uses the selected remote when multiple remotes share the default branch name', () => {
     const branches: GitBranchRef[] = [
       { type: 'remote', remote: originRemote, branch: 'main' },
       { type: 'remote', remote: upstreamRemote, branch: 'main' },
     ];
     const defaultBranch: GitBranchRef = { type: 'remote', remote: originRemote, branch: 'main' };
 
-    expect(
-      resolveInitialBaseBranch(
-        branches,
-        { type: 'remote', remote: upstreamRemote, branch: 'main' },
-        defaultBranch,
-        'upstream'
-      )
-    ).toEqual({
+    expect(resolveInitialBaseBranch(branches, defaultBranch, 'upstream')).toEqual({
       type: 'remote',
       remote: upstreamRemote,
       branch: 'main',
     });
   });
 
-  it('falls back to repository default branch when preferred branch is unavailable', () => {
+  it('uses the repository default branch when it is a remote ref', () => {
     const branches: GitBranchRef[] = [{ type: 'remote', remote: originRemote, branch: 'main' }];
     const defaultBranch: GitBranchRef = { type: 'remote', remote: originRemote, branch: 'main' };
 
-    expect(
-      resolveInitialBaseBranch(
-        branches,
-        { type: 'local', branch: 'release/v2' },
-        defaultBranch,
-        'origin'
-      )
-    ).toEqual({
+    expect(resolveInitialBaseBranch(branches, defaultBranch, 'origin')).toEqual({
       type: 'remote',
       remote: originRemote,
       branch: 'main',
     });
   });
 
-  it('returns undefined when no preferred branch and no default branch', () => {
+  it('returns undefined when no default branch exists', () => {
     const branches: GitBranchRef[] = [{ type: 'remote', remote: originRemote, branch: 'main' }];
 
-    expect(resolveInitialBaseBranch(branches, undefined, undefined, 'origin')).toBeUndefined();
+    expect(resolveInitialBaseBranch(branches, undefined, 'origin')).toBeUndefined();
   });
 });

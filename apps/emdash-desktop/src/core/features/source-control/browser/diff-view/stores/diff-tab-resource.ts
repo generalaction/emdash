@@ -104,7 +104,7 @@ export class DiffTabResource implements TabResource {
 
   /**
    * Transitions this diff tab between 'disk' and 'staged' groups in-place.
-   * Called by DiffTabLifecycleStore when a file moves between the staged/unstaged lists.
+   * Called by DiffTabManager when a file moves between the staged/unstaged lists.
    */
   transition(
     newGroup: 'disk' | 'staged',

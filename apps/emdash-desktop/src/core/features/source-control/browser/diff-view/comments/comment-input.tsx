@@ -35,7 +35,7 @@ export const CommentInput: React.FC<CommentInputProps> = ({ lineNumber, onSubmit
     <Comment.Root>
       <Comment.Header>
         <Comment.Title>
-          'Add comment'
+          Add comment
           <Comment.Meta>(Line {lineNumber})</Comment.Meta>
         </Comment.Title>
         <Comment.Actions>

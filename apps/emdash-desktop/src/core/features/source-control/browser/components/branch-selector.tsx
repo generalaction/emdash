@@ -435,9 +435,6 @@ export function BranchSelector({
   const showRemoteFooter = selectedRemoteName !== undefined;
   const activeRemoteName =
     showRemoteFooter && open ? (draftRemoteName ?? selectedRemoteName) : selectedRemoteName;
-  // Defined exactly when the footer renders (selectedRemoteName is set).
-  const footerRemoteName = activeRemoteName ?? selectedRemoteName;
-
   const localCount = useMemo(() => branches.filter((b) => b.type === 'local').length, [branches]);
   const remoteCount = useMemo(
     () =>
@@ -448,7 +445,7 @@ export function BranchSelector({
   );
 
   const pickerBranches = useMemo(
-    () => filterBranchesForPicker(branches, tab, showRemoteFooter ? activeRemoteName : undefined),
+    () => filterBranchesForPicker(branches, tab, activeRemoteName),
     [activeRemoteName, branches, showRemoteFooter, tab]
   );
   const shouldVirtualize = pickerBranches.length > VIRTUALIZE_THRESHOLD;
@@ -649,11 +646,11 @@ export function BranchSelector({
               ? 'no branches exist'
               : 'no results'}
         </Combobox.Empty>
-        {footerRemoteName !== undefined && (
+        {activeRemoteName !== undefined && (
           <div className="border-t border-border">
             <RemoteSelector
               remotes={remotes ?? []}
-              value={footerRemoteName}
+              value={activeRemoteName}
               onOpenChange={(nextOpen) => {
                 keepOpenForRemoteSelectRef.current = true;
                 if (nextOpen) {

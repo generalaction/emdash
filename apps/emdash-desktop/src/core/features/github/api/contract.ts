@@ -35,7 +35,6 @@ export const githubContract = defineContract({
       owner: z.string(),
       description: z.string().optional(),
       isPrivate: z.boolean(),
-      visibility: z.enum(['public', 'private']).optional(),
       accountId: z.string().nullable().optional(),
       initializeWithReadme: z.boolean().optional(),
     }),

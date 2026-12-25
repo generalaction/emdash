@@ -51,7 +51,7 @@ const CommentTitle = ({ children }: { children: React.ReactNode }) => (
 );
 
 const CommentMeta = ({ children }: { children: React.ReactNode }) => (
-  <span className="text-muted-foreground ml-2 text-xs font-normal">{children}</span>
+  <span className="ml-2 text-xs font-normal text-muted-foreground">{children}</span>
 );
 
 const CommentActions = ({ children }: { children: React.ReactNode }) => (
