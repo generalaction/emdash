@@ -485,7 +485,7 @@ describe('redactPii', () => {
       const line = JSON.stringify({ p: `C:\\Users\\${user}\\x` });
       const redacted = redactAll(line);
       expect(redacted).not.toContain(user);
-      expect(JSON.parse(redacted)).toEqual({ p: 'C:\\Users\\[REDACTED_USER]' });
+      expect(JSON.parse(redacted)).toEqual({ p: 'C:\\Users\\[REDACTED_USER]\\x' });
     }
   });
 
