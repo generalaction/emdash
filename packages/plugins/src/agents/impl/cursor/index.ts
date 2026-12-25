@@ -90,6 +90,8 @@ export const provider = registerPluginBehavior(plugin, {
         autoApproveFlag: '-f --approve-mcps',
         initialPromptFlag: '',
         resumeFlag: '--resume',
+        sessionIdFlag: '--resume',
+        sessionIdOnResumeOnly: true,
       }),
   },
   hooks: buildCursorHookConfig(),
