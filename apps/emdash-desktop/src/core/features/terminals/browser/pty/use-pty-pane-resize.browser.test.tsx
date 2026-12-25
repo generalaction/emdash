@@ -97,6 +97,38 @@ describe('usePtyPaneResize', () => {
   });
 });
 
+function setup(name: string) {
+  const backend: Array<[number, number]> = [];
+  pty = new FrontendPty(name, undefined, undefined, undefined, {
+    connect: () => () => {},
+    resize: (cols, rows) => backend.push([cols, rows]),
+  });
+  const sink = createPaneDimensionSink();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const render = (withTerminal: boolean, width = 800) =>
+    act(() =>
+      root!.render(
+        <div style={{ width, height: 400, overflow: 'hidden' }}>
+          <PaneDimensionProvider sink={sink}>
+            <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
+              {withTerminal ? (
+                <PtyPane
+                  attachments={createWorkspaceTerminalAttachments('workspace-1')}
+                  pty={pty!}
+                  sessionId={pty!.sessionId}
+                  workspaceId="workspace-1"
+                />
+              ) : null}
+            </PaneSizingContextProvider>
+          </PaneDimensionProvider>
+        </div>
+      )
+    );
+  return { backend, sink, render };
+}
+
 describe('PtyPane remount', () => {
   // Task switching unmounts the pane and later mounts the parked terminal under a
   // fresh, uncalibrated controller. The pane's dimension sink outlives the view and
@@ -104,53 +136,26 @@ describe('PtyPane remount', () => {
   // has pixel dimensions when the terminal mounts. That remount must not resize xterm
   // on its own.
   it('never resizes xterm without its PTY when the terminal is mounted again', async () => {
-    const backend: Array<[number, number]> = [];
-    pty = new FrontendPty('pane-resize-remount', undefined, undefined, undefined, {
-      connect: () => () => {},
-      resize: (cols, rows) => backend.push([cols, rows]),
-    });
+    const { backend, render } = setup('pane-resize-remount');
     const grid: Array<[number, number]> = [];
-    pty.terminal.onResize(({ cols, rows }) => grid.push([cols, rows]));
-    const sink = createPaneDimensionSink();
-    const renderPane = (withTerminal: boolean) =>
-      act(() =>
-        root!.render(
-          <div style={{ width: 800, height: 400 }}>
-            <PaneDimensionProvider sink={sink}>
-              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
-                {withTerminal ? (
-                  <PtyPane
-                    attachments={createWorkspaceTerminalAttachments('workspace-1')}
-                    pty={pty!}
-                    sessionId={pty!.sessionId}
-                    workspaceId="workspace-1"
-                  />
-                ) : null}
-              </PaneSizingContextProvider>
-            </PaneDimensionProvider>
-          </div>
-        )
-      );
+    pty!.terminal.onResize(({ cols, rows }) => grid.push([cols, rows]));
 
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    renderPane(false);
-    renderPane(true);
+    render(false);
+    render(true);
     await expect.poll(() => backend.length).toBeGreaterThan(0);
-    const settled = [pty.terminal.cols, pty.terminal.rows];
+    const settled = [pty!.terminal.cols, pty!.terminal.rows];
     expect(backend.at(-1)).toEqual(settled);
 
     // Switch away, then back.
     act(() => root!.render(null));
     grid.length = 0;
     backend.length = 0;
-    renderPane(false);
-    renderPane(true);
+    render(false);
+    render(true);
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(grid).toEqual([]);
-    expect([pty.terminal.cols, pty.terminal.rows]).toEqual(settled);
+    expect([pty!.terminal.cols, pty!.terminal.rows]).toEqual(settled);
     for (const call of backend) expect(call).toEqual(settled);
   });
 });
@@ -171,38 +176,6 @@ describe('font change on a mounted pane', () => {
       '.flex{display:flex}.flex-col{flex-direction:column}.h-full{height:100%}.min-h-0{min-height:0}';
   });
   afterAll(() => layout?.remove());
-
-  function setup(name: string) {
-    const backend: Array<[number, number]> = [];
-    pty = new FrontendPty(name, undefined, undefined, undefined, {
-      connect: () => () => {},
-      resize: (cols, rows) => backend.push([cols, rows]),
-    });
-    const sink = createPaneDimensionSink();
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    const render = (withTerminal: boolean, width = 800) =>
-      act(() =>
-        root!.render(
-          <div style={{ width, height: 400, overflow: 'hidden' }}>
-            <PaneDimensionProvider sink={sink}>
-              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
-                {withTerminal ? (
-                  <PtyPane
-                    attachments={createWorkspaceTerminalAttachments('workspace-1')}
-                    pty={pty!}
-                    sessionId={pty!.sessionId}
-                    workspaceId="workspace-1"
-                  />
-                ) : null}
-              </PaneSizingContextProvider>
-            </PaneDimensionProvider>
-          </div>
-        )
-      );
-    return { backend, sink, render };
-  }
 
   /** The grid for xterm's real cell in the pane's measured size. */
   function realGrid(sink: PaneDimensionSink): [number, number] {

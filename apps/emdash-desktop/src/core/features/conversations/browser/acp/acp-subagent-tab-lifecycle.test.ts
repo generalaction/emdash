@@ -82,13 +82,7 @@ afterEach(() => {
 });
 
 function paneWithChatAndSubagent() {
-  const context = { viewId: 'task-1', projectId: 'project-1', taskId: 'task-1' };
-  const pane = new PaneStore(
-    createTabRegistry([acpChatTabProvider, acpSubagentTabProvider]),
-    context,
-    { isViewActive: () => true }
-  );
-  layout.groups = [{ pane }];
+  const pane = newPane();
   pane.open('acp-chat', { conversationId: 'c1' });
   const chatTabId = pane.activeTabId!;
   pane.open('acp-subagent', { conversationId: 'c1', sessionId: 'child-1', title: 'Explore' });

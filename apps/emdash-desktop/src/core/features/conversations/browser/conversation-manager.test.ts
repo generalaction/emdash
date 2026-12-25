@@ -1,5 +1,5 @@
 import { formatHostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { observable, runInAction } from 'mobx';
+import { observable, runInAction, type IObservableValue } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationManagerStore } from '@core/features/conversations/api/browser/conversation-manager';
 import type {
@@ -56,6 +56,21 @@ vi.mock('@core/features/terminals/api/browser/pty/pty', () => ({
     }
   },
 }));
+
+/** Host access that follows `state`, enabled only while the Host is ready. */
+function hostAccessFor(state: IObservableValue<ProjectHostAccessState>): ProjectHostAccess {
+  return {
+    get state() {
+      return state.get();
+    },
+    get liveAction() {
+      const current = state.get();
+      return current.kind === 'ready'
+        ? ({ kind: 'enabled' } as const)
+        : ({ kind: 'disabled', state: current } as const);
+    },
+  } as ProjectHostAccess;
+}
 
 describe('ConversationManagerStore session hydration', () => {
   beforeEach(() => {
@@ -201,17 +216,6 @@ describe('ConversationManagerStore session hydration', () => {
       situation: 'offline',
       recovery: 'automatic',
     });
-    const hostAccess = {
-      get state() {
-        return state.get();
-      },
-      get liveAction() {
-        const current = state.get();
-        return current.kind === 'ready'
-          ? ({ kind: 'enabled' } as const)
-          : ({ kind: 'disabled', state: current } as const);
-      },
-    } as ProjectHostAccess;
     const transcript = {
       id: 'conversation-1',
       projectId: 'project-1',
@@ -226,7 +230,7 @@ describe('ConversationManagerStore session hydration', () => {
       'task-1',
       [transcript],
       localSessionHost,
-      hostAccess
+      hostAccessFor(state)
     );
     const session = store.sessions.get(transcript.id);
 
@@ -247,17 +251,6 @@ describe('ConversationManagerStore session hydration', () => {
     let now = 10_000;
     const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
     const state = observable.box<ProjectHostAccessState>({ kind: 'ready', hostGeneration: 1 });
-    const hostAccess = {
-      get state() {
-        return state.get();
-      },
-      get liveAction() {
-        const current = state.get();
-        return current.kind === 'ready'
-          ? ({ kind: 'enabled' } as const)
-          : ({ kind: 'disabled', state: current } as const);
-      },
-    } as ProjectHostAccess;
     const conversation = {
       id: 'tui-conv-1',
       projectId: 'project-1',
@@ -272,7 +265,7 @@ describe('ConversationManagerStore session hydration', () => {
       'task-1',
       [conversation],
       localSessionHost,
-      hostAccess
+      hostAccessFor(state)
     );
     try {
       const session = store.sessions.get(conversation.id)!;
@@ -376,17 +369,6 @@ describe('ConversationManagerStore session hydration', () => {
 
   it('does not attach a PTY input-refused toast handler to ACP conversations', async () => {
     const state = observable.box<ProjectHostAccessState>({ kind: 'ready', hostGeneration: 1 });
-    const hostAccess = {
-      get state() {
-        return state.get();
-      },
-      get liveAction() {
-        const current = state.get();
-        return current.kind === 'ready'
-          ? ({ kind: 'enabled' } as const)
-          : ({ kind: 'disabled', state: current } as const);
-      },
-    } as ProjectHostAccess;
     const acpConversation = {
       id: 'acp-conv-no-toast',
       projectId: 'project-1',
@@ -402,7 +384,7 @@ describe('ConversationManagerStore session hydration', () => {
       'task-1',
       [acpConversation],
       localSessionHost,
-      hostAccess
+      hostAccessFor(state)
     );
     try {
       const session = store.sessions.get(acpConversation.id)!;

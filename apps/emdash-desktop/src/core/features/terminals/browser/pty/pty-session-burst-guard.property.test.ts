@@ -296,10 +296,7 @@ class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
     return true;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    } | null;
+    const pty = r.session.pty;
     if (!pty) return;
 
     const wasPaused =
@@ -363,7 +360,7 @@ class SendCtrlCCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
+    const pty = r.session.pty;
     if (!pty) return;
     const sentBefore = r.sent.length;
     const warningsBefore = r.warnings.length;
@@ -395,7 +392,7 @@ class SendEscapeCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
+    const pty = r.session.pty;
     if (!pty) return;
     // I-4: Escape reaches the PTY iff canAcceptUserInput() is true right beforehand.
     const expectedAccepted = r.session.canAcceptUserInput();
@@ -428,7 +425,7 @@ class TerminalReplyCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
+    const pty = r.session.pty;
     if (!pty) return;
     const sentBefore = r.sent.length;
     const warningsBefore = r.warnings.length;
