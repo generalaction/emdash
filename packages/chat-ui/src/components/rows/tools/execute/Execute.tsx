@@ -1,140 +1,91 @@
-/**
- * Execute — SolidJS components for ChatExecute rows.
- *
- * Renders ACP `kind: 'execute'` tool calls as a collapsible card:
- *
- *   ┌─────────────────────────────────────┐
- *   │  Install dependencies             › │  ← header: description, else command
- *   ├─────────────────────────────────────┤
- *   │  $ pnpm install                     │  ← body: mono, bash-highlighted
- *   │  ...                                │    capped at expandedMaxLines with
- *   └─────────────────────────────────────┘    overflow scroll
- *
- * Header + card shell are provided by CollapsibleCard.
- * Body:   collapsed = hidden (header-only row, in every status);
- *         expanded  = command + output, clamped to expandedMaxLines with
- *                     overflow scroll.
- */
-
 import { useCaches } from '@components/contexts/CachesContext';
 import { cancelIdle, scheduleIdle } from '@components/engine/dom-utils';
 import { applyTokensToElement, type CodeToken } from '@core/highlight/apply-tokens';
-import { For, Show, createEffect, onCleanup } from 'solid-js';
-import type { ChatExecute } from '@/model';
+import { For, Show, createEffect, createMemo, onCleanup } from 'solid-js';
 import type { ExecuteDisplayLine } from './execute-lines';
 import {
-  executeBody,
+  compactExecuteBody,
+  executeCommand,
   executeLine,
+  executeOutput,
   executeOutputLine,
-  executeSpacerLine,
   executeTruncatedLine,
 } from './execute.css';
-import { fadeOverlayBottom } from '@styles/effects.css';
-
-// ── ExecuteBody ───────────────────────────────────────────────────────────────
 
 export type ExecuteBodyProps = {
-  item: ChatExecute;
-  lines: ExecuteDisplayLine[];
-  bodyH: number;
-  contentH: number;
-  codeLineH: number;
+  compact?: boolean;
+  command: string;
+  outputLines: ExecuteDisplayLine[];
+  outputH: number;
   linePadX: number;
-  scrollbarH: number;
-  scrollbarGap: number;
-  expanded: boolean;
+  scrollbarSize: number;
+  scrollX: boolean;
+  scrollY: boolean;
 };
 
 export function ExecuteBody(props: ExecuteBodyProps) {
   const caches = useCaches();
-  const lineEls = new Map<number, HTMLElement>();
+  const command = createMemo(() => props.command);
+  let commandEl!: HTMLDivElement;
 
   createEffect(() => {
-    const commandLines = props.lines
-      .map((line, index) => ({ line, index }))
-      .filter(({ line }) => line.kind === 'command');
-    const command = commandLines.map(({ line }) => line.text).join('\n');
-    if (!command || !lineEls.size) return;
+    const text = command();
 
-    function paint(tokenLines: CodeToken[][]): void {
-      for (let i = 0; i < commandLines.length; i++) {
-        const el = lineEls.get(commandLines[i].index);
-        const tokens = tokenLines[i];
-        if (el && tokens) applyTokensToElement(el, tokens);
-      }
+    function paint(lines: CodeToken[][]): void {
+      const tokens = lines.flatMap((line, i) => (i === 0 ? line : [{ content: '\n' }, ...line]));
+      applyTokensToElement(commandEl, tokens);
     }
 
-    const cached = caches.peekHighlight(command, 'bash');
+    const cached = caches.peekHighlight(text, 'bash');
     if (cached) {
       paint(cached.lines);
       return;
     }
 
-    let cancelled = false;
     const handle = scheduleIdle(() => {
-      if (cancelled) return;
-      const result = caches.highlight(command, 'bash');
-      if (cancelled || !result) return;
-      paint(result.lines);
+      const result = caches.highlight(text, 'bash');
+      if (result) paint(result.lines);
     });
 
-    onCleanup(() => {
-      cancelled = true;
-      cancelIdle(handle);
-    });
+    onCleanup(() => cancelIdle(handle));
   });
 
-  const overflows = () => props.contentH > props.bodyH;
-
   return (
-    <div
-      class={executeBody}
-      style={{
-        height: `${props.bodyH}px`,
-        'padding-bottom': `${props.scrollbarH + props.scrollbarGap}px`,
-        '--execute-scrollbar-size': `${props.scrollbarH}px`,
-        'overflow-x': 'auto',
-        'overflow-y': props.expanded && overflows() ? 'auto' : 'hidden',
-      }}
-    >
-      <Show when={!props.expanded && overflows()}>
+    <div classList={{ [compactExecuteBody]: props.compact }}>
+      <div
+        ref={(el) => {
+          commandEl = el;
+        }}
+        class={`${executeLine} ${executeCommand}`}
+        style={{ 'padding-inline': `${props.linePadX}px` }}
+      >
+        {command()}
+      </div>
+      <Show when={props.outputLines.length > 0}>
         <div
-          class={fadeOverlayBottom}
+          class={`${executeLine} ${executeOutput}`}
+          role="region"
+          aria-label="Command output"
+          tabIndex={props.scrollX || props.scrollY ? 0 : undefined}
           style={{
-            position: 'absolute',
-            inset: '0',
-            'pointer-events': 'none',
-            height: '28px',
-            bottom: '0',
-            top: 'auto',
+            height: `${props.outputH}px`,
+            'overflow-y': props.scrollY ? 'auto' : 'hidden',
+            '--execute-scrollbar-size': `${props.scrollbarSize}px`,
           }}
-          aria-hidden="true"
-        />
+        >
+          <For each={props.outputLines}>
+            {(line) => (
+              <div
+                class={executeOutputLine}
+                classList={{ [executeTruncatedLine]: line.kind === 'truncated' }}
+                style={{ 'padding-inline': `${props.linePadX}px` }}
+              >
+                {line.text}
+              </div>
+            )}
+          </For>
+        </div>
       </Show>
-      <For each={props.lines}>
-        {(line, i) => (
-          <div
-            ref={(el) => {
-              lineEls.set(i(), el);
-              onCleanup(() => lineEls.delete(i()));
-            }}
-            class={executeLine}
-            classList={{
-              [executeOutputLine]: line.kind === 'output',
-              [executeSpacerLine]: line.kind === 'spacer',
-              [executeTruncatedLine]: line.kind === 'truncated',
-            }}
-            style={{
-              height: `${props.codeLineH}px`,
-              'line-height': `${props.codeLineH}px`,
-              'padding-left': `${props.linePadX}px`,
-              'padding-right': `${props.linePadX}px`,
-            }}
-          >
-            {line.text}
-          </div>
-        )}
-      </For>
     </div>
   );
 }

@@ -5,9 +5,9 @@ import { CollapseHeader } from '@components/primitives/CollapseHeader';
 import { PreviewWindow } from '@components/primitives/PreviewWindow';
 import type { MeasureCtx, RenderCtx } from '@core/define';
 import { layoutBlockStack } from '@core/layout/block-stack';
-import type { Block } from '@core/markdown/document';
 import { flattenBlockHeadings } from '@core/markdown/parse';
-import { defineUnit } from '@core/units';
+import { blockPlainText } from '@core/markdown/plain-text';
+import { defineUnit, type SegmentCtx } from '@core/units';
 import { pxTokens } from '@styles/px-tokens';
 import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
@@ -31,11 +31,36 @@ function thinkingHeaderH(ctx: MeasureCtx): number {
   return ctx.theme.fonts.body.lineHeight + HEADER_ROW_EXTRA_H;
 }
 
-function layoutThinkingBody(blocks: Block[], ctx: MeasureCtx, padY: number) {
-  return layoutBlockStack(blocks, ctx, { padY });
+type ThinkingData = ChatThinking & { compact?: boolean };
+
+export function thinkingFromItem(item: ChatThinking, ctx: SegmentCtx): ThinkingData {
+  return ctx.compactActivity ? { ...item, compact: true } : item;
 }
 
-function ThinkingHeader(props: { item: ChatThinking; expanded: boolean; headerH: number }) {
+function layoutThinkingBody(item: ThinkingData, ctx: MeasureCtx, vars: ThinkingVars) {
+  const blocks = flattenBlockHeadings(ctx.caches.parseBlocks(item.id, item.text));
+  const padY = item.compact ? HEADER_ROW_EXTRA_H / 2 : vars.padY;
+  const body = layoutBlockStack(blocks, ctx, { padY });
+  const first = blocks[0];
+  return {
+    body,
+    inline:
+      item.compact &&
+      item.status === 'done' &&
+      blocks.length === 1 &&
+      first.kind === 'prose' &&
+      first.variant === 'body' &&
+      body.height === ctx.theme.fonts.body.lineHeight + 2 * padY,
+    preview: item.compact && first?.kind === 'prose' ? blockPlainText(first) : undefined,
+  };
+}
+
+function ThinkingHeader(props: {
+  item: ThinkingData;
+  expanded: boolean;
+  headerH: number;
+  preview?: string;
+}) {
   const startElapsed = Math.floor((Date.now() - props.item.startedAt) / 1000);
   const [elapsed, setElapsed] = createSignal(startElapsed);
 
@@ -58,6 +83,7 @@ function ThinkingHeader(props: { item: ChatThinking; expanded: boolean; headerH:
       if (elapsed() < 1) return 'Thinking';
       return `Thinking ${elapsed()}s`;
     }
+    if (!props.expanded && props.preview) return props.preview;
     if (props.item.durationMs !== undefined) {
       if (props.item.durationMs < 1000) return 'Thought briefly';
       return `Thought for ${Math.floor(props.item.durationMs / 1000)}s`;
@@ -70,6 +96,7 @@ function ThinkingHeader(props: { item: ChatThinking; expanded: boolean; headerH:
       id={props.item.id}
       expanded={props.expanded}
       active={props.item.status === 'thinking'}
+      truncate={!!props.item.compact}
       height={props.headerH}
     >
       <span
@@ -82,21 +109,19 @@ function ThinkingHeader(props: { item: ChatThinking; expanded: boolean; headerH:
   );
 }
 
-export function thinkingMeasure(item: ChatThinking, ctx: MeasureCtx, vars: ThinkingVars): number {
+export function thinkingMeasure(item: ThinkingData, ctx: MeasureCtx, vars: ThinkingVars): number {
   const headerH = thinkingHeaderH(ctx);
   const isExpanded = ctx.expanded(item.id);
+  if (!item.compact && !isExpanded && item.status !== 'thinking') return headerH;
 
-  if (!isExpanded && item.status !== 'thinking') return headerH;
-
-  const blocks = flattenBlockHeadings(ctx.caches.parseBlocks(item.id, item.text ?? ''));
-  const body = layoutThinkingBody(blocks, ctx, vars.padY);
-
-  if (!isExpanded) return headerH + vars.windowH;
-  return headerH + body.height;
+  const { body, inline } = layoutThinkingBody(item, ctx, vars);
+  if (inline) return body.height;
+  if (isExpanded) return headerH + body.height;
+  return item.status === 'thinking' ? headerH + vars.windowH : headerH;
 }
 
 export function ThinkingUnitRender(props: {
-  data: ChatThinking;
+  data: ThinkingData;
   ctx: RenderCtx;
   vars: ThinkingVars;
 }) {
@@ -107,14 +132,11 @@ export function ThinkingUnitRender(props: {
 
   const headerH = () => theme().fonts.body.lineHeight + HEADER_ROW_EXTRA_H;
 
-  const body = createMemo(() => {
+  const layout = createMemo(() => {
     const ctx = mCtx();
-    if (!ctx) return null;
-    const blocks = flattenBlockHeadings(
-      ctx.caches.parseBlocks(props.data.id, props.data.text ?? '')
-    );
-    return layoutThinkingBody(blocks, ctx, props.vars.padY);
+    return ctx ? layoutThinkingBody(props.data, ctx, props.vars) : undefined;
   });
+  const body = () => layout()?.body;
 
   const totalH = createMemo(() => {
     const ctx = mCtx();
@@ -132,30 +154,40 @@ export function ThinkingUnitRender(props: {
       class={`${sx({ color: 'fgPassive' })} ${thinkingRoot}`}
       style={assignInlineVars(thinkingCardVars, pxTokens(styleVars()))}
     >
-      <ThinkingHeader item={props.data} expanded={isExpanded()} headerH={headerH()} />
-      <Show when={showBody()}>
-        <Show
-          when={isExpanded()}
-          fallback={
-            <PreviewWindow
-              height={props.vars.windowH}
-              maxH={props.vars.windowH}
-              overlay="fade-top"
-              autoScrollBottom={props.data.status === 'thinking'}
-              contentHeight={() => bodyH()}
-            >
-              <Show when={body()}>{(b) => <BlockStackView node={b()} />}</Show>
-            </PreviewWindow>
-          }
-        >
-          <Show when={body()}>{(b) => <BlockStackView node={b()} />}</Show>
+      <Show
+        when={!layout()?.inline}
+        fallback={<Show when={body()}>{(b) => <BlockStackView node={b()} />}</Show>}
+      >
+        <ThinkingHeader
+          item={props.data}
+          expanded={isExpanded()}
+          headerH={headerH()}
+          preview={layout()?.preview}
+        />
+        <Show when={showBody()}>
+          <Show
+            when={isExpanded()}
+            fallback={
+              <PreviewWindow
+                height={props.vars.windowH}
+                maxH={props.vars.windowH}
+                overlay="fade-top"
+                autoScrollBottom={props.data.status === 'thinking'}
+                contentHeight={() => bodyH()}
+              >
+                <Show when={body()}>{(b) => <BlockStackView node={b()} />}</Show>
+              </PreviewWindow>
+            }
+          >
+            <Show when={body()}>{(b) => <BlockStackView node={b()} />}</Show>
+          </Show>
         </Show>
       </Show>
     </div>
   );
 }
 
-export const thinkingUnitDef = defineUnit<ChatThinking, ThinkingVars>({
+export const thinkingUnitDef = defineUnit<ThinkingData, ThinkingVars>({
   kind: 'thinking',
   margin: { top: 6, bottom: 6 },
   vars: THINKING_VARS,

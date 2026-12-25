@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatExecute } from '@/model';
-import { executeLines, maxOutputLineWidth } from './execute-lines';
+import { executeOutputLines, maxOutputLineWidth } from './execute-lines';
 
 function item(overrides: Partial<ChatExecute> = {}): ChatExecute {
   return {
@@ -13,29 +13,21 @@ function item(overrides: Partial<ChatExecute> = {}): ChatExecute {
   };
 }
 
-describe('executeLines', () => {
-  it('prefixes command lines and appends output after a spacer', () => {
-    const lines = executeLines(item({ command: 'a\nb', outputLines: ['out1', 'out2'] }));
-    expect(lines).toEqual([
-      { kind: 'command', text: '$ a' },
-      { kind: 'command', text: '  b' },
-      { kind: 'spacer', text: '' },
-      { kind: 'output', text: 'out1' },
-      { kind: 'output', text: 'out2' },
-    ]);
+describe('executeOutputLines', () => {
+  it('treats a single empty terminal line as no output', () => {
+    expect(executeOutputLines(item({ outputLines: [''] }))).toEqual([]);
   });
 
   it('shows a single truncation indicator line before the output when flagged', () => {
-    const lines = executeLines(item({ outputLines: ['tail'], outputTruncated: true }));
-    expect(lines.map((line) => line.kind)).toEqual(['command', 'spacer', 'truncated', 'output']);
+    const lines = executeOutputLines(item({ outputLines: ['tail'], outputTruncated: true }));
+    expect(lines.map((line) => line.kind)).toEqual(['truncated', 'output']);
   });
 
   it('returns identical display objects for unchanged lines across live updates', () => {
     const live: string[] = ['one', 'two'];
-    const first = executeLines(item({ outputLines: live, outputVersion: 1 }));
+    const first = executeOutputLines(item({ outputLines: live, outputVersion: 1 }));
     live.push('three');
-    const second = executeLines(item({ outputLines: live, outputVersion: 2 }));
-    // Command, spacer, and pre-existing output rows keep identity; only the new row is fresh.
+    const second = executeOutputLines(item({ outputLines: live, outputVersion: 2 }));
     expect(second.slice(0, first.length)).toEqual(first);
     for (let i = 0; i < first.length; i += 1) {
       expect(second[i]).toBe(first[i]);
